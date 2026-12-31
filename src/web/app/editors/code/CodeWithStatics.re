@@ -41,18 +41,27 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~preserve=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
+      )
+      |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
-    seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
+    let zipper =
+      switch (preserve) {
+      | None => Zipper.unzip(seg)
+      | Some(before) => CaretPreserving.transform(before, _ => seg)
+      };
+    zipper |> Editor.Model.mk(~root) |> mk;
   };
 
   /* What an editor whose syntax was dropped holds until calculate rebuilds
@@ -67,6 +76,7 @@ module Model = {
               Piece.Grout({
                 id: Id.mk(),
                 shape: Convex,
+                spaces: 0,
               }),
             ],
           ),
@@ -93,17 +103,15 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -201,7 +209,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(statics.targets, ~f=_ => ()),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -246,6 +254,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -277,7 +296,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -331,7 +352,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -347,7 +368,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -358,7 +379,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

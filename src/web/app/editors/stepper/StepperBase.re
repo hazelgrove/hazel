@@ -98,7 +98,6 @@ module rec StepKind: {
       type focus = step_kind_focus;
 
   let is_missing_step: step_kind_model => bool;
-  let has_open_box: step_kind_model => bool;
 } = {
   /* The StepKind code here is almost all dispatch to the
      individual step modules. */
@@ -156,17 +155,6 @@ module rec StepKind: {
     switch (sk) {
     | MissingStep(_) => true
     | _ => false
-    };
-  };
-
-  let has_open_box = (sk: step_kind_model): bool => {
-    switch (sk) {
-    | MissingStep(m) => MissingStep.Model.has_open_box(m)
-    | SingleStep(_)
-    | InductionStep(_)
-    | ForallStep(_)
-    | AxiomStep(_)
-    | AlgebriteStep(_) => false
     };
   };
 
@@ -631,13 +619,33 @@ and Stepper: {
     };
   };
 
-  /* The rewrite or assumptions box is drawn at the selection in its step's
-     editor, so a step with an open box keeps that editor, and the expression
-     by which [calculate] knows that the editor still fits. */
+  /* A selection belongs to the user, even before a rewrite or assumptions
+     box opens. Keep its zipper and the expression whose ids it uses. */
+  let selection = (editor: Calc.saved(CodeSelectable.Model.t)) =>
+    switch (editor) {
+    | Calculated(e)
+        when !Haz3lcore.Selection.is_empty(e.editor.state.zipper.selection) =>
+      Some(e)
+    | Calculated(_)
+    | Pending => None
+    };
+
   let rec drop_caches = (model: model): model => {
-    ...StepKind.has_open_box(model.step_kind) ? model : init,
-    step_kind: StepKind.drop_caches(model.step_kind),
-    next_step: Option.map(~f=drop_caches, model.next_step),
+    let (expr, editor) =
+      switch (selection(model.editor)) {
+      | None => (Calc.Pending, Calc.Pending)
+      | Some(e) => (
+          model.expr,
+          Calc.Calculated(CodeWithStatics.Model.drop_caches(e)),
+        )
+      };
+    {
+      ...init,
+      expr,
+      editor,
+      step_kind: StepKind.drop_caches(model.step_kind),
+      next_step: Option.map(~f=drop_caches, model.next_step),
+    };
   };
 
   let get_validity = (model: model) =>
@@ -785,12 +793,39 @@ and Stepper: {
       | (Calculated(_), NewValue(_))
       | (Pending, OldValue(_) | NewValue(_)) => expr
       };
+    /* A new scope can change how the same expression is printed. */
+    let preserve =
+      switch (selection(editor), expr) {
+      | (Some(old), OldValue(_)) => Some(old.editor.state.zipper)
+      | _ => None
+      };
+    /* Reprint a dropped editor before StepKind looks up its selection.
+       A selection update can mark real syntax old too. Only the shared
+       placeholder lacks the program's pieces. */
     let editor =
-      editor
+      (
+        switch (editor) {
+        | Calculated(e)
+            when
+              phys_equal(
+                e.editor.syntax,
+                Lazy.force(CodeWithStatics.Model.stale_syntax),
+              ) => Calc.Pending
+        | _ => editor
+        }
+      )
       |> {
         let.calc settings = settings
-        and.calc expr = expr;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        and.calc expr = expr
+        and.calc scope = ctx
+        and.calc _ana = ana;
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~preserve?,
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -853,12 +888,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
@@ -962,10 +1002,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -1010,7 +1050,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)

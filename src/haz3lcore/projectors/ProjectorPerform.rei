@@ -1,7 +1,8 @@
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
   option(ProjectorBase.syntax);
-/* Every piece other than the projector with this id stays the same object. */
+/* the projector with this id replaced by f's; every piece it does not touch
+   stays the same object (ZipperBase.MapPiece) */
 let update:
   (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) => ZipperBase.t;
 let can_newline_in_string: ZipperBase.t => bool;
@@ -16,6 +17,8 @@ let newline_in_string:
  * if the code caret has moved since the textarea received focus. */
 let join_text_lines:
   (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
+/* Migrate a refractor from one ID to another (if present) */
+let migrate_refractor: (Uuidm.t, Uuidm.t, ZipperBase.t) => ZipperBase.t;
 /* The order refractor actions index into. */
 let refractor_list: ZipperBase.t => list(Uuidm.t);
 /* The model that SetModel(idx, kind, _) would replace, resolved as `go`
@@ -29,6 +32,7 @@ let model_at:
     int
   ) =>
   option(string);
+/* What this and the functions below leave is not settled (Settle). */
 let go:
   (
     TermData.t,

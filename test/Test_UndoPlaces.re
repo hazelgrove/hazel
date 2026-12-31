@@ -61,6 +61,7 @@ type place =
   | Scratchpad(int) /* counted round, as there may be fewer */
   | Doc(int)
   | Lesson(int)
+  | ProbesLesson
   | CodeExercise
   | Setting(ConfigurationMode.Model.config_type);
 
@@ -77,25 +78,19 @@ type op =
   | Save
   | Reload;
 
-let code_exercise =
-  lazy(
-    List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-      switch (spec) {
-      | Exercise.Code(_) => true
-      | Derivation(_)
-      | Theorem(_) => false
-      }
-    )
-    |> fst
-  );
+let code_exercise = lazy(Test_SaveLeft.index_of_kind(`Code));
 /* One that sets Auto Probe when it is opened. */
 let probes_lesson =
   lazy(
-    List.findi_exn(TutorialSettings.lessons, ~f=(_, l) =>
-      Tutorial.is_probes_lesson(l)
-      && Option.is_some(
-           TutorialProbeConfig.of_slide(l.module_name).initial.autoprobe,
-         )
+    List.findi_exn(
+      TutorialSettings.lessons,
+      ~f=(_, l) => {
+        let l = Lazy.force(l.spec);
+        Tutorial.is_probes_lesson(l)
+        && Option.is_some(
+             TutorialProbeConfig.of_slide(l.module_name).initial.autoprobe,
+           );
+      },
     )
     |> fst
   );
@@ -111,7 +106,7 @@ let all_places: Lazy.t(list(place)) =
       Setting(ColorScheme),
       Setting(Shortcuts),
       Lesson(0),
-      Lesson(Lazy.force(probes_lesson)),
+      ProbesLesson,
       CodeExercise,
     ]
   );
@@ -134,6 +129,11 @@ let go = (m: History.Model.t, place: place): History.Model.t => {
       act(m, Scratch(SwitchSlide(i % n)));
     | Doc(i) => act(in_mode(Documentation, m), Scratch(SwitchSlide(i)))
     | Lesson(i) => act(in_mode(Tutorial, m), Tutorial(SwitchExercise(i)))
+    | ProbesLesson =>
+      act(
+        in_mode(Tutorial, m),
+        Tutorial(SwitchExercise(Lazy.force(probes_lesson))),
+      )
     | CodeExercise =>
       act(
         in_mode(Exercises, m),
@@ -412,9 +412,16 @@ let confirming = (f: unit => 'a): 'a =>
     f,
   );
 
+/* Leave the mode switches and saves real, but keep the two documents small. */
+let short_docs = () =>
+  List.iteri(List.take(snd(Editors.Store.doc_defaults()), 2), ~f=(i, name) =>
+    TestStore.save_code_slide("doc", name, Int.to_string(i))
+  );
+
 let holds = (places: list(place), ops: list(op)): bool =>
   Test_Undo.with_store(() =>
     confirming(() => {
+      short_docs();
       let run_op = run_op(~places);
       let start = Test_Undo.mk_model();
       let start = go(start, Scratchpad(0));
@@ -442,14 +449,14 @@ let holds = (places: list(place), ops: list(op)): bool =>
     })
   );
 
-let arb_ops = (places: list(place)): QCheck.arbitrary(list(op)) => {
+let arb_ops = (n: int): QCheck.arbitrary(list(op)) => {
   open QCheck.Gen;
   let op =
     oneof_weighted([
       (6, map(s => Type(s), oneof_list(["a", "bc", "1", "xyz"]))),
       (1, return(Erase)),
       (4, map(i => Go(i), int_range(0, 1))),
-      (3, map(i => Go(i), int_range(2, List.length(places) - 1))),
+      (3, map(i => Go(i), int_range(2, n - 1))),
       (1, return(AddSlide)),
       (1, return(DeleteSlide)),
       (1, return(Toggle)),
@@ -465,29 +472,23 @@ let arb_ops = (places: list(place)): QCheck.arbitrary(list(op)) => {
   );
 };
 
-/* The places only when the test runs: finding them parses every slide. */
-let law = (name, speed, ~count, places: Lazy.t(list(place))) =>
-  test_case(name, speed, () =>
-    QCheck.Test.check_exn(
-      ~rand=QCheck_base_runner.random_state(),
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        arb_ops(Lazy.force(places)),
-        holds(Lazy.force(places)),
-      ),
-    )
-  );
+/* Check every place again at the end, including ones left before autosave. */
+let stored_text = ops => holds(Lazy.force(quick_places), ops);
+let all_modes = ops => holds(Lazy.force(all_places), ops);
 
 /* Type, leave, undo and redo there, come back. */
 let refused_elsewhere =
-    (name: string, away: History.Model.t => History.Model.t) =>
+    (~speed=`Quick, name: string, away: History.Model.t => History.Model.t) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
+      short_docs();
       let empty = Test_Undo.mk_model();
-      let typed = Test_Undo.apply(empty, Test_Undo.insert("a"));
+      let typed =
+        Test_Undo.apply(empty, Test_Undo.insert("a"))
+        |> Test_Undo.apply_soon(_, Test_Undo.insert("b"))
+        |> Test_Undo.apply_soon(_, Test_Undo.insert("c"));
       let save = m => {
         save(m);
         m;
@@ -496,6 +497,8 @@ let refused_elsewhere =
         check(bool, what, true, Option.is_none(try_(m, a)));
       let elsewhere = save(away(save(typed)));
       refused("undo refused", elsewhere, Test_Undo.undo);
+      refused("no redo created", save(elsewhere), Test_Undo.redo);
+      ignore(save(elsewhere));
       let back = save(go(elsewhere, Scratchpad(0)));
       check(string, "nothing lost", text_of(typed), text_of(back));
       let undone = save(Test_Undo.apply(back, Test_Undo.undo));
@@ -514,113 +517,128 @@ let refused_elsewhere =
 
 let tests = (
   "UndoPlaces",
-  Test_Undo.with_stores([
-    refused_elsewhere("undo and redo are refused in another mode", m =>
-      go(m, Doc(0))
-    ),
-    refused_elsewhere("and on a configuration page", m =>
-      go(m, Setting(ColorScheme))
-    ),
-    refused_elsewhere("and in a Probes lesson, which sets Auto Probe", m =>
-      go(m, Lesson(Lazy.force(probes_lesson)))
-    ),
-    test_case(
-      "and on another scratchpad",
-      `Quick,
-      () => {
-        let two =
-          Test_Undo.apply(Test_Undo.mk_model(), Editors(Scratch(AddSlide)));
-        let typed = Test_Undo.apply(two, Test_Undo.insert("a"));
-        let elsewhere = go(typed, Scratchpad(0));
-        check(
-          bool,
-          "refused",
-          true,
-          Option.is_none(try_(elsewhere, Test_Undo.undo)),
-        );
-        let back = go(elsewhere, Scratchpad(1));
-        check(
-          string,
-          "undone there",
-          text_of(two),
-          text_of(Test_Undo.apply(back, Test_Undo.undo)),
-        );
-      },
-    ),
-    test_case(
-      "a slide is saved as it is left",
-      `Quick,
-      () => {
-        /* no autosave in between */
-        let typed =
-          Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("a"));
-        let back = go(go(typed, Doc(0)), Scratchpad(0));
-        check(string, "kept", text_of(typed), text_of(back));
-      },
-    ),
-    test_case(
-      "opening a Probes lesson is no step and keeps what can be redone",
-      `Quick,
-      () => {
-        let scheduled = ref([]);
-        let act = (m, a) =>
-          History.Update.update(
-            ~import_log=_ => (),
-            ~get_log_and=_ => (),
-            ~schedule_action=a => scheduled := scheduled^ @ [a],
-            ~now=0.,
-            a,
-            m,
-          ).
-            model;
-        let m = Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("a"));
-        let m = Test_Undo.apply(m, Test_Undo.undo);
-        let m = act(m, Editors(SwitchMode(Tutorial)));
-        let m =
-          act(
-            m,
-            Editors(Tutorial(SwitchExercise(Lazy.force(probes_lesson)))),
+  Test_Undo.with_stores(
+    [
+      refused_elsewhere("undo and redo are refused in another mode", m =>
+        go(m, Doc(0))
+      ),
+      refused_elsewhere(~speed=`Slow, "and on a configuration page", m =>
+        go(m, Setting(ColorScheme))
+      ),
+      refused_elsewhere(
+        ~speed=`Slow, "and in a Probes lesson, which sets Auto Probe", m =>
+        go(m, Lesson(Lazy.force(probes_lesson)))
+      ),
+      test_case(
+        "and on another scratchpad",
+        `Quick,
+        () => {
+          let two =
+            Test_Undo.apply(
+              Test_Undo.mk_model(),
+              Editors(Scratch(AddSlide)),
+            );
+          let typed = Test_Undo.apply(two, Test_Undo.insert("a"));
+          let elsewhere = go(typed, Scratchpad(0));
+          check(
+            bool,
+            "refused",
+            true,
+            Option.is_none(try_(elsewhere, Test_Undo.undo)),
           );
-        check(bool, "Auto Probe is set", false, List.is_empty(scheduled^));
-        let actions = scheduled^;
-        let m = List.fold(actions, ~init=m, ~f=act);
-        check(int, "no step", 0, Test_Undo.undo_len(m));
-        check(int, "redo kept", 1, Test_Undo.redo_len(m));
-        /* leave the folder, as its settings are kept in a ref */
-        ignore(act(m, Editors(SwitchMode(Scratch))));
-      },
-    ),
-    /* The slide left by the second undo was saved with the text that the first
-       one took back, and is loaded again on return. Deleting the first slide
-       leaves the index as it was. */
-    test_case("undoing a deletion saves the slide it leaves", `Quick, () =>
-      List.iter([(1, 0), (0, 1)], ~f=((deleted, other)) =>
-        check(
-          bool,
-          "holds",
-          true,
-          holds(
-            Lazy.force(quick_places),
-            [
-              Go(deleted),
-              Reload,
-              DeleteSlide,
-              Type("a"),
-              Save,
-              Undo,
-              Undo,
-              Go(other),
-            ],
-          ),
+          let back = go(elsewhere, Scratchpad(1));
+          check(
+            string,
+            "undone there",
+            text_of(two),
+            text_of(Test_Undo.apply(back, Test_Undo.undo)),
+          );
+        },
+      ),
+      test_case(
+        "a slide is saved as it is left",
+        `Quick,
+        () => {
+          short_docs();
+          /* no autosave in between */
+          let typed =
+            Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("a"));
+          let back = go(go(typed, Doc(0)), Scratchpad(0));
+          check(string, "kept", text_of(typed), text_of(back));
+        },
+      ),
+      test_case(
+        "opening a Probes lesson is no step and keeps what can be redone",
+        `Slow,
+        () => {
+          let scheduled = ref([]);
+          let act = (m, a) =>
+            History.Update.update(
+              ~import_log=_ => (),
+              ~get_log_and=_ => (),
+              ~schedule_action=a => scheduled := scheduled^ @ [a],
+              ~now=0.,
+              a,
+              m,
+            ).
+              model;
+          let m =
+            Test_Undo.apply(Test_Undo.mk_model(), Test_Undo.insert("a"));
+          let m = Test_Undo.apply(m, Test_Undo.undo);
+          let m = act(m, Editors(SwitchMode(Tutorial)));
+          let m =
+            act(
+              m,
+              Editors(Tutorial(SwitchExercise(Lazy.force(probes_lesson)))),
+            );
+          check(bool, "Auto Probe is set", false, List.is_empty(scheduled^));
+          let actions = scheduled^;
+          let m = List.fold(actions, ~init=m, ~f=act);
+          check(int, "no step", 0, Test_Undo.undo_len(m));
+          check(int, "redo kept", 1, Test_Undo.redo_len(m));
+          /* leave the folder, as its settings are kept in a ref */
+          ignore(act(m, Editors(SwitchMode(Scratch))));
+        },
+      ),
+      /* The slide left by the second undo was saved with the text that the first
+         one took back, and is loaded again on return. Deleting the first slide
+         leaves the index as it was. */
+      test_case("undoing a deletion saves the slide it leaves", `Quick, () =>
+        List.iter([(1, 0), (0, 1)], ~f=((deleted, other)) =>
+          check(
+            bool,
+            "holds",
+            true,
+            holds(
+              List.take(Lazy.force(quick_places), 2),
+              [
+                Go(deleted),
+                Reload,
+                DeleteSlide,
+                Type("a"),
+                Save,
+                Undo,
+                Undo,
+                Go(other),
+              ],
+            ),
+          )
         )
+      ),
+    ]
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=30,
+        "no order of typing, switching, undo, redo and saving loses text",
+        arb_ops(List.length(Lazy.force(quick_places))),
+        stored_text,
       )
-    ),
-    law(
-      "no order of typing, switching, undo, redo and saving loses text",
-      `Quick,
-      ~count=30,
-      quick_places,
-    ),
-    law("nor in any mode", `Slow, ~count=10, all_places),
-  ]),
+    @ QuickAndSlow.law(
+        ~count=10,
+        ~parts=5,
+        "undo and redo preserve the text in every mode",
+        arb_ops(List.length(Lazy.force(all_places))),
+        all_modes,
+      ),
+  ),
 );

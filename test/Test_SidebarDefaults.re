@@ -112,6 +112,26 @@ let with_clean_tutorial_state = f => {
   );
 };
 
+/* Switching to Config opens both editors. For the sidebar checks only
+   their mode matters, so give them short saved programs. The full run
+   also exercises the built-in slides. */
+let small_config = () =>
+  if (QuickAndSlow.is_quick_run) {
+    let slides =
+      List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
+        (
+          ConfigurationMode.Model.persistence_key(kind),
+          Some(
+            CellEditor.Model.from_persistent_zipper(
+              ~root=Exp,
+              Haz3lcore.PersistentZipper.of_slide_text("1"),
+            ),
+          ),
+        )
+      );
+    ConfigurationMode.StoreConfig.save((0, slides));
+  };
+
 /* Defaults */
 
 let init_per_mode_defaults = () =>
@@ -135,17 +155,17 @@ let fresh_visit_by_mode = () =>
       default_for,
       fresh.globals.settings,
     );
-    check_all_modes(
-      "Page.Model.reset",
-      default_for,
-      Page.Model.reset().globals.settings,
-    );
-    /* Starting in each mode (as a share link or a saved MODE would) shows
-       that mode's own default. */
+    /* Starting in each other mode (as a share link or a saved MODE would)
+       shows that mode's own default. */
     List.iter(
-      EditorMode.all,
+      List.filter(EditorMode.all, ~f=mode =>
+        !EditorMode.equal(mode, Tutorial)
+      ),
       ~f=mode => {
         HazelDB.kv_clear();
+        if (EditorMode.equal(mode, Config)) {
+          small_config();
+        };
         Editors.StoreMode.save(mode);
         check_page(
           "fresh visit starting in " ++ EditorMode.show(mode),
@@ -157,11 +177,21 @@ let fresh_visit_by_mode = () =>
     );
   });
 
+/* A reset builds every lesson twice, which takes seconds. */
+let reset_by_mode = () =>
+  with_clean_tutorial_state(() =>
+    check_all_modes(
+      "Page.Model.reset",
+      default_for,
+      Page.Model.reset().globals.settings,
+    )
+  );
+
 /* Mode switches */
 
 let scratch_panel_survives_tutorial = () =>
   with_clean_tutorial_state(() => {
-    let scratch = Page.Store.load() |> switch_mode(Scratch);
+    let scratch = OneLessonPage.first() |> switch_mode(Scratch);
     check_page(
       "Scratch starts closed",
       ~mode=Scratch,
@@ -192,7 +222,7 @@ let scratch_panel_survives_tutorial = () =>
 
 let tutorial_closed_survives_scratch = () =>
   with_clean_tutorial_state(() => {
-    let fresh = Page.Store.load();
+    let fresh = OneLessonPage.first();
     /* Clicking the open TaskReference tab closes the sidebar whether or not
        this slide has a reference panel. */
     let tutorial_closed = fresh |> sidebar(SwitchPanel(TaskReference));
@@ -222,8 +252,9 @@ let tutorial_closed_survives_scratch = () =>
 
 let config_round_trip_keeps_both_sidebars = () =>
   with_clean_tutorial_state(() => {
+    small_config();
     let tutorial_settings =
-      Page.Store.load() |> sidebar(SwitchPanel(Settings));
+      OneLessonPage.first() |> sidebar(SwitchPanel(Settings));
     check_page(
       "Tutorial opens Settings",
       ~mode=Tutorial,
@@ -257,7 +288,7 @@ let config_round_trip_keeps_both_sidebars = () =>
 let scratch_documentation_round_trip = () =>
   with_clean_tutorial_state(() => {
     let scratch_probes =
-      Page.Store.load()
+      OneLessonPage.first()
       |> switch_mode(Scratch)
       |> sidebar(SwitchPanel(Probes));
     let documentation = scratch_probes |> switch_mode(Documentation);
@@ -421,34 +452,15 @@ let active_panel_of = (page: Page.Model.t) =>
     ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
   );
 
-let find_lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let find_lesson = title => OneLessonPage.lesson(title);
 
 /* A Tutorial page on one lesson, with TaskReference selected. */
-let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
-  let settings =
-    Settings.Model.init |> with_state(Tutorial, state(TaskReference, show));
-  let globals = Globals.Model.init(~settings, ());
-  let editors: Editors.Model.t =
-    Tutorial({
-      current: 0,
-      exercises: [
-        TutorialMode.Model.of_spec(
-          ~settings=settings.core,
-          ~instructor_mode=false,
-          spec,
-        ),
-      ],
-    });
-  {
-    globals,
-    editors,
-    explain_this: ExplainThisModel.init,
-    selection: Editors.Selection.default_selection(editors),
-  };
-};
+let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t =>
+  OneLessonPage.of_lesson(
+    ~settings=
+      Settings.Model.init |> with_state(Tutorial, state(TaskReference, show)),
+    spec,
+  );
 
 let toggle_show_on_referenceless_tutorial_slide = () =>
   with_clean_tutorial_state(() => {
@@ -543,6 +555,7 @@ let customized =
   |> with_state(Exercises, state(Problems, true))
   |> with_state(Config, state(HelpfulAssistant, true));
 
+/* A saved settings record must load with every field unchanged. */
 let store_round_trip = () => {
   HazelDB.kv_clear();
   Exn.protect(
@@ -554,10 +567,11 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
-        check_all_modes(
-          "saved per-mode sidebars round-trip",
-          mode => state_in(mode, customized),
-          Settings.Store.load(),
+        check(
+          string,
+          "saved settings round-trip",
+          Settings.Store.serialize(customized),
+          Settings.Store.serialize(Settings.Store.load()),
         );
         /* Corrupt data falls back to the defaults rather than throwing */
         HazelDB.kv_save(settings_key, "((not valid sexp");
@@ -583,8 +597,9 @@ let with_sidebar_fields =
     | List(_) => field
     };
   switch (Settings.Store.sexp_of_t(settings)) {
-  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
-  | Atom(_) => fail("settings should serialize to a record")
+  | List([version, List(fields)]) =>
+    List([version, List(List.map(fields, ~f=rewrite))]) |> to_string
+  | _ => fail("expected versioned settings")
   };
 };
 
@@ -595,42 +610,44 @@ let is_by_mode_field = (field: Sexplib.Sexp.t) =>
   | List(_) => false
   };
 
-let legacy_settings_load = () => {
+/* An incompatible sidebar must reset the whole record without throwing. */
+let incompatible_settings = () => {
   HazelDB.kv_clear();
   Exn.protect(
     ~f=
       () => {
-        /* A blob from before per-mode sidebars: one global `show`/`panel`,
-           no `by_mode`. It still loads, keeping its other settings, with
-           every mode at its default sidebar. */
-        let other = {
-          ...Settings.Model.init,
-          captions: false,
-        };
-        HazelDB.kv_save(
-          settings_key,
-          other
+        let data =
+          customized
           |> with_sidebar_fields(fields =>
                Sexplib.Sexp.[
-                 List([Atom("show"), Atom("true")]),
-                 List([Atom("panel"), Atom("Probes")]),
-                 ...List.filter(fields, ~f=f => !is_by_mode_field(f)),
+                 List([Atom("unknown"), Atom("true")]),
+                 ...fields,
                ]
-             ),
-        );
-        let loaded = Settings.Store.load();
+             );
         check(
           bool,
-          "legacy blob keeps other settings",
+          "sidebar changed",
           false,
-          loaded.captions,
+          String.equal(data, Settings.Store.serialize(customized)),
         );
-        check_all_modes(
-          "legacy blob loads per-mode defaults",
-          default_for,
-          loaded,
+        HazelDB.kv_save(settings_key, data);
+        check(
+          string,
+          "incompatible settings load the store default",
+          Settings.Store.serialize(Settings.Store.default()),
+          Settings.Store.serialize(Settings.Store.load()),
         );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
 
+/* Missing modes get defaults, and a saved mode keeps its panel. */
+let partial_settings_load = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
         /* A blob whose by_mode lacks some modes defaults just those */
         HazelDB.kv_save(
           settings_key,
@@ -747,7 +764,7 @@ let disabled_panel_stays_hidden_across_modes = () =>
           active_panel_of(page),
         );
       let opened =
-        Page.Store.load()
+        OneLessonPage.first()
         |> with_settings(set_enabled(true))
         |> switch_mode(Scratch)
         |> sidebar(SwitchPanel(panel));
@@ -787,7 +804,8 @@ let disabled_panel_stays_hidden_across_modes = () =>
 /* Log import */
 
 /* Import a log while `source` is the current mode, with Tutorial's saved
-   sidebar set to `tutorial_saved`. Import resets to Tutorial. */
+   sidebar set to `tutorial_saved`. Import resets to Tutorial, and keeps what
+   only the open page knows (see Test_LivePage). */
 let import_log_from =
     (
       ~source: EditorMode.t,
@@ -795,8 +813,21 @@ let import_log_from =
       ~source_sidebar: Page.Model.t => Page.Model.t,
     )
     : Page.Model.t => {
+  let live: Globals.Live.t = {
+    font_metrics: {
+      row_height: 24.5,
+      col_width: 9.6,
+    },
+    meta_down: true,
+    visible_rows:
+      Some({
+        first: 10,
+        last: 50,
+      }),
+    settings_filter: "probe",
+  };
   let page =
-    Page.Store.load()
+    OneLessonPage.first()
     |> with_settings(s =>
          {
            ...s,
@@ -805,9 +836,10 @@ let import_log_from =
        )
     |> with_settings(with_state(Tutorial, tutorial_saved))
     |> switch_mode(source)
-    |> source_sidebar;
+    |> source_sidebar
+    |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",
@@ -845,6 +877,16 @@ let import_log_from =
     "import resets to Tutorial",
     Tutorial,
     mode_of(imported),
+  );
+  /* The rows were those of another editor. */
+  check(
+    testable(Globals.Live.pp, Globals.Live.equal),
+    "import keeps the live page's state",
+    {
+      ...live,
+      visible_rows: None,
+    },
+    imported.globals.live,
   );
   imported;
 };
@@ -971,7 +1013,7 @@ let highlighting_follows_each_modes_sidebar = () =>
           highlighted(page),
         );
       let scratch =
-        Page.Store.load()
+        OneLessonPage.first()
         |> with_settings(s =>
              {
                ...s,
@@ -1026,7 +1068,7 @@ let unavailable_panel_suppresses_highlighting = () =>
         let check_highlighted = (msg, expected, page) =>
           check(bool, name ++ msg, expected, highlighted(focus(page)));
         let opened =
-          Page.Store.load()
+          OneLessonPage.first()
           |> with_settings(s =>
                set_enabled(
                  true,
@@ -1118,6 +1160,7 @@ let tests = (
       `Quick,
       fresh_visit_by_mode,
     ),
+    test_case("a reset leaves each mode's default", `Slow, reset_by_mode),
     test_case(
       "Scratch's panel survives a trip to Tutorial",
       `Quick,
@@ -1159,9 +1202,14 @@ let tests = (
       store_round_trip,
     ),
     test_case(
-      "legacy and partial settings blobs load",
+      "incompatible settings load the store default",
       `Quick,
-      legacy_settings_load,
+      incompatible_settings,
+    ),
+    test_case(
+      "added modes get their own defaults",
+      `Quick,
+      partial_settings_load,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",
@@ -1173,14 +1221,19 @@ let tests = (
       `Quick,
       disabled_panel_stays_hidden_across_modes,
     ),
+    /* Slow: each import resets the page, which builds every lesson twice. So no
+       quick test imports a log. These two are the only check that it resets to
+       Tutorial with the right sidebar, and the only examples of what it keeps
+       of the open page (its live state: #3400, whose law in Test_LivePage
+       draws log imports in the full run alone). */
     test_case(
       "importing a log keeps Log Control open",
-      `Quick,
+      `Slow,
       log_import_keeps_log_control_open,
     ),
     test_case(
       "importing a log from Exercises keeps the destination sidebar",
-      `Quick,
+      `Slow,
       log_import_from_exercises,
     ),
     test_case(

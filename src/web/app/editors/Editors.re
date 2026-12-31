@@ -29,25 +29,36 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* Viewport culling measures ONE code container (the first cell not opted
-     out via CellEditor ~cull=false) and keeps one row range, so it is only
-     supported when the mode renders a single probe-bearing editor: Code
-     scratchpads and Tutorial (whose instructor-only hidden-tests cell opts
-     out). Drv scratchpads and Exercises render several cells and stay
-     unculled. */
-  let supports_viewport_culling: t => bool =
-    fun
+  /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
+     while automatic probes are on or code waits for evaluation, both of which
+     draw much for each row. The range is measured on ONE code container (the
+     first cell not opted out via CellEditor ~cull=false), so only modes that
+     render a single probe-bearing editor have it: Code scratchpads and
+     Tutorial (whose instructor-only hidden-tests cell opts out). Drv
+     scratchpads and Exercises render several cells and stay unculled. */
+  let tracks_visible_rows = (~settings: Settings.t, model: t): bool => {
+    let tracks = (cell: CellEditor.Model.t) =>
+      !
+        Haz3lcore.AutoProbe.equal(
+          settings.autoprobe_mode,
+          Haz3lcore.AutoProbe.Off,
+        )
+      || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
+    switch (model) {
     | Scratch(m)
     | Documentation(m) =>
       Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
-        | Code(_) => true
+        | Code({ editor, _ }) => tracks(editor)
         | Drv(_) => false
         }
       )
-    | Tutorial(_) => true
+    | Tutorial(m) =>
+      tracks(TutorialsMode.Model.get_current(m).cells.user_impl)
     | Config(_)
-    | Exercises(_) => false;
+    | Exercises(_) => false
+    };
+  };
 
   /* Identity of the editor Page.Update.get_editor returns: stable across
      frames of the same editor, distinct across slides/exercises/modes. For
@@ -116,49 +127,13 @@ module Model = {
   };
 };
 
-/* Legacy-friendly wrapper for the Store.Mode key. Old persisted values
-   may read as "Derivations"; we accept that during deserialization and
-   coerce to Scratch. */
-module StoreMode = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string = Store.key_to_string(Store.Mode);
-  let default = (): Model.mode => Tutorial;
-
-  let serialize = (data: t) => data |> sexp_of_t |> Sexplib.Sexp.to_string;
-
-  let deserialize = (data: string, default: t) =>
-    switch (Sexplib.Sexp.of_string(data)) {
-    | sexp =>
-      switch (t_of_sexp(sexp)) {
-      | m => m
-      | exception _ =>
-        /* Legacy: was "Derivations" or otherwise unparseable; fall back. */
-        switch (sexp) {
-        | Sexplib.Sexp.Atom("Derivations") => Model.Scratch
-        | _ =>
-          print_endline("Could not deserialize " ++ key_string ++ ".");
-          default;
-        }
-      }
-    | exception _ =>
-      print_endline("Could not deserialize " ++ key_string ++ ".");
-      default;
-    };
-
-  let save = (data: t): unit =>
-    HazelDB.kv_save(key_string, serialize(data));
-
-  let load = (): t =>
-    switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
-    | None =>
-      switch (Store.legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default())
-      }
-    };
-};
+module StoreMode =
+  Store.F({
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.mode;
+    let key = Store.Mode;
+    let default = (): t => Tutorial;
+  });
 
 module Store = {
   let scratch_defaults = () => {
@@ -213,7 +188,7 @@ module Store = {
       | Documentation => Model.Documentation(load_documentation(~settings))
       | Tutorial =>
         Model.Tutorial(
-          TutorialsMode.Store.load(~settings, ~instructor_mode)
+          TutorialsMode.Store.load()
           |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
         )
       | Exercises =>
@@ -226,25 +201,51 @@ module Store = {
     };
   };
 
-  let save = (~instructor_mode, model: Model.t) => {
+  let save = (~autosave=false, model: Model.t) => {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
-      ScratchMode.Persist.save_current("scratch", m);
+      ScratchMode.Persist.save_current(~autosave, "scratch", m);
     | Model.Documentation(m) =>
       StoreMode.save(Documentation);
-      ScratchMode.Persist.save_current("doc", m);
+      ScratchMode.Persist.save_current(~autosave, "doc", m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
-      TutorialsMode.Store.save(~instructor_mode, m);
+      TutorialsMode.Store.save(m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
-      ExercisesMode.Store.save(~instructor_mode, m);
+      ExercisesMode.Store.save(m);
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* What leaves the screen is saved. Autosave covers only what is on screen,
+     so this runs wherever `to_` replaces `from` there: after each update
+     below, and on undo and redo. */
+  let save_left = (~from: Model.t, to_: Model.t) =>
+    if (!phys_equal(from, to_)) {
+      switch (from, to_) {
+      | (Scratch(from), Scratch(to_)) =>
+        ScratchMode.Persist.save_left("scratch", ~from, to_)
+      | (Documentation(from), Documentation(to_)) =>
+        ScratchMode.Persist.save_left("doc", ~from, to_)
+      | (Tutorial(from), Tutorial(to_)) =>
+        TutorialsMode.Store.save_left(~from, to_)
+      | (Exercises(from), Exercises(to_)) =>
+        ExercisesMode.Store.save_left(~from, to_)
+      /* Autosave saves every config slide, on screen or not. */
+      | (Config(_), Config(_)) => ()
+      /* `_` is any mode but `from`'s, which the cases above took: that mode is
+         gone from the screen, whatever replaced it. */
+      | (
+          Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+          _,
+        ) =>
+        save(from)
+      };
+    };
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
@@ -270,7 +271,7 @@ module Update = {
     // Exercises
     | Exercises(ExercisesMode.Update.t);
 
-  let update =
+  let update_model =
       (
         ~globals: Globals.t,
         ~schedule_action: t => unit,
@@ -358,10 +359,7 @@ module Update = {
           Model.Config(Store.load_config(~settings=globals.settings.core))
         | Tutorial =>
           Model.Tutorial(
-            TutorialsMode.Store.load(
-              ~settings=globals.settings.core,
-              ~instructor_mode=globals.settings.instructor_mode,
-            )
+            TutorialsMode.Store.load()
             |> TutorialsMode.Model.unpersist(
                  ~settings=globals.settings.core,
                  ~instructor_mode=globals.settings.instructor_mode,
@@ -394,6 +392,35 @@ module Update = {
         ConfigurationMode.Model.switch_config(config_type, config),
       )
       |> return(~historic=false);
+    };
+  };
+
+  let update =
+      (~globals: Globals.t, ~schedule_action, ~schedule_global, action, model) => {
+    let evaluating = Option.is_some(WorkerClient.latest_request^);
+    let updated =
+      update_model(
+        ~globals,
+        ~schedule_action,
+        ~schedule_global,
+        action,
+        model,
+      );
+    Store.save_left(~from=model, updated.model);
+    /* Slide switches cancel the worker during update, before calculate
+       queues the next batch. Even choosing the same slide can cancel it.
+       Any pending cells kept in this mode must ask again when shown. */
+    if (evaluating && Option.is_none(WorkerClient.latest_request^)) {
+      let retry = (cell: CellEditor.Model.t) => {
+        ...cell,
+        result: EvalResult.Model.ask_again(cell.result),
+      };
+      {
+        ...updated,
+        model: Model.map_editors(~cell=retry, updated.model),
+      };
+    } else {
+      updated;
     };
   };
 
@@ -736,12 +763,16 @@ module View = {
 
   let top_bar =
       (~globals: Globals.t, ~inject: Update.t => 'a, ~editors: Model.t) => {
+    let current_mode = Model.mode_string(editors);
     let mode_menu = {
       div(
         ~attrs=[Attr.class_("mode-name"), Attr.title("Toggle Mode")],
         [
           select(
             ~attrs=[
+              /* as in EditorModeView.indicator_select: `selected` on an
+                 option does not move a live select */
+              Attr.string_property("value", current_mode),
               Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
@@ -756,16 +787,7 @@ module View = {
               ~f=
                 s =>
                   EditorModeView.option_view(
-                    String.equal(
-                      switch (editors) {
-                      | Scratch(_) => "Scratch"
-                      | Documentation(_) => "Documentation"
-                      | Tutorial(_) => "Tutorial"
-                      | Exercises(_) => "Exercises"
-                      | Config(_) => "Configuration"
-                      },
-                      s,
-                    ),
+                    String.equal(current_mode, s),
                     s,
                   ),
               [

@@ -58,6 +58,30 @@ let tests = (
         };
       },
     ),
+    /* How its cost grows is checked in bench/scaling ("labeled tuple"). */
+    test_case(
+      "A large tuple with labels is inserted too",
+      `Quick,
+      () => {
+        let code =
+          "let big = ("
+          ++ String.concat(
+               ~sep=", ",
+               List.init(500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
+             )
+          ++ ") in";
+        check(
+          bool,
+          "batch parser accepts this code",
+          true,
+          Option.is_some(FastParse.of_text(~root=Exp, code)),
+        );
+        switch (run_insert_at_program_boundary("?", Before, code)) {
+        | Ok(_) => ()
+        | Error(e) => fail(Action.Failure.show(e))
+        };
+      },
+    ),
     test_case(
       "member comment semicolon is preserved",
       `Quick,

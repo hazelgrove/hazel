@@ -60,7 +60,6 @@ module Store: {
   let key: Store.key;
   let key_string: string;
   let serialize: t => string;
-  let deserialize: (string, t) => t;
   let save: t => unit;
   let reset: unit => t;
   let load: unit => t;
@@ -105,6 +104,7 @@ module Update: {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode

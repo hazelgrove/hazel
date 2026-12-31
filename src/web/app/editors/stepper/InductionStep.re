@@ -49,9 +49,11 @@ let init = (~exp: option(Exp.t)=?, ()) => {
         Editor.Model.mk(
           Zipper.unzip(
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
-            ),
+            )
+            |> ExpToSegment.with_operand_holes,
           ),
           ~root=Exp,
         ),
@@ -167,6 +169,10 @@ module F =
           {
             ...model,
             cases: new_cases,
+            /* The cases that are left have not changed, so nothing else would
+               ask for these again. */
+            is_exhaustive: Calc.Pending,
+            validity: Calc.Pending,
           }
           |> return
         | None => model |> raise_invalid_action
@@ -201,7 +207,7 @@ module F =
     let scrut =
       CodeEditable.Update.calculate(
         ~settings=Calc.get_value(settings),
-        ~ctx=Calc.get_value(ctx).ctx,
+        ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
         ~is_edited=true,
         ~stitch=Fn.id,
@@ -241,7 +247,7 @@ module F =
         };
       Calc.set(self_co_ctx, scrut_co_ctx);
     };
-    let (cases, constraints, validities) =
+    let (cases, pattern_infos, validities) =
       List.map(
         ~f=
           InductionCase.calculate(
@@ -267,7 +273,7 @@ module F =
             | (None, Calc.Calculated(last_exp)) => Some(last_exp)
             | (Some(acc), Calc.Pending) => Some(acc)
             | (Some(acc), Calc.Calculated(last_exp))
-                when Exp.fast_equal(acc, last_exp) =>
+                when Exp.fast_equal_ignoring_list_types(acc, last_exp) =>
               Some(acc)
             | (Some(_), Calc.Calculated(_)) => Some(Exp.fresh(EmptyHole))
             },
@@ -284,14 +290,16 @@ module F =
     let is_exhaustive =
       is_exhaustive
       |> {
-        let.calc constraints = Calc.combine_list(constraints)
+        let.calc pattern_infos = Calc.combine_list(pattern_infos)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let constraints = List.filter_opt(constraints);
+        /* as the patterns were read (InductionCase), a `3` as a Float too */
+        let ctx = SemanticCtx.ctx_for_new_term(ctx);
         Poly.equal(
-          Coverage.check(
-            constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
+          Statics.check_coverage(
+            ~ctx,
+            Typ.normalize(ctx, scrut_ty),
+            List.filter_opt(pattern_infos),
           ).
             exhaustiveness,
           Exhaustive,
@@ -390,6 +398,7 @@ module F =
     let scrut_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Scrut()),
@@ -405,6 +414,7 @@ module F =
               | None => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.scrut,
       );

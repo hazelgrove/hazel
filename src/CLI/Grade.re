@@ -53,8 +53,16 @@ type chapter = list(section);
 let settings = CoreSettings.on; /* Statics and Dynamics on */
 
 let name_to_exercise_export = path => {
-  let all = path |> Yojson.Safe.from_file |> all_of_yojson;
-  all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp;
+  let file = In_channel.read_all(path);
+  try(
+    read(file, all =>
+      all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp
+    )
+  ) {
+  | Web.ExportFormat.Refused =>
+    eprintf("%s\n%!", Web.ExportFormat.message);
+    exit(1);
+  };
 };
 
 /* ---- Code exercises ---- */
@@ -124,7 +132,7 @@ let gen_code_grading_report = (exercise): report => {
 };
 
 let grade_code_exercise = (spec, persistent_state): report => {
-  let spec = unpersist(persistent_state, ~spec, ~instructor_mode=true);
+  let spec = unpersist(persistent_state, ~spec);
   let zipper_spec: p(ZipperBase.t) =
     Web.CodeExercise.map(spec.eds, e => e.state.zipper, e => e.state.zipper);
   { eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on) }

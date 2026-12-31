@@ -33,7 +33,7 @@ module View: {
       ~info_map: Language.Statics.Map.t,
       ~env: Language.Environment.t(Language.Exp.t),
       ~full_exp: Language.Exp.t,
-      ~selected_exp: Language.Exp.t,
+      ~selected_exp: option(Language.Exp.t),
       ~inject: Update.t => Ui_effect.t(unit),
       ~take_focus: Selection.t => Ui_effect.t(unit),
       ~add_axiom_step:

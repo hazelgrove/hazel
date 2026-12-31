@@ -200,7 +200,6 @@ module Settings = {
      only Tutorial opens a sidebar (its task reference). Per-field defaults
      let a blob written before a mode existed still load. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  [@sexp.allow_extra_fields]
   type by_mode = {
     [@sexp.default tutorial_default] [@yojson.default tutorial_default]
     tutorial: panel_state,
@@ -269,15 +268,8 @@ module Settings = {
     );
   };
 
-  /* Extra fields are tolerated so a settings blob written by an older build
-     (which stored the inverse, `debug_collapsed`) still loads instead of
-     failing t_of_sexp and resetting every other setting. Persistence goes
-     through sexp only — see Store.F. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  [@sexp.allow_extra_fields]
   type t = {
-    /* Replaced the single global `show` and `panel`; a blob that still has
-       them loads with every mode at its default sidebar. */
     [@sexp.default init_by_mode] [@yojson.default init_by_mode]
     by_mode,
     problems: problems_settings,

@@ -53,6 +53,7 @@ module Model = {
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -153,13 +154,28 @@ module Model = {
   type persistent = t;
 };
 
-module Store =
-  Store.F({
-    [@deriving (show({ with_path: false }), sexp, yojson)]
+module Store = {
+  include Store.F({
+    [@deriving (show({ with_path: false }), yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
+
+    /* Removing the optional history cap changes both SETTINGS and Export All. */
+    let format = "2";
+    let sexp_of_t = settings =>
+      Sexplib.Sexp.List([Atom(format), Model.sexp_of_persistent(settings)]);
+    let t_of_sexp = (data: Sexplib.Sexp.t) =>
+      switch (data) {
+      | List([Atom(v), settings]) when String.equal(v, format) =>
+        Model.persistent_of_sexp(settings)
+      | _ => failwith("Unsupported Hazel settings format")
+      };
   });
+
+  /* A stale record must not be copied into a current export. */
+  let export = () => serialize(load());
+};
 
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -200,6 +216,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -303,6 +320,14 @@ module Update = {
           core: {
             ...settings.core,
             display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>
@@ -664,6 +689,7 @@ module Update = {
            | ToggleRelativeLineNumbers
            | ShowRowLines
            | ShowIncrementalDeco
+           | ShowImplicitQuantifiers
            | SimpleIndication => true
            },
        );

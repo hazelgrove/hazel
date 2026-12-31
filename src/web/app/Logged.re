@@ -30,10 +30,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  // let sexp = History.Update.sexp_of_t(action);
-
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -54,19 +51,12 @@ module Update = {
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let of_data = (data: string): list((float, History.Update.t)) =>
-          Export.import_just_log(data)
-          |> Sexplib.Sexp.of_string
-          |> Log.Entry.s_of_sexp_opt
-          |> List.filter_opt;
-        let actions = data |> of_data |> Log.flatten_imports(~of_data);
-        let current =
-          History.Model.reset(
-            ~font_metrics=model.current.current.globals.font_metrics, // Keep old font metrics - otherwise it goes weird
-            (),
-          );
-        // Retain log panel after import
+        let actions = Log.read(data);
         let previous = model.current.current;
+        let current = History.Model.reset();
+        let page =
+          Page.Model.keep_environment(~from=previous, current.current);
+        // Retain log panel after import
         let settings = previous.globals.settings;
         let log_control =
           SidebarModel.Settings.current(
@@ -79,7 +69,7 @@ module Update = {
           log_control.show
           && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
             ? SidebarModel.Settings.set_current(
-                ~mode=Editors.Model.mode_of(current.current.editors),
+                ~mode=Editors.Model.mode_of(page.editors),
                 log_control,
                 settings.sidebar,
               )
@@ -87,11 +77,11 @@ module Update = {
         let current = {
           ...current,
           current: {
-            ...current.current,
+            ...page,
             globals: {
-              ...current.current.globals,
+              ...page.globals,
               settings: {
-                ...current.current.globals.settings,
+                ...page.globals.settings,
                 show_log_panel: true,
                 sidebar,
               },
@@ -220,6 +210,17 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    };
+
+  /* Refusal unwinds before saving the page, logging the action, clearing
+     undo or resetting for replay. There is no import dialog in the page. */
+  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+    | ExportFormat.Refused =>
+      Js_of_ocaml.Dom_html.window##alert(
+        Js_of_ocaml.Js.string(ExportFormat.message),
+      );
+      Updated.return_quiet(model);
     };
 
   let calculate =

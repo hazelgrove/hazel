@@ -101,14 +101,21 @@ let cut_number = (~width: int, number: string): string => {
 /* Format a single sample value as text. `max_length` bounds how much of a line
    the value takes up, so it is measured in display columns. A value too long
    for it is cut at its end, but a number that is cut still shows its size. */
-let format_value = (~max_length: int=50, value: Exp.t): string => {
+let format_value =
+    (~ctx=ExpToSegment.in_scope_everywhere, ~max_length: int=50, value: Exp.t)
+    : string => {
   let seg =
     ExpToSegment.exp_to_segment(
+      ~ctx,
       ~settings={
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_unknown_as_hole: false,
         use_literal_lexemes: false,
         hole_tiles: false,
+        /* Text probes (the CLI, agent tools) print as the CLI does: with
+           the "Implicit quantifiers" setting off, so without the `typfun`s
+           implicit quantification inserts. */
+        show_implicit_quantifiers: false,
       },
       value |> DHExp.strip_ascriptions,
     );
@@ -167,6 +174,7 @@ let get_empty_status =
 let format_probe_values =
     (
       ~window: Sample.Window.mode,
+      ~info_map,
       ~probe_map: Sample.Map.t,
       probe_ids: list(Id.t),
     )
@@ -187,9 +195,10 @@ let format_probe_values =
         | Many => 5
         };
       let selected = List.take(samples, max_samples);
+      let ctx = ExpToSegment.context_at(probe_id, info_map);
       let formatted =
         List.map(
-          ~f=(s: Sample.t) => format_value(~max_length=40, s.value),
+          ~f=(s: Sample.t) => format_value(~ctx, ~max_length=40, s.value),
           selected,
         );
       switch (formatted) {
@@ -215,6 +224,7 @@ let of_segment =
     (
       ~projector_to_segment: Base.projector => Segment.t=Triggers.projector_to_invoke,
       ~window: Sample.Window.mode=Single,
+      ~info_map=Statics.Map.empty,
       ~probe_map: Sample.Map.t,
       ~refractors: Zipper.Refractor.RefractorList.t,
       segment: Segment.t,
@@ -261,7 +271,12 @@ let of_segment =
               | None => line
               | Some(probe_ids) =>
                 let values =
-                  format_probe_values(~window, ~probe_map, probe_ids);
+                  format_probe_values(
+                    ~window,
+                    ~info_map,
+                    ~probe_map,
+                    probe_ids,
+                  );
                 line ++ values;
               }
             },
@@ -277,6 +292,7 @@ let of_zipper =
     (
       ~projector_to_segment: Base.projector => Segment.t=Triggers.projector_to_invoke,
       ~window: Sample.Window.mode=Single,
+      ~info_map=Statics.Map.empty,
       ~probe_map: Sample.Map.t,
       zipper: Zipper.t,
     )
@@ -286,6 +302,7 @@ let of_zipper =
   of_segment(
     ~projector_to_segment,
     ~window,
+    ~info_map,
     ~probe_map,
     ~refractors,
     segment,

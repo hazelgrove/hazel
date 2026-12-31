@@ -175,7 +175,7 @@ let of_action =
   | AdjustIndent(d, AtBoundary) => caret_edit(Erased(d))
   | Move(_)
   | Select(_)
-  | Unselect(_)
+  | Unselect
   /* A click on a projector, or a caret move into one */
   | Project(Focus(_)) =>
     Some({

@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis
@@ -11,6 +10,16 @@ type key =
   | CurrentDerivation
   | Derivation(Haz3lcore.Id.t);
 let key_to_string: key => string;
+module Slides:
+  (Slide: {
+     type t;
+   }) =>
+   {
+    /* Only for transformations that leave the persisted state unchanged. */
+    let map_caches: (list(Slide.t), ~f: Slide.t => Slide.t) => list(Slide.t);
+    let off_screen_unsaved:
+      (~from: (int, list(Slide.t)), (int, list(Slide.t))) => list(Slide.t);
+  };
 module F:
   (
     STORE_KIND: {
@@ -31,7 +40,6 @@ module F:
     });
     let key_string: string;
     let serialize: t => string;
-    let deserialize: (string, t) => t;
     let save: t => unit;
     let reset: unit => t;
     let load: unit => t;

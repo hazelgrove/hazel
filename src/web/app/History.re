@@ -16,8 +16,8 @@ let slim_editor = (e: Haz3lcore.Editor.t): Haz3lcore.Editor.t => {
 };
 
 /* Dropping results keeps what is shown without being calculated again: test
-   results (EvalResult.Model.drop_results) and the editor of a proof step with
-   an open box (StepperBase.Stepper.drop_caches). */
+   results (EvalResult.Model.drop_results) and proof selections
+   (StepperBase.Stepper.drop_caches). */
 let slim_cell =
     (~drop_results: bool, c: CellEditor.Model.t): CellEditor.Model.t => {
   editor: {
@@ -25,7 +25,10 @@ let slim_cell =
     statics: drop_results ? Haz3lcore.CachedStatics.empty : c.editor.statics,
     dynamics: drop_results ? Language.Dynamics.Map.empty : c.editor.dynamics,
   },
-  result: drop_results ? EvalResult.Model.drop_results(c.result) : c.result,
+  result:
+    drop_results
+      ? EvalResult.Model.drop_results(c.result)
+      : EvalResult.Model.ask_again(c.result),
 };
 
 /* Slim every editor and cell in the page through one mode-agnostic pass.
@@ -78,8 +81,8 @@ module Model = {
     tail: None,
   };
 
-  let reset = (~font_metrics=?, ()) => {
-    current: Page.Model.reset(~font_metrics?, ()),
+  let reset = () => {
+    current: Page.Model.reset(),
     undo_stack: [],
     redo_stack: [],
     tail: None,
@@ -110,34 +113,14 @@ let push_entry =
 module Update = {
   open Updated;
 
-  /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
-  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
-    let (f, g) = (from.globals, state.globals);
-    let visible_rows =
-      String.equal(
-        Editors.Model.editor_key(from.editors),
-        Editors.Model.editor_key(state.editors),
-      )
-        ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
-    && Bool.equal(f.meta_down, g.meta_down)
-    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
-      ? state
-      : {
-        ...state,
-        globals: {
-          ...g,
-          font_metrics: f.font_metrics,
-          meta_down: f.meta_down,
-          visible_rows,
-        },
-      };
+  /* Undo and redo replace the page without Editors.Update.update. What the
+     worker still evaluates is of the page left, and would be shown on this
+     one. */
+  let restore = (~from: Model.state, state: Model.state): Model.state => {
+    WorkerClient.cancel();
+    SampleAnchor.restore_focus();
+    Editors.Store.save_left(~from=from.editors, state.editors);
+    Page.Model.keep_environment(~from, state);
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -153,6 +136,19 @@ module Update = {
       Editors.Model.editor_key(current.editors),
     );
 
+  /* Leaving a cell ends the run even if the user comes straight back.
+     A hover or worker reply can update the page without moving the caret. */
+  let continues = (m: Model.t, next: Updated.t(Model.state)) =>
+    switch (m.tail, m.undo_stack, next.edit) {
+    | (Some(_), [entry, ..._], None) =>
+      Poly.equal(m.current.selection, next.model.selection)
+      && (
+        phys_equal(m.current.editors, next.model.editors)
+        || same_slide(entry.model, next.model)
+      )
+    | _ => false
+    };
+
   let navigate = (~focus, ~undo, model: Model.t): Updated.t(Model.t) => {
     let (source, destination) =
       undo
@@ -162,8 +158,7 @@ module Update = {
     | [{ model: entry, _ } as x, ...rest]
         when same_slide(entry, model.current) =>
       Haz3lcore.FocusEffect.restore(entry.focus);
-      let current = keep_environment(~from=model.current, entry.state);
-      Page.Store.save_left(~left=model.current, current);
+      let current = restore(~from=model.current, entry.state);
       let left =
         Model.{
           state: slim(model.current),
@@ -214,6 +209,28 @@ module Update = {
     switch (action) {
     | Globals(Undo) => navigate(~focus, ~undo=true, model)
     | Globals(Redo) => navigate(~focus, ~undo=false, model)
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          undo_stack: [],
+          redo_stack: [],
+          tail: None,
+        },
+      };
     | action =>
       let current =
         Page.Update.update(
@@ -274,8 +291,7 @@ module Update = {
           model: {
             ...model,
             current: current.model,
-            /* a caret move */
-            tail: Option.is_some(current.edit) ? None : model.tail,
+            tail: continues(model, current) ? model.tail : None,
           },
         };
       };

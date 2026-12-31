@@ -1,0 +1,5 @@
+(library
+ (name buildInfoFixed)
+ (implements buildInfo)
+ (preprocess
+  (pps ppx_fuse_fun)))

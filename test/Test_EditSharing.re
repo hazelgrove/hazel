@@ -145,6 +145,7 @@ let grout = (shape: Grout.shape): Piece.t =>
   Grout({
     id: Id.mk(),
     shape,
+    spaces: 0,
   });
 let reboxed = (p: Piece.t): Piece.t =>
   switch (p) {
@@ -153,6 +154,43 @@ let reboxed = (p: Piece.t): Piece.t =>
   | Secondary(w) => Secondary(w)
   | Projector(pr) => Projector(pr)
   };
+
+/* Sharing cannot change any field, including ids and spaces on a hole. */
+let exact_edit = (edited, shared) => Poly.equal(edited, shared);
+
+/* Pieces outside the edit retain their identity, as does the list after it. */
+let untouched = (left, right, shared) => {
+  let (prefix, suffix) = List.split_n(shared, List.length(left));
+  List.equal(phys_equal, prefix, left)
+  && phys_equal(List.drop(suffix, 1), right);
+};
+
+let hole_edits = (case: Test_MapPieceIdentity.Case.t) => {
+  let z = Test_MapPieceIdentity.Case.zipper(case);
+  let (pre, right) = z.relatives.siblings;
+  let hole = Grout.mk(Convex);
+  let left = pre @ [Piece.Grout(hole)];
+  let old = left @ right;
+  let edited = List.map(left @ [grout(Concave), ...right], ~f=reboxed);
+  let shared = Segment.shared(old, edited);
+  let spaced =
+    pre
+    @ [
+      Piece.Grout({
+        ...hole,
+        spaces: 1,
+      }),
+      ...right,
+    ];
+  if (!exact_edit(spaced, Segment.shared(old, spaced))
+      || !exact_edit(edited, shared)) {
+    QCheck.Test.fail_report("exact_edit");
+  };
+  if (!untouched(left, right, shared)) {
+    QCheck.Test.fail_report("untouched");
+  };
+  true;
+};
 
 let tests = (
   "EditSharing",
@@ -207,7 +245,15 @@ let tests = (
               bool,
               name ++ ", reassociate",
               true,
-              phys_equal(Reassociate.go(z), z),
+              phys_equal(
+                Reassociate.go(
+                  ~was=Zipper.unselect_and_zip(z),
+                  ~join=true,
+                  ~root=Exp,
+                  z,
+                ),
+                z,
+              ),
             );
           },
         );
@@ -223,7 +269,7 @@ let tests = (
           bool,
           "new constructors around the same tiles",
           true,
-          phys_equal(Segment.keep(~old, List.map(old, ~f=reboxed)), old),
+          phys_equal(Segment.shared(old, List.map(old, ~f=reboxed)), old),
         );
         /* replace the parentheses by a changed copy with the same id */
         let changed =
@@ -237,7 +283,7 @@ let tests = (
             | p => reboxed(p)
             }
           );
-        let kept = Segment.keep(~old, changed);
+        let kept = Segment.shared(old, changed);
         check(bool, "the same program", true, Segment.equal(changed, kept));
         check(
           int,
@@ -266,7 +312,7 @@ let tests = (
         let without = l @ r;
         let with_ = l @ [g, ...r];
         let check_keep = (name, ~old, seg: Segment.t) => {
-          let kept = Segment.keep(~old, List.map(seg, ~f=reboxed));
+          let kept = Segment.shared(old, List.map(seg, ~f=reboxed));
           check(
             bool,
             name ++ ": the same program",
@@ -285,5 +331,12 @@ let tests = (
         check_keep("replaced", ~old=with_, l @ [g', ...r]);
       },
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=80,
+      "sharing preserves edits and the objects around them",
+      Test_MapPieceIdentity.Case.arb,
+      hole_edits,
+    ),
 );

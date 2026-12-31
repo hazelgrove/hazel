@@ -20,19 +20,13 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_fst(~f=List.concat)
   |> Tuple2.map_snd(~f=List.concat);
 
-let ptr_eq = ((l, r): t, (l', r'): t): bool =>
-  Segment.ptr_eq(l, l') && Segment.ptr_eq(r, r');
-
-/* Segment.keep on each side */
-let keep = (~old as (pre, suf): t, (pre', suf'): t): t => (
-  Segment.keep(~old=pre, pre'),
-  Segment.keep(~old=suf, suf'),
+let shared = ((l, r): t, (x, y): t): t => (
+  Segment.shared(l, x),
+  Segment.shared(r, y),
 );
 
 let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
-  Segment.remold(zip(sibs), s)
-  |> unzip(List.length(pre))
-  |> keep(~old=sibs);
+  Segment.remold(zip(sibs), s) |> unzip(List.length(pre)) |> shared(sibs);
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
@@ -80,13 +74,15 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
- * first so each shard can be matched independently. */
-let rescan = ((pre, suf) as sibs: t): t => {
+ * first so each shard can be matched independently. None if nothing was
+ * converted: reassembling would only undo the split. */
+let rescan = ((pre, suf): t): option(t) => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined) |> keep(~old=sibs);
+  let split = pre @ suf;
+  let combined = Segment.rescan(split);
+  phys_equal(combined, split)
+    ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };
 
 let regrout = ((pre, suf): t) => {
