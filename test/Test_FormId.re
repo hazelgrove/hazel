@@ -181,6 +181,7 @@ let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   let name = case_name(sort, label);
   let (id, stored) = Form.classify_label(sort, label);
   check(label_testable, "label: " ++ name, label, Form.label_of(id));
+  check(int, "arity: " ++ name, List.length(label), Form.arity(id));
   /* TokInfix is a backup mold, so it is classified only where the token
      has no form of its own at the sort. Var-shaped delimiter prefixes
      never reach it (Var/TyVar/TyVarP cover all the IDP sorts), but the

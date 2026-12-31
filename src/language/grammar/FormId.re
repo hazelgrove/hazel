@@ -48,7 +48,9 @@ type atomic_form =
  * prefix `+` = SumSingle). Within a family, (out sort -> mold) is a
  * function, so (family, sort) determines a mold; the family
  * invariants are machine-checked in test/Test_FormId.re. */
-[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+[@deriving
+  (show({ with_path: false }), sexp, yojson, eq, enumerate, variants)
+]
 type family =
   | TypeArrow
   | CellJoin
@@ -265,6 +267,29 @@ let label_of_family: family => FormLabel.t =
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]
   | SigModule => ["module"];
+
+/* The enumeration and the rank both come from the declaration.
+   Keep the integer local to the table, never in saved programs. */
+let by_family = f => {
+  let table =
+    List.mapi(
+      all_of_family,
+      ~f=(i, family) => {
+        assert(Variants_of_family.to_rank(family) == i);
+        f(family);
+      },
+    )
+    |> Array.of_list;
+  family => table[Variants_of_family.to_rank(family)];
+};
+
+let arity: t => int = {
+  let count = by_family(f => List.length(label_of_family(f)));
+  fun
+  | Compound(f) => count(f)
+  | Tok(_)
+  | TokInfix(_) => 1;
+};
 
 let label_of: t => FormLabel.t =
   fun

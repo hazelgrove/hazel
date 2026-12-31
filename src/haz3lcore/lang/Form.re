@@ -375,12 +375,14 @@ let same_label_rank = (fam: family, out: Sort.t): int =>
   | _ => 0
   };
 
+let defs_of = by_family(defs_of_rows);
+
 /* The flat form table: every family's rows, in family declaration
  * order. This order is immaterial (see same_label_rank); consumers
  * needing candidate order go through compound_defs. */
 let forms: list((family, def)) =
   List.concat_map(
-    ~f=fam => defs_of_rows(fam) |> List.map(~f=def => (fam, def)),
+    ~f=fam => defs_of(fam) |> List.map(~f=def => (fam, def)),
     all_of_family,
   );
 
@@ -1047,26 +1049,6 @@ let base_candidates: FormLabel.t => list((t, Mold.t)) = {
 let base_molds = (label: FormLabel.t): list(Mold.t) =>
   base_candidates(label) |> List.map(~f=snd);
 
-/* Rows, labels, and (family, out-sort) molds are built once at
- * startup; accessors below are single table lookups. defs_tbl groups
- * the flat table by family (rows in defs_of_rows order). */
-let defs_tbl: Hashtbl.t(family, list(def)) = {
-  let tbl = Hashtbl.Poly.create(~size=128, ());
-  List.iter(
-    ~f=
-      f =>
-        Hashtbl.set(
-          tbl,
-          ~key=f,
-          ~data=
-            forms |> List.filter(~f=((g, _)) => g == f) |> List.map(~f=snd),
-        ),
-    all_of_family,
-  );
-  tbl;
-};
-let defs_of = (fam: family): list(def) => Hashtbl.find_exn(defs_tbl, fam);
-
 let unmolded_mold = (label: FormLabel.t, sort: Sort.t): Mold.t =>
   switch (label) {
   | [t]
@@ -1116,41 +1098,33 @@ let fallback_mold_of_family = (fam: family, ~want_drv: bool): Mold.t => {
   };
 };
 
-let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
-  let tbl = Hashtbl.Poly.create(~size=512, ());
-  List.iter(
-    ~f=
-      f => {
-        List.iter(
-          ~f=
-            (def: def) =>
-              if (!Hashtbl.mem(tbl, (f, def.mold.out))) {
-                Hashtbl.set(tbl, ~key=(f, def.mold.out), ~data=def.mold);
-              },
-          defs_of(f),
-        );
-        /* Cache the Sort.Any fallback (the stored sort for misplaced
-         * compounds) at startup so Tile.mold is a single table lookup
-         * and row-less multi-token families fail at startup. */
-        if (!Hashtbl.mem(tbl, (f, Sort.Any))) {
-          let any_mold =
-            f == Parens
-              ? Mold.mk_op(Sort.Any, [Sort.Any])
-              : fallback_mold_of_family(f, ~want_drv=false);
-          Hashtbl.set(tbl, ~key=(f, Sort.Any), ~data=any_mold);
-        };
-      },
-    all_of_family,
-  );
-  tbl;
-};
+/* Look only at the rows of this family. As in classification,
+   the first declared row wins. Check the fallback at startup. */
+let compound_mold =
+  by_family(fam => {
+    let defs = defs_of(fam);
+    let any =
+      fam == Parens
+        ? Mold.mk_op(Sort.Any, [Sort.Any])
+        : fallback_mold_of_family(fam, ~want_drv=false);
+    let rec find = (sort, defs: list(def)) =>
+      switch (defs) {
+      | [{ mold, _ }, ...rest] =>
+        Sort.equal(mold.out, sort) ? mold : find(sort, rest)
+      | [] when fam == Parens && !Sort.equal(sort, Any) =>
+        Mold.mk_op(sort, [sort])
+      | [] when Sort.is_drv(sort) =>
+        fallback_mold_of_family(fam, ~want_drv=true)
+      | [] => any
+      };
+    sort => find(sort, defs);
+  });
 
 /* The mold of a form at the tile's stored sort. By case:
  * - Compound with a family row whose out sort matches the requested
- *   sort: that row (preferred via family_mold_tbl lookup).
+ *   sort: that row.
  * - Compound, no row matching the requested sort (in particular
- *   sort=Any always: no form has out=Any; cached in family_mold_tbl
- *   under (fam, Any) at startup):
+ *   sort=Any always: no form has out=Any):
  *   - Parens: wraps one child at the requested sort.
  *   - multi-token family: falls back to the first declared row in the
  *     requested language layer (non-Drv for non-Drv / Sort.Any requests
@@ -1168,28 +1142,7 @@ let family_mold_tbl: Hashtbl.t((family, Sort.t), Mold.t) = {
  * - TokInfix: the InfixDelimiterPrefix bin, uniformly at any sort. */
 let mold_of = (f: t, sort: Sort.t): Mold.t =>
   switch (f) {
-  | Compound(fam) =>
-    /* Prefer the row whose out sort matches the requested sort; when no
-     * row matches, fall back to the first row in the requested layer
-     * (cached under Sort.Any for non-Drv sorts). */
-    switch (Hashtbl.find(family_mold_tbl, (fam, sort))) {
-    | Some(mold) => mold
-    /* parens wrap one child at every sort, but the family table only
-     * registers rows at the grammar's declared sorts (plus Any); the
-     * childless fallback would crash parenthesize at unregistered
-     * sorts (Test_MakeTerm parenthesize-at-Any regression) */
-    | None when fam == Parens => Mold.mk_op(sort, [sort])
-    | None =>
-      if (Sort.is_drv(sort)) {
-        fallback_mold_of_family(fam, ~want_drv=true);
-      } else {
-        /* Non-Drv fallback matches the cached Sort.Any entry */
-        Hashtbl.find_exn(
-          family_mold_tbl,
-          (fam, Sort.Any),
-        );
-      }
-    }
+  | Compound(fam) => compound_mold(fam, sort)
   | Tok(t) =>
     switch (
       List.find(

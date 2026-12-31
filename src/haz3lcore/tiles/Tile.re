@@ -20,8 +20,12 @@ let mold = (t: t): Mold.t => {
   Form.mold_of(t.form, t.sort);
 };
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
-let arity = (t: t): int => List.length(label(t));
-let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
+let arity = (t: t): int => Form.arity(t.form);
+let token = (t: t, i: int): Token.t =>
+  switch (i, label(t)) {
+  | (0, [first, ..._]) => first
+  | (_, tokens) => List.nth_exn(tokens, i)
+  };
 /* The token of a single-token tile */
 let single_token = (t: t): option(Token.t) =>
   switch (label(t)) {
@@ -110,7 +114,11 @@ let is_body_introducing_shard = (shard: t): bool =>
   | _ => false
   };
 
-let is_complete = (t: t) => arity(t) == List.length(t.shards);
+let is_complete = (t: t) =>
+  switch (t.shards) {
+  | [_] => arity(t) == 1
+  | shards => arity(t) == List.length(shards)
+  };
 
 let l_shard = t => OptUtil.get_or_raise(Empty_tile, List.hd(t.shards));
 let r_shard = t => OptUtil.get_or_raise(Empty_tile, List.last(t.shards));

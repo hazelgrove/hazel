@@ -127,6 +127,8 @@ type t =
   | Compound(family)
   | Tok(Token.t)
   | TokInfix(Token.t);
+let by_family: (family => 'a, family) => 'a;
+let arity: t => int;
 let label_of_family: family => FormLabel.t;
 let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;
