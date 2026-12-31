@@ -63,7 +63,30 @@ def report(path, status):
         raise Incomplete("the report disagrees with its failure counts")
     if not cases or status != int(failed > 0):
         raise Incomplete(f"the runner exited {status} with {failed} reported failures")
-    return cases
+    return by_law(cases)
+
+
+def by_law(cases):
+    """As in report-extended.js, all numbered parts share one key.
+    A sharded missed aim is an extra failure at the unnumbered name."""
+    parts = {}
+    laws = {}
+    for (group, name), detail in cases.items():
+        part = re.search(r" \((\d+)/(\d+)\)$", name)
+        key = (group, name[:part.start()] if part else name)
+        if part:
+            i, count = map(int, part.groups())
+            expected, seen = parts.setdefault(key, (count, set()))
+            if count != expected or not 1 <= i <= count or i in seen:
+                raise Incomplete(f"inconsistent parts for {key}")
+            seen.add(i)
+        failures = laws.setdefault(key, [])
+        if detail is not None:
+            failures.append(detail)
+    for key, (count, seen) in parts.items():
+        if len(seen) != count:
+            raise Incomplete(f"missing parts for {key}")
+    return {key: "\n\n".join(details) or None for key, details in laws.items()}
 
 
 def command(seed, key):
@@ -83,7 +106,7 @@ def run_laws(root, seed, key=None):
         log = Path(tmp) / "run.log"
         # A full draw of all laws took 51 minutes with two workers.
         # Keep the shorter limit for a single replay. The workflow also
-        # bounds the whole comparison, including builds, at 60 minutes.
+        # bounds the whole comparison, including builds, at 95 minutes.
         limit = "15m" if key else "55m"
         # Stop the whole process group, including any Node shards.
         with log.open("w") as out:
@@ -126,10 +149,34 @@ def build_base(sha):
 
 
 def supply_runner(root):
-    if not (root / "test/LawCases.re").exists():
-        for name in ("LawCases.re", "QuickAndSlow.re", "SuiteRunner.re", "SuiteShard.re", "dune"):
-            shutil.copyfile(Path(__file__).resolve().parents[1] / "test" / name,
-                            root / "test" / name)
+    target = root / "test"
+    if (target / "LawCases.re").exists():
+        return
+    tooling = Path(__file__).resolve().parents[1] / "test"
+    # A branch can have its own generators, counts and QuickAndSlow helpers.
+    # Install the selector at the two registration sites, never replace those
+    # definitions. Refuse a runner with a different layout.
+    def insert(name, before, after):
+        path = target / name
+        text = path.read_text()
+        if text.count(before) != 1:
+            raise Incomplete(f"cannot install the law selector in {path}")
+        path.write_text(text.replace(before, after))
+
+    case = "(slow_name, `Slow, reported(i, slow_name, share))"
+    insert("QuickAndSlow.re", case, f"LawCases.register(~full, {case})")
+    insert("SuiteRunner.re", "  keep_shard(suites)", "  LawCases.select(name, suites) |> keep_shard")
+    insert("SuiteShard.re", "List.filter_map(draw_variables,",
+           'List.filter_map(["HAZEL_TEST_LAWS", ...draw_variables],')
+    # Keep the revision's own libraries and build rules.
+    setup, found, _ = (tooling / "dune").read_text().partition("; The test modules")
+    if not found:
+        raise Incomplete("cannot locate the lawCases library")
+    insert("dune", "(include_subdirs unqualified)", setup)
+    insert("dune", r"(modules :standard \ ", r"(modules :standard \ LawCases ")
+    insert("dune", "(:standard -open Core))", "(:standard -open Core -open LawCases))")
+    insert("dune", "(libraries\n  core", "(libraries\n  core\n  lawCases")
+    shutil.copyfile(tooling / "LawCases.re", target / "LawCases.re")
 
 
 def decide(key, parent, dev):

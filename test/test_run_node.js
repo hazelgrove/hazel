@@ -722,9 +722,13 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
   assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
 });
 
-test('a maximum that is exceeded fails the whole law', runner, () => {
+test('a split law checks its maximum across all parts, both in the PR run and on replay', runner, () => {
   for (const shards of [1, 2]) {
-    const { status, stdout, stderr } = runLaw(shards, 'at most 4');
+    const which = shards === 1 ? 'HazelTests.Laws :: a law, more' : 'all';
+    const { status, stdout, stderr, xml } =
+      runLaw(shards, 'at most 4', [], { HAZEL_TEST_LAWS: which });
+    // Only the three slow parts. Shards add a separate failure for the missed aim.
+    assert.equal(parse(xml).counts.tests, shards === 1 ? 3 : 4);
     assert.equal(status, 1);
     assert.match(stdout + stderr, /7 of 15 even, expected at most 4 in 10/);
     assert.equal(runLaw(shards, 'at most 5').status, 0);

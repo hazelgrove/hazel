@@ -246,14 +246,19 @@ which only failing ones are shown.
 
 ### 5. The Random Seed on a Pull Request
 
-When enabled, **Random laws, seed N** tries just the QCheck laws at their
-usual counts. For a paired law it runs only the full count. Rerunning the job draws the same cases. The fixed run at seed
-42 still blocks as before. Copy the command under the shrunk program in the
+When the workflow in `bench/pr_laws_workflows.patch` is installed,
+**Random laws, seed N** tries just the QCheck laws at their usual counts.
+It runs each full law once, including all its parts. Laws marked `~fixed`
+keep their own seed. Rerunning the job draws the same cases. The fixed
+run at seed 42 still blocks as before. Copy the command under the shrunk program in the
 job summary to replay a failure, or run
 `QCHECK_SEED=N HAZEL_TEST_LAWS=all ./run_tests` to try the whole seed.
 
-An old fault also failed at the merge base with `dev`. It leaves your check
-green. CI files it once in the **Extended Tests** issues. Forks get the
+CI replays each failing law by suite and name at the merge base. A new
+or newly failing law fails the check, as does an incomplete comparison.
+A law that already failed there leaves the check green, even when the two
+counterexamples differ. CI reports failures confirmed on `dev` through
+the **Extended Tests** issues. Forks get the
 summary and artifact only, so check for an open issue and file one if
 missing. A failure inherited only from a stacked PR's parent belongs on
 that parent branch.

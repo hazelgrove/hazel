@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
-index ce1f164a82..99066d403d 100644
+index e9884603e3..02b9e7f2c5 100644
 --- a/.github/workflows/checks.yml
 +++ b/.github/workflows/checks.yml
-@@ -67,7 +67,9 @@ jobs:
+@@ -77,7 +77,9 @@ jobs:
        # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
        # passes. Here because the toolchain setup provides node.
        - name: Test the CI check planner
@@ -10,52 +10,15 @@ index ce1f164a82..99066d403d 100644
 +        run: |
 +          node --test .github/scripts/plan-checks.test.js
 +          python3 -m unittest discover -s bench -p test_pr_laws.py
-
+ 
        # Offline and about a second; stubs bisect-ppx-report and needs node.
        - name: Test the coverage report script
-diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
-index d36a995f0c..c96b061cf9 100644
---- a/.github/workflows/ci.yml
-+++ b/.github/workflows/ci.yml
-@@ -12,7 +12,8 @@ on:
-       - "gh-readonly-queue/**"
-       # Working branches: no run, so a pull request whose head is one of these
-       # (in this repository) would never get its required checks. Keep the list
--      # in step with deploy.yml.
-+      # in step with deploy.yml, which also ignores mm/queue/**: those are
-+      # merges on trial, pushed to be checked here.
-       - "finish/**"
-       - "**.partial-*"
-       - "mm/suggested/**"
-diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
-index ea32131d9c..10b4f1eb46 100644
---- a/.github/workflows/deploy.yml
-+++ b/.github/workflows/deploy.yml
-@@ -4,7 +4,8 @@
- #
- # Forks never reach this workflow, since a fork's pushes happen in the fork.
- # Merge-queue branches are excluded because a speculative merge commit must not
--# be published as a preview. Working branches (listed below) get none either.
-+# be published as a preview. That goes for mm's queue branches (mm/queue/**)
-+# too. Working branches (listed below) get none either.
- #
- # This job's release build is also the only thing that links src/web's `main`
- # and `worker` js_of_ocaml executables. The checks in ci.yml type-check without
-@@ -16,6 +17,8 @@ on:
-   push:
-     branches-ignore:
-       - "gh-readonly-queue/**"
-+      # Merges that mm tests ahead of a landing. ci.yml has to check these.
-+      - "mm/queue/**"
-       # Working branches get no preview. Keep the list in step with ci.yml's,
-       # where it also means that they get no required checks.
-       - "finish/**"
 diff --git a/.github/workflows/extended-tests.yml b/.github/workflows/extended-tests.yml
 index efd2bdc27f..7fc1fb6662 100644
 --- a/.github/workflows/extended-tests.yml
 +++ b/.github/workflows/extended-tests.yml
 @@ -42,50 +42,10 @@ concurrency:
-
+ 
  jobs:
    Plan:
 -    name: Choose the seeds
@@ -106,7 +69,7 @@ index efd2bdc27f..7fc1fb6662 100644
 +    with:
 +      seed: ${{ inputs.seed || '' }}
 +      factor: ${{ inputs.factor || '' }}
-
+ 
    Extended:
      name: Extended property tests, seed ${{ matrix.run.seed }}
 @@ -214,6 +174,10 @@ jobs:
@@ -120,39 +83,24 @@ index efd2bdc27f..7fc1fb6662 100644
      name: Report the failures
      needs: [Plan, Extended]
      if: >-
-diff --git a/.github/workflows/pre-land-full-tests.yml b/.github/workflows/pre-land-full-tests.yml
-index d478fd8aad..f3bc92cd96 100644
---- a/.github/workflows/pre-land-full-tests.yml
-+++ b/.github/workflows/pre-land-full-tests.yml
-@@ -1,16 +1,133 @@
--# Manually dispatched pre-land full test suite (used by Mergemageddon's
--# merge.preLandWorkflows before merging a PR into dev). Runs only `Full tests`
--# (Static checks and Fast checks already ran on the PR push).
-+# Manual pre-land runs (Mergemageddon) keep the full, fixed-seed gate.
-+# On the PR itself, run just the extra seed. Never give this a Full tests
-+# check name: the planner could reuse it instead of a full run in the queue.
- name: Pre-land full tests
-
- on:
-   workflow_dispatch:
+diff --git a/.github/workflows/pr-laws.yml b/.github/workflows/pr-laws.yml
+new file mode 100644
+index 0000000000..296663f291
+--- /dev/null
++++ b/.github/workflows/pr-laws.yml
+@@ -0,0 +1,120 @@
++# Keep the manual Full tests gate separate. The queue reuses its result.
++name: PR property tests
++
++on:
 +  pull_request:
 +    types: [opened, synchronize, reopened, edited]
-
- jobs:
-   checks:
-+    if: github.event_name == 'workflow_dispatch'
-     uses: ./.github/workflows/checks.yml
-     with:
-       run-static: false
-       run-fast: false
-       run-full: true
-       upload-coverage: false
 +
++permissions: {}
++
++jobs:
 +  seed:
-+    # Switch false to true once the known failures are fixed.
-+    if: >-
-+      false && github.event_name == 'pull_request' &&
-+      (github.event.action != 'edited' || github.event.changes.base)
++    if: github.event.action != 'edited' || github.event.changes.base
 +    uses: ./.github/workflows/qcheck-seeds.yml
 +
 +  laws:
@@ -162,7 +110,7 @@ index d478fd8aad..f3bc92cd96 100644
 +      group: pr-laws-${{ github.event.pull_request.number }}
 +      cancel-in-progress: true
 +    runs-on: ubuntu-24.04-arm
-+    timeout-minutes: 90
++    timeout-minutes: 120
 +    permissions:
 +      contents: read
 +    outputs:
@@ -201,7 +149,7 @@ index d478fd8aad..f3bc92cd96 100644
 +
 +      - name: Run laws and replay failures
 +        id: laws
-+        timeout-minutes: 60
++        timeout-minutes: 95
 +        env:
 +          BASE: ${{ steps.plan.outputs.base }}
 +          DEV: ${{ steps.plan.outputs.dev }}

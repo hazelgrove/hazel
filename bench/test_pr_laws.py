@@ -33,6 +33,26 @@ class Check(unittest.TestCase):
         self.calls = [call.args for call in replay.call_args_list]
         return ok
 
+    def test_supplying_selection_preserves_the_base_laws_and_their_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            test = root / "test"
+            test.mkdir()
+            sources = {
+                "QuickAndSlow.re": "let base_helper = 1; (slow_name, `Slow, reported(i, slow_name, share))",
+                "SuiteRunner.re": "  keep_shard(suites)",
+                "SuiteShard.re": "List.filter_map(draw_variables,",
+                "dune": "(include_subdirs unqualified)\n(modules :standard \\ main)\n"
+                        "(:standard -open Core))\n(libraries\n  core\n  baseDependency)",
+            }
+            for name, source in sources.items():
+                (test / name).write_text(source)
+            laws.supply_runner(root)
+            self.assertIn("base_helper", (test / "QuickAndSlow.re").read_text())
+            self.assertIn("baseDependency", (test / "dune").read_text())
+            self.assertIn("LawCases.register", (test / "QuickAndSlow.re").read_text())
+            self.assertIn("LawCases.select", (test / "SuiteRunner.re").read_text())
+
     def test_no_rebuild_after_a_pass(self):
         build = Mock()
         self.assertTrue(self.run_check(PASS, [], build=build))
@@ -104,6 +124,20 @@ class Reports(unittest.TestCase):
                           '<error message="test crashed">x &lt; y\n(after 3 shrink steps)</error>'
                           '</testcase>')
         self.assertEqual(cases[("HazelTests.A", "a law&b")], "x < y\n(after 3 shrink steps)")
+
+    def test_a_split_law_has_one_verdict_even_with_a_separate_aim_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.xml"
+            path.write_text('<testsuites><testsuite tests="3" errors="0" failures="1">'
+                            '<testcase classname="A" name="f (1/2)"/>'
+                            '<testcase classname="A" name="f (2/2)"/>'
+                            '<testcase classname="A" name="f"><failure>aim</failure></testcase>'
+                            '</testsuite></testsuites>')
+            self.assertEqual(laws.report(path, 1), {("A", "f"): "aim"})
+
+    def test_incomplete_parts_cannot_count_as_a_pass(self):
+        with self.assertRaisesRegex(laws.Incomplete, "missing parts"):
+            laws.by_law({("A", "f (2/2)"): None})
 
     def test_bad_reports_are_never_old_faults(self):
         for case in ["", "<testcase>", '<testcase name="x" classname="run_node.sh"/>',

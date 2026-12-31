@@ -1,10 +1,15 @@
 /* Opened by test/dune so this sees both direct conversions and QuickAndSlow.
    Keep the identity of the test function: names are local to a suite, and a
    speed level says nothing about whether a case is a property. */
-let laws: ref(list(unit => unit)) = ref([]);
+let selection = Sys.getenv_opt("HAZEL_TEST_LAWS");
+let laws: ref(list((unit => unit, string))) = ref([]);
 
-let register = ((_, _, run) as case) => {
-  laws := [run, ...laws^];
+let register = (~full=?, (name, _, run) as case) => {
+  switch (selection) {
+  | None
+  | Some("") => ()
+  | Some(_) => laws := [(run, Option.value(full, ~default=name)), ...laws^]
+  };
   case;
 };
 
@@ -35,10 +40,33 @@ module QCheck_alcotest = {
   };
 };
 
-/* Select before sharding. Use the same key as the nightly issue and JUnit,
-   so adding or moving other cases cannot change which law a replay runs. */
+/* Every part has the full law's name. Handwritten quick/slow pairs
+   also use the ", more" convention. Match before splitting shards. */
+let properties = cases => {
+  let properties =
+    List.filter_map(
+      ((_, speed, run) as case) =>
+        Option.map(
+          ((_, name)) => (name, speed, case),
+          List.find_opt(((law, _)) => law === run, laws^),
+        ),
+      cases,
+    );
+  List.filter(
+    ((name, speed, _)) =>
+      speed != `Quick
+      || !
+           List.exists(
+             ((other, level, _)) =>
+               level == `Slow && other == name ++ ", more",
+             properties,
+           ),
+    properties,
+  );
+};
+
 let select = (suite, suites) =>
-  switch (Sys.getenv_opt("HAZEL_TEST_LAWS")) {
+  switch (selection) {
   | None
   | Some("") => suites
   | Some(which) =>
@@ -46,26 +74,11 @@ let select = (suite, suites) =>
       List.filter_map(
         ((title, cases)) => {
           let key = name => suite ++ "." ++ title ++ " :: " ++ name;
-          let properties =
-            List.filter(
-              ((_, _, run)) => List.exists(law => law === run, laws^),
-              cases,
-            );
-          /* Handwritten pairs use the same ", more" convention as
-             QuickAndSlow. Match within a suite, before splitting shards. */
           let cases =
-            List.filter(
-              ((name, speed, _)) =>
-                (which == "all" || which == key(name))
-                && !(
-                     speed == `Quick
-                     && List.exists(
-                          ((other, level, _)) =>
-                            level == `Slow && other == name ++ ", more",
-                          properties,
-                        )
-                   ),
-              properties,
+            List.filter_map(
+              ((name, _, case)) =>
+                which == "all" || which == key(name) ? Some(case) : None,
+              properties(cases),
             );
           cases == [] ? None : Some((title, cases));
         },
