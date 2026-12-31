@@ -41,12 +41,9 @@ let label_quote: string => string;
 let closing_stringlit_or_comment: (string, t) => bool;
 let is_string_or_comment: string => bool;
 let is_string_or_comment_delim: string => bool;
-/* Next word boundary from grapheme offset [pos] in [content] in direction
-   [d], following VS Code's default wordSeparators. */
-let word_boundary: (~for_delete: bool, Util.Direction.t, string, int) => int;
-/* Next grapheme offset within a quoted token from grapheme offset [pos] in
-   direction [d], staying inside its delimiters. */
-let quoted_word_boundary: (~for_delete: bool, Util.Direction.t, t, int) => int;
+/* Target offset and text on either side of the range traversed. */
+let quoted_word:
+  (~for_delete: bool, Util.Direction.t, t, int) => (int, string, string);
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
 /* Re-indent the continuation rows (every line after the first) of a
@@ -108,6 +105,7 @@ let is_empty_tuple: string => bool;
 let mod_lbl: list(string);
 let empty_module: string;
 let is_empty_module: string => bool;
+let is_empty_pair: string => bool;
 let is_opening_bracket: t => bool;
 let is_closing_bracket: t => bool;
 let label_of_opening_bracket: t => option(list(t));

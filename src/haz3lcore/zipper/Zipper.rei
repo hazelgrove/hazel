@@ -57,7 +57,6 @@ let do_until_piece: (t => option(t), neighbors => bool, t) => option(t);
 let do_until: (t => option(t), neighbors => bool, t) => option(t);
 let do_to_extreme: (t => option(t), t) => t;
 let linebreak_on: (Util.Direction.t, neighbors) => bool;
-let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let next_delimiter: t => option(Token.t);
@@ -77,14 +76,15 @@ let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
 let representative_piece: t => option((Piece.t, Util.Direction.t));
+let word_target: (Util.Direction.t, t) => option((int, int));
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token: t => option(string);
 /* Caret (and any selection) within one string or quoted label, where an
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
-/* Token-wise Home/End remains cheap on code; within multiline tokens
-   the caller steps by grapheme so internal line boundaries are reachable. */
 let text_linebreak_on: (Util.Direction.t, t) => bool;
+/* Token-wise Home/End remains cheap on code. Within multiline tokens
+   step by grapheme so internal line boundaries are reachable. */
 let do_until_text_linebreak:
   ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
 let multiline_step: (Util.Direction.t, t) => bool;

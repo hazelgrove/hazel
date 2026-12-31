@@ -93,25 +93,8 @@ let outer = (d: Direction.t, z: t, ~root) =>
    only positions before the rebuilt token's closing cluster. Return
    None when nothing was removed so Redo history stays intact. */
 let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
-  let (l, r) = Token.delims(token);
-  let (before, after) = Token.split_nth(token, pos);
-  let (before, after) =
-    switch (d) {
-    | Left =>
-      let body = String.drop_prefix(before, 1);
-      let k =
-        Token.word_boundary(
-          ~for_delete=true,
-          Left,
-          body,
-          Token.length(body),
-        );
-      (l ++ fst(Token.split_nth(body, k)), after);
-    | Right =>
-      let body = String.drop_suffix(after, 1);
-      let k = Token.word_boundary(~for_delete=true, Right, body, 0);
-      (before, snd(Token.split_nth(body, k)) ++ r);
-    };
+  let (_, before, after) =
+    Token.quoted_word(~for_delete=true, d, token, pos);
   let next = before ++ after;
   if (String.equal(next, token)) {
     None;
@@ -126,24 +109,38 @@ let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
    reaches the edge in code, a character cut only sometimes. */
 let inner = (~word, d: Direction.t, i, z, ~root) =>
   switch (Zipper.caret_token(z)) {
-  | None => z |> Caret.set(Outer) |> delete(Direction.toggle(d))
+  | None =>
+    z
+    |> Caret.set(Outer)
+    |> delete(Direction.toggle(d))
+    |> Option.map(~f=without_id)
   | Some(t) when word && Token.is_string_or_comment(t) =>
-    cut_quoted(d, t, i + 1, z, ~root)
+    cut_quoted(d, t, i + 1, z, ~root) |> Option.map(~f=without_id)
   | Some(t) =>
     let left = d == Left;
     let edge = word || (left ? i == 0 : Token.length(t) == i + 2);
     if (edge && Token.is_string_or_comment(t)) {
-      unwrap_quote(Right, t, Caret.set(Outer, z), ~root);
+      unwrap_quote(Right, t, Caret.set(Outer, z), ~root)
+      |> Option.map(~f=without_id);
     } else {
       let kept =
         word
           ? (left ? snd : fst)(Token.split_nth(t, i + 1))
           : Token.rm_nth(t, left ? i : i + 1);
-      let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
-      let* z = Insert.replace_shard(Right, kept, z, ~root);
-      !left && edge
-        ? move(Right, Caret.set(Outer, z))
-        : Some(word ? Zipper.rescan(z) : z);
+      /* Only empty brackets straddle the caret as one unit. Leave
+         other fragments for Insert.read_on during settling. */
+      if (word && Token.is_empty_pair(t)) {
+        remove_neighbor(Right, Caret.set(Outer, z), ~root);
+      } else {
+        let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
+        let* z = Insert.replace_shard(Right, kept, z, ~root);
+        let+ z =
+          !left && edge
+            ? move(Right, Caret.set(Outer, z))
+            /* Longer left cuts bypass intermediate repairs of the form. */
+            : Some(word && i > 0 ? Zipper.rescan(z) : z);
+        without_id(z);
+      };
     };
   };
 
@@ -151,8 +148,7 @@ let destruct = (d: Direction.t, z: t, ~root) =>
   switch (z.caret) {
   | _ when !List.is_empty(z.selection.content) => delete_selection(z, ~root)
   | Outer => outer(d, z, ~root)
-  | Inner(idx) =>
-    inner(~word=false, d, idx, z, ~root) |> Option.map(~f=without_id)
+  | Inner(idx) => inner(~word=false, d, idx, z, ~root)
   };
 
 /* Delete multiple spaces (for indent-level backspace) */
@@ -276,18 +272,16 @@ let delete_to_line_end = (z: t, ~root) => {
       && Zipper.text_linebreak_on(Right, sel)
         ? Select.local_by_char(Right, sel) : Some(sel);
     };
-  let* (z', id) = delete_selection(selected, ~root);
-  /* Deleting just the closing delimiter of a string/comment restores it
-     unchanged; return None so Redo stays intact. */
-  switch (selected.selection.content) {
-  | [_]
+  /* Check before normalizing. An implicit hole after a comment turns
+     this into a multi-piece selection whose repaired caret is Outer. */
+  switch (z.caret, Zipper.caret_token(z), selected.selection.content) {
+  | (Inner(i), Some(t), [_, ...rest])
       when
-        z'.caret == z.caret
-        && Zipper.caret_token(z') == Zipper.caret_token(z) =>
+        Token.is_string_or_comment(t)
+        && List.for_all(rest, ~f=Piece.is_gap)
+        && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
-  | []
-  | [_]
-  | [_, _, ..._] => Some((z', id))
+  | _ => delete_selection(selected, ~root)
   };
 };
 
@@ -326,6 +320,15 @@ let char_on = (d: Direction.t, z: t): option(string) => {
   );
 };
 
+/* Retype across a token boundary, or when swapping changes tokenization. */
+let transpose_across = (z, ~root) => {
+  let* left_c = char_on(Left, z);
+  let* right_c = char_on(Right, z);
+  let* (z1, _) = destruct(Left, z, ~root);
+  let* (z2, _) = destruct(Right, z1, ~root);
+  Settle.type_text(~auto_indent=false, ~was=z, [right_c, left_c], z2, ~root);
+};
+
 let transpose = (z: t, ~root): option(t) =>
   if (!Selection.is_empty(z.selection) || Zipper.text_linebreak_on(Left, z)) {
     None;
@@ -337,39 +340,40 @@ let transpose = (z: t, ~root): option(t) =>
           )
         : Some(z);
     switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(i), Some(t)) when Token.is_string_or_comment(t) =>
-      let pos = i + 1;
-      if (pos < 2 || pos > Token.length(t) - 2) {
+    | (Inner(i), Some(t)) =>
+      let quoted = Token.is_string_or_comment(t);
+      if (quoted && (i == 0 || i + 2 == Token.length(t))) {
         None;
       } else {
-        let (pre, rest) = Token.split_nth(t, pos - 1);
+        let (pre, rest) = Token.split_nth(t, i);
         let (c1, rest) = Token.split_nth(rest, 1);
         let (c2, post) = Token.split_nth(rest, 1);
-        if (String.equal(c1, Token.linebreak)
-            || String.equal(c2, Token.linebreak)) {
+        let prefix = pre ++ c2 ++ c1;
+        let next = prefix ++ post;
+        if (c1 == Token.linebreak
+            || c2 == Token.linebreak
+            || quoted
+            && !Token.is_string_or_comment(next)) {
           None;
+        } else if (!quoted
+                   && (
+                     !Form.is_potential_token(next)
+                     || Option.is_none(
+                          Zipper.adjacent_monotile_id(Right, z),
+                        )
+                     || List.mem(Form.delims, next, ~equal=String.equal)
+                   )) {
+          transpose_across(z, ~root);
         } else {
-          let next = pre ++ c2 ++ c1 ++ post;
-          if (!Token.is_string_or_comment(next)) {
-            None;
-          } else {
-            let+ z = Insert.replace_shard_inplace(Right, next, z, ~root);
-            Caret.set(Inner(min(pos, Token.length(next) - 2)), z);
-          };
+          let* z = Insert.replace_shard_inplace(Right, next, z, ~root);
+          /* The swap may have joined a flag or a Hangul syllable. */
+          let pos = Token.length(prefix);
+          let pos = quoted ? min(pos, Token.length(next) - 1) : pos;
+          Zipper.move_over(Right, pos, Caret.set(Outer, z));
         };
       };
-    | (Inner(_) | Outer, _) =>
-      let* left_c = char_on(Left, z);
-      let* right_c = char_on(Right, z);
-      let* (z1, _) = destruct(Left, z, ~root);
-      let* (z2, _) = destruct(Right, z1, ~root);
-      Settle.type_text(
-        ~auto_indent=false,
-        ~was=z,
-        [right_c, left_c],
-        z2,
-        ~root,
-      );
+    | (Inner(_), None)
+    | (Outer, _) => transpose_across(z, ~root)
     };
   };
 
@@ -397,8 +401,7 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       }
     | Action.ByToken =>
       switch (z.caret) {
-      | Inner(i) =>
-        inner(~word=true, d, i, z, ~root) |> Option.map(~f=without_id)
+      | Inner(i) => inner(~word=true, d, i, z, ~root)
       | Outer =>
         d == Left && left_neighbor_is_whitespace(z)
           ? delete_whitespace_left(z, ~root) : remove_neighbor(d, z, ~root)

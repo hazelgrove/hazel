@@ -128,9 +128,11 @@ let segment_of_diff_text = (text: string): Segment.t => {
       text,
     )
     |> Result.ok
-    |> Option.map(~f=({ FastParse.segment, _ }) =>
-         Segment.settle(~was=[], segment, root)
-       );
+    |> Option.bind(~f=({ FastParse.segment, _ }) => {
+         let settled = Segment.settle(~was=[], segment, root);
+         Segment.keeps_holes(~before=segment, settled)
+           ? Some(settled) : None;
+       });
   switch (parse(Sort.Exp)) {
   | Some(segment) => segment
   | None =>

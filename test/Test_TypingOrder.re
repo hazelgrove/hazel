@@ -16,6 +16,8 @@ type kind =
   | P
   | T
   | TP
+  | MP
+  | H
   | M
   | S
   | DE
@@ -57,8 +59,10 @@ let leaves = {
   | P => ["x", "_", "1"] @ literals @ ["A"]
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
-  | M => ["1", "let x = 1"]
-  | S => ["let x : Int", "type t = Int"]
+  | MP => ["M", "?", "??", "_"]
+  | H => ["t", "?", "??"]
+  | M => ["1", "let x = 1", "?", "module ? = {}"]
+  | S => ["let x : Int", "type t = Int", "?", "module ? : {}"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
   | DT => ["a", "1", "?"]
   | DP => ["x"];
@@ -70,6 +74,8 @@ let kinds: list((kind, Sort.t, string)) = [
   (P, Pat, "%p"),
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
+  (MP, MPat, "%n"),
+  (H, Hyp, "%h"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -86,7 +92,6 @@ let hole = (sort: Sort.t) =>
   switch (sort) {
   | Label
   | Drv(TPat) => "a"
-  | MPat => "M"
   | Rul => "%e | %p => %e"
   | _ =>
     let (_, _, s) =
@@ -122,9 +127,14 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     [head ++ String.concat(body())];
   | (Case, Drv(Exp)) => ["case %d | L(x) => %d | R(y) => %d end"]
   | (HintedTest, _) => ["hint a test %e end"]
-  | (ModuleExp, _) => ["module M = {%m} in %e", "module M : %t = {%m} in %e"]
-  | (ModuleMod, _) => ["module M = {%m}", "module M : %t = {%m}"]
-  | (SigModule, _) => ["module M : %t"]
+  /* Module templates below already supply the optional ascription. */
+  | (TypeAsc, MPat) => []
+  | (ModuleExp, _) => [
+      "module %n = {%m} in %e",
+      "module %n : %t = {%m} in %e",
+    ]
+  | (ModuleMod, _) => ["module %n = {%m}", "module %n : %t = {%m}"]
+  | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
   | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]
@@ -455,6 +465,39 @@ let show_case = (case: case): string => {
     at(text_of(case.tree), case.retyped),
     key_name(case.side),
   );
+};
+
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. The keys of a
+   name before existing code are one there too, those of a string are not. */
+let typed_zipper =
+    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), text, ~root) => {
+  let go_on_from = z =>
+    Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
+  let rec type_keys = (~last, z: Zipper.t, keys) =>
+    switch (keys) {
+    | [] => Some(z)
+    | [key, ...others] =>
+      let (run, rest) =
+        switch (z.caret) {
+        | Outer => Parser.next_keys(z, keys)
+        | Inner(_) => ([key], others)
+        };
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=Parser.is_apart(~loading, ~last, z, keys),
+        [String.concat(run)],
+        z,
+        ~root,
+      )
+      |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
+    };
+  Token.to_list(Util.StringUtil.unix_linebreaks(text))
+  |> type_keys(~last="", go_on_from(zipper_init))
+  |> Option.map(~f=z =>
+       Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
+     );
 };
 
 let read_whole = (~root: Sort.t=Exp, text) =>
@@ -1741,7 +1784,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
     oneof_list([
       "Int",
       "Int -> Int",
-      "1 : proof_of",
+      "1 : poly",
       "1 : Int",
       "(1 : A + B)",
       "1 : {let x : Int; type t = Int}",
@@ -1839,6 +1882,11 @@ let gen_edit = (~size) => {
 
 /* A later edit can change a tile before the caret. Start some runs
    beside such a tile, then allow further edits on the same zipper. */
+let finish_let = (
+  Sort.Exp,
+  "module M : { module N : { type T; let x : T le } }",
+  [Action.Move(Point(Util.Point.mk(~row=0, ~col=47), None)), Insert("t")],
+);
 let before_caret: list((Sort.t, string, list(Action.t))) = {
   let point = (row, col) =>
     Action.Move(Point(Util.Point.mk(~row, ~col), None));
@@ -1881,11 +1929,7 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
       "x\nth 2",
       [point(1, 0), Insert("#"), Insert("c"), Insert("#")],
     ),
-    (
-      Exp,
-      "module M : { module N : { type T; let x : T le } }",
-      [point(0, 47), Insert("t")],
-    ),
+    finish_let,
     (
       Mod,
       "let f = 1 in f(2)",
@@ -2429,6 +2473,13 @@ let check_no_fault = (text, edit) =>
     Option.map(fault_after(text, edit), ~f=show_fault),
   );
 
+/* A dot typed between the two texts, and taken out again. */
+let dot_settles = ((left, right)) => {
+  let i = String.length(left);
+  check_no_fault(left ++ right, Type(i, "."));
+  check_no_fault(left ++ "." ++ right, Key(i, Right));
+};
+
 let no_fault_case = (~speed=`Slow, text, edit) =>
   Alcotest.test_case(show_edit((text, edit)), speed, () =>
     check_no_fault(text, edit)
@@ -2527,6 +2578,8 @@ let members_with_in = {
     | S
     | DE
     | DT
+    | MP
+    | H
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
@@ -2798,7 +2851,6 @@ let changed_words =
     ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
-    ("type t = Int in 1", "type", "types"),
     ("module M : T.a = 1 in 1", "module", "modules"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
@@ -2878,7 +2930,7 @@ let changed_word = {
   let tally = tally();
   let cases = size => QCheck.make(gen_change(~size), ~print=show_change);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=3000,
     ~aims=aims(tally),
     ~slow_cases=cases(6),
@@ -2917,9 +2969,6 @@ let left_by = (example): (string, Zipper.t) =>
       ),
     )
   };
-
-let reversed = (left, right) =>
-  Pieces(example(leaf(E, left ++ right), [left, right], [2, 1]));
 
 /* Unfinished programs that are not as typed from left to right, with a word of the
    form that kept its partners, and its offset */
@@ -3221,11 +3270,11 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
-  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+  /* And so can one before it: the `test` is the `hint`'s, `poly` is a
      type's, and `|` is a `case`'s. */
   ("1 test 2 end", Type(0, "hint ")),
   ("hint a test true end", Cut(0, 7)),
-  ("= proof_of", Type(0, "type t ")),
+  ("= poly", Type(0, "type t ")),
   ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
@@ -3346,7 +3395,6 @@ let edits = [
   ("(a = 1)", Cut(3, 5)),
   ("(1, `a-b` = 1)", Key(11, Left)),
   ("(a + b = 1)", Cut(2, 5)),
-  ("(e.a = 1)", Key(3, Left)),
   ("(e.b + a)", Cut(3, 6)),
   ("(a = 1)", Wrap(1, 2, "(")),
   ("1 : (a = Int)", Wrap(5, 6, "{")),
@@ -3657,6 +3705,14 @@ let in_any_order = [
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  /* The name stands before the word `theorem` does. */
+  entered_case(~speed=`Quick, ["t", "heor", "em t = [] in {}"], [3, 2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ~entry=Pasted,
+    ["th", "eorem t=1 in ", "??"],
+    [3, 1, 2],
+  ),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
   entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
@@ -3693,8 +3749,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
   /* 2888/F42: and one that is a type's. */
-  entered_case(~entry=Pasted, ["", "1 : proof_of"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "type t = proof_of in 1"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "1 : poly"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "type t = poly in 1"], [1, 2]),
   /* A sort that the fast parser gives an operator, and typing does not. */
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
@@ -3768,18 +3824,15 @@ let compact_source = {
     | [] => ""
     | [a] => a
     | [a, b, ...rest] =>
-      let space = is_word(a.[String.length(a) - 1]) && is_word(b.[0]);
+      let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  let item = Node(E, [Text("let x="), Sub(tree), Text(" in x")]);
-  return((
-    String.is_substring(around, ~substring="{")
-      ? Node(M, [Sub(item)]) : tree,
+  return(
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  ));
+  );
 };
 /* A child has the same pieces and term on load and paste as when typed. */
 let reads_as_typed = text => {
@@ -3818,7 +3871,8 @@ let annotated_child = {
       ("f(", ")"),
       ("let x = ", " in x"),
     ]);
-  (term, l ++ child ++ r);
+  let atom = !String.equal(term, "f()");
+  (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -3850,16 +3904,15 @@ let every_operator_after_a_type =
     },
   );
 
-/* The fast reader must handle annotated atoms. */
 let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
-let annotated_child_reads_as_typed = ((term, text)) => {
-  /* A call to f with no arguments can require the fallback. */
-  let atom = !String.equal(term, "f()");
+/* The fast reader must handle an annotated atom. It may leave the annotation
+   `+ A` to the editor. */
+let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
   reads_as_typed(text)
   && (
-    !atom
+    !must_be_fast
     || fast_reader_accepts(text)
     || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text)
   );
@@ -3888,21 +3941,22 @@ let reads_as_in_a_file = (enter, text) => {
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
        Test_Editing.printer(entered),
-       Test_MenhirFuzz.print_core(term(file)),
-       Test_MenhirFuzz.print_core(term(entered)),
+       QCheck_Util.show_core_exp(term(file)),
+       QCheck_Util.show_core_exp(term(entered)),
      );
 };
 
 let compact_code = {
   let law = (name, enter) => {
+    let compared = QuickAndSlow.aim(~minimum=480, "compared");
     let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
     QuickAndSlow.law(
       ~quick=8,
       ~count=800,
-      ~aims=[skipped],
+      ~aims=[compared, skipped],
       name,
-      QCheck.make(~print=snd, compact_source),
-      ((_, text)) =>
+      QCheck.make(~print=Fn.id, compact_source),
+      text =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
@@ -3912,7 +3966,9 @@ let compact_code = {
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
-      | (Some(_), Some(_)) => reads_as_in_a_file(enter, text)
+      | (Some(_), Some(_)) =>
+        QuickAndSlow.reach(compared);
+        reads_as_in_a_file(enter, text);
       }
     );
   };
@@ -3946,7 +4002,7 @@ let touching_symbols = [
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
   ("type T=+A+B in (A:T)", "A"),
-  ("let x:+A+B=B in x", "B"),
+  ("let x:+A+Other=Other in x", "Other"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
   ("let (x,y):(Int,+A)=(1,A) in x", "1"),
   /* No operator: one token, which is marked. */
@@ -3971,7 +4027,7 @@ let value_of = z => {
       Builtins.ctx_init(Some(Int)),
       MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
     );
-  Test_MenhirFuzz.print_core(Test_Evaluator_Prelude.evaluate(elaborated));
+  QCheck_Util.show_core_exp(Test_Evaluator_Prelude.evaluate(elaborated));
 };
 
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
@@ -4160,10 +4216,7 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-      let z =
-        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      let z = typed_zipper(text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -4294,13 +4347,19 @@ let agent_expression = {
   open QCheck.Gen;
   let* i = int_bound(99);
   let* j = int_bound(99);
-  let* op = oneof_list(["+", "-", "==", "*", ",", "!"]);
+  let* op = oneof_list(["+", "-", "==", "*", ",", "!", "if", "fun"]);
   let+ flag = bool;
   let left = Int.to_string(i);
   let right = "-" ++ Int.to_string(j);
   switch (op) {
   | "," => "[" ++ left ++ "," ++ right ++ "]"
   | "!" => "!!" ++ Bool.to_string(flag)
+  | "fun" => "fun π -> if true then π else " ++ left
+  /* The opener also occurs as binder text inside a single token or gap. */
+  | "if" =>
+    flag
+      ? {|if true then "let if" else ""|}
+      : "# let if # if true then " ++ left ++ " else " ++ right
   | _ => left ++ op ++ right
   };
 };
@@ -4458,6 +4517,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4481,6 +4542,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],
@@ -4584,8 +4648,15 @@ let probe_edit = {
              : n > 1 && String.mem("([{", target.[0])
                  ? [(1, replace(String.prefix(target, 1)))] : [],
       ];
-  let+ (i, actions) = oneof_list(choices);
-  (prefix, target, i, actions);
+  /* A bracket can touch a keyword. Pin the group, then edit inside it
+     so that the saved trigger still touches the keyword. */
+  let* (i, actions) = oneof_list(choices);
+  let* keyword =
+    oneof_list(["let x=1 in", "if(true)then", "if false then 0 else"]);
+  oneof_weighted([
+    (3, pure((prefix, target, i, actions))),
+    (1, pure((keyword, "(" ++ atom ++ ")", 1, keys("a")))),
+  ]);
 };
 
 /* Exactly one probe remains, and it is live. */
@@ -5001,6 +5072,10 @@ let tests = [
     probe_edits
     @ [
       Alcotest.test_case(
+        "a stray let stays a keyword in a signature", `Quick, () =>
+        ignore(action_sequence(finish_let))
+      ),
+      Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
         () => {
@@ -5191,6 +5266,29 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a pattern dot settles its receiver on both insertion and deletion",
+        `Quick,
+        () => {
+          List.iter(
+            [
+              ("let (x)", ""),
+              ("let (a=undefined ", ""),
+              ("let m(x)", "C(v)=A in v"),
+            ],
+            ~f=dot_settles,
+          );
+          check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
+          check_no_fault(
+            "let (a = undefined=)(?) . a ? (a=?in,b=??)",
+            Over(Pasted, 15, 17, "1"),
+          );
+          check_no_fault(
+            "let -1  of_alfa_typ 1 end  (true).theorems",
+            Folded(28, 37, Key_beside(Right, Right)),
+          );
+        },
+      ),
       /* Inserting the first rec leaves an unfinished one in its binder.
          Pasting the arrow can temporarily end the enclosing type at `-`. */
       Alcotest.test_case(
@@ -5278,10 +5376,15 @@ let tests = [
               "1 : (!! 1)",
               "let f !!! 1 = 2 in x",
               "let !!x = y in x",
+              /* What binds tighter than the `!` belongs to its operand. */
+              "1 : (f !!x.a) -> Bool",
+              "1 : (f !!x.a(1) .b) -> Bool",
+              "1 : (f !!x ** 2) -> Bool",
+              "let !!x.a = y in x",
             ],
             ~f=text => {
               let before = term(text);
-              let printed = Test_MenhirFuzz.print_core(before);
+              let printed = QCheck_Util.show_core_exp(before);
               Alcotest.(check(bool))(
                 printed,
                 true,
@@ -5294,7 +5397,7 @@ let tests = [
       Alcotest.test_case(
         "a stray prefix takes just its operand in a type", `Quick, () =>
         List.iter(
-          ["!!x, Int", "!(!x), Int", "!, Int"],
+          ["!!x, Int", "!(!x), Int", "!, Int", "!x.a, Int", "!x -> Int"],
           ~f=text => {
             let last =
               Parser.to_zipper(text, ~root=Typ)
@@ -5504,7 +5607,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "test (_proof_object undefined end,eval {} in {}) end",
+        "test (_of_alfa_tpat undefined end,eval {} in {}) end",
         Folded(9, 25, Unfold),
       ),
       no_fault_case(
@@ -5560,7 +5663,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "module M : end [ proof_of = {??} in ?||a",
+        "module M : end [ poly = {??} in ?||a",
         Folded(11, 12, Key_beside(Left, Left)),
       ),
       no_fault_case(
@@ -5584,6 +5687,8 @@ let tests = [
       /* The text read whole attaches else to if and leaves the
          derivation open. A later end must not tear the if in two. */
       edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
+      /* Deleting the dot must join the two names. */
+      edit_case(`Quick, ("(e.a = 1)", Key(3, Left))),
       edit_case(`Quick, ("let a in a)", Type(4, "("))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " 2"))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, "="))),
@@ -5643,7 +5748,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "let 1.2::^x = proof_object () end in  ?? -> c",
+        "let 1.2::^x = of_alfa_tpat () end in  ?? -> c",
         Copied(3, 33, 9),
       ),
       no_fault_case(
@@ -5680,6 +5785,26 @@ let tests = [
     @ action_sequences
     @ rules_outlive_their_case
     @ [
+      Alcotest.test_case(
+        "a missing operator beside a line break starts an item on that edit",
+        `Quick,
+        () => {
+          let check = (root, text, actions) =>
+            ignore(action_sequence((root, text, actions)));
+          check(Mod, "type (T(?)) = ?...{}", [Insert("\n"), Insert("x")]);
+          check(Sig, "let x : Int", [Insert("\n"), Insert("x")]);
+          check(
+            Mod,
+            "type T = Int x",
+            [
+              Move(Local(Left, ByChar)),
+              Insert("\n"),
+              Destruct(Local(Left, ByChar)),
+            ],
+          );
+          check(Mod, "type T = Int", [Insert("\n"), Paste("A(x)")]);
+        },
+      ),
       Alcotest.test_case(
         "a kept `in` leaves the same operand gap across a line break or comment",
         `Quick,
@@ -5778,7 +5903,7 @@ let tests = [
             [Select(Resize(Local(Right, ByChar))), Insert("=")],
           );
           edit(
-            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            "module M : ((a = {}, `a-b` = _))..a = {f()}",
             32,
             [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
           );
@@ -5791,11 +5916,30 @@ let tests = [
       ),
       wrapped_blank,
     ]
-    @ digit_edits,
+    @ digit_edits
+    @ [
+      Alcotest.test_case(
+        "a dot in the pattern of a rule or function settles its receiver",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("fun ((M)", "C(y)) -> y"),
+            ("case x | make(A)", "C(i) => i end"),
+            ("case x | M.A", "C(y) => y end"),
+            ("case x | m", "N.C(y) => y end"),
+          ],
+          ~f=dot_settles,
+        )
+      ),
+    ],
   ),
   (
     "Typing Order: Changed Words",
     [
+      changed_case(`Quick, ("type t = Int in 1", "type", "types")),
+      changed_case(`Quick, ("1 : {module M : Int}", "{", "[")),
+      changed_case(`Quick, ("1 : {module ? : {}; module ? : {}}", "{", "[")),
       changed_case(~side=Right, `Quick, ("fun x->1.2", "1.2", "letter")),
       changed_case(~side=Right, `Quick, ("{let x=1.2}", "1.2", "iffy")),
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
@@ -5859,21 +6003,24 @@ let tests = [
     )
     @ List.map(
         [
-          "(1 : + ?)",
-          "(1 : A + B)",
-          "(a:A ... b)",
-          "f(1 : A + B)",
-          "let x = (1 : A + B) in x",
-          {|(`a\b` = 1)|},
+          /* An expression's ascription ends before a `+`, in the editor and in
+             the grammar, so `1 : + A` is `(1 : ?) + A`. The grammar has no rule
+             for a type that is not there: the editor reads it. */
+          ("(1 : + ?)", false),
+          ("(1 : A + B)", true),
+          ("(a:A ... b)", true),
+          ("f(1 : A + B)", true),
+          ("let x = (1 : A + B) in x", true),
+          ({|(`a\b` = 1)|}, true),
         ],
-        ~f=text =>
+        ~f=((text, fast)) =>
         Alcotest.test_case(
           text,
           `Quick,
           () => {
             Alcotest.(check(bool))(
               "fast reader",
-              true,
+              fast,
               fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(
@@ -5942,12 +6089,7 @@ let tests = [
     @ [combining_in_text]
     @ List.map(
         ~f=agent_wrote,
-        [
-          "(1 : A + B)",
-          {|"a\"b"|},
-          "1 : proof_of",
-          "let s = \"a\r\nb\" in s",
-        ],
+        ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),

@@ -227,8 +227,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   let first = min(focus.row, anchor.row);
   let last = max(focus.row, anchor.row);
   let affected = row => row >= first && row <= last;
-  let rec contains_comment = seg =>
-    List.exists(
+  let has_comment =
+    Segment.exists_deep(
       ~f=
         (p: Piece.t) =>
           switch (p) {
@@ -237,14 +237,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
             m.last.row > m.origin.row
             && m.last.row >= first
             && m.origin.row <= last;
-          | Tile(t) => List.exists(t.children, ~f=contains_comment)
+          | Tile(_)
           | Secondary(_)
           | Grout(_)
           | Projector(_) => false
           },
-      seg,
+      syntax.segment,
     );
-  let has_comment = contains_comment(syntax.segment);
   if (!has_comment) {
     adjust_indent(d, z);
   } else {
@@ -484,25 +483,33 @@ let act =
     |> return(CantReparse)
   /* `resolve` leaves none */
   | Format(Preferred) => ok(z)
-  | Format(Spacing) =>
-    /* Re-indent, then canonicalize within-line spacing. Linebreaks
-       and comments untouched; caret restored as in Format(Pretty). */
-    let z = reindent_zipper(z);
-    Some(
-      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
-    )
-    |> return(CantReparse);
+  | Format((Indent | Spacing) as kind) =>
+    /* Spacing can move the first unfinished opener. Check the final
+       layout, including within-line spacing, against the original. */
+    let render = z => {
+      let indented = reindent_zipper(z);
+      if (kind == Indent) {
+        indented;
+      } else {
+        CaretPreserving.transform(
+          indented,
+          SpaceNormalize.go_with_comments(~canonicalize=true),
+        )
+        |> LocalReformat.keep_inner_caret(~before=indented);
+      };
+    };
+    PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
-    Some(
-      CaretPreserving.transform(z, f)
-      |> LocalReformat.keep_inner_caret(~before=z),
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
-    |> return(CantReparse);
+    |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
       ~ci=Indicated.ci_for_completion(z, statics.info_map),
@@ -794,7 +801,6 @@ let act =
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
   | Put_down => put_down(z, ~root) |> return(Cant_put_down)
   | Probe(a) => ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => ok(reindent_zipper(z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
@@ -927,51 +933,14 @@ let settle =
       switch (a, was.caret, was.selection.content) {
       /* Deleting from inside to the edge leaves the rest of the token
          behind the key. Put a new hole on the side just deleted. */
-      | (Destruct(Local(d, ByChar | BySmart | ByToken)), Inner(_), [])
-          when z.caret == Outer => d
-      | (Destruct(Local(Right, _)), _, _)
+      | (Destruct(Local(d, _)), Inner(_), [])
+          when z.caret == Outer && grout_id == None => d
+      /* Deleting a selection works like Cut in either direction. */
+      | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
         Left
       | _ => Right
-      };
-    let is_decimal_tail = (t: Token.t): bool =>
-      String.length(t) >= 2
-      && Char.equal(t.[0], '.')
-      && String.for_all(String.drop_prefix(t, 1), ~f=Char.is_digit);
-    let merge_tokens =
-      switch (a) {
-      /* The hole that is introduced, as in `B(?)`, is to be filled. */
-      | Introduce => false
-      /* Keep an unfinished decimal tail (`.23` from `1.23`, `.2` from
-         `.23`) whole on word cuts so it does not merge into a preceding
-         delimiter such as `=` in `let a =1|.23 in a`. */
-      | Destruct(Local(dir, ByToken))
-          when was.caret != Outer && List.is_empty(was.selection.content) =>
-        !
-          Option.exists(
-            Zipper.neighbor_token(Direction.toggle(dir), z),
-            ~f=is_decimal_tail,
-          )
-      | Destruct(_)
-      | Transpose
-      | Insert(_)
-      | Put_down
-      | ApplyCompletion(_)
-      | Reparse
-      | Buffer(_)
-      | Paste(_)
-      | Copy
-      | Cut
-      | Project(_)
-      | Move(_)
-      | Select(_)
-      | Unselect
-      | Probe(_)
-      | Format(_)
-      | AdjustIndent(_)
-      | ToggleLineComment
-      | Structural(_) => true
       };
     let z =
       Settle.go(
@@ -1001,7 +970,8 @@ let settle =
           | ToggleLineComment
           | Structural(_) => false
           },
-        ~merge_tokens,
+        /* The hole that is introduced, as in `B(?)`, is to be filled. */
+        ~merge_tokens=a != Introduce,
         z,
         ~root,
       );

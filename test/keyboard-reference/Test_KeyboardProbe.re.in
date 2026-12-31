@@ -1,0 +1,73 @@
+open Util;
+open Haz3lcore;
+
+let act = (sys, k) => {
+  let parts = String.split(k, ~on='+');
+  let held = s => List.mem(parts, s, ~equal=String.equal) ? Key.Down : Key.Up;
+  let name = List.last_exn(parts);
+  let key = Poly.equal(held("Shift"), Key.Down) && String.length(name)==1 ? String.uppercase(name) : name;
+  switch (String.split(k, ~on=':')) {
+  | ["Paste", v] => Some(Action.Paste(v))
+  | ["Type", v] => Some(Action.Insert(v))
+  | _ => Web.Keyboard.handle_key_event({
+     key: Key.D(key), code: String.length(key)==1?"Key" ++ String.uppercase(key):key,
+     sys, ctrl: held("Ctrl"), meta: held("Meta"), alt: held("Alt"), shift: held("Shift"),
+    })
+  };
+};
+let step = (m: Editor.Model.t, a) => {
+  let settings = Test_Editing.default_settings;
+  let statics = Test_Editing.statics_of(~settings, m.state.zipper);
+  switch (Editor.Update.update(~settings,a,statics,Language.Dynamics.Map.empty,m)) {
+  | Error(_) => m
+  | Ok(m) => {...m, syntax: CachedSyntax.init(m.state.zipper)}
+  };
+};
+
+let start = input => {
+  let drop = c => String.substr_replace_all(~pattern=c,~with_="");
+  let raw = input |> drop("¦") |> drop("§");
+  let z = Test_Editing.parse_text(raw);
+  let point = s => {
+    let pre = List.hd_exn(StringUtil.plain_split(input,s)) |> drop("¦") |> drop("§");
+    let rows = String.split(pre,~on='\n');
+    let row = List.length(rows)-1;
+    let off = String.length(List.last_exn(rows));
+    let printed = Printer.of_segment(~holes="\001",~concave_holes="\001",Zipper.zip(z));
+    let line = List.nth_exn(String.split(printed,~on='\n'),row);
+    let rec find = (i,n) =>
+      i >= String.length(line) ? i :
+      Char.equal(line.[i], '\001') ? find(i+1,n) :
+      n == off ? i : find(i+1,n+1);
+    let col=Token.columns(String.prefix(line,find(0,0)));
+    Point.{row,col}
+  };
+  let focus=point("¦");
+  let measured=CachedSyntax.init(z).measured;
+  let selected=String.is_substring(input,~substring="§");
+  let goal=selected?point("§"):focus;
+  let z=Move.to_point(~measured,~goal,z) |> Option.value_exn;
+  selected ? Select.to_point(~chunkiness=ByChar,~goal=focus,~measured,z) |> Option.value_exn : z;
+};
+let run = () => {
+  open Yojson.Safe;
+  let inputs = from_file(Sys.getenv_exn("PROBE_INPUT")) |> Util.to_list;
+  let parse = Memo.general(~hashable=String.hashable, start);
+  let result = List.map(inputs,~f=row => {
+    let get = k => Util.member(k,row);
+    let input = Util.to_string(get("input"));
+    let sys: Key.sys = String.equal(Util.to_string(get("sys")),"Mac") ? Mac:PC;
+    Os.is_mac := Poly.equal(sys,Mac);
+    let keys = get("keys") |> Util.to_list |> List.map(~f=Util.to_string);
+    let acts = List.filter_map(keys,~f=act(sys));
+    let (before,after) = try({
+      let z = parse(input);
+      let m = Editor.Model.mk(z,~root=Exp);
+      let result = List.fold_left(acts,~f=step,~init=m);
+      (Test_Editing.printer(z), Test_Editing.printer(result.state.zipper))
+    }) { | e => ("ERROR",Exn.to_string(e)) };
+    ("actions", String.concat(~sep=",",List.map(acts,~f=Action.show)),before,after)
+  });
+  to_file(Sys.getenv_exn("PROBE_OUTPUT"),`List(List.map(result,~f=((_,a,b,c))=>`List([`String(a),`String(b),`String(c)]))));
+};
+let tests = ("KeyboardProbe", [Alcotest.test_case("fields", `Quick, run)]);

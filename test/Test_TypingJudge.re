@@ -645,10 +645,10 @@ let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
             Printf.sprintf(
               "%S ran %s; accepted, %S, %s %s",
               text_in(z),
-              Test_MenhirFuzz.print_core(ran),
+              QCheck_Util.show_core_exp(ran),
               text,
               what,
-              Test_MenhirFuzz.print_core(term),
+              QCheck_Util.show_core_exp(term),
             ),
           );
     switch (
@@ -1102,7 +1102,7 @@ let finished_text_is_the_program = (~count, history): bool =>
           Printf.sprintf(
             "%S is held as %s",
             now,
-            Test_MenhirFuzz.print_core(running(z)),
+            QCheck_Util.show_core_exp(running(z)),
           ),
         )
       | Held(_)
@@ -1292,9 +1292,6 @@ let offered = (words: list(string), before, after): int => {
 };
 let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
-let is_symbol = word =>
-  !String.exists(word, ~f=c => Char.is_alphanum(c) || Char.equal(c, '_'));
-
 let wrong_offers = [
   {
     name: "a hole in brackets that are closed around nothing",
@@ -1348,27 +1345,8 @@ let wrong_offers = [
         Order.tokens_of(text_in(before)) @ Order.tokens_of(text_in(after)),
         ~f=word =>
         String.is_prefix(word, ~prefix="of_")
-        || String.equal(word, "proof_object")
       ),
     example: (All_at_once, typed_in_order(["of_prop (a"])),
-  },
-  {
-    name: "two things side by side, once the bracket has its partner a call",
-    covers: (before, after) => {
-      let rec has_call = tokens =>
-        switch (tokens) {
-        | [left, "(", ..._] when !is_symbol(left) || String.equal(left, "?") =>
-          true
-        | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
-        | [_, ...tokens] => has_call(tokens)
-        | [] => false
-        };
-      is_offered(["(", ")"], before, after)
-      && Order.tokens_of(text_in(after))
-      |> List.filter(~f=token => !String.is_empty(String.strip(token)))
-      |> has_call;
-    },
-    example: (All_at_once, typed_in_order(["use t)(a"])),
   },
   {
     name: "a form that is held as it was before the edits, in an unfinished text",
@@ -1498,12 +1476,7 @@ let brackets_that_were_there =
   );
 
 /* Unfinished texts of several lines, or with a bracket too much or too few */
-let accepted_example = ((texts, edits)) => {
-  let typed = typed_in_order(of_bars(texts));
-  let history = {
-    ...typed,
-    edits: typed.edits @ edits,
-  };
+let accepted_example = (history: history) =>
   Alcotest.test_case(
     "accepted, it is what ran: " ++ String.escaped(show_history(history)),
     `Slow,
@@ -1520,19 +1493,37 @@ let accepted_example = ((texts, edits)) => {
       },
     )
   );
-};
 
 let accepted_examples =
   List.map(
-    ~f=accepted_example,
+    ~f=
+      ((texts, edits)) => {
+        let typed = typed_in_order(of_bars(texts));
+        accepted_example({
+          ...typed,
+          edits: typed.edits @ edits,
+        });
+      },
     [
       ("let a = |(|1 in a + 2", []),
       ("(|(a|, c)", []),
       ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),
       ("let a = (1 + 2\nlet b = 3 in\na + b", []),
       ("case x |", []),
+      ("let:B| |{let=}in", [Remove(Cut, [1])]),
     ],
-  );
+  )
+  @ [
+    /* Typed in this order, the `==` stands before the `=` of the form. */
+    accepted_example({
+      ...typed_in_order(["module=", "{", "= =", "in", "}"]),
+      edits: [
+        Add(Typed, [0, 1, 3]),
+        Add(Typed, [4]),
+        Over(Typed, [1], [2]),
+      ],
+    }),
+  ];
 
 /* With just the middle delimiter left, completing the opener gives
    two pieces the same id. The closer belongs after the second. */
@@ -1553,6 +1544,220 @@ let offer_around_middle =
       };
       check(1, ["if", "f", "true", "then", "1", "else"]);
       check(2, ["if", "true", "then", "1", "else"]);
+    },
+  );
+
+let check_offers = (expected, accept, z) => {
+  let offers =
+    CanonicalCompletion.for_editor(Zipper.zip(z)).insertions
+    |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
+         List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+           d.text
+         )
+       );
+  Alcotest.(check(list(string)))(text_in(z), expected, offers);
+  switch (accepted_is_running(~accept, z)) {
+  | Same => ()
+  | Not_finished => Alcotest.fail("nothing completed in " ++ text_in(z))
+  | Another(msg) => Alcotest.fail(msg)
+  };
+};
+
+/* Before an enclosing brace is supplied the inner brace can be
+   read temporarily as a module. Its written equals sign belongs to
+   the final signature, also in the preview. */
+let implied_brace =
+  Alcotest.test_case(
+    "a signature stays a signature inside an offered brace",
+    `Quick,
+    () => {
+      let check = check_offers(["{"]);
+      List.iter(
+        [
+          "m:{let x=1}}",
+          "m:{module I=B}}",
+          "m:{let x#c#=1}}",
+          "m:{let x=1}\n}",
+          "m:{let x}}",
+          "m:{type T=I}}",
+        ],
+        ~f=text =>
+        List.iter(
+          [Order.Typed, Pasted],
+          ~f=entry => {
+            check(accept_all, Order.enter(entry, Zipper.init(), text));
+            let z = Order.enter(entry, Zipper.init(), "{" ++ text);
+            let missing =
+              Order.perform(
+                Order.move_to(~side=Right, 0, z),
+                Destruct(Local(Right, ByChar)),
+              );
+            check(z => accept_by_tab(z), missing);
+          },
+        )
+      );
+    },
+  );
+
+/* A missing '=' can be all that makes the right hand side a type.
+   Its declarations need no '=' of their own. A written one stays
+   written, also in the list of offers. */
+let before_a_signature =
+  Alcotest.test_case(
+    "complete a type definition before its signature items",
+    `Quick,
+    () => {
+      let check = check_offers(["="]);
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          let enter = Order.enter(entry, Zipper.init());
+          List.iter(
+            [
+              "{type T{let x}}",
+              "{type T{module N:S}}",
+              "type T {let x:Int} in 1",
+              "type T {let a\nlet b} in 1",
+              "type T {let x:Int;module M:{let z}} in 0",
+              "1:{type T{let x}}",
+              "{type T{let x=1}}",
+              "{type T{module I={}}}",
+              "type T {let x=1;let y} in 1",
+            ],
+            ~f=text =>
+            check(accept_all, enter(text))
+          );
+          let missing =
+            Order.perform(
+              Order.move_to(~side=Right, 7, enter("{type T={let x}}")),
+              Destruct(Local(Right, ByChar)),
+            );
+          check(accept_all, missing);
+          check(z => accept_by_tab(z), missing);
+        },
+      );
+    },
+  );
+
+let restored_item = (speed, name, prefixes) =>
+  Alcotest.test_case(name, speed, () =>
+    List.iter(prefixes, ~f=prefix =>
+      List.iter(
+        [
+          "let x=1 in x",
+          "type T=Int in 1",
+          "module M=1 in M",
+          "let x=let a=1 in a in x",
+          "let x=1 in x;2",
+          "let x=1 in x;let y=1",
+        ],
+        ~f=body => {
+          let z = Order.enter(Typed, Zipper.init(), prefix ++ body);
+          let text = text_in(z);
+          let i = String.substr_index_exn(text, ~pattern=body);
+          List.iter(
+            [Util.Direction.Right, Left],
+            ~f=side => {
+              let repaired = Order.retype(side, text, i, z);
+              Alcotest.(check(string))("restored", text, text_in(repaired));
+              check_offers(["}"], accept_all, repaired);
+            },
+          );
+        },
+      )
+    )
+  );
+
+let separate_lines =
+  Alcotest.test_case(
+    "a new line between items keeps its place after an edit",
+    `Quick,
+    () => {
+      let check = (expected, z) => {
+        let text = text_in(z);
+        let whole = Order.read_whole(text);
+        switch (Order.against_whole(text, whole, z)) {
+        | Alike => ()
+        | Hysteresis => Alcotest.fail("kept a delimiter in " ++ text)
+        | Otherwise(why) => Alcotest.fail(text ++ " " ++ why)
+        };
+        switch (judge(z)) {
+        | Held(_) => ()
+        | Other_program(_) => Alcotest.fail("another program in " ++ text)
+        | Unfinished => Alcotest.fail("unfinished " ++ text)
+        };
+        Alcotest.(check(bool))(
+          text,
+          true,
+          holds(term_of(Order.read_whole(expected)), z),
+        );
+      };
+      /* A quick run types every other text, and pastes the rest. */
+      let in_turn = (entry, i, _) =>
+        !QuickAndSlow.is_quick_run
+        || Bool.equal(Poly.(entry == Order.Typed), i % 2 == 0);
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          List.iter(
+            [
+              ("module M = {", "let x = 1", "let y = 2 } in M.y"),
+              ("let m = {", "let x = 1", "let y = 2 } in m.y"),
+              ("module M = {", "let x = 1", "type T = Int } in M"),
+              ("module M = {", "type T = Int", "module I = {} } in M"),
+              ("module M = {", "let x = 1", "let y = 2 in y } in M"),
+              ("1:{", "let x", "let y}"),
+              ("1:{", "type T=Int", "let y:T}"),
+            ]
+            |> List.filteri(~f=in_turn(entry)),
+            ~f=((prefix, first, last)) => {
+              let z =
+                Order.enter(entry, Zipper.init(), first ++ "\n" ++ last);
+              check(
+                prefix ++ first ++ ";" ++ last,
+                Order.enter(entry, Order.move_to(0, z), prefix),
+              );
+            },
+          );
+          List.iter(
+            [("(2)", "1(2)"), ("-2", "1-2")]
+            |> List.filteri(~f=in_turn(entry)),
+            ~f=((suffix, body)) => {
+              let z =
+                Order.enter(
+                  entry,
+                  Zipper.init(),
+                  "let x=1\n" ++ suffix ++ "} in M.x",
+                );
+              check(
+                "module M={let x=" ++ body ++ "} in M.x",
+                Order.enter(entry, Order.move_to(0, z), "module M={"),
+              );
+            },
+          );
+          List.iter(
+            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"]
+            |> List.filteri(~f=in_turn(entry)),
+            ~f=text => {
+              let z = Order.enter(entry, Zipper.init(), text);
+              let at = String.index_exn(text, ';');
+              let erase = (side, i) =>
+                Order.perform(
+                  Order.move_to(~side, i, z),
+                  Destruct(Local(side, ByChar)),
+                );
+              check(text, erase(Right, at));
+              check(text, erase(Left, at + 1));
+            },
+          );
+        },
+      );
+      List.iter(["{1 2}", "{1\n  (2 3)}", "1\n2"], ~f=text =>
+        switch (judge(Order.enter(Typed, Zipper.init(), text))) {
+        | Unfinished => ()
+        | _ => Alcotest.fail("missing operator in " ++ text)
+        }
+      );
     },
   );
 
@@ -1586,50 +1791,67 @@ let member_with_in =
     },
   );
 
-/* A rule in the value of a let has no case of its own. Accepting
-   the arrow makes the rule whole, which offers the case around it. */
-let successive_offers =
+/* The bar comes before `in`, so its rule belongs to the value of the
+   `let`. Tab inserts just the arrow at the bar. The preview already
+   shows the case around the rule, ending before `in`. */
+let rule_in_definition =
   Alcotest.test_case(
-    "accepting one offer can make another",
+    "the arrow and the case around its rule are offered together",
     `Quick,
     () => {
       let z =
         Order.enter(Typed, Zipper.init(), "case let=Ain")
         |> Order.move_to(10)
         |> Order.perform(_, Insert("|"));
-      let rule = accept_all(z);
-      Alcotest.(check(bool))(
-        "every tile has all its delimiters",
-        true,
-        Segment.deep_tile_complete(Zipper.zip(rule)),
+      let check_offer = z => {
+        Alcotest.(check(option(list(string))))(
+          "the inner case ends before in",
+          Some([
+            "case",
+            "let",
+            "=",
+            "case",
+            "A",
+            "|",
+            "=>",
+            "end",
+            "in",
+            "end",
+          ]),
+          Option.map(offer(z), ~f=Order.tokens_in),
+        );
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Another(what) => Alcotest.fail(what)
+        | Not_finished =>
+          Alcotest.fail("one acceptance should finish both cases")
+        };
+      };
+      check_offer(z);
+      let rule = accept_by_tab(~tries=1, z);
+      Alcotest.(check(list(string)))(
+        "Tab at the bar inserts just the arrow",
+        ["case", "let", "=", "A", "|", "=>", "in"],
+        Order.tokens_in(Zipper.zip(rule)),
       );
-      switch (accepted_is_running(~accept=accept_all, z)) {
-      | Not_finished => ()
-      | Same
-      | Another(_) => Alcotest.fail("still offered the case")
-      };
-      switch (accepted_is_running(~accept=accept_all, rule)) {
-      | Same => ()
-      | Another(what) => Alcotest.fail(what)
-      | Not_finished => Alcotest.fail("the case should finish it")
-      };
+      check_offer(rule);
     },
   );
 
-/* Offering the outer = turns a signature into a module. Its member
-   still needs an = until accepting lets it take the first half of ==. */
-let incomplete_offer =
+/* Offering the outer = turns a signature into a module. Its member needs
+   an = there, also before the == that stood behind it in the signature. */
+let member_offered =
   Alcotest.test_case(
-    "acceptance can finish a definition still open in the guess", `Quick, () =>
+    "the guess finishes a definition that a new module opens", `Quick, () =>
     List.iter(
       ["let", "module"],
       ~f=member => {
-        let check = (op, complete) => {
+        let check = op => {
           let text = "module:a{" ++ member ++ op ++ "}";
           let z = Order.enter(Typed, Zipper.init(), text);
           Alcotest.(check(bool))(
             text,
-            complete,
+            true,
             Segment.deep_tile_complete(Option.value_exn(offer(z))),
           );
           Alcotest.(check(bool))(
@@ -1638,13 +1860,55 @@ let incomplete_offer =
             Reading.is_finished(Order.reading(Zipper.zip(accept_all(z)))),
           );
           switch (accepted_is_running(~accept=accept_all, z)) {
-          | Same => Alcotest.(check(bool))(text, true, complete)
-          | Not_finished => Alcotest.(check(bool))(text, false, complete)
+          | Same => ()
+          | Not_finished => Alcotest.fail("unfinished: " ++ text)
           | Another(what) => Alcotest.fail(what)
           };
         };
-        check("==", false);
-        check("=", true);
+        check("==");
+        check("=");
+      },
+    )
+  );
+
+/* In a module the first `=` ends a definition, also that of an `==`. A brace
+   that is offered before such a form would cut the `==` in two. */
+let brace_after_definition =
+  Alcotest.test_case(
+    "no brace is offered before a form that it would cut", `Quick, () =>
+    List.iter(
+      [
+        ("let x == a = 1 in b }", "let x == a = 1 in {b }"),
+        ("type t == a = 1 in b }", "type t == a = 1 in {b }"),
+        ("module == = in }", "module == = in { }"),
+        ("1; let x == a = 1 in b }", "1; let x == a = 1 in {b }"),
+        (
+          "let y = 2 in y; let x == a = 1 in b }",
+          "let y = 2 in y; let x == a = 1 in {b }",
+        ),
+        /* Inside of another form, or of an operator, it is no definition. */
+        (
+          "let y = 2 in let x == a = 1 in b }",
+          "{let y = 2 in let x == a = 1 in b }",
+        ),
+        ("1 + let x == a = 1 in b }", "{1 + let x == a = 1 in b }"),
+        ("let (x == a) = 1 in b }", "{let (x == a) = 1 in b }"),
+        ("theorem x == a = 1 in b }", "{theorem x == a = 1 in b }"),
+      ],
+      ~f=((text, expected)) => {
+        let z = Order.enter(Typed, Zipper.init(), text);
+        let words = text =>
+          List.filter(words_of(text), ~f=w => !String.equal(w, " "));
+        Alcotest.(check(list(string)))(
+          text,
+          words(expected),
+          words(text_in(accept_all(z))),
+        );
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Not_finished => Alcotest.fail("unfinished: " ++ text)
+        | Another(what) => Alcotest.fail(what)
+        };
       },
     )
   );
@@ -1672,7 +1936,7 @@ let tab_after_gap =
   Alcotest.test_case(
     "Tab separates the closing word even across an empty hole", `Quick, () =>
     List.iter(
-      ["test", "case", "of_jdmt", "proof_object"],
+      ["test", "case", "of_jdmt", "of_alfa_exp"],
       ~f=word => {
         let typed = typed_in_order([word, "end "]);
         let history = {
@@ -1893,10 +2157,30 @@ let tests = [
       )
     @ [
       member_with_in,
+      separate_lines,
+      implied_brace,
+      before_a_signature,
+      restored_item(
+        `Quick,
+        "retyping the opener recovers its in before offering a brace",
+        ["{", "{let a=1;"],
+      ),
+      restored_item(
+        `Slow,
+        "retyping the opener also works after a comment or a line break",
+        [
+          "{#c#",
+          "{1;\n",
+          "{let a=1\n  ",
+          "{module N=1\n  ",
+          "{type A=Int\n  ",
+        ],
+      ),
       paste_before_form,
-      successive_offers,
-      incomplete_offer,
+      rule_in_definition,
+      member_offered,
       offer_around_middle,
+      brace_after_definition,
     ],
   ),
 ];

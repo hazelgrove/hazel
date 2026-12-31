@@ -45,7 +45,7 @@
    The inserted `poly` binders, `typfun`s and type applications carry
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
-   hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
+   hides inserted `typfun` and `@<...>` in a term where the binder is recoverable, and an implicit `poly`
    where it is outermost in a type ([leave_out_poly]), in the inspector and in
    messages. Where it is the reason for an error, the message says so after the
    type ([type_arguments_message]), or shows it, if two types would read the same
@@ -126,12 +126,6 @@ let wrap_exp:
    [ana] is expected: under all the implicit `typfun`s it gets by rule 2. */
 let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
 
-/* Whether the module literal [def], checked against [ana], gets an implicit
-   `typfun`. One that does exports no type aliases, as under a written
-   `typfun`: they may mention its binders, which are out of scope outside
-   it. Every place that exports a module literal's aliases asks this. */
-let quantifies_module: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;
-
 /* Whether a node with these ids is nowhere in the program, as statics made it
    there. */
 let has_implicit_id: list(Id.t) => bool;
@@ -181,7 +175,21 @@ let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
    type applications elaboration inserted at any depth. */
 let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
-let strip_any: Any.t => Any.t;
+let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
+/* Name first, then omit only quantifiers the displayed context can
+   supply. Exposed function headers need their names when types show. */
+let as_written:
+  (
+    ~ctx: Ctx.t,
+    ~show_ascriptions: bool,
+    ~show_implicit_quantifiers: bool,
+    Any.t
+  ) =>
+  Any.t;
+
+/* Remove just the inserted wrappers at the head, for a bounded display
+   that need not visit the whole value. */
+let strip_exp_head: Exp.t => Exp.t;
 
 /* The whole message where [e], of type [syn], does not fit the expected type
    [ana], if the reason is that [e] is a polymorphic value that would fit if it

@@ -74,6 +74,18 @@ let insert_shard =
   };
 };
 
+/* An unmatched delimiter can still own a probe. Transfer it only
+   when no other shard in the program keeps that ID. */
+let sole_probed_id = (d, z: t) =>
+  switch (Siblings.neighbor(d, z.relatives.siblings)) {
+  | Some(Tile(old))
+      when
+        Zipper.has_manual(z, old.id)
+        && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id)) == 1 =>
+    Some(old.id)
+  | _ => None
+  };
+
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
  * used by merge_or_noop to keep a tile's id through a shard merge. */
@@ -83,22 +95,10 @@ let replace_shard =
   let id =
     switch (id) {
     | Some(id) => id
-    | None
-        when
-          Token.is_empty_tuple(t)
-          || Token.is_empty_list(t)
-          || Token.is_empty_module(t) =>
-      /* Retyping either end of an empty pair replaces its sole remaining
-         shard. A partner elsewhere must keep its own id. */
-      switch (Siblings.neighbor(d, z.relatives.siblings)) {
-      | Some(Tile(old))
-          when
-            Zipper.has_manual(z, old.id)
-            && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id))
-            == 1 =>
-        old.id
-      | _ => Zipper.adjacent_monotile_or_new_id(d, z)
-      }
+    | None when Token.is_empty_pair(t) =>
+      Option.value_or_thunk(sole_probed_id(d, z), ~default=() =>
+        Zipper.adjacent_monotile_or_new_id(d, z)
+      )
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);
@@ -242,13 +242,14 @@ let step_over_hole = (char: string, z: t): t =>
   | (Outer | Inner(_), _) => z
   };
 
-/* Decide which if any sibling we can append `char` to.
- * We bias towards the left sibling */
-let sibling_appendability = (char: string, z: t): appendability =>
+/* Prefer the left sibling unless a quote or trigger just ended it.
+   The next character can still join the token on the right. */
+let sibling_appendability = (~apart, char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
-        Form.is_potential_token(Token.append(t, char))
+        !apart
+        && Form.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z)
         && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
@@ -263,10 +264,10 @@ let sibling_appendability = (char: string, z: t): appendability =>
 
 /* Fill the adjacent hole and put back any spaces it stood for.
    Typing reuses the id. A pasted operand already has an id of its own. */
-let take_grout = (~accept, z: t) => {
+let take_grout = (~apart=false, ~accept, z: t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Grout(g)), _) when accept(g.id) =>
+  | (Some(Grout(g)), _) when !apart && accept(g.id) =>
     Some((
       g.id,
       update_siblings(
@@ -283,7 +284,7 @@ let take_grout = (~accept, z: t) => {
   };
 };
 
-let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+let preserve_grout_id = (~apart, char: string, z: t): (Id.t, t) => {
   /* An operator or a delimiter taken by an open form leaves a probed
      operand empty. insert_shard uses the form's id for the delimiter. */
   let accept = id =>
@@ -295,7 +296,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   if (Token.is_comment_delim(char) || Token.is_secondary(char)) {
     (Id.mk(), z);
   } else {
-    take_grout(~accept, z)
+    take_grout(~apart, ~accept, z)
     |> Option.value_or_thunk(~default=() => (Id.mk(), z));
   };
 };
@@ -431,9 +432,7 @@ let split =
     && (
       Token.is_potential_operator(prefix)
       || Token.is_potential_operand(prefix)
-      || Token.is_empty_tuple(prefix)
-      || Token.is_empty_list(prefix)
-      || Token.is_empty_module(prefix)
+      || Token.is_empty_pair(prefix)
     );
   let l = joined ? prefix : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
@@ -549,6 +548,9 @@ let merge_or_noop = (z: t, ~root): t =>
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
+      | (Some(Tile(_)), Some(Tile(rt))) when Tile.arity(rt) > 1 =>
+        /* The suffix of 1.xif can briefly be the opener if. */
+        sole_probed_id(Right, z)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
           None | Some(Grout(_) | Secondary(_) | Projector(_)),
@@ -559,19 +561,23 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
+    let joined = Token.append(l, r);
+    let z = replace_shard(~id?, Right, joined, z, ~root) |> Option.value_exn;
+    /* A flag or a Hangul syllable may finish in the right piece.
+       The first boundary after the seam can be the end of the token. */
+    let pos = Token.length(l);
+    pos < Token.length(joined)
+      ? Caret.set(Inner(pos - 1), z)
+      : Zipper.move(Right, z) |> Option.value_exn;
   | None => z
   };
 
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
-    (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
-  let z = step_over_hole(char, z);
-  switch (sibling_appendability(char, z)) {
+    (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+  let z = apart ? z : step_over_hole(char, z);
+  switch (sibling_appendability(~apart, char, z)) {
   | Some((Right, t))
       when
         Option.is_some(Zipper.adjacent_monotile_id(Right, z))
@@ -593,7 +599,7 @@ let insert_or_append =
     let+ z =
       switch (appendability) {
       | None =>
-        let (id, z') = preserve_grout_id(char, z);
+        let (id, z') = preserve_grout_id(~apart, char, z);
         let z' = insert_at_caret(~auto_indent, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];
@@ -830,7 +836,7 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -849,7 +855,8 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
      * current parsing approach including Paste */
     | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Outer, (Some(t), _)) when Token.closing_stringlit_or_comment(char, t) =>
+    | (Outer, (Some(t), _))
+        when !apart && Token.closing_stringlit_or_comment(char, t) =>
       Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
@@ -878,15 +885,24 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         };
       insert_inside(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
+    | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
     };
   };
 };
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
-let go = (~auto_indent: bool=true, char: string, z: t, ~root): option(t) => {
-  /* Grapheme segmentation keeps a CRLF pair together during paste. */
-  let char = char == "\r\n" ? "\n" : char;
-  go(~auto_indent, char, z, ~root);
+let go =
+    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    : option(t) => {
+  let char =
+    switch (char, z.caret, Zipper.caret_token(z)) {
+    /* Grapheme segmentation keeps a CRLF pair together during paste. */
+    | ("\r\n", _, _) => Token.linebreak
+    | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
+    /* A tab in the code is a space, as FastParse has it. */
+    | ("\t", _, _) => Token.space
+    | _ => char
+    };
+  go(~auto_indent, ~apart, char, z, ~root);
 };

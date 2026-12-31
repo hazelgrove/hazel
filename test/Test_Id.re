@@ -61,6 +61,11 @@ let id_t = testable(Id.pp, Id.equal);
    and the to_string/of_string round trip. (l, h) is the counter of the id
    minted before the first one. */
 let check_run = (~l: int, ~h: int, ~n: int, next: unit => Id.t) => {
+  /* Alcotest writes a log line for each success, eight per id. */
+  let check = (t, name, want, got) =>
+    if (!Alcotest.equal(t, want, got)) {
+      Alcotest.check(t, name, want, got);
+    };
   let first = next();
   let tail = tail_of(first);
   let seen = Hash_set.create((module String));

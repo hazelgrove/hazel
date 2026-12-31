@@ -115,8 +115,19 @@ let closing_stringlit_or_comment = (char, t: t): bool =>
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
+/* Asked of every token when code is read again, and nearly none is one: the
+   first character settles it. */
 let is_string_or_comment = t =>
-  is_string(t) || is_comment(t) || is_quoted_label(t);
+  !String.is_empty(t)
+  && (
+    switch (t.[0]) {
+    | '"' => is_string(t)
+    | '#' => is_comment(t)
+    | '`' => is_quoted_label(t)
+    /* Each of the three begins with its delimiter. */
+    | _ => false
+    }
+  );
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
@@ -130,56 +141,46 @@ let word_class = c => {
         : in_set({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}) ? `Separator : `Word;
 };
 
-/* Next word boundary from grapheme offset [pos] in [content] in direction
-   [d]. For deletion, multiple spaces (or spaces forward) stop at the space
-   run while a single space backward takes the preceding run; for movement
-   and selection, spaces skip into the adjacent run on the same line. */
-let word_boundary =
-    (~for_delete: bool, d: Direction.t, content: string, pos: int): int => {
-  let cs = to_list(content);
-  let ahead =
-    switch (d) {
-    | Left => List.rev(List.take(cs, pos))
-    | Right => List.drop(cs, pos)
-    };
+/* Scan from the caret outward. Backspace takes a single space with
+   the preceding run. Movement skips spaces into the next run. */
+let word_rest = (~for_delete, d: Direction.t, ahead) => {
   let skip = (kind, xs) =>
     List.drop_while(xs, ~f=c => Poly.equal(word_class(c), kind));
-  let rest =
-    switch (ahead) {
-    | [] => []
-    | [c, ...xs] when Poly.equal(word_class(c), `Break) =>
-      for_delete && Direction.equal(d, Right) ? skip(`Space, xs) : xs
-    | [c, x, ...xs]
-        when
-          for_delete
-          && Direction.equal(d, Left)
-          && Poly.equal(word_class(c), `Space)
-          && !Poly.equal(word_class(x), `Break) =>
-      skip(word_class(x), xs)
-    | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
-      switch (skip(`Space, xs)) {
-      | [x, ...ys] when !Poly.equal(word_class(x), `Break) =>
-        skip(word_class(x), ys)
-      | ys => ys
-      }
-    | [c, ...xs] => skip(word_class(c), xs)
-    };
-  let step = List.length(ahead) - List.length(rest);
-  Direction.equal(d, Left) ? pos - step : pos + step;
+  switch (ahead) {
+  | [] => []
+  | [c, ...xs] when Poly.equal(word_class(c), `Break) =>
+    for_delete && Direction.equal(d, Right) ? skip(`Space, xs) : xs
+  | [c, x, ...xs]
+      when
+        for_delete
+        && Direction.equal(d, Left)
+        && Poly.equal(word_class(c), `Space)
+        && !Poly.equal(word_class(x), `Break) =>
+    skip(word_class(x), xs)
+  | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
+    switch (skip(`Space, xs)) {
+    | [x, ...ys] when !Poly.equal(word_class(x), `Break) =>
+      skip(word_class(x), ys)
+    | ys => ys
+    }
+  | [c, ...xs] => skip(word_class(c), xs)
+  };
 };
 
-let quoted_word_boundary =
-    (~for_delete: bool, d: Direction.t, token: t, pos: int): int => {
+/* Delimiters are bytes even when joined to their contents. Split them
+   off before counting the graphemes on the side of the key. */
+let quoted_word = (~for_delete, d: Direction.t, token, pos) => {
   let (before, after) = split_nth(token, pos);
-  switch (d) {
-  | Left =>
-    let body = String.drop_prefix(before, 1);
-    let len = length(body);
-    pos - (len - word_boundary(~for_delete, Left, body, len));
-  | Right =>
-    let body = String.drop_suffix(after, 1);
-    pos + word_boundary(~for_delete, Right, body, 0);
-  };
+  let (l, r) = delims(token);
+  let left = Direction.equal(d, Left);
+  let orient = xs => left ? List.rev(xs) : xs;
+  let body =
+    left ? String.drop_prefix(before, 1) : String.drop_suffix(after, 1);
+  let ahead = orient(to_list(body));
+  let rest = word_rest(~for_delete, d, ahead);
+  let steps = List.length(ahead) - List.length(rest);
+  let kept = of_list(orient(rest));
+  left ? (pos - steps, l ++ kept, after) : (pos + steps, before, kept ++ r);
 };
 
 /* Number of leading ASCII spaces in one line of a token's text. */
@@ -351,6 +352,7 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -404,16 +406,25 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A mark that joins the character before it, also a space, as a combining
+ * accent does. So it begins no token: after a space the text would be another.
+ * Within a name it is a character like any other. */
+let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\u0EB3])|};
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
-      "^([^"
+      "^"
+      ++ begins_token
+      ++ "([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
@@ -471,7 +482,8 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
  * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
-let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
+let name_start_class =
+  begins_token ++ "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
@@ -531,6 +543,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -550,8 +563,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",
@@ -599,6 +610,8 @@ let mod_end = "}";
 let mod_lbl = [mod_start, mod_end];
 let empty_module = append(mod_start, mod_end);
 let is_empty_module = equal(empty_module);
+let is_empty_pair = t =>
+  is_empty_tuple(t) || is_empty_list(t) || is_empty_module(t);
 
 /* Bracket pairs: the single home for the open/close/label
  * correspondence of the paired bracket delimiters */
@@ -653,7 +666,7 @@ let is_implicit_hole_marker = t => String.equal(t, implicit_hole_marker);
  * OPERATOR hole (`1 <grout> 2`) that no operand marker can spell --
  * printing both shapes as `¿` made persisted text ambiguous AND
  * unparseable by the fast path (`1 ¿ 2` lexes as three operands),
- * dropping every reload of such a document into the quadratic
+ * dropping every reload of such a document into the slower
  * recovering parser. Same atomic-token character requirements as the
  * ¿ marker above. */
 let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */

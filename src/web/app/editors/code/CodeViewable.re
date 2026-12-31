@@ -80,7 +80,11 @@ let what_shows =
       typ: Language.Typ.t,
     )
     : what_shows => {
-  let typ = Language.Typ.as_displayed(typ);
+  let typ =
+    switch (ctx) {
+    | Some(ctx) => Language.Naming.called_applied(ctx, typ)
+    | None => Language.Typ.as_displayed(typ)
+    };
   if (polys) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
@@ -245,7 +249,10 @@ let view_typ =
       );
     | None =>
       part(plain_typ)
-      |> TypToSegment.typ_to_segment_for_view(~settings)
+      |> TypToSegment.typ_to_segment_for_view(
+           ~ctx=ExpToSegment.in_scope_everywhere,
+           ~settings,
+         )
       |> view_segment(~globals)
     };
   switch (shown) {
@@ -279,7 +286,12 @@ let view_typ =
 };
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
-  any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     )
+  |> view_segment(~globals);
 
 let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   secondary: AutoFormat,
@@ -307,7 +319,6 @@ let view_linked_typ =
       ~ctx,
       ~together=?,
       ~of_constructor=false,
-      ~before_jump=Virtual_dom.Vdom.Effect.Ignore,
       typ,
     ) => {
   open Virtual_dom.Vdom;
@@ -330,7 +341,6 @@ let view_linked_typ =
     Attr.on_click(_ =>
       Effect.Many([
         Effect.Stop_propagation,
-        before_jump,
         globals.inject_global(JumpToTileInActiveEditor(site)),
       ])
     ),
