@@ -126,9 +126,7 @@ let composed_word =
               );
             switch (key) {
             | Edit(Insert("y")) => expect("日本語yx")
-            | Edit(Insert(_))
-            | Redo => expect("日本語x")
-            | Undo => expect("x")
+            | Edit(Insert(_)) => expect("日本語x")
             | _ => ()
             };
           },

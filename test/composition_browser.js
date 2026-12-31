@@ -29,10 +29,13 @@ const code = page => page.$eval(".code-editor.selected .code-text",
   el => el.innerText.replaceAll("\u200b", ""));
 
 async function compose(page, type, data = "") {
-  await page.evaluate((type, data) => {
-    document.activeElement.dispatchEvent(new CompositionEvent(type, {bubbles: true, data}));
+  const value = await page.evaluate((type, data) => {
+    const el = document.activeElement;
+    el.dispatchEvent(new CompositionEvent(type, {bubbles: true, data}));
+    return el.value;
   }, type, data);
   await frames(page);
+  return value;
 }
 
 // Synthetic events have no default action. Simulate the browser's native
@@ -50,22 +53,25 @@ async function preview(page, data, value = data) {
 }
 
 // No candidate key may reach a command, even with isComposing missing.
-async function keysBelongToBrowser(page) {
-  const result = await page.evaluate(() => {
+async function keysBelongToBrowser(page, boundary = false) {
+  const result = await page.evaluate(boundary => {
     const el = document.activeElement;
     const leaked = [];
     const record = e => leaked.push(e.key);
     for (const type of ["keydown", "keyup"]) {
       document.addEventListener(type, record);
-      for (const key of ["x", "Enter", "Escape", "ArrowLeft", "Backspace", "z", "k"]) {
+      const keys = boundary ? ["Process", "Enter"]
+        : ["x", "Enter", "Escape", "ArrowLeft", "Backspace", "z", "k"];
+      for (const key of keys) {
         const event = new KeyboardEvent(type, {key, bubbles: true, cancelable: true,
+          keyCode: key === "Process" ? 229 : 0,
           ctrlKey: key === "z" || key === "k", isComposing: key === "Enter"});
         if (!el.dispatchEvent(event)) leaked.push("cancelled " + key);
       }
       document.removeEventListener(type, record);
     }
     return leaked;
-  });
+  }, boundary);
   assert.deepEqual(result, []);
   await frames(page);
 }
@@ -115,15 +121,28 @@ async function replacement(page) {
   assert.equal(await code(page), "q한국한국");
 }
 
+// A word inserted before existing text leaves the caret after the word.
+async function prepend(page) {
+  await key(page, "a", true);
+  await key(page, "x");
+  await key(page, "ArrowLeft");
+  await compose(page, "compositionstart");
+  await compose(page, "compositionend", "日本語");
+  await key(page, "y");
+  assert.equal(await code(page), "日本語yx");
+}
+
+const setCandidate = (cdp, text) => cdp.send("Input.imeSetComposition", {
+  text, selectionStart: text.length, selectionEnd: text.length,
+});
+
 // Drive Chromium's own editing machinery as well as dispatching events.
 async function nativeComposition(page) {
   const cdp = await page.createCDPSession();
   await key(page, "a", true);
   await key(page, "x");
   for (const text of ["ri", "日本"]) {
-    await cdp.send("Input.imeSetComposition", {
-      text, selectionStart: text.length, selectionEnd: text.length,
-    });
+    await setCandidate(cdp, text);
     await frames(page);
     assert.equal(await page.evaluate(() => document.activeElement.value), text);
     assert.equal(await code(page), "x");
@@ -141,9 +160,7 @@ async function clickDuringComposition(page, selected) {
   await key(page, "a", true);
   await key(page, "x");
   if (selected) await key(page, "a", true);
-  await cdp.send("Input.imeSetComposition", {
-    text: "に", selectionStart: 1, selectionEnd: 1,
-  });
+  await setCandidate(cdp, "に");
   await frames(page);
   await page.click(".code-editor.selected .code-text", {offset: {x: 1, y: 6}});
   await frames(page);
@@ -154,7 +171,7 @@ async function clickDuringComposition(page, selected) {
   assert.equal(await code(page), selected ? "q" : "xq");
 }
 
-// Cancellation and losing focus leave both the program and history alone.
+// An empty end or a blur with composition still pending creates no edit.
 async function cancellation(page) {
   await key(page, "a", true);
   await key(page, "x");
@@ -188,22 +205,20 @@ async function openProjector(page) {
   await page.waitForSelector(".text-projector-input:focus");
 }
 
-// Cancel restores the range even when the browser already restored the value.
+// Cancel restores both the selected text and the direction of the selection.
 async function cancelReplacement(page, native) {
   await openProjector(page);
   await page.evaluate(() => document.activeElement.setSelectionRange(0, 1, "backward"));
   if (native) {
     const cdp = await page.createCDPSession();
-    for (const text of ["n", ""]) {
-      await cdp.send("Input.imeSetComposition", {
-        text, selectionStart: text.length, selectionEnd: text.length,
-      });
-      await frames(page);
-    }
+    await setCandidate(cdp, "n");
+    assert.equal(await page.evaluate(() => document.activeElement.value), "n\n");
+    await setCandidate(cdp, "");
+    await frames(page);
   } else {
     await compose(page, "compositionstart");
     await preview(page, "n", "n\n");
-    await compose(page, "compositionend");
+    assert.equal(await compose(page, "compositionend"), "a\n");
   }
   assert.deepEqual(await page.evaluate(() => {
     const el = document.activeElement;
@@ -212,6 +227,27 @@ async function cancelReplacement(page, native) {
   await key(page, "q");
   assert.equal(await page.evaluate(() => document.activeElement.value), "q\n");
   await page.focus(".code-editor.selected");
+}
+
+// Wait for the virtual DOM to try writing this field, not just a frame.
+async function redrawDuringPreview(page) {
+  await page.evaluate(() => {
+    const field = document.activeElement;
+    const proto = window.SoftSetHook.prototype;
+    const original = proto.hook;
+    window.fieldRedrawn = false;
+    proto.hook = function (node, name) {
+      const result = original.call(this, node, name);
+      if (node === field && name === "value") {
+        proto.hook = original;
+        window.fieldRedrawn = true;
+      }
+      return result;
+    };
+    // A font change invalidates cached projector views (Page.SetFontMetrics).
+    document.querySelector("#font-specimen").style.fontSize = "24px";
+  });
+  await page.waitForFunction(() => window.fieldRedrawn, {timeout: 5000});
 }
 
 // A text projector retains its surrounding text and original Undo selection.
@@ -225,9 +261,7 @@ async function projector(page) {
   assert.deepEqual(await state(), ["a\n", 0, 1]);
   await compose(page, "compositionstart");
   await preview(page, "ni", "ni\n");
-  // A redraw must not put the previous model value back in the field.
-  await page.setViewport({width: 920, height: 570});
-  await frames(page);
+  await redrawDuringPreview(page);
   assert.equal((await state())[0], "ni\n");
   await keysBelongToBrowser(page);
   await preview(page, "你好", "你好\n");
@@ -246,12 +280,16 @@ async function run(browser, executablePath, offset) {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await scratch(page, process.argv[2]);
+    await keysBelongToBrowser(page, true);
     await oneEdit(page, "", "é");
     await oneEdit(page, "#", "中文");
     await oneEdit(page, '"', "e\u0301日本語");
     await replacement(page);
-    if (browser === "chrome") await nativeComposition(page);
-    if (browser === "chrome") await clickDuringComposition(page, false);
+    await prepend(page);
+    if (browser === "chrome") {
+      await nativeComposition(page);
+      await clickDuringComposition(page, false);
+    }
     await cancellation(page);
     if (browser === "chrome") {
       await clickDuringComposition(page, true);

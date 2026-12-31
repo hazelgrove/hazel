@@ -583,6 +583,16 @@ let composed_words =
        Token.length(s) > 1 && Token.is_potential_operand(s)
      );
 
+/* After undoing a replacement, the next key should replace the same range.
+   Take it from the word so it stays in the text-field generator's alphabet. */
+let replace_then_undo = word => [
+  Edit(Move(Start)),
+  shift(Local(Right, ByChar)),
+  Edit(Insert(word)),
+  Undo,
+  Edit(Insert(List.hd_exn(Token.to_list(word)))),
+];
+
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
@@ -644,6 +654,7 @@ let block = (~slides, s) => {
   oneof_weighted([
     (9, oneof_list(fragments) >|= type_keys),
     (1, oneof_list(composed_words) >|= (s => [Edit(Insert(s))])),
+    (2, oneof_list(composed_words) >|= replace_then_undo),
     (
       5,
       one([

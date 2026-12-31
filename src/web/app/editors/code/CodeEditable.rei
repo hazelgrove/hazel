@@ -135,17 +135,6 @@ module View: {
       Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) =>
       unit;
   };
-  let deco:
-    (
-      ~caret: Util.Point.t,
-      ~expand_selection: bool=?,
-      ~syntax: Haz3lcore.CachedSyntax.t,
-      ~info_map: Language.Statics.Map.t,
-      ~globals: Globals.t,
-      ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
-      Haz3lcore.Zipper.t
-    ) =>
-    list(Util.WebUtil.Node.t);
   type key_dispatch =
     | Escape(Util.Direction.t)
     | Copy
