@@ -352,43 +352,34 @@ let entry_value =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
-/* A parenthesis can enclose the whole callee, including its path.
+/* Usually only the next token matters. Inspect the left side only to
+   see whether parentheses enclose the whole callee, including its path.
    Do not cross an operator, as in (f + M.g)(x). */
-let rec applied = (siblings, ancestors) =>
-  switch (Siblings.neighbors(siblings), ancestors) {
-  | ((_, Some(Tile(t))), _) =>
-    Tile.has_end(Left, t)
-    && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
-  | (
-      (left, None),
-      [({ form: Compound(Parens), _ }: Ancestor.t, outer), ...rest],
-    )
-      when
-        Option.for_all(left, ~f=Piece.is_dot)
-        && List.for_all(fst(siblings), ~f=p =>
-             Piece.is_term(p) || Piece.is_dot(p) || Piece.is_secondary(p)
-           ) =>
-    applied(Siblings.trim_secondary(outer), rest)
-  | _ => false
-  };
-
-/* The neighbors of the token being completed, ignoring layout, and
-   whether it already has arguments. */
-let around_token = (z: ZipperBase.t) => {
-  let siblings =
-    switch (Siblings.pop(Left, z.relatives.siblings)) {
-    | Some((_, rest)) => Siblings.trim_secondary(rest)
-    | None => z.relatives.siblings
+let is_ap_head = (z: ZipperBase.t) => {
+  let rec applied = ((left, right): Siblings.t, ancestors) =>
+    switch (List.find(right, ~f=p => !Piece.is_secondary(p)), ancestors) {
+    | (Some(Tile(t)), _) =>
+      Tile.has_end(Left, t)
+      && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
+    | (
+        None,
+        [({ form: Compound(Parens), _ }: Ancestor.t, outer), ...rest],
+      )
+        when
+          List.for_all(left, ~f=p =>
+            Piece.is_term(p) || Piece.is_dot(p) || Piece.is_secondary(p)
+          ) =>
+      applied(outer, rest)
+    | _ => false
     };
-  (siblings, applied(siblings, z.relatives.ancestors));
+  applied(z.relatives.siblings, z.relatives.ancestors);
 };
 
 /* While typing the last label of a type path one can still extend it. Offer
    `Inner.` after `M.` as well as the types that end the path. Keep this out
    of the list of legal final names used by the inspector and diagnostics. */
-let complete_member = (z, info_map, id, label: Language.Info.label) => {
+let complete_member = (~is_ap_head, info_map, id, label: Language.Info.label) => {
   open Language;
-  let (_, is_ap_head) = around_token(z);
   let names = () =>
     switch (Statics.Map.parent_ci_of(info_map, id)) {
     /* In a pattern only a constructor with a payload can take the argument. */
@@ -464,12 +455,18 @@ let ci_for_completion =
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
-    | Some(
-        InfoLabel(
-          { cls: Typ(ModuleMember) | Exp(ModuleMember), _ } as label,
+    | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
+      Some(
+        complete_member(
+          ~is_ap_head=is_ap_head(z),
+          info_map,
+          Piece.id(p),
+          label,
         ),
-      ) =>
-      Some(complete_member(z, info_map, Piece.id(p), label))
+      )
+    | Some(InfoLabel({ cls: Exp(ModuleMember), _ } as label))
+        when is_ap_head(z) =>
+      Some(complete_member(~is_ap_head=true, info_map, Piece.id(p), label))
     | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
       Some(complete_binder(info_map, Piece.id(p), pat))
     | Some(_) as ci => ci

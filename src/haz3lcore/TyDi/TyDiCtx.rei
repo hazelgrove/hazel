@@ -13,7 +13,7 @@ let suggest_variable:
     ~lookahead: bool=?,
     ~prefix: string=?,
     ~is_ap_head: bool=?,
-    ~allow_tuple: bool=?,
+    ~allow_tuple: unit => bool=?,
     Language.Info.t
   ) =>
   list(TyDiSuggestion.t);

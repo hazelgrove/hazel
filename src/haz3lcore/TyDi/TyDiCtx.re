@@ -513,7 +513,7 @@ let look_ahead =
     switch (rest) {
     /* With one field there is no following comma to close a call for. */
     | [] => aps(ty) @ refs(ty)
-    | [_, ..._] when allow_tuple =>
+    | [_, ..._] when allow_tuple() =>
       let commas = List.map(rest, ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), aps(ty))
       @ List.map(~f=restrategize(commas), refs(ty));
@@ -624,7 +624,7 @@ let suggest_variable =
       ~lookahead=false,
       ~prefix=?,
       ~is_ap_head=false,
-      ~allow_tuple=true,
+      ~allow_tuple=() => true,
       ci: Info.t,
     ) => {
   let scope = Info.ctx_of(ci);

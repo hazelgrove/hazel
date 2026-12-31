@@ -63,7 +63,12 @@ let token_to_left = (z: Zipper.t): option(string) =>
 /* A label or comma must bind here, without taking in a surrounding
    operator. A list absorbs commas, and a comma after a rule body can
    start a derivation judgment. Check both assembled and open forms. */
-let tuple_position = (siblings, ancestors) => {
+let tuple_position = (z: Zipper.t) => {
+  let siblings =
+    switch (Siblings.pop(Left, z.relatives.siblings)) {
+    | Some((_, rest)) => Siblings.trim_secondary(rest)
+    | None => z.relatives.siblings
+    };
   switch (Siblings.shapes(siblings)) {
   | (Concave(left), Concave(right)) =>
     let label =
@@ -75,7 +80,7 @@ let tuple_position = (siblings, ancestors) => {
       && (
         switch (
           Siblings.neighbor(Left, siblings),
-          Ancestors.parent(ancestors),
+          Ancestors.parent(z.relatives.ancestors),
         ) {
         | (Some(Tile(t)), _) =>
           !Tile.has_label_of(t, ListLit)
@@ -96,19 +101,24 @@ let tuple_position = (siblings, ancestors) => {
    already typed in full: that entry may be a punned variable, and its `=`
    is written by hand. */
 let suggest_entry_labels =
-    (~typed: option(string), ~allow_label, ~allow_tuple, ci: Info.t)
-    : list(t) => {
+    (~typed: option(string), ~position, ci: Info.t): list(t) => {
   let labels = (ctx, ana, inferred_label) =>
     switch (inferred_label) {
     | Some(label) => [label]
-    | None when allow_label && allow_tuple =>
-      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
-      |> Option.value(~default=[])
-    | None when allow_label =>
-      /* One known label can still belong to a product of several fields. */
-      LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)
-      |> Option.value_map(~default=[], ~f=((_, label, _)) => [label])
-    | None => []
+    | None =>
+      switch (LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)) {
+      | None
+      | Some([]) => []
+      | Some(labels) =>
+        switch (Lazy.force(position)) {
+        | (false, _) => []
+        | (true, true) => labels
+        | (true, false) =>
+          /* One known label can still belong to a product of several fields. */
+          LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)
+          |> Option.value_map(~default=[], ~f=((_, label, _)) => [label])
+        }
+      }
     };
   let entries = (labels, strategy) =>
     labels
@@ -183,9 +193,8 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
-    let (siblings, is_ap_head) = Indicated.around_token(z);
-    let (allow_label, allow_tuple) =
-      tuple_position(siblings, z.relatives.ancestors);
+    let is_ap_head = Indicated.is_ap_head(z);
+    let position = lazy(tuple_position(z));
     let forms =
       TyDiForms.suggest_leading(ci)
       @ TyDiForms.suggest_operand(ci)
@@ -195,7 +204,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
         ~lookahead=true,
         ~prefix?,
         ~is_ap_head,
-        ~allow_tuple,
+        ~allow_tuple=() => snd(Lazy.force(position)),
         ci,
       )
       |> List.sort(~compare=TyDiSuggestion.compare);
@@ -204,12 +213,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       |> List.sort(~compare=TyDiSuggestion.compare);
     /* An expected label is the most specific signal there is */
     let entry_labels =
-      suggest_entry_labels(
-        ~typed=token_to_left(z),
-        ~allow_label,
-        ~allow_tuple,
-        ci,
-      )
+      suggest_entry_labels(~typed=token_to_left(z), ~position, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     switch (ci) {
     /* The arguments are already written. No keyword or base type takes them. */
