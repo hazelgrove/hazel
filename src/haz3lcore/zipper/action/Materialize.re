@@ -1,7 +1,9 @@
 open Util;
 
 /* Commit the virtual completion to the buffer: rebuild the zipper
- * around the materialized segment, caret re-anchored by neighbor id. */
+ * around the materialized segment, caret re-anchored by neighbor id. The
+ * whole program is put in, which the completion has put together and molded,
+ * so nothing around it is left to settle. */
 
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   let anchor = Zipper.representative_piece(z);
@@ -16,10 +18,8 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   };
   switch (anchor) {
   | Some((p, d)) =>
-    switch (Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))) {
-    | Some(z) => z
-    | None => z0
-    }
+    Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
+    |> Option.value(~default=z0)
   | None => z0
   };
 };
@@ -39,7 +39,8 @@ let all = (z: Zipper.t, ~root: Sort.t): Zipper.t =>
     z,
     CanonicalCompletion.materialize_all(~sort=root, prepared(z))
     |> SpaceNormalize.go,
-  );
+  )
+  |> Settle.close_empty_pairs;
 
 let one = (z: Zipper.t, ~root: Sort.t, id: Id.t): option(Zipper.t) =>
   CanonicalCompletion.materialize_one(~sort=root, prepared(z), id)
