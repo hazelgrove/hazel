@@ -81,6 +81,7 @@ let chars = [|
   "?",
   "{",
   "}",
+  ";",
 |];
 
 let action_of = (n: int): Action.t => {
@@ -719,34 +720,21 @@ let replay_regressions = (
       [250, 147, 270, 0, 0, 0, 240, 160],
     ),
     /* From fuzz seed 108 */
-    replay_case(
-      "operator in two unclosed parens at typ",
-      [
-        768193,
-        393873,
-        636646,
-        264504,
-        982623,
-        138554,
-        143124,
-        681723,
-        878011,
-      ],
-    ),
+    typed_case("operator in two unclosed parens at typ", ":f\ntd(+(>"),
     /* From fuzz seed 116: `:\n2():i` */
-    replay_case(
+    actions_case(
       "a call in a type, on a line of its own",
       [
-        920151,
-        293981,
-        38549,
-        53136,
-        369602,
-        682984,
-        287457,
-        954320,
-        142622,
-        592452,
+        Insert(":"),
+        Insert(","),
+        Destruct(Local(Left, ByChar)),
+        Insert("\n"),
+        Insert("2"),
+        Insert("i"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert(")"),
+        Insert(":"),
       ],
     ),
     deleted_in_an_unfinished_form,
@@ -1734,10 +1722,23 @@ let items_on_lines =
     )
   );
 
+let pasted_signature =
+  Alcotest.test_case(
+    "A separator between unfinished labels",
+    `Quick,
+    () => {
+      let text = ":{=;=}";
+      let seg =
+        apply_all_exn(text, [Paste(text)]) |> Zipper.unselect_and_zip;
+      Alcotest.(check(string))("paste", text, print_g(seg));
+      Alcotest.(check(option(string)))(text, None, lost_in_walk(seg));
+    },
+  );
+
 let labels_in_a_signature =
   Alcotest.test_case(
     "a labeled entry among a signature's comes back from its term", `Quick, () =>
-    List.iter([":{s=ls[", ":{s=l x"], ~f=text =>
+    List.iter([":{a=;=b;=}", ":{s=ls[", ":{s=l x"], ~f=text =>
       Alcotest.(check(option(string)))(
         text,
         None,
@@ -2244,7 +2245,12 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
+    @ [
+      items_on_lines,
+      pasted_signature,
+      labels_in_a_signature,
+      ...known_to_fail,
+    ]
     @ Unfinished.tests
     @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
