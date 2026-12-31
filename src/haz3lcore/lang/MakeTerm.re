@@ -930,13 +930,24 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
     kids_of_unsorted(tm);
   };
 
+let is_hole_label = (t: string) =>
+  String.equal(t, " ")
+  || Token.is_explicit_hole(t)
+  || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
+  || Token.is_llm_hole(t);
+
 /* A token with no derivation form (e.g. a float) is all the text
    of its hole. A missing operand has no token. */
 let drv_hole = tm =>
   switch (tm) {
   | Op(([(_, (F(f), []))], [])) =>
-    Option.iter(~f=set_lexeme, op_lexeme(f));
-    DrvGrammar.EmptyHole;
+    switch (op_lexeme(f)) {
+    | None => DrvGrammar.EmptyHole
+    | Some(token) =>
+      set_lexeme(token);
+      is_hole_label(token) ? EmptyHole : Invalid(token);
+    }
   | _ => Any.drv_hole(hole_kids(tm))
   };
 
@@ -955,13 +966,6 @@ let item_op = (tm: unsorted): option(Token.t) =>
        signature's stranded `let` is none */
     Option.filter(lone_op(tm), ~f=Form.is_op_lexeme)
   };
-
-let is_hole_label = (t: string) =>
-  String.equal(t, " ")
-  || Token.is_explicit_hole(t)
-  || Token.is_implicit_hole_marker(t)
-  || Token.is_concave_hole_marker(t)
-  || Token.is_llm_hole(t);
 
 /* Whether a form belongs to `guest` and not to `host`. A single keyword
    (`let` or `module` in a signature) needs its form just as several delimiters
@@ -1374,7 +1378,12 @@ and drv_exp_term:
       | _ when Token.is_wild(t) => ret(ExpHole)
       | _ when Token.is_empty_list(t) => ret(Ctx([]))
       | _ when Token.is_empty_tuple(t) => ret(Triv)
-      | _ when Token.is_int(t) => ret(NumLit(Bigint.of_string(t)))
+      | _ when Token.is_int(t) =>
+        let n = Bigint.of_string(t);
+        if (!String.equal(t, Bigint.to_string(n))) {
+          set_lexeme(t);
+        };
+        ret(NumLit(n));
       | _
           when
             Token.is_var(t)
@@ -1593,7 +1602,9 @@ and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
     switch (t) {
     | "Num" => ret(Num)
     | "Bool" => ret(Bool)
-    | "1"
+    | "1" =>
+      set_lexeme(t);
+      ret(Unit);
     | "Unit" => ret(Unit)
     | _ when Token.is_explicit_hole(t) || Token.is_implicit_hole_marker(t) =>
       ret(TypHole)
@@ -2927,6 +2938,13 @@ and unsorted =
           Form.is_infix_delimiter_prefix_mold(Tile.mold(t))
           && Sort.equal(sort_of(operand, level), Drv(Exp)) =>
       Drv(Exp)
+    /* A comma in a type borrows expression nibs. Read a pair of
+       parentheses at the same sort as the child its mold encloses. */
+    | (_, Drv(_)) when Sort.is_drv(sort) =>
+      switch (level.pieces[Aba.first_a(Skel.root(operand))]) {
+      | Tile({ form: Compound(Parens), sort: Drv(_) as own, _ }) => own
+      | _ => s
+      }
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 

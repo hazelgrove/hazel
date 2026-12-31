@@ -1212,6 +1212,16 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Any(_) => false
   };
 
+/* Does this operand keep its grouping beside the operator? */
+let reads_bare = (operator, side: Direction.t, open_: option(Precedence.t)) =>
+  switch (side, open_) {
+  | (_, None) => true
+  | (Right, Some(p)) =>
+    Precedence.right_takes_operand(~left=operator, ~right=p)
+  | (Left, Some(p)) =>
+    !Precedence.right_takes_operand(~left=p, ~right=operator)
+  };
+
 /* A hole's pieces are operands of the operator printed between them. One takes
    parens where it leaves an operator open that binds looser than the one beside
    it, or as tightly on the side the two don't associate to. Any other reads the
@@ -1232,14 +1242,6 @@ let paren_juxtaposed =
     Option.value_or_thunk(operator, ~default=() =>
       hole_precedence(sort, ann, pieces)
     );
-  let reads_bare = (side: Direction.t, open_: option(Precedence.t)) =>
-    switch (side, open_) {
-    | (_, None) => true
-    | (Right, Some(p)) =>
-      Precedence.right_takes_operand(~left=operator, ~right=p)
-    | (Left, Some(p)) =>
-      !Precedence.right_takes_operand(~left=p, ~right=operator)
-    };
   let after_operator = i =>
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
@@ -1270,8 +1272,8 @@ let paren_juxtaposed =
       };
     !(Sort.equal(sort, Exp) && ends_at_plus(piece))
     && !loses_sort
-    && (!after_operator(i) || reads_bare(Right, open_at(Left)))
-    && (i == last || reads_bare(Left, open_at(Right)))
+    && (!after_operator(i) || reads_bare(operator, Right, open_at(Left)))
+    && (i == last || reads_bare(operator, Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
   let rec close_types = (~after_type, pieces) =>
@@ -3419,6 +3421,16 @@ let drv_part_id = (syntax, part) =>
   | _ => Id.derive(~salt="drv-" ++ part, IdTagged.rep_id(syntax))
   };
 
+let drv_bin_form = (op: DrvGrammar.op_bin): Form.family =>
+  switch (op) {
+  | Plus => Plus
+  | Minus => Minus
+  | Times => Times
+  | Eq => Equals
+  | Gt => Gt
+  | Lt => Lt
+  };
+
 let rec drv_exp_to_pretty =
         (~settings: Settings.t, syntax: Drv.Exp.t, ~sort: DrvSort.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
@@ -3574,23 +3586,37 @@ let rec drv_exp_to_pretty =
     wrap_outer(e @ [mk_form(Lte, id, [])] @ t);
   | Var(x) => wrap_outer(text_to_pretty(id, Sort.Drv(sort), x))
   | NumLit(n) =>
-    wrap_outer(text_to_pretty(id, Sort.Drv(Exp), Bigint.to_string(n)))
+    wrap_outer(
+      text_to_pretty(
+        id,
+        Sort.Drv(Exp),
+        atom_lexeme(~settings, syntax.annotation, Int(n)),
+      ),
+    )
   | Neg(e) =>
     let+ e = go(e, ~sort=Exp);
     wrap_outer([mk_form(UnaryMinus, id, [])] @ e);
   | BinOp(op, l, r) =>
-    let+ l = go(l, ~sort=Exp)
-    and+ r = go(r, ~sort=Exp);
-    let cls: Form.family =
-      switch (op) {
-      | Plus => Plus
-      | Minus => Minus
-      | Times => Times
-      | Eq => Equals
-      | Gt => Gt
-      | Lt => Lt
+    /* Evaluation erases grouping around a binary expression, even
+       when one of its operands is a hole. Restore what binds it. */
+    let precedence = op =>
+      operator_precedence((
+        Form.Compound(drv_bin_form(op)),
+        Sort.Drv(Exp),
+      ));
+    let operand = (side, e: Drv.Exp.t) => {
+      let+ printed = go(e, ~sort=Exp);
+      switch (settings.parenthesization, e.term) {
+      | (Defensive, BinOp(inner, _, _))
+          when !reads_bare(precedence(op), side, Some(precedence(inner))) =>
+        let id = Id.derive(~salt="drv-parens", Drv.Exp.rep_id(e));
+        [mk_form(Parens, id, [printed])];
+      | _ => printed
       };
-    wrap_outer(l @ [mk_form(cls, id, [])] @ r);
+    };
+    let+ l = operand(Left, l)
+    and+ r = operand(Right, r);
+    wrap_outer(l @ [mk_form(drv_bin_form(op), id, [])] @ r);
   | True => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), "True"))
   | False => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), "False"))
   | If(c, t, f) =>
@@ -3748,7 +3774,10 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
       let+ l = go(l)
       and+ r = go(r);
       l @ [mk_form(Times, id, [])] @ r;
-    | Unit => text_to_pretty(id, Sort.Drv(Typ), "Unit")
+    | Unit =>
+      let one =
+        settings.use_literal_lexemes && syntax.annotation.lexeme == Some("1");
+      text_to_pretty(id, Sort.Drv(Typ), one ? "1" : "Unit");
     | Sum(l, r) =>
       let+ l = go(l)
       and+ r = go(r);
@@ -3789,6 +3818,8 @@ and drv_type_hole_to_pretty =
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not found")
   | AbbrNotDrvTerm =>
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not a drv term")
+  | Invalid(token) when ann.lexeme == Some(token) =>
+    text_to_pretty(id, sort, token)
   | Invalid(s) => text_to_pretty(id, Sort.Drv(Typ), "Error: " ++ s)
   | EmptyHole =>
     switch (ann.lexeme) {
@@ -3796,6 +3827,11 @@ and drv_type_hole_to_pretty =
     | None => p_just([Grout(Grout.mk(~id, Convex))])
     }
   | MultiHole(pieces) =>
+    /* The pieces of a derivation hole are still source, even in a result. */
+    let settings = {
+      ...settings,
+      use_literal_lexemes: true,
+    };
     let+ segs =
       pieces
       |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp))
