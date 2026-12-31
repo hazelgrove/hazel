@@ -585,49 +585,68 @@ in ^^probe(b + 1)|},
   ),
 ];
 
-/* A probed binder of mutually recursive functions samples once on entry,
-   never again when recursive calls unpack the fixpoint tuple. */
-let mutually_recursive_tuple_binder_samples_once =
-    (~completed, ~step_limit, (depth, base_exp)) => {
+/* Keep the generated base case outside the recursive scope, so even an
+   open expression cannot call f or g and change the countdown. */
+let countdown = (depth, base) => {
   open IdTagged.FreshGrammar;
-  let pat_f = Pat.var("f");
-  let pat_g = Pat.var("g");
-  let binder = Pat.tuple([pat_f, pat_g]);
-  let f_id = Language.Pat.rep_id(pat_f);
-  let binder_id = Language.Pat.rep_id(binder);
-  let body = (other: string) =>
+  let f = Pat.var("f");
+  let g = Pat.var("g");
+  let binder = Pat.tuple([f, g]);
+  let kf = Pat.var("k");
+  let kg = Pat.var("k");
+  let call = (name, arg) => Exp.ap(Forward, Exp.var(name), arg);
+  let body = (param, other) =>
     Exp.fn(
-      Pat.var("k"),
+      param,
       Exp.if_(
         Exp.bin_op(Poly(Equals), Exp.var("k"), Exp.int(0)),
-        base_exp,
-        Exp.ap(
-          Forward,
-          Exp.var(other),
-          Exp.bin_op(Int(Minus), Exp.var("k"), Exp.int(1)),
-        ),
+        call("finish", Exp.int(0)),
+        call(other, Exp.bin_op(Int(Minus), Exp.var("k"), Exp.int(1))),
       ),
       None,
       None,
     );
-  let prog =
-    Exp.let_(
-      binder,
-      Exp.tuple([body("g"), body("f")]),
-      Exp.ap(Forward, Exp.var("f"), Exp.int(depth)),
-    );
-  let probes: Test_Evaluator_Prelude.probes = {
+  let pair = Exp.tuple([body(kf, "g"), body(kg, "f")]);
+  let run = Exp.let_(binder, pair, call("f", Exp.int(depth)));
+  let finish = Exp.fn(Pat.wild(), base, None, None);
+  (Exp.let_(Pat.var("finish"), finish, run), [binder, f, g], kf, kg);
+};
+
+/* Each written binding is sampled once, however many calls take the pair apart. */
+let binder_samples_once = (count, binders) => {
+  let samples = List.map(binders, ~f=count);
+  List.equal(Int.equal, samples, [1, 1, 1])
+  || QCheck.Test.fail_reportf(
+       "binder_samples_once: samples for (f,g), f, g were [%s], expected [1, 1, 1]",
+       List.map(samples, ~f=Int.to_string) |> String.concat(~sep=", "),
+     );
+};
+
+/* Starting at f, every call down to zero samples its own parameter. */
+let parameter_sample_counts = (count, depth, kf, kg) => {
+  let expected_f = depth / 2 + 1;
+  let expected_g = (depth + 1) / 2;
+  count(kf) == expected_f
+  && count(kg) == expected_g
+  || QCheck.Test.fail_reportf(
+       "parameter_sample_counts: f(%d) sampled f and g %d and %d times, expected %d and %d",
+       depth,
+       count(kf),
+       count(kg),
+       expected_f,
+       expected_g,
+     );
+};
+
+let check_countdown = (~completed, ~step_limit, (depth, base)) => {
+  open Test_Evaluator_Prelude;
+  let (prog, binders, kf, kg) = countdown(depth, base);
+  let probes = {
     all: false,
-    own: [binder_id, f_id],
+    own: List.map([kf, kg, ...binders], ~f=Pat.rep_id),
   };
-  let (info_map, elab) =
-    Test_Evaluator_Prelude.statics_with_probes(
-      ~check_entries=false,
-      probes,
-      prog,
-    );
-  let eval_info =
-    Test_Evaluator_Prelude.eval_info_with_probes(probes, prog, info_map);
+  let (info, elab) = statics_with_probes(probes, prog);
+  let eval_info = eval_info_with_probes(probes, prog, info);
   switch (
     Evaluator.evaluate_and_limit(
       ~step_limit=2000,
@@ -636,24 +655,18 @@ let mutually_recursive_tuple_binder_samples_once =
       elab,
     )
   ) {
+  /* An arbitrary base expression can diverge. No samples are returned at the limit. */
   | StepLimitExceeded =>
     QuickAndSlow.reach(step_limit);
     true;
   | LimitedCompleted((_, state)) =>
     QuickAndSlow.reach(completed);
     let map = EvaluatorState.get_probes(state);
-    let count = id =>
-      Id.Map.find(map, id) |> Option.value_map(~default=0, ~f=List.length);
-    let c_binder = count(binder_id);
-    let c_f = count(f_id);
-    c_binder == 1
-    && c_f == 1
-    || QCheck.Test.fail_reportf(
-         "mutually_recursive_tuple_binder_samples_once: depth=%d, binder sampled %d times, f sampled %d times (expected 1 each)",
-         depth,
-         c_binder,
-         c_f,
-       );
+    let count = p =>
+      Id.Map.find(map, Pat.rep_id(p))
+      |> Option.value_map(~default=0, ~f=List.length);
+    parameter_sample_counts(count, depth, kf, kg)
+    && binder_samples_once(count, binders);
   };
 };
 
@@ -807,31 +820,22 @@ a(3) + b(2)|},
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
   ),
-  /* A recursive reference takes the fixpoint's tuple apart again. That is
-   * not the program matching the binder again, wherever the probe sits. */
+  /* Exercise the editor's probe targets separately, on the pair and on a name. */
   probe_count_test(
     "Probed tuple binder of mutually recursive functions samples once",
-    {|let ^^probe((even, odd)) = (
-  fun n -> if n == 0 then true else odd(n - 1),
-  fun n -> if n == 0 then false else even(n - 1)
-) in
-even(4)|},
+    Programs.mutual_recursion(~binder="^^probe((e, o))", 4),
     [(0, 1)],
   ),
   probe_count_test(
     "Probed name in a recursive tuple binder samples once",
-    {|let (^^probe(even), odd) = (
-  fun n -> if n == 0 then true else odd(n - 1),
-  fun n -> if n == 0 then false else even(n - 1)
-) in
-even(4)|},
+    Programs.mutual_recursion(~binder="(^^probe(e), o)", 4),
     [(0, 1)],
   ),
   ...{
-       let completed = QuickAndSlow.aim(~minimum=150, "completed");
+       let completed = QuickAndSlow.aim(~minimum=190, "completed");
        let step_limit = QuickAndSlow.aim("step limit");
        QuickAndSlow.law(
-         ~quick=20,
+         ~quick=5,
          ~count=200,
          ~aims=[completed, step_limit],
          "A probed mutually recursive tuple binder samples once",
@@ -839,10 +843,7 @@ even(4)|},
            QCheck.int_range(1, 5),
            QCheck_Util.arb_exp_full(~fuel=2, ~size=4, ()),
          ),
-         mutually_recursive_tuple_binder_samples_once(
-           ~completed,
-           ~step_limit,
-         ),
+         check_countdown(~completed, ~step_limit),
        );
      },
 ];

@@ -335,20 +335,10 @@ let typed_test = () => {
 /* Mutual recursion: a call unrolls the fixpoint and projects each function
    from it by a `let` of the pattern (Transition's FixF). A pattern that casts
    the tuple again there casts every function at every call. */
-let mutual_recursion = (~binder="(e, o)", calls: int) =>
-  Printf.sprintf(
-    {|let %s = (
-  fun n -> if n == 0 then true else o(n - 1),
-  fun n -> if n == 0 then false else e(n - 1)) in
-e(%d)|},
-    binder,
-    calls,
-  );
-
 let mutual_test = () => {
   let work = (~binder=?, ()) => {
     let (result, _, steps, nodes) =
-      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+      work_and_nodes(parse_exp(Programs.mutual_recursion(~binder?, 200)));
     check(dhexp_typ, "the program's value", parse_exp("true"), result);
     (steps, nodes);
   };
