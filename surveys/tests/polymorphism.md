@@ -3,6 +3,7 @@
 ## For the maintainer
 
 * Hazel inserts the wrong argument without a mark. In `type T(a) = + N in type S(x) = T(Int) in (N : S(Bool))` it supplies Bool. Writing `N@<Int>` supplies Int. Looking at N cannot tell these apart. I inspected the elaborations at 571fd233fa and origin/dev 7b96b20cb7. The rule in Typ.rei asks for the arguments of the call to the declaring family. Even if T ignores them, its call here says Int. Fixed in 06c887ce1c.
+* The skipped invalid-constructor example still matters. Both dev and this branch accept `type T = + c in 1`. In `type T = + c in c` they mark the use as an unbound variable. There is no mark on the declaration. I left this existing naming question (#1609 in the test) open.
 * Two of ten mistakes got through three selected runs and the quick suite. Substitution could bind a free variable under a recursive type. Hazel could silently supply `?` for every constructor argument after the second. Testing a deliberate collision of names and reading the arguments themselves caught both at all three seeds. The other eight already had detectors.
 * A hole can turn a comparison into a search that reaches its limit. Of 1,821 originally agreeing pairs, only 1,650 actually changed. Five of these changes stopped both searches. The old law would also excuse a definite rejection if the reference ran out of room. The stricter law distinguishes the two.
 * The bounded check of the meet skipped the root in 6 cases. In 2,068 of 11,683 pairs with an answer it missed at least one part or stopped early. A calculation that gets only the first layer right can pass. The separate precision test left 9,048 negative answers unchecked even where the reference found agreement.
@@ -178,6 +179,17 @@ The request to check open work arrived after the repair. The GitHub CLI needed a
 I ran bench/perf-compare.sh once against 7b96b20cb7. The head was 33c630ca74. This includes the modules changes. Of 59 stages, 31 executed more V8 blocks. The increases were in let100 (6), let500 (7), paste/list (2), paste/tuple (2), rich (3) and type-name (11). The largest increase was type-name/alone/n/statics, 148,965 to 1,230,606. Others included rich/cold/statics, 164,807 to 357,619, and let500/edit/statics, 10,475,339 to 10,984,301.
 
 No comparable program took more evaluator steps. Totals were 3,511,568 to 3,066,016 across 71 cold comparisons and 2,748,598 to 2,396,153 across 109 incremental comparisons. Six more cold and two more incremental programs had static errors only on dev. The incremental comparison used dev's own harness because the new one expects a different ExpToSegment interface. The stage and cold comparisons used the same harness on both sides.
+
+To isolate the repair I temporarily reversed only 06c887ce1c, rebuilt the release benchmark, restored the patch and compared the six affected families with the repaired build. All 57 stage counts matched exactly, including the 31 increases against dev. I did not repeat the two eval-bench stages or compare evaluator step counts separately against the modules base. I reran @check after restoring the patch.
+
+### Final checks and skips
+
+make fmt, make ci-check, make ci-test-perf (39 budget tests and 75 scaling families) and make ci-test-quick passed. The quick report had 15,051 tests, zero failures and four skips. The new tests added 0.0406 seconds for three constructor programs and 0.0152 for 24 substitutions, about 0.056 CPU seconds combined. The existing twelve-draw hole test used 0.2931 seconds in that suite. It costs more when run alone with a cold checker. I also ran the two one-parameter programs on the repaired CLI. Each returned N.
+
+Two skips are outside this reading (the root-id property and selective reindent). The other two are in test/statics/Test_Statics_Sums.re:666. Without fixed_errors, skip_known_bug in Test_Statics_Prelude.re:689 parses and skips unconditionally. It would never notice a repair. I ran both with CLI analyze at 7b96b20cb7 and on this branch.
+
+* `type badTypeName = ? in ?` got no error. Lowercase letters alone do not establish that a type alias is invalid. The test needs an explicit naming rule or a positive example. I would remove the blanket skip.
+* `type BadCons = + notvalid in ?` got no error. Nor did the smaller example at the top. Token.re:422 distinguishes constructors from variables by capitalization. Allowing a declaration that cannot be used that way is misleading. A repair needs a decision about rejecting the declaration or changing how occurrences are read. The test should check both sites, including the absence of a second spurious error. I did not change that rule.
 
 ### What I did not try
 
