@@ -355,6 +355,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -394,7 +395,7 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
+      (~overrides=[], ~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
     fun
     | { key: D("Escape"), _ } when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -450,7 +451,14 @@ module Selection = {
         when Keyboard.is_f_key(key) =>
       Some(Update.DebugConsole(key))
     | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+      Keyboard.handle_key_event(~overrides, k) |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+        switch (k, action) {
+        | ({sys: Mac, alt: Down, _}, Insert("\xc2\xa0"))
+          when !ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
+          Update.Perform(Insert(" "))
+        | _ => Update.Perform(action)
+        }
+      );
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -712,7 +720,7 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -784,7 +792,7 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        switch (Selection.handle_key_event(~overrides, ~selection=(), model, key)) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -944,7 +952,7 @@ module View = {
                   ],
                   [],
                 ),
-                ContextMenu.view(
+                ContextMenu.view(~key_label=ShortcutAction.key_label(~overrides=globals.settings.shortcut_overrides),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
@@ -1246,8 +1254,8 @@ module View = {
       } else {
         /* This div already has a tabindex. A second one makes vdom warn
            on every render. */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
+        Key.listener_except(~ignore=evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),~f=key =>
+          switch (dispatch_key(~overrides=globals.settings.shortcut_overrides, model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
           | Copy =>
             Effect.Many([

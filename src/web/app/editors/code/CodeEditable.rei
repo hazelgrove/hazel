@@ -38,7 +38,13 @@ module Selection: {
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (
+      ~overrides: list((string, option(string)))=?,
+      ~selection: unit,
+      Model.t,
+      Util.Key.t
+    ) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */
@@ -146,7 +152,7 @@ module View: {
     | Paste
     | Action(Update.t)
     | Ignore;
-  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let dispatch_key: (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,

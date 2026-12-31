@@ -11,7 +11,7 @@ type Rank =
 type Card = (Suit, Rank) in
 type Hand = [Card] in
 
-# Use Alt/Option-L to individual toggle card display #
+# Use Alt-L (Control-L on a Mac) to toggle the display of one card #
 let _card = ^^card((Spades,Jack)) in
 
 # Hands (list of cards) can also be displayed as cards #
