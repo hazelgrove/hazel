@@ -78,10 +78,10 @@ let pinned = (model: History.Model.t) =>
 /* Probe UI actions */
 
 /* "1" with a manual probe on it; placing one needs statics. */
-let with_probe = (): History.Model.t => {
+let with_probe = (~code="1", ()): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
   let m =
-    apply(mk_model(), insert("1"))
+    apply(mk_model(), insert(code))
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,
@@ -208,9 +208,37 @@ let undo_space =
     },
   );
 
+/* A fold refresh changes neither program, marks, probe nor history. */
+let fold_is_only_a_view = () => {
+  let before = with_probe(~code="true + 1", ());
+  let after = apply(before, probe_local(before, RefreshOutline));
+  let marks = (m: History.Model.t) => {
+    let statics = Page.Update.get_editor(m.current).statics;
+    (statics.error_ids, statics.warning_ids);
+  };
+  check(
+    bool,
+    "the example is marked",
+    true,
+    !List.is_empty(fst(marks(before))),
+  );
+  check(string, "source", text_of(before), text_of(after));
+  check(
+    bool,
+    "source IDs",
+    true,
+    List.equal(Language.Id.equal, ids(before), ids(after)),
+  );
+  check(bool, "marks", true, Poly.equal(marks(before), marks(after)));
+  check(string, "probe", probe_model(before), probe_model(after));
+  check(bool, "undo", true, phys_equal(before.undo_stack, after.undo_stack));
+  check(bool, "redo", true, phys_equal(before.redo_stack, after.redo_stack));
+};
+
 let tests = (
   "Undo",
   [
+    test_case("fold_is_only_a_view", `Quick, fold_is_only_a_view),
     hole_identity,
     undone_deletion,
     undo_space,

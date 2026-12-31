@@ -70,6 +70,7 @@ let renderer_of_model_string = (model: string): option(string) =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
+  | RefreshOutline
   | ToggleRenderer(option(packed_model))
   | RendererAction(packed_action)
   | ToggleWindowMode
@@ -329,11 +330,13 @@ let select_samples =
 
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
-let pretty_seg_of_value =
-    (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
-  PrettySegment.prettify(~width, seg);
-};
+/* A new sample has no choices. The weak key leaves with its run. */
+let sample_folds: PhysMemo.t(Sample.t, ref(ValueOutline.folds)) =
+  PhysMemo.create();
+let folds_for = sample =>
+  PhysMemo.find_or_add(sample_folds, sample, ~compute=() =>
+    ref(ValueOutline.no_folds)
+  );
 
 /* rich content at most this many rows renders IN the offside row;
    taller content lives in the drawer instead (an explicit activation
@@ -349,18 +352,26 @@ module DrawerHeight = {
   /* Cap; taller content scrolls inside `.below-wrapper`. */
   let max_rows = 15;
 
-  /* Row count via Measured (a naive top-level linebreak scan undercounts
-   * because reassemble re-nests the formatter's flat output). */
-  let row_count = (seg: Segment.t): int =>
-    Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
-    |> Measured.total_rows;
+  let row_count = ValueOutline.row_count;
 
-  let sample_rows = (utility: utility, sample: Sample.t): int => {
+  let outline = (utility: utility, sample: Sample.t) => {
     let width =
       Hashtbl.find(SampleLength.lengths, sample.id)
       |> Option.value(~default=Settings.s^.drawer.width);
-    row_count(pretty_seg_of_value(utility, ~width, sample.value));
+    OutlineValue.make(
+      ~text=utility.seg_to_string,
+      ~print=utility.term_to_seg,
+      ~show_implicit_quantifiers=utility.show_implicit_quantifiers,
+      sample.value,
+    )
+    |> ValueOutline.layout(
+         ~width,
+         ~rows=max_rows,
+         ~folds=(folds_for(sample))^,
+       );
   };
+  let sample_rows = (utility, sample) =>
+    ValueOutline.rows(outline(utility, sample));
 
   /* Uncapped content height in rows. */
   let content_rows = (info: info): int =>
@@ -734,7 +745,7 @@ let value_view =
     };
   };
 
-  let (seg, length_class) =
+  let (draw, length_class) =
     switch (display) {
     | Inline =>
       let length =
@@ -744,12 +755,22 @@ let value_view =
           SampleLength.get(settings.window, sample);
         };
       let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
-      (seg, [length_cls(length)]);
+      ((() => view_seg(~text_only=false, seg)), [length_cls(length)]);
     | Block =>
-      let width =
-        Hashtbl.find(SampleLength.lengths, sample.id)
-        |> Option.value(~default=settings.drawer.width);
-      (pretty_seg_of_value(utility, ~width, sample.value), []);
+      let draw = () => {
+        let change = (key, choice) => {
+          let folds = folds_for(sample);
+          folds := ValueOutline.change(folds^, key, choice);
+          local(RefreshOutline);
+        };
+        ValueOutlineView.mk(
+          ~tabbable=ctx.editor_active,
+          ~change,
+          ~view_seg=seg => view_seg(~text_only=false, seg),
+          DrawerHeight.outline(utility, sample),
+        );
+      };
+      (draw, []);
     };
 
   div(
@@ -871,7 +892,7 @@ let value_view =
         };
       switch (rich_node) {
       | Some(n) => [div(~attrs=[Attr.classes(["value-rich"])], [n])]
-      | None => [view_seg(~text_only=false, seg)]
+      | None => [draw()]
       };
     },
   );
@@ -2484,6 +2505,9 @@ module M: Projector = {
 
   let update = (model: model, info: info, a: action): model => {
     switch (a) {
+    | RefreshOutline =>
+      Settings.version := Settings.version^ + 1;
+      model;
     | ChangeLength(id, len) =>
       SampleLength.set(id, len);
       Settings.version := Settings.version^ + 1;
@@ -2506,6 +2530,7 @@ module M: Projector = {
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
+      PhysMemo.clear(sample_folds);
       model;
     | ToggleRenderer(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /
