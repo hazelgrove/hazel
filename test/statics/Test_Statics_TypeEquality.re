@@ -901,8 +901,9 @@ let rec with_closed_holes = (~self: int, ty: typ, rs): typ => {
 };
 
 /* Definitions, and the same once more, each with `?` of its own for parts that
-   have nothing of the definition in them. A difference in a closed part
-   can still give the two definitions distinct comparison keys. */
+   have nothing of the definition in them. So the two types are consistent, however
+   the arguments grow. But they are of two definitions, as only those that are written
+   alike count as one: where a parameter grows, statics can stop (Compare.run). */
 let two_with_closed_holes = (rs): case => {
   let defs = definitions(rs);
   let n = List.length(defs);
@@ -1130,27 +1131,46 @@ let comparison = (~aims=[], ~speed_level, ~count, name, cases, holds) =>
   | `Slow => QuickAndSlow.law(~count, ~aims, name, cases, holds)
   };
 
-let is_stopped = (ctx, a, b) =>
-  switch (Typ.compare(ctx, a, b)) {
-  | Stopped => true
-  | Yes(_)
-  | No => false
-  };
+/* Whether a definition calls itself with something around a parameter, as `F(a)`
+   calls `F([a])`. A definition has no other calls that could grow: it names itself
+   and those before it. */
+let can_grow = ({ defs, _ }: case): bool => {
+  let rec is_param =
+    fun
+    | Param(_) => true
+    | Written(_, ty) => is_param(ty)
+    | _ => false;
+  let rec has_param = ty =>
+    is_param(ty) || List.exists(parts(ty), ~f=has_param);
+  List.existsi(
+    defs,
+    ~f=(self, { body, _ }) => {
+      let rec calls = ty =>
+        (
+          switch (ty) {
+          | Use(i, args) when i == self =>
+            List.exists(args, ~f=arg => !is_param(arg) && has_param(arg))
+          | _ => false
+          }
+        )
+        || List.exists(parts(ty), ~f=calls);
+      calls(body);
+    },
+  );
+};
 
-/* On exhausting the reference, two uses of one family still have a
-   meet. Distinct definitions can instead reach the comparison limit, if they
-   have holes in closed parts or if one is written a step further. [exactly]
-   also requires equality, but for those. */
+/* What two types are known to be from how they were made. */
+type made =
+  | Any_two
+  | Consistent
+  | One_type;
+
+/* The rule on the limit holds for all: the comparison stops only where a parameter
+   grows. And statics never finds that two types are not what they were [made] to be.
+   [always]: they are of one definition, or of two that are written alike, so statics
+   needs no limit, and finds what the reference does even where that gave up. */
 let agrees =
-    (
-      ~speed_level=`Quick,
-      ~count=8,
-      ~on_limit=`Undecided,
-      ~exactly=false,
-      ~negative=false,
-      name,
-      gen,
-    ) => {
+    (~speed_level=`Quick, ~count=8, ~made=Any_two, ~always=false, name, gen) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   let exhausted = QuickAndSlow.aim("reference search exhausted");
@@ -1172,33 +1192,37 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
+        /* The judgments that hold of them. */
+        let judgments: list(Compare.judgment) =
+          switch (made) {
+          | Any_two => []
+          | Consistent => [Consistent]
+          | One_type => [Consistent, Equal]
+          };
+        let is_right = (judgment: Compare.judgment, a, b) =>
+          switch (Compare.types(judgment, ctx, a, b)) {
+          | Stopped when always || !can_grow(case) =>
+            QCheck.Test.fail_report("stopped where statics needs no limit")
+          | No when List.mem(judgments, judgment, ~equal=Poly.equal) =>
+            QCheck.Test.fail_report("types that agree are taken to differ")
+          | Yes(_)
+          | No
+          | Stopped => ()
+          };
+        List.iter(
+          Compare.[Consistent, Equal],
+          ~f=judgment => {
+            is_right(judgment, left, right);
+            is_right(judgment, right, left);
+          },
+        );
         let same = reference(case);
-        let may_stop =
-          Poly.equal(on_limit, `May_stop)
-          && Poly.equal(same, Not_found)
-          && is_stopped(ctx, left, right)
-          && is_stopped(ctx, right, left);
-        if (exactly
-            && !may_stop
-            && !(
-                 Typ.equal_up_to_aliases(ctx, left, right)
-                 && Typ.equal_up_to_aliases(ctx, right, left)
-               )) {
-          QCheck.Test.fail_report(
-            "the spelling of a type changed its equality",
-          );
-        };
-        switch (same) {
-        | Not_found => QuickAndSlow.reach(exhausted)
-        | Differ => QuickAndSlow.reach(differ)
-        | Same => ()
-        };
         /* The first says as much as the second if it is their meet. Statics can
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
           if (Poly.equal(same, Same)
-              && (written || exactly)
+              && (written || Poly.equal(made, One_type))
               && !Bool.equal(written, is_meet(ctx, l, r, l))) {
             QCheck.Test.fail_reportf(
               "%s is%s taken to be more precise than %s",
@@ -2074,8 +2098,14 @@ let tests = {
       "A(?, Int)",
       "B(?, ?)",
     ),
+    /* It stops where every step is consistent: they are two definitions. */
     stopped(
-      ~speed=`Slow,
+      "definitions that grow alike, a hole beside the parameter",
+      "type A(a) = + N + C(A((Bool -> a))) + D(a) in type B(a) = + N + C(B((? -> a))) + D(a) in",
+      "A(Bool)",
+      "B(Bool)",
+    ),
+    stopped(
       "a growing argument used twice in the next call",
       "type A(a, b) = (a, Int, A(b, b -> a)) in type B(a, b) = (a, ?, B(b, b -> a)) in",
       "A(?, ?)",
@@ -2088,8 +2118,23 @@ let tests = {
       "B(Int)",
     ),
     test_case(
+      "branches at aliases that name themselves in an argument nothing uses",
+      `Quick,
+      () =>
+      check(
+        int,
+        "errors",
+        0,
+        "type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)"
+        |> Test_Statics_Prelude.parse_exp
+        |> Test_Statics_Prelude.statics
+        |> Test_Statics_Prelude.errors
+        |> List.length,
+      )
+    ),
+    test_case(
       "the meet sees a growing family through a projection",
-      `Slow,
+      `Quick,
       () => {
         let (ctx, left, right) =
           pair_of(
@@ -2472,8 +2517,7 @@ let tests = {
       one_family,
     ),
     agrees(
-      ~on_limit=`May_stop,
-      ~exactly=true,
+      ~made=One_type,
       "one type written twice",
       two_definitions(~changes=false),
     ),
@@ -2577,14 +2621,14 @@ let tests = {
       "a part that is not known, more",
     ),
     agrees(
-      ~on_limit=`Meet,
-      ~exactly=true,
+      ~always=true,
+      ~made=One_type,
       "a type written through others",
       one_written_through,
     ),
     agrees(
       ~count=2,
-      ~on_limit=`May_stop,
+      ~made=Consistent,
       "two definitions with holes in closed parts",
       two_with_closed_holes,
     ),
@@ -2601,16 +2645,15 @@ let tests = {
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
-      ~on_limit=`Meet,
-      ~exactly=true,
+      ~always=true,
+      ~made=One_type,
       "a type written through others, more",
       one_written_through,
     ),
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
-      ~on_limit=`May_stop,
-      ~negative=true,
+      ~made=Consistent,
       "two definitions with holes in closed parts, more",
       two_with_closed_holes,
     ),
@@ -2640,8 +2683,7 @@ let tests = {
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
-      ~on_limit=`May_stop,
-      ~exactly=true,
+      ~made=One_type,
       "one type written twice, more",
       two_definitions(~changes=false),
     ),
