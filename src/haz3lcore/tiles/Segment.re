@@ -384,7 +384,8 @@ let skip_secondary_and_grout = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_)
   | Grout(_) => true
-  | _ => false
+  | Tile(_)
+  | Projector(_) => false
   };
 
 /* The [remold_*] functions go over a segment with [acc], what is already
@@ -2379,8 +2380,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = skip_secondary_and_grout;
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2406,7 +2405,7 @@ let settle_reading =
       | Grout(_)
       | Secondary(_) => false
       };
-    let next = List.drop_while(~f=is_gap);
+    let next = List.drop_while(~f=skip_secondary_and_grout);
     let alike = (seg, was) =>
       switch (next(seg), next(was)) {
       | ([], []) => true
@@ -2425,7 +2424,7 @@ let settle_reading =
   /* `pre`, reversed, without the token at its end that can be a label, and
      that token with what follows it, if there is one. */
   let split_label = (pre: t): option((t, t)) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     | (gaps, [Tile(t) as p, ...pre]) when can_be_label(t) =>
       Some((pre, [p, ...List.rev(gaps)]))
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
@@ -2450,7 +2449,7 @@ let settle_reading =
     | _ => false
     };
   let split_operand = (pre: t, before: t, seg: t) =>
-    switch (List.split_while(pre, ~f=is_gap)) {
+    switch (List.split_while(pre, ~f=skip_secondary_and_grout)) {
     /* The token at the edit may itself be the preceding dot's label.
        Splitting A into A.C changes which dot finishes M.A.C. */
     | (
@@ -2481,7 +2480,7 @@ let settle_reading =
         ~keep_forms=_ => true,
         ~in_case,
         [],
-        List.filter(before, ~f=p => !is_gap(p)),
+        List.filter(before, ~f=p => !skip_secondary_and_grout(p)),
         seg,
         s,
       )
@@ -2555,7 +2554,7 @@ let settle_reading =
         let pre = List.rev(pre);
         pre @ remold_after(pre, label, s);
       }
-    | ([p, ...tl], _) when is_gap(p) =>
+    | ([p, ...tl], _) when skip_secondary_and_grout(p) =>
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
@@ -2616,7 +2615,8 @@ let settle_reading =
       /* What the code ends with as it did has nothing new inside. */
       let rec same_end = (n, seg: t, was: t) =>
         switch (seg, was) {
-        | ([p, ...seg], _) when is_gap(p) => same_end(n + 1, seg, was)
+        | ([p, ...seg], _) when skip_secondary_and_grout(p) =>
+          same_end(n + 1, seg, was)
         | ([Tile(t), ...seg], [Tile(u), ...was]) when phys_equal(t, u) =>
           same_end(n + 1, seg, was)
         /* Stopping early for any other piece only sends more of the
@@ -2734,7 +2734,7 @@ let settle_reading =
       ~keep_forms,
       ~in_case=lazy(false),
       [],
-      List.filter(was, ~f=p => !is_gap(p)),
+      List.filter(was, ~f=p => !skip_secondary_and_grout(p)),
       seg,
       s,
     );

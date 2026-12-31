@@ -3860,7 +3860,16 @@ let reads_as_typed = text => {
 let annotated_child = {
   open QCheck.Gen;
   let* term = oneof_list(["1", "a", "f()", string_over_lines]);
-  let* annotation = oneof_list(["A + B", "A ... b", "+ A", "Int", "(A + B)"]);
+  let* (annotation, must_be_fast) =
+    oneof_list([
+      ("A + B", true),
+      ("A ... b", true),
+      ("+ A", false),
+      ("Int", true),
+      ("(A + B)", true),
+      ("(+ +A)", true),
+      ("(A + +B)", false),
+    ]);
   let child = term ++ " : " ++ annotation;
   let* child = oneof_list([child, "(" ++ child ++ ")"]);
   let+ (l, r) =
@@ -3871,7 +3880,7 @@ let annotated_child = {
       ("let x = ", " in x"),
     ]);
   let atom = !String.equal(term, "f()");
-  (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
+  (atom && must_be_fast, l ++ child ++ r);
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -3906,8 +3915,8 @@ let every_operator_after_a_type =
 let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
-/* The fast reader must handle an annotated atom. It may leave the annotation
-   `+ A` to the editor. */
+/* Every annotation must read as typed. The fast reader can leave missing
+   types (`1 : + A`) and missing variants in infix sums to the editor. */
 let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
   reads_as_typed(text)
   && (
@@ -6030,7 +6039,8 @@ let tests = [
           },
         )
       )
-    @ List.map(["1.2.3", "(1.2.3, 4)"], ~f=text =>
+    @ List.map(
+        ["1.2.3", "(1.2.3, 4)", "1:(+ +A)", "type T = + +A in 0"], ~f=text =>
         Alcotest.test_case("load and paste " ++ text, `Quick, () =>
           Alcotest.(check(bool))(
             "reads as typed",

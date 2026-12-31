@@ -189,6 +189,22 @@ async function harness(browser, url, check) {
   return {page, key, counts, check, errors, scrolls: {}};
 }
 
+// Exercise the pointer click counter as well as the selection actions.
+async function statementClicks(page) {
+  await scratch(page, "a; b; c; d", "d");
+  const r = await code(page).getByText(";", {exact: true}).nth(1).boundingBox();
+  for (let click = 1; click <= 4; ++click) {
+    await page.mouse.click(r.x + r.width / 3, r.y + r.height / 2);
+    await frames(page);
+    if (click >= 3) {
+      await page.keyboard.press("Control+c");
+      await frames(page);
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        click === 3 ? "b;" : "b; c; d", "selection after click " + click);
+    }
+  }
+}
+
 async function editing({page, key, scrolls}) {
   await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
   await probe(page, "x", 0);
@@ -567,6 +583,7 @@ async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
+    if (check) await statementClicks(h.page);
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
