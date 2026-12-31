@@ -68,7 +68,7 @@ let to_segment = ({ typ, written, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.finish(~settings, ~written=Typ(written), Typ(typ))
-  |> ExpToSegment.uniquify_repeated_tiles;
+  |> ExpToSegment.uniquify_repeated_pieces;
 
 let diff_ids = (~ctx: Ctx.t, ~against: t, t: t) =>
   Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;
