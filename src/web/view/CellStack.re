@@ -736,7 +736,8 @@ let in_cell =
     | Up when row == 0 => leave(s, whole, id, Left, col, nav)
     | Down when row == Measured.total_rows(measured) - 1 =>
       leave(s, whole, id, Right, col, nav)
-    | _ => nav()
+    | Up
+    | Down => nav()
     };
   | Perform(Destruct(Local(d, _) | Line(d))) => erase(d)
   | Perform(Cut | AdjustIndent(_, AtBoundary)) => erase(Left)
