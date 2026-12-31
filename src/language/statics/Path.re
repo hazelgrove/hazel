@@ -703,6 +703,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Joining by position requires every argument to have the same
+               fields in the same order. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
