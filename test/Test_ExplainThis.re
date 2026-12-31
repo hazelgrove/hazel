@@ -1231,7 +1231,13 @@ let form_integrity_cases = [
 let label_tile = name => {
   let displays = (g: Web.ExplainThisForm.group) =>
     switch (List.hd_exn(g.forms).syntactic_form) {
-    | [Tile(t)] => Sort.equal(Tile.mold(t).out, Label)
+    | [Tile(t)] =>
+      Sort.equal(Tile.mold(t).out, Label)
+      && List.equal(
+           String.equal,
+           Tile.label(t),
+           [Token.quote_label_when_necessary(Web.Example.abbreviate(name))],
+         )
     | _ => false
     };
   displays(Web.LabelTerm.labels(name))
@@ -2112,7 +2118,12 @@ let panel_text = (~globals=globals, ~cursor=?, ~deduction=?, ()) =>
   |> H.unsafe_convert_exn
   |> H.inner_text;
 
-let quoted_labels = () =>
+let quoted_labels = () => {
+  List.iter(
+    ["+", "->", "if", "...", "", "a label longer than twenty characters"],
+    ~f=s =>
+    Alcotest.(check(bool))(s, true, label_tile(s))
+  );
   List.iter(
     [
       "(`+`=1)",
@@ -2132,6 +2143,7 @@ let quoted_labels = () =>
       ignore(panel_text(~cursor=info, ()));
     },
   );
+};
 
 /* Evaluate an ExplainThis example and return (error_count, printed_result). */
 let eval_example = (ex: Web.ExplainThisForm.example): (int, string) => {
