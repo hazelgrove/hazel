@@ -38,7 +38,7 @@ let bare = (measured, source, expected, z: Zipper.t) =>
        Test_Editing.printer(z),
      );
 
-/* A range has the two requested endpoints and copies exactly their interval. */
+/* A range has the two requested endpoints and selects their interval. */
 let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
   if (Point.equals(anchor, focus)) {
     bare(measured, source, focus, z);
@@ -57,20 +57,25 @@ let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
         z,
       );
     };
-    let copy =
-      Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).text;
+    /* Copying a multiline comment shifts its continuation lines with the
+       opening hash. Compare that selection in the source's coordinates. */
+    let selected =
+      Util.Id.Map.is_empty(Indentation.comment_columns(z.selection.content))
+        ? Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).
+            text
+        : Zipper.trim_selected_text(z, printed(z.selection.content));
     Test_EditSequence.check_caret(z);
     String.equal(text(z), source)
     && Point.equals(focus, Zipper.Caret.point(measured, z))
     && Poly.equal(Some(anchor), Zipper.selection_anchor_point(measured, z))
-    && String.equal(expected, copy)
+    && String.equal(expected, selected)
     || QCheck.Test.fail_reportf(
-         "range %s to %s should copy %S, got %s copying %S",
+         "range %s to %s should select %S, got %s selecting %S",
          Point.show(anchor),
          Point.show(focus),
          expected,
          Test_Editing.printer(z),
-         copy,
+         selected,
        );
   };
 
@@ -339,4 +344,9 @@ let known_faults = {
     ),
   ];
 };
-let tests = ("Move.Text", walk_law @ known_faults);
+let comment_range =
+  test_case("A drag keeps the original comment indentation", `Quick, () =>
+    check(bool, "comment range", true, walk(("x#a\n a#", 1, 7)))
+  );
+
+let tests = ("Move.Text", walk_law @ [comment_range, ...known_faults]);
