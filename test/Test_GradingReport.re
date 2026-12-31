@@ -324,16 +324,23 @@ let shown_sample = impl =>
   |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
   |> String.strip;
 
+let number = (result: option(Language.Exp.t)) =>
+  switch (result) {
+  | Some({ term: Atom(Int(n)), _ }) => Util.Bigint.to_int_exn(n)
+  /* Only an integer can satisfy the numeric assertion. Show the actual
+     expression for every other result, including future forms. */
+  | Some(other) => fail(Language.Exp.show(other))
+  | None => fail("no result")
+  };
+
+let call_samples = (impl: Web.CellEditor.Model.t) => {
+  let probe = List.hd_exn(Id.Map.keys(impl.editor.statics.probe_ids));
+  Id.Map.find_exn(impl.editor.dynamics, probe)
+  |> List.map(~f=(s: Language.Sample.t) => number(Some(s.value)));
+};
+
 /* Calls in the tests appear in probes without changing the implementation value. */
 let implementation_result = () => {
-  let number = (result: option(Language.Exp.t)) =>
-    switch (result) {
-    | Some({ term: Atom(Int(n)), _ }) => Util.Bigint.to_int_exn(n)
-    /* Only an integer can satisfy the numeric assertion. Show the actual
-       expression for every other result, including future forms. */
-    | Some(other) => fail(Language.Exp.show(other))
-    | None => fail("no result")
-    };
   List.iter(
     [3, 7],
     ~f=n => {
@@ -357,26 +364,18 @@ let implementation_result = () => {
         Int.to_string(n + 1),
         shown_sample(cells.user_impl),
       );
-      let probes = cells.user_impl.editor.statics.probe_ids |> Id.Map.keys;
-      let probe = List.hd_exn(probes);
-      let samples = Id.Map.find_exn(cells.user_impl.editor.dynamics, probe);
       check(
         list(int),
         "probe saw only the call made in student tests",
         [n + 1],
-        List.map(samples, ~f=(s: Language.Sample.t) =>
-          number(Some(s.value))
-        ),
+        call_samples(cells.user_impl),
       );
     },
   );
 };
 
-/* A probe added after a call must display that call on the next calculation. */
-let added_probe = () => {
-  open Web;
-  let model = implementation_cells(~placed=false, "f(3)");
-  let probed =
+let add_probe = model => {
+  Web.(
     CodeExerciseMode.Update.update(
       ~settings=Settings.Model.init,
       ~schedule_action=_ => (),
@@ -384,7 +383,13 @@ let added_probe = () => {
       model,
     ).
       model
-    |> recalculate(~is_edited=false);
+    |> recalculate(~is_edited=false)
+  );
+};
+
+/* A probe added after a call must display that call on the next calculation. */
+let added_probe = () => {
+  let probed = implementation_cells(~placed=false, "f(3)") |> add_probe;
   let impl = probed.cells.user_impl;
   check(
     int,
@@ -406,6 +411,27 @@ let added_probe = () => {
     shown_sample(impl),
   );
 };
+
+/* Reusing calls made before the probe was placed must preserve their
+   order and multiplicity, even when two calls have the same argument. */
+let late_samples =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=20,
+    "late exercise probes see the same calls as fresh probes",
+    QCheck.(pair(int_bound(9), int_bound(9))),
+    ((a, b)) => {
+      let tests = sprintf("f(%d); f(%d); f(%d)", a, a, b);
+      let fresh = implementation_cells(tests).cells.user_impl;
+      let late =
+        add_probe(implementation_cells(~placed=false, tests)).cells.
+          user_impl;
+      let expected = [a + 1, a + 1, b + 1];
+      call_samples(fresh) == expected
+      && call_samples(late) == expected
+      && number(Web.EvalResult.Model.get_value(late.result)) == 42;
+    },
+  );
 
 /* A newly generated probe participates in the same calculation as a manual one. */
 let automatic_probes = () => {
@@ -456,5 +482,6 @@ let tests = (
     test_case("derivation all-or-nothing", `Quick, drv_all_or_nothing),
     test_case("blank theorem grading", `Quick, thm_blank_grading),
   ]
+  @ late_samples
   @ documentation_drv_slide_full_credit_cases,
 );
