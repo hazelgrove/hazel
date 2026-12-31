@@ -30,10 +30,16 @@ module Entry = {
     (JsUtil.timestamp(), update);
   };
 
-  let save = ((ts, action): t) =>
-    DB.add(
-      sprintf("%.0f", ts),
-      (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
+  let serialize = entry => entry |> sexp_of_t |> Sexplib.Sexp.to_string;
+  let save = ((ts, _) as entry: t) =>
+    DB.add(sprintf("%.0f", ts), serialize(entry));
+
+  /* IndexedDB orders by string key and rejects duplicates. An imported
+     history precedes new actions (decimal millisecond keys), even if
+     clocks differed or two actions had the same timestamp. */
+  let write_import = (~add, entries) =>
+    List.iteri(entries, ~f=(i, entry) =>
+      add(sprintf("!%010d", i), serialize(entry))
     );
 };
 
@@ -109,7 +115,7 @@ let import = (data: string): unit =>
   | Error(reason) => Store.report(reason ++ " Kept the existing log.")
   | Ok(entries) =>
     DB.clear_and(() => {
-      List.iter(entries, ~f=Entry.save);
+      Entry.write_import(~add=DB.add, entries);
       sync_count();
     })
   };

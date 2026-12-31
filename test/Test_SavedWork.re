@@ -874,12 +874,33 @@ let conflicting_names = () => {
   );
 };
 
+let log_storage_order = () => {
+  let actions: Log.Entry.s = [
+    (2., Globals(Undo)),
+    (10., Globals(Redo)),
+    (10., Globals(Undo)),
+  ];
+  let stored = ref(String.Map.empty);
+  Log.Entry.write_import(
+    ~add=(key, data) => {stored := Map.add_exn(stored^, ~key, ~data)},
+    actions,
+  );
+  let restored =
+    Map.data(stored^)
+    |> List.map(~f=data => Log.Entry.t_of_sexp(Sexplib.Sexp.of_string(data)));
+  check_actions(actions, restored);
+};
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
   "Saved work",
   [
     row("conflicting slide keys reject the entire file", conflicting_names),
+    row(
+      "log keys preserve file order even when timestamps repeat",
+      log_storage_order,
+    ),
     row("#3935 damaged tutorial leaves every key alone", damaged_import),
     row("#3936 open B beside a truncated A", () => {
       truncated();
