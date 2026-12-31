@@ -173,12 +173,20 @@ let plan_law = (name, holds) =>
     },
   );
 
+let omissions = field => [[], [(field, `Null)], [(field, `String(""))]];
+let wrong_types = [
+  `Bool(false),
+  `Int(1),
+  `Float(1.5),
+  `List([]),
+  `Assoc([]),
+];
+
 /* A malformed optional path must never turn into a boundary edit. */
 let malformed_path = () => {
   let state = start("1");
   List.iter(["insert_before", "insert_after"], ~f=name =>
-    List.iter(
-      [`Null, `Bool(false), `Int(1), `List([]), `Assoc([])], ~f=path =>
+    List.iter(wrong_types, ~f=path =>
       refusal(
         state,
         name,
@@ -226,6 +234,68 @@ let edit = (state, name, path, replacement) => {
 };
 
 let code_of = state => Test_AgentTools.render_zipper(zipper(state));
+
+/* Omitted, null and empty paths all insert at the requested program boundary. */
+let optional_path = (tool, input, expected) => {
+  /* The append fixture ends at a bare `in`, as in the boundary tests. */
+  let state = from_zipper(Test_AgentTools.mk_zipper(input));
+  List.iter(
+    omissions("path"),
+    ~f=fields => {
+      let (next, _) =
+        edit_with_args(
+          state,
+          tool,
+          [("code", `String("let a = 2 in")), ...fields],
+        );
+      Test_AgentTools.check_rendered_exact(tool, expected, code_of(next));
+    },
+  );
+};
+
+let active_fields = (state, step) => {
+  let task =
+    AgentWorkbench.Utils.MainUtils.active_task(board(state))
+    |> Option.value_exn;
+  if (step) {
+    let sub =
+      AgentWorkbench.Utils.TaskUtils.active_subtask(task) |> Option.value_exn;
+    (sub.title, sub.description);
+  } else {
+    (task.title, task.description);
+  };
+};
+
+/* Only the supplied string changes. A wrong type rejects the entire update. */
+let optional_board = (tool, step) => {
+  let state = apply(start("1"), "create_new_task", create("t", ["s"]));
+  let field = (key, other, expected) => {
+    let update = (other, `String("changed"));
+    List.iter(
+      omissions(key),
+      ~f=fields => {
+        let next = apply(state, tool, [update, ...fields]);
+        check(
+          pair(string, string),
+          key ++ " stays unchanged",
+          expected,
+          active_fields(next, step),
+        );
+        check(
+          pair(string, string),
+          "other level",
+          active_fields(state, !step),
+          active_fields(next, !step),
+        );
+      },
+    );
+    List.iter(wrong_types, ~f=value =>
+      refusal(state, tool, [update, (key, value)], key)
+    );
+  };
+  field("new_title", "new_description", (step ? "s" : "t", "changed"));
+  field("new_description", "new_title", ("changed", step ? "step" : "plan"));
+};
 
 /* The preview shows the changed text even when the binding disappears or changes name. */
 let preview = (name, replacement, expected, removed) => {
@@ -715,5 +785,21 @@ let tests = (
     test_case("preview and record boundary edits", `Quick, boundary_result),
     test_case("overlay tools reject empty targets", `Quick, empty_targets),
     test_case("refusal names the requested action", `Quick, reopen_absent),
+    test_case("null path prepends", `Quick, () =>
+      optional_path("insert_before", "1", "let a = 2 in\n1")
+    ),
+    test_case("null path appends", `Quick, () =>
+      optional_path(
+        "insert_after",
+        "let b = 1 in",
+        "let b = 1 in\n\nlet a = 2 in\n?",
+      )
+    ),
+    test_case("optional task fields", `Quick, () =>
+      optional_board("update_active_task", false)
+    ),
+    test_case("optional step fields", `Quick, () =>
+      optional_board("update_active_subtask", true)
+    ),
   ],
 );
