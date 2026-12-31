@@ -1056,16 +1056,32 @@ let rec list_element_type = (ds, from, ty) => {
               ds,
             );
           let* columns = List.transpose(rows);
-          let+ types =
-            List.map3_exn(columns, ordered, fields, ~f=(column, old, field) =>
+          /* A target ? accepts a label already on the entry. Keep
+             that label even when another column changes shape. */
+          let refine = (column, old, field) => {
+            let* slot =
+              switch (
+                TupleEntry.line_up(
+                  Typ.label_claim(old),
+                  Typ.label_claim(field),
+                )
+              ) {
+              | Agree(slot) => Some(slot)
+              | Differ
+              | NotKnownYet(_) => None
+              };
+            let+ ty =
               list_element_type(
                 List.map(column, ~f=TupleEntry.value),
                 TupleEntry.value(old),
                 TupleEntry.value(field),
-              )
-            )
-            |> Option.all;
-          Typ.temp(Prod(TupleEntry.with_values(fields, types)));
+              );
+            TupleEntry.with_slot(slot, ty)
+            |> Typ.closed_if(Typ.is_closed(old) || Typ.is_closed(field));
+          };
+          let+ entries =
+            List.map3_exn(columns, ordered, fields, ~f=refine) |> Option.all;
+          Typ.temp(Prod(entries));
         };
       /* Only lists and products distribute a shape change over their
          parts. Every other head still needs the original refinement. */
