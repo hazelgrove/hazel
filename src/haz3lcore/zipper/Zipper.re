@@ -677,7 +677,7 @@ let normalize_char_selection = (z: t, ~root): t =>
         };
       } else {
         /* Multi-piece: separate remainders. Callers (Destruct.go) run
-         * merge_or_noop which will merge adjacent compatible tokens. */
+         * Insert.merge to join compatible adjacent tokens. */
         let left =
           Option.to_list(left_remainder)
           |> List.concat_map(~f=tok => remainder(List.hd(content), tok, z));
