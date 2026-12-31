@@ -730,6 +730,8 @@ type edit =
   | Break_signature(int, string, bool)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
+  /* Erase a binder or fill a pattern hole with a name or wildcard. */
+  | Binder(int, option(string))
   | Label(int, Label.term)
   /* and whether its uses are renamed too */
   | Rename(int, bool)
@@ -739,6 +741,32 @@ type edit =
   | Swap(int)
   | Apply(int)
   | Misplace(int);
+
+let edit_binder = (index, replacement, exp) => {
+  let change = (p: Pat.t): option(Pat.t) =>
+    switch (p.term, replacement) {
+    | (Var(_), None) =>
+      Some({
+        ...p,
+        term: EmptyHole,
+      })
+    | (EmptyHole, Some("_")) =>
+      Some({
+        ...p,
+        term: Wild,
+      })
+    | (EmptyHole, Some(x)) =>
+      Some({
+        ...p,
+        term: Var(x),
+      })
+    /* Only simple binders and holes are edited. */
+    | _ => None
+    };
+  at_place(index, is_here =>
+    Exp.map_term(~f_pat=change_if(is_here, change), exp)
+  );
+};
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -754,6 +782,10 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
       )
     | Break_signature(i, x, r) => (break_signature(i, x, r, exp), None)
     | Spell_out(index) => (spell_out_type(index, exp), None)
+    | Binder(index, replacement) => (
+        edit_binder(index, replacement, exp),
+        None,
+      )
     | Number(index, quoted) => (
         edit_number(index, ~quoted, exp),
         quoted ? Some(Number(index, false)) : None,
@@ -798,6 +830,12 @@ let show =
     )
   | Spell_out(index) =>
     Printf.sprintf("name %d of a module's type written out", index)
+  | Binder(index, replacement) =>
+    Printf.sprintf(
+      "binder %d changed to %s",
+      index,
+      Option.value(replacement, ~default="?"),
+    )
   | Number(index, quoted) =>
     Printf.sprintf(
       "%s %d changed",
@@ -830,7 +868,9 @@ let gen = (st): edit => {
   let pair = QCheck.Gen.int_range(0, 999999, st);
   let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 7, st)) {
+    switch (QCheck.Gen.int_range(0, 8, st)) {
+    | 8 =>
+      Binder(index, pick([None, None, Some("_"), Some("edited")], st))
     | 6 =>
       Break_signature(
         index,

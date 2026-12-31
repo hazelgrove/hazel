@@ -950,6 +950,7 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
   };
   let rest = percent(50, st) ? ("_", scope) : binder(scope, t);
   switch (t) {
+  | _ when scope.options.stuck && percent(25, st) => [("?", scope), rest]
   | _ when percent(25, st) => [binder(scope, t)]
   | Int => [("0", scope), ("1", scope), rest]
   | String => [("\"s\"", scope), rest]
