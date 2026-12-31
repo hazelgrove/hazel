@@ -498,17 +498,32 @@ and parts_in = (head): list(Part.t) =>
    reduced to next is the body of its definition. An application comes back if its
    function does: the body of any other is gone through, as `F(T)` is for
    `type T = F(T)`. So does an extension if what it extends does, or if
-   it is met again itself, as in `type T = (T ... (b=Int), x=Int)`. */
+   it is met again itself, as in `type T = (T ... (b=Int), x=Int)`.
+
+   These are the least set, so what is asked for its own answer adds none to it: `T`
+   does not come back in `type T = T ... (a=Int)`, which has no head. [asked]: the
+   applications and extensions that were asked, each once. */
 and first_staying =
-    (~is_staying, s, { calls, at, _ }: seen): option(closure) => {
+    (
+      ~asked=Hash_set.create((module Int)),
+      ~is_staying,
+      s,
+      { calls, at, _ }: seen,
+    )
+    : option(closure) => {
   let stays = ({ part, env, _ }: closure, next) => {
     let does = p =>
       look(s, value(s, p, env))
-      |> first_staying(~is_staying, s)
+      |> first_staying(~asked, ~is_staying, s)
       |> Option.is_some;
+    let is_new = () => {
+      let is_new = !Hash_set.mem(asked, part.id);
+      Hash_set.add(asked, part.id);
+      is_new;
+    };
     switch (part.form) {
-    | Apply(fn, _) => does(fn)
-    | Extend(a, b) => is_staying(part) || does(a) || does(b)
+    | Apply(fn, _) => is_new() && does(fn)
+    | Extend(a, b) => is_staying(part) || is_new() && (does(a) || does(b))
     | Rec(_)
     | Again(_)
     | Project(_)

@@ -275,6 +275,8 @@ let for_good: int;
    `type F = F`, `type F(a) = F([a])` and `type F(a) = Id(F(a))` define. With
    `type G(a) = Fst(a, G(a)) in type F = G(F)` F is not, but G is, as its head
    is its parameter. In `rec x -> rec y -> x` it is the outer one that is not.
+   Nor is `type F(?) = F`: it is looked for below a binder also where the number of
+   parameters is a hole.
 
    This looks through type functions and projections, so it says more than the
    usual condition on what is written (Amadio and Cardelli). A definition that is
