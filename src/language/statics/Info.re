@@ -754,31 +754,25 @@ let get_binding_site = (info: t): option(Id.t) => {
     switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-      | None
-      | Some(_) =>
-        let* entry = Ctx.lookup_var(ctx, name);
-        Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-      }
+      let* entry = Ctx.lookup_ctr(ctx, name);
+      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id)
     };
   };
+  let variable = (ctx, name) => {
+    let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
-  /* A capitalized name that statics found to be a variable, a module: its
-     class says so, whatever constructors share the name. */
+  /* Statics records a variable use even for a capitalized module name,
+     but none for the metavariables in a filter. */
   | InfoExp({
-      cls: Exp(Var),
-      user_term: { term: Constructor(name, _), _ },
-      ctx,
-      _,
-    }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+      user_term: { term: Var(name) | Constructor(name, _), _ },
+      co_ctx, ctx, _
+    }) when CoCtx.has_any(co_ctx, [name]) => variable(ctx, name)
+  | InfoExp({user_term: {term: Var(_) | Constructor(_, Some(None)), _}, _}) => None
+  | InfoDrv({term: Exp({term: Quote(name), _}) | Pat({term: Quote(name), _})
+      | Typ({term: Quote(name), _}) | TPat({term: Quote(name), _}), ctx, _}) =>
+    variable(ctx, name)
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,
@@ -813,9 +807,91 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
+  /* The binders are not uses, and the other forms are not names. A livelit's
+     name is one, but livelits are built in and have no binding site. */
+  | InfoExp({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+            Deferral(_) |
+            Undefined |
+            Atom(_) |
+            DrvQuote(_) |
+            ListLit(_) |
+            Fun(_) |
+            TypFun(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Dot(_) |
+            LivelitName(_) |
+            Let(_) |
+            Theorem(_) |
+            Forall(_) |
+            FixF(_) |
+            TyAlias(_) |
+            Use(_) |
+            Ap(_) |
+            TypAp(_) |
+            DeferredAp(_) |
+            If(_) |
+            Seq(_) |
+            Test(_) |
+            HintedTest(_) |
+            Filter(_) |
+            Closure(_) |
+            Parens(_) |
+            Projector(_) |
+            Cons(_) |
+            ListConcat(_) |
+            UnOp(_) |
+            BinOp(_) |
+            BuiltinFun(_) |
+            Match(_) |
+            TupleExtension(_) |
+            Asc(_) |
+            Module(_) |
+            ModuleExp(_),
+          _,
+        },
+      _,
+    })
+  | InfoPat({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | ListLit(_) |
+            Cons(_) |
+            Var(_) |
+            Tuple(_) |
+            LabelLit(_) | Qualified(_) | TypeParams(_) |
+            Parens(_) |
+            Projector(_) |
+            Ap(_) |
+            Asc(_),
+          _,
+        },
+      _,
+    })
+  | InfoTyp({
+      user_term:
+        {
+          term:
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+            Prod(_) |
+            Label(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            TypAbs(_) | TypParamAp(_) | TypTuple(_) | Deferral | TypeMember(_) | Path(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+          _,
+        },
+      _,
+    })
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
