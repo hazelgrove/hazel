@@ -4,10 +4,10 @@ module Order = Test_TypingOrder;
 
 /* The value of a later member is unchanged even if the one above it
    needs an operand, a delimiter, or both. */
-let value = (source, expected) =>
+let value = (~speed=`Quick, source, expected) =>
   Alcotest.test_case(
     String.escaped(source),
-    `Quick,
+    speed,
     () => {
       let check = (how, z) => {
         Test_ItemCompletionLaw.after_key(~root=Exp, z);
@@ -728,6 +728,7 @@ let tests = (
     ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
     value(
+      ~speed=`Slow,
       "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after",
       "2",
     ),
