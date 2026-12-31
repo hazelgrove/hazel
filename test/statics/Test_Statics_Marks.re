@@ -609,34 +609,49 @@ let theorem_name_marks = {
   );
 };
 
-/* In `_(_).T` the first underscore is an invalid name. The second
-   defers an argument, which cannot stand for a stable path. */
-let broken_call =
+/* What is no path in a call leaves the errors of the rest of the call, and has
+   its own beside those of its parts. */
+let broken_calls = {
+  let not_bound = x => Mark.Free(x);
+  let want_path = Mark.TypWantPath;
+  let bad_token = x => Mark.BadToken(x);
   Alcotest.test_case(
-    "A broken call marks both underscores",
-    `Quick,
-    () => {
-      let path = parse_typ("_(_).T");
-      let marks = marks_of_type(path);
-      let expect = (place, t, error) =>
-        Alcotest.(check(list(string)))(
-          place,
-          [Mark.show(error)],
-          List.map(marks_at(marks, Typ.rep_id(t)), ~f=Mark.show),
-        );
-      switch (path.term) {
-      | Path(Select({ term: TypParamAp(f, x), _ }, _, _)) =>
-        expect("function", f, BadToken("_"));
-        expect("argument", x, TypWantPath);
-      /* The example must exercise a call in a type path. */
-      | _ => Alcotest.fail("expected a selection from a call")
-      };
-    },
+    "An argument that is no path hides no other error of its call", `Quick, () =>
+    List.iter(
+      ~f=
+        ((text, expected)) => {
+          let marks = marks_of_type(parse_typ(text));
+          Alcotest.(check(list(string)))(
+            text,
+            List.map(expected, ~f=Mark.show)
+            |> List.sort(~compare=String.compare),
+            Id.Map.data(marks)
+            |> List.concat
+            |> List.map(~f=Mark.show)
+            |> List.sort(~compare=String.compare),
+          );
+        },
+      [
+        ("_(_).T", [bad_token("_"), want_path]),
+        ("Nope(Int).T", [not_bound("Nope"), want_path]),
+        ("Nope(M)(Int).T", [not_bound("Nope"), not_bound("M"), want_path]),
+        ("Nope(Int)(M).T", [not_bound("Nope"), want_path, not_bound("M")]),
+        (
+          "Nope([^o^]).T",
+          [not_bound("Nope"), bad_token("^o^"), want_path],
+        ),
+        ("?(Int -> ^o^).T", [bad_token("^o^"), want_path]),
+        /* Such an argument is alone in what is wrong. */
+        ("?(Int).T", [want_path]),
+        ("?(?).T", []),
+      ],
+    )
   );
+};
 
 let tests = (
   "Statics.Marks",
-  [broken_call]
+  [broken_calls]
   @ type_marks
   @ token_marks
   @ signature_name_marks

@@ -244,7 +244,8 @@ let map_path_types = (f, p) =>
 let as_expression =
     (
       ~dot=Fn.id,
-      ~view=_ => true,
+      ~view=Fn.id,
+      ~other=Result.fail,
       ~root=TyVar.written,
       ~in_type=Fn.id,
       ~annotation=(p: t) => p.annotation,
@@ -260,7 +261,9 @@ let as_expression =
     | Var(x) => Ok(wrap(Var(root(x))))
     | Path(Hidden({ name, _ })) => Ok(wrap(Var(root(name))))
     | Path(Literal(a)) => Ok(wrap(Atom(a)))
-    | Path(Narrow(m, t)) when view(t) => map(m, e => Asc(e, in_type(t)))
+    | Path(Narrow(m, t)) =>
+      let at = view(p);
+      Result.map(go(m), ~f=e => wrap(~at, Asc(e, in_type(t))));
     | Parens(p) => map(p, e => Parens(e))
     | Projector(d, p) => map(p, e => Projector(d, e))
     | Path(Select(m, ModuleStep, l)) =>
@@ -274,8 +277,8 @@ let as_expression =
     /* An invalid token still has a place in the expression. Preserve
        its id so statics marks it and checks the rest of the path. */
     | Unknown(Hole(Invalid(token))) => Ok(wrap(Invalid(token)))
-    /* Other types cannot stand for a path expression. */
-    | _ => Error(p)
+    /* Every other type is no path: only these forms are read as one. */
+    | _ => other(p)
     };
   };
   go(path);
