@@ -61,51 +61,79 @@ function batch() {
   };
 }
 
-// The host indexes entries in dependency order. Hazel supplies the
-// direction of every link and the owner and layer of every buffer.
+// Keep Hazel's immutable values encoded. Only the builder gets a writer.
+function index(limit) {
+  const table = new Map();
+  const read = key => {
+    requireData(table.has(key));
+    return table.get(key);
+  };
+  const add = (key, value) => {
+    requireData(typeof key === "string" && key && table.size < limit && !table.has(key));
+    table.set(key, value);
+  };
+  const view = Object.freeze({
+    get:key => table.get(key), has:key => table.has(key), values:() => table.values(),
+    get size() { return table.size; }
+  });
+  return {read, add, view};
+}
+
+// Forward references are legal. Validate them once, after the last upload.
+function validateLinks(entries) {
+  for (const entry of entries.view.values()) {
+    const seen = new Set();
+    function check(ids, reverse) {
+      for (const id of list(ids, 256)) {
+        requireData(id !== entry.id && !seen.has(id));
+        seen.add(id);
+        const other = entries.read(id);
+        let found = false;
+        for (const back of list(other[reverse], 256)) {
+          if (back === entry.id) { found = true; break; }
+        }
+        requireData(found);
+      }
+    }
+    check(entry.up, "down");
+    check(entry.down, "up");
+    if (entry.toward) requireData(seen.has(entry.toward.h));
+  }
+}
+
 export function draw(scene, ask) {
   const layers = new Map([["Shared", batch()], ["Retained", batch()]]);
-  const graph = new Map();
-  function index({id, depth, kind, glyph, geometry, position, height, toward}) {
-    requireData(typeof id === "string" && id && !graph.has(id));
+  const entries = index(12001), objects = index(12001);
+  function upload(entry) {
+    const {id, depth, kind, height, position, toward} = entry;
     requireData(Number.isInteger(depth) && typeof kind === "string" && Number.isFinite(height));
-    const item = {id, depth, kind, glyph, geometry, height, up:[], down:[], toward};
-    for (const previous of list(toward, 1)) {
-      item.towardBase = graph.get(previous);
-      requireData(item.towardBase);
-    }
+    let previous;
+    for (const key of list(toward, 1)) previous = objects.read(key);
+    const item = {id};
     if (position.c === "At") {
       item.point = vector(position.v);
-      const previous = item.towardBase?.points;
-      if (previous) requireData(previous.at(-1).distanceTo(item.point) < 0.00001);
+      if (previous?.points) requireData(previous.points.at(-1).distanceTo(item.point) < 0.00001);
     } else {
       requireData(position.c === "Along");
       item.points = Array.from(list(position.v, 256), vector);
       requireData(item.points.length > 1);
-      const previous = item.towardBase?.point;
-      if (previous) requireData(item.points[0].distanceTo(previous) < 0.00001);
+      if (previous?.point) requireData(item.points[0].distanceTo(previous.point) < 0.00001);
     }
-    graph.set(id, item);
+    entries.add(id, entry);
+    objects.add(id, item);
     return item;
   }
-  const origin = index(scene.origin);
+  const origin = upload(scene.origin);
   let seed = scene.seed;
   for (const stroke of list(scene.strokes, 6000)) {
-    const from = graph.get(stroke.parent);
-    requireData(from?.point);
-    const {x,y,z} = from.point;
-    const mesh = ask("Tessellate", {stroke, origin:{x,y,z}, seed});
+    const from = entries.read(stroke.parent).position;
+    requireData(from.c === "At");
+    const mesh = ask("Tessellate", {stroke, origin:from.v, seed});
     seed = mesh.seed;
-    for (const entry of list(mesh.entries, 256)) index(entry);
-    for (const {lower,upper} of list(mesh.rises, 256)) {
-      const low = graph.get(lower), high = graph.get(upper);
-      requireData(low && high && low !== high);
-      low.up.push(high);
-      high.down.push(low);
-    }
+    for (const entry of list(mesh.entries, 256)) upload(entry);
     for (const {owner,layer,buffer} of list(mesh.draws, 256)) {
-      const item = graph.get(owner);
-      requireData(item && layers.has(layer.c));
+      const item = objects.read(owner);
+      requireData(layers.has(layer.c));
       const range = layers.get(layer.c).add(owner, buffer);
       if (layer.c === "Retained") {
         requireData(!item.surface);
@@ -117,13 +145,8 @@ export function draw(scene, ask) {
   const ring = Array.from(list(scene.ring, 2048), vector);
   const camera = [x,y,z,target];
   requireData(camera.every(Number.isFinite) && ring.length >= 3);
-  const ids = items => items.reduceRight((t, item) => ({h:item.id, t}), null);
-  const lookup = id => {
-    const item = graph.get(id);
-    requireData(item);
-    const {kind, glyph, depth, geometry, height, up, down, toward} = item;
-    return {id, kind, glyph, depth, geometry, height, up:ids(up), down:ids(down), toward};
-  };
-  return {graph, lookup, origin, connections:layers.get("Shared").finish(),
+  validateLinks(entries);
+  return {graph:objects.view, lookup:entries.read, origin,
+    connections:layers.get("Shared").finish(),
     caps:layers.get("Retained").finish(), camera, ring};
 }

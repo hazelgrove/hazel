@@ -5,8 +5,14 @@ import { draw, validMarker } from "./plant.mjs";
 const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
 function sample(attachment, change = s => s, plan = p => p) {
   const node = (id,depth,kind="Node") => ({id,depth,kind});
+  const children = {
+    base:["B1"], N1:attachment === 7 ? ["B2","B32"] : ["B2"],
+    N2:attachment === 7 ? [] : ["B32"]
+  };
   const at = (joint, p, toward = null) => ({
     ...joint, position:{c:"At",v:p}, height:p.y, toward,
+    up:joint.depth < 0 ? toward : list(children[joint.id] ?? []),
+    down:joint.depth === 0 ? list(["B48"]) : joint.depth > 0 ? toward : null,
     geometry:{c:joint.kind === "Leaf" ? "LeafMesh" : "NodePoint"}
   });
   const scene = {
@@ -29,13 +35,12 @@ function sample(attachment, change = s => s, plan = p => p) {
     const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
     const edge = {id:stroke.edge, kind:"Branch", glyph:{c:"BranchDiamond"}, depth:0,
       height:Math.min(end.y,origin.y), position:{c:"Along",v:list([origin,end])},
-      geometry:{c:"BranchLine"}, toward:list([stroke.parent])};
+      geometry:{c:"BranchLine"}, up:list([upper]), down:list([lower]), toward:list([stroke.parent])};
     const entries = list([edge, at(stroke.node, end, list([edge.id]))]);
-    const rises = list([{lower, upper:edge.id}, {lower:edge.id, upper}]);
     const draws = [{owner:edge.id, layer:{c:"Shared"}, buffer:surface}];
     if (stroke.node.kind === "Leaf") draws.push({owner:stroke.node.id,
       layer:{c:"Retained"}, buffer:{...surface, faces:list(faces.slice(0,4))}});
-    return plan({entries, rises, draws:list(draws), seed:seed+1});
+    return plan({entries, draws:list(draws), seed:seed+1});
   });
 }
 
@@ -60,7 +65,7 @@ test("invalid scene inputs are rejected", () => {
   assert.throws(() => sample(14, s => ({...s,origin:{...s.origin,id:"N1"}})));
   assert.throws(() => sample(14, s => ({...s,strokes:s.strokes.t})));
   assert.throws(() => sample(14, s => {s.strokes.t=s.strokes;return s;}));
-  assert.throws(() => sample(14, undefined, p => {p.rises.h.lower = "absent"; return p;}));
+  assert.throws(() => sample(14, undefined, p => {p.entries.h.down = list(["absent"]); return p;}));
   assert.throws(() => sample(14, undefined, p => {p.entries.h.toward = list(["absent"]); return p;}));
   assert.throws(() => sample(14, undefined, p => {p.draws.h.owner = "absent"; return p;}));
   assert.throws(() => sample(14, undefined, p => {p.draws.h.layer.c = "absent"; return p;}));
@@ -81,32 +86,49 @@ test("the plan controls geometry, height and picking ownership independently", (
 });
 
 test("reattachment preserves both cursor identities and changes adjacency", () => {
-  const before = sample(7).graph;
-  const after = sample(14).graph;
-  assert.equal(before.get("B32").down[0].id, "N1");
-  assert.equal(after.get("B32").down[0].id, "N2");
-  for (const graph of [before, after]) {
-    assert.equal(graph.get("B32").up[0], graph.get("N42"));
-    assert.equal(graph.get("N42").kind, "Leaf");
-    assert.equal(graph.get("N51").kind, "Root tip");
-    for (const item of graph.values()) {
-      for (const neighbor of item.up) assert.ok(neighbor.down.includes(item));
-      for (const neighbor of item.down) assert.ok(neighbor.up.includes(item));
-    }
+  const before = sample(7).lookup;
+  const after = sample(14).lookup;
+  assert.deepEqual(before("B32").down, list(["N1"]));
+  assert.deepEqual(after("B32").down, list(["N2"]));
+  assert.deepEqual(before("N1").up, list(["B2","B32"]));
+  assert.deepEqual(after("N1").up, list(["B2"]));
+  for (const lookup of [before, after]) {
+    assert.deepEqual(lookup("B32").up, list(["N42"]));
+    assert.equal(lookup("N42").kind, "Leaf");
+    assert.equal(lookup("N51").kind, "Root tip");
   }
 });
 
+test("lookup returns the original snapshot including geometry and ordered links", () => {
+  let expected;
+  const {graph, lookup} = sample(7, undefined, plan => {
+    const joint = plan.entries.t.h;
+    if (joint.id === "N1") {
+      joint.up = list(["B32","B2"]);
+      expected = joint;
+    }
+    return plan;
+  });
+  assert.equal(lookup("N1"), expected);
+  assert.deepEqual(lookup("N1").up, list(["B32","B2"]));
+  assert.deepEqual(lookup("N1").position.v, {x:0,y:1,z:0});
+  assert.equal(graph.set, undefined);
+  assert.throws(() => lookup("missing"), /Invalid scene data/);
+  assert.throws(() => sample(14, s => {s.origin.up = null; return s;}));
+  assert.throws(() => sample(14, s => {s.origin.up.t = s.origin.up; return s;}));
+});
+
 test("path to the base alternates branches and joints at signed depths", () => {
-  const { graph } = sample(14);
+  const { lookup } = sample(14);
   const path = id => {
     const ids = [];
-    for (let item = graph.get(id); item; item = item.towardBase) ids.push(item.id);
+    while (id) { ids.push(id); id = lookup(id).toward?.h; }
     return ids;
   };
   assert.deepEqual(path("N42"), ["N42","B32","N2","B2","N1","B1","base"]);
   assert.deepEqual(path("B48"), ["B48","base"]);
   assert.deepEqual(path("N51"), ["N51","B48","base"]);
-  assert.deepEqual(["N42","N2","N1","base","N51"].map(id => graph.get(id).depth), [3,2,1,0,-1]);
+  assert.deepEqual(["N42","N2","N1","base","N51"].map(id => lookup(id).depth), [3,2,1,0,-1]);
 });
 
 test("linear vertex colors retain bright values up to the Float32 upload", () => {

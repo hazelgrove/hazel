@@ -14,7 +14,7 @@ export function rayAt(camera, {meshes,graph,nodes,lookup}, x, y, width, height) 
     count:nodes.length, sample:i => project(nodes[i])};
 }
 
-export function onPick(canvas, targetAt, choose, ask, ready, hover) {
+export function onPick(canvas, signal, targetAt, choose, ask, ready, hover) {
   let session;
   for (const [name, phase] of Object.entries({
     pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel", pointerleave:"Leave"
@@ -29,5 +29,5 @@ export function onPick(canvas, targetAt, choose, ask, ready, hover) {
     session = reply.session;
     if (reply.hover.c !== "Preserve") hover(reply.hover.c === "Preview" ? e : null);
     if (reply.choice) choose(reply.choice);
-  });
+  }, {signal});
 }

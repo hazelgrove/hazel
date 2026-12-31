@@ -93,7 +93,7 @@ let _ = (
 type Point = (x = Float, y = Float, z = Float) in
 # kind is a human-readable title. glyph chooses a drawing from a closed set. #
 type GlyphKind = + NodeRing + RootDot + LeafOval + BranchDiamond in
-type Joint = (id = String, depth = Int, kind = String, glyph = GlyphKind) in
+type Joint = (id = String, depth = Int, kind = String, glyph = GlyphKind, children = [String]) in
 type Profile = (radius = Int, taper = Int, color = Int) in
 type Twig = (azimuth = Int, pitch = Int, length = Int, bend = Int, steps = Int) in
 type Centerline = + Stem((first = Int, last = Int)) + Curve(Twig) in
@@ -106,13 +106,13 @@ module Tree = {
     Each entry links back to its predecessor, except the base. #
   type Position = + At(Point) + Along([Point]);
   type Entry = (id = String, depth = Int, kind = String, glyph = GlyphKind,
-    position = Position, height = Float, geometry = TargetGeometry, toward = [String]);
-  type Rise = (lower = String, upper = String);
+    position = Position, height = Float, geometry = TargetGeometry,
+    up = [String], down = [String], toward = [String]);
   let at_point = fun p : Point -> (At(p) : Position);
   let along_line = fun ps : [Point] -> (Along(ps) : Position);
   type CameraPose = (x = Float, y = Float, z = Float, target = Float);
   type Scene = (protocol = Int, origin = Entry, strokes = [Stroke], seed = Int, camera = CameraPose,
-    ring = [Point], label = String, guide = String, description = String);
+    ring = [Point]);
   type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
     pitch = Int, length = Int, is_root = Bool);
   type Child = (id = Int, tips = Int, side = Int);
@@ -127,6 +127,12 @@ module Tree = {
     int_mod(int_mod((sample.key * 16807 + seed) * 48271, 2147483647), sample.limit);
   let node_id = fun key : Int -> if key == 0 then "base" else "N" ++ string_of_int(key);
   let branch_id = fun key : Int -> "B" ++ string_of_int(key);
+  # A subtree starts with its incoming edge. Capture its ID while joining
+    the two subtrees so a lookup never needs to scan the stroke list. #
+  let first_edge = fun strokes : [Stroke] -> case strokes
+    | [] => []
+    | s :: _ => [s.edge]
+  end;
   # 5. One tip ends a branch. A fork shares its remaining tips between two children. #
   let fork : Branch -> [Stroke] = fun b ->
     if b.tips < 1 then [] else
@@ -135,7 +141,20 @@ module Tree = {
     let taper = if b.tips == 1 then 2 else radius * 73 / 100 in
     let path : Twig = (azimuth = b.azimuth, pitch = b.pitch, length = b.length,
       bend = if b.is_root then 115 else 0 - 90, steps = if b.tips > 10 then 9 else 5) in
-    let node : Joint = (id = node_id(b.id), depth = b.depth,
+    let joint = node_id(b.id) in
+    let child = fun c : Child ->
+      let turn = c.side * (280 + noise(key = c.id, limit = spread)) in
+      let pitch = if b.is_root then 0 - 280 - noise(key = c.id + 31, limit = 1600)
+        else 120 + noise(key = c.id + 31, limit = 1450) in
+      fork(id = c.id, parent = joint, depth = if b.is_root then b.depth - 1 else b.depth + 1,
+        tips = c.tips, azimuth = b.azimuth + turn, pitch = pitch,
+        length = b.length * (660 + noise(key = c.id + 57, limit = 220)) / 1000, is_root = b.is_root)
+    in
+    let count = if b.tips == 1 then 0 else split(tips = b.tips, jitter = noise(key = b.id, limit = 280)) in
+    let left = if b.tips == 1 then [] else child(id = b.id * 2, tips = count, side = 0 - 1) in
+    let right = if b.tips == 1 then [] else child(id = b.id * 2 + 1, tips = b.tips - count, side = 1) in
+    let node : Joint = (id = joint, depth = b.depth,
+      children = first_edge(left) @ first_edge(right),
       kind = if b.tips > 1 then "Node" else if b.is_root then "Root tip" else "Leaf",
       glyph = if b.tips > 1 then NodeRing else if b.is_root then RootDot else LeafOval) in
     let ending : Ending = if b.tips > 1 || b.is_root then Bare else
@@ -144,47 +163,39 @@ module Tree = {
     let stroke : Stroke = (parent = b.parent, edge = branch_id(b.id), node = node,
       path = Curve(path), profile = (radius = radius, taper = taper,
         color = if b.is_root then 9855033 else 7950385), ending = ending) in
-    if b.tips == 1 then [stroke] else
-      let left = split(tips = b.tips, jitter = noise(key = b.id, limit = 280)) in
-      let child = fun c : Child ->
-        let turn = c.side * (280 + noise(key = c.id, limit = spread)) in
-        let pitch = if b.is_root then 0 - 280 - noise(key = c.id + 31, limit = 1600)
-          else 120 + noise(key = c.id + 31, limit = 1450) in
-        fork(id = c.id, parent = node.id, depth = if b.is_root then b.depth - 1 else b.depth + 1,
-          tips = c.tips, azimuth = b.azimuth + turn, pitch = pitch,
-          length = b.length * (660 + noise(key = c.id + 57, limit = 220)) / 1000, is_root = b.is_root)
-      in [stroke] @ child(id = b.id * 2, tips = left, side = 0 - 1)
-        @ child(id = b.id * 2 + 1, tips = b.tips - left, side = 1);
+    stroke :: (left @ right);
   # 6. Each turn starts a crown branch at a trunk joint and a root at the base. #
   let anchor = fun n : Int -> if n == 0 then 0 else 7 + ((n - 1) * 17 + 5) / 11;
-  let whorl : Int -> [Stroke] = fun i ->
-    if i == 12 then [] else
+  type Whorls = (strokes = [Stroke], roots = [String]);
+  let whorl : Int -> Whorls = fun i ->
+    if i == 12 then (strokes = [], roots = []) else
     let angle = i * 2400 in
     let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(key = i, limit = 580) in
-    let joint : Joint = (id = node_id(i + 1), depth = i + 1, kind = "Node", glyph = NodeRing) in
+    let crown = fork(id = i + 32, parent = node_id(i + 1), depth = i + 2,
+        tips = quota(tips = leaf_count, slot = i), azimuth = angle,
+        pitch = 480 + i * 100, length = 1120 - i * 54, is_root = false) in
+    let root = fork(id = i + 48, parent = node_id(0), depth = 0 - 1,
+        tips = quota(tips = root_count, slot = i), azimuth = angle,
+        pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true) in
+    let next = whorl(i + 1) in
+    let joint : Joint = (id = node_id(i + 1), depth = i + 1, kind = "Node", glyph = NodeRing,
+      children = first_edge(crown) @ first_edge(next.strokes)) in
     let trunk : Stroke = (parent = node_id(i), edge = branch_id(i + 1), node = joint,
       path = Stem(first = anchor(i), last = anchor(i + 1)), ending = Bare,
       profile = (radius = trunk_radius, taper = 36, color = 7950385)) in
-    [trunk] @ fork(id = i + 32, parent = joint.id, depth = joint.depth + 1,
-        tips = quota(tips = leaf_count, slot = i), azimuth = angle,
-        pitch = 480 + i * 100, length = 1120 - i * 54, is_root = false)
-      @ fork(id = i + 48, parent = node_id(0), depth = 0 - 1,
-        tips = quota(tips = root_count, slot = i), azimuth = angle,
-        pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true)
-      @ whorl(i + 1);
+    (strokes = trunk :: (crown @ root @ next.strokes), roots = first_edge(root) @ next.roots);
   # Mark ground level with an open view through the roots. #
   let boundary : Int -> [Point] = fun i ->
     if i == 128 then [] else
     let a = float_of_int(i) *. pi /. 64. in
     (x = 2.9 *. cos(a), y = 0., z = 2.9 *. sin(a)) :: boundary(i + 1);
   let build = fun () ->
-    ((protocol = 3, origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = NodeRing,
-        position = At(x = 0., y = 0., z = 0.), height = 0., geometry = NodePoint, toward = []),
-      strokes = whorl(0), seed = seed, ring = boundary(0),
-      camera = (x = 6., y = 2.7, z = 16.2, target = 1.05),
-      label = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips",
-      guide = "Click to pick · Drag to orbit",
-      description = "Tree with exposed roots. Click to select. Drag to orbit, scroll to zoom, right-drag to pan.") : Scene)
+    let tree = whorl(0) in
+    ((protocol = 4, origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = NodeRing,
+        position = At(x = 0., y = 0., z = 0.), height = 0., geometry = NodePoint,
+        up = first_edge(tree.strokes), down = tree.roots, toward = []),
+      strokes = tree.strokes, seed = seed, ring = boundary(0),
+      camera = (x = 6., y = 2.7, z = 16.2, target = 1.05)) : Scene)
 } in
 # 7. A parametric surface is a grid of vertices. A closed row wraps around a tube. #
 type Vertex = (point = Point, red = Float, green = Float, blue = Float) in
@@ -271,7 +282,7 @@ module Triangles = {
 test Triangles.band(width = 2, wrap = false, offset = 0)
   == [(a = 0, b = 1, c_index = 3), (a = 0, b = 3, c_index = 2)] end;
 type MeshRequest = (stroke = Stroke, origin = Point, seed = Int) in
-type MeshReply = (entries = [Tree.Entry], rises = [Tree.Rise], draws = [Triangles.Draw], seed = Int) in
+type MeshReply = (entries = [Tree.Entry], draws = [Triangles.Draw], seed = Int) in
 module Vec = {
   let up : Point = (x = 0., y = 1., z = 0.);
   let east : Point = (x = 1., y = 0., z = 0.);
@@ -397,13 +408,8 @@ module Leaves = {
     in ((wrap = false, rows = row(0)) : Grid)
 } in
 module Geometry = {
-  # A branch is a selectable object between two joints. Roots reverse
-    the two upward links but still lead toward the same parent. #
-  let rises = fun s : Stroke ->
-    let below = s.node.depth < 0 in
-    let low = if below then s.node.id else s.parent in
-    let high = if below then s.parent else s.node.id in
-    ([(lower = low, upper = s.edge), (lower = s.edge, upper = high)] : [Tree.Rise]);
+  # A root grows down, so its children are below it. The route to the
+    base still follows the incoming edge, just as it does in the crown. #
   let mesh = fun input : MeshRequest ->
     let s = input.stroke in
     let line : Line = case s.path
@@ -423,14 +429,18 @@ module Geometry = {
       | Stem(range) => if range.first == 0 then Random.skip(seed = input.seed, count = stem_samples) else input.seed
       | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(seed = bark.seed, count = 3) end
     end in
+    let below = s.node.depth < 0 in
     let branch : Tree.Entry = (id = s.edge, kind = "Branch", glyph = BranchDiamond,
-      depth = 0, height = if s.node.depth < 0 then bark.last.y else input.origin.y,
+      depth = 0, height = if below then bark.last.y else input.origin.y,
+      up = [if below then s.parent else s.node.id], down = [if below then s.node.id else s.parent],
       geometry = BranchLine, position = Tree.along_line(line.points), toward = [s.parent]) in
     let joint : Tree.Entry = (id = s.node.id, kind = s.node.kind, glyph = s.node.glyph,
       depth = s.node.depth, height = bark.last.y, position = Tree.at_point(bark.last),
+      up = if below then [s.edge] else s.node.children,
+      down = if below then s.node.children else [s.edge],
       geometry = case s.ending | Blade(_) => LeafMesh | Bare => NodePoint end, toward = [s.edge]) in
     let tube = Triangles.build(wrap = true, rows = bark.rows) in
-    ((entries = [branch, joint], rises = rises(s),
+    ((entries = [branch, joint],
       draws = Triangles.shared(s.edge)(tube) :: cap, seed = next) : MeshReply)
 } in
 # A fan groups the visible neighbors of any kind of ID. #
@@ -487,6 +497,17 @@ test FocusMap.depth_label(0) == "0" end;
 # Drawing vocabulary shared by the symbols, connectors and ground line.
   Coordinates use the diagram's view box. Colors name roles from the theme. #
 module Svg = {
+  # Keep frame geometry numeric until the browser writes each SVG attribute. #
+  type XY = (x = Float, y = Float);
+  type Cubic = (start = XY, first = XY, second = XY, finish = XY, width = Float, opacity = Float);
+  type Target = + IconGroup + GroundLine + VisibleStroke + BothPaths;
+  type Adjustment = + Place((x = Float, y = Float, scale = Float))
+    + PathData(Cubic) + Fade(Float) + Thickness(Float);
+  type Update = (target = Target, change = Adjustment);
+  let trace = fun c : Cubic ->
+    ([(target = BothPaths, change = PathData(c)),
+      (target = VisibleStroke, change = Thickness(c.width)),
+      (target = VisibleStroke, change = Fade(c.opacity))] : [Update]);
   type Tag = + Group + Title + Text + Circle + Rect + Ellipse + Line + Path;
   type Attribute = + X(Float) + Y(Float) + Radius(Float) + Rx(Float) + Ry(Float)
     + Width(Float) + Height(Float) + Rotate(Int) + Fill(String) + Stroke(String)
@@ -735,18 +756,17 @@ let _ = (
 module Animation = {
   type Pose = (x = Float, y = Float, size = Float, opacity = Float);
   type Tween = (start = Pose, finish = Pose);
-  type XY = (x = Float, y = Float);
-  type Curve = (start = XY, first = XY, second = XY, finish = XY, width = Float, opacity = Float);
   type Pin = (id = String, shared = Bool, pose = Pose);
   type Candidate = (steps = Int, pose = Pose);
   # Each child owns its incoming wire. The root has none. A shared child
     can still have a departing wire when its old parent leaves the view. #
-  type Track = (id = String, tween = Tween, parent = [Tween], symbol = Bool);
+  type Track = (id = String, tween = Tween, parent = [Tween], symbol = Bool,
+    radius = Float, ground = Bool);
   type Timeline = (enter = [Track], leave = [Track], animate = Bool);
   type Frame = (elapsed = Float, timeline = Timeline);
-  type Drawing = (id = String, pose = Pose, wire = [Curve], symbol = Bool);
+  type Drawing = (id = String, pose = Pose, wire = [Svg.Cubic], symbol = Bool, updates = [Svg.Update]);
   type Sample = (enter = [Drawing], leave = [Drawing], again = Bool);
-  type Layout = (tree = [Fan(String)], find = String -> [Pose]);
+  type Layout = (tree = [Fan(String)], find = String -> [Pose], radius = String -> Float, origin = String);
   type Change = (before = Layout, after = Layout, reduced = Bool);
   type Parent = (tween = Tween, shared = Bool);
   let duration_ms = 360.;
@@ -795,7 +815,8 @@ module Animation = {
             | p :: _ => if symbol || (p.shared == false) then [p.tween] else []
           end in
           if symbol || wire != [] then
-            (id = pin.id, tween = tween, parent = wire, symbol = symbol) :: tail
+            (id = pin.id, tween = tween, parent = wire, symbol = symbol,
+              radius = own.radius(pin.id), ground = (leaving == false) && pin.id == own.origin) :: tail
           else tail
       end in tracks(absent)([])(pins(own.tree))
     in ((enter = align(change.after, change.before, false),
@@ -806,7 +827,20 @@ module Animation = {
     ((start = (x = p.x, y = p.y), first = (x = p.x, y = mid),
       second = (x = q.x, y = mid), finish = (x = q.x, y = q.y),
       width = float_max(0.8, float_min(p.size, q.size) *. 0.37),
-      opacity = float_min(p.opacity, q.opacity)) : Curve);
+      opacity = float_min(p.opacity, q.opacity)) : Svg.Cubic);
+  # Scale relative to the original mark, even when a click interrupts a zoom.
+    The ground only follows the live trunk base, never its departing copy. #
+  let updates = fun item : Track -> fun pose : Pose -> fun wire : [Svg.Cubic] ->
+    let line : [Svg.Update] = if item.ground then
+      [(target = GroundLine, change = Place(x = 0., y = pose.y, scale = 1.))] else [] in
+    let paths = case wire | [] => [] | c :: _ => Svg.trace(c) end in
+    let changes : [Svg.Update] = line @ paths in
+    if item.symbol then
+      let place : Svg.Update = (target = IconGroup,
+        change = Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)) in
+      let fade : Svg.Update = (target = IconGroup, change = Fade(pose.opacity)) in
+      place :: fade :: changes
+    else changes;
   # Sample each symbol and its wire on the same clock, in one callback. #
   let frame = fun f : Frame ->
     let time = if f.timeline.animate then float_min(1., float_max(0., f.elapsed /. duration_ms)) else 1. in
@@ -821,7 +855,8 @@ module Animation = {
       | item :: rest =>
         let pose = at(item.tween) in
         let wire = case item.parent | [] => [] | p :: _ => [link(at(p), pose)] end in
-        (id = item.id, pose = pose, symbol = item.symbol, wire = wire) :: draw(rest)
+        (id = item.id, pose = pose, symbol = item.symbol, wire = wire,
+          updates = updates(item)(pose)(wire)) :: draw(rest)
     end in ((enter = draw(f.timeline.enter), leave = draw(f.timeline.leave), again = time <. 1.) : Sample)
 } in
 # Halfway through a move the wire follows both moving ends.
@@ -832,7 +867,7 @@ test
   let next : Animation.Pose = (x = 10., y = 20., size = 3., opacity = 1.) in
   let track = fun (a : Animation.Pose, b : Animation.Pose, c : Animation.Pose) ->
     ((id = "tip", tween = (start = b, finish = c),
-      parent = [(start = a, finish = b)], symbol = true) : Animation.Track) in
+      parent = [(start = a, finish = b)], symbol = true, radius = b.size, ground = false) : Animation.Track) in
   let sample = Animation.frame(elapsed = Animation.duration_ms /. 2.,
     timeline = (enter = [track(root, tip, next)], leave = [track(next, tip, root)], animate = true)) in
   let connected = fun drawings : [Animation.Drawing] -> fun (parent : Float, child : Float) ->
@@ -866,8 +901,7 @@ module Network = {
       baseline = 0, line = Svg.guide(left = 0 - reach, right = reach, color = "line", dash = 4, gap = 5),
       hit_width = 10,
       guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec);
-  type Vertex = (id = String, kind = String, glyph = GlyphKind, depth = Int,
-    geometry = TargetGeometry, height = Float, up = [String], down = [String], toward = [String]);
+  type Vertex = Tree.Entry;
   type Lookup = String -> Vertex;
   type Route = (lookup = Lookup, id = String, preview = Bool);
   type View = (lookup = Lookup, id = String, up = Int, down = Int);
@@ -941,6 +975,10 @@ module Network = {
 # Orbit and picking use screen pixels. Sample the object on press, so that
   orbiting between press and release cannot change the chosen object. #
 module Pointer = {
+  # OrbitControls uses speed multipliers. Focus on press lets arrow keys
+    navigate the tree immediately after you drag the camera. #
+  type Controls = (rotate = Float, zoom = Float, pan = Float, focus_on_press = Bool);
+  let controls : Controls = (rotate = 1., zoom = 1., pan = 1., focus_on_press = true);
   type Contact = (pointer = Int, x = Float, y = Float);
   # Keep a selectable middle even on short branches. All distances are pixels. #
   type Segment = (span = Float, upper_distance = Float, lower_distance = Float,
@@ -1037,15 +1075,17 @@ module Pointer = {
 
   # The SVG sends browser facts. Empty space clears a preview, but never
     changes the cursor. Touch generates a click without a hover preview. #
-  type DiagramInput = (event = String, key = String, touch = Bool, id = String);
+  type DiagramInput = + Click(String) + KeyDown((id = String, key = String))
+    + PointerOver((id = String, touch = Bool)) + PointerLeave;
   type DiagramAction = + Activate(String) + Peek(String) + IgnoreDiagram;
   let activates = fun key : String -> key == "Enter" || key == " ";
-  let diagram = fun e : DiagramInput ->
-    if e.event == "pointerleave" then Peek("")
-    else if e.event == "pointerover" && (e.touch == false) then Peek(e.id)
-    else if e.id != "" && (e.event == "click" ||
-      (e.event == "keydown" && activates(e.key))) then Activate(e.id)
-    else IgnoreDiagram
+  let activate = fun id : String -> if id == "" then IgnoreDiagram else Activate(id);
+  let diagram = fun event : DiagramInput -> case event
+    | Click(id) => activate(id)
+    | KeyDown(e) => if activates(e.key) then activate(e.id) else IgnoreDiagram
+    | PointerOver(e) => if e.touch then IgnoreDiagram else Peek(e.id)
+    | PointerLeave => Peek("")
+  end
 } in
 let _ = (
   test Pointer.activates(" ") end;
@@ -1059,7 +1099,7 @@ let _ = (
     let projected : Pointer.Projection = (id = "base", x = 0., y = 0., z = 0.) in
     let ray : Pointer.Ray = (hit = "", cursor = (x = 50., y = 25.), width = 100., height = 50.,
       lookup = fun id : String -> (id = id, kind = "Base", glyph = NodeRing, depth = 0,
-        geometry = NodePoint, height = 0., up = [], down = [], toward = []),
+        position = Tree.at_point(Vec.up), geometry = NodePoint, height = 0., up = [], down = [], toward = []),
       count = 1, sample = fun _ : Int -> projected, project = fun _ : String -> projected) in
     Pointer.pick(ray) == "base"
   end
@@ -1072,6 +1112,15 @@ module Viewer = {
     let aspect = s.width /. s.height in
     let half = atan(float_max(studio.vertical, studio.horizontal /. aspect)) in
     ((aspect = aspect, degrees = 360. *. half /. pi) : Lens);
+  # The browser measures the canvas. Hazel chooses its camera projection. #
+  let resize = fun size : Size ->
+    let view = lens(size) in let studio = Lighting.studio in
+    bind(host("Graphics"), fun surface ->
+      call(surface, "setPerspective", (view.aspect, view.degrees, studio.near, studio.far)));
+  let configure = fun studio : Lighting.Studio ->
+    let c = Pointer.controls in
+    bind(host("Graphics"), fun surface ->
+      call(surface, "setControls", (c.rotate, c.zoom, c.pan, c.focus_on_press, studio.closest, studio.farthest)));
   type Clock = (elapsed_ms = Float, spinning = Bool);
   type Tick = (seconds = Float, again = Bool);
   let tick = fun c : Clock ->
@@ -1137,7 +1186,7 @@ module Graphics = {
     + Align(Animation.Change) + Animate(Animation.Frame)
     + ArrowKey(Network.Step) + ReleaseKeys;
   type SurfaceReply =
-    + Lens(Viewer.Lens) + Timing(Viewer.Tick) + Commands([Viewer.Command])
+    + Resized + Timing(Viewer.Tick) + Commands([Viewer.Command])
     + Session(Pointer.Session) + Response(Pointer.Reply)
     + DiagramAction(Pointer.DiagramAction)
     + Drawing(Tree.Scene) + Mesh(MeshReply) + Palette(Lighting.Studio)
@@ -1147,7 +1196,7 @@ module Graphics = {
   let respond = fun event : SurfaceEvent ->
     let reply = fun answer : SurfaceReply -> (pure(answer) : JS(SurfaceReply)) in
     case event
-      | Resize(s) => reply(Lens(Viewer.lens(s)))
+      | Resize(s) => bind(Viewer.resize(s), fun _ -> reply(Resized))
       | Tick(c) => reply(Timing(Viewer.tick(c)))
       | Sync(change) => bind(Viewer.update(change), fun commands -> reply(Commands(commands)))
       | NewPointer => reply(Session(Pointer.idle))
@@ -1158,7 +1207,9 @@ module Graphics = {
       | Tessellate(input) => reply(Mesh(Geometry.mesh(input)))
       | Hovered(input) => reply(Commands(Viewer.preview(input)))
       | Camera(change) => bind(Viewer.camera(change), fun _ -> reply(Commands([])))
-      | Appearance => reply(Palette(Lighting.studio))
+      | Appearance =>
+        let studio = Lighting.studio in
+        bind(Viewer.configure(studio), fun _ -> reply(Palette(studio)))
       | Align(change) => reply(Tracks(Animation.transition(change)))
       | Animate(f) => reply(Poses(Animation.frame(f)))
       | Pick(ray) => reply(TargetId(Pointer.pick(ray)))
@@ -1182,9 +1233,21 @@ let ^tree = {
     end;
   let view = fun ref : Model ->
     Bind((foreign_get(ref), fun stored : State ->
+    # Both panels live in the slide. The renderer draws inside the empty canvas and SVG. #
+    let panels : [HTML] =
+      let count = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips" in
+      [Node("canvas", [Title("Click to select. Drag to orbit, scroll to zoom, right-drag to pan.")], []),
+       Span([Class("tree-caption")], [Text(count)]),
+       Span([Class("tree-hint")], [Text("Click to pick · Drag to orbit")]),
+       Section([], [
+         Header([], [Node("b", [], []), Span([], [])]),
+         Node("svg", [], []),
+         Footer([], [])
+       ])] in
     let m = normalize(stored) in
     Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
       Node("hazel-tree", [
+        Data("surface", "4"),
         Data("trace", if m.trace then "on" else "off"),
         Data("focus", m.focus),
         Data("up", string_of_int(m.up)),
@@ -1192,7 +1255,7 @@ let ^tree = {
         Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
         Data("fullscreen", string_of_int(m.fs)),
         Data("home", string_of_int(m.home))
-      ], []),
+      ], panels),
       Input([Class("tree-install"), OnInput(fun ticket : String -> Install(ticket))]),
       Input([Class("tree-focus"), OnInput(fun id : String -> Focus(id))]),
       Button([Class("tree-path"), OnClick(TogglePath)], [Text(if m.trace then "Hide path" else "Show path")]),

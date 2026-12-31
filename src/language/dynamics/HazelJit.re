@@ -110,6 +110,18 @@ function cameraEffect(method, args) {
   if (Array.isArray(args)) {
     if (method === "setCamera" && args.length === 2)
       return {method, eye:point(args[0]), target:point(args[1])};
+    if (method === "setPerspective" && args.length === 4) {
+      const [aspect, degrees, near, far] = args;
+      if (args.every(Number.isFinite) && aspect > 0 && degrees > 0 && degrees < 180 && near > 0 && far > near)
+        return {method, aspect, degrees, near, far};
+    }
+    if (method === "setControls" && args.length === 6) {
+      const [rotate, zoom, pan, focus, closest, farthest] = args;
+      if ([rotate, zoom, pan].every(n => Number.isFinite(n) && Math.abs(n) <= 100)
+          && typeof focus === "boolean" && Number.isFinite(closest) && Number.isFinite(farthest)
+          && closest > 0 && farthest >= closest)
+        return {method, rotate, zoom, pan, focus, closest, farthest};
+    }
     if (method === "resetCamera" && args.length === 0) return {method};
     if (method === "setOrbit" && args.length === 2 &&
         typeof args[0] === "boolean" && Number.isFinite(args[1]))

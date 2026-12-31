@@ -81,3 +81,24 @@ test("interleaved callbacks retain their own surface", () => {
   second(2);
   assert.deepEqual(calls, [["second", 3], ["first", 1], ["second", 2]]);
 });
+
+test("controls and projection commit together only for valid numeric inputs", () => {
+  const {published, batches, runtime, install, bind, host, call, pure} = fixture();
+  const command = (method, args) => bind([host("Graphics"), surface => call([surface, method, args])]);
+  const controls = command("setControls", [1,2,3,true,2,36]);
+  const lens = command("setPerspective", [1.5,45,0.1,90]);
+  runtime.stageJS(install(next => bind([controls, () => next]))).commit();
+  const respond = published[0][1];
+  for (const [method, args] of [
+    ["setControls", [Infinity,2,3,true,2,36]], ["setControls", [1,2,3,1,2,36]],
+    ["setControls", [1,2,3,false,36,2]], ["setControls", [1,2,3,true,0,3]],
+    ["setPerspective", [0,45,0.1,90]], ["setPerspective", [1,180,0.1,90]],
+    ["setPerspective", [1,45,2,2]], ["setPerspective", [1,45,0.1,NaN]]
+  ]) assert.throws(() => respond(command(method, args)), /unsupported graphics/);
+  assert.equal(batches.length, 0);
+  assert.equal(respond(bind([lens, () => pure("ok")])), "ok");
+  assert.deepEqual(JSON.parse(JSON.stringify(batches)), [[
+    {method:"setControls", rotate:1, zoom:2, pan:3, focus:true, closest:2, farthest:36},
+    {method:"setPerspective", aspect:1.5, degrees:45, near:0.1, far:90}
+  ]]);
+});

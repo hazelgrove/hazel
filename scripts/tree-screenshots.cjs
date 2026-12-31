@@ -17,8 +17,7 @@ async function capture(browser) {
     await page.evaluate(mode => {
       document.documentElement.style.setProperty("--hazel-color-scheme",mode);
     }, mode);
-    await page.waitForFunction(() => document.querySelector("hazel-tree")?.shadowRoot
-      .querySelector("svg:not([data-moving])"));
+    await page.waitForFunction(() => document.querySelector("hazel-tree")?.querySelector("svg:not([data-moving])"));
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(650);
     await page.screenshot({path:path.join(__dirname,"../docs/images/tree-"+mode+".png")});

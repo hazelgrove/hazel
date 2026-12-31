@@ -10,41 +10,42 @@ import { rayAt, onPick } from "./pick.mjs";
 import { diagram, navigation } from "./diagram.mjs";
 
 export function mount(root) {
-  const renderer = new WebGLRenderer({ alpha: true, antialias: true });
+  const events = new AbortController();
+  const { signal } = events;
+  const canvas = root.querySelector("canvas");
+  const renderer = new WebGLRenderer({canvas, alpha:true, antialias:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  const canvas = renderer.domElement;
-  canvas.style.cssText = "width:50%;height:100%;display:block;cursor:grab";
-  root.append(canvas);
+  canvas.setAttribute("aria-label", canvas.title);
   const scene = new Scene();
   const camera = new PerspectiveCamera();
 
   const controls = new OrbitControls(camera, canvas);
 
-  let studio;
+  let configured = false;
   controls.update();
   controls.saveState();
   // Let OrbitControls handle input before it reaches Hazel's editor.
   for (const event of ["pointerdown", "mousedown", "wheel", "contextmenu"]) {
-    canvas.addEventListener(event, e => e.stopPropagation());
+    canvas.addEventListener(event, e => e.stopPropagation(), {signal});
   }
 
   function select(id) {
     if (!id || selected === id) return;
-    const field = root.host.parentElement.querySelector(".tree-focus");
+    const field = root.parentElement.querySelector(".tree-focus");
     field.value = id;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
   let request;
   const ask = (name, input) => request(name, input);
-  const showDiagram = diagram(root, select, preview, ask);
-  const stopNavigation = navigation(root, select, ask, () => selected && {id:selected, lookup:drawing.lookup});
+  const showDiagram = diagram(root, select, preview, ask, signal);
+  const keys = navigation(root, select, ask, () => selected && {id:selected, lookup:drawing.lookup});
   const targetAt = e => {
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
     return rayAt(camera, drawing,
       e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
   };
-  onPick(canvas, targetAt, select, ask, () => !!drawing, e => {
+  onPick(canvas, signal, targetAt, select, ask, () => !!drawing, e => {
     pointer = e;
     if (!pointer) preview();
     else requestDraw();
@@ -131,8 +132,6 @@ export function mount(root) {
     new LineBasicMaterial({ transparent: true }));
   scene.add(ring);
 
-  const label = document.createElement("span");
-  label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:var(--tree-muted);pointer-events:none";
   function clearDrawing() {
     pointer = null;
     preview();
@@ -142,40 +141,16 @@ export function mount(root) {
     }
   }
   function redraw(source) {
-    try {
-      const {graph, lookup, origin, connections, caps, ring:boundary} = geometry(source, request);
-      const pose = source.camera;
-      ask("Camera", {before:prior(drawing?.pose), after:pose});
-      clearDrawing();
-      const nodes = [...graph.values()].filter(item => item.point);
-      drawing = { graph, nodes, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
-      scene.add(...drawing.meshes);
-      ring.geometry.dispose();
-      ring.geometry = new BufferGeometry().setFromPoints(boundary);
-      canvas.setAttribute("aria-label", source.description);
-      recovery.hidden = true;
-      label.textContent = source.label;
-      hint.textContent = source.guide;
-    } catch (error) {
-      console.error(error);
-      label.textContent = "Invalid scene";
-      recovery.hidden = false;
-    }
+    const {graph, lookup, origin, connections, caps, ring:boundary} = geometry(source, request);
+    const pose = source.camera;
+    ask("Camera", {before:prior(drawing?.pose), after:pose});
+    clearDrawing();
+    const nodes = [...graph.values()].filter(item => item.point);
+    drawing = { graph, nodes, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
+    scene.add(...drawing.meshes);
+    ring.geometry.dispose();
+    ring.geometry = new BufferGeometry().setFromPoints(boundary);
   }
-  const hint = document.createElement("span");
-  hint.style.cssText = label.style.cssText + ";left:auto;right:calc(50% + 16px)";
-  root.append(hint);
-  root.append(label);
-  // A saved editor URL contains its own Hazel source. Offer a fresh copy
-  // without replacing any edits in the current tab.
-  const recovery = document.createElement("a");
-  recovery.href = new URL("part9b.html", document.baseURI).href;
-  recovery.target = "_blank";
-  recovery.rel = "noopener";
-  recovery.textContent = "Open the current Tree slide in a new tab";
-  recovery.style.cssText = "position:absolute;left:16px;top:45%;font:14px system-ui;color:var(--tree-muted)";
-  recovery.hidden = true;
-  root.append(recovery);
 
   let frame, previous;
   let visible = false;
@@ -194,26 +169,38 @@ export function mount(root) {
   controls.addEventListener("change", requestDraw);
   function resizeCanvas() {
     const { clientWidth: w, clientHeight: h } = canvas;
-    if (!studio || !w || !h) return;
-    const lens = ask("Resize", {width:w, height:h});
-    camera.aspect = lens.aspect;
-    camera.fov = lens.degrees;
-    camera.updateProjectionMatrix();
+    if (!configured || !w || !h) return;
+    ask("Resize", {width:w, height:h});
     renderer.setSize(w, h, false);
     requestDraw();
   }
   const resize = new ResizeObserver(resizeCanvas);
-  resize.observe(root.host);
+  resize.observe(root);
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     previous = undefined;
     requestDraw();
   });
-  observer.observe(root.host);
+  observer.observe(root);
   return {
     cameraEffects(batch) {
       for (const v of batch) {
         switch (v.method) {
+          case "setPerspective":
+            camera.aspect = v.aspect;
+            camera.fov = v.degrees;
+            camera.near = v.near;
+            camera.far = v.far;
+            camera.updateProjectionMatrix();
+            break;
+          case "setControls":
+            controls.rotateSpeed = v.rotate;
+            controls.zoomSpeed = v.zoom;
+            controls.panSpeed = v.pan;
+            controls.minDistance = v.closest;
+            controls.maxDistance = v.farthest;
+            keys.configure(v.focus);
+            break;
           case "resetCamera": controls.reset(); break;
           case "setOrbit":
             controls.autoRotate = v.enabled;
@@ -229,25 +216,14 @@ export function mount(root) {
       }
       requestDraw();
     },
-    configure(callback) {
-      // A saved editor URL can pair old callbacks with a newer renderer.
-      // Check before making any requests that depend on the scene format.
-      const source = callback("Build");
-      if (source.protocol !== 3) {
-        label.textContent = "Incompatible Tree slide";
-        recovery.hidden = false;
-        return;
-      }
+    configure(callback, source) {
       request = callback;
-      studio = request("Appearance");
+      const studio = request("Appearance");
       illuminate(studio);
-      camera.near = studio.near;
-      camera.far = studio.far;
       material.roughness = studio.roughness;
       ring.material.color.set(studio.ring);
       ring.material.opacity = studio.opacity;
-      controls.minDistance = studio.closest;
-      controls.maxDistance = studio.farthest;
+      configured = true;
       resizeCanvas();
       snapshot = undefined;
       redraw(source);
@@ -265,7 +241,8 @@ export function mount(root) {
       cancelAnimationFrame(frame);
       resize.disconnect();
       observer.disconnect();
-      stopNavigation();
+      events.abort();
+      keys.dispose();
       controls.dispose();
       clearDrawing();
       for (const group of overlays.values()) clearMarkers(group);

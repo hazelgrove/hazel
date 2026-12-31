@@ -132,7 +132,7 @@ async function smoke(browser) {
 
   // Change the same flags that Hazel's Colors slide publishes.
   const palettes = await panel.locator("hazel-tree").evaluate(host => {
-    const section = host.shadowRoot.querySelector("section");
+    const section = host.querySelector("section");
     const base = section.querySelector('[aria-pressed="true"] .glyph');
     const root = document.documentElement;
     const saved = root.getAttribute("style");

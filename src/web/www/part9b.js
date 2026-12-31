@@ -50,9 +50,19 @@ class HazelTree extends HTMLElement {
       receive: respond => {
         if (!current()) return;
         const request = (c, v) => respond({c, v:encode(v)}).v;
-        if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
-        this.#scene.configure(request);
-        this.attributeChangedCallback();
+        try {
+          const source = request("Build");
+          if (source.protocol !== 4 || this.dataset.surface !== "4")
+            return this.#error("Incompatible Tree slide");
+          this.#scene ??= this.#mount(this);
+          this.#scene.configure(request, source);
+          this.attributeChangedCallback();
+          this.#notice?.remove();
+          this.dataset.ready = "";
+        } catch (error) {
+          console.error(error);
+          this.#error("Invalid scene");
+        }
       }
     });
     field.value = ticket;
@@ -80,9 +90,20 @@ class HazelTree extends HTMLElement {
     }
   }
 
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
+  // Preserve the old editor tab and its unsaved edits on a protocol change.
+  #notice;
+  #error(message) {
+    delete this.dataset.ready;
+    this.#scene?.dispose();
+    this.#scene = undefined;
+    const line = this.#notice ??= document.createElement("aside");
+    const link = document.createElement("a");
+    link.href = new URL("part9b.html", document.baseURI).href;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Open the current Tree slide in a new tab";
+    line.replaceChildren(message, " ", link);
+    this.append(line);
   }
 
   async connectedCallback() {
@@ -106,7 +127,7 @@ class HazelTree extends HTMLElement {
       this.attributeChangedCallback();
     } catch (error) {
       if (generation !== this.#generation) return;
-      this.shadowRoot.textContent = "Tree unavailable. Check WebGL 2 support.";
+      this.#error("Tree unavailable. Check WebGL 2 support.");
       console.error(error);
     }
   }
@@ -132,7 +153,8 @@ class HazelTree extends HTMLElement {
     ++this.#generation;
     this.#scene?.dispose();
     this.#scene = undefined;
-    this.shadowRoot.replaceChildren();
+    this.#notice?.remove();
+    delete this.dataset.ready;
   }
 }
 

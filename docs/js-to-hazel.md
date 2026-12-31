@@ -127,7 +127,29 @@ batch of drawings for each frame.
 ```hazel
 let pose = at(item.tween) in
 let wire = case item.parent | [] => [] | p :: _ => [link(at(p), pose)] end in
-(id = item.id, pose = pose, symbol = item.symbol, wire = wire) :: draw(rest)
+(id = item.id, pose = pose, symbol = item.symbol, wire = wire,
+  updates = updates(item)(pose)(wire)) :: draw(rest)
+```
+
+### Updating an SVG frame
+
+**Before** — Every frame, the renderer decides how to resize a glyph.
+
+```js
+item.g.setAttribute("transform", `translate(${pose.x},${pose.y}) scale(${pose.size/item.size})`);
+```
+
+**After** — `Animation.updates` uses the original mark radius as its unit.
+A move interrupted halfway through a zoom still has that same reference
+size. The slide emits a list of typed changes per item. The adapter
+applies them to existing SVG elements. It formats the curve once for
+both the visible wire and the wider hit target.
+
+```hazel
+let place : Svg.Update = (target = IconGroup,
+  change = Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)) in
+let fade : Svg.Update = (target = IconGroup, change = Fade(pose.opacity)) in
+place :: fade :: changes
 ```
 
 ### SVG drawings
@@ -174,14 +196,17 @@ for navigation. The host cancels the browser default and moves focus
 only for an activation.
 
 ```hazel
+type DiagramInput = + Click(String) + KeyDown((id = String, key = String))
+  + PointerOver((id = String, touch = Bool)) + PointerLeave;
 type DiagramAction = + Activate(String) + Peek(String) + IgnoreDiagram;
-  let activates = fun key : String -> key == "Enter" || key == " ";
-  let diagram = fun e : DiagramInput ->
-    if e.event == "pointerleave" then Peek("")
-    else if e.event == "pointerover" && (e.touch == false) then Peek(e.id)
-    else if e.id != "" && (e.event == "click" ||
-      (e.event == "keydown" && activates(e.key))) then Activate(e.id)
-    else IgnoreDiagram
+let activates = fun key : String -> key == "Enter" || key == " ";
+let activate = fun id : String -> if id == "" then IgnoreDiagram else Activate(id);
+let diagram = fun event : DiagramInput -> case event
+  | Click(id) => activate(id)
+  | KeyDown(e) => if activates(e.key) then activate(e.id) else IgnoreDiagram
+  | PointerOver(e) => if e.touch then IgnoreDiagram else Peek(e.id)
+  | PointerLeave => Peek("")
+end
 ```
 
 ### Gestures
@@ -295,10 +320,10 @@ The browser checks the channels and copies them to a GPU buffer.
 
 ```hazel
 let brush = fun paint : Paint ->
-    let tint : Linear = linear(paint) in
-    fun (point : Point, shade : Float) ->
-      ((point = point, red = tint.red *. shade, green = tint.green *. shade,
-        blue = tint.blue *. shade) : Vertex)
+  let tint : Linear = linear(paint) in
+  fun (point : Point, shade : Float) ->
+    ((point = point, red = tint.red *. shade, green = tint.green *. shade,
+      blue = tint.blue *. shade) : Vertex)
 ```
 
 ### Highlights
@@ -323,8 +348,34 @@ buffer upload also checks each face index before adding its batch offset.
 
 ```hazel
 let overlay = fun color : String ->
-    ((color = color, depth_test = false, depth_write = false) : Brush);
+  ((color = color, depth_test = false, depth_write = false) : Brush);
 ```
+
+### Graph neighbors
+
+**Before** — The browser fills in a pair of links while uploading geometry.
+
+```js
+low.up.push(high);
+high.down.push(low);
+```
+
+**After** — `Tree.fork` records its children's IDs when it creates the
+joint. `Geometry.mesh` uses the sign of the depth to tell which way
+the children grow. At a root tip, the parent edge leads upward.
+
+```hazel
+let joint : Tree.Entry = (id = s.node.id, kind = s.node.kind, glyph = s.node.glyph,
+  depth = s.node.depth, height = bark.last.y, position = Tree.at_point(bark.last),
+  up = if below then [s.edge] else s.node.children,
+  down = if below then s.node.children else [s.edge],
+  geometry = case s.ending | Blade(_) => LeafMesh | Bare => NodePoint end, toward = [s.edge]) in
+let tube = Triangles.build(wrap = true, rows = bark.rows) in
+```
+
+Read `Network.jump` to see how the order of these lists affects navigation.
+The host validates links once and returns the original Hazel record on
+each lookup.
 
 ### Paths
 
@@ -420,9 +471,27 @@ let spin = fun orbit : Orbit -> bind(host("Graphics"), fun surface ->
 ```
 
 The current surface supplies the destination. The program supplies only
-values. The three operations are `setCamera(eye, target)` with two labeled
+values. The basic operations are `setCamera(eye, target)` with two labeled
 points, `resetCamera()` with no arguments, and `setOrbit(enabled, speed)`
-with a Boolean and a finite number. Each returns unit. Only the outer
+with a Boolean and a finite number.
+
+`Viewer.resize` sends the aspect ratio, field of view and clipping planes
+to `setPerspective`. `Viewer.configure` sends three interaction speeds,
+the focus policy and the zoom range to `setControls`. To slow rotation
+without changing the orbit, halve `rotate` in `Pointer.controls`.
+
+```hazel
+let resize = fun size : Size ->
+  let view = lens(size) in let studio = Lighting.studio in
+  bind(host("Graphics"), fun surface ->
+    call(surface, "setPerspective", (view.aspect, view.degrees, studio.near, studio.far)));
+let configure = fun studio : Lighting.Studio ->
+  let c = Pointer.controls in
+  bind(host("Graphics"), fun surface ->
+    call(surface, "setControls", (c.rotate, c.zoom, c.pan, c.focus_on_press, studio.closest, studio.farthest)));
+```
+
+Each operation returns unit. Only the outer
 update can install a callback, and only an installed callback can issue
 camera operations.
 
@@ -433,7 +502,12 @@ A callback saved before a live edit or disconnect loses camera access.
 See the [runtime tests](../src/web/three/graphics.test.mjs) and the stale
 callback check in the [browser test](../scripts/tree-smoke.cjs).
 
-The adapter still owns the Three.js objects, buffers, SVG elements, event
+The `panels` definition in the livelit view builds the canvas, captions,
+section, header, SVG viewport and footer with Hazel HTML constructors.
+Keep the SVG viewport empty in this description. The renderer manages
+its moving children between view updates.
+
+The adapter still owns the Three.js objects, buffers, animated SVG elements, event
 listeners and animation frames. Moving more orchestration into Hazel will
 require similarly scoped operations for allocating and releasing resources
 and cancelling subscriptions. Keep fullscreen tied to a trusted click.
