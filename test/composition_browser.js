@@ -87,6 +87,54 @@ async function oneEdit(page, opener, data) {
   assert.equal(await code(page), before);
 }
 
+// A commit with no input notification still works. A final browser input
+// after compositionend must not repeat it, including over selected code.
+async function replacement(page) {
+  await key(page, "a", true);
+  await key(page, "x");
+  await key(page, "a", true);
+  await compose(page, "compositionstart");
+  await compose(page, "compositionend", "한국");
+  await page.evaluate(() => {
+    const el = document.activeElement;
+    el.value = "한국";
+    el.dispatchEvent(new InputEvent("input", {
+      bubbles: true, inputType: "insertFromComposition", data: el.value,
+    }));
+  });
+  await frames(page);
+  assert.equal(await code(page), "한국");
+  await key(page, "z", true);
+  assert.equal(await code(page), "x");
+  await key(page, "q");
+  assert.equal(await code(page), "q");
+  for (let i = 0; i < 2; i++) {
+    await compose(page, "compositionstart");
+    await compose(page, "compositionend", "한국");
+  }
+  assert.equal(await code(page), "q한국한국");
+}
+
+// Drive Chromium's own editing machinery as well as dispatching events.
+async function nativeComposition(page) {
+  const cdp = await page.createCDPSession();
+  await key(page, "a", true);
+  await key(page, "x");
+  for (const text of ["ri", "日本"]) {
+    await cdp.send("Input.imeSetComposition", {
+      text, selectionStart: text.length, selectionEnd: text.length,
+    });
+    await frames(page);
+    assert.equal(await page.evaluate(() => document.activeElement.value), text);
+    assert.equal(await code(page), "x");
+  }
+  await cdp.send("Input.insertText", {text: "日本語"});
+  await frames(page);
+  assert.equal(await code(page), "x日本語");
+  await key(page, "z", true);
+  assert.equal(await code(page), "x");
+}
+
 // Cancellation and losing focus leave both the program and history alone.
 async function cancellation(page) {
   await key(page, "a", true);
@@ -98,7 +146,7 @@ async function cancellation(page) {
     const el = document.activeElement;
     const caret = document.querySelector(".code-editor.selected #caret");
     return [el.tagName, el.value, getComputedStyle(el).opacity,
-      el.offsetTop === caret.offsetTop || el.style.top === caret.style.top,
+      el.style.top === caret.style.top,
       el.style.left === caret.style.left];
   }), ["TEXTAREA", "candidate", "1", true, true]);
   await compose(page, "compositionend");
@@ -128,6 +176,10 @@ async function projector(page) {
   assert.deepEqual(await state(), ["a\n", 0, 1]);
   await compose(page, "compositionstart");
   await preview(page, "ni", "ni\n");
+  // A redraw must not put the previous model value back in the field.
+  await page.setViewport({width: 920, height: 570});
+  await frames(page);
+  assert.equal((await state())[0], "ni\n");
   await keysBelongToBrowser(page);
   await preview(page, "你好", "你好\n");
   await compose(page, "compositionend", "你好");
@@ -148,6 +200,8 @@ async function run(browser, executablePath, offset) {
     await oneEdit(page, "", "é");
     await oneEdit(page, "#", "中文");
     await oneEdit(page, '"', "e\u0301日本語");
+    await replacement(page);
+    if (browser === "chrome") await nativeComposition(page);
     await cancellation(page);
     await projector(page);
     assert.deepEqual(errors, []);

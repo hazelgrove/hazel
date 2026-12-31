@@ -579,7 +579,9 @@ let pastes = (~selection) => {
 let composed_words =
   Test_Unicode.corpus
   |> List.map(~f=snd)
-  |> List.filter(~f=s => Token.length(s) > 1 && Token.is_potential_operand(s));
+  |> List.filter(~f=s =>
+       Token.length(s) > 1 && Token.is_potential_operand(s)
+     );
 
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;

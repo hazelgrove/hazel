@@ -545,6 +545,7 @@ module View = {
 
   let deco =
       (
+        ~caret: Point.t,
         ~expand_selection=false,
         ~syntax: CachedSyntax.t,
         ~info_map: Language.Statics.Map.t,
@@ -562,11 +563,7 @@ module View = {
         CanonicalCompletion.for_editor(Lazy.force(engine_seg))
       );
     [
-      CaretDec.view(
-        ~measured=syntax.measured,
-        ~font_metrics=globals.live.font_metrics,
-        z,
-      ),
+      CaretDec.view(~origin=caret, ~font_metrics=globals.live.font_metrics, z),
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>
@@ -615,10 +612,7 @@ module View = {
                  ),
             ~measured=syntax.measured,
             ~font_metrics=globals.live.font_metrics,
-            ~caret_pos={
-              let p = Zipper.Caret.point(syntax.measured, z);
-              Some((p.row, p.col));
-            },
+            ~caret_pos=Some((caret.row, caret.col)),
             ~caret_form=
               Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
             ~on_apply,
@@ -848,9 +842,15 @@ module View = {
         (),
       );
     };
+    let zipper = model.editor.state.zipper;
+    let caret =
+      selected
+        ? Zipper.Caret.point(model.editor.syntax.measured, zipper)
+        : Point.zero;
     let edit_decos =
       selected
         ? deco(
+            ~caret,
             ~expand_selection?,
             ~syntax=model.editor.syntax,
             ~info_map=model.statics.info_map,
@@ -900,7 +900,6 @@ module View = {
             }
           )
         : [];
-    let zipper = model.editor.state.zipper;
     /* never cull a cell that opted out: the range is measured on another
        cell */
     let visible = cull ? globals.live.visible_rows : None;
@@ -981,9 +980,9 @@ module View = {
       | Editable(_) when !read_only => [
           text_input(
             ~font_metrics=globals.live.font_metrics,
-            ~origin=Zipper.Caret.point(model.editor.syntax.measured, zipper),
+            ~origin=caret,
             ~commit=text =>
-              selected ? inject(Perform(Insert(text))) : Effect.Ignore,
+            selected ? inject(Perform(Insert(text))) : Effect.Ignore
           ),
         ]
       | _ => []

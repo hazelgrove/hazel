@@ -399,6 +399,8 @@ let plain = {
       ),
       (4, name >|= (s => one(Edit(Paste(s))))),
       (4, name >|= type_keys),
+      /* A word committed all at once, including before an existing name. */
+      (2, name >|= (s => one(Edit(Insert(s))))),
       (
         2,
         oneof_list([[Undo], [Undo, Undo, Redo], [Undo, Redo], [Redo]]),

@@ -137,6 +137,7 @@ module View: {
   };
   let deco:
     (
+      ~caret: Util.Point.t,
       ~expand_selection: bool=?,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,

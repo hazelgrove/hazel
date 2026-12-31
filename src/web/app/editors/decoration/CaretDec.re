@@ -56,11 +56,7 @@ let side_of = (z: Haz3lcore.Zipper.t): Direction.t => {
 };
 
 let view =
-    (
-      ~measured: Haz3lcore.Measured.t,
-      ~font_metrics: FontMetrics.t,
-      z: Haz3lcore.Zipper.t,
-    )
+    (~origin: Point.t, ~font_metrics: FontMetrics.t, z: Haz3lcore.Zipper.t)
     : Node.t => {
   open Haz3lcore;
   let side = side_of(z);
@@ -68,7 +64,7 @@ let view =
     ~font_metrics,
     ~profile={
       side,
-      origin: Zipper.Caret.point(measured, z),
+      origin,
       shape: Zipper.Caret.direction(z),
     },
   );

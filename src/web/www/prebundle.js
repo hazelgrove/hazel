@@ -9,11 +9,28 @@ window.Algebrite = Algebrite;
 // Leave the default action to the IME, including keys at the boundaries
 // where browsers can report 229 before they set isComposing.
 const composing = new WeakMap();
+
+// virtual_dom sets every controlled field's value on every redraw, even
+// when the model has not changed. While the browser owns the candidate,
+// skip only that write. Keep the hook for other properties (WebUtil).
+if (window.SoftSetHook) {
+  const set = window.SoftSetHook.prototype.hook;
+  window.SoftSetHook.prototype.hook = function (node, name) {
+    if (name === "value" && composing.has(node)) return;
+    return set.call(this, node, name);
+  };
+}
+
+// A trailing input can also lack an inputType (Chromium does not
+// recognize insertFromComposition). Match it only until the next edit.
+const committed = new WeakMap();
 // In a shadow tree (palette search), target is the host.
 const field = event => event.composedPath?.()[0] || event.target;
 const codeInput = target => target.classList?.contains("code-editor-input");
 function compositionKey(event) {
-  if (event.isComposing || event.keyCode === 229 || composing.has(field(event)))
+  const target = field(event);
+  if (event.type === "keydown") committed.delete(target);
+  if (event.isComposing || event.keyCode === 229 || composing.has(target))
     event.stopImmediatePropagation();
 }
 document.addEventListener("keydown", compositionKey, true);
@@ -21,6 +38,7 @@ document.addEventListener("keyup", compositionKey, true);
 
 document.addEventListener("compositionstart", event => {
   const target = field(event);
+  committed.delete(target);
   composing.set(target, {value: target.value, first: true});
   target.setAttribute("data-composing", "");
 }, true);
@@ -28,8 +46,12 @@ document.addEventListener("compositionstart", event => {
 // Only the first beforeinput records the selection for Undo. Revisions
 // belong to the native field, including a final input before compositionend.
 document.addEventListener("beforeinput", event => {
-  const state = composing.get(field(event));
-  if (!state) return;
+  const target = field(event);
+  const state = composing.get(target);
+  if (!state) {
+    if (event.inputType) committed.delete(target);
+    return;
+  }
   if (!state.first) event.stopImmediatePropagation();
   state.first = false;
 }, true);
@@ -38,9 +60,13 @@ document.addEventListener("input", event => {
   const target = field(event);
   if (composing.has(target) || event.isComposing) {
     event.stopImmediatePropagation();
-  } else if (event.inputType === "insertFromComposition" ||
-             event.inputType === "insertCompositionText") {
-    // Some browsers notify input again after compositionend.
+    return;
+  }
+  const previous = committed.get(target);
+  committed.delete(target);
+  if (event.inputType === "insertFromComposition" ||
+      event.inputType === "insertCompositionText" ||
+      (previous && previous === target.value)) {
     event.stopImmediatePropagation();
     if (codeInput(target)) target.value = "";
   }
@@ -59,11 +85,18 @@ function finishComposition(target, data) {
   // Code has a transient field. Other text boxes hold their whole value,
   // with the browser's replacement and caret already in place.
   if (codeInput(target)) target.value = data;
-  if (target.value !== state.value)
+  const value = target.value;
+  if (value !== state.value) {
     target.dispatchEvent(new InputEvent("input", {bubbles: true, data, inputType: "insertText"}));
+    committed.set(target, value);
+  }
 }
 document.addEventListener("compositionend", e => finishComposition(field(e), e.data), true);
-document.addEventListener("blur", e => finishComposition(field(e), ""), true);
+document.addEventListener("blur", event => {
+  const target = field(event);
+  committed.delete(target);
+  finishComposition(target, "");
+}, true);
 
 // ninja-keys leaves focus nowhere when it closes: hand it back to whatever
 // had it when the palette opened, unless the chosen action moved it.

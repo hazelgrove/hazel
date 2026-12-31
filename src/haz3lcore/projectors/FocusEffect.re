@@ -41,8 +41,11 @@ let capture_dom = (): option(snapshot) =>
       let area = WebUtil.TextArea.get(Js.to_string(el##.id));
       Some(textarea_snapshot(area));
     | Some(el)
-        when Js.to_bool(el##.classList##contains(Js.string("code-editor")))
-          || Js.to_bool(el##.classList##contains(Js.string("code-editor-input"))) =>
+        when
+          Js.to_bool(el##.classList##contains(Js.string("code-editor")))
+          || Js.to_bool(
+               el##.classList##contains(Js.string("code-editor-input")),
+             ) =>
       Some(EditorFocus)
     | _ => None
     }

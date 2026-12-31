@@ -237,9 +237,8 @@ let show_copy_toast = (): unit => {
   );
 };
 /* Clipboard access as Effects. Both directions go through the async
-   Clipboard API, because the editor's key handlers run with focus on a
-   non-editable div and Firefox refuses to dispatch native copy/paste
-   events there.
+   Clipboard API. The focused code input only holds a composition, and
+   Firefox does not dispatch native clipboard events to a read-only div.
 
    Defined with Ui_effect.Define1 — the same mechanism Bonsai builds
    Effect.of_deferred_fun from — so callers compose these like any other
