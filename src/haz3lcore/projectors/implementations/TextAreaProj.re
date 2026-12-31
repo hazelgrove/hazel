@@ -136,7 +136,7 @@ let key_handler = (id, ~parent, evt) => {
   | Some(([] | [Shift] | [Alt] | [Alt, Shift], "\"")) =>
     Many([Prevent_default, Stop_propagation])
   /* AltGr, as Windows may report it */
-  | Some(([Meta, Alt], "\"")) when key.sys == PC =>
+  | Some(([Meta, Alt] | [Meta, Alt, Shift], "\"")) when key.sys == PC =>
     Many([Prevent_default, Stop_propagation])
   | _ => Stop_propagation
   };

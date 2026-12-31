@@ -402,9 +402,9 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    | Some(([Meta], "/")) => Some(Update.Perform(ToggleLineComment))
+    | Some(([Meta] | [Meta, Shift], "/")) => Some(Update.Perform(ToggleLineComment))
     /* VS Code's keys for Quick Fix and for the context menu */
-    | Some(([Meta], ".") | ([Shift], "F10")) =>
+    | Some(([Meta] | [Meta, Shift], ".") | ([Shift], "F10")) =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     | Some(([Shift], name)) when DebugConsole.has(name) =>
       Some(Update.DebugConsole(name))
@@ -690,7 +690,7 @@ module View = {
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
-        ~read_only: bool=false,
+        ~accept_action: option(Update.t => bool)=?,
         ~dynamics: Language.Dynamics.Map.t,
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
@@ -699,6 +699,7 @@ module View = {
         ~shown,
         model: Model.t,
       ) => {
+    let read_only = Option.is_some(accept_action);
     let selected = EditMode.is_active(edit_mode);
     let inject =
       switch (edit_mode) {
@@ -1141,6 +1142,11 @@ module View = {
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
+          /* Check before touching the clipboard or cancelling the event.
+             In particular Tab must leave a selection-only editor. */
+          | Cut | Paste when read_only => Effect.Ignore
+          | Action(action) when Option.exists(accept_action, ~f=accept => !accept(action)) =>
+            Effect.Ignore
           | Cut =>
             Effect.Many([
               copy_selection(),
@@ -1154,9 +1160,6 @@ module View = {
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
-          /* CodeSelectable drops TAB. Let it reach the next control,
-           * including an abbreviated step label. */
-          | Action(TAB) when read_only => Effect.Ignore
           | Action(action) =>
             Effect.Many([
               Effect.Prevent_default,

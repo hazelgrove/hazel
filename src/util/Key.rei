@@ -53,8 +53,6 @@ let mods: t => list(modifier);
    chord cannot list them all: it ends in `| _`, for the keys that the handler
    does not take. */
 let chord: t => option((list(modifier), string));
-/* The name of a key, with a letter in lower case. */
-let uncased: string => string;
 let ctrl_held:
   Js_of_ocaml.Js.t({
     ..
