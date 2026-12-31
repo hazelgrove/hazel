@@ -350,6 +350,11 @@ let rec open_label = (v: Exp.t) => {
     hole(t) || open_label(payload)
   | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
   | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
+  | Module(items) =>
+    Option.exists(
+      Mod.value_bindings(items),
+      ~f=List.exists(~f=((_, v)) => open_label(v)),
+    )
   /* Other data has no constructor in it. */
   | _ => false
   };
