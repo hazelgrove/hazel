@@ -155,12 +155,23 @@ let execute_one_tool_call =
       ~chat_id: Id.t,
     )
     : (Model.t, Updated.t(CellEditor.Model.t), Message.Model.t) => {
-  switch (
-    CompositionUtils.Public.action_of(
-      ~tool_name=tool_call.name,
-      ~args=tool_call.args,
-    )
-  ) {
+  let action =
+    if (AgentSend.tool_enabled(
+          ~mode=settings.agent_globals.session_mode,
+          model.prompting,
+          tool_call.name,
+        )) {
+      CompositionUtils.Public.action_of(
+        ~tool_name=tool_call.name,
+        ~args=tool_call.args,
+      );
+    } else {
+      CompositionUtils.Failure(
+        tool_call.name
+        ++ " is disabled by the current session mode or tool settings.",
+      );
+    };
+  switch (action) {
   | Action(action) =>
     switch (
       try(

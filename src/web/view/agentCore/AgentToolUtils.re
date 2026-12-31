@@ -97,11 +97,10 @@ let registry: list((string, entry)) = {
         "reorder_subtasks_in_active_task",
       ],
     )
-  /* Newer workbench tools: ungated and grouped under "Other", matching the
-     pre-registry lists. */
+  /* Keep the settings group, but every board mutation obeys the session mode. */
   @ entries(
       "Other",
-      Ungated,
+      WorkbenchGated,
       [
         "update_active_task",
         "update_active_subtask",
