@@ -2,10 +2,9 @@
  * cells of one pass ask into one request. */
 type t;
 let mk: unit => t;
-/* Adds a cell's program and gives the request's number, for the cell's
- * EvalResult to keep: it is taken with the first program, and every answer
- * that `send` dispatches bears it. */
-let queue: (t, WorkerServer.key, WorkerServer.Request.value) => int;
+/* A cell can queue a program for a new request number. It also reports
+ * the number it still expects, even when its inputs were unchanged. */
+let queue: (t, WorkerServer.key) => CellEditor.Update.worker;
 /* Sends the request, if a cell asked: translates worker keys back to mode
  * positions and turns the worker's lifecycle callbacks into EvalResult
  * actions, each an Answer to this request. `dispatch` delivers one action to

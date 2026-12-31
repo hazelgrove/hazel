@@ -1,4 +1,6 @@
 type callbacks = {
+  /* The request number these callbacks use to answer each cell. */
+  request_id: WorkerServer.key => int,
   on_result: WorkerServer.Response.t => unit,
   on_timeout: WorkerServer.Request.batch => unit,
   on_ack: WorkerServer.Request.batch => unit,
@@ -45,11 +47,17 @@ let get_worker:
     ),
   );
 let supersede:
-  (option(latest), WorkerServer.Request.batch, callbacks) =>
+  (
+    ~waiting: list((WorkerServer.key, int)),
+    option(latest),
+    WorkerServer.Request.batch,
+    callbacks
+  ) =>
   (WorkerServer.Request.batch, callbacks);
 let request:
   (
     WorkerServer.Request.t,
+    ~waiting: list((WorkerServer.key, int)),
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.Request.batch => unit,

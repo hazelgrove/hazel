@@ -1,15 +1,21 @@
-type t = ref(option(WorkerServer.Request.t));
+type t = {
+  mutable request: option(WorkerServer.Request.t),
+  mutable waiting: list((WorkerServer.key, int)),
+};
 
-let mk = (): t => ref(None);
+let mk = (): t => {
+  request: None,
+  waiting: [],
+};
 
-let queue = (t: t, key, value) => {
+let add = (t: t, key, value) => {
   let (request_id, batch) =
-    switch (t^) {
+    switch (t.request) {
     | Some({ request_id, batch }) => (request_id, batch)
     | None => (WorkerClient.new_request_id(), [])
     };
   /* The last pass over a cell owns its entry. */
-  t :=
+  t.request =
     Some({
       request_id,
       batch: List.Assoc.add(batch, ~equal=String.equal, key, value),
@@ -17,8 +23,13 @@ let queue = (t: t, key, value) => {
   request_id;
 };
 
+let queue = (t: t, key): CellEditor.Update.worker => {
+  queue: add(t, key),
+  waiting: id => t.waiting = [(key, id), ...t.waiting],
+};
+
 let send = (t: t, ~pos_of_key, ~dispatch) =>
-  switch (t^) {
+  switch (t.request) {
   | None => ()
   | Some({ request_id, batch }) =>
     let answer = (key, action) =>
@@ -31,6 +42,7 @@ let send = (t: t, ~pos_of_key, ~dispatch) =>
         request_id,
         batch: List.rev(batch),
       },
+      ~waiting=t.waiting,
       ~on_result=
         List.iter(~f=((key, result)) =>
           answer(

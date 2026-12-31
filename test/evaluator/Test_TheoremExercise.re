@@ -419,12 +419,13 @@ module Session = {
     );
   };
 
+  let latest_batch = () =>
+    switch (Web.WorkerClient.latest_request^) {
+    | Some({ request: { batch, _ }, _ }) => batch
+    | None => []
+    };
   let answered = model => {
-    let batch =
-      switch (Web.WorkerClient.latest_request^) {
-      | Some({ request: { batch, _ }, _ }) => batch
-      | None => []
-      };
+    let batch = latest_batch();
     Web.WorkerClient.cancel();
     switch (List.Assoc.find(batch, "theorem", ~equal=String.equal)) {
     | None => model
@@ -541,6 +542,14 @@ module Session = {
       }
       |> calculate(~is_edited=true);
     check(bool, "goal hidden", true, refused(hidden));
+    check(
+      list(string),
+      "only visible cells are still waiting",
+      ["lemmas", "prelude"],
+      latest_batch()
+      |> List.map(~f=fst)
+      |> List.sort(~compare=String.compare),
+    );
     let delivered =
       Mode.Update.update(
         ~settings,

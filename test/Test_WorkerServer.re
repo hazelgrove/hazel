@@ -162,7 +162,8 @@ let test_supersede_keeps_other_keys = () =>
         prev: IncrEval.empty,
       };
       let replies = ref([]);
-      let callbacks = (caller): Web.WorkerClient.callbacks => {
+      let callbacks = (id, caller): Web.WorkerClient.callbacks => {
+        request_id: _ => id,
         on_result: r =>
           replies := replies^ @ List.map(r, ~f=((key, _)) => (caller, key)),
         on_timeout: _ => (),
@@ -174,14 +175,15 @@ let test_supersede_keeps_other_keys = () =>
           request_id: 1,
           batch: [("hidden", value), ("impl", value)],
         },
-        callbacks: callbacks("old"),
+        callbacks: callbacks(1, "old"),
         ack_retries: 0,
       };
       let (batch, merged) =
         Web.WorkerClient.supersede(
+          ~waiting=[("hidden", 1)],
           Some(prev),
           [("impl", value)],
-          callbacks("new"),
+          callbacks(2, "new"),
         );
       check(
         list(string),
@@ -209,11 +211,12 @@ let supersede_value = (): WorkerServer.Request.value => {
 };
 
 let logging_callbacks =
-    (log: ref(list((string, string, string))), caller)
+    (~id=1, log: ref(list((string, string, string))), caller)
     : Web.WorkerClient.callbacks => {
   let keys = items => List.map(items, ~f=fst);
   let note = (kind, key) => log := log^ @ [(caller, kind, key)];
   {
+    request_id: _ => id,
     on_result: r => List.iter(keys(r), ~f=note("result")),
     on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
     on_ack: a => List.iter(keys(a), ~f=note("ack")),
@@ -249,9 +252,10 @@ let test_supersede_routes_all_callbacks = () =>
         latest_of(1, ["hidden", "impl"], logging_callbacks(log, "old"));
       let (_, merged) =
         Web.WorkerClient.supersede(
+          ~waiting=[("hidden", 1)],
           Some(prev),
           [("impl", supersede_value())],
-          logging_callbacks(log, "new"),
+          logging_callbacks(~id=2, log, "new"),
         );
       fire_all(merged, ["impl", "hidden"]);
       check(
@@ -278,16 +282,18 @@ let test_supersede_nothing_to_carry = () =>
     `Quick,
     () => {
       let log = ref([]);
-      let fresh = logging_callbacks(log, "new");
+      let fresh = logging_callbacks(~id=2, log, "new");
       let batch = [("a", supersede_value()), ("b", supersede_value())];
       let keys = b => List.map(b, ~f=fst);
       /* no request in flight */
-      let (b0, c0) = Web.WorkerClient.supersede(None, batch, fresh);
+      let (b0, c0) =
+        Web.WorkerClient.supersede(~waiting=[], None, batch, fresh);
       check(list(string), "no prev: batch", ["a", "b"], keys(b0));
       fire_all(c0, ["a"]);
       /* the new batch covers every old key: old callbacks are dropped */
       let prev = latest_of(1, ["a"], logging_callbacks(log, "old"));
-      let (b1, c1) = Web.WorkerClient.supersede(Some(prev), batch, fresh);
+      let (b1, c1) =
+        Web.WorkerClient.supersede(~waiting=[], Some(prev), batch, fresh);
       check(list(string), "covered: batch", ["a", "b"], keys(b1));
       fire_all(c1, ["a"]);
       check(
@@ -306,13 +312,21 @@ let test_supersede_twice = () =>
     `Quick,
     () => {
       let log = ref([]);
-      let a = latest_of(1, ["x", "y", "z"], logging_callbacks(log, "A"));
+      let a =
+        latest_of(1, ["x", "y", "z", "gone"], logging_callbacks(log, "A"));
       let (batch_b, cb_b) =
         Web.WorkerClient.supersede(
+          ~waiting=[("x", 1), ("z", 1), ("gone", 1)],
           Some(a),
           [("y", supersede_value())],
-          logging_callbacks(log, "B"),
+          logging_callbacks(~id=2, log, "B"),
         );
+      check(
+        list(string),
+        "B keeps all three cells waiting for A",
+        ["y", "x", "z", "gone"],
+        List.map(batch_b, ~f=fst),
+      );
       let b: Web.WorkerClient.latest = {
         request: {
           request_id: 2,
@@ -323,9 +337,12 @@ let test_supersede_twice = () =>
       };
       let (batch_c, cb_c) =
         Web.WorkerClient.supersede(
+          /* The last cell no longer wants A's answer even though its key
+             still appears. x still needs A, y needs B. */
+          ~waiting=[("x", 1), ("y", 2), ("gone", 2)],
           Some(b),
           [("z", supersede_value())],
-          logging_callbacks(log, "C"),
+          logging_callbacks(~id=3, log, "C"),
         );
       check(
         list(string),
@@ -372,9 +389,10 @@ let test_cancel_drops_in_flight = () =>
       );
       let (batch, cb) =
         Web.WorkerClient.supersede(
+          ~waiting=[],
           Web.WorkerClient.latest_request^,
           [("new_cell", supersede_value())],
-          logging_callbacks(log, "new"),
+          logging_callbacks(~id=2, log, "new"),
         );
       check(
         list(string),

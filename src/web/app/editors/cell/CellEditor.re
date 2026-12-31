@@ -95,6 +95,11 @@ module Update = {
     };
   };
 
+  type worker = {
+    queue: WorkerServer.Request.value => int,
+    waiting: int => unit,
+  };
+
   let calculate =
       (
         ~settings,
@@ -129,7 +134,7 @@ module Update = {
           ...settings,
           assist: false,
         },
-        ~queue_worker,
+        ~queue_worker=Option.map(queue_worker, ~f=w => w.queue),
         ~is_edited,
         editor |> CodeEditable.Model.get_statics,
         result,
@@ -180,6 +185,10 @@ module Update = {
     let result =
       phys_equal(first_statics, editor.statics)
         ? result : calculate_result(editor, result);
+    /* Only the last pass decides whether this cell still wants a reply. */
+    Option.iter(queue_worker, ~f=w =>
+      Option.iter(result.asked, ~f=w.waiting)
+    );
     {
       editor,
       result,

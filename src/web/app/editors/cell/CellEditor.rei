@@ -22,13 +22,18 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  type worker = {
+    queue: WorkerServer.Request.value => int,
+    waiting: int => unit,
+  };
+
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
-      ~queue_worker: option(WorkerServer.Request.value => int),
+      ~queue_worker: option(worker),
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~ana: Language.Typ.t=?,
       Model.t

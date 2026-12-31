@@ -11,6 +11,8 @@ let max_ack_retries = 3;
 let eval_timeout_ms = 20000; // Evaluation timeout in ms
 
 type callbacks = {
+  /* The request number these callbacks use to answer each cell. */
+  request_id: key => int,
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
   on_ack: Request.batch => unit,
@@ -264,32 +266,34 @@ let rec start_ack_timeout = (~cold_start, latest) => {
   );
 };
 
-/* A request supersedes the one in flight only for the keys it carries:
-   the rest of the old batch rides along, its replies still going to the
-   old callbacks. Otherwise a cell whose inputs have not changed since
-   never hears back (Next onto a task slide: the slide's Auto Probe
-   default re-requests YourImpl alone, and HiddenTests stayed empty).
-
-   The old callbacks answer with the old request's number (EvalRequest), as
-   they must: it is the one that a carried cell has kept. */
+/* Keep work an unchanged cell still expects, with its original callbacks.
+   A key can also be absent because its cell no longer wants a reply
+   (a hidden goal, for example). That work would delay the entire batch. */
 let supersede =
-    (prev: option(latest), batch: Request.batch, callbacks: callbacks)
+    (
+      ~waiting,
+      prev: option(latest),
+      batch: Request.batch,
+      callbacks: callbacks,
+    )
     : (Request.batch, callbacks) =>
   switch (prev) {
   | None => (batch, callbacks)
   | Some(prev) =>
-    /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
-       caller that omits a cell for any other reason (say, after an edit)
-       would get the stale value evaluated and delivered as if fresh. */
     let carried =
       List.filter(prev.request.batch, ~f=((key, _)) =>
         !List.Assoc.mem(batch, key, ~equal=String.equal)
+        && Option.equal(
+             Int.equal,
+             List.Assoc.find(waiting, key, ~equal=String.equal),
+             Some(prev.callbacks.request_id(key)),
+           )
       );
     switch (carried) {
     | [] => (batch, callbacks)
     | [_, ..._] =>
       let is_old = key => List.Assoc.mem(carried, key, ~equal=String.equal);
+      let owner = key => is_old(key) ? prev.callbacks : callbacks;
       let split = (old_f, new_f, items) => {
         let (old, fresh) =
           List.partition_tf(items, ~f=((key, _)) => is_old(key));
@@ -303,14 +307,11 @@ let supersede =
       (
         batch @ carried,
         {
+          request_id: key => owner(key).request_id(key),
           on_result: split(prev.callbacks.on_result, callbacks.on_result),
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
           on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
-          on_stream: (key, update) =>
-            (is_old(key) ? prev.callbacks.on_stream : callbacks.on_stream)(
-              key,
-              update,
-            ),
+          on_stream: (key, update) => owner(key).on_stream(key, update),
         },
       );
     };
@@ -319,6 +320,7 @@ let supersede =
 let request =
     (
       request: Request.t,
+      ~waiting,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: Request.batch => unit,
@@ -326,11 +328,14 @@ let request =
     )
     : unit => {
   clear_timeouts();
+  let id = request.request_id;
   let (batch, callbacks) =
     supersede(
+      ~waiting,
       latest_request^,
       request.batch,
       {
+        request_id: _ => id,
         on_result,
         on_timeout,
         on_ack,
