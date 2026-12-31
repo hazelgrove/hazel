@@ -4,12 +4,29 @@ open Test_Statics_Prelude;
 /* Every program elaborates and has static information at its root. */
 let statics_covers_root = exp => Id.Map.mem(statics(exp), Exp.rep_id(exp));
 
-/* The whole grammar, and larger programs of arb_exp. Only those call the
-   builtins that take labels. */
+/* The full grammar rarely calls a label builtin by name. Give those calls
+   arbitrary arguments, including holes and modules (see "Known fault"). */
+let label_calls = {
+  open MenhirParser.AST;
+  let call = {
+    open QCheck.Gen;
+    let* name =
+      oneof_list(["select_labels", "omit_labels", "project_labels"]);
+    let* arg = gen_exp_full();
+    let+ labels = list_size(int_range(1, 2), oneof_list(["x", "y"]));
+    ApExp(
+      Var(name),
+      TupleExp([arg, ...List.map(labels, ~f=l => Label(l))]),
+    );
+  };
+  QCheck_Util.core_exps(QCheck.make(~shrink=shrink_exp, call));
+};
+
 let any_programs = () =>
-  QCheck.oneof([
-    QCheck_Util.arb_exp_full(),
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+  QCheck.oneof_weighted([
+    (24, QCheck_Util.arb_exp_full()),
+    (15, QCheck_Util.arb_exp(~minimal_idents=true, 50)),
+    (1, label_calls),
   ]);
 
 let all_syntax = (~quick, ~count, ~aims=[], name, holds) =>

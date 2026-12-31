@@ -1968,22 +1968,26 @@ module RuntimeSafeElaboration = {
     let rec_def =
       Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
     let declared = e =>
-      E.ty_alias(TP.var("Number"), T.int(), E.ty_alias(TP.var("Choice"), choice, e));
+      E.ty_alias(
+        TP.var("Number"),
+        T.int(),
+        E.ty_alias(TP.var("Choice"), choice, e),
+      );
     let wrap_program = body =>
       declared(
-          E.ty_alias(
-            TP.var("Rec"),
-            rec_def,
-            E.module_exp(
-              MP.var("AliasMod"),
-              E.module_([
-                M.mod_type(TP.var("T"), T.var("Number")),
-                M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
-                M.mod_type(TP.var("J"), T.var("JSON")),
-              ]),
-              body,
-            ),
+        E.ty_alias(
+          TP.var("Rec"),
+          rec_def,
+          E.module_exp(
+            MP.var("AliasMod"),
+            E.module_([
+              M.mod_type(TP.var("T"), T.var("Number")),
+              M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
+              M.mod_type(TP.var("J"), T.var("JSON")),
+            ]),
+            body,
           ),
+        ),
       );
     let slow_exp_arb = () => {
       let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
@@ -2056,26 +2060,28 @@ module RuntimeSafeElaboration = {
            QCheck_Util.arb_exp_full(~fuel=2, ()),
            names_none,
          ),
-    ] @ List.map(
-    QuickAndSlow.law(
-      ~quick=25,
-      ~count=500,
-      ~slow_cases,
-      ~aims=[inserted, ...List.map(variants, ~f=snd)],
-      "Types in elaborated terms have no free alias names",
-      quick_cases,
-      ((aim, operand, program)) => {
-        let elab = dhexp_of_uexp(program);
-        elaboration_has_no_unresolved_type_names(elab);
-        if (has_branch_cast(operand, elab)) {
-          QuickAndSlow.reach(inserted);
-        };
-        QuickAndSlow.reach(aim);
-        true;
-      },
-    ),
-      ~f=((name, _, run)) => (name, `Slow, run),
-    );
+    ]
+    @ List.map(
+        QuickAndSlow.law(
+          ~quick=25,
+          ~count=500,
+          ~slow_cases,
+          ~aims=[inserted, ...List.map(variants, ~f=snd)],
+          "Types in elaborated terms have no free alias names",
+          quick_cases,
+          ((aim, operand, program)) => {
+            let elab = dhexp_of_uexp(program);
+            elaboration_has_no_unresolved_type_names(elab);
+            if (has_branch_cast(operand, elab)) {
+              QuickAndSlow.reach(inserted);
+            };
+            QuickAndSlow.reach(aim);
+            true;
+          },
+        ),
+        ~f=((name, _, run)) =>
+        (name, `Slow, run)
+      );
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
