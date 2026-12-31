@@ -31,7 +31,7 @@ let frame = (name: string): CallStack.frame => {
 };
 
 /* A probe that sampled these values, one per call, with the focus on one. */
-let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
+let probe = (~focus=0, ~pin=?, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
   {
     id: Id.mk_str("probe"),
@@ -59,9 +59,10 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         sample_focus: {
           ...Sample.Focus.init,
           call_stack: stack(focus),
+          pinned_stack: Option.map(pin, ~f=stack),
           index: 0,
         },
-        pinned_interval: None,
+        pinned_interval: Option.map(pin, ~f=i => (i, i)),
       }),
     elaborated: None,
     program_value: false,
@@ -438,6 +439,32 @@ let inline_pin = () => {
   (pin, inline);
 };
 
+/* A single visible table must have the pinned call's rows, even when
+   the sightline still points at another call. */
+let pinned_table = () =>
+  in_window(
+    Many,
+    () => {
+      let model = model_of("table");
+      let sizes = [5, 8];
+      List.iteri(
+        sizes,
+        ~f=(pin, rows) => {
+          let info = probe(~focus=1 - pin, ~pin, List.map(sizes, ~f=table));
+          check(
+            int,
+            "reserved with header",
+            rows + 1,
+            drawer_rows(info, model),
+          );
+          let drawn = drawer(info, model);
+          check(int, "one table", 1, count(drawn, "table"));
+          check(int, "pinned data rows", rows, count(drawn, "tbody tr"));
+        },
+      );
+    },
+  );
+
 let tests = (
   "ProbeDrawer",
   drag
@@ -445,6 +472,7 @@ let tests = (
     test_case("press the second sample, switch to Many and drag", `Quick, () =>
       ignore(Drag.resize([40, 20]))
     ),
+    test_case("the pinned table sets the height", `Quick, pinned_table),
     test_case("an absent drawer reserves no space", `Quick, absent),
     test_case(
       "a card in a probe clears the next line",

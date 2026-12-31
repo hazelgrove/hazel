@@ -690,6 +690,17 @@ module Errors = {
     );
 };
 
+/* A program value has no persistent arm, even when pinned. Its source
+   term gets the ordinary indication instead. */
+let has_arm = (r: Refractors.t, id, entry: Refractors.entry) =>
+  !
+    ProjectorInfo.is_program_value(
+      ~tail=r.tail_target,
+      id,
+      entry.kind,
+      entry.model,
+    );
+
 module Indicated = {
   let of_piece =
       (
@@ -800,7 +811,10 @@ module Indicated = {
         z: Zipper.t,
       ) => {
     let id = Indicated.index(z) |> Option.value(~default=Id.invalid);
-    let refractor_kind = ProbePerform.refractor_kind(id, z);
+    let refractor_kind =
+      Refractors.entry_at(id, z.refractors)
+      |> Option.filter(~f=has_arm(z.refractors, id))
+      |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
     let base_cls =
       Option.is_some(refractor_kind)
         ? "indication-refractored" : "indication";
@@ -872,14 +886,7 @@ module Refractors = {
         z: Zipper.t,
       )
       : list(Node.t) => {
-    let armed = ((id, entry: Refractors.entry)) =>
-      !
-        ProjectorInfo.is_program_value(
-          ~tail=z.refractors.tail_target,
-          id,
-          entry.kind,
-          entry.model,
-        );
+    let armed = ((id, entry)) => has_arm(z.refractors, id, entry);
     (
       z.refractors.manuals
       |> List.filter(~f=armed)

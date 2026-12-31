@@ -327,6 +327,40 @@ let projector_flag = () => {
   );
 };
 
+/* Indicating the last term gives it the same simple arm with ⇓ on or off. */
+let simple_arm = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let z = zipper("1") |> Move.to_end;
+  List.iter(
+    on => {
+      let z = update(~on, z);
+      let (_, syntax) = analysed(z);
+      check(
+        bool,
+        "indicating the tail",
+        true,
+        Indicated.index(z) == AutoProbePerform.tail_id(syntax),
+      );
+      let node =
+        Web.Arms.Indicated.term(
+          ~simple_indication=true,
+          ~font_metrics=Web.FontMetrics.init,
+          ~syntax,
+          ~completion=Web.Arms.lazy_completion(z),
+          z,
+        )
+        |> H.unsafe_convert_exn;
+      check(
+        int,
+        on ? "on" : "off",
+        1,
+        List.length(H.select(node, ~selector=".child-line")),
+      );
+    },
+    [false, true],
+  );
+};
+
 /* the ⇓ probe draws no arms on the code, whichever way it's held */
 let no_arms = () => {
   let arms = ((z: Zipper.t, _)): int => {
@@ -551,6 +585,7 @@ let tests = (
     test_case("made manual, still the ⇓ probe", `Quick, promoted_stays),
     test_case("a remade entry is a drawer", `Quick, remade_drawer),
     test_case("its projector is told", `Quick, projector_flag),
+    test_case("simple indication of the tail", `Quick, simple_arm),
     test_case("no arms on the code", `Quick, no_arms),
   ],
 );
