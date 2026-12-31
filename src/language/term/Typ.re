@@ -4643,12 +4643,8 @@ let projection_head = (ctx: Ctx.t, path: t): t =>
   | None => head(ctx, path)
   };
 
-let hidden_by = (~through=?, ctx, ty, name): option(string) =>
-  Definition.hidden_by(
-    ~through?,
-    Definition.scope(ctx),
-    temp(ProdProjection(ty, Label.temp(Label(name)))),
-  );
+let hidden_by = (~through=?, ctx, ty) =>
+  Definition.hidden_by(~through?, Definition.scope(ctx), ty);
 
 /* The one way to a signature, and whether it comes back to itself. */
 let signature_head =

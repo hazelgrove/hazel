@@ -47,6 +47,7 @@ and definition = {
 }
 and signature = {
   members: list((string, member)),
+  named_members: string => list(member),
   holes: Sig.holes,
   open_items: list(open_item),
 }
@@ -358,18 +359,23 @@ and signature = (scope, ty, items): form => {
       read: ObjectTable.create(),
       paths: ObjectTable.create(),
     })
+  and members =
+    lazy(
+      Lazy.force(types)
+      @ List.filter_map(items, ~f=item =>
+          switch (Sig.member_of_item(item)) {
+          | Some(Val(name, ty)) =>
+            Some((name, Value(read(Lazy.force(inside), ty))))
+          | Some(TypeManifest(_) | TypeAbstract(_))
+          | None => None
+          }
+        )
+    )
+  and by_name = lazy(String.Map.of_alist_multi(Lazy.force(members)))
   and it =
     lazy({
-      members:
-        Lazy.force(types)
-        @ List.filter_map(items, ~f=item =>
-            switch (Sig.member_of_item(item)) {
-            | Some(Val(name, ty)) =>
-              Some((name, Value(read(Lazy.force(inside), ty))))
-            | Some(TypeManifest(_) | TypeAbstract(_))
-            | None => None
-            }
-          ),
+      members: Lazy.force(members),
+      named_members: name => Map.find_multi(Lazy.force(by_name), name),
       holes: Sig.holes(items),
       open_items:
         List.filter(items, ~f=Sig.is_hole)
@@ -491,16 +497,14 @@ let is_value =
   | Value(_) => true
   | Manifest(_)
   | Abstract(_) => false;
-let type_member = ({ members, _ }: signature, name) =>
-  List.find_map(members, ~f=((name', member)) =>
-    String.equal(name, name') && !is_value(member) ? Some(member) : None
-  );
-let value_member = ({ members, _ }: signature, name) =>
-  List.find_map(members, ~f=((name', member)) =>
-    switch (member) {
-    | Value(ty) when String.equal(name, name') => Some(ty)
-    | Value(_)
-    | Manifest(_)
-    | Abstract(_) => None
-    }
+let type_member = ({ named_members, _ }: signature, name) =>
+  List.find(named_members(name), ~f=member => !is_value(member));
+let value_member = ({ named_members, _ }: signature, name) =>
+  List.find_map(
+    named_members(name),
+    ~f=
+      fun
+      | Value(ty) => Some(ty)
+      | Manifest(_)
+      | Abstract(_) => None,
   );

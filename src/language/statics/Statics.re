@@ -7705,12 +7705,12 @@ and resolved_utyp_to_info_map_once =
     | None =>
       let members = Sig.members(items);
       let types = Sig.type_names(members);
-      List.filter(types, ~f=name => Option.is_none(hidden_by(m, ty, name)))
+      let hidden = hidden_by(m, ty);
+      List.filter(types, ~f=name => Option.is_none(hidden(name)))
       @ List.filter(
           Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
           ~f=name =>
-          !Sig.has_type(members, name)
-          && Option.is_none(hidden_by(m, ty, name))
+          !Sig.has_type(members, name) && Option.is_none(hidden(name))
         );
     };
   /* On the closed type the node denotes, so that a signature literal in a
@@ -7803,7 +7803,8 @@ and resolved_utyp_to_info_map_once =
           ? err(TypEntryDependsOnItself(utyp))
           : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
       };
-      /* The projected type, or [missing] when the label names nothing. */
+      /* The projected type, or [missing] when the label names nothing: to say what
+         there is instead, each member is asked for. */
       let projected = (found: option(Typ.t), missing) =>
         switch (found) {
         | Some(_) when path_is_module =>
@@ -7832,7 +7833,7 @@ and resolved_utyp_to_info_map_once =
           } else {
             ok_of_kind(message);
           };
-        | None => ok(Message.TypeUnderdetermined(missing))
+        | None => ok(Message.TypeUnderdetermined(missing()))
         };
       switch (path_sig(m, pty), l.term) {
       | (Some(s), Label(l)) =>
@@ -7853,15 +7854,14 @@ and resolved_utyp_to_info_map_once =
             | TypeStep => Sig.find_type_def(members, l)
             | ModuleStep => Sig.find_value(members, l)
             };
-          projected(
-            definition,
+          projected(definition, () =>
             Message.ModuleMemberMissing(
               path_member,
               {
                 name: l,
                 members: path_members(m, pty, items),
               },
-            ),
+            )
           );
         };
       | (Some(_), _) =>
@@ -9899,8 +9899,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
    no walk. A key with a zero literal stores the bits it was computed under
    with its result, and each call walks the key and reuses the result only
    if its bits are equal, else recomputes and replaces it. The cache holds
-   at most one result per key class, so the total stays within the 1,000
-   entries bound below. */
+   at most one result per key class, so the total stays within the bounds
+   below. */
 type float_key =
   | NoSignedZero(Map.t, Exp.t)
   | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
@@ -9918,15 +9918,32 @@ let missed = ref(false);
 
 /* Give each tuple component its own hash budget: the default hash exhausts
    its budget on [ana] and [ctx] before reaching [e], putting every program
-   under the same context in one bucket. */
+   under the same context in one bucket.
+
+   An entry holds the info map of a whole program, some megabytes for a large
+   one, and every edit makes a new program: so few are kept, the large ones
+   apart: enough for the cells of an exercise, which are all asked for at
+   every key. */
 let by_key =
-  BoundedMemo.general(
+  BoundedMemo.by_size(
     ~hash=
       ((ana, ctx, e, probe_ids)) =>
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~bound=1000,
+    ~small=64,
+    ~large=16,
+    ~is_large=
+      (_, result) => {
+        let m =
+          switch (result) {
+          | NoSignedZero(m, _) => m
+          | SignedZero(cell) =>
+            let (_, m, _) = cell^;
+            m;
+          };
+        Id.Map.length(m) > 500;
+      },
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
