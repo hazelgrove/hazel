@@ -566,84 +566,44 @@ let extension_may_collide_law = every => {
   each_pair(~every, ext_tuples, check);
 };
 
-/* Tuple extension keeps all unlabeled entries from both sides in order,
-   deduplicates repeated labels on the right with last-binding-wins, and
-   overrides matching labels with the right side's last value. */
-let extension_preserves_unlabeled_and_right_wins = every => {
-  let ext_labels = ["", "a", "b"];
-  let rec ext_all_tuples = n =>
-    n == 0
-      ? [[]]
-      : List.concat_map(ext_all_tuples(n - 1), ~f=rest =>
-          List.map(ext_labels, ~f=l => [l, ...rest])
-        );
-  let ext_unique_tuples = n =>
-    List.filter(ext_all_tuples(n), ~f=ls =>
-      List.filter(ls, ~f=l => !String.is_empty(l))
-      |> List.contains_dup(~compare=String.compare)
-      |> (!)
+/* PROPERTY. A tuple extended has its entries in their places and then the other's
+   that are new. Under a label of both it has the other's value. */
+let is_extension = (~left, ~right, out: list((option(string), int))) => {
+  let has = (entries, label) =>
+    List.Assoc.mem(entries, Some(label), ~equal=Poly.equal);
+  let is_new = ((label, _)) => !Option.exists(label, ~f=has(left));
+  let value_of = ((label, v)) =>
+    Option.is_some(label)
+      ? List.Assoc.find(right, label, ~equal=Poly.equal)
+        |> Option.value(~default=v)
+      : v;
+  Poly.equal(
+    out,
+    List.map(left, ~f=((label, _) as entry) => (label, value_of(entry)))
+    @ List.filter(right, ~f=is_new),
+  );
+};
+let extension_law = every => {
+  let named = n =>
+    List.filter(
+      tuples(n),
+      ~f=
+        List.for_all(~f=l =>
+          List.mem(["", "a", "b"], l, ~equal=String.equal)
+        ),
     );
-  let to_keyed = (~offset, ls) =>
-    List.mapi(ls, ~f=(i, l) =>
-      (String.is_empty(l) ? None : Some(l), offset + i)
+  let numbered = (~from) =>
+    List.mapi(~f=(i, l) =>
+      (String.is_empty(l) ? None : Some(l), from + i)
     );
-  let check = (left, right) => {
-    let e1 = to_keyed(~offset=0, left);
-    let e2 = to_keyed(~offset=10, right);
-    let out = LabeledTuple.extension(e1, e2);
-    let unlabeled_vals = xs =>
-      List.filter_map(xs, ~f=((l, v)) =>
-        Option.is_none(l) ? Some(v) : None
-      );
-    let expected_unlabeled = unlabeled_vals(e1) @ unlabeled_vals(e2);
-    if (!List.equal(Int.equal, unlabeled_vals(out), expected_unlabeled)) {
-      failf(
-        "extension (%s) ... (%s) dropped or reordered unlabeled entries",
-        written(left),
-        written(right),
-      );
-    };
-    let find_last = (xs, name) =>
-      List.rev(xs)
-      |> List.find_map(~f=((l, v)) =>
-           Option.equal(String.equal, l, Some(name)) ? Some(v) : None
-         );
-    List.iter(
-      ["a", "b"],
-      ~f=name => {
-        let expected =
-          Option.first_some(find_last(e2, name), find_last(e1, name));
-        let matches =
-          List.filter_map(out, ~f=((l, v)) =>
-            Option.equal(String.equal, l, Some(name)) ? Some(v) : None
-          );
-        switch (expected, matches) {
-        | (None, []) => ()
-        | (Some(v), [v']) when v == v' => ()
-        | _ =>
-          failf(
-            "extension (%s) ... (%s) label %s mismatched",
-            written(left),
-            written(right),
-            name,
-          )
-        };
-      },
-    );
-  };
-  List.iter(
-    [1, 2, 3],
-    ~f=n => {
-      let every = n == 3 ? every : 1;
-      let lefts = ext_unique_tuples(n);
-      let rights = ext_all_tuples(n);
-      List.iteri(lefts, ~f=(i, left) =>
-        List.iteri(rights, ~f=(j, right) =>
-          if ((i + j) % every == 0) {
-            check(left, right);
-          }
-        )
-      );
+  each_pair(
+    ~every,
+    named,
+    (left, right) => {
+      let (l, r) = (numbered(~from=0, left), numbered(~from=10, right));
+      if (!is_extension(~left=l, ~right=r, LabeledTuple.extension(l, r))) {
+        failf("(%s) ... (%s)", written(left), written(right));
+      };
     },
   );
 };
@@ -701,8 +661,8 @@ let laws_of_small_tuples =
           11,
         ),
         (
-          "LabeledTuple.extension keeps unlabeled entries and right-wins",
-          extension_preserves_unlabeled_and_right_wins,
+          "A tuple extended has its entries, then the new ones",
+          extension_law,
           1,
         ),
       ],

@@ -19,7 +19,13 @@
      where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
    - Families: a program gives the same, or is stuck or marked as well, with
-     its tuple types written as uses of parameterized types.
+     its tuple types written as uses of parameterized types, some of them
+     members of a module.
+   - Names: a value gets every label of the type expected of it, whatever names
+     the type goes by, or no value is given if they do not end.
+   - Lists: a label projected from a list is projected from each of its tuples.
+   - Pairs: from_lvs and to_lvs undo each other, and from_lvs makes no tuple with
+     a label twice.
    - In part: a partial application applied to the rest, written in the order of
      the `_`s, by position or with their labels, is what its function is with the
      `_`s filled in. It is the same applied where it is written and by a name, and
@@ -1415,8 +1421,26 @@ let after_group = (src: string, i: int): int => {
 };
 let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
 
-/* The type of a tuple, as text, as the use of a parameterized type, and its
-   definition. What is `?` in it stays in the definition: as an argument it would
+/* The definition of a type and a use of it: in a module, without a signature and
+   with one. The braces are written `«` and `»`, as `{Int}` is a type that may be
+   unknown; [with_braces] is for the end. */
+let in_modules =
+    (name: string, ~params="", ~args="", ty: string): list((string, string)) => {
+  let def = Printf.sprintf("type %s%s = %s", name, params, ty);
+  let use = Printf.sprintf("M%s.%s%s", name, name, args);
+  [
+    (Printf.sprintf("module M%s = «%s» in ", name, def), use),
+    (Printf.sprintf("module M%s : «%s» = «%s» in ", name, def, def), use),
+  ];
+};
+let with_braces = (src: string): string =>
+  src
+  |> String.substr_replace_all(~pattern="«", ~with_="{ ")
+  |> String.substr_replace_all(~pattern="»", ~with_=" }");
+let alias = Printf.sprintf("type %s = %s in ");
+
+/* The type of a tuple, as text, as the use of a parameterized type, which may be
+   a member of a module, and its definition. What is `?` in it stays in the definition: as an argument it would
    take no label. */
 let family_of = (name: string, ty: string): Gen.t((string, string)) => {
   let word = w => Str.regexp("\\b" ++ w ++ "\\b");
@@ -1446,11 +1470,17 @@ let family_of = (name: string, ty: string): Gen.t((string, string)) => {
     );
   let args = args @ inner;
   let listed = f => String.concat(~sep=", ", List.map(args, ~f));
-  let def = Printf.sprintf("type %s(%s) = %s in ", name, listed(fst), body);
-  let use = Printf.sprintf("%s(%s)", name, listed(snd));
-  List.is_empty(args)
-    ? Gen.return(("", "Id(" ++ ty ++ ")"))
-    : pick([(def, use), (def, "Id(" ++ use ++ ")")]);
+  if (List.is_empty(args)) {
+    pick([("", "Id(" ++ ty ++ ")"), ...in_modules(name, body)]);
+  } else {
+    let params = "(" ++ listed(fst) ++ ")";
+    let args = "(" ++ listed(snd) ++ ")";
+    pick([
+      (alias(name ++ params, body), name ++ args),
+      (alias(name ++ params, body), "Id(" ++ name ++ args ++ ")"),
+      ...in_modules(name, ~params, ~args, body),
+    ]);
+  };
 };
 
 /* A program, with some of its tuple types written so: those right after a `:`,
@@ -1486,7 +1516,7 @@ let with_families: Gen.t((string, string)) = {
     ]);
   let* raw' = in_families(raw);
   let* unknowns = pick([with_unknowns, without_unknowns]);
-  Gen.return((unknowns(raw), unknowns(raw')));
+  Gen.return((unknowns(raw), with_braces(unknowns(raw'))));
 };
 
 /* Both have marks or neither, and they give the same value, or both none. */
@@ -2839,47 +2869,23 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
       | _ => tys
       },
     );
-  let* (use_known, use_unknown) =
+  /* A partial application takes its argument at the type that it has, or, with
+     `@`, at the unknown one. */
+  let* use =
     weighted([
-      (
-        1,
-        (Printf.sprintf("(v : %s)", ty), Printf.sprintf("(v : %s)", ty)),
-      ),
-      (
-        1,
-        (
-          Printf.sprintf("(let x : %s = v in x)", ty),
-          Printf.sprintf("(let x : %s = v in x)", ty),
-        ),
-      ),
-      (
-        1,
-        (
-          Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
-          Printf.sprintf("(fun (x : %s) -> x)(v)", ty),
-        ),
-      ),
-      (
-        1,
-        (
-          Printf.sprintf("([v] : [%s])", ty),
-          Printf.sprintf("([v] : [%s])", ty),
-        ),
-      ),
+      (1, Printf.sprintf("(v : %s)", ty)),
+      (1, Printf.sprintf("(let x : %s = v in x)", ty)),
+      (1, Printf.sprintf("(fun (x : %s) -> x)(v)", ty)),
+      (1, Printf.sprintf("([v] : [%s])", ty)),
       (
         2,
-        (
-          Printf.sprintf(
-            "(type Box = + Box([%s], Int) in let g = Box(_, 1) in g([v]))",
-            ty,
-          ),
-          Printf.sprintf(
-            "(type Box = + Box([%s], Int) in let g : ? = Box(_, 1) in g([v]))",
-            ty,
-          ),
+        Printf.sprintf(
+          "(type Box = + Box([%s], Int) in let g@ = Box(_, 1) in g([v]))",
+          ty,
         ),
       ),
     ]);
+  let use_of_g = String.substr_replace_all(use, ~pattern="@");
   let names = List.map(~f=fst);
   let sorted = es => List.sort(names(es), ~compare=String.compare);
   let in_order =
@@ -2891,8 +2897,8 @@ let cast_of_unknown: Gen.t(of_unknown_type) = {
         )
       : es;
   Gen.return({
-    ...of_unknown_type(es, use_unknown),
-    known: of_unknown_type(in_order, use_known).known,
+    ...of_unknown_type(es, use_of_g(~with_=" : ?")),
+    known: of_unknown_type(in_order, use_of_g(~with_="")).known,
   });
 };
 
@@ -3300,97 +3306,196 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
     )
   );
 
-/* Projecting a label from a list of labeled tuples (including behind a type
-   alias or recursive row) agrees with projecting it from each element. */
-let list_column_projection: Gen.t((string, string)) = {
-  let* l = pick(["a", "b"]);
-  let* style = pick([`Plain, `Alias, `Recursive, `Unknown]);
-  let* n = pick([0, 1, 2]);
-  let rows =
-    switch (style) {
-    | `Recursive =>
-      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=[])", i + 1))
-    | `Plain
-    | `Alias
-    | `Unknown =>
-      List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%b)", i + 1, i % 2 == 0))
-    };
-  let list_src = "[" ++ String.concat(~sep=", ", rows) ++ "]";
-  let expected_list =
-    "["
-    ++ String.concat(
-         ~sep=", ",
-         List.map(rows, ~f=r => Printf.sprintf("(%s).%s", r, l)),
-       )
-    ++ "]";
-  let (decl, ty) =
-    switch (style) {
-    | `Plain => ("", "[(a=Int, b=Bool)]")
-    | `Alias => ("type Row = (a=Int, b=Bool) in ", "[Row]")
-    | `Recursive => ("type Row = (a=Int, b=[Row]) in ", "[Row]")
-    | `Unknown => ("", "?")
-    };
-  let col_src =
-    Printf.sprintf("%slet xs : %s = %s in xs.%s", decl, ty, list_src, l);
-  let elem_src = Printf.sprintf("%s%s", decl, expected_list);
-  Gen.return((col_src, elem_src));
+type projection = {
+  whole: string,
+  each: string,
+};
+type label_value_pairs = {
+  labels: list(string),
+  pairs: string,
+};
+type under_names = {
+  program: string,
+  expected: option(string),
+};
+/* The program has errors, or stops before it has a value. */
+let has_no_value = (src: string): verdict =>
+  switch (finished_result(~holes=false, src)) {
+  | None => Holds
+  | Some(v) => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
+  };
+let and_also = (next: unit => verdict, verdict): verdict =>
+  switch (verdict) {
+  | Holds => next()
+  | SaysNothing
+  | Fails(_) => verdict
+  };
+
+/* PROPERTY. A label projected from a list is projected from each of its tuples. */
+let projects_each = ({ whole, each }: projection): verdict =>
+  gives_the_same(each, whole);
+
+/* PROPERTY. from_lvs gives back the tuple that to_lvs took apart. */
+let from_lvs_undoes_to_lvs = (tuple: string): verdict =>
+  gives_the_same(
+    tuple,
+    Printf.sprintf("let t : ? = %s in from_lvs(to_lvs(t))", tuple),
+  )
+  |> and_also(() =>
+       gives_the_same(tuple, Printf.sprintf("from_lvs(to_lvs(%s))", tuple))
+     );
+
+/* PROPERTY. to_lvs gives back the pairs that from_lvs made a tuple of. If a label
+   is in two of them there is no such tuple, and the call has no value. */
+let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
+  if (List.contains_dup(labels, ~compare=String.compare)) {
+    has_no_value("from_lvs(" ++ pairs ++ ")");
+  } else {
+    gives_the_same(pairs, Printf.sprintf("to_lvs(from_lvs(%s))", pairs));
+  };
+
+/* PROPERTY. A value where a type is expected gets every label that the type has
+   around it, whatever names the type goes by. If they do not end, as those of
+   `type R = (a=R)`, no value is given. */
+let gets_every_label = ({ program, expected }: under_names): verdict =>
+  switch (expected) {
+  | Some(expected) => gives_the_same(expected, program)
+  | None => has_no_value(program)
+  };
+
+/* PROPERTY. Where a pattern asks a value for labels that it does not have, a cast
+   that failed shows them. The only error is that a case may be missing. */
+let shows_labels_asked_for = (src: string): verdict => {
+  let (map, elab) = statics(parse_exp(src));
+  if (has_errors(~missing=true, map)) {
+    Fails(Printf.sprintf("`%s` has errors", src));
+  } else {
+    let v = evaluate(elab);
+    shows_why(v)
+      ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
+  };
 };
 
-/* Converting an all-labeled tuple to label-value pairs and back yields the
-   same tuple, whether its type is known or unknown. */
-let lvs_round_trip: Gen.t((string, string)) = {
-  let* n = pick([1, 2, 3]);
-  let* names = Gen.shuffle_list(["a", "b", "c"]);
-  let picked = List.take(names, n);
-  let* vals =
-    Gen.list_size(Gen.return(n), pick(["1", "2", "true", "false"]));
-  let tuple =
-    "("
-    ++ String.concat(
-         ~sep=", ",
-         List.map2_exn(picked, vals, ~f=(l, v) => l ++ "=" ++ v),
-       )
-    ++ ")";
-  let* hidden = Gen.bool;
-  let round_trip =
-    hidden
-      ? Printf.sprintf("let t : ? = %s in from_lvs(to_lvs(t))", tuple)
-      : Printf.sprintf("from_lvs(to_lvs(%s))", tuple);
-  Gen.return((round_trip, tuple));
-};
+/* A type by an alias or by a member of a module: its definition, and the name */
+let names_for = (name, ty) => [
+  (alias(name, ty), name),
+  ...in_modules(name, ty),
+];
+/* A value where a type is expected of it, as a variable or a member of a module */
+let bound_at = (ty: string, value: string): Gen.t((string, string)) =>
+  pick([
+    (Printf.sprintf("let x : %s = %s in ", ty, value), "x"),
+    (Printf.sprintf("module V = «let x : %s = %s» in ", ty, value), "V.x"),
+    (
+      Printf.sprintf("module V : «let x : %s» = «let x = %s» in ", ty, value),
+      "V.x",
+    ),
+  ]);
 
-/* A function whose wildcard pattern asks for tuple labels (directly or inside
-   a list or pair), called through `?` on a value missing those labels, shows
-   the labels asked for via a failed cast (Ascriptions.cast_to_labels).
-   Singleton `(a=_)` is excluded because `(b=1)` legitimately lifts into
-   `(a=(b=1))` and matches. */
-let stuck_label_call: Gen.t(string) = {
-  let* (pat, arg) =
+let projection: Gen.t(projection) = {
+  let* label = pick(["a", "b"]);
+  let* n = Gen.int_range(0, 2);
+  let* (row_ty, b) =
     pick([
+      ("(a=Int, b=Bool)", "true"),
+      /* recursive where it has the name Row */
+      ("(a=Int, b=[Row])", "[]"),
+    ]);
+  let* (def, row) =
+    String.is_substring(row_ty, ~substring="Row")
+      ? pick(names_for("Row", row_ty))
+      : pick([("", row_ty), ...names_for("Row", row_ty)]);
+  let* ty = weighted([(4, "[" ++ row ++ "]"), (1, "?")]);
+  let rows = List.init(n, ~f=i => Printf.sprintf("(a=%d, b=%s)", i, b));
+  let listed = es => "[" ++ String.concat(~sep=", ", es) ++ "]";
+  let* (bind, xs) = bound_at(ty, listed(rows));
+  Gen.return({
+    whole: with_braces(def ++ bind ++ xs ++ "." ++ label),
+    each: listed(List.map(rows, ~f=row => row ++ "." ++ label)),
+  });
+};
+
+let labeled_tuple: Gen.t(string) = {
+  let* n = Gen.int_range(1, 3);
+  let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+  let* values =
+    Gen.list_size(Gen.return(n), pick(["1", "2", "true", "false"]));
+  Gen.return(written(List.zip_exn(List.take(names, n), values)));
+};
+
+let label_value_pairs: Gen.t(label_value_pairs) = {
+  let* n = Gen.int_range(1, 4);
+  let* labels = Gen.list_size(Gen.return(n), pick(["a", "b", "c", "d"]));
+  let pairs =
+    List.mapi(labels, ~f=(i, l) =>
+      Printf.sprintf("(label=\"%s\", value=%d)", l, i)
+    );
+  Gen.return({
+    labels,
+    pairs: "[" ++ String.concat(~sep=", ", pairs) ++ "]",
+  });
+};
+
+/* One to four types, each a label around the one before, another name for it, or,
+   seldom, a label around itself */
+let under_names: Gen.t(under_names) = {
+  let* (ty, value, labeled) =
+    pick([
+      ("Int", "1", "1"),
+      ("(Int, Int)", "(1, 2)", "(1, 2)"),
+      ("(a=Int, b=Int)", "(1, 2)", "(a=1, b=2)"),
+    ]);
+  let* depth = Gen.int_range(1, 4);
+  let rec go = (i, defs, ty, expected) =>
+    if (i == depth) {
+      Gen.return((defs, ty, expected));
+    } else {
+      let name = "T" ++ Int.to_string(i);
+      let* label = pick(["a", "b"]);
+      let around = Printf.sprintf("(%s=%s)", label);
+      let* (ty, expected) =
+        weighted([
+          (6, (around(ty), Option.map(expected, ~f=around))),
+          (2, (ty, expected)),
+          (1, (around(name), None)),
+        ]);
+      let* (def, ty) = pick(names_for(name, ty));
+      go(i + 1, defs ++ def, ty, expected);
+    };
+  let* (defs, ty, expected) = go(0, "", ty, Some(labeled));
+  let* (bind, x) =
+    Gen.oneof([
+      bound_at(ty, value),
+      pick([
+        ("", Printf.sprintf("(fun (x : %s) -> x)(%s)", ty, value)),
+        /* The entries of a value of unknown type get no labels. */
+        ("", Printf.sprintf("((%s : ?) : %s)", labeled, ty)),
+      ]),
+    ]);
+  Gen.return({
+    program: with_braces(defs ++ bind ++ x),
+    expected,
+  });
+};
+
+/* Labels asked of a value alone, in a list, in a tuple, and in both. `(a=_)` is
+   left out: `(b=1)` is the entry a of it. */
+let asking_for_labels: list(string) =
+  List.concat_map(
+    [
       ("(a=_, b=_)", "(1, 2)"),
       ("(a=_, _=_)", "(b=1, 2)"),
       ("[(a=_, b=_)]", "[(1, 2)]"),
       ("[(a=_, _=_)]", "[(b=1, 2)]"),
       ("((a=_, b=_), _)", "((1, 2), 3)"),
       ("[((a=_, b=_), _)]", "[((1, 2), 3)]"),
-    ]);
-  pick([
-    Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, arg),
-    Printf.sprintf("let v : ? = %s in let %s = v in 1", arg, pat),
-  ]);
-};
-
-/* Random lists of (label, value) pairs (with repeated labels) passed to
-   from_lvs never evaluate to a tuple containing duplicate labels. */
-let from_lvs_entries: Gen.t(string) = {
-  let* n = pick([2, 3, 4]);
-  let* ls = Gen.list_size(Gen.return(n), pick(["a", "b", "c"]));
-  let pairs =
-    List.mapi(ls, ~f=(i, l) =>
-      Printf.sprintf("(label=\"%s\", value=%d)", l, i + 1)
-    );
-  Gen.return("from_lvs([" ++ String.concat(~sep=", ", pairs) ++ "])");
-};
+    ],
+    ~f=((pat, value)) =>
+    [
+      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, value),
+      Printf.sprintf("let v : ? = %s in let %s = v in 1", value, pat),
+    ]
+  );
 
 let tests = (
   "LabelSoundness",
@@ -3807,89 +3912,46 @@ let tests = (
         ? SaysNothing : plainness(src)
     ),
     law(
-      "Column projection on a list of labeled tuples matches element projection",
+      "A label projected from a list is projected from each of its tuples",
       ~count=160,
       ~enough=160,
-      ~print=((col, elem)) => col ++ " and " ++ elem,
-      list_column_projection,
-      ((col, elem)) =>
-        switch (soundness(col)) {
-        | Fails(_) as f => f
-        | SaysNothing =>
-          Fails(Printf.sprintf("`%s` has unexpected static errors", col))
-        | Holds =>
-          switch (gives_the_same(col, elem)) {
-          | SaysNothing =>
-            Fails(Printf.sprintf("`%s` did not yield a finished list", col))
-          | (Holds | Fails(_)) as v => v
-          }
-        },
+      ~print=({ whole, each }) => whole ++ " and " ++ each,
+      projection,
+      projects_each,
     ),
     law(
-      "from_lvs of to_lvs gives back the same labeled tuple",
+      "from_lvs gives back what to_lvs took apart",
+      ~count=80,
+      ~enough=80,
+      ~print=Fn.id,
+      labeled_tuple,
+      from_lvs_undoes_to_lvs,
+    ),
+    law(
+      ~tries=8,
+      "to_lvs gives back the pairs, or a label is in two of them",
       ~count=160,
       ~enough=160,
-      ~print=((rt, orig)) => rt ++ " and " ++ orig,
-      lvs_round_trip,
-      ((rt, orig)) =>
-        switch (gives_the_same(rt, orig)) {
-        | SaysNothing =>
-          Fails(Printf.sprintf("`%s` had errors or did not finish", rt))
-        | (Holds | Fails(_)) as v => v
-        },
+      ~print=({ pairs, _ }) => pairs,
+      label_value_pairs,
+      to_lvs_undoes_from_lvs,
     ),
     law(
-      ~tries=12,
-      "A stuck call or binding asking for labels inside a list or tuple shows why",
-      ~count=120,
-      ~enough=120,
-      ~print=Fn.id,
-      stuck_label_call,
-      src => {
-        let (map, elab) = statics(parse_exp(src));
-        let bad_error =
-          Id.Map.data(map)
-          |> List.exists(~f=info =>
-               Info.is_error(info)
-               && !
-                    List.for_all(
-                      Info.marks_of(info),
-                      ~f=
-                        fun
-                        | Mark.InexhaustiveMatch(_) => true
-                        | _ => false,
-                    )
-             );
-        if (bad_error) {
-          Fails(Printf.sprintf("`%s` has unexpected static errors", src));
-        } else {
-          let v = evaluate(elab);
-          shows_why(v)
-            ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
-        };
-      },
+      ~tries=20,
+      "A value gets every label of its type, whatever names the type has",
+      ~count=400,
+      ~enough=400,
+      ~print=({ program, _ }) => program,
+      under_names,
+      gets_every_label,
     ),
-    law(
-      ~tries=12,
-      "from_lvs never produces a tuple with duplicate labels",
-      ~count=120,
-      ~enough=120,
-      ~print=Fn.id,
-      from_lvs_entries,
-      src =>
-      switch (result(src)) {
-      | None => Fails(Printf.sprintf("`%s` has errors", src))
-      | Some(v) =>
-        switch (Exp.strip_wrappers(v).term) {
-        | Tuple(es)
-            when List.exists(es, ~f=TupleEntry.has_repeated_label(es)) =>
-          Fails(
-            Printf.sprintf("`%s` built duplicate labels: %s", src, show(v)),
-          )
-        | _ => Holds
-        }
-      }
-    ),
+    [
+      holds("Labels asked for in a list or a tuple are shown", () =>
+        List.fold(asking_for_labels, ~init=Holds, ~f=(verdict, src) =>
+          and_also(() => shows_labels_asked_for(src), verdict)
+        )
+      ),
+    ],
   ])
   @ [
     /* 2782/F130: the second arm was marked, and ran */
