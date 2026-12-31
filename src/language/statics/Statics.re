@@ -5187,7 +5187,8 @@ and uexp_to_info_map_core =
               || !List.is_empty(b.at_binder)
               || Option.exists(b.checked_at, ~f=ty =>
                    !Typ.is_consistent(ctx, ty, b.own_ty)
-                   || !Typ.is_consistent(ctx, ty, b.def.syn_ty)
+                   || !phys_equal(b.own_ty, b.def.syn_ty)
+                   && !Typ.is_consistent(ctx, ty, b.def.syn_ty)
                  )) {
             /* Use the same pattern to pick out each component, without
                letting its annotations replace the types being compared. */
@@ -5603,11 +5604,13 @@ and uexp_to_info_map_core =
               /* Marked on the definition, unless it fits what the signature
                  says of the types that the module defines. */
               let m =
-                switch (
-                  differs,
-                  differs_from(expected_with(fst, redefined)),
-                ) {
-                | (Some((mark, _)), Some(_)) =>
+                switch (differs) {
+                | Some((mark, _))
+                    when
+                      List.is_empty(redefined)
+                      || Option.is_some(
+                           differs_from(expected_with(fst, redefined)),
+                         ) =>
                   add_info(
                     IdTagged.ids(def),
                     Info.InfoTyp({
@@ -5617,8 +5620,8 @@ and uexp_to_info_map_core =
                     }),
                     m,
                   )
-                | (None, _)
-                | (_, None) => m
+                | None
+                | Some(_) => m
                 };
               let (changes, ctx_rest) =
                 switch (differs) {
