@@ -103,10 +103,10 @@ let may_line_up: (claim, claim) => bool;
    hole could be filled with a. A label one tuple repeats by itself is an
    error of its own, and is not counted.
 
-   With `shared_holes` (default false), a label hole that is written the same
-   at one place of both tuples is one hole, as in a type that is used twice.
-   It is the same label however it is filled, and the other entries are judged
-   as they are beside a known label: (?=Int, ?) and (?=Int, Int) fit. */
+   With `shared_holes` (default false), copies of a hole at one source
+   site agree however it is filled. Two uses of H(t) = (?=Int, t) at
+   H(?) and H(Int) fit. Holes written at different sites can be filled
+   independently, even at the same position in a tuple. */
 type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot)) /* once the label holes are filled */

@@ -83,7 +83,14 @@ let all_ids_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
-      ~f_label=f,
+      /* A label hole's site, like that of a signature hole, is part
+         of the type that a cast compares. */
+      ~f_label=
+        (continue, l) =>
+          switch (Label.status(l)) {
+          | UnknownLabel => continue(l)
+          | _ => f(continue, l)
+          },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );
@@ -811,7 +818,9 @@ let has_hole_item =
     }
   );
 
-/* Two occurrences of one signature hole have the same possible
+let has_cast_hole = ty => has_hole_item(ty) || has_label_hole(ty);
+
+/* Two occurrences of one label or signature hole have the same possible
    fillings. Two separately written holes can be filled independently.
    Only casts need to distinguish the sites. Their memoized comparisons
    must make the same distinction, even inside another type. */
@@ -823,7 +832,7 @@ let hole_site = item =>
 let hash_for_cast = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    !has_hole_item(ty)
+    !has_cast_hole(ty)
       ? TypHash.hash(ty)
       : ObjectTable.find_or_add(
           table,
@@ -832,6 +841,14 @@ let hash_for_cast = {
             let* h = TypHash.hash(ty);
             let sites =
               switch (ty.term) {
+              | Prod(es) =>
+                List.filter_map(es, ~f=e =>
+                  switch (e) {
+                  | Labeled(_, l, _) when TupleEntry.label_unknown(e) =>
+                    Some(TypHash.of_string(Id.to_string(Label.rep_id(l))))
+                  | _ => None
+                  }
+                )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(hole_site(item)))
@@ -6691,8 +6708,8 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   | Stopped => false
   };
 
-let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
-  switch (Compare.types(More_precise, ctx, ty1, ty2)) {
+let is_more_precise = (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): bool =>
+  switch (Compare.types(~casts=labels_known, More_precise, ctx, ty1, ty2)) {
   | Yes(_) => true
   | No
   | Stopped => false

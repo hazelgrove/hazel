@@ -80,12 +80,17 @@ let each_pair = (~every, tuples: int => list(list(string)), check) =>
 let written = String.concat(~sep=", ");
 
 let line_up_all =
-    (~shared_holes=?, places: list(string), entries: list(string)) =>
-  TupleEntry.line_up_all(
-    ~shared_holes?,
-    List.map(places, ~f=place),
-    List.map(entries, ~f=entry),
-  );
+    (~shared_holes=false, places: list(string), entries: list(string)) => {
+  let ps = List.map(places, ~f=place);
+  /* A shared hole is a copy of one site. The independent case
+     draws two different sites, even at the same tuple position. */
+  let es =
+    List.map2_exn(List.zip_exn(places, entries), ps, ~f=((p, e), site) =>
+      shared_holes && String.equal(p, "?") && String.equal(e, "?")
+        ? site : entry(e)
+    );
+  TupleEntry.line_up_all(~shared_holes, ps, es);
+};
 let may_fit = (places, entries) =>
   switch (line_up_all(places, entries)) {
   | Fit(_)

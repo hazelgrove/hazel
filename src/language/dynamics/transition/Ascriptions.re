@@ -131,7 +131,7 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
    dropped.
 
-   VALID for good. Only the ids of signature holes matter to a cast,
+   VALID for good. Only the ids of label and signature holes matter to a cast,
    and the hash includes them. An embedded type has no aliases in it
    (StaticsBase.embedded_typ). */
 let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
@@ -972,7 +972,7 @@ type remembered =
    each time; the copies are fresh objects, and [by_hashes] recognizes them.
    Whether types meet, and the meet but for how a `?` in it came about, ignore an
    Unknown's provenance, as the hash does. The type of a refinement has the ids of
-   the first pair, which are temporary ones. */
+   the first pair, including the hole sites in the key. */
 let refinement = {
   let remembered =
     by_hashes((ty_con, ty) => {
@@ -1004,13 +1004,13 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   overrides(~first, ~last) ? None : Some(met);
 };
 
-/* Two equal-looking signatures can contain independently fillable
+/* Two equal-looking types can contain independently fillable
    holes. Omit a cast only when they also agree at the hole sites and
    the arguments visible there, as for an explicit sequence of casts. */
 let same_cast = (a, b) =>
   phys_equal(a, b)
   || Typ.fast_equal(a, b)
-  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+  && (!Typ.has_cast_hole(a) || Option.is_some(meet_for_good(a, b)));
 
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
@@ -1763,10 +1763,11 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
   };
 
 /* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
-   that asks for labels: a failed cast shows the labels asked for. d has to be finished: a cast goes into
-   the branches of an `if`, which would be cast again, and the call waits for a
-   label that is a hole. The call may also be stuck for another reason, and is
-   then left as it is, or its argument would be cast without end. */
+   that asks for labels. A failed cast shows the labels asked for. The argument
+   has to be finished because a cast goes into the branches of an `if`, which
+   would be cast again. The call waits for a label that is a hole. A call
+   stuck for another reason is left as it is, or its argument would be
+   cast without end. */
 let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
   let* ty = input_type(fn);
   if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)

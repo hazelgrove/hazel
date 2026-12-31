@@ -1762,39 +1762,42 @@ let at_unknown =
      );
 };
 
-/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
-   aliases. The cast's id derives from `d`'s, so that results are reused after an
-   edit.
+/* Cast `d` of type `t` to `ty`. The cast's id derives from `d`'s, so
+   that results are reused after an edit.
 
    Expanding `ty` (embedded_typ) can cost far more than the cast, so it is done
    once, for the first part that needs it: a rule that casts several parts to one
    type applies this to the type once and the result to each part. */
-let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+let cast_to = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
-  (d, t) =>
-    if (Typ.equal_up_to_aliases(ctx, ty, t)) {
-      d;
-    } else {
-      /* A failed meet can introduce `?` after the parts have been
-         checked, also inside the type of a list or a tuple. */
-      let operand =
-        at_unknown(ctx, ~ana=ty, d, t)
-        |> Option.value_map(~default=d, ~f=snd);
-      IdTagged.elab_ascription(
-        d,
-        Asc(operand, Lazy.force(expanded)): Exp.term,
-      );
-    };
+  (d, t) => {
+    /* A failed meet can introduce `?` after the parts have been
+       checked, also inside the type of a list or a tuple. */
+    let operand =
+      at_unknown(ctx, ~ana=ty, d, t) |> Option.value_map(~default=d, ~f=snd);
+    IdTagged.elab_ascription(
+      d,
+      Asc(operand, Lazy.force(expanded)): Exp.term,
+    );
+  };
+};
+
+let cast_unless_equal = (ctx, ty) => {
+  let cast = cast_to(ctx, ty);
+  (d, t) => Typ.equal_up_to_aliases(ctx, ty, t) ? d : cast(d, t);
 };
 
 /* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
    as cast_unless_equal is. */
-let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+let ascribe_with =
+    (cast, ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   switch (ty) {
   | Some({ term: Unknown(Internal), _ })
   | None => ((d, _) => d)
-  | Some(ty) => cast_unless_equal(ctx, ty)
+  | Some(ty) => cast(ctx, ty)
   };
+
+let ascribe = ascribe_with(cast_unless_equal);
 
 /* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
    `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
@@ -1806,7 +1809,9 @@ let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
 let rec ascribe_parts =
         (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
         : ((Exp.t, Typ.t) => Exp.t) => {
-  let whole = ascribe(ctx, Some(ty));
+  /* Use the one comparison below. Plain type equality would also
+     identify holes at different sites, undoing the cast check. */
+  let whole = ascribe_with(cast_to, ctx, Some(ty));
   let entries = ty =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
     | Entries(tys) => Some(tys)
@@ -1867,8 +1872,10 @@ let rec ascribe_parts =
 
 /* For the argument of a function that takes a `ty`: what says as much as that,
    or more, fits, as the callee takes it for of its parameter's type. */
-let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
-  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+let ascribe_input =
+    (~labels_known, ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast =
+    ascribe_parts(~fits=Typ.is_more_precise(~labels_known, ctx), ctx, ty);
   /* A parameter without a type is `?` to the callee. */
   let ana = Typ.synswitch_to_internal(ty);
   (d, t) => {
@@ -1877,6 +1884,8 @@ let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     cast(d, t);
   };
 };
+
+let ascribe_argument = ascribe_input(~labels_known=false);
 
 /* `cast` applied to `d`, of type `t`: the argument of a function, or an element
    of a list. `cast` can put its casts inside a tuple or parentheses, so in
@@ -2092,10 +2101,12 @@ let fixpoint =
     };
   /* An open label copied from the binder into a literal is the same
      hole. A whole-value cast would wait for the two holes to agree.
-     As for an argument, check the parts that still need a cast. */
+     As for an argument, check the parts that still need a cast.
+     A more precise label (including an explicit nonlabel) may be
+     different once the binder's hole is filled, so needs its cast. */
   let body =
     Typ.has_label_hole(whole)
-      ? ascribe_argument(ctx, whole, def, def_ty)
+      ? ascribe_input(~labels_known=true, ctx, whole, def, def_ty)
       : ascribe(ctx, Some(whole), def, def_ty);
   FixF(p, body, env);
 };

@@ -636,13 +636,10 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Every way to fill the label holes of a program, or, if they are [~one_hole], to
-   fill that. A fill that repeats a label leaves a mark, so what is said of it is
-   nothing. */
-let filling = (~one_hole=false, src: string): verdict => {
-  let fill =
-    one_hole
-      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
+/* Fill each label hole independently. A filling that repeats a
+   label has a mark, so the law says nothing about that filling. */
+let filling = (src: string): verdict => {
+  let fill = String.substr_replace_first(~pos=0);
   let rec fills = src =>
     switch (String.substr_index(src, ~pattern="?=")) {
     | None => [src]
@@ -909,6 +906,7 @@ let open_program = (entries): Gen.t(open_program) => {
       ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
+      "fix " ++ p1 ++ " -> $",
       fix(p1),
       fix(Printf.sprintf("(%s : %s)", p1, ty2)),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
@@ -2951,34 +2949,37 @@ let program_with_hole: Gen.t(string) = {
 };
 
 /* A value of a sum type, or a constructor that is still a function, cast through
-   `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have one at the same place, which is one hole,
-   and may differ in the entry beside it: in how it says that it has no label, or
-   in what is known of it. Most of the values do not have the label, so that only
-   their types say it. With whether the holes are one. */
-let sums_with_hole: Gen.t((bool, string)) = {
+   `?` to the sum with another label, or compared with a value of that
+   type. Most of the values do not show the label. Even two holes in
+   corresponding positions can be filled differently. */
+let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
     pick([
-      (false, "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      (false, "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      (true, "(?=Int)", "(?=Int)", "1", "(a=1)"),
+      ("(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
+      ("(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
+      ("(?=Int)", "(?=Int)", "1", "(a=1)"),
+      ("H", "H", "1", "(a=1)"),
     ]);
   let beside_a_hole = {
     let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
     let* e = entry;
     let* e' = entry;
     let* last = pick(["Bool", "?"]);
-    let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
+    /* An alias shares one written hole between both uses. */
+    let* shared = pick([true, false]);
+    let with_entry = e =>
+      shared
+        ? Printf.sprintf("(H ... (%s, %s))", e, last)
+        : Printf.sprintf("(?=Int, %s, %s)", e, last);
     Gen.return((
-      true,
       with_entry(e),
       with_entry(e'),
       "(1, 2, true)",
       "(a=1, 2, true)",
     ));
   };
-  let* (one_hole, from, to_, payload, labeled) =
+  let* (from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
   let s = "Got(" ++ payload ++ ")";
   let sum = {
@@ -3044,7 +3045,9 @@ let sums_with_hole: Gen.t((bool, string)) = {
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
+  let alias =
+    String.is_substring(use, ~substring="H") ? "type H = (?=Int) in " : "";
+  Gen.return(sums ++ alias ++ "type B(t) = + B(a=t) in " ++ use);
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -3536,18 +3539,16 @@ let tests = (
       ~enough=8,
       ~print=Fn.id,
       program_with_hole,
-      src =>
-      filling(src)
+      filling,
     ),
     law(
-      ~tries=4,
+      ~tries=2,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
-      ~print=snd,
+      ~print=Fn.id,
       sums_with_hole,
-      ((one_hole, src)) =>
-      filling(~one_hole, src)
+      filling,
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
@@ -4268,7 +4269,7 @@ let tests = (
       sums
       ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
     ),
-    gives("Got", sums ++ "let g : (?=Int) -> O((?=Int)) = Got in g"),
+    gives("Got", sums ++ "type H = (?=Int) in let g : H -> O(H) = Got in g"),
     gives(
       "Z",
       "type H = (?=Int) in "
@@ -4289,7 +4290,8 @@ let tests = (
     ),
     gives(
       "N",
-      sums ++ "let x : O((?=Int, ?)) = N in let y : O((?=Int, Int)) = x in y",
+      sums
+      ++ "type H(t) = (?=Int, t) in let x : O(H(?)) = N in let y : O(H(Int)) = x in y",
     ),
     test_case("Two casts that wait for one hole are one cast", `Quick, () =>
       switch (
@@ -4315,6 +4317,18 @@ let tests = (
       filling("fix (?=x, y) -> (1, 2)")
     ),
     waits(
+      "a hole in the body can be filled independently of a hole in the binder",
+      "fix (?=p0, p1) -> (?=true, 1)",
+    ),
+    waits(
+      "the binder's hole could select the other entry beside an explicit nonlabel",
+      "fix (?=x, y) -> (_=1, 2)",
+    ),
+    waits(
+      "the binder's hole could require another tuple around an explicit nonlabel",
+      "fix (?=x) -> (_=true)",
+    ),
+    waits(
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
@@ -4322,9 +4336,8 @@ let tests = (
       "equality with a constructor whose argument gains a label",
       "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
     ),
-    /* The exception to filling */
-    gives(
-      "N",
+    waits(
+      "the two holes in a constructor's types can be filled differently",
       sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y",
     ),
     waits(
