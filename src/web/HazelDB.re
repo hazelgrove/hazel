@@ -265,6 +265,7 @@ let save_offline = (key, value) => {
             |> Option.map(~f=journal_entry(~base=None)),
           )
         ) {
+        /* Browser errors are open-ended. Any failed read leaves ownership unknown. */
         | _ => false
         };
       if (ours) {
