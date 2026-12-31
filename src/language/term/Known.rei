@@ -25,6 +25,9 @@ let is_a_hole: typ => bool;
    where there is none of a name, and it is the first by the names. */
 let any_name: string;
 
+/* A thing without a path, of whose parts this is known. */
+let of_parts: Grammar.known_parts(IdTagged.IdTag.t) => t;
+
 /* Nothing is kept of parts of which nothing is known. */
 let entries: list(t) => t;
 let members: list((string, t)) => t;

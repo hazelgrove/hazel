@@ -71,6 +71,57 @@ let entries_of = (ctx, ty) =>
   /* Only tuples have entries. */
   | _ => None
   };
+let result_in = (ctx, ty) =>
+  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  | Arrow(_, ty) => Some((ctx, ty))
+  | Poly(params, ty) =>
+    let (ctx, _, ty) = Typ.under_binder(ctx, params, ty);
+    Some((ctx, ty));
+  /* No other type is a function's. */
+  | _ => None
+  };
+let entry_in = (i, ctx, ty) =>
+  Option.bind(entries_of(ctx, ty), ~f=List.nth(_, i))
+  |> Option.map(~f=ty => (ctx, ty));
+let element_in = (ctx, ty) =>
+  switch (Typ.term_of(Typ.head(ctx, ty))) {
+  | List(ty) => Some((ctx, ty))
+  /* No other type has elements. */
+  | _ => None
+  };
+
+/* What is known of the parts of a thing of type [ty] that are a [This] of their own,
+   in the form that [parts] has: [f] of the type of each, in its scope, and of how to
+   find it in what is known of such a thing. */
+let own_parts =
+    (
+      ~f: (Ctx.t, Typ.t, Known.t => Known.t) => Known.t,
+      ctx,
+      ty,
+      parts: Grammar.known_parts(IdTagged.IdTag.t),
+    )
+    : Known.t => {
+  let one = (made, typ_in, part) =>
+    Option.value_map(
+      typ_in(ctx, ty), ~default=Known.nothing, ~f=((ctx, ty)) =>
+      made(f(ctx, ty, part))
+    );
+  switch (parts) {
+  | Entries(_) =>
+    switch (entries_of(ctx, ty)) {
+    | Some(tys) =>
+      Known.entries(
+        List.mapi(tys, ~f=(i, ty) => f(ctx, ty, Known.entry(_, i))),
+      )
+    | None => Known.nothing
+    }
+  | Result(_) => one(Known.result, result_in, Known.result_of)
+  | Elements(_) => one(Known.elements, element_in, Known.element_of)
+  /* The members are parts of the module itself. */
+  | Members(_)
+  | Nothing => Known.nothing
+  };
+};
 
 let rec ascribed = (ctx, ty, k: Known.t): Known.t => {
   let hides = Typ.hides_members(ctx, ty);
@@ -219,19 +270,87 @@ let is_direct = (~made: list(place), ~is_second_name, place) => {
 type nearness = int;
 let not_named: nearness = 0;
 
-/* Where a type stands: in signatures, the innermost first, each with its place in
-   the result if it is the type of a part of that. [this]: for what is known of the
-   result, how near a place is that is named from [This]. */
+/* A part of the result that is a [This] of its own, or the whole. It has a name in
+   [scope], [self], at which its type is read, and [places] are those in it. */
+type part = {
+  self: TyVar.t,
+  scope: Ctx.t,
+  places: list((Typ.t, place)),
+};
+let part_in = (~inside=?, ctx, typ, k): part => {
+  let self =
+    switch (inside) {
+    | None => TyVar.at("", PathRoot(Id.invalid))
+    | Some({ self, _ }) =>
+      TyVar.at(TyVar.written(self) ++ "'", PathRoot(Id.invalid))
+    };
+  {
+    self,
+    scope:
+      Ctx.extend(
+        ctx,
+        VarEntry({
+          name: self,
+          id: Id.invalid,
+          typ,
+          custom_statics: None,
+          known: k,
+        }),
+      ),
+    places: places(ctx, k),
+  };
+};
+let path_in = ({ self, _ }: part, place) =>
+  Typ.project(~last=ModuleStep, Typ.temp(Var(self)), place);
+let typ_in = (part, place) =>
+  Typ.path_value_type(part.scope, path_in(part, place));
+
+/* Where a type stands that is the type of a thing in the result, of which this is
+   known. */
+type spot = {
+  part,
+  place,
+  known: Known.t,
+};
+let whole = (part, known) => {
+  part,
+  place: [],
+  known,
+};
+let member_of = ({ part, place, known }, name) => {
+  part,
+  place: place @ [name],
+  known: Known.member(known, name),
+};
+/* What a function gives there, an entry or an element: a part of its own. */
+let part_of = ({ part: inside, place, known }, typ_of_part, known_of_part) => {
+  let k = known_of_part(known);
+  if (Known.is_nothing(k)) {
+    None;
+  } else {
+    typ_in(inside, place)
+    |> Option.bind(~f=typ_of_part(inside.scope))
+    |> Option.map(~f=((ctx, typ)) =>
+         whole(part_in(~inside, ctx, typ, k), k)
+       );
+  };
+};
+
+/* What is around a type: signatures, the innermost first, each with its spot if it is
+   the type of a thing in the result, and the parts of the result that it stands in.
+   [this]: for what is known of a part, how near a place is that is named from
+   [This]. */
 type around = {
-  signatures: list(option(place)),
+  signatures: list(option(spot)),
+  parts: list(part),
   this: place => nearness,
 };
 
-/* The member at [place], or its type T: as the nearest signature around names it that
-   has the place, `ζ′.K` inside of the one that stands at the front of it, or from
-   [This]. */
+/* The member at [place] in [part], or its type T: as the nearest signature around names
+   it that has the place, `ζ′.K` inside of the one that stands at the front of it, or
+   from [This]. */
 let named_within =
-    ({ signatures, this }: around, ~typ=?, place)
+    ({ signatures, this, _ }: around, ~typ=?, part, place)
     : option((nearness, Typ.t)) => {
   let owner_and_type = owner =>
     switch (typ) {
@@ -271,7 +390,9 @@ let named_within =
     ));
   } else {
     List.find_mapi(signatures, ~f=(up, at) =>
-      Option.bind(at, ~f=at => after(at, place))
+      Option.bind(at, ~f=at =>
+        TyVar.equal(at.part.self, part.self) ? after(at.place, place) : None
+      )
       |> in_signature(up)
       |> Option.map(~f=name => (List.length(signatures) - up, name))
     );
@@ -315,7 +436,6 @@ let from_inside = (ctx, ~ana) => {
 
    A tuple's entries, a result and an element know only of themselves. */
 let rec join = (~joining: Typ.joining, ctx, typ, ks: list(Known.t)): Known.t => {
-  let below = join(~joining, ctx);
   let joined = (ctx, paths) => {
     let (holes, paths) = List.partition_tf(paths, ~f=Known.is_a_hole);
     let part = (t, u) =>
@@ -356,27 +476,10 @@ let rec join = (~joining: Typ.joining, ctx, typ, ks: list(Known.t)): Known.t => 
         }
       )
     ) {
-    | Some(Entries(_)) =>
-      switch (entries_of(ctx, typ)) {
-      | Some(tys) =>
-        Known.entries(
-          List.mapi(tys, ~f=(i, ty) => below(ty, each(Known.entry(_, i)))),
-        )
-      | None => Known.nothing
-      }
-    | Some(Result(_)) =>
-      switch (Typ.term_of(Typ.head(ctx, typ))) {
-      | Arrow(_, ty)
-      | Poly(_, ty) => Known.result(below(ty, each(Known.result_of)))
-      /* No other type is a function's. */
-      | _ => Known.nothing
-      }
-    | Some(Elements(_)) =>
-      switch (Typ.term_of(Typ.head(ctx, typ))) {
-      | List(ty) => Known.elements(below(ty, each(Known.element_of)))
-      /* No other type has elements. */
-      | _ => Known.nothing
-      }
+    | Some((Entries(_) | Result(_) | Elements(_)) as parts) =>
+      own_parts(ctx, typ, parts, ~f=(ctx, ty, part) =>
+        join(~joining, ctx, ty, each(part))
+      )
     | Some(Members(_)) => join_members(~joining, ~joined, ctx, typ, ks)
     | Some(Nothing)
     | None => Known.nothing
@@ -690,34 +793,22 @@ let bind = (~ctx, ~scope, names) =>
    depends on where the type stands and on the members of the signatures around it,
    and not on where a name ended or on what is outside.
 
+   This holds below a result, an entry and an element as well ([part]): what a function
+   gives has a member that is `n` at every call, `fun n -> fun i -> {module K = n; …}`.
+
    [own]: the hidden names that have ended. [thing]: a path in which the names of
    members stand for these. */
-let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
-  let places = places(ctx, k);
-  let self = TyVar.at("", PathRoot(Id.invalid));
-  let scope =
-    Ctx.extend(
-      ctx,
-      VarEntry({
-        name: self,
-        id: Id.invalid,
-        typ: whole,
-        custom_statics: None,
-        known: k,
-      }),
-    );
-  let at = place =>
-    Typ.project(~last=ModuleStep, Typ.temp(Var(self)), place);
-  let head_at = place =>
-    Option.map(Typ.path_value_type(scope, at(place)), ~f=ty =>
-      Typ.term_of(Typ.head(scope, ty))
+let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
+  let head_at = (part, place) =>
+    Option.map(typ_in(part, place), ~f=ty =>
+      Typ.term_of(Typ.head(part.scope, ty))
     );
   /* The places where a thing is itself, or as a member of what is there. A place that
      is `•` can be where it is. */
-  let rec places_of = (path: Typ.t): list((place, choice)) => {
+  let rec places_of = (part, path: Typ.t): list((place, choice)) => {
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
     let here =
-      List.filter_map(places, ~f=((p, place)) =>
+      List.filter_map(part.places, ~f=((p, place)) =>
         if (Known.is_a_hole(p)) {
           Some((place, Open));
         } else {
@@ -725,7 +816,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
         }
       );
     let has = (name, place) =>
-      switch (head_at(place)) {
+      switch (head_at(part, place)) {
       | Some(Unknown(_)) => true
       | Some(Sig(s)) =>
         let items = Sig.items(s);
@@ -736,7 +827,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
       };
     switch (path.term) {
     | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
-      List.filter_map(places_of(p), ~f=((place, is)) =>
+      List.filter_map(places_of(part, p), ~f=((place, is)) =>
         switch (is) {
         | Open when !has(name, place) => None
         | _ => Some((place @ [name], is))
@@ -750,12 +841,12 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
     | _ => here
     };
   };
-  let takes_argument = (fn, place) =>
+  let takes_argument = (fn, { scope, _ } as part, place) =>
     switch (
       Option.map(Typ.path_value_type(scope, fn), ~f=ty =>
         Typ.term_of(Typ.head(scope, ty))
       ),
-      Typ.path_value_type(scope, at(place)),
+      typ_in(part, place),
     ) {
     | (Some(Arrow(expected, _)), Some(given)) =>
       let (fit, by_a_hole) =
@@ -763,7 +854,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
           ~seal=false,
           ~holes=Sig.no_holes,
           scope,
-          Known.at(at(place)),
+          Known.at(path_in(part, place)),
           given,
           expected,
         );
@@ -773,10 +864,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
     };
   /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
      through its module is a definition, and is shown by the same one. A `?` can be T. */
-  let shows = (path, name, place) => {
-    let member = Typ.project(at(place), [name]);
+  let shows = (path, name, { scope, _ } as part, place) => {
+    let member = Typ.project(path_in(part, place), [name]);
     let is_hole = ty => Typ.is_unknown(Typ.head(scope, ty));
-    switch (head_at(place)) {
+    switch (head_at(part, place)) {
     | Some(Unknown(_)) => Open
     | Some(Sig(s)) when !Sig.has_type(Sig.members(Sig.items(s)), name) =>
       Sig.holes(Sig.items(s)).types ? Open : Is_not
@@ -797,20 +888,23 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
     };
   };
   let lost = ref([]);
-  /* The first of these places in the nearest signature that is not a no, as it is called
-     there. */
-  let nearest = (around, ~typ=?, ~is, places) => {
+  /* The first place of a thing in the nearest signature that is not a no, as it is
+     called there. */
+  let nearest = (around, ~typ=?, ~is, path) => {
     let named =
-      List.filter_map(places, ~f=((place, choice)) =>
-        Option.map(named_within(around, ~typ?, place), ~f=((near, name)) =>
-          (near, name, place, choice)
+      List.concat_map(around.parts, ~f=part =>
+        List.filter_map(places_of(part, path), ~f=((place, choice)) =>
+          Option.map(
+            named_within(around, ~typ?, part, place), ~f=((near, name)) =>
+            (near, name, () => is(part, place), choice)
+          )
         )
       )
       |> List.stable_sort(~compare=((a, _, _, _), (b, _, _, _)) =>
            Int.compare(b, a)
          );
-    List.find_map(named, ~f=((near, name, place, choice)) =>
-      switch (and_(choice, () => is(place))) {
+    List.find_map(named, ~f=((near, name, is, choice)) =>
+      switch (and_(choice, is)) {
       | Is => Some((near, name))
       | Is_not => None
       | Open => Some((near, hole))
@@ -824,7 +918,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
     | None => by_parts
     };
   let rec in_type =
-          (~found=ref(not_named), around, place: option(place), ty: Typ.t)
+          (~found=ref(not_named), around, spot: option(spot), ty: Typ.t)
           : Typ.t =>
     if (!speaks_of(own, thing(ty))) {
       ty;
@@ -843,14 +937,14 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
         let owner =
           Typ.needs_owner(owner) ? owner : by_first_name(ctx, owner);
         let direct =
-          places_of(owner)
-          |> nearest(around, ~typ=name, ~is=shows(thing(ty), name));
+          nearest(around, ~typ=name, ~is=shows(thing(ty), name), owner);
         /* `F(n).T`: what F gives shows it, at a member that is n. */
         let (near, member) =
           nearer(
             direct,
             {
-              let (near, owner) = of_path(around, ~takes=_ => Is_not, owner);
+              let (near, owner) =
+                of_path(around, ~takes=(_, _) => Is_not, owner);
               (near, Typ.project(owner, [name]));
             },
           );
@@ -862,29 +956,98 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
       | Sig(Closed(items)) =>
         let around = {
           ...around,
-          signatures: [place, ...around.signatures],
+          signatures: [spot, ...around.signatures],
         };
         let of_item = item => {
-          let place =
-            switch (place, Sig.declared_value(item)) {
-            | (Some(place), Some((name, _))) => Some(place @ [name])
+          let spot =
+            switch (spot, Sig.declared_value(item)) {
+            | (Some(spot), Some((name, _))) => Some(member_of(spot, name))
             | (Some(_) | None, _) => None
             };
-          Sig.map_typ(in_type(~found, around, place), item);
+          Sig.map_typ(in_type(~found, around, spot), item);
         };
         {
           ...ty,
           term: Sig(Closed(ClosedSig.map(of_item, items))),
         };
       | Parens(_)
-      | Projector(_) => TypWalk.map_parts(in_type(~found, around, place), ty)
+      | Projector(_) => TypWalk.map_parts(in_type(~found, around, spot), ty)
+      /* The parts that a thing of this type has: in them it goes on. */
+      | Arrow(argument, result) => {
+          ...ty,
+          term:
+            Arrow(
+              in_type(~found, around, None, argument),
+              in_part(
+                ~found,
+                around,
+                spot,
+                result_in,
+                Known.result_of,
+                result,
+              ),
+            ),
+        }
+      | Poly(params, result) => {
+          ...ty,
+          term:
+            Poly(
+              params,
+              in_part(
+                ~found,
+                around,
+                spot,
+                result_in,
+                Known.result_of,
+                result,
+              ),
+            ),
+        }
+      | List(element) => {
+          ...ty,
+          term:
+            List(
+              in_part(
+                ~found,
+                around,
+                spot,
+                element_in,
+                Known.element_of,
+                element,
+              ),
+            ),
+        }
+      | Prod(entries) =>
+        let of_entry = i =>
+          in_part(~found, around, spot, entry_in(i), Known.entry(_, i));
+        {
+          ...ty,
+          term:
+            Prod(List.mapi(entries, ~f=i => TupleEntry.map(of_entry(i)))),
+        };
+      /* No thing of another type has a part with a type that is written in it. */
       | _ => TypWalk.map_parts(in_type(~found, around, None), ty)
+      };
+    }
+  and in_part = (~found, around, spot, typ_of_part, known_of_part, ty) =>
+    if (!speaks_of(own, thing(ty))) {
+      ty;
+    } else {
+      switch (Option.bind(spot, ~f=part_of(_, typ_of_part, known_of_part))) {
+      | None => in_type(~found, around, None, ty)
+      | Some({ part, _ } as spot) =>
+        let around = {
+          ...around,
+          parts: [part, ...around.parts],
+        };
+        in_type(~found, around, Some(spot), ty);
       };
     }
   /* [path] with a member for each part of it that is one of [own] or made from it: the
      first that [takes] holds of, as an argument the first that its function takes. A
      part for which there is none stays. */
-  and of_path = (around, ~takes=_ => Is, path: Typ.t): (nearness, Typ.t) => {
+  and of_path =
+      (around, ~takes=(_, _) => Is, path: Typ.t): (nearness, Typ.t) => {
     let go = of_path(around);
     /* `P(•) = •`, and so on. */
     let rebuilt = (near, ~is_open, step): (nearness, Typ.t) => (
@@ -900,11 +1063,11 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
       (not_named, path);
     } else {
       nearer(
-        places_of(path) |> nearest(around, ~is=takes),
+        nearest(around, ~is=takes, path),
         switch (path.term) {
         /* A member of what has a place itself was looked at already. */
         | Path(Select(p, kind, name)) =>
-          let (near, p) = go(~takes=_ => Is_not, p);
+          let (near, p) = go(~takes=(_, _) => Is_not, p);
           rebuilt(near, ~is_open=Known.is_a_hole(p), Select(p, kind, name));
         | Path(Call(f, x)) =>
           let (near_f, new_f) = go(f);
@@ -929,13 +1092,17 @@ let naming = (ctx, ~own, ~thing=Fun.id, k, whole) => {
       );
     };
   };
-  (scope, at, in_type, of_path, lost);
-};
-
-/* The place of the whole, in no signature. */
-let nowhere = {
-  signatures: [],
-  this: _ => not_named,
+  let of_whole = (part, k, ty) =>
+    in_type(
+      {
+        signatures: [],
+        parts: [part],
+        this: _ => not_named,
+      },
+      Some(whole(part, k)),
+      ty,
+    );
+  (of_whole, of_path, lost);
 };
 
 /* RULE (the page, §6, members). A module that is written out says `m : ρ@m′` of each
@@ -964,8 +1131,8 @@ let of_members = (ctx, ~siblings, k: Known.t, ty) => {
       }
     );
   let closed = Typ.bind_paths(~siblings);
-  let (_, _, in_type, _, _) = naming(ctx, ~own, ~thing, k, closed(ty));
-  closed(in_type(nowhere, Some([]), ty));
+  let (in_type, _, _) = naming(ctx, ~own, ~thing, ());
+  closed(in_type(part_in(ctx, closed(ty), k), k, ty));
 };
 
 type lost = {
@@ -977,7 +1144,7 @@ type ending = {
   known: Known.t,
 };
 
-let result = (~ctx, ~ana, ~expected, ~typ as whole, k: Known.t): ending => {
+let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => {
   let from_inside = from_inside(ctx, ~ana);
   let own_in = tys =>
     List.concat_map(tys, ~f=TypWalk.hidden_in) |> names |> from_inside;
@@ -986,8 +1153,9 @@ let result = (~ctx, ~ana, ~expected, ~typ as whole, k: Known.t): ending => {
     if (List.is_empty(own)) {
       (ty, None);
     } else {
-      let (scope, _, in_type, _, lost) = naming(ctx, ~own, k, ty);
-      let ty = in_type(nowhere, Some([]), ty);
+      let (in_type, _, lost) = naming(ctx, ~own, ());
+      let { scope, _ } as part = part_in(ctx, ty, k);
+      let ty = in_type(part, k, ty);
       let needed = {
         let s = Definition.scope(scope);
         Definition.needs(s, Definition.of_typ(s, ty))
@@ -1042,12 +1210,9 @@ let result = (~ctx, ~ana, ~expected, ~typ as whole, k: Known.t): ending => {
      ([is_direct]). What has no place is forgotten. */
   let known = {
     let own = own_in(Known.paths(k));
-    if (List.is_empty(own)) {
-      k;
-    } else {
-      let (scope, at, _, of_path, _) = naming(ctx, ~own, k, whole);
-      let places = places(ctx, k);
-      let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
+    let (_, of_path, _) = naming(ctx, ~own, ());
+    let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
+    let rec of_part = ({ scope, places, _ } as part, k) => {
       let is_second_name = place =>
         switch (List.find(places, ~f=((_, at)) => same_place(at, place))) {
         | Some((path, _)) =>
@@ -1062,12 +1227,12 @@ let result = (~ctx, ~ana, ~expected, ~typ as whole, k: Known.t): ending => {
       let is_direct = is_direct(~made, ~is_second_name);
       let in_this = this => {
         signatures: [],
+        parts: [part],
         this,
       };
       /* A thing of another form is another one, as a number and a module are. */
-      let can_be = (way, place) => {
-        let typ = place => Typ.path_value_type(scope, at(place));
-        switch (typ(List.rev(way)), typ(place)) {
+      let can_be = (place, _, other) =>
+        switch (typ_in(part, place), typ_in(part, other)) {
         | (Some(a), Some(b)) =>
           Typ.is_module(scope, a)
           && Typ.is_module(scope, b)
@@ -1075,64 +1240,73 @@ let result = (~ctx, ~ana, ~expected, ~typ as whole, k: Known.t): ending => {
             ? Is : Is_not
         | (Some(_) | None, _) => Is
         };
-      };
       let thing = in_this(place => is_direct(place) ? 2 : 1);
-      let part = in_this(place => is_direct(place) ? 1 : not_named);
-      let rec go = (way, k: Known.t): Known.t => {
+      let piece = in_this(place => is_direct(place) ? 1 : not_named);
+      let rec go = ({ place, known: k, _ }: spot): Known.t => {
         let here =
-          Typ.project(
-            ~last=ModuleStep,
-            Typ.temp(Path(This)),
-            List.rev(way),
-          );
+          Typ.project(~last=ModuleStep, Typ.temp(Path(This)), place);
         let at =
           Option.bind(k.at, ~f=path =>
             if (!speaks_of(own, path)) {
               Some(path);
             } else {
               let path = by_first_name(ctx, path);
-              let (_, name) = of_path(thing, ~takes=can_be(way), path);
+              let (_, name) = of_path(thing, ~takes=can_be(place), path);
               let name =
                 if (!Typ.equal(name, here)) {
                   Some(name);
-                } else if (List.is_empty(way)) {
+                } else if (List.is_empty(place)) {
                   None;
                 } else {
-                  Some(snd(of_path(part, ~takes=_ => Is_not, path)));
+                  Some(snd(of_path(piece, ~takes=(_, _) => Is_not, path)));
                 };
               Option.filter(name, ~f=name => !speaks_of(own, name));
             }
           );
-        let parts =
+        let made =
           switch (k.parts) {
           | Members(ks) =>
             Known.members(
               List.map(ks, ~f=((name, k)) =>
-                (name, go([name, ...way], k))
+                (
+                  name,
+                  go({
+                    part,
+                    place: place @ [name],
+                    known: k,
+                  }),
+                )
               ),
-            ).
-              parts
-          | Nothing
-          | Entries(_)
-          | Result(_)
-          | Elements(_) =>
-            /* No place is in what is a [This] of its own. */
-            Known.map(
-              ~f=path => Option.some_if(!speaks_of(own, path), path),
-              {
-                at: None,
-                parts: k.parts,
-              },
-            ).
-              parts
+            )
+          | (Entries(_) | Result(_) | Elements(_)) as parts
+              when
+                List.exists(
+                  Known.paths(Known.of_parts(parts)),
+                  ~f=speaks_of(own),
+                ) =>
+            Option.value_map(
+              typ_in(part, place), ~default=Known.nothing, ~f=ty =>
+              own_parts(
+                scope,
+                ty,
+                parts,
+                ~f=(ctx, ty, known_of_part) => {
+                  let k = known_of_part(Known.of_parts(parts));
+                  of_part(part_in(~inside=part, ctx, ty, k), k);
+                },
+              )
+            )
+          | (Entries(_) | Result(_) | Elements(_) | Nothing) as parts =>
+            Known.of_parts(parts)
           };
         {
           at,
-          parts,
+          parts: made.parts,
         };
       };
-      go([], k);
+      go(whole(part, k));
     };
+    List.is_empty(own) ? k : of_part(part_in(ctx, typ_of_all, k), k);
   };
   {
     typ,
