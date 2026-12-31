@@ -3404,14 +3404,23 @@ let gets_every_label = ({ program, expected }: under_names): verdict =>
 
 /* PROPERTY. Where a pattern asks a value for labels that it does not have, a cast
    that failed shows them. The only error is that a case may be missing. */
-let shows_labels_asked_for = (src: string): verdict => {
+let shows_labels_asked_for = ((src, expected)): verdict => {
   let (map, elab) = statics(parse_exp(src));
   if (has_errors(~missing=true, map)) {
     Fails(Printf.sprintf("`%s` has errors", src));
   } else {
     let v = evaluate(elab);
-    shows_why(v)
-      ? Holds : Fails(Printf.sprintf("`%s` gives %s", src, show(v)));
+    switch (Final.observe(map, v)) {
+    | {
+        status: Indeterminate(Failed_cast),
+        required: [(_, Failed_ascription({ term: Prod(fields), _ }))],
+      }
+        when
+          Poly.equal(List.map(fields, ~f=TupleEntry.label_status), expected) =>
+      Holds
+    /* A waiting match or an unrelated cast does not explain these programs. */
+    | _ => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
+    };
   };
 };
 
@@ -3527,22 +3536,33 @@ let under_names: Gen.t(under_names) = {
 
 /* Labels asked of a value alone, in a list, in a tuple, and in both. `(a=_)` is
    left out: `(b=1)` is the entry a of it. */
-let asking_for_labels: list(string) =
+let asking_for_labels = {
+  let programs = (pat, value, labels) => [
+    (
+      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, value),
+      labels,
+    ),
+    (
+      Printf.sprintf("let v : ? = %s in let %s = v in 1", value, pat),
+      labels,
+    ),
+  ];
+  let listed = x => "[" ++ x ++ "]";
+  let cases = ((pat, value, second)) => {
+    let labels = [TupleEntry.Named("a"), second];
+    let both = (pat, value) =>
+      programs(pat, value, labels)
+      @ programs(listed(pat), listed(value), labels);
+    both(pat, value) @ both("(" ++ pat ++ ", _)", "(" ++ value ++ ", 3)");
+  };
   List.concat_map(
     [
-      ("(a=_, b=_)", "(1, 2)"),
-      ("(a=_, _=_)", "(b=1, 2)"),
-      ("[(a=_, b=_)]", "[(1, 2)]"),
-      ("[(a=_, _=_)]", "[(b=1, 2)]"),
-      ("((a=_, b=_), _)", "((1, 2), 3)"),
-      ("[((a=_, b=_), _)]", "[((1, 2), 3)]"),
+      ("(a=_, b=_)", "(1, 2)", TupleEntry.Named("b")),
+      ("(a=_, _=_)", "(b=1, 2)", TupleEntry.NoLabel),
     ],
-    ~f=((pat, value)) =>
-    [
-      Printf.sprintf("let f = fun %s -> 1 in (f : ?)(%s)", pat, value),
-      Printf.sprintf("let v : ? = %s in let %s = v in 1", value, pat),
-    ]
+    ~f=cases,
   );
+};
 
 let tests = (
   "LabelSoundness",
