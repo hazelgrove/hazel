@@ -136,6 +136,8 @@ let matches = (env, x: EvalObj.t) => {
       /* Cleanup itself is always hidden by should_hide_step_kind. Only
          ancestors can acquire residues on the way to this leaf. */
       | Mark when complete_filter => (s, None)
+      /* With no active patterns lookup cannot add a residue or change
+         visibility, regardless of the frame. */
       | _ when List.is_empty(flt) => (s, None)
       | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
       };
