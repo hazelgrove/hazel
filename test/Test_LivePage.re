@@ -162,8 +162,7 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
           ExercisesMode.StoreExerciseKey.load(),
         exercise_data: [],
       }
-      |> ExercisesMode.Store.sexp_of_exercise_export
-      |> Sexplib.Sexp.to_string,
+      |> ExercisesMode.Store.write_export,
     tutorial:
       {
         TutorialsMode.Model.cur_exercise:

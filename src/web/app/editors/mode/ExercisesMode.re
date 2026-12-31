@@ -1,5 +1,4 @@
 open Util;
-open Poly;
 
 /* This file handles the pagenation of Exercise Mode, and switching between
    exercises. CodeExerciseMode.re / DerivationExerciseMode.re /
@@ -247,12 +246,16 @@ module Store = {
     )
     |> List.iter(~f=save_exercise);
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type exercise_export = Model.persistent;
-  let sexp_of_exercise_export =
-    ExportFormat.write_sexp(sexp_of_exercise_export);
-  let exercise_export_of_sexp =
-    ExportFormat.read_sexp(exercise_export_of_sexp);
+  let write_export = saved =>
+    ExportFormat.write_sexp(Model.sexp_of_persistent, saved)
+    |> Sexplib.Sexp.to_string;
+
+  /* Check the version, then read the keys before decoding answers so
+     import and grading can identify an unreadable exercise. */
+  let read_export = data =>
+    data
+    |> Sexplib.Sexp.of_string
+    |> ExportFormat.read_sexp(Model.entries_of_sexp(Fn.id));
 
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreExerciseKey.load();
@@ -306,47 +309,37 @@ module Store = {
           ExerciseSettings.exercises,
         ),
     }
-    |> sexp_of_exercise_export
-    |> Sexplib.Sexp.to_string;
+    |> write_export;
   };
 
-  let prepare_import = (data, ~exercise_specs) => {
-    /* Each exercise has its own store entry. A value that no longer
-       decodes must leave the other exercises and modes importable. */
-    let decode = sexp =>
-      try(Some(Model.persistent_exercise_of_sexp(sexp))) {
-      | Sexplib.Conv.Of_sexp_error(_) => None
-      };
-    let exercise_export =
-      data
-      |> Sexplib.Sexp.of_string
-      |> ExportFormat.read_sexp(Model.entries_of_sexp(decode));
+  /* A nested decoder such as Id.t_of_sexp can raise its own exception. */
+  let decode_exercise = sexp =>
+    Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
+    |> Result.ok;
+
+  /* Import All validates the file before saving the page. Apply the
+     answers only after the imported settings are available. */
+  let import = (~report=print_endline, data, ~exercise_specs) => {
+    let exercise_export = read_export(data);
     (~settings, ~instructor_mode) => {
       StoreExerciseKey.save(exercise_export.cur_exercise);
-      List.iter(
-        ~f=
-          ((key, value)) => {
-            let n =
-              List.findi(exercise_specs, ~f=(_, spec) =>
-                Model.id_of_spec(spec) == key
-              )
-              |> Option.value_exn
-              |> fst;
-            let spec = List.nth_exn(exercise_specs, n);
-            save_exercise(
-              value
-              |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+      List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
+        switch (decode_exercise(value)) {
+        | None =>
+          report("Could not import exercise " ++ Id.to_string(key) ++ ".")
+        | Some(value) =>
+          let spec =
+            List.find_exn(exercise_specs, ~f=spec =>
+              Id.equal(Model.id_of_spec(spec), key)
             );
-          },
-        List.filter_map(exercise_export.exercise_data, ~f=((key, value)) =>
-          Option.map(value, ~f=v => (key, v))
-        ),
+          save_exercise(
+            value
+            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+          );
+        }
       );
     };
   };
-
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
-    prepare_import(data, ~exercise_specs, ~settings, ~instructor_mode);
 
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();

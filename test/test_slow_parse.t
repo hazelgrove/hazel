@@ -35,13 +35,30 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   > write("old.json", data);
   > write("wrong.json", {format: 0, data});
   > write("old-exercise.json", {format: 1, data});
-  > data.exercise = "((format 1)(data " + exercise + "))";
-  > write("submission.json", {format: 1, data})'
+  > const submission = answers => ({format: 1, data: {...data,
+  >   exercise: "((format 1)(data " + answers + "))"}});
+  > write("submission.json", submission(exercise));
+  > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
+  > write("mixed.json", submission(exercise.trimEnd().slice(0, -3) + bad + ")))"))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
+
+Neither grader may issue a partial grade when a later exercise is unreadable.
+The first answer would warn on evaluation, so only the refusal should appear.
+
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json mixed.json >partial
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ test ! -s partial
+  $ echo unchanged > result
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report mixed.json --output result
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ cat result
+  unchanged
 
 Both grading commands must refuse old formats before opening the output.
 

@@ -598,10 +598,10 @@ module Session = {
           ~settings=settings.core,
           ~instructor_mode=false,
         )
-        |> Sexplib.Sexp.of_string
-        |> ExercisesMode.Store.exercise_export_of_sexp;
-      switch (List.Assoc.find_exn(file.exercise_data, id, ~equal=Id.equal)) {
-      | PTheorem(saved) =>
+        |> ExercisesMode.Store.read_export;
+      let raw = List.Assoc.find_exn(file.exercise_data, id, ~equal=Id.equal);
+      switch (ExercisesMode.Store.decode_exercise(raw)) {
+      | Some(PTheorem(saved)) =>
         check(option(string), "no local title", None, saved.title);
         proved("student export", reopen(exercise, saved));
       | _ => fail("expected theorem")
