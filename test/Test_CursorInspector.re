@@ -1392,6 +1392,37 @@ let collapse_selection = (~set_summary, observed) => {
   );
 };
 
+/* Select All at EOF must read the inspector even if the caret stays put. */
+let select_at_end = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  List.iter(Test_EditSequence.type_keys("let x : Int = if true then"), ~f=k =>
+    send(k)
+  );
+  let hole = draw();
+  check(
+    bool,
+    "fillable",
+    true,
+    String.is_substring(hole, ~substring="Fillable"),
+  );
+  check(
+    bool,
+    "expected type",
+    true,
+    String.is_substring(hole, ~substring="Int"),
+  );
+  send(Edit(Select(All)));
+  let selected = draw();
+  let (reads, writes, text) = observed();
+  check(pair(int, int), "one announcement", (1, 1), (reads, writes));
+  check(
+    bool,
+    "selected inspector",
+    true,
+    !String.is_empty(selected) && String.is_suffix(text, ~suffix=selected),
+  );
+};
+
 let delimiters = (~set_summary, observed) => {
   let (send, draw, _) = cursor_page(set_summary);
   send(Edit(Paste("(1, 2)")));
@@ -1511,6 +1542,9 @@ let tests = (
     ),
     test_case("collapsing a selection reveals a hole", `Quick, () =>
       with_status(collapse_selection)
+    ),
+    test_case("select all reads the inspector at EOF", `Quick, () =>
+      with_status(select_at_end)
     ),
     test_case("both ends of one tile", `Quick, () => with_status(delimiters)),
     test_case("equal errors on different terms", `Quick, () =>
