@@ -15,6 +15,8 @@ import sys
 import tempfile
 import time
 
+from coverage_diff import changed_hunks
+
 
 OPAM = ["opam", "exec", "--switch=hazel-js-upgrade", "--"]
 SCRIPT = Path(__file__).resolve()
@@ -37,75 +39,14 @@ def steve(cpu, mem, *cmd, **kw):
 
 
 def changes(base, head, only):
-    # Keep both sides of renames in the pathspec. A pathspec with just the
-    # new name makes git show the entire file as newly added.
-    names = git("diff", "--name-status", "-z", "-M", "--diff-filter=AMR",
-                base, head, "--").split("\0")
     result = {}
-    fields = iter(names[:-1])
-    for status in fields:
-        paths = [next(fields), next(fields)] if status.startswith("R") else [next(fields)]
-        path = paths[-1]
-        if not path.startswith("src/") or not path.endswith((".re", ".ml")):
+    for path, hunks in changed_hunks(base, head).items():
+        if not path.endswith((".re", ".ml")) or (only and path not in only):
             continue
-        if only and path not in only:
-            continue
-        if git("check-attr", "-z", "linguist-generated", "--", path).split("\0")[2] in (
-                "set", "true"):
-            continue
-        patch = git("diff", "--no-ext-diff", "--no-color", "-M", "-U0",
-                    base, head, "--", *paths)
-        hunks = [(int(n), int(size or 1)) for n, size in
-                 re.findall(r"^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@", patch, re.M) if size != "0"]
-        if hunks:
+        generated = git("check-attr", "-z", "linguist-generated", "--", path).split("\0")[2]
+        if generated not in ("set", "true"):
             result[path] = hunks
     return result
-
-
-# Count token-bearing lines using the same lexers as the build. In particular,
-# a comment can start before a diff hunk, and strings can contain /* and //.
-TOKENS = """
-let emit (a : Lexing.position) (b : Lexing.position) =
-  for i = a.pos_lnum to b.pos_lnum - Bool.to_int (b.pos_cnum = b.pos_bol) do
-    Printf.printf "%d " i
-  done
-
-let scan path =
-  In_channel.with_open_bin path (fun channel ->
-    let buf = Lexing.from_channel channel in
-    Location.init buf path;
-    if Filename.check_suffix path ".re" then (
-      let state = Reason.Reason_lexer.init buf in
-      let rec loop () =
-        match Reason.Reason_lexer.token state with
-        | Reason.Reason_parser.EOF, _, _ -> ()
-        | (DOCSTRING _ | COMMENT _ | EOL), _, _ -> loop ()
-        | _, a, b -> emit a b; loop ()
-      in loop ()
-    ) else (
-      Lexer.init ();
-      while Lexer.token buf <> Parser.EOF do
-        emit buf.lex_start_p buf.lex_curr_p
-      done
-    ));
-  print_newline ()
-
-let () = Array.iteri (fun i path -> if i > 0 then scan path) Sys.argv
-"""
-
-
-def source_count(hunks):
-    Path("tokens.ml").write_text(TOKENS)
-    run(*OPAM, "ocamlfind", "ocamlopt", "-package", "reason,compiler-libs.common",
-        "-linkpkg", "tokens.ml", "-o", "tokens.exe")
-    lines = subprocess.check_output(["./tokens.exe", *hunks], text=True).splitlines()
-    if len(lines) != len(hunks):
-        raise ValueError("incomplete lexer output")
-    count = 0
-    for ranges, raw in zip(hunks.values(), lines):
-        code = set(map(int, raw.split()))
-        count += sum(i in code for n, size in ranges for i in range(n, n + size))
-    return count
 
 
 def interleave(groups, rng):
@@ -478,11 +419,8 @@ def worker(stage):
     report = json.loads(data.read_text())
     if stage == "build":
         hunks = report.pop("hunks")
-        report["source_lines"] = source_count(hunks)
-        edits = []
-        if report["source_lines"]:
-            build(hunks, report["seed"])
-            edits = manifest(hunks)
+        build(hunks, report["seed"])
+        edits = manifest(hunks)
         report["generated"] = len(edits)
         report["edits"] = sample(edits, report["cap"], report["seed"])
     else:
@@ -502,7 +440,7 @@ def review(args, clone):
     steve(1, 1, "git", "switch", "-q", "--detach", head)
     hunks = changes(fork, head, args.only)
     report = dict(base=base, head=head, merge_base=fork, cap=args.cap, seed=args.seed,
-                  generated=0, source_lines=0, edits=[])
+                  generated=0, edits=[])
     data = Path("review.json")
     if hunks:
         data.write_text(json.dumps(dict(report, hunks=hunks)))
@@ -525,7 +463,7 @@ def summarize(report):
     counts["noticed"] += counts["hung"]
     counts["left_out"] = report["generated"] - len(statuses)
     report["counts"] = counts
-    print(f"{report['source_lines']} source lines, {report['generated']} edits")
+    print(f"{report['generated']} edits")
     print("  ".join(f"{k}={v}" for k, v in counts.items()), "(noticed includes hung)")
     print(f"CPU seconds: build {report['build_cpu']}, runs {report['runs_cpu']}. "
           f"Wall minutes: {report['wall_minutes']}")
