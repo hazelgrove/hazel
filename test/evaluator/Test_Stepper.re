@@ -356,6 +356,12 @@ let tests = (
   "Evaluator.Stepper",
   [
     filter_trace_test(
+      "outer eval resumes when the stepped operand finishes (#3115 F18)",
+      "debug eval((5 - 1) + (1 + 2 + 3)) in debug step(1 + 2 + 3) in (5 - 1) + (1 + 2 + 3)",
+      ["1 + 2", "3 + 3"],
+      "10",
+    ),
+    filter_trace_test(
       "persistent residue survives the one-shot stop in the paper example",
       "debug eval(1 + 2 + 3 + 4) in debug stop(3 + 3 + 4) in 1 + 2 + 3 + 4",
       ["3 + 3"],
