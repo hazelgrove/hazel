@@ -258,6 +258,16 @@ module Law = {
             };
             continue(s);
           },
+        ~f_hyp=
+          (continue, h) => {
+            switch (h.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(h.annotation)
+            | Invalid(_)
+            | Var(_) => ()
+            };
+            continue(h);
+          },
         ~f_mpat=
           (continue, mp) => {
             switch (mp.term) {
@@ -1409,6 +1419,7 @@ let law_tells_holes_apart =
         ("{?}", "{??}"),
         ("{let ? = 1}", "{let ?? = 1}"),
         ("module ? = 1 in 1", "module ?? = 1 in 1"),
+        ("theorem ? = true in 1", "theorem ?? = true in 1"),
         ("x : {?}", "x : {??}"),
         ("x : {module ? : Int}", "x : {module ?? : Int}"),
       ],

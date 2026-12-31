@@ -50,6 +50,9 @@ if (typeof document === "undefined") {
 // js_of_ocaml keeps `location` as it is when the bundle loads, too; a test that
 // needs an address sets its href.
 globalThis.location ??= new URL("http://localhost/");
+// js_of_ocaml captures this one too. It never answers: a test reads what was
+// asked from WorkerClient.latest_request.
+globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

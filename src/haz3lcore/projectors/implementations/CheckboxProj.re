@@ -42,23 +42,6 @@ module M: Projector = {
     | None => failwith("Checkbox: Toggle: lift failed")
     };
 
-  /* The element can differ from the last view without the virtual DOM knowing,
-   * so a plain `checked` property, written only when it differs between two
-   * views, can leave the box wrong. As `Attr.string_property("value", _)` does
-   * for text inputs, use virtual_dom's SoftSetHook, which compares with the
-   * element. */
-  let checked = (b: bool): Attr.t =>
-    Attr.property(
-      "checked",
-      Js_of_ocaml.Js.Unsafe.(
-        meth_call(
-          global,
-          "SoftSetHook",
-          [|inject(Js_of_ocaml.Js.bool(b))|],
-        )
-      ),
-    );
-
   let focusable = Focusable.non;
   let elaborate_syntax = false;
   let placeholder = (_, _) => ProjectorCore.Shape.inline(2);
@@ -70,7 +53,7 @@ module M: Projector = {
       Node.input(
         ~attrs=[
           Attr.create("type", "checkbox"),
-          checked(get(info)),
+          WebUtil.bool_property("checked", get(info)),
           /* The box never toggles itself: it shows what the program says, also
            * in a cell that drops the edit, which the projector is not told.
            * The browser sends `click` for the mouse and for Space. */

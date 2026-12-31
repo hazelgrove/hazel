@@ -88,7 +88,8 @@ let entry_name: Ctx.entry => string =
   fun
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
-  | LivelitEntry({ name, _ }) => name
+  | LivelitEntry({ name, _ })
+  | TheoremEntry({ name, _ }) => name
   | TVarEntry({ name, _ }) => TyVar.written(name);
 
 /* Every ctx statics records for a program. */
@@ -166,6 +167,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -175,7 +177,8 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     | []
     | [TVarEntry(_) | ConstructorEntry(_), ..._] => entries
     | [VarEntry({ name, _ }), ..._] when Token.is_ctr(name) => entries
-    | [VarEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [VarEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -222,6 +225,19 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     };
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
+      (
+        2,
+        map2(
+          (name, truth) =>
+            Ctx.TheoremEntry({
+              name,
+              id: Id.mk(),
+              prop: IdTagged.FreshGrammar.Exp.bool(truth),
+            }),
+          gen_name,
+          bool,
+        ),
+      ),
       (
         3,
         map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),
@@ -388,6 +404,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                     | VarEntry(_)
                     | ConstructorEntry(_)
                     | TVarEntry(_)
+                    | TheoremEntry(_)
                     | LivelitEntry(_) => phys_equal(e, given)
                     };
                   if (!right) {
@@ -661,6 +678,51 @@ let tests = (
   @ union_keeps_uses
   @ program_names_law
   @ [
+    test_case(
+      "local and builtin types keep distinct sites through shadowing",
+      `Quick,
+      () => {
+        let written = TyVar.of_written("Option");
+        let bind = ctx => {
+          let id = Id.mk();
+          let name = TyVar.named_at(written, id);
+          (
+            name,
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name,
+                in_term: written,
+                id,
+                written_at: None,
+                kind: Abstract,
+                typ_kind: Type,
+              },
+            ),
+          );
+        };
+        let (outer, ctx) = bind(Builtins.ctx_init(None));
+        let (inner, ctx) = bind(ctx);
+        let ctx =
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: "x",
+              id: Id.mk(),
+              typ: Typ.fresh_atom(Int),
+              custom_statics: None,
+            }),
+          );
+        List.iter([written, outer, inner, TyVar.at("Option", Builtin)], ~f=x =>
+          check(
+            bool,
+            "matches a scan of the context",
+            true,
+            agree_on_tvar(ctx, x),
+          )
+        );
+      },
+    ),
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
         "probes",
