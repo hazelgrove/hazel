@@ -761,6 +761,13 @@ let quote_selection = (delim: string, z: t) => {
 
 let selected_text = (delim, z) => fst(quote_selection(delim, z));
 
+let closed_comment = t =>
+  switch (Token.comment(t)) {
+  | Some(Comment(_)) => true
+  | Some(UnclosedComment(_) | Whitespace(_))
+  | None => false
+  };
+
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
 let wrapped_text = (delim, text) =>
@@ -769,10 +776,7 @@ let wrapped_text = (delim, text) =>
 
 let is_valid_quote_content = (delim: string, text: string): bool =>
   Token.is_comment_delim(delim)
-    ? switch (Token.comment(wrapped_text(delim, text))) {
-      | Some(Comment(_)) => true
-      | _ => false
-      }
+    ? closed_comment(wrapped_text(delim, text))
     : !String.contains(text, '\n') && !String.contains(text, delim.[0]);
 
 let unsafe_comment_wrap = (z: t) =>
@@ -913,13 +917,6 @@ let try_wrap_selection =
     wrap_quote(~auto_indent, char, z, ~root);
   } else {
     None;
-  };
-
-let closed_comment = t =>
-  switch (Token.comment(t)) {
-  | Some(Comment(_)) => true
-  | Some(UnclosedComment(_) | Whitespace(_))
-  | None => false
   };
 
 let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
