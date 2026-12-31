@@ -8,7 +8,7 @@ let option_ex = {
     mk_example(
       "type Opt =\n abs a ->\n + Nothing + Just(a) in \n let x : Opt(Int) = Just(1) in x",
     ),
-  message: "Opt is a type function: Opt(Int) is the type + Nothing + Just(Int). The alias could equally be written type Opt(a) = + Nothing + Just(a).",
+  message: "`Opt` is a type function: `Opt(Int)` is the type `+ Nothing + Just(Int)`. The alias could equally be written `type Opt(a) = + Nothing + Just(a)`.",
 };
 
 let curried_ex = {
@@ -17,7 +17,7 @@ let curried_ex = {
     mk_example(
       "type Res =\n abs e -> abs o ->\n + Err(e) + Ok(o) in \n type StrRes = Res(String) in \n let r : StrRes(Int) = Ok(1) in r",
     ),
-  message: "Nested type functions take their arguments one at a time, so Res(String) is itself a type function, which StrRes(Int) applies to Int.",
+  message: "Nested type functions take their arguments one at a time, so `Res(String)` is itself a type function, which `StrRes(Int)` applies to `Int`.",
 };
 
 /* `abs a -> t`, `abs a, b -> t`: a type-level function. Not a

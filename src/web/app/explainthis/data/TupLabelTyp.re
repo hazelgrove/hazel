@@ -5,12 +5,12 @@ open Example;
 let labeled_example_1: example = {
   sub_id: Label1,
   term: mk_example("(x=1) : (x=Int)"),
-  message: "A singleton tuple with label x being ascribed to the type of a singleton tuple with the label x and value type Int.",
+  message: "A singleton tuple with label `x` being ascribed to the type of a singleton tuple with the label `x` and value type `Int`.",
 };
 let unlabeled_example: example = {
   sub_id: Label2,
   term: mk_example("(_=1) : (_=Int)"),
-  message: "A singleton unlabeled tuple. Unlabeled tuple items are given explicitly with _ in label position.",
+  message: "A singleton unlabeled tuple. Unlabeled tuple items are given explicitly with `_` in label position.",
 };
 let labeled_example_2: example = {
   sub_id: Label3,

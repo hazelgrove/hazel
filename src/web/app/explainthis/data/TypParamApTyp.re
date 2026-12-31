@@ -5,13 +5,13 @@ open ExplainThisForm;
 let option_ex = {
   sub_id: TypParamAp1,
   term: mk_example("let x : Option(Int) =\n Some(5) in x"),
-  message: "Option is a parameterized type; Option(Int) is the type + None + Some(Int).",
+  message: "`Option` is a parameterized type; `Option(Int)` is the type `+ None + Some(Int)`.",
 };
 
 let either_ex = {
   sub_id: TypParamAp2,
   term: mk_example("let x : Either(Int, Bool) =\n R(true) in x"),
-  message: "Either takes two type arguments at once; Either(Int, Bool) is the type + L(Int) + R(Bool).",
+  message: "`Either` takes two type arguments at once; `Either(Int, Bool)` is the type `+ L(Int) + R(Bool)`.",
 };
 
 /* `T(X)`, `T(X1, X2)`: applying a type function (typically a
@@ -46,7 +46,7 @@ let deferred_ex = {
     mk_example(
       "type Result(err, ok) =\n + Error(err) + Ok(ok) in \n type StringResult =\n Result(String, _) in \n let r : StringResult(Int) =\n Ok(1) in r",
     ),
-  message: "Result(String, _) supplies String and defers the second argument, so StringResult is a type function and StringResult(Int) is Result(String, Int).",
+  message: "`Result(String, _)` supplies `String` and defers the second argument, so `StringResult` is a type function and `StringResult(Int)` is `Result(String, Int)`.",
 };
 
 /* `T(X, _)`, `T(_, X, _)`: a type application with deferred argument

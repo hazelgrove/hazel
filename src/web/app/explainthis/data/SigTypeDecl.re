@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m : {\ntype T = Int;\nlet x : T\n} = {\ntype T = Int;\nlet x = 5\n} in m",
         ),
-      message: "A signature with a type member T equal to Int, used to annotate member x. The module's own `type T = Int` is checked against it.",
+      message: "A signature with a type member `T` equal to `Int`, used to annotate member `x`. The module's own `type T = Int` is checked against it.",
     },
   ],
 };
