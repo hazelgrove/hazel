@@ -137,6 +137,20 @@ rename to src/New.re
                     status, exit_code, _ = review.score("edit", "m", code, log, hits, 1)
                     self.assertEqual((status, exit_code), ("aborted", code))
 
+    # The startup marker alone cannot make a passing replay a survivor.
+    def test_survival_requires_a_hit_in_a_replayed_case(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hits = Path(folder) / "edit.hits"
+            hits.with_suffix(".hits.active").write_text("m")
+            log = Path(folder) / "edit.log"
+            log.write_text("")
+            for ids, expected in [("", "not_reached"), ("\tmm", "not_reached"),
+                                  ("\tother\tm", "unnoticed")]:
+                hits.write_text(f"ok\t7\nok\t2{ids}\n")
+                status, rows, _ = review.score("edit", "m", 0, log, hits, 1)
+                self.assertEqual(status, expected)
+                review.check_plan([7, 2], rows, "m")
+
     # Only a failing quick case earns a catch, even if other edits stop the process.
     def test_only_quick_failures_count(self):
         edits = [dict(id=s, status=s, file="f", line=1, cases=[], before="x", after="y")

@@ -364,6 +364,9 @@ def score(tag, mutant, code, log, hits, elapsed):
     if code != 0 or not rows or any(row[0] not in ("ok", "skip") for row in rows):
         raise RuntimeError(f"{tag}: invalid run, exit {code}\n" +
                            log.read_text(errors="replace")[-2400:])
+    # The activation marker includes startup. Each case clears its own hit set.
+    if mutant and not any(mutant in row[2:] for row in rows if row[0] == "ok"):
+        return "not_reached", rows, elapsed
     return "unnoticed", rows, elapsed
 
 
@@ -427,7 +430,7 @@ def exercise(edits):
             plan, seconds = controls[tuple(edit["cases"])]
             status, result, elapsed = invoke(f"edit{index}", plan=plan, mutant=edit["id"],
                                              timeout=10 * seconds)
-            if status in ("noticed", "unnoticed"):
+            if status in ("noticed", "unnoticed", "not_reached"):
                 check_plan(edit["cases"], result, edit["id"])
             edit.update(status=status, control_seconds=seconds, wall_seconds=elapsed)
             if status == "noticed":
@@ -474,7 +477,7 @@ def summarize(report):
     print("  ".join(f"{k}={v}" for k, v in counts.items()))
     for path, reason in report["skipped_files"].items():
         print(f"Not tried  {path} ({reason})")
-    for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case reached"),
+    for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case hit the edit"),
                           ("aborted", "Process aborted")]:
         for edit in report["edits"]:
             if edit["status"] != status:
@@ -485,7 +488,7 @@ def summarize(report):
             if edit["cases"]:
                 suites = edit["suites"]
                 more = f" and {len(suites) - 3} more suites" if len(suites) > 3 else ""
-                print(f"  {len(edit['cases'])} quick cases in {', '.join(suites[:3])}{more}")
+                print(f"  {len(edit['cases'])} control cases in {', '.join(suites[:3])}{more}")
 
 
 def main():
