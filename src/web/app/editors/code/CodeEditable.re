@@ -455,6 +455,8 @@ module Selection = {
                      model.editor.state.zipper,
                    ) =>
              Update.Perform(Insert(" "))
+           /* Only this inserted space needs the string-context check.
+              Leave all other actions exactly as the keyboard chose them. */
            | _ => Update.Perform(action)
            }
          );

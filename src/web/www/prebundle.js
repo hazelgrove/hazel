@@ -25,6 +25,9 @@ NinjaKeys.prototype.close = function (...args) {
   return result;
 };
 
+// One keydown belongs to the palette or to one action, even across listeners.
+const handledShortcuts = new WeakSet();
+
 // This is the default behavior for the hotkeys module but I'm overriding it for the
 // ninja-keys command palette (which lives inside a shadow DOM).
 hotkeys.filter = event => {
@@ -45,6 +48,8 @@ hotkeys.filter = event => {
   // the arrow/enter keys navigate it.
   const inNinjaKeys = path.some(el => el && el.tagName === 'NINJA-KEYS');
   if (inNinjaKeys) {
+    // Enter can close the palette before the action listeners see this event.
+    handledShortcuts.add(event);
     return ['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace', 'Tab'].includes(event.key);
   }
 
@@ -69,10 +74,6 @@ hotkeys.filter = event => {
   }
   return flag;
   };
-
-// Different key names in a hand-written slide (e.g. Enter and Return)
-// can match the same native event even after resolving duplicate chords.
-const handledShortcuts = new WeakSet();
 
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).

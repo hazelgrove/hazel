@@ -107,14 +107,7 @@ let probe_leaves_keys = () => {
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
-  is(
-    "Shift+Escape",
-    {
-      ...left,
-      prevented: true,
-    },
-    press(~shift=true, probe, "Escape"),
-  );
+  is("Shift+Escape", taken, press(~shift=true, probe, "Escape"));
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));

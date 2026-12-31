@@ -632,6 +632,20 @@ let prebundle_harness =
   palette.close();
   press();
   out.runsOnceClosed = runs;
+  palette.open();
+  palette.data[0].hotkey = "enter";
+  palette.update(new Map([["data", null]]));
+  const enter = {
+    key: "Enter", target: { tagName: "NINJA-KEYS" },
+    composedPath() { return [this.target]; }, preventDefault() {}
+  };
+  if (hotkeys.filter(enter)) {
+    // The built-in Enter handler closes the palette before the action listener.
+    palette.close();
+    bound.enter(enter);
+  }
+  out.extraRuns = runs - out.runsOnceClosed;
+  out.closed = !palette.visible;
   return out;
 |};
 
@@ -695,6 +709,13 @@ let open_palette_keeps_its_keys = () => {
     "it runs the action once the palette is closed",
     1,
     Js.Unsafe.get(out, "runsOnceClosed"),
+  );
+  check(bool, "Enter reached the palette", true, bool_field(out, "closed"));
+  check(
+    int,
+    "Enter did not run a second action",
+    0,
+    Js.Unsafe.get(out, "extraRuns"),
   );
 };
 

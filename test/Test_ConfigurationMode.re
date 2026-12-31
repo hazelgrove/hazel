@@ -413,6 +413,7 @@ let pending_shortcuts = () => {
       ~schedule_global=
         fun
         | Set(SetShortcutOverrides(next)) => current := next
+        /* Only SetShortcutOverrides writes the bindings under test. */
         | _ => (),
       ~settings={
         ...Web.Settings.Model.init,

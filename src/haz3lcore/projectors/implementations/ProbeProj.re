@@ -1722,6 +1722,7 @@ let key_handler =
     Many([
       local(ResetSettings),
       parent(SampleFocus(Reset)),
+      Stop_propagation,
       Prevent_default,
     ]);
   | D("Escape") when drawer_mode_active =>

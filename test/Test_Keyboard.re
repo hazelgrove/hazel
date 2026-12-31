@@ -234,6 +234,16 @@ let option_shortcuts_beat_typing = () => {
       );
       check(
         result,
+        "Option+5 types [ despite the bracket shortcut",
+        inserts("["),
+        fire(
+          ~overrides=[(A.label(Fold), Some("alt+["))],
+          ~code="Digit5",
+          "[",
+        ),
+      );
+      check(
+        result,
         "bound Option+F reaches palette",
         passes,
         fire(~overrides, ~code="KeyF", {js|ƒ|js}),
@@ -1054,19 +1064,32 @@ let alias_collision = () =>
   on(
     PC,
     () => {
-      let overrides = [
-        (A.label(Fold), Some("ctrl+enter")),
-        (A.label(Statics), Some("ctrl+return")),
-      ];
-      let (actions, ran) = page_actions();
-      dispatch(
-        ~event=press(~ctrl=true, "Enter"),
-        ~overrides,
-        browser(),
-        Web.NinjaKeys.data(~overrides, actions),
-        "ctrl+enter",
+      let send = browser();
+      let page = page_actions();
+      let try_keys = (first, second) => {
+        let overrides = [
+          (A.label(Fold), Some(first)),
+          (A.label(Statics), Some(second)),
+        ];
+        reaches_action(
+          ~event=press(~alt=true, "Enter"),
+          ~overrides,
+          send,
+          PC,
+          page,
+          Fold,
+          first,
+        );
+        overrides;
+      };
+      ignore(try_keys("alt+return", "alt+enter"));
+      let overrides = try_keys("alt+enter", "alt+return");
+      check(
+        list(string),
+        "warn about the losing row",
+        ["Alt+RETURN runs Fold. Choose another key for Statics."],
+        A.conflicts(~overrides),
       );
-      check(int, "one update for Enter", 1, List.length(ran^));
     },
   );
 

@@ -46,14 +46,14 @@ let is_configured_option_shortcut =
     | Down => [ShortcutAction.Alt, ShortcutAction.Shift]
     | Up => [ShortcutAction.Alt]
     };
-  let names =
-    [String.lowercase(key)] @ Option.to_list(Key.name_of_code(code));
-  let chords = List.map(~f=ShortcutAction.S.string_of_chord(mods), names);
+  /* Match the same physical key the recorder chose. The character may
+     belong to a different key on this layout. */
+  let name =
+    Option.value(Key.name_of_code(code), ~default=String.lowercase(key));
+  let chord = ShortcutAction.S.string_of_chord(mods, name);
   List.exists(ShortcutAction.all, ~f=action =>
     ShortcutAction.hotkey(~overrides, action)
-    |> Option.exists(~f=hotkey =>
-         List.exists(chords, ~f=String.Caseless.equal(hotkey))
-       )
+    |> Option.exists(~f=String.Caseless.equal(chord))
   );
 };
 
