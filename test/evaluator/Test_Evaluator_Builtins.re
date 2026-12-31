@@ -24,6 +24,7 @@ let call_of_builtin = (name: string): string =>
 let tests = (
   "Evaluator.Builtins",
   [
+    slide_tests_pass("Floats"),
     test_case(
       "a local shadows a builtin before and after another binding",
       `Quick,

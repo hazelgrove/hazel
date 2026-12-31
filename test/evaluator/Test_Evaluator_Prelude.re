@@ -730,3 +730,39 @@ let evaluates_to_type = (src: string, expected: Typ.term) => {
     Statics.Map.ty_of(Exp.rep_id(result), statics),
   );
 };
+
+/* The test results of a documentation slide, evaluated as the editor
+   runs it. */
+let slide_test_results = (name: string): TestResults.t => {
+  let slide =
+    List.Assoc.find_exn(
+      Docslides.Slides.all_slides,
+      name,
+      ~equal=String.equal,
+    );
+  let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
+  let (_, elab) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      exp,
+    );
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  TestResults.mk_results(EvaluatorState.get_tests(state));
+};
+
+let slide_tests_pass = (name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let results = slide_test_results(name);
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );
