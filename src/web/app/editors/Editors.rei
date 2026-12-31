@@ -14,6 +14,8 @@ module Model: {
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
+  /* For cache maintenance only. The store treats each mapped slide as the
+     same version, so these functions must preserve all saved edits. */
   let map_editors:
     (
       ~editor: Haz3lcore.Editor.t => Haz3lcore.Editor.t=?,

@@ -808,8 +808,15 @@ let tests = (
           ...Theorems.Model.theorem_init("rev_rev"),
           ctx: Util.Calc.Calculated(Language.Ctx.empty),
         };
+        let specs =
+          QuickAndSlow.is_quick_run
+            ? List.map(
+                [`Code, `Derivation, `Theorem],
+                ~f=Test_SaveLeft.first_spec,
+              )
+            : ExerciseSettings.exercises;
         let exercises =
-          List.map(ExerciseSettings.exercises, ~f=spec =>
+          List.map(specs, ~f=spec =>
             switch (
               ExercisesMode.Model.exercise_of_spec(
                 ~settings=globals.settings.core,
@@ -991,15 +998,7 @@ let tests = (
       () => {
         let base = mk_model();
         let globals = base.current.globals;
-        let code_spec =
-          List.find_exn(
-            ExerciseSettings.exercises,
-            ~f=
-              fun
-              | Exercise.Code(_) => true
-              | Derivation(_)
-              | Theorem(_) => false,
-          );
+        let code_spec = Test_SaveLeft.first_spec(`Code);
         let editors: Editors.Model.t =
           Exercises({
             current: 0,
@@ -1280,6 +1279,28 @@ let tests = (
           "42",
           rewrite_text(calculate_stepper(dropped)),
         );
+      },
+    ),
+    test_case(
+      "a proof keeps its assumptions filter",
+      `Quick,
+      () => {
+        let filter = (m: StepperView.Model.t) =>
+          switch (last_step(m.root).step_kind) {
+          | MissingStep({ open_box: AxiomsOpen(box), _ }) =>
+            Util.Calc.get_value(box.filter)
+          | _ => fail("expected open assumptions")
+          };
+        let before =
+          stepped()
+          |> at_last_step(EditorAction(Select(All)))
+          |> stepper_action(MissingStep(ToggleAxioms))
+          |> stepper_action(MissingStep(AxiomBoxAction(SetFilter("rev"))));
+        check(string, "typed", "rev", filter(before));
+        let restored =
+          StepperView.Model.drop_caches(before)
+          |> calculate_stepper(~is_new=true);
+        check(string, "restored", "rev", filter(restored));
       },
     ),
     test_case(
@@ -1596,18 +1617,10 @@ let tests = (
       () => {
         let m0 = mk_model();
         let m =
-          List.fold(
-            List.init(History.capped_undo_stack_size + 5, ~f=Fn.id),
-            ~init=m0,
-            ~f=(m, _) =>
+          List.fold(List.init(255, ~f=Fn.id), ~init=m0, ~f=(m, _) =>
             apply(m, insert("1"))
           );
-        check(
-          int,
-          "stack stops at the cap",
-          History.capped_undo_stack_size,
-          undo_len(m),
-        );
+        check(int, "stack stops at the cap", 250, undo_len(m));
       },
     ),
     test_case(
@@ -1773,8 +1786,8 @@ let tests = (
           "no two pieces have the same id",
           0,
           Page.Update.get_editor(m.current).editor.state.zipper
-          |> Haz3lcore.Zipper.zip
-          |> Test_ConfigurationMode.duplicate_ids,
+          |> Haz3lcore.Zipper.unselect_and_zip
+          |> PieceIds.duplicate_ids,
         );
       },
     ),

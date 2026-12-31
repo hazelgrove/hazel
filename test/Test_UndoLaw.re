@@ -456,11 +456,29 @@ let show_probes = (r: Refractors.t): string => {
     ids(Id.Map.keys(r.multis.ephemerals)),
   );
 };
+/* The selected text on each step survives even if the printer assigns fresh ids. */
+let rec selections = (s: StepperBase.step_model) => {
+  let selected =
+    switch (s.editor) {
+    | Calculated(e) =>
+      Printer.of_segment(~holes="?", e.editor.state.zipper.selection.content)
+    | Pending => ""
+    };
+  [selected, ...Option.value_map(s.next_step, ~default=[], ~f=selections)];
+};
+
+let selected_step = (m: History.Model.t) =>
+  switch (List.hd_exn(cells(m.current)).result.display) {
+  | Stepper(s) => List.hd_exn(selections(s.root))
+  | Evaluation(_) => failwith("expected the stepper")
+  };
+
 /* Compare the steps the user took and the verdict calculated for them.
    The theorem map also remembers proofs no longer in the program. */
 let proofs = (result: EvalResult.Model.t) => {
   let steps = s => (
     Test_Undo.steps_of(s),
+    selections(s.root),
     StepperView.Model.get_validity(s),
   );
   let display =
@@ -487,7 +505,7 @@ let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
         outcome_faults(b.editor.statics.term, outcome_of(a), outcome_of(b))
         @ (
           Poly.equal(proofs(a.result), proofs(b.result))
-            ? [] : ["different steps or verdict"]
+            ? [] : ["different steps, selections or verdict"]
         )
         @ (
           Refractors.equal(due, now)
@@ -510,6 +528,7 @@ type step =
   | Slide(int)
   | ChangeMode
   | OpenStepper
+  | SelectStep
   | Forward
   | Prove
   | Pause
@@ -601,7 +620,7 @@ type world = {
 };
 
 let shares_id = (e: Editor.t): bool =>
-  Test_ConfigurationMode.duplicate_ids(Zipper.zip(e.state.zipper)) > 0;
+  PieceIds.duplicate_ids(Zipper.unselect_and_zip(e.state.zipper)) > 0;
 /* The page after a step, and the one kept of that time if the step went
    back or forth to it. */
 let step = (w: world, step: step): (world, option(Page.Model.t)) => {
@@ -635,29 +654,26 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) => {
       act(w.model, Test_SaveLeft.switch_mode(Documentation)),
     )
   | (OpenStepper, _, _) => result(ToggleStepper)
+  | (SelectStep, _, _) =>
+    let (w, _) as next = result(StepperAction(EditorAction(Select(All))));
+    if (String.is_empty(selected_step(w.model))) {
+      failwith("expected a selected step");
+    };
+    next;
   | (Forward, _, _) => result(StepperAction(StepForward(0)))
   | (Prove, _, _) =>
     result(TheoremsAction(TheoremUpdate(0, StepForward(0))))
   | (Edit(a), _, _) =>
-    /* An edit that crashes, now or when statics sees it, leaves the page as it
-       was, as CrashHandling does. Other laws are about those. */
-    let model =
-      switch (act(w.model, Globals(ActiveEditor(a)))) {
-      | model =>
-        switch (
-          List.iter(shown_editors(model.current), ~f=c =>
-            ignore(statics_of(c))
-          )
-        ) {
-        | () => model
-        | exception _ => w.model
-        }
-      | exception _ =>
-        scheduled := [];
-        w.model;
-      };
-
-    record(model);
+    switch (act(w.model, Globals(ActiveEditor(a)))) {
+    | model =>
+      List.iter(shown_editors(model.current), ~f=c =>
+        ignore(statics_of(c))
+      );
+      record(model);
+    | exception (Action.Failure.Exception(_) | Updated.InvalidAction) =>
+      scheduled := [];
+      (w, None);
+    }
   | (Undo, [kept, ...undos], _) => (
       {
         model: act(w.model, Globals(Undo)),
@@ -734,11 +750,9 @@ let holds = (page: Page.Model.t, (program, steps)): bool => {
             steps,
             ~init=(start, []),
             ~f=((w, done_), next) => {
-              let before = w;
               let (w, kept) = step(w, next);
-              let shares = (w: world) =>
+              let shared =
                 List.exists(editors(w.model.current), ~f=shares_id);
-              let shared = shares(before) ? false : shares(w);
               let done_ = [next, ...done_];
               if (shared) {
                 QCheck.Test.fail_reportf(
@@ -769,20 +783,10 @@ let slides = (~others=[], ()): ScratchMode.Model.t => {
 /* The first exercise of a kind, with the editor of its answer selected. */
 let exercise = (kind): Page.Model.t => {
   let model =
-    List.find_map_exn(
-      ExerciseSettings.exercises,
-      ~f=spec => {
-        let model =
-          ExercisesMode.Model.exercise_of_spec(
-            ~settings=CoreSettings.on,
-            ~instructor_mode=false,
-            spec,
-          );
-        Option.some_if(
-          Poly.equal(Test_SaveLeft.kind_of(model), kind),
-          model,
-        );
-      },
+    ExercisesMode.Model.exercise_of_spec(
+      ~settings=CoreSettings.on,
+      ~instructor_mode=false,
+      Test_SaveLeft.first_spec(kind),
     );
   let page =
     page_of(
@@ -847,7 +851,7 @@ let across = {
   let (program, open_) =
     proof
       ? ("theorem t = 1 == 1 in " ++ term, [Prove])
-      : (term, [OpenStepper, Forward]);
+      : (term, [OpenStepper, SelectStep, Forward]);
   let repeat = (count, a) => List.init(count, ~f=_ => a);
   (
     program,
@@ -873,6 +877,94 @@ let across = {
 let tests = (
   "UndoLaw",
   [
+    Alcotest.test_case(
+      "nine undos restore the selection without a proof box",
+      `Quick,
+      () => {
+        let initial =
+          Test_EditSequence.elaborating({
+            current: page_of(Scratch(slides())),
+            undo_stack: [],
+            redo_stack: [],
+          });
+        let result = a =>
+          Page.Update.Editors(Scratch(CellAction(ResultAction(a))));
+        let run = (m, actions) =>
+          List.fold(actions, ~init=m, ~f=(m, a) =>
+            Test_EditSequence.perform(m, a)
+          );
+        let before =
+          run(
+            initial,
+            [
+              Globals(ActiveEditor(Paste("1 + 2"))),
+              result(ToggleStepper),
+              result(StepperAction(EditorAction(Select(All)))),
+            ],
+          );
+        Alcotest.check(
+          Alcotest.string,
+          "selected",
+          "1 + 2",
+          selected_step(before),
+        );
+        let after = run(before, List.init(9, ~f=_ => Test_Undo.insert("3")));
+        Alcotest.check(
+          Alcotest.string,
+          "edited",
+          "1 + 2333333333",
+          Test_Undo.text_of(after),
+        );
+        let restored = run(after, List.init(9, ~f=_ => Test_Undo.undo));
+        Alcotest.check(
+          Alcotest.string,
+          "undone",
+          "1 + 2",
+          Test_Undo.text_of(restored),
+        );
+        Alcotest.check(
+          Alcotest.string,
+          "restored",
+          "1 + 2",
+          selected_step(restored),
+        );
+      },
+    ),
+    Alcotest.test_case("undo leaves an unchanged slide unsaved", `Quick, () =>
+      Test_SaveLeft.with_clean_store(
+        () => {
+          let other = ScratchMode.Scratchpad.blank_code("other");
+          let page = page_of(Scratch(slides(~others=[other], ())));
+          let model: History.Model.t = {
+            current: page,
+            undo_stack: [],
+            redo_stack: [],
+          };
+          let restored =
+            Test_SaveLeft.run_all(
+              model,
+              [Globals(ActiveEditor(Insert("3"))), Globals(Undo)],
+            );
+          Alcotest.check(
+            Alcotest.int,
+            "undone",
+            1,
+            List.length(restored.redo_stack),
+          );
+          Alcotest.check(
+            Alcotest.bool,
+            "saved unchanged slide",
+            false,
+            Option.is_some(
+              HazelDB.kv_get(
+                ScratchMode.Persist.slide_key("scratch", "other"),
+              ),
+            ),
+          );
+        },
+        (),
+      )
+    ),
     example(
       "undo to a page whose evaluation an edit cut short evaluates it",
       [Edit(Insert("3")), Pause, Edit(Insert("4")), Pause, Undo],

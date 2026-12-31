@@ -103,18 +103,17 @@ let kind_of = (e: ExercisesMode.Model.exercise) =>
 
 let index_of_kind = kind =>
   List.findi_exn(ExerciseSettings.exercises, ~f=(_, spec) =>
-    Poly.equal(
-      kind,
-      kind_of(
-        ExercisesMode.Model.exercise_of_spec(
-          ~settings=Language.CoreSettings.on,
-          ~instructor_mode=true,
-          spec,
-        ),
-      ),
-    )
+    switch (spec, kind) {
+    | (Exercise.Code(_), `Code)
+    | (Derivation(_), `Derivation)
+    | (Theorem(_), `Theorem) => true
+    | _ => false
+    }
   )
   |> fst;
+
+let first_spec = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
 
 /* The editor of the answer to an exercise. */
 let answer_editor = (kind): Editors.Selection.t =>
@@ -336,7 +335,7 @@ let undo_of_instructor_toggle =
   });
 
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  first_spec(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
@@ -353,9 +352,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (first_spec(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -415,8 +412,7 @@ let instructor_edits_survive_student_mode =
 /* Cells left as the exercise has them are left to the exercise. */
 let untouched_instructor_cells_are_not_stored =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let spec = first_spec(`Code);
     switch (
       ExercisesMode.Model.exercise_of_spec(
         ~settings=Language.CoreSettings.on,
