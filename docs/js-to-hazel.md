@@ -1199,3 +1199,24 @@ can ride alongside megabytes of incremental evaluation state. A store
 write invalidates the previous query answer. For a cheap store refresh,
 omitting its new replay cache saves transfer time at the cost of starting
 the next source edit cold. Preserve observations and test that edit too.
+
+Run the same experiment on keyboard navigation. The benchmark alternates
+ArrowUp and ArrowDown between the trunk base and B1, letting each movement
+settle. For these rows, `label` means the new object has become selected in
+the diagram. Compare that with `result`, when the new focus ID appears in
+the live query. A different selection changes many SVG elements even if
+the editor text and the WebGL canvas stay the same.
+
+Keep instrumentation cheap by default. On a large closed definition,
+walking every syntax node just to report the size can cost more than
+writing the generated JavaScript. Set `globalThis.hazelJitMeasureNodes = true`
+before recompiling to inspect node counts in `hazelJit.compiles`. Otherwise
+`nodes` is null and the timing and character counts are still available.
+
+A decoded program cache still lets a full program cross the worker boundary
+on every click. Inspect the requests after the first one. For an unchanged
+single cell, the client and worker can agree on the previous request ID and
+send only the new store and request metadata. Require identical elaboration
+and probe information, and start with an empty evaluation cache. Send a full
+request after an edit, a new worker, or a change of batch. Test all of these
+with a query whose answer changes on every write.

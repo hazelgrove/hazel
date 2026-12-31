@@ -50,18 +50,17 @@ async function measure(browser) {
           await frame();
         }
       };
+      // Give the initial orbit two opportunities to paint before pausing.
+      await frame();
+      await frame();
       button("Pause orbit").click();
       await until(() => /moving\s*=\s*false/.test(result.textContent));
-      const rows = [];
-      for (let i = 0; i < n; i++) {
-        await wait(250);
+      const diagram = panel.querySelector("section");
+      const measureChange = async (dispatch, changed, matches) => {
         await frame();
-        const next = i % 2 ? 2 : 3;
-        const matches = new RegExp("rpm\\s*=\\s*" + next + "\\b");
-        const target = button(i % 2 ? "Slower" : "Faster");
         const row = {};
         const observe = new MutationObserver(() => {
-          if (row.label == null && label.textContent === next + " rpm") row.label = elapsed();
+          if (row.label == null && changed()) row.label = elapsed();
           if (row.result == null && matches.test(result.textContent)) row.result = elapsed();
         });
         const opts = {childList: true, subtree: true, characterData: true};
@@ -69,7 +68,7 @@ async function measure(browser) {
         observe.observe(result, opts);
         const start = performance.now();
         const elapsed = () => Math.round(performance.now() - start);
-        target.click();
+        dispatch();
         row.handler = elapsed();
         // The first frame observes the updated label. The following frame
         // bounds the next opportunity to paint it, even with a busy main thread.
@@ -80,9 +79,29 @@ async function measure(browser) {
         await until(() => row.result != null);
         observe.disconnect();
         if (canvas !== panel.querySelector("canvas")) throw Error("Canvas replaced");
-        rows.push(row);
+        return row;
+      };
+      const clicks = [], navigation = [];
+      for (let i = 0; i < n; i++) {
+        await wait(250);
+        const next = i % 2 ? 2 : 3;
+        const target = button(i % 2 ? "Slower" : "Faster");
+        clicks.push(await measureChange(() => target.click(),
+          () => label.textContent === next + " rpm", new RegExp("rpm\\s*=\\s*" + next + "\\b")));
       }
-      return {startup: window.treeTimings, clicks: rows, jit: window.hazelJit?.counts};
+      diagram.focus();
+      for (let i = 0; i < n; i++) {
+        // Wait out the 360 ms animation so each move starts from a resting pose.
+        await wait(430);
+        const next = i % 2 ? "base" : "B1";
+        const key = i % 2 ? "ArrowDown" : "ArrowUp";
+        navigation.push(await measureChange(() => {
+          for (const type of ["keydown", "keyup"])
+            diagram.dispatchEvent(new KeyboardEvent(type, {key, code: key, bubbles: true, cancelable: true}));
+        }, () => diagram.querySelector('[aria-pressed=true]')?.dataset.id === next,
+        new RegExp('focus\\s*=\\s*"' + next + '"')));
+      }
+      return {startup: window.treeTimings, clicks, navigation, jit: window.hazelJit?.counts};
     }, +clicks);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({url, engine, version: browser.version(), load: os.loadavg(), ...measurements}));
