@@ -698,6 +698,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                     ys,
                   ) =>
               Some(List.map(ys, ~f=TupleEntry.value))
+            /* Non-product arguments cannot join entry-wise with a product. */
             | _ => None
             };
           Option.all(List.map(xs, ~f=entries))
@@ -708,6 +709,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                List.exists(values, ~f=Known.is_a_hole)
                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
              );
+        /* Every non-product argument is joined as a single path. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -1226,6 +1228,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.exists(xs, ~f=Known.is_a_hole)
                   ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
               );
+            /* Every non-product argument names a single value at this index path. */
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);

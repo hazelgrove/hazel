@@ -5350,6 +5350,7 @@ and uexp_to_info_map_core =
               ty_p: ty,
               own_ty: ty,
             }
+          /* Only a bare variable binder with a checked signature type adopts that spelling. */
           | _ => b
           };
         let (f, m) =

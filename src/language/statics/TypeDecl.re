@@ -223,17 +223,16 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Only grouping wrappers peel off before inspecting the argument itself. */
   | _ =>
     let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
+      switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input)) {
+      | Some((field, name, ty)) =>
         let supplied =
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* Any other path form asks its value type whether it is already a tuple. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
@@ -255,7 +254,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         | Some(_) => Some((name, ty))
         | None => None
         };
-      | _ => None
+      | None => None
       };
     switch (lift) {
     | Some((name, ty)) =>
@@ -288,6 +287,7 @@ let rec argument = (ctx: Ctx.t, input, x) => {
         /* The expression judgement reports an unrepresentable integer. */
         | Error(_) => x
         };
+      /* Only tuple arguments and integer literals depend on the parameter type. */
       | _ => x
       }
     };
