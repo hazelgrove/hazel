@@ -382,12 +382,12 @@ let combine = (ctx, types) =>
    give one variable, e.g. Int -> Int and Bool -> Bool give a -> a. */
 let common = (site, ctx, types) => {
   let differences = ref([]);
-  let vary = ts =>
+  let vary = (positions, ts) =>
     switch (
       List.Assoc.find(
-        differences^,
-        ts,
-        ~equal=List.equal(Typ.equal_up_to_aliases(ctx)),
+        differences^, (positions, ts), ~equal=((a, xs), (b, ys)) =>
+        List.equal(Int.equal, a, b)
+        && List.equal(Typ.equal_up_to_aliases(ctx), xs, ys)
       )
     ) {
     | Some(v) => v
@@ -399,18 +399,28 @@ let common = (site, ctx, types) => {
             ~salt="difference-" ++ Int.to_string(List.length(differences^)),
           ),
         );
-      differences := [(ts, v), ...differences^];
+      differences := [((positions, ts), v), ...differences^];
       v;
     };
-  let rec go = ts => {
-    let first = List.hd_exn(ts);
-    let all = f => Option.all(List.map(ts, ~f));
+  let rec go = (positions, ts) => {
     let args = (owner, t) =>
       Typ.called_by_family(ctx, ~owner, t)
       |> Option.map(~f=List.concat_map(~f=TypDeferral.slots));
     switch (Typ.meet_all(~empty=gradual, ctx, ts)) {
     | Some(t) => t
     | None =>
+      /* An unconstrained use does not rule out a common head. Keep
+         the positions of the others so two columns of a tuple only
+         share a variable when they vary at the same uses. A failed
+         meet has at least two heads that disagree. */
+      let (positions, ts) =
+        List.zip_exn(positions, ts)
+        |> List.filter(~f=((_, ty)) => !Typ.is_unknown(ctx, ty))
+        |> List.unzip;
+      let first = List.hd_exn(ts);
+      let all = f => Option.all(List.map(ts, ~f));
+      let go = go(positions);
+      let vary = vary(positions);
       let family =
         Typ.find_family(ctx, first, ~f=owner =>
           Option.map(all(args(owner)), ~f=rows => (owner, rows))
@@ -471,7 +481,7 @@ let common = (site, ctx, types) => {
       };
     };
   };
-  let t = go(types);
+  let t = go(List.range(0, List.length(types)), types);
   Typ.is_unknown(ctx, t) ? None : Some(t);
 };
 

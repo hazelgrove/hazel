@@ -628,7 +628,7 @@ let replacement = d => {
     ++ def
     ++ " in let g = fun () -> "
     ++ uses("n", List.take(types, 2))
-    ++ " in (g(), "
+    ++ " in (n, g(), "
     ++ uses("n", List.drop(types, 2))
     ++ ")";
   };
@@ -689,6 +689,34 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 /* What a program without errors is. */
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  (
+    "independent open use",
+    "fun () -> let n = ? in (n, (n : Option(Int)), (n : Option(Bool)))",
+    "e=Option(?)",
+    "",
+    "fn",
+  ),
+  (
+    "alias disagreement",
+    "type Z = Int in fun (x : ?) -> ((x : Z), (x : Int), (x : String))",
+    "t!Int/String",
+    "",
+    "fn",
+  ),
+  (
+    "reversed alias disagreement",
+    "type Z = Int in fun (x : ?) -> ((x : String), (x : Int), (x : Z))",
+    "t!Int/String",
+    "",
+    "fn",
+  ),
+  (
+    "independent open part",
+    "fun () -> let n = ? in ((n : [Option(Int)]), (n : [?]), (n : [Option(Bool)]))",
+    "e=[Option(?)] t=?",
+    "",
+    "fn",
+  ),
   ("type function", "typfun a -> let x = ? in x + 1", "e=Int", "", "fn"),
   (
     "permuted binders",
