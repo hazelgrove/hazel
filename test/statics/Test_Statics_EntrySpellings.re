@@ -284,7 +284,16 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
       (errors, payloads);
     };
   };
-  let results = List.map(programs(sample), ~f=inspect);
+  /* Always compare the tuple and the module. Rotate the other spellings
+     in quick runs. */
+  let ways = programs(sample);
+  let more =
+    QuickAndSlow.share(
+      ~quick=1,
+      ~key=List.hd_exn(ways),
+      List.drop(ways, 2),
+    );
+  let results = List.map(List.take(ways, 2) @ more, ~f=inspect);
   let (errors, _) = List.hd_exn(results);
   List.for_all(results, ~f=((other, _)) =>
     List.equal(String.equal, errors, other)
@@ -494,7 +503,7 @@ let same_error = ((_, _, _, meet) as sample) => {
 let tests = (
   "Statics.EntrySpellings",
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=250,
     ~aims=[accepted, rejected, circular, growing, self, mutual],
     "spelling_an_entry_preserves_its_type_errors_and_result",

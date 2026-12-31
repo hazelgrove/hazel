@@ -1274,10 +1274,10 @@ let gen_module =
   );
 };
 
-let gen_program = (~ill): Gen.t(src) =>
+let at_depth = (~ill, ~depth): Gen.t(src) =>
   rs => {
     let counter = ref(0);
-    let fuel = 2 + Gen.int_bound(14, rs);
+    let fuel = 2 + Gen.int_bound(depth, rs);
     let env =
       ill && Gen.int_bound(2, rs) == 0
         ? {
@@ -1302,8 +1302,9 @@ let gen_program = (~ill): Gen.t(src) =>
     ]);
   };
 
-let programs = (~ill) =>
-  QCheck.make(gen_program(~ill), ~print=p =>
+let gen_program = (~ill) => at_depth(~ill, ~depth=14);
+let programs = gen =>
+  QCheck.make(gen, ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 
@@ -1368,7 +1369,15 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
 
 /* [quick]: as many programs as take up to half a second. */
 let law = (~quick, ~aims=[], name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, ~aims, name, programs(~ill), holds);
+  QuickAndSlow.law(
+    ~quick,
+    ~count=1000,
+    ~aims,
+    name,
+    programs(ill ? at_depth(~ill, ~depth=4) : gen_program(~ill)),
+    ~slow_cases=programs(gen_program(~ill)),
+    holds,
+  );
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1986,7 +1995,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=4,
+      ~quick=1,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {

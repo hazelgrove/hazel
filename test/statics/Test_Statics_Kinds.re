@@ -835,7 +835,7 @@ module Entries = {
      loop needs a second name here: a literal x = x re-exports x.
      This leaves the number of circles and all their uses unchanged. */
   let bridge = i => label(i) ++ "Again";
-  let module_items = ({ entries, family, _ } as t) => {
+  let module_items = ({ entries, family, extends } as t) => {
     let arg = family ? Var("t") : Int;
     let make = (name, def): decl => {
       name,
@@ -850,6 +850,22 @@ module Entries = {
         let get = (j, arg) => at(t, Var(label(j)), arg);
         switch (entry) {
         | Given => [here(arg)]
+        /* Follow the same edge through a sibling field, or give a
+           whole family a parameterless alias. */
+        | Same(j) when extends => [
+            here(Entry(at(t, Var(bridge(i)), arg), "link")),
+            make(
+              bridge(i),
+              Record([("link", get(j, List(arg))), ("other", Int)]),
+            ),
+          ]
+        | Same(j) when family => [
+            {
+              ...here(Var(bridge(i))),
+              params: [],
+            },
+            make(bridge(i), get(j, List(arg))),
+          ]
         | Same(j) when i == j => [
             here(at(t, Var(bridge(i)), List(arg))),
             make(bridge(i), get(i, arg)),
@@ -919,11 +935,16 @@ module Entries = {
       };
     uses(definition(~via, t), t);
   };
+  let members = entries => [Module("M", module_items(entries))];
   let arb = (~most) =>
     QCheck.make(
       QCheck.Gen.pair(gen(~circles=true, ~most), QCheck.Gen.bool),
       ~shrink=((t, call)) => QCheck.Iter.map(t => (t, call), shrink(t)),
-      ~print=sample => Print.program(circle_program(sample)),
+      ~print=
+        sample =>
+          Print.program(circle_program(sample))
+          ++ "\n"
+          ++ Print.program(members(fst(sample))),
     );
 };
 
@@ -1287,14 +1308,11 @@ let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
     entries,
     statics(parse(Entries.circle_program(sample))),
   )
-  && one_mark_per_circle(
-       entries,
-       statics(parse([Module("M", Entries.module_items(entries))])),
-     );
+  && one_mark_per_circle(entries, statics(parse(Entries.members(entries))));
 
 let circles =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=1,
     ~count=1000,
     "entry_has_error_iff_head_needs_itself",
     Entries.arb(~most=8),
