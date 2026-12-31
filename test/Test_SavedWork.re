@@ -48,21 +48,31 @@ let reported = (substring, f) => {
   value;
 };
 
-let damaged_import = () => {
-  let file = Test_LivePage.small_export(Off);
-  save("scratch", 0, [("A", "1")]);
-  let before = HazelDB.cache^;
-  reported("tutorial", () =>
-    import(
-      ~import_log=_ => fail("imported log"),
-      {
-        ...file,
-        tutorial: "(",
-      },
-    )
-  );
-  check(bool, "no writes", true, phys_equal(before, HazelDB.cache^));
-};
+let damaged_import = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.small_export(Off);
+    save("scratch", 0, [("A", "1")]);
+    flush();
+    let before = HazelDB.cache^;
+    reported("tutorial", () =>
+      import(
+        ~import_log=_ => fail("imported log"),
+        {
+          ...file,
+          tutorial: "(",
+        },
+      )
+    );
+    flush();
+    check(bool, "no cache writes", true, phys_equal(before, HazelDB.cache^));
+    Test_HazelDB.reload(flush);
+    check(
+      bool,
+      "no database writes",
+      true,
+      Util.Maps.StringMap.equal(String.equal, before, HazelDB.cache^),
+    );
+  });
 
 let truncated = () => {
   save("scratch", 0, [("A", "2"), ("B", "1")]);
@@ -1071,50 +1081,60 @@ let damaged_chat_name = () => {
   Law.chat_recovered();
 };
 
-let conflicting_names = () => {
-  let file = Test_LivePage.small_export(Off);
-  let (_, slides) =
-    file.scratch
-    |> Sexplib.Sexp.of_string
-    |> ScratchMode.Model.persistent_of_sexp;
-  let slide = List.hd_exn(slides);
-  save("scratch", 0, [("keep", "1")]);
-  let before = HazelDB.cache^;
-  List.iter(
-    [["A", "A"], ["_meta"], ["A", "A:agent"], ["keep:agent"]],
-    ~f=names => {
-      let slides =
-        List.map(names, ~f=name =>
-          {
-            ...slide,
-            name,
-          }
+let conflicting_names = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.small_export(Off);
+    let (_, slides) =
+      file.scratch
+      |> Sexplib.Sexp.of_string
+      |> ScratchMode.Model.persistent_of_sexp;
+    let slide = List.hd_exn(slides);
+    save("scratch", 0, [("keep", "1")]);
+    flush();
+    let before = HazelDB.cache^;
+    List.iter(
+      [["A", "A"], ["_meta"], ["A", "A:agent"], ["keep:agent"]],
+      ~f=names => {
+        let slides =
+          List.map(names, ~f=name =>
+            {
+              ...slide,
+              name,
+            }
+          );
+        let scratch =
+          ScratchMode.Model.sexp_of_persistent((0, slides))
+          |> Sexplib.Sexp.to_string;
+        reported("scratch", () =>
+          import({
+            ...file,
+            scratch,
+          })
         );
-      let scratch =
-        ScratchMode.Model.sexp_of_persistent((0, slides))
-        |> Sexplib.Sexp.to_string;
-      reported("scratch", () =>
-        import({
-          ...file,
-          scratch,
-        })
-      );
-      reported("doc", () =>
-        import({
-          ...file,
-          documentation: scratch,
-        })
-      );
-      reported("scratch", () => P.import_all("scratch", scratch));
-      check(
-        bool,
-        "no partial writes",
-        true,
-        phys_equal(before, HazelDB.cache^),
-      );
-    },
-  );
-};
+        reported("doc", () =>
+          import({
+            ...file,
+            documentation: scratch,
+          })
+        );
+        reported("scratch", () => P.import_all("scratch", scratch));
+        flush();
+        check(
+          bool,
+          "no partial cache writes",
+          true,
+          phys_equal(before, HazelDB.cache^),
+        );
+      },
+    );
+    Test_HazelDB.reload(flush);
+    check(
+      bool,
+      "no partial database writes",
+      true,
+      Util.Maps.StringMap.equal(String.equal, before, HazelDB.cache^),
+    );
+  });
 
 let log_transactions = () =>
   Test_HazelDB.with_transactions((~flush, ~get as _) => {
