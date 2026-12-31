@@ -305,14 +305,28 @@ let closest = (~accept, name, candidates) => {
 let spellings = (cls: Cls.t, ctx) =>
   List.filter_map(Ctx.filter_shadowed(ctx).entries, ~f=entry =>
     switch (cls, entry) {
-    | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ }))
-        when Token.is_typ_var(TyVar.written(name)) =>
-      Some(TyVar.written(name))
+    | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ })) =>
+      let name = TyVar.written(name);
+      Token.is_typ_var(name) ? Some(name) : None;
     | (Exp(_), VarEntry({ name, _ })) => Some(TyVar.written(name))
-    | (Exp(_) | Pat(_), ConstructorEntry({ name, _ }))
-        when Token.is_ctr(TyVar.written(name)) =>
-      Some(TyVar.written(name))
-    | _ => None
+    | (Exp(_) | Pat(_), ConstructorEntry({ name, _ })) =>
+      let name = TyVar.written(name);
+      Token.is_ctr(name) ? Some(name) : None;
+    | (
+        Typ(_),
+        TVarEntry({ kind: Called(_), _ }) | VarEntry(_) | ConstructorEntry(_),
+      )
+    | (Pat(_), VarEntry(_))
+    | (Exp(_) | Pat(_), TVarEntry(_))
+    | (Exp(_) | Pat(_) | Typ(_), TheoremEntry(_) | LivelitEntry(_))
+    | (
+        Drv(_) | TPat(_) | Rul(_) | Secondary(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
+        Hyp(_),
+        VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) | TheoremEntry(_) |
+        LivelitEntry(_),
+      ) =>
+      None
     }
   );
 
