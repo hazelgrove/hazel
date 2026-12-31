@@ -56,6 +56,16 @@ let partial_primitives = {
     ),
     evaluates_to({|string_match("{", "{")|}, bool(true)),
     evaluates_to({|string_unescaped("\123")|}, string("{")),
+    /* The exponent fits but the result cannot. */
+    stopped("int_power", tuple([int(2), int(Int.max_value)])),
+    stopped("nat_power", tuple([nat7, nat(Bigint.of_int(Int.max_value))])),
+    power("Int result too large", Int(Power), int(2), int(Int.max_value)),
+    power(
+      "Nat result too large",
+      Nat(Power),
+      nat7,
+      nat(Bigint.of_int(Int.max_value)),
+    ),
     stopped("int_power", tuple([int(1), big_int(large)])),
     stopped("nat_power", tuple([nat7, nat(large)])),
     power("Int exponent too large", Int(Power), int(1), big_int(large)),
