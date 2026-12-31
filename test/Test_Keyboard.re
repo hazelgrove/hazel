@@ -925,10 +925,10 @@ let browser = () => {
       ++ marker
       ++ {|
     const palette = new NinjaKeys();
-    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
+    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -937,8 +937,8 @@ let browser = () => {
             ? this : null;
         }};
       let prevented = false;
-      const event = {type:"keydown", target, key, keyCode, ctrlKey, metaKey,
-        altKey, shiftKey, preventDefault() { prevented = true; }, stopPropagation() {}};
+      const event = {type:"keydown", target, key, code, keyCode, ctrlKey, metaKey,
+        altKey, shiftKey, getModifierState() { return false; }, preventDefault() { prevented = true; }, stopPropagation() {}};
       down.forEach(fn => fn(event));
       return prevented;
     };
@@ -973,6 +973,8 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
           held(key.meta),
           held(key.alt),
           held(key.shift),
+          J.Unsafe.inject(J.undefined),
+          J.Unsafe.inject(J.string(key.code)),
         |],
       );
     check(
@@ -1024,20 +1026,22 @@ let recorded_option_runs = () =>
   on(
     Mac,
     () => {
-      let code = "KeyF";
-      let key = {js|ƒ|js};
-      let binding = record_option(~code, key);
-      let overrides = [(A.label(Fold), binding)];
-      let event = press(~alt=true, ~code, key);
-      reaches_action(
-        ~overrides,
-        ~event,
-        browser(),
-        Mac,
-        page_actions(),
-        Fold,
-        Option.value_exn(binding),
-      );
+      let try_key = (code, key) => {
+        let binding = record_option(~code, key);
+        let overrides = [(A.label(Fold), binding)];
+        let event = press(~alt=true, ~code, key);
+        reaches_action(
+          ~overrides,
+          ~event,
+          browser(),
+          Mac,
+          page_actions(),
+          Fold,
+          Option.value_exn(binding),
+        );
+      };
+      try_key("KeyF", {js|ƒ|js});
+      try_key("KeyY", {js|Ω|js});
     },
   );
 
@@ -1200,7 +1204,11 @@ let tests = [
     [
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
-      test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
+      test_case(
+        "recorded Option keys run Fold across layouts",
+        `Quick,
+        recorded_option_runs,
+      ),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),

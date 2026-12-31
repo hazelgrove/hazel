@@ -236,27 +236,6 @@ module M: Projector = {
     };
   };
 
-  /* The platform modifiers record as the abstract `Meta` and `Meta2`, never
-     as a literal cmd/ctrl/alt — that is what makes a shortcut recorded here
-     mean the same thing on another machine. In particular, Alt recorded on
-     PC must not become Option on a Mac, which types characters. */
-  let mods_of = (key: Key.t): list(S.key_mod) => {
-    let platform =
-      switch (key.sys) {
-      | Mac =>
-        (Poly.equal(key.meta, Down) ? [S.Meta] : [])
-        @ (Poly.equal(key.ctrl, Down) ? [S.Meta2] : [])
-        @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
-      | PC =>
-        (
-          Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
-            ? [S.Meta] : []
-        )
-        @ (Poly.equal(key.alt, Down) ? [S.Meta2] : [])
-      };
-    platform @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
-  };
-
   /* What the widget currently shows: a capture in progress wins over what
      the syntax holds, since the syntax is not written until capture ends. */
   let shown_binding = (model, info): S.binding =>
@@ -288,7 +267,7 @@ module M: Projector = {
       switch (key_name_of(key)) {
       | Some(name) =>
         Many([
-          local(Captured(S.Bound(mods_of(key), name))),
+          local(Captured(S.Bound(S.mods_of(key), name))),
           Stop_propagation,
           Prevent_default,
         ])

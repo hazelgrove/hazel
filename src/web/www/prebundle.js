@@ -87,15 +87,28 @@ NinjaKeys.prototype.update = function (changedProperties) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
-      for (const hotkey of this._flatData.flatMap(a => [a.hotkey, a.alias])) {
+      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias]);
+      // hotkeys-js runs wildcard listeners before matching by keyCode.
+      // When Option has a physical name, only that name may run an action.
+      if (this.data.optionChord) keys.push('*');
+      for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
         hotkeys(hotkey, (event) => {
           // The palette's own keys go through hotkeys.filter while it is
           // open, and one of them, Shift+Tab, is also an action's hotkey.
           if (this.visible || handledShortcuts.has(event)) return;
+          let chord = hotkey;
+          if (hotkey === '*') {
+            if (!event.altKey) return;
+            chord = this.data.optionChord?.(event);
+            if (!chord) return;
+            handledShortcuts.add(event);
+          }
           for (const action of this._flatData) {
-            if ((action.hotkey !== hotkey && action.alias !== hotkey) || !action.accepts(event)) continue;
+            const matches = hotkey === '*' ? action.hotkey?.toLowerCase() === chord
+              : action.hotkey === chord || action.alias === chord;
+            if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);
             event.preventDefault();
             if (action.handler) action.handler(action);
