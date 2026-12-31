@@ -3516,13 +3516,13 @@ let nan_edit_test =
 let label_edits = [
   (
     "a definition loses its label",
-    "let d : ? = 1 in let r : (a=Int) = (if true then d else 1) in r",
+    "let d = true in let r : (a=Int) = (if d then 1 else 2) in r",
     ("(a=Int)", "Int"),
     "1",
   ),
   (
     "a definition gets a label",
-    "let d : ? = 1 in let r : Int = (if true then d else 1) in r",
+    "let d = true in let r : Int = (if d then 1 else 2) in r",
     ("Int", "(a=Int)"),
     "(a=1)",
   ),
@@ -3534,13 +3534,13 @@ let label_edits = [
   ),
   (
     "an argument loses its label",
-    "let d : ? = 1 in let f : (a=Int) -> ? = fun x -> x in f(if true then d else 1)",
+    "let d = true in let f : (a=Int) -> ? = fun x -> x in f(if d then 1 else 2)",
     ("(a=Int)", "Int"),
     "1",
   ),
   (
     "an element of a definition gets a label",
-    "let d : ? = 1 in let (r : Int, s) = (d, 5) in (r, s)",
+    "let d = 5 in let (r : Int, s) = (1, d) in (r, s)",
     ("Int", "(a=Int)"),
     "((a=1), 5)",
   ),

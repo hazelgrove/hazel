@@ -9,9 +9,9 @@
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
-   - Filling: if a program
-     with a label hole gives a finished value, every valid fill gives the
-     same value, up to the filled label.
+   - Filling: if a program with a label hole gives a finished value, every
+     valid fill gives the same value, up to the filled label. Separate holes
+     can be filled independently. Copies of one hole share its filling.
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
      not.
@@ -57,12 +57,6 @@
      `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
      that is known has another order, and says so. Of a value of unknown type
      only the names say where each entry goes.
-   - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
-     `type O(t) = + N + Got(t)`, gives N, and is stuck once the two holes are filled
-     with different labels. A type does not say which hole of the program it has.
-     So two that are written alike are taken to have the same one, as a type has
-     where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
-     The other entries are judged as they are beside a known label.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 

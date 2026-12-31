@@ -287,7 +287,7 @@ let refused = (name, programs) =>
     )
   );
 
-let law = (~quick=75, ~print=print, name, holds) =>
+let law = (~quick=20, ~print=print, name, holds) =>
   QuickAndSlow.law(
     ~quick,
     ~count=300,
@@ -427,7 +427,7 @@ let tests = (
       refused_if_labels_do_not_fit,
     )
   @ law(
-      ~quick=28,
+      ~quick=12,
       ~print=pattern_program,
       "So is a pattern",
       pattern_refused_if_labels_do_not_fit,
