@@ -7,10 +7,11 @@ module Edit = Test_ItemCompletionLaw;
 module Eval = Test_Evaluator_Prelude;
 let settings = CoreSettings.on;
 
-let step = (~root, _previous, z) => {
+let step = (~root, previous, z) => {
   Edit.after_key(~root, z);
   let current =
     CachedStatics.init(
+      ~previous,
       ~settings,
       ~root,
       ~stitch=Fn.id,
@@ -21,9 +22,10 @@ let step = (~root, _previous, z) => {
   current;
 };
 
-let term_step = (~probes=Eval.no_probes, _previous, term) => {
+let term_step = (~probes=Eval.no_probes, previous, term) => {
   let current =
     CachedStatics.init_from_term(
+      ~previous,
       ~settings={
         ...settings,
         probe_all: probes.all,
@@ -529,6 +531,7 @@ let long = members => {
   let z = EditorWork.zipper_of(src);
   let current =
     CachedStatics.init(
+      ~previous=CachedStatics.empty,
       ~settings,
       ~root=Exp,
       ~stitch=Fn.id,

@@ -177,19 +177,26 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    let do_init = (editor: Editor.t) =>
+    let do_init = (~previous=?, editor: Editor.t) =>
       switch (
-        ctx == None
+        settings.Language.CoreSettings.statics
+        && ctx == None
         && ana == None
         && !is_dynamic_term
         && editor.root == Sort.Exp
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
-      | Some(st) when phys_equal(stitch(st.term), st.term) => st
+      | Some(st)
+          when
+            phys_equal(stitch(st.term), st.term)
+            && Option.is_none(st.catch_up) =>
+        Option.iter(previous, ~f=CachedStatics.Walks.forget);
+        st;
       | Some(_)
       | None =>
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
+            ~previous?,
             ~settings,
             ~stitch,
             ~ctx?,
@@ -209,7 +216,7 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
               ...statics,
@@ -251,7 +258,7 @@ module Update = {
      * this fires only when calculate itself changed the probe set. */
     let statics =
       probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+        ? do_init(~previous=statics, editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
@@ -259,6 +266,7 @@ module Update = {
       is_dynamic_term
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+    CachedStatics.Walks.keep(statics);
     {
       editor,
       statics,

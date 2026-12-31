@@ -340,8 +340,63 @@ let mark_dynamic_errors = (term, info_map) => {
   visit(info_map, term);
 };
 
-let init_from_term =
+/* A page history keeps statics for display. It must not keep walks too.
+   A live editor presents its last completed Info map on refresh. During
+   page calculation only editors still on screen carry a walk forward,
+   including one waiting for the end of a burst of typing. */
+module Walks = {
+  type saved = (Sort.t, Statics.cache);
+  type table = ObjectTable.t(Statics.Map.t, option(saved));
+  let live: ref(table) = ref(ObjectTable.create());
+  let incoming: ref(option(table)) = ref(None);
+  let owner = ref(None);
+  let reset = () => {
+    live := ObjectTable.create();
+    incoming := None;
+    owner := None;
+  };
+  let during = (~key, calculate) => {
+    incoming :=
+      Option.some_if(Option.equal(String.equal, owner^, Some(key)), live^);
+    live := ObjectTable.create();
+    owner := Some(key);
+    Exn.protect(~finally=() => incoming := None, ~f=calculate);
+  };
+  let lookup = (table, m) => Option.join(ObjectTable.find(table, m));
+  let saved = (s: t) =>
+    switch (lookup(live^, s.info_map)) {
+    | Some(_) as hit => hit
+    | None => Option.bind(incoming^, ~f=lookup(_, s.info_map))
+    };
+  let keep = (s: t) =>
+    switch (incoming^) {
+    | Some(table) =>
+      Option.iter(lookup(table, s.info_map), ~f=walk =>
+        ObjectTable.set(live^, s.info_map, Some(walk))
+      )
+    | None => ()
+    };
+  let forget = (s: t) =>
+    if (!Id.Map.is_empty(s.info_map)) {
+      ObjectTable.set(live^, s.info_map, None);
+      Option.iter(incoming^, ~f=table =>
+        ObjectTable.set(table, s.info_map, None)
+      );
+    };
+  let previous = (~root, s) =>
+    Option.bind(saved(s), ~f=((old, walk)) =>
+      Option.some_if(Sort.equal(root, old), walk)
+    );
+  let publish = (~root, m, cache) =>
+    if (!Id.Map.is_empty(m)) {
+      ObjectTable.set(live^, m, Some((root, cache)));
+    };
+};
+
+let from_term =
     (
+      ~previous=?,
+      ~root,
       ~settings,
       ~is_dynamic_term,
       ~ctx=?,
@@ -356,7 +411,23 @@ let init_from_term =
       ctx,
     );
   let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    switch (previous) {
+    | Some(before)
+        when
+          !is_dynamic_term
+          && Option.is_none(ctx)
+          && Option.is_none(ana)
+          && settings.CoreSettings.statics =>
+      let previous = Walks.previous(~root, before);
+      let (m, elab, cache) =
+        Statics.incremental(~previous, ~probe_ids, ctx_init, term);
+      Walks.forget(before);
+      Walks.publish(~root, m, cache);
+      (m, elab);
+    | _ =>
+      Option.iter(previous, ~f=Walks.forget);
+      Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+    };
   let info_map =
     is_dynamic_term && settings.statics
       ? mark_dynamic_errors(term, info_map) : info_map;
@@ -388,6 +459,8 @@ let init_from_term =
     catch_up: None,
   };
 };
+
+let init_from_term = from_term(~root=Exp);
 
 /* Recompute only `targets` from the zipper's current refractors, reusing the
  * existing info_map. Used at the end of Editor.Update.calculate to pick up
@@ -456,6 +529,7 @@ let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -468,11 +542,20 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
+  let previous =
+    if (phys_equal(term, make_term_result.term)) {
+      previous;
+    } else {
+      Option.iter(previous, ~f=Walks.forget);
+      None;
+    };
   let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
     ...
-      init_from_term(
+      from_term(
+        ~root,
+        ~previous?,
         ~settings,
         ~ctx?,
         ~is_dynamic_term,
@@ -496,6 +579,7 @@ let init =
 
 let init =
     (
+      ~previous=?,
       ~settings: CoreSettings.t,
       ~is_dynamic_term,
       ~stitch,
@@ -505,5 +589,17 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
-    : empty;
+    ? init(
+        ~previous?,
+        ~settings,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
+    : {
+      Option.iter(previous, ~f=Walks.forget);
+      empty;
+    };
