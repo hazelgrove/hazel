@@ -2,8 +2,9 @@ open Language;
 open Test_Statics_Prelude;
 
 /* In an error-free program of hole-free types, an entry agrees with the
-   same entry after one unrolling. No type reduces to a hole. Normalization
-   preserves the type and a second pass leaves it unchanged.
+   same entry after one unrolling. Only an isolated deferred slot has a hole
+   as its head. Normalization preserves the type and a second pass leaves
+   it unchanged.
 
    An alias needs its own entries exactly when finding its head demands
    them. Each circle of entries that need one another's heads has one
@@ -986,13 +987,15 @@ let judged = (info: Info.typ) => {
   };
 };
 
-/* No reduction of a hole-free type with no error introduces a hole. */
+/* Among the nodes of a valid hole-free type, only a deferred slot read
+   apart from its application has an unknown head. */
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
-  !Typ.has_unknown(Typ.head(info.ctx, t))
-  && !Typ.is_unknown(info.ctx, t)
+  let slot = TypDeferral.is_deferral(t);
+  Bool.equal(Typ.has_unknown(Typ.head(info.ctx, t)), slot)
+  && Bool.equal(Typ.is_unknown(info.ctx, t), slot)
   && !Typ.has_unknown(Typ.normalize(info.ctx, t))
-  || says(info, "reduced to a type containing ?");
+  || says(info, "unexpected hole status in head, view or normal form");
 };
 
 /* A normal form is its own normal form. */
