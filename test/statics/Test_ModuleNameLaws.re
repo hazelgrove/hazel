@@ -2407,62 +2407,54 @@ let annotation_program = (d: draw) => {
 };
 
 let member_annotations =
-  Alcotest.test_case(
-    "the signature names the type at x",
-    `Quick,
-    () => {
-      let example = (ty, source) =>
-        same_annotation(~ty, ~good="[]", ~bad="1", source);
-      List.iter(["type T", "type T=[Int]"], ~f=decl =>
-        example("T", (ann, e) =>
-          fmt(
-            "module A:{%s; let x:T}={type T=[Int]; let x%s=%s} in A.x",
-            decl,
-            ann,
-            e,
-          )
-        )
-      );
-      example("T(Int)", (ann, e) =>
-        fmt(
-          "module A:{type T(b); let x:T(Int)}={type T(a)=[a]; let x%s=%s} in A.x",
-          ann,
-          e,
-        )
-      );
-      example("I.T", (ann, e) =>
-        fmt(
-          "module A:{module I:{type T=[Int]}; let x:I.T}={module I={type T=[Int]}; let x%s=%s} in A.x",
-          ann,
-          e,
-        )
-      );
-      example("T", (ann, e) =>
-        fmt(
-          "module F(n:Int):{type T; let x:T}={type T=[Int]; let x%s=%s} in F(0).x",
-          ann,
-          e,
-        )
-      );
-    },
+  Alcotest.test_case("the signature names the type at x", `Quick, () =>
+    List.iter(["type T", "type T=[Int]"], ~f=decl =>
+      same_annotation(
+        ~ty="T",
+        ~good="[]",
+        ~bad="1",
+        fmt("module A:{%s; let x:T}={type T=[Int]; let x%s=%s} in A.x", decl),
+      )
+    )
   );
 
-/* Only the last T is exported, and it is not in scope at x yet. */
-let later_type =
+/* A local T before the export, or a hole, cannot supply the name. */
+let local_types =
   Alcotest.test_case(
-    "a local T cannot stand for the later export",
+    "which type names are available at x",
     `Quick,
     () => {
-      let source = "module A:{type T=[Int]; let x:T}={type T=Bool; let x=[]; type T=[Int]} in A.x";
-      let c = clean(source);
-      expect(source, "before the exported T", "[Int]", member_type(c));
-      expect(source, "result", "[]", value(c));
+      let shows = (ty, source) => {
+        let c = clean(source);
+        expect(source, "type at x", ty, member_type(c));
+        expect(source, "result", "[]", value(c));
+      };
+      shows(
+        "T(Int)",
+        "module A:{type T(b); let x:T(Int)}={type T(a)=[a]; let x=[]} in A.x",
+      );
+      shows(
+        "I.T",
+        "module A:{module I:{type T=[Int]}; let x:I.T}={module I={type T=[Int]}; let x=[]} in A.x",
+      );
+      shows(
+        "T",
+        "module F(n:Int):{type T; let x:T}={type T=[Int]; let x=[]} in F(0).x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=Bool; let x=[]; type T=[Int]} in A.x",
+      );
+      shows(
+        "[Int]",
+        "module A:{type T=[Int]; let x:T}={type T=?; let x=[]} in A.x",
+      );
     },
   );
 
 let visible =
   [
-    [member_annotations, later_type],
+    [member_annotations, local_types],
     law(
       ~more=[shadow],
       "a signature checks x like a local annotation",

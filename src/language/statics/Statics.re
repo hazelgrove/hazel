@@ -4829,9 +4829,36 @@ and uexp_to_info_map_core =
           Sig.members(Sig.items(s))
         );
       /* Only an undisputed export supplies a sibling. Its name in this
-         scope unfolds to the implementation of an abstract type. */
-      let open_types = (siblings, ty) =>
-        Typ.needs_owner(ty) ? Typ.of_member_refs(~siblings, ty) : ty;
+         scope unfolds to the implementation of an abstract type.
+         A ModType label is the head binder’s written name, which even
+         TyVar.fresh preserves. */
+      let open_types = (~paths, ctx, siblings, ty) => {
+        let from_sibling = (member: Grammar.member_ref, t: Typ.t): Typ.t => {
+          let name =
+            switch (member.root) {
+            | ValueRoot(x) when paths =>
+              Option.map(Ctx.lookup_var(ctx, x), ~f=(v: Ctx.var_entry) =>
+                v.name
+              )
+            | ValueRoot(_) => None
+            | TypeRoot(x) => Ctx.lookup_tvar_as_written(ctx, x)
+            };
+          switch (name) {
+          | Some(x)
+              when
+                Option.equal(
+                  Grammar.equal_member_root,
+                  Ctx.TyVarMap.find(siblings, x),
+                  Some(member.root),
+                ) => {
+              ...t,
+              term: Var(x),
+            }
+          | _ => t
+          };
+        };
+        Typ.needs_owner(ty) ? Typ.map_member_refs(~f=from_sibling, ty) : ty;
+      };
       /* Read the declarations again under the local definitions of
          disputed members or with just the disputed parts unknown.
          A submodule can carry a disagreement on one of its members
@@ -4935,20 +4962,25 @@ and uexp_to_info_map_core =
         let read = (members, label) => {
           open OptUtil.Syntax;
           let* ty = Sig.find_value(members, label);
-          let resolved = open_types(siblings, ty);
+          let resolved = open_types(~paths=true, ctx, siblings, ty);
           let* () =
             Option.some_if(Option.is_none(Typ.dependency(resolved)), ());
-          switch (Sig.find_value(declarations, label)) {
-          | Some(raw) when !phys_equal(raw, ty) && Typ.needs_owner(raw) =>
-            let local = open_types(siblings, raw);
-            Some(
-              !Typ.needs_owner(local)
-              && Typ.equal_up_to_aliases(ctx, local, resolved)
-                ? local : resolved,
-            );
-          | _ => Some(resolved)
+          if (Ctx.TyVarMap.is_empty(siblings)) {
+            Some(resolved);
+          } else {
+            switch (Sig.find_value(declarations, label)) {
+            | Some(raw) when !phys_equal(raw, ty) && Typ.needs_owner(raw) =>
+              let local = open_types(~paths=true, ctx, siblings, raw);
+              Some(
+                !Typ.needs_owner(local)
+                && Typ.equal_up_to_aliases(ctx, local, resolved)
+                  ? local : resolved,
+              );
+            | _ => Some(resolved)
+            };
           };
         };
+        let bindings = by_name(read(expected));
         /* An annotated name of type Int, where the signature has (a=Int), is
            Int in the module. Only from outside it is (a=x), as in
            `let x : Int = 1 in (x : (a=Int))`. Lifting its pattern would take
@@ -4958,7 +4990,7 @@ and uexp_to_info_map_core =
             switch (item.term) {
             | ModLet(_) when Option.is_some(ctx.use_mode) =>
               let annotated = ModuleHelpers.annotated_names(p);
-              List.filter(by_name(read(expected)), ~f=((name, ty)) =>
+              List.filter(bindings, ~f=((name, ty)) =>
                 List.mem(annotated, name, ~equal=String.equal)
                 && Option.is_some(
                      LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
@@ -5003,11 +5035,11 @@ and uexp_to_info_map_core =
         };
         let is_lifted = name =>
           List.Assoc.mem(lifted, name, ~equal=String.equal);
-        let expectations = members =>
-          by_name(read(members))
+        let expectations = bindings =>
+          bindings
           |> List.filter(~f=((name, _)) => !is_lifted(name))
           |> List.partition_tf(~f=((_, ty)) => Typ.hides_members(ctx, ty));
-        let (guides, declared) = expectations(expected);
+        let (guides, declared) = expectations(bindings);
         let guide =
           switch (guides) {
           | [] => None
@@ -5043,7 +5075,11 @@ and uexp_to_info_map_core =
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
             let read = side =>
-              snd(expectations(expected_with(side, redefined)));
+              expected_with(side, redefined)
+              |> read
+              |> by_name
+              |> expectations
+              |> snd;
             let either = read(snd);
             let actual = lazy(read(fst));
             let id = Mod.rep_id(item);
@@ -5289,8 +5325,15 @@ and uexp_to_info_map_core =
            added no information. */
         let b =
           switch (b.checked_at, Pat.strip_wrappers(b.p).term) {
-          | (Some(ty), Var(_))
-              when !only_type && Typ.equal_up_to_aliases(ctx, ty, b.ty_p) => {
+          | (Some(ty), Var(name))
+              when
+                !only_type
+                && !Ctx.TyVarMap.is_empty(siblings)
+                && Option.exists(
+                     Sig.find_value(declarations, Mod.label(item, name)),
+                     ~f=Typ.needs_owner,
+                   )
+                && Typ.equal_up_to_aliases(ctx, ty, b.ty_p) => {
               ...b,
               ty_p: ty,
               own_ty: ty,
@@ -5528,8 +5571,9 @@ and uexp_to_info_map_core =
                 if (!exported) {
                   None;
                 } else {
-                  let manifest = ty => {
-                    let ty = open_types(siblings, ty);
+                  switch (Sig.lookup(expected, TypeRoot(label))) {
+                  | Manifest(ty) =>
+                    let ty = open_types(~paths=false, ctx, siblings, ty);
                     if (Option.is_none(Typ.dependency(ty))
                         && !Typ.is_consistent(d.ctx_scope, decl.typ, ty)) {
                       Some((
@@ -5543,9 +5587,6 @@ and uexp_to_info_map_core =
                     } else {
                       None;
                     };
-                  };
-                  switch (Sig.lookup(expected, TypeRoot(label))) {
-                  | Manifest(ty) => manifest(ty)
                   | Abstract(_, _, params) =>
                     let kind = Sig.hidden_kind(params);
                     Option.some_if(
