@@ -19,7 +19,7 @@ let closed_definition:
 /* A splice's code, as its use's model holds it elaborated, run as a
    definition is: with the lets it depends on, found from the ctx statics
    checked the splice in, by its id. The last run per splice is kept while
-   that term reads the same. */
+   that term reads the same and the editor foreign store has not changed. */
 let splice_value:
   (~statics_at: Util.Id.t => option(Info.t), ~splice: Util.Id.t, Exp.t) =>
   result(Exp.t, string);

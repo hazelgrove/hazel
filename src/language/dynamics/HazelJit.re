@@ -1214,6 +1214,14 @@ and global = (st: state, x: string): string =>
             raise(exn);
           };
         st.frames = frames;
+        /* The builtin returns GetForeign, whose continuation writes
+           the modifier's result. Keep the modifier for its Hazel type. */
+        let v =
+          String.equal(x, "foreign_modify")
+            ? "((modify) => args => Object.assign(modify(args), {$modifier: args[1]}))("
+              ++ v
+              ++ ")"
+            : v;
         st.globals = [
           "const "
           ++ j

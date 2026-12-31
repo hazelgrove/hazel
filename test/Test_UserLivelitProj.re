@@ -1013,14 +1013,7 @@ let foreign_tests = {
     };
   };
   let int = IdTagged.FreshGrammar.Exp.int;
-  /* The store without the entries a test wrote, so the next starts as it
-     found it. */
-  let forget = (ids: list(string)) =>
-    ForeignStore.replace_all(
-      List.filter(ForeignStore.snapshot(), ~f=((id, _)) =>
-        !List.mem(ids, id, ~equal=String.equal)
-      ),
-    );
+  let forget = Test_LivelitProj.forget_foreign;
   /* An update that writes, then answers no command: it fails. */
   let failing =
     "let ^g = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
@@ -1029,7 +1022,53 @@ let foreign_tests = {
     ++ "let view = fun m -> Pure(Text(\"g\")); "
     ++ "let expand = fun m -> 0 "
     ++ "} in ^^livelit(^g(ForeignRef((\"g0\", 1))))";
-  [
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=20,
+    "an unsampled query splice agrees with fresh evaluation after writes",
+    QCheck.(list_size(Gen.int_range(1, 12), pair(bool, int_bound(20)))),
+    writes => {
+      let source =
+        P.parse_exp(
+          {|foreign_query(ForeignRef(("history-splice", 0)), fun x : Int -> x, 1.)|},
+        );
+      let splice = Exp.rep_id(source);
+      let (statics, code) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), source);
+      let read = () =>
+        switch (
+          UserLivelitEval.splice_value(
+            ~statics_at=id => Statics.Map.lookup(id, statics),
+            ~splice,
+            code,
+          )
+        ) {
+        | Ok(v) => v
+        | Error(e) => fail(e)
+        };
+      let agree = () => {
+        let expected = P.evaluate(code);
+        check(P.dhexp_typ, "after write", expected, read());
+        check(P.dhexp_typ, "cached read", expected, read());
+      };
+      Stdlib.Fun.protect(
+        ~finally=() => forget(["history-splice", "history-other"]),
+        () => {
+          check(P.dhexp_typ, "initial count", int(0), read());
+          List.iter(
+            [(true, 1), (true, 2), (false, 3), ...writes],
+            ~f=((queried, n)) => {
+              let id = queried ? "history-splice" : "history-other";
+              ForeignStore.set(id, int(n));
+              agree();
+            },
+          );
+          true;
+        },
+      );
+    },
+  )
+  @ [
     test_case(
       "init's foreign_new stores its value under a fresh id", `Quick, () =>
       switch (UserLivelitEval.init_effects(value())) {
@@ -1048,6 +1087,56 @@ let foreign_tests = {
       | Ok(_) => fail("init made splices")
       | Error(err) => fail(err)
       }
+    ),
+    test_case(
+      "failed syntax conversion refuses the foreign write",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="store",
+            ~model="ForeignRef",
+            ~init="foreign_new(false)",
+            ~update=
+              {|fun m -> fun a -> Bind((foreign_set((m, true)), fun u -> Pure(ForeignRef(("changed", false)))))|},
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("change")]))|},
+            ~expand="fun _ -> 0",
+            {|^^livelit(^store(ForeignRef(("refusal", false))))|},
+          );
+        let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+        let attempted = ref(false);
+        let utility = {
+          ...info.utility,
+          lift_syntax: (~inline, _, _) => {
+            ignore(inline);
+            attempted := true;
+            None;
+          },
+        };
+        let view =
+          Test_LivelitProj.projector_view(
+            ~on_syntax=_ => fail("published a refused edit"),
+            {
+              ...info,
+              utility,
+            },
+            p,
+          );
+        let before = ForeignStore.version^;
+        H.User_actions.click_on(
+          H.select_first_exn(
+            H.unsafe_convert_exn(view.inline),
+            ~selector="button",
+          ),
+        );
+        check(bool, "tried to replace the ref", true, attempted^);
+        check(
+          Alcotest.int,
+          "no foreign write",
+          before,
+          ForeignStore.version^,
+        );
+      },
     ),
     test_case(
       "a foreign write refreshes the query without editing the use",
@@ -1587,6 +1676,28 @@ let splice_store_tests = {
 /* hazel-jit's compile (HazelJit.try_compile): what the interpreter leaves
    undefined, or computes as the compiled code can't, compiles to a stop,
    so a compiled run that reaches it falls back to the interpreter. */
+let require_ok = result =>
+  switch (result) {
+  | Ok(x) => x
+  | Error(why) => fail(why)
+  };
+let compile_definition = (program, name) => {
+  let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+  switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+  | Some({ impl: Defined(Some(def)), id, _ }) =>
+    UserLivelitEval.closed_definition(
+      ~statics_at=info.statics_at,
+      ~binder=id,
+      def,
+    )
+    |> require_ok
+    |> HazelJitValue.view_of_def(~env=Builtins.env_init)
+    |> require_ok
+  | Some({ impl: Defined(None) | Builtin(_), _ })
+  | None => fail("expected a defined livelit")
+  };
+};
+
 let jit_tests = {
   let compiled = (e: Exp.t): string =>
     switch (HazelJit.try_compile(~env=Builtins.env_init, e)) {
@@ -1601,27 +1712,6 @@ let jit_tests = {
   let nat_minus: Operators.op_bin = Nat(Minus);
   let int_minus: Operators.op_bin = Int(Minus);
   let sint_plus: Operators.op_bin = SInt(Plus);
-  let require_ok = result =>
-    switch (result) {
-    | Ok(x) => x
-    | Error(why) => fail(why)
-    };
-  let compile_definition = (program, name) => {
-    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
-    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
-    | Some({ impl: Defined(Some(def)), id, _ }) =>
-      UserLivelitEval.closed_definition(
-        ~statics_at=info.statics_at,
-        ~binder=id,
-        def,
-      )
-      |> require_ok
-      |> HazelJitValue.view_of_def(~env=Builtins.env_init)
-      |> require_ok
-    | Some({ impl: Defined(None) | Builtin(_), _ })
-    | None => fail("expected a defined livelit")
-    };
-  };
   [
     test_case(
       "compiled counter constructs Pure and updates without fallback",
@@ -2441,11 +2531,469 @@ let event_laws = {
   );
 };
 
+/* Run the compiled entry points directly. A projector can silently fall
+   back to interpretation and still draw the right answer. Use a stored
+   value different from the initializer so a stale read also fails. */
+let compiled_foreign_tests = {
+  module P = Test_Evaluator_Prelude;
+  let game = update =>
+    def(
+      ~name="game",
+      ~model="ForeignRef",
+      ~init="foreign_new(1)",
+      ~update,
+      ~view=
+        "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+      ~expand="fun _ -> 0",
+      {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
+    );
+  let with_game =
+      (~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)", run) => {
+    let program = game(update);
+    let v = compile_definition(program, "game");
+    let saved = ForeignStore.snapshot();
+    Stdlib.Fun.protect(
+      ~finally=() => ForeignStore.replace_all(saved),
+      () => {
+        ForeignStore.set("jit-game", IdTagged.FreshGrammar.Exp.int(5));
+        run(
+          v,
+          UserLivelitEval.foreign_ref(
+            "jit-game",
+            IdTagged.FreshGrammar.Exp.int(1),
+          ),
+        );
+      },
+    );
+  };
+  let replacement = (~ambiguous=false, before, after) => {
+    let update =
+      "fun m -> fun a -> Bind((foreign_set((m, "
+      ++ after
+      ++ ")), fun u -> Pure(m)))";
+    with_game(
+      ~update,
+      (v, model) => {
+        let old = P.parse_and_evaluate(before);
+        let action = IdTagged.FreshGrammar.Exp.int(0);
+        ForeignStore.set("jit-game", old);
+        let interpret = () =>
+          UserLivelitEval.update_effects(
+            defined_value(game(update), "game"),
+            model,
+            action,
+          )
+          |> require_ok
+          |> ignore;
+        let expected = Some(P.parse_and_evaluate(after));
+        if (ambiguous) {
+          interpret();
+          check(
+            option(P.dhexp_typ),
+            "interpreted replacement",
+            expected,
+            ForeignStore.find("jit-game"),
+          );
+          ForeignStore.set("jit-game", old);
+        };
+        let version = ForeignStore.version^;
+        switch (HazelJitValue.call_update(v, model, action)) {
+        | Ok(_) => ()
+        | Error("foreign number needs its Hazel type") when ambiguous =>
+          check(
+            int,
+            "no write before interpreter fallback",
+            version,
+            ForeignStore.version^,
+          );
+          interpret();
+        | Error(why) => fail(why)
+        };
+        check(
+          option(P.dhexp_typ),
+          "replacement retains type and labels",
+          expected,
+          ForeignStore.find("jit-game"),
+        );
+      },
+    );
+  };
+  [
+    test_case(
+      "compiled modifier can replace an Int with an equal Float", `Quick, () =>
+      with_game(
+        ~update="fun m -> fun a -> foreign_modify(m, fun n -> 5.)", (v, model) => {
+        ignore(
+          HazelJitValue.call_update(
+            v,
+            model,
+            IdTagged.FreshGrammar.Exp.int(0),
+          )
+          |> require_ok,
+        );
+        check(
+          option(P.dhexp_typ),
+          "whole Float",
+          Some(IdTagged.FreshGrammar.Exp.float(5.)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case(
+      "foreign numeric replacements preserve their own type", `Quick, () =>
+      List.iter(
+        [
+          ("5", "6."),
+          ("5", "5."),
+          ("5.", "5"),
+          ("5.", "6"),
+          ("5", "(use Nat in 9007199254740992)"),
+          ("5", "9007199254740992"),
+          ("(x = 5, y = true)", "(x = 5., y = true)"),
+        ],
+        ~f=((a, b)) =>
+        replacement(~ambiguous=true, a, b)
+      )
+    ),
+    test_case("foreign tuple labels survive replacement", `Quick, () =>
+      List.iter(
+        [
+          ("(x = true, y = false)", "(a = true, b = false)"),
+          ("(true,false)", "(x = true,y = false)"),
+          ("(a = true,b = false)", "(true,false)"),
+          ("(x = true, y = false)", "(y = true, x = false)"),
+        ],
+        ~f=((a, b)) =>
+        replacement(a, b)
+      )
+    ),
+    test_case(
+      "an untyped list insertion cannot turn a Float into an Int", `Quick, () =>
+      with_game(
+        ~update=
+          "fun m -> fun a -> Bind((foreign_set((m, [1.])), fun u -> Pure(m)))",
+        (v, model) => {
+          let empty = P.parse_and_evaluate("[]");
+          ForeignStore.set("jit-game", empty);
+          let result =
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(0),
+            );
+          switch (result) {
+          | Error(why) =>
+            check(
+              string,
+              "fall back before committing",
+              "foreign number needs its Hazel type",
+              why,
+            )
+          | Ok(_) => fail("ambiguous numeric update committed")
+          };
+          check(
+            option(P.dhexp_typ),
+            "store unchanged",
+            Some(empty),
+            ForeignStore.find("jit-game"),
+          );
+        },
+      )
+    ),
+    test_case(
+      "explicit block dimensions leave room for a board",
+      `Quick,
+      () => {
+        let board = (w, h) =>
+          shape(
+            def(
+              ~name="board",
+              ~view=
+                Printf.sprintf(
+                  {|fun m -> Pure(Div([Width("%s"), Height("%s")], [Text("board")]))|},
+                  w,
+                  h,
+                ),
+              "^^livelit(^board(1))",
+            ),
+          );
+        let box = board("72ch", "27lh");
+        check(int, "columns", 72, box.horizontal);
+        check(int, "lines", 27, rows(box));
+        check(
+          int,
+          "unrelated dimensions remain inline",
+          1,
+          rows(board("100%", "50px")),
+        );
+      },
+    ),
+    test_case(
+      "compiled foreign_modify returns the ref and changes the store",
+      `Quick,
+      () =>
+      with_game((v, model) => {
+        let answer =
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+          |> require_ok;
+        check(P.dhexp_typ, "same ref", model, answer);
+        check(
+          option(P.dhexp_typ),
+          "stored 5 + 4",
+          Some(IdTagged.FreshGrammar.Exp.int(9)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case("compiled foreign_get draws the stored value", `Quick, () =>
+      with_game((v, model) => {
+        let js =
+          switch (
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_view_why(v, model)
+            )
+          ) {
+          | Ok(js) => js
+          | Error(Model(why) | Call(why)) => fail(why)
+          };
+        let cmd = HazelJitValue.answer_of(v, js) |> require_ok;
+        let html = UserLivelitEval.view_of_command(cmd) |> require_ok;
+        check(
+          P.testable_exp(~ignore_constructor_types=true, ()),
+          "stored value",
+          P.parse_and_evaluate("Text(\"5\")"),
+          html,
+        );
+      })
+    ),
+    test_case(
+      "compiled foreign writes are visible within the update", `Quick, () =>
+      with_game(
+        ~update=
+          "fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> foreign_modify(m, fun n -> n + a)))",
+        (v, model) => {
+          let answer =
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_update(
+                v,
+                model,
+                IdTagged.FreshGrammar.Exp.int(4),
+              )
+            )
+            |> require_ok;
+          check(P.dhexp_typ, "same ref", model, answer);
+          check(
+            option(P.dhexp_typ),
+            "stored 9 + 4",
+            Some(IdTagged.FreshGrammar.Exp.int(13)),
+            ForeignStore.find("jit-game"),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a compiled update failing after a foreign write rolls back", `Quick, () =>
+      with_game(
+        ~update="fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> 5))",
+        (v, model) => {
+        let before = ForeignStore.version^;
+        switch (
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+        ) {
+        | Error(why) =>
+          check(
+            string,
+            "bad continuation",
+            "expected a command with a payload",
+            why,
+          )
+        | Ok(_) => fail("the update answered")
+        };
+        check(int, "no write", before, ForeignStore.version^);
+        check(
+          option(P.dhexp_typ),
+          "unchanged",
+          Some(IdTagged.FreshGrammar.Exp.int(5)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case(
+      "the same projector sees a foreign change under the same ref",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="read",
+            ~model="ForeignRef",
+            ~init="foreign_new(1)",
+            ~expand="fun _ -> 0",
+            ~update="fun m -> fun a -> Pure(m)",
+            ~view=
+              "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+            {|^^livelit(^read(ForeignRef(("jit-read", 1))))|},
+          );
+        let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+        let draw = () => {
+          let rendered =
+            Test_LivelitProj.projector_view(~on_syntax=_ => (), info, p);
+          switch (H.unsafe_convert_exn(rendered.inline)) {
+          | Element({ children: [node], _ }) => Test_HazelDOM.shape(node)
+          /* The wrapper owns exactly one rendered HTML root. An error
+             placeholder or multiple roots cannot verify redraw. */
+          | _ => fail("expected one drawing")
+          };
+        };
+        let enabled = HazelJitValue.enabled^;
+        let saved = ForeignStore.snapshot();
+        Stdlib.Fun.protect(
+          ~finally=
+            () => {
+              ForeignStore.replace_all(saved);
+              HazelJitValue.enabled := enabled;
+            },
+          () => {
+            HazelJitValue.enabled := true;
+            ForeignStore.set("jit-read", IdTagged.FreshGrammar.Exp.int(5));
+            check(string, "before", "'5'", draw());
+            ForeignStore.set("jit-read", IdTagged.FreshGrammar.Exp.int(9));
+            check(string, "after", "'9'", draw());
+          },
+        );
+      },
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=20,
+      "untyped Nat and Int writes agree with interpretation around 2^53",
+      QCheck.int_bound(100),
+      offset => {
+        let boundary = Bigint.of_string("9007199254740992");
+        let distance = offset + 1;
+        List.iter(
+          [- distance, distance],
+          ~f=delta => {
+            let n = Bigint.(to_string(boundary + of_int(delta)));
+            replacement(~ambiguous=true, "5", n);
+            replacement(~ambiguous=true, "5", "(use Nat in " ++ n ++ ")");
+          },
+        );
+        true;
+      },
+    );
+};
+
+/* Apply the same sequence to both stores, including an editor refusal
+   between two accepted writes. No pending write may survive a refusal. */
+let foreign_laws =
+  Test_Evaluator_Prelude.(
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=20,
+      "compiled and interpreted foreign updates agree through rollback",
+      QCheck.(triple(int_bound(20), int_bound(20), int_bound(20))),
+      ((a, b, c)) => {
+        let program =
+          def(
+            ~name="count",
+            ~model="ForeignRef",
+            ~init="foreign_new((count = 0, level = 5.))",
+            ~update=
+              "fun m -> fun a -> foreign_modify(m, fun n -> ((count = n.count + a, level = n.level) : (count = Int, level = Float)))",
+            ~view="fun m -> Pure(Text(\"count\"))",
+            ~expand="fun m -> 0",
+            {|^^livelit(^count(ForeignRef(("sequence", (count = 0, level = 5.)))))|},
+          );
+        let interpreted = defined_value(program, "count");
+        let compiled = compile_definition(program, "count");
+        let saved = ForeignStore.snapshot();
+        let number = IdTagged.FreshGrammar.Exp.int;
+        Stdlib.Fun.protect(
+          ~finally=() => ForeignStore.replace_all(saved),
+          () => {
+            let initial =
+              parse_and_evaluate(
+                "(count = 0, level = " ++ Int.to_string(b) ++ ".)",
+              );
+            let model = UserLivelitEval.foreign_ref("sequence", initial);
+            let run = jit => {
+              /* Each engine starts from the initializer with no stored value. */
+              ForeignStore.replace_all(
+                List.filter(saved, ~f=((id, _)) =>
+                  !String.equal(id, "sequence")
+                ),
+              );
+              List.map(
+                [(a, true), (b + 1, false), (c, true)],
+                ~f=((n, accept)) => {
+                  let result =
+                    if (jit) {
+                      let (answer, commit) =
+                        HazelJitValue.prepare_update(
+                          compiled,
+                          model,
+                          number(n),
+                        )
+                        |> require_ok;
+                      accept
+                        ? {
+                          commit();
+                          Some(answer);
+                        }
+                        : None;
+                    } else {
+                      let r =
+                        UserLivelitEval.update_with(
+                          ~finish=
+                            ((answer, _)) =>
+                              accept ? Ok(answer) : Error("refused"),
+                          interpreted,
+                          model,
+                          number(n),
+                        );
+                      switch (r) {
+                      | Ok(x) => Some(x)
+                      | Error("refused") => None
+                      | Error(why) => fail(why)
+                      };
+                    };
+                  (result, ForeignStore.find("sequence"));
+                },
+              );
+            };
+            let expected = run(false);
+            check(
+              list(Alcotest.pair(option(dhexp_typ), option(dhexp_typ))),
+              "answers and stores",
+              expected,
+              run(true),
+            );
+            true;
+          },
+        );
+      },
+    )
+  );
+
 let tests = (
   "UserLivelitProj",
   draw_tests
   @ event_tests
   @ event_laws
+  @ foreign_laws
   @ write_tests
   @ error_tests
   @ shape_tests
@@ -2457,5 +3005,6 @@ let tests = (
   @ splice_ref_type_tests
   @ splice_store_tests
   @ jit_tests
-  @ action_tests,
+  @ action_tests
+  @ compiled_foreign_tests,
 );

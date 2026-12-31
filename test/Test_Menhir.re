@@ -1457,6 +1457,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
            ascription (arrow types need parens), single-caret livelits.
            Equivalence against MakeTerm is the contract that matters. */
         menhir_maketerm_equivalent_test(
+          "livelit binder keeps its caret",
+          "let ^counter = { let x = 0 } in ^counter(0)",
+        ),
+        menhir_maketerm_equivalent_test(
           "multi-param fun",
           "fun a, b -> a + b",
         ),

@@ -208,7 +208,11 @@ let remember = (cache: Stdlib.Hashtbl.t(Id.t, 'a), key, data) => {
    again and makes every term anew; the result is reused while the closed
    term reads the same (Exp.fast_equal, which ignores ids), and the term is
    run again when the definition or any let it depends on reads otherwise. */
-let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
+/* An unsampled splice can read a query without any change to its code.
+   Include the editor store version for splices. A definition that builds
+   a view or an update stays reusable across actions. */
+let ran:
+  Stdlib.Hashtbl.t(Id.t, (Exp.t, option(int), result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
 
 /* term with the lets it depends on, from ctx, where it was checked, around
@@ -233,6 +237,7 @@ let run_closed =
     (
       ~statics_at: Id.t => option(Info.t),
       ~key: Id.t,
+      ~store_version,
       ctx: Ctx.t,
       term: Exp.t,
     )
@@ -240,11 +245,14 @@ let run_closed =
   let closed = closed_term(~statics_at, ctx, term);
   Result.bind(closed, ~f=closed =>
     switch (Stdlib.Hashtbl.find_opt(ran, key)) {
-    | Some((last, result)) when Exp.fast_equal(last, closed) => result
+    | Some((last, version, result))
+        when
+          Option.equal(Int.equal, version, store_version)
+          && Exp.fast_equal(last, closed) => result
     | Some(_)
     | None =>
       let result = evaluate(closed);
-      remember(ran, key, (closed, result));
+      remember(ran, key, (closed, store_version, result));
       result;
     }
   );
@@ -255,7 +263,7 @@ let definition =
     : result(Exp.t, string) =>
   switch (statics_at(binder)) {
   | Some(InfoPat({ ctx, _ })) =>
-    run_closed(~statics_at, ~key=binder, ctx, def)
+    run_closed(~statics_at, ~key=binder, ~store_version=None, ctx, def)
   /* The binder is the `let ^name` pattern, which statics analyzes. */
   | Some(_)
   | None => Error("The livelit's definition has no statics")
@@ -279,7 +287,13 @@ let splice_value =
     : result(Exp.t, string) =>
   switch (statics_at(splice)) {
   | Some(InfoExp({ ctx, _ })) =>
-    run_closed(~statics_at, ~key=splice, ctx, code)
+    run_closed(
+      ~statics_at,
+      ~key=splice,
+      ~store_version=Some(ForeignStore.version^),
+      ctx,
+      code,
+    )
   | Some(_)
   | None => Error("The splice has no statics")
   };
