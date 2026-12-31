@@ -291,7 +291,7 @@ let of_text = text => {
 
 let counter = "module M : { type T; let x : T } = { type T = Int; let x = 1 } ";
 
-/* Each kind of error, in a program that has it. */
+/* Each kind of error, in a program where it wins priority. */
 let kinds = [
   ("BuiltinError", {|project_labels(1, `a`)|}),
   ("BuiltinError", {|project_labels((1, 2))|}),
@@ -370,10 +370,8 @@ let kinds = [
   ("NoMeet", {|case 1 | 0 => 1 | _ => "a" end|}),
   ("NoMeet", "1 == true"),
   ("Redundant", "case 1 | _ => 0 | 1 => 1 end"),
-  ("Redundant", "case 1 | _ => 0 | Nope => 1 end"),
   ("Redundant", "case 1 | _ => 0 | f(x) => 1 end"),
   ("ExpectedConstructor", "case 1 | f(x) => 0 | _ => 1 end"),
-  ("ExpectedConstructor", "module M(1(2)) = { let x = 1 } in 0"),
   ("ExpectedSignatureName", "? : { let 1 : Int }"),
   ("ExpectedSignatureName", "? : { module F(X) : { let x : Int } }"),
   ("ExpectedTheoremName", "theorem 1 = true in 0"),
@@ -385,7 +383,20 @@ let kinds = [
   ("DuplicateVar", "typfun (a, a) -> 1"),
 ];
 
-/* An error is the same with something around it. */
+/* These two terms have a second mark behind the one the cursor shows. */
+let competing = [
+  ("FreeConstructor", "Redundant", "case 1 | _ => 0 | Nope => 1 end"),
+  (
+    "ExpectationMismatch",
+    "ExpectedConstructor",
+    "module M(1(2)) = { let x = 1 } in 0",
+  ),
+];
+
+let examples =
+  List.map(kinds, ~f=snd) @ List.map(competing, ~f=((_, _, src)) => src);
+
+/* Put the examples under different expectations. */
 let contexts = [
   program => program,
   Printf.sprintf("(%s)"),
@@ -421,27 +432,45 @@ let kinds_are_complete =
     },
   );
 
-/* The program has an error of the kind that it is there for, and the law holds of
-   it, also where nothing is known of the type that is expected. */
-let has_its_kind = ((kind, program)) => {
+/* The intended mark must lead the message at some site in the program. */
+let has_its_kind = (~also=?, kind, program) => {
   let checked = of_text(program);
+  let has_name = (name, mark) =>
+    String.equal(name, Mark.Variants.to_name(mark));
   let found =
-    marked(checked.map)
-    |> List.concat_map(~f=Info.marks_of)
-    |> List.map(~f=Mark.Variants.to_name);
-  if (!List.mem(found, kind, ~equal=String.equal)) {
+    List.exists(
+      marked(checked.map),
+      ~f=info => {
+        let marks = Info.marks_of(info);
+        Option.exists(Mark.highest(marks), ~f=has_name(kind))
+        && Option.for_all(also, ~f=name =>
+             List.exists(marks, ~f=has_name(name))
+           );
+      },
+    );
+  if (!found) {
     Alcotest.failf(
-      "%s has no %s, but %s",
+      "%s lacks a leading %s%s",
       program,
       kind,
-      String.concat(~sep=", ", found),
+      Option.value_map(also, ~default="", ~f=name => " beside " ++ name),
     );
   };
+  /* An expected hole may change which errors remain. */
   List.iter(
     [checked, of_text(Printf.sprintf("(%s) : ?", program))], ~f=checked =>
     ignore(messages_have_a_place_and_a_text(checked))
   );
 };
+
+let competing_marks =
+  Alcotest.test_case(
+    "the higher priority mark leads at a site with two errors", `Quick, () =>
+    List.iter(competing, ~f=((kind, also, program)) =>
+      has_its_kind(~also, kind, program)
+    )
+  );
+
 /* In parts, as each is to be quick. */
 let each_kind =
   List.chunks_of(kinds, ~length=7)
@@ -453,7 +482,9 @@ let each_kind =
          ),
          `Quick,
          () =>
-         List.iter(kinds, ~f=has_its_kind)
+         List.iter(kinds, ~f=((kind, program)) =>
+           has_its_kind(kind, program)
+         )
        )
      );
 
@@ -504,8 +535,8 @@ let laws =
       ~print=Fn.id,
       QCheck.Gen.(
         map3(
-          ((_, program), inner, outer) => outer(inner(program)),
-          oneof_list(kinds),
+          (program, inner, outer) => outer(inner(program)),
+          oneof_list(examples),
           oneof_list(contexts),
           oneof_list(contexts),
         )
@@ -537,5 +568,5 @@ let laws =
 
 let tests = (
   "Statics.Messages",
-  [kinds_are_complete, faults_are_there] @ each_kind @ laws,
+  [kinds_are_complete, faults_are_there, competing_marks] @ each_kind @ laws,
 );
