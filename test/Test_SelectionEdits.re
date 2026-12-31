@@ -92,25 +92,29 @@ let restores_block_indent = (before, splice, after) => {
   switch (at(text(before)), at(splice), at(text(formatted))) {
   | (Some(old), Some(raw), Some(goal)) =>
     let left = String.lstrip;
+    let first = line => List.hd(Form.tokens_of_run(left(line)));
+    let was = first(old);
     row > 0
-    && List.exists(
-         [
-           "|",
-           "=>",
-           ",",
-           "in",
-           "end",
-           "then",
-           "else",
-           "=",
-           "->",
-           ")",
-           "]",
-           "}",
-         ],
-         ~f=prefix =>
-         String.is_prefix(left(old), ~prefix)
-         && !String.is_prefix(left(raw), ~prefix)
+    && !Option.equal(String.equal, was, first(raw))
+    && Option.exists(was, ~f=token =>
+         List.mem(
+           [
+             "|",
+             "=>",
+             ",",
+             "in",
+             "end",
+             "then",
+             "else",
+             "=",
+             "->",
+             ")",
+             "]",
+             "}",
+           ],
+           token,
+           ~equal=String.equal,
+         )
        )
     && String.equal(left(raw), left(goal))
     && String.equal(
@@ -297,6 +301,21 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
+    Alcotest.test_case(
+      "Deleting part of a name cannot justify a change in indentation",
+      `Quick,
+      () => {
+        let before = Test_Editing.parse_zipper("f(\n§i¦nabc, \"st\")");
+        let splice = print(without_selection(before));
+        let after = Test_Editing.parse_with_caret("f(\n  ¦nabc, \"st\")");
+        Alcotest.check(
+          Alcotest.bool,
+          "inabc is a name",
+          false,
+          restores_block_indent(before, splice, after),
+        );
+      },
+    ),
     ...law,
   ]
   @ [
