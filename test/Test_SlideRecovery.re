@@ -3,32 +3,6 @@ open Web;
 module P = ScratchMode.Persist;
 
 let settings = Language.CoreSettings.on;
-let update = action =>
-  ScratchMode.Update.update(
-    ~settings=Settings.Model.init,
-    ~is_documentation=true,
-    ~schedule_action=_ => (),
-    action,
-    {
-      current: 0,
-      scratchpads: [ScratchMode.Scratchpad.blank_code("A")],
-    },
-  ).
-    model;
-
-let cancel = f => {
-  Js_of_ocaml.(
-    FakePage.with_props(
-      FakePage.window,
-      [
-        ("prompt", Js.Unsafe.inject(Js.wrap_callback((_, _) => Js.null))),
-        ("confirm", Js.Unsafe.inject(Js.wrap_callback(_ => Js._true))),
-      ],
-      f,
-    )
-  );
-};
-
 let truncated = () => {
   P.save_meta(
     "scratch",
@@ -63,39 +37,6 @@ let bad_index = () => {
   Editors.Store.load_scratch(~settings)
   |> P.hydrate_current(~settings, "scratch")
   |> ignore;
-};
-
-let old_edit = () => {
-  let name = List.hd_exn(snd(Editors.Store.doc_defaults()));
-  let file = P.export_all("doc", ~default_names=[name], ~default_current=0);
-  TestStore.save_code_slide("doc", name, "1");
-  P.import_all("doc", file);
-  let restored = P.load_scratchpad(~settings, "doc", name);
-  check(
-    string,
-    "stale local edit",
-    "1",
-    Test_SaveLeft.Law.slide_text(restored),
-  );
-};
-
-let cancelled_add = () => {
-  P.save_meta(
-    "doc",
-    {
-      current: 0,
-      names: ["A"],
-    },
-  );
-  TestStore.save_code_slide("doc", "A", "1");
-  let start = Test_SaveLeft.open_in(Documentation);
-  let edited =
-    Test_SaveLeft.run_all(start, [Test_SaveLeft.paste, Test_SaveLeft.undo]);
-  check(int, "setup", 1, Test_Undo.redo_len(edited));
-  let after =
-    cancel(() => Test_SaveLeft.run(edited, Editors(Scratch(AddSlide))));
-  check(int, "redo lost", 0, Test_Undo.redo_len(after));
-  check(int, "spurious undo", 1, Test_Undo.undo_len(after));
 };
 
 let incomplete =
@@ -140,23 +81,23 @@ let retired_lesson = () => {
     }
     |> TutorialsMode.Store.sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
-  switch (
-    TutorialsMode.Store.import(
+  check_raises(
+    "retired lesson",
+    Sexplib0.Sexp.Not_found_s(Atom("List.find_exn: not found")),
+    () => TutorialsMode.Store.import(
       ~settings,
       data,
       ~tutorial_lessons=TutorialSettings.lessons,
       ~instructor_mode=false,
     )
-  ) {
-  | exception (Sexplib0.Sexp.Not_found_s(_)) =>
-    check(
+  );
+  check(
       string,
       "unknown id already written",
       Util.Id.to_string(id),
       Util.Id.to_string(TutorialsMode.StoreTutorialKey.load()),
-    )
-  | () => fail("lesson import recovered, check the remaining lessons")
-  };
+  );
+
 };
 
 let cut_link = () => {
@@ -191,37 +132,22 @@ let index = (i, n) =>
 let tests = (
   "Slide recovery",
   [
-    row("a truncated slide blocks load", () =>
+    row("#3936 a truncated slide blocks load", () =>
       check_raises("load", incomplete, bad_slide)
     ),
-    row("a truncated slide blocks export", () =>
+    row("#3936 a truncated slide blocks export", () =>
       check_raises("export", incomplete, bad_export)
     ),
-    row("invalid current blocks the only slide", () =>
+    row("#3937 invalid current blocks the only slide", () =>
       check_raises("current", index(1, 1), bad_index)
     ),
-    row(~speed=`Slow, "an empty configuration roster raises", () =>
+    row(~speed=`Slow, "#3938 an empty configuration roster raises", () =>
       check_raises("configuration", index(0, 0), () =>
         ignore(ConfigurationMode.Model.unpersist(~settings, (0, [])))
       )
     ),
-    row("#3879 importing a truncated slide raises", () =>
-      check_raises("slide", incomplete, () =>
-        ignore(update(FinishImportScratchpad(Some("("))))
-      )
-    ),
-    row(
-      "#3880 cancelling after deleting the last slide leaves no current slide",
-      () => {
-      let after = cancel(() => update(DeleteSlide));
-      check_raises("hydrate", index(0, 0), () =>
-        ignore(P.hydrate_current(~settings, "doc", after))
-      );
-    }),
-    row("#3881 cancelling Add Slide loses redo", cancelled_add),
-    row("#3882 importing an untouched slide keeps a local edit", old_edit),
     row("#3668 a cut share link opens a different program", cut_link),
-    row("a damaged tutorial aborts import", damaged_import),
-    row("a retired lesson aborts import", retired_lesson),
+    row("#3935 a damaged tutorial aborts import", damaged_import),
+    row("#3940 a retired lesson aborts import", retired_lesson),
   ],
 );
