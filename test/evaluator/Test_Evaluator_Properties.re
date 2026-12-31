@@ -1023,6 +1023,10 @@ let recursive_templates = [
     "let f = fun n -> if n == 0 then {a} else f(n - 1) + {b} in f({c})",
   ),
   (
+    "the value beside a recursive function",
+    "let (f, k) = (fun n -> if n == 0 then k else f(n - 1) + {b}, {a}) in f({c})",
+  ),
+  (
     "an outer variable read inside the recursion",
     "let k = {a} in let go = fun i -> if i == 0 then k else go(i - 1) in go({c}) + {b}",
   ),

@@ -1328,9 +1328,10 @@ and gen_tuple_definition = (scope, fuel, st) => {
     [Printf.sprintf("let %s = %s", pattern, definition)],
   );
 }
-/* One recursive function, or two that may call each other. A call is on a
-   smaller argument, or on the same one from the second to the first. Past 2
-   the recursion ends at once, so that a program takes few steps. */
+/* One recursive function, alone or beside an integer, or two that may call each
+   other. A call is on a smaller argument, or on the same one from the second to
+   the first. Past 2 the recursion ends at once, so that a program takes few
+   steps. */
 and gen_recursive_definition = (scope, st) => {
   let f1 = name(scope, Arrow(Int, Int), st);
   let f2 = f1 ++ "g";
@@ -1390,7 +1391,21 @@ and gen_recursive_definition = (scope, st) => {
       step,
     );
   };
-  if (is_single) {
+  if (is_single && percent(40, st)) {
+    let (pattern, _, _) =
+      gen_tuple_pattern(
+        ~recursive=true,
+        scope,
+        (f1, Arrow(Int, t1)),
+        (f2, Int),
+        st,
+      );
+    let definition = gen_function([call(f1, smaller, t1)], t1);
+    (
+      bind(after, f2, Int),
+      [Printf.sprintf("let %s = (%s, %s)", pattern, definition, digit(st))],
+    );
+  } else if (is_single) {
     let (binder, _) =
       gen_binder(~is_told=false, scope, (f1, Arrow(Int, t1)), st);
     let definition = gen_function([call(f1, smaller, t1)], t1);
