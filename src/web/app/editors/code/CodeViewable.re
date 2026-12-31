@@ -6,6 +6,7 @@ open Haz3lcore;
 
 let view =
     (
+      ~classes=?,
       ~extras=?,
       ~globals: Globals.t,
       ~measured,
@@ -19,6 +20,7 @@ let view =
     : Node.t => {
   let code =
     Code.view(
+      ~classes?,
       ~extras?,
       ~measured,
       ~settings=globals.settings,
@@ -33,11 +35,13 @@ let view =
   div_c("code", [span_c("code-text", code)]);
 };
 
-let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
+let view_segment =
+    (~classes=?, ~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   let shape_map = ProjectorCore.Shape.Map.empty; // assume no projectors
   let refractor_rows = Id.Map.empty; //assume no refractors
   let term_data = TermData.empty; //assume no indication/selection decoratinos
   view(
+    ~classes?,
     ~extras?,
     ~globals,
     ~measured=Measured.of_segment(segment, shape_map, refractor_rows),
@@ -49,20 +53,114 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
+/* What shows of a type. */
+type what_shows =
+  | Whole(Language.Typ.t)
+  /* Without its outermost `poly`, which bound these. */
+  | Poly_left_out(list(Language.TyVar.t), Language.Typ.t)
+  /* The whole type, with its outermost `poly`, which binds these, dimmed. */
+  | Poly_dimmed(list(Language.TyVar.t), Language.Typ.t);
+
+/* How an implicit `poly` (ImplicitQuantification) shows, for every view of
+   a type (this overrides [settings.show_implicit_quantifiers]):
+   - without [polys], an outermost one is left out
+     (ImplicitQuantification.leave_out_poly), so that a definition's type reads
+     as written;
+   - with [polys], an outermost one is shown dimmed, before the type as written;
+   - nested ones are always shown, as ordinary `poly`s: hiding one would
+     show a different type.
+   Without a ctx there is no saying what the rest means: the whole type shows.
+   The `poly` of a constructor's own type ([of_constructor]) is over the
+   parameters of its type. Nobody wrote that either, and it is hidden alike. */
+let what_shows =
+    (
+      ~polys: bool,
+      ~of_constructor: bool,
+      ctx: option(Language.Ctx.t),
+      typ: Language.Typ.t,
+    )
+    : what_shows => {
+  let typ =
+    switch (ctx) {
+    | Some(ctx) => Language.Naming.called_applied(ctx, typ)
+    | None => Language.Typ.as_displayed(typ)
+    };
+  if (polys) {
+    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+    | Some((tp, _)) => Poly_dimmed(Language.TPat.tyvars_of(tp), typ)
+    | None => Whole(typ)
+    };
+  } else {
+    switch (
+      Option.bind(ctx, ~f=ctx =>
+        Language.ImplicitQuantification.leave_out_poly(
+          ~of_constructor,
+          ctx,
+          typ,
+        )
+      )
+    ) {
+    | Some((left_out, body)) => Poly_left_out(left_out, body)
+    | None => Whole(typ)
+    };
+  };
+};
+
+/* All that shows of the type, as one type. */
+let shown_typ =
+  fun
+  | Whole(typ)
+  | Poly_left_out(_, typ)
+  | Poly_dimmed(_, typ) => typ;
+
+type own_typ = Haz3lcore.TypeReadings.own;
+
+/* Whether the "Implicit quantifiers" setting is on. */
+let shows_polys = (globals: Globals.t): bool =>
+  globals.settings.core.show_implicit_quantifiers;
+
+let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
+  Language.Typ.names_beside(
+    ctx,
+    List.map(typs, ~f=({ typ, of_constructor }) =>
+      shown_typ(
+        what_shows(
+          ~polys=shows_polys(globals),
+          ~of_constructor,
+          Some(ctx),
+          typ,
+        ),
+      )
+    ),
+  );
+
+/* A type as it is shown where [~ctx] is in scope, among [~together], as they are
+   shown. [~left_out]: the variables of a `poly` that is left out of the type.
+   [~part]: what to show of the type, whose names are read in the whole. */
 let view_typ_shown =
     (
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: Language.Ctx.t,
+      ~against,
       ~together: list(Language.Typ.t),
-      ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
+      ~beside: option(Language.Typ.names),
+      ~link: Id.t => list(Virtual_dom.Vdom.Attr.t),
+      ~left_out: list(Language.TyVar.t),
+      ~part: Language.Typ.t => Language.Typ.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
-  let (segment, vars) =
-    TypToSegment.typ_to_segment_shown(
+  let show = Language.Typ.show_vars_in(~ctx, ~beside?, together);
+  let (segment, vars, dynamic_ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~against,
       ~settings,
-      ~show=Language.Typ.show_vars_in(~ctx, together),
+      ~show=
+        typ => {
+          let (typ, vars) = show(typ);
+          (part(typ), vars);
+        },
       typ,
     );
   let after_tag = tag => [
@@ -72,58 +170,99 @@ let view_typ_shown =
     switch (Id.Map.find(vars, tile)) {
     | Some({ site: None, tag: None, _ })
     | None => None
-    | Some({ site, tag, _ }) =>
+    | Some({ var, written, site, tag }) =>
+      let explain =
+        switch (tag) {
+        | Some(tag) when List.mem(left_out, var, ~equal=Language.TyVar.equal) => [
+            Virtual_dom.Vdom.Attr.title(
+              "any type; nothing binds " ++ written ++ tag ++ " here",
+            ),
+          ]
+        | Some(_)
+        | None => []
+        };
       Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
+        attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
+      });
     };
-  view_segment(~extras, ~globals, segment);
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
+  view_segment(~classes, ~extras, ~globals, segment);
 };
 
-/* How an implicit `poly` (ImplicitQuantification) shows, for every view of
-   a type (this overrides [settings.show_implicit_quantifiers]):
-   - with the "Implicit quantifiers" setting off, an outermost one is
-     hidden, so that a definition's type reads as written;
-   - otherwise, and with [~show_implicit] (for a type in an error message:
-     "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
-     `id : a -> a`, would make no sense), an outermost one is shown dimmed,
-     before the type as written;
-   - nested ones are always shown, as ordinary `poly`s: hiding one would
-     show a different type.
-   The `poly` of a constructor's own type ([~of_constructor]) is over the
-   parameters of its type. Nobody wrote that either, and it is hidden alike. */
-let view_typ_with =
+let view_typ =
     (
       ~globals: Globals.t,
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx: option(Language.Ctx.t)=?,
+      ~against=?,
+      ~together: option(list(Language.Typ.t))=?,
+      ~beside: option(Language.Typ.names)=?,
+      ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
       ~of_constructor=false,
-      ~ctx: Language.Ctx.t,
-      ~show_implicit: bool,
-      ~plain: (~ctx: Language.Ctx.t, Language.Typ.t) => Node.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
-  let hide =
-    !show_implicit && !globals.settings.core.show_implicit_quantifiers;
-  let typ = Language.Typ.as_displayed(typ);
-  let split =
-    switch (Language.Typ.term_of(typ)) {
-    | Poly(tp, body) when hide && of_constructor => Some((tp, body))
-    /* All others have only an inserted one to split off. */
-    | _ => Language.ImplicitQuantification.split_implicit_poly(typ)
+  let settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+  let polys =
+    shows_polys(globals)
+    || Option.exists(Option.both(ctx, together), ~f=((ctx, together)) =>
+         ErrorPrint.Print.reads_alike(ctx, together)
+       );
+  let shown = what_shows(~polys, ~of_constructor, ctx, typ);
+  let plain = (~left_out=[], ~part=Fn.id, plain_typ) =>
+    switch (ctx) {
+    | Some(ctx) =>
+      let shown_here = ty =>
+        what_shows(~polys, ~of_constructor=false, Some(ctx), ty);
+      let together =
+        switch (together) {
+        | None => [shown_typ(shown)]
+        | Some(typs) => List.map(typs, ~f=ty => shown_typ(shown_here(ty)))
+        };
+      let against =
+        Option.map(against, ~f=ty =>
+          (
+            ctx,
+            switch (shown_here(ty)) {
+            | Poly_dimmed(_, ty) =>
+              Language.ImplicitQuantification.strip_typ(ty)
+            | Whole(ty)
+            | Poly_left_out(_, ty) => ty
+            },
+          )
+        );
+      view_typ_shown(
+        ~globals,
+        ~settings,
+        ~ctx,
+        ~against,
+        ~together,
+        ~beside,
+        ~link,
+        ~left_out,
+        ~part,
+        plain_typ,
+      );
+    | None =>
+      part(plain_typ)
+      |> TypToSegment.typ_to_segment_for_view(
+           ~ctx=ExpToSegment.in_scope_everywhere,
+           ~settings,
+         )
+      |> view_segment(~globals)
     };
-  switch (split) {
-  | None => plain(~ctx, typ)
+  switch (shown) {
+  | Whole(typ) => plain(typ)
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
-  | Some((tp, body)) when hide =>
-    let (_, tp, body) = Language.Typ.under_binder(ctx, tp, body);
-    let ctx = Language.(Typ.bind_unseen(ctx, TPat.binders_of(tp)));
-    plain(~ctx, body);
-  | Some((tp, body)) =>
-    let names =
-      Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
-    let binders = String.concat(~sep=", ", names);
+  | Poly_left_out(left_out, body) => plain(~left_out, body)
+  | Poly_dimmed(names, typ) =>
+    let binders =
+      List.map(names, ~f=Language.TyVar.written) |> String.concat(~sep=", ");
     div_c(
       "implicit-poly",
       [
@@ -138,53 +277,82 @@ let view_typ_with =
           ],
           [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
         ),
-        /* Its variables are bound in ctx, so that none links to an outer
-           binder of the same written name. */
-        plain(
-          ~ctx=Language.(Typ.bind_binders(ctx, TPat.binders_of(tp))),
-          body,
-        ),
+        /* Its names are read under the `poly`, which the other types shown with
+           it are not. */
+        plain(~part=Language.ImplicitQuantification.strip_typ, typ),
       ],
     );
   };
 };
 
-let view_typ =
+let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
+  any
+  |> ExpToSegment.any_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     )
+  |> view_segment(~globals);
+
+let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
+  secondary: AutoFormat,
+  parenthesization: Defensive,
+  label_format: QuoteWhenNecessary,
+  inline: true,
+  fold_case_clauses: false,
+  fold_fn_bodies: `NoFold,
+  hide_fixpoints: false,
+  show_ascriptions: true,
+  show_filters: false,
+  show_unknown_as_hole: true,
+  use_literal_lexemes: false,
+  hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: true,
+  project_tables: false,
+};
+
+let view_linked_typ =
     (
       ~globals: Globals.t,
-      ~settings: ExpToSegment.Settings.t,
-      ~ctx: option(Language.Ctx.t)=?,
+      ~settings=code_view_settings,
+      ~against=?,
+      ~ctx,
+      ~together=?,
       ~of_constructor=false,
-      typ: Language.Typ.t,
+      typ,
     ) => {
-  let settings = {
-    ...settings,
-    show_implicit_quantifiers: true,
-  };
-  view_typ_with(
+  open Virtual_dom.Vdom;
+  /* A click follows the link without also focusing or toggling a projector
+     or activating a Problems row. The editor needs right pointerdown to
+     open its context menu, as on the rest of the projector. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_pointerdown_js_of_ocaml(evt =>
+      switch (Pointer.Event.button(evt)) {
+      | Right => Effect.Ignore
+      | Left
+      | MiddleWheel
+      | Back
+      | Forward
+      | Unknown(_) => Effect.Stop_propagation
+      }
+    ),
+    Attr.on_double_click_js_of_ocaml(_ => Effect.Stop_propagation),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
+  view_typ(
     ~globals,
+    ~settings,
+    ~against?,
+    ~ctx,
+    ~together?,
+    ~link,
     ~of_constructor,
-    ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
-    ~show_implicit=Option.is_none(ctx),
-    ~plain=
-      (~ctx as inner, plain_typ) =>
-        switch (ctx) {
-        | Some(_) =>
-          view_typ_shown(
-            ~globals,
-            ~settings,
-            ~ctx=inner,
-            ~together=[typ],
-            plain_typ,
-          )
-        | None =>
-          plain_typ
-          |> TypToSegment.typ_to_segment_for_view(~settings)
-          |> view_segment(~globals)
-        },
     typ,
   );
 };
-
-let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
-  any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);

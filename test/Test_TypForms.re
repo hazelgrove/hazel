@@ -26,6 +26,9 @@ let record = (l, ty) => t(Prod([entry_of(Label(l), ty)]));
 let pair = () => t(TypTuple([int_(), bool_()]));
 let exp = (term: Exp.term): Exp.t => IdTagged.fresh(term);
 let sig_item = (term: Sig.term): Sig.t => IdTagged.fresh(term);
+/* A signature of [items], as statics holds one: closed */
+let signature = (items: list(Sig.t)): Typ.t =>
+  TypeDecl.close(Ctx.empty, t(Sig(Open(items))));
 let variant = (c, arg) =>
   ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, arg);
 
@@ -47,7 +50,7 @@ let forms = (): list((string, Typ.t)) => [
   ("arrow", arrow(int_(), bool_())),
   ("abs", t(TypAbs(tvar("a"), var("a")))),
   ("apply", t(TypParamAp(var("F"), int_()))),
-  ("apply many", t(TypParamAp(var("F"), pair()))),
+  ("apply many", t(TypParamAp(var("H"), pair()))),
   ("deferred", t(TypParamAp(var("F"), deferred()))),
   ("group", pair()),
   ("sum", t(Sum([variant("A", None), variant("B", Some(int_()))]))),
@@ -84,7 +87,6 @@ let forms = (): list((string, Typ.t)) => [
     ),
   ),
   ("rec", t(Rec(tvar("r"), t(List(var("r")))))),
-  ("self loop", t(Rec(tvar("r"), var("r")))),
   ("poly", t(Poly(tvar("a"), arrow(var("a"), var("a"))))),
   (
     "poly many",
@@ -95,7 +97,6 @@ let forms = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("p"))))),
   (
     "projection",
     t(ProdProjection(record("x", int_()), label_of(Label("x")))),
@@ -106,16 +107,16 @@ let forms = (): list((string, Typ.t)) => [
   ),
   (
     "signature",
-    t(
-      Sig([
-        sig_item(SigType(tvar("T"), int_())),
-        sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), var("q"))),
-        sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
-        sig_item(Invalid("?")),
-        sig_item(EmptyHole),
-        sig_item(MultiHole([Typ(var("T"))])),
-      ]),
-    ),
+    signature([
+      sig_item(SigType(tvar("T"), Some(int_()))),
+      sig_item(
+        SigType(tp(Param(tvar("P"), [tvar("q")])), Some(var("q"))),
+      ),
+      sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
+      sig_item(Invalid("?")),
+      sig_item(EmptyHole),
+      sig_item(MultiHole([Typ(var("T"))])),
+    ]),
   ),
 ];
 
@@ -149,6 +150,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
         ("b", TypKind.Type),
         ("F", TypKind.of_param_count(1)),
         ("G", TypKind.of_param_count(1)),
+        ("H", TypKind.of_param_count(2)),
       ],
       ~init=ctx(),
       ~f=(ctx, (x, typ_kind)) =>
@@ -158,6 +160,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
           name: name(x),
           in_term: name(x),
           id: Id.mk(),
+          written_at: None,
           kind: Abstract,
           typ_kind,
         },
@@ -173,9 +176,8 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
 let other = () => t(List(t(List(t(Atom(String))))));
 
 /* Samples of `forms`, by name, with one part changed: one for each part of
-   each form that has parts. A signature is compared as its `let`s alone
-   (Typ.desugar_sig), and here so are the results of a projection and an
-   extension. */
+   each form that has parts. A projection and an extension are
+   compared as their results. A group of arguments is no type, and reads `?`. */
 let one_part_changed = (): list((string, Typ.t)) => [
   ("quote", t(DrvQuoteTy(Typ))),
   ("var", var("b")),
@@ -186,10 +188,8 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ("abs", t(TypAbs(tp(Tuple([tvar("a"), tvar("b")])), var("a")))),
   ("apply", t(TypParamAp(var("G"), int_()))),
   ("apply", t(TypParamAp(var("F"), bool_()))),
-  ("apply many", t(TypParamAp(var("F"), t(TypTuple([int_(), int_()]))))),
+  ("apply many", t(TypParamAp(var("H"), t(TypTuple([int_(), int_()]))))),
   ("deferred", t(TypParamAp(var("G"), deferred()))),
-  ("group", t(TypTuple([int_(), int_()]))),
-  ("group", t(TypTuple([int_(), bool_(), int_()]))),
   ("sum", t(Sum([variant("A", None), variant("B", Some(bool_()))]))),
   ("sum", t(Sum([variant("A", None), variant("B", None)]))),
   ("sum", t(Sum([variant("A", None), variant("C", Some(int_()))]))),
@@ -222,7 +222,6 @@ let one_part_changed = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("q"))))),
   (
     "projection",
     t(ProdProjection(record("x", bool_()), label_of(Label("x")))),
@@ -233,7 +232,7 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ),
   (
     "signature",
-    t(Sig([sig_item(SigLet(IdTagged.fresh(Var("w"): Pat.term)))])),
+    signature([sig_item(SigLet(IdTagged.fresh(Var("w"): Pat.term)))]),
   ),
 ];
 
@@ -259,19 +258,6 @@ let classification_tests = [
       check_holding("is_syn_switch", ["synswitch"], Typ.is_syn_switch);
       check_holding("is_syn_plus", ["synswitch"], Typ.is_syn_plus);
       check_holding(
-        "is_arrow_like",
-        [
-          "unknown",
-          "synswitch",
-          "hole",
-          "invalid",
-          "arrow",
-          "poly",
-          "poly many",
-        ],
-        Typ.is_arrow_like,
-      );
-      check_holding(
         "MatchedTyp.atom",
         [
           "int",
@@ -293,7 +279,7 @@ let classification_tests = [
       );
       check_holding(
         "has an unknown",
-        ["unknown", "synswitch", "hole", "invalid"],
+        ["unknown", "synswitch", "hole", "invalid", "signature"],
         Typ.has_unknown,
       );
     },
@@ -383,7 +369,11 @@ let law_tests = [
   ),
   test_case("binding names and resolving them leaves closed forms", `Quick, () =>
     each((n, ty) => {
-      let closed = Typ.unbound_to_unknown(ctx(), ty);
+      /* Resolution records what a quoted value refers to, even when
+         it is free. unbound_to_unknown then closes the type variables. */
+      let resolved = Typ.resolve_vars(ctx(), ty);
+      same(n, resolved, Typ.resolve_vars(ctx(), resolved));
+      let closed = Typ.unbound_to_unknown(ctx(), resolved);
       check(int, n, 0, List.length(Typ.free_vars(closed)));
       same(n, closed, Typ.resolve_vars(ctx(), closed));
       let (ctx, _, _) =
@@ -421,33 +411,27 @@ let law_tests = [
   test_case("a type that is its own head has nothing to unfold", `Quick, () =>
     each((n, ty) =>
       if (Typ.is_own_head(ty)) {
-        same(n ++ " whnf", ty, Typ.weak_head_normalize(ctx(), ty));
-        check(bool, n, false, Option.is_some(Typ.recursive_head(ty)));
-        switch (Typ.unfold_recursive(ctx(), ty)) {
-        | Some(head) => same(n ++ " unfold_recursive", ty, head)
-        | None => failf("%s is a loop", n)
-        };
+        same(n ++ " head", ty, Typ.head(ctx(), ty));
+        check(bool, n, false, Option.is_some(Typ.folded(ctx(), ty)));
       }
     )
   ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
-      let whnf = Typ.weak_head_normalize(ctx(), ty);
-      same(n ++ " whnf", whnf, Typ.weak_head_normalize(ctx(), whnf));
+      let head = Typ.head(ctx(), ty);
+      same(n ++ " head", head, Typ.head(ctx(), head));
       let normal = Typ.normalize(ctx(), ty);
       same(n ++ " normalize", normal, Typ.normalize(ctx(), normal));
-      ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
+      ignore(TypeDecl.close(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
-      ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));
       ignore(Typ.get_sum_constructors(ctx(), ty): option(Typ.sum_map));
       ignore(Typ.beta(ty, int_()): option(Typ.t));
       ignore(
         Typ.beta(t(TypParamAp(var("F"), deferred())), ty): option(Typ.t),
       );
-      ignore(Typ.unroll(ctx(), ty): option(Typ.t));
-      ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
-      ignore(Typ.recursive_head(ty): option(Typ.t));
-      ignore(Typ.non_contractive(ctx(), ty): option(TPat.t));
+      ignore(Typ.last_call(ctx(), ty): Typ.t);
+      ignore(Typ.folded(ctx(), ty): option(Typ.t));
+      ignore(Definition.is_contractive(ctx(), ty): bool);
     })
   ),
   test_case("every form inside every type former", `Quick, () =>
@@ -467,22 +451,31 @@ let law_tests = [
               Unlabeled(int_()),
             ]),
           ),
-        ty => t(TypTuple([ty, int_()])),
-        ty => t(TypParamAp(ty, int_())),
         ty => record("x", ty),
         ty => t(Prod([entry_of(ExplicitNonlabel, ty)])),
         ty => t(Sum([variant("C", Some(ty))])),
         ty => t(Rec(tvar("s"), ty)),
         ty => t(Poly(tvar("s"), ty)),
         ty => t(TypAbs(tvar("s"), ty)),
+        ty =>
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  sig_item(SigType(tvar("S"), Some(ty))),
+                ]),
+              ),
+            ),
+          ),
       ];
       /* Those whose type may not depend on it: projecting from or extending
-         what is not a product is unknown, and a signature's type members are
-         no part of the type it stands for. */
+         what is not a product, applying what is no type function and a group of
+         arguments are unknown. */
       let dropping = [
+        ty => t(TypTuple([ty, int_()])),
+        ty => t(TypParamAp(ty, int_())),
         ty => t(ProdProjection(ty, label_of(Label("x")))),
         ty => t(ProdExtension(ty, ty)),
-        ty => t(Sig([sig_item(SigType(tvar("S"), ty))])),
       ];
       List.iter(holding, ~f=former =>
         check_equal_up_to_aliases(
@@ -520,6 +513,41 @@ let law_tests = [
         },
       );
     })
+  ),
+  test_case(
+    "a projection from a type variable, or what is only itself, is unknown",
+    `Quick,
+    () => {
+      let (ctx, alias) = through_alias(unknown());
+      let wrap = ty => t(Rec(tvar("r"), ty));
+      let dot = ty => t(ProdProjection(ty, label_of(Label("x"))));
+      /* The family returns its argument, discarding the recursive call. */
+      let call = t(TypParamAp(var("r"), var("z")));
+      let body = t(TypParamAp(t(TypAbs(tvar("u"), var("z"))), call));
+      let family = wrap(t(TypAbs(tvar("z"), body)));
+      let apply = arg => t(TypParamAp(family, arg));
+      let check = (expected, ty) =>
+        check_equal_up_to_aliases(
+          Typ.pretty_print(ty),
+          expected,
+          ctx,
+          ty,
+          unknown(),
+        );
+      /* An error where it is written, at whatever arguments. */
+      let of_variable = dot(var("a"));
+      List.iter(
+        [
+          wrap(alias),
+          apply(dot(record("x", alias))),
+          wrap(of_variable),
+          apply(of_variable),
+          wrap(var("r")),
+        ],
+        ~f=check(true),
+      );
+      check(false, apply(int_()));
+    },
   ),
 ];
 
@@ -561,17 +589,17 @@ let constructor_tests = [
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
       let payload = (ctr, name) => {
         let ctx = ctx_in(trees);
-        switch (Typ.unfold_once(ctx, Typ.resolve_vars(ctx, var(name)))) {
-        | Some({ term: Sum(sm), _ }) =>
+        switch (Typ.head(ctx, Typ.resolve_vars(ctx, var(name)))) {
+        | { term: Sum(sm), _ } =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
-        /* Each of these unfolds to its sum. */
+        /* Each of these is a sum. */
         | _ => "no sum"
         };
       };
       check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
-      /* A name for the type itself is as good as its own: the first is kept. */
-      check(string, "a type's", "P", payload("S", "P"));
+      /* As its definition writes it. */
+      check(string, "a type's", "R", payload("S", "P"));
     },
   ),
   test_case(
@@ -580,11 +608,13 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(
+        ConstructorStaticsHelpers.resolve(
           ctx,
           ctr,
           Typ.resolve_vars(ctx, ana),
-        );
+          None,
+        ).
+          type_args;
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -641,12 +671,14 @@ let constructor_tests = [
           n ++ " in a pattern",
           1,
           List.length(
-            ConstructorStaticsHelpers.instantiation_args_for(
+            ConstructorStaticsHelpers.resolve(
               ~allow_poly=false,
               ctx,
               "Some",
               ana,
-            ),
+              None,
+            ).
+              type_args,
           ),
         );
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
@@ -669,17 +701,7 @@ let constructor_tests = [
                                                                     Typ.t,
                                                                     ),
         );
-        ignore(
-          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, "Some", ana),
-        );
-        ignore(
-          ConstructorStaticsHelpers.syn_marks_ctr(ctx, "Some", ana, None): (
-                                                                    Typ.t,
-                                                                    list(
-                                                                    Mark.t,
-                                                                    ),
-                                                                    ),
-        );
+        ignore(ConstructorStaticsHelpers.exp_typ(ctx, "Some", ana, None));
         ignore(MatchedTyp.ana_ctr_decl(ctx, "Some", ana));
       });
     },
@@ -853,6 +875,7 @@ let shape_tests = [
 
 let show_typ = (ty: Typ.t): string =>
   Haz3lcore.ExpToSegment.any_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings=Test_Abbreviate.abbrev_settings,
     Typ(ty),
   )
@@ -868,12 +891,8 @@ let abbreviated_typ = (~every=1, ty: Typ.t) => {
     if (Test_Abbreviate.display_width(shown) > limit) {
       failf("%s within %d columns is %s", full, limit, shown);
     };
-    if (!(
-          String.equal(shown, full)
-          || String.is_substring(shown, ~substring=Abbreviate.flat_ellipses)
-          || String.mem(shown, '?')
-        )) {
-      failf("%s is cut to %s, with no mark", full, shown);
+    if (!Test_AbbreviateCuts.is_a_cut_of(~shown, full)) {
+      failf("%s is cut to %s, which is not it with marks", full, shown);
     };
   };
 };
@@ -927,7 +946,7 @@ let endings = (): list((string, Any.t)) => {
     ("mpat var", MPat(mpat(Var("Abc")))),
     ("mpat asc", MPat(mpat(Asc(mpat(Var("M")), var("abc"))))),
     ("sig let", Sig(sig_item(SigLet(pat(Var("abc")))))),
-    ("sig type", Sig(sig_item(SigType(tvar("T"), var("abc"))))),
+    ("sig type", Sig(sig_item(SigType(tvar("T"), Some(var("abc")))))),
     (
       "sig module",
       Sig(
@@ -957,12 +976,70 @@ let abbreviate_tests =
           abbreviated_typ(arrow(ty, int_()));
           abbreviated_typ(arrow(int_(), ty));
           abbreviated_typ(t(List(ty)));
-          abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+          abbreviated_typ(
+            t(Sig(Open([sig_item(SigType(tvar("T"), Some(ty)))]))),
+          );
         };
       },
     );
   })
   @ [
+    test_case(
+      "a distant reference may change the first visible binder",
+      `Quick,
+      () => {
+        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+        let middle =
+          List.init(100, ~f=i => member("A" ++ string_of_int(i), int_()));
+        let ty =
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items(
+                  [member("T", int_()), ...middle]
+                  @ [member("U", var("T"))],
+                ),
+              ),
+            ),
+          );
+        let full = show_typ(ty);
+        List.iter(
+          [12, 24, 48, 96],
+          ~f=budget => {
+            let shown =
+              show_typ(
+                fst(Test_Abbreviate.abbreviate_typ(~available=budget, ty)),
+              );
+            check(
+              bool,
+              "a cut of the full spelling",
+              true,
+              Test_AbbreviateCuts.is_a_cut_of(~shown, full),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "a cut still names an outer type apart",
+      `Quick,
+      () => {
+        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+        /* In a closed signature only a TypeMember can name a sibling. */
+        let inner =
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  member("T", int_()),
+                  member("U", var("T")),
+                ]),
+              ),
+            ),
+          );
+        abbreviated_typ(t(Sig(Open([member("T", inner)]))));
+      },
+    ),
     test_case(
       "a list type applied to unit needs a space",
       `Quick,
@@ -978,7 +1055,7 @@ let abbreviate_tests =
       List.iter(
         endings(),
         ~f=((n, thing)) => {
-          let ty = t(Sig([sig_item(MultiHole([thing]))]));
+          let ty = t(Sig(Open([sig_item(MultiHole([thing]))])));
           let (kept, _) = Test_Abbreviate.abbreviate_typ(~available=200, ty);
           check(string, n, show_typ(ty), show_typ(kept));
         },
@@ -1016,7 +1093,7 @@ let menhir_tests = [
       programs,
       ~f=source => {
         open MenhirParser;
-        let ast = Interface.parse_program(source);
+        let ast = Haz3lcore.FastParse.parse_program(source);
         let again =
           Conversion.Exp.of_core(Conversion.Exp.of_menhir_ast(ast));
         check(string, source, AST.show_exp(ast), AST.show_exp(again));
@@ -1153,6 +1230,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a"), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1166,6 +1244,7 @@ let elaboration_tests = [
       );
       let closed =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [int_(), bool_(), int_()],
           binders,
           body(var("a"), var("b")),
@@ -1189,6 +1268,7 @@ let elaboration_tests = [
         );
       let swapped =
         DHExp.ty_subst_many(
+          ~into_closures=false,
           [var("b"), var("a")],
           [tvar("a"), tvar("b")],
           annotated(var("a"), var("b")),
@@ -1202,6 +1282,7 @@ let elaboration_tests = [
       /* Of two binders in one `typfun`, only the capturing one is renamed. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           var("d"),
           tvar("a"),
           exp(
@@ -1232,6 +1313,7 @@ let elaboration_tests = [
       /* When both binders capture, each gets its own fresh name. */
       let renamed =
         DHExp.ty_subst(
+          ~into_closures=false,
           tuple([var("d"), var("e")]),
           tvar("a"),
           exp(
@@ -1365,21 +1447,18 @@ let shapes =
 let show_any = (any: Any.t): string =>
   Haz3lcore.(
     ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=Test_Abbreviate.abbrev_settings,
       any,
     )
     |> Test_Abbreviate.seg_to_str
   );
 
-/* Every budget yields a rendering, and an ample one the whole term, except
-   that a function the printer folds is shown as `<function>`. */
+/* Every budget yields the term with marks for parts, no wider than it, and an
+   ample one the whole term, except that a function the printer folds is shown as
+   `<function>`. */
 let sweep_exp = (~every, e: Exp.t) => {
   let full = show_any(Exp(e));
-  for (i in 0 to (String.length(full) + 3) / every) {
-    let budget = i * every;
-    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
-    check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
-  };
   /* `<function>` is invalid text, so a space sets it off from a `.`. */
   let whole =
     List.fold(
@@ -1391,6 +1470,18 @@ let sweep_exp = (~every, e: Exp.t) => {
       ~f=(shown, (folded, abbreviated)) =>
       String.substr_replace_all(shown, ~pattern=folded, ~with_=abbreviated)
     );
+  for (i in 0 to (String.length(full) + 3) / every) {
+    let budget = i * every;
+    let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
+    let shown = show_any(Exp(kept));
+    check(
+      bool,
+      Printf.sprintf("%s within %d columns: %s", whole, budget, shown),
+      true,
+      Test_Abbreviate.display_width(shown) <= max(1, budget)
+      && Test_AbbreviateCuts.is_a_cut_of(~shown, whole),
+    );
+  };
   let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=200, e);
   check(string, "ample budget", whole, show_any(Exp(kept)));
 };
@@ -1406,11 +1497,15 @@ let coverage_tests =
             TyVar.fresh(~taken=x => TyVar.equal(x, name("a")), name("a"));
           let ty =
             t(
-              Sig([
-                sig_item(SigType(p, arrow(t(Var(renamed)), var("a")))),
-                sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
-                sig_item(EmptyHole),
-              ]),
+              Sig(
+                Open([
+                  sig_item(
+                    SigType(p, Some(arrow(t(Var(renamed)), var("a")))),
+                  ),
+                  sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
+                  sig_item(EmptyHole),
+                ]),
+              ),
             );
           let outer = t(Poly(tvar("a"), ty));
           same("resolve", outer, Typ.resolve_vars(ctx(), outer));
@@ -1425,7 +1520,7 @@ let coverage_tests =
             Typ.written_apart(t(TypAbs(p, t(Var(renamed))))): Typ.t,
           );
           ignore(Typ.show_vars_in(~ctx=ctx(), [outer], outer));
-          ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
+          ignore(TypeDecl.close(ctx(), ty): Typ.t);
         },
       )
     ),
@@ -1438,15 +1533,22 @@ let coverage_tests =
         each((n, ty) => {
           let (aliased, alias) = through_alias(ty);
           /* `_` defers only where it is written as the argument, so an alias
-             of it does not. */
-          let as_argument = !TypDeferral.has_deferral(ty);
+             of it does not. Nor is an alias of a group several arguments. */
+          let as_argument =
+            !TypDeferral.has_deferral(ty)
+            && Option.is_none(TypDeferral.group(ty));
           List.iter(
             [
-              (ty => t(TypParamAp(family(), ty)), as_argument),
-              (ty => t(TypParamAp(ty, int_())), true),
-              (ty => t(TypParamAp(var("F"), ty)), as_argument),
+              (ty => t(TypParamAp(family(), ty)), as_argument, true),
+              /* What is no type function is unknown at any argument. */
+              (
+                ty => t(TypParamAp(ty, int_())),
+                true,
+                List.mem(["abs", "deferred"], n, ~equal=String.equal),
+              ),
+              (ty => t(TypParamAp(var("F"), ty)), as_argument, true),
             ],
-            ~f=((applying, same_through_alias)) => {
+            ~f=((applying, same_through_alias, depends_on_it)) => {
               let app = applying(ty);
               check_equal_up_to_aliases(
                 n,
@@ -1457,13 +1559,13 @@ let coverage_tests =
               );
               check_equal_up_to_aliases(
                 n ++ " or another",
-                false,
+                !depends_on_it,
                 aliased,
                 applying(other()),
                 applying(alias),
               );
               ignore(Typ.has_fun_up_to_aliases(ctx(), app): bool);
-              ignore(Typ.weak_head_normalize(ctx(), app): Typ.t);
+              ignore(Typ.head(ctx(), app): Typ.t);
               ignore(Kinding.kind_of_typ(ctx(), app): TypKind.t);
               ignore(Kinding.erase_kind_errors(ctx(), app): Typ.t);
               ignore(Typ.meet(ctx(), app, t(TypParamAp(var("F"), ty))));
@@ -1564,17 +1666,19 @@ let coverage_tests =
             switch (thing) {
             | Sig(item) => item
             | Pat(p) => sig_item(SigLet(p))
-            | TPat(p) => sig_item(SigType(p, int_()))
-            | Typ(ty) => sig_item(SigType(tvar("T"), ty))
+            | TPat(p) => sig_item(SigType(p, Some(int_())))
+            | Typ(ty) => sig_item(SigType(tvar("T"), Some(ty)))
             | Exp(_)
             | Mod(_)
+            | Hyp(_)
             | MPat(_)
             | Rul(_)
             | Drv(_)
             | Label(_)
             | Any(_) => sig_item(MultiHole([thing]))
             };
-          let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
+          let ty =
+            t(Sig(Open([item, sig_item(SigLet(pat(Var("z"))))])));
           for (i in 0 to 60 / every) {
             let budget = i * every;
             let (kept, _) =

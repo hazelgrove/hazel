@@ -23,9 +23,13 @@ let parse = (f, token, lexbuf) =>
     )
   };
 
-let parse_program = s => {
+let parse_program = (~is_potential_token, s) => {
   Lexer.reset();
-  parse(Parser.program, Lexer.token, Lexing.from_string(s));
+  parse(
+    Parser.program,
+    Lexer.token(~is_potential_token),
+    Lexing.from_string(s),
+  );
 };
 
 type located_token = (Parser.token, Lexing.position, Lexing.position);

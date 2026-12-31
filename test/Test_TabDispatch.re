@@ -47,7 +47,6 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   switch (go(z, a)) {
   | Ok(z) => z
   | Error(_) => z
-  | exception _ => z
   };
 
 let type_string = (z: Zipper.t, s: string): Zipper.t =>
@@ -68,11 +67,13 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
   )
   ++ "]";
 
-/* Tab's paste text at this caret, if the caret owns a chip */
+/* The actual keys supplied to the editor for this chip. */
 let tab_head = (z: Zipper.t): option(string) =>
-  CompletionQuery.chip_at_caret(z)
-  |> Option.map(~f=ins => CompletionQuery.tab_text(z, ins))
-  |> Option.join;
+  switch (CompletionQuery.next_input(z)) {
+  | None => None
+  | Some((_, `Plain(text))) => Some(text)
+  | Some((_, `ProtectHoles(text, after))) => Some(text ++ after)
+  };
 
 /* the completed program, whitespace and holes erased */
 let completed_text = (z: Zipper.t): string => {
@@ -93,7 +94,6 @@ let missing_shards = (z: Zipper.t): int =>
 
 let show_action = (a: Action.t) =>
   switch (a) {
-  | Paste(text) => Printf.sprintf("Paste %S", text)
   | ApplyCompletion(One(_)) => "ApplyCompletion(One)"
   | ApplyCompletion(Next) => "ApplyCompletion(Next)"
   | _ => "?"
@@ -101,7 +101,7 @@ let show_action = (a: Action.t) =>
 
 /* TAB FAITHFULNESS, two strengths:
    - LOCAL (default): Tab discharges the promised obligation and
-     nothing else — a Paste completes exactly one missing shard (the
+     nothing else — Next completes exactly one missing shard (the
      text became a delimiter: not glommed into a neighbor, not a new
      stranded tile), a materialization completes at least one.
    - GLOBAL (~strict): the completed program is unchanged, i.e. the
@@ -111,7 +111,7 @@ let show_action = (a: Action.t) =>
    the quiver is a forecast of a heuristic completion and Tab is an
    edit, so the rest of the forecast may re-derive. Left as a KNOWN
    HOLE (andrew, 2026-09-03). What a 60-state × every-caret sweep
-   found (17 strict violations), three separate causes:
+   found (17 strict violations), two separate causes:
    - stranded-closer pairing (9): with two or more stranded closers,
      completing one changes which span another closer's opener wraps
      (`?) x ⏎ a) ?` -> `(?) x ⏎ (a) ?`, but after the first opener
@@ -120,23 +120,14 @@ let show_action = (a: Action.t) =>
    - hole-only differences (8): the engine synthesizes a hole inside
      an empty pair (`[?]`) where typing the closer yields the empty
      literal (`[]`). Cosmetic.
-   - completion-time re-indent × child-relative indentation (the
-     `[ ( ⏎ i¦` pin): typing `]` closes the list, auto re-indent
-     moves `i` in two spaces, and inside the list's child the
-     partition heuristic counts the `(`'s indent from the child's
-     start (1), not its screen column (2), so the indented `i` now
-     reads as the paren's continuation: `[ (?) ⏎ i?]` becomes
-     `[ ( ⏎ i)]`. Holds with re-indent off. Candidate fix: compare
-     screen columns in nested partitions (untested).
-   The pins below keep the first and third visible; when either
-   changes, flip the pin. */
+   The first pin below tracks stranded closers. The re-indent pin
+   now requires the flush sibling to stay outside the unfinished paren. */
 let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   switch (CompletionQuery.tab_action(z)) {
   | None => None
   | Some(a) =>
     switch (go(z, a)) {
-    | Error(_)
-    | exception _ =>
+    | Error(_) =>
       Some(
         Printf.sprintf(
           "%s FAILED in:\n%s",
@@ -148,7 +139,6 @@ let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
       let (m, m') = (missing_shards(z), missing_shards(z'));
       let discharged =
         switch (a) {
-        | Paste(_)
         | ApplyCompletion(Next) => m' == m - 1
         | _ => m' < m
         };
@@ -263,8 +253,7 @@ let positions = (z: Zipper.t): list(Zipper.t) => {
   let step = (z, d) =>
     switch (go(z, Move(Local(d, ByChar)))) {
     | Ok(z') => Some(z')
-    | Error(_)
-    | exception _ => None
+    | Error(_) => None
     };
   let rec home = z =>
     switch (step(z, Left)) {
@@ -346,7 +335,7 @@ let curated = [
     stack_col0,
   ),
   check_tab("stack, blank line", ~expected="else ", stack_blank),
-  /* typed e: witness chip pastes the remainder */
+  /* After e, type the remainder of the offered word. */
   check_tab("stack, Enter, typed e", ~expected="lse", stack_witness),
   /* the caret owns the ] (anchored on the stranded `)`); the ( rests
      by the `[` and must not lead */
@@ -392,8 +381,7 @@ let curated = [
       );
     },
   ),
-  /* KNOWN HOLE pins (see unfaithful): these assert the re-planning
-     is still present so a change surfaces here */
+  /* The stranded-closer example still changes the plan. */
   test_case("KNOWN HOLE: stranded-closer pairing re-plans", `Quick, () =>
     check(
       bool,
@@ -405,17 +393,19 @@ let curated = [
     )
   ),
   test_case(
-    "KNOWN HOLE: re-indent after closing the list re-plans the paren",
+    "closing the list keeps the flush sibling outside the paren",
     `Quick,
-    () =>
-    check(
-      bool,
-      "strict sweep still finds it",
-      true,
-      type_string(dedent(type_string(Zipper.init(), " [ (\n")), "i")
-      |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
-    )
+    () => {
+      let z =
+        type_string(dedent(type_string(Zipper.init(), " [ (\n")), "i");
+      check(option(string), "list closer", Some("]"), tab_head(z));
+      check(
+        list(string),
+        "same completion at every caret",
+        [],
+        positions(z) |> List.filter_map(~f=unfaithful(~strict=true)),
+      );
+    },
   ),
   /* coalescing geometry (fuzz-found): the merged bubble is drawn at
      the owned member's pin, not the group's leftmost — overlap must
@@ -518,6 +508,20 @@ let padding_case = (input, preview, expected) =>
 
 let padding_tests =
   [
+    /* The next token can be a delimiter of the enclosing form. */
+    padding_case("let x = case(0)¦in x", "end ", "let x = case(0)end ¦in x"),
+    padding_case(
+      "if case[0]¦then 2 else 3",
+      "end ",
+      "if case[0]end ¦then 2 else 3",
+    ),
+    padding_case(
+      "if x then case(0)¦else 3",
+      "end ",
+      "if x then case(0)end ¦else 3",
+    ),
+    padding_case("let x = case(0)¦ in x", "end", "let x = case(0)end¦ in x"),
+    padding_case("(case(0)¦)", "end", "(case(0)end¦)"),
     /* End's convex right edge needs concave grout before the next
        expression; the missing scrutinee remains a convex hole. */
     padding_case(
@@ -587,7 +591,59 @@ let padding_tests =
       [0, 1, 2, 4],
     );
 
+let put_down_tests = [
+  test_case(
+    "Completing a binding keeps the space before the newline", `Quick, () => {
+    Test_EditSequence.(
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, key, _, after) =>
+            if (key == Tab) {
+              Alcotest.check(
+                string,
+                "only the next line changes",
+                "let= \nin^^fold()",
+                Test_TextField.read(zipper(after)).text,
+              );
+            },
+        type_keys("let= \n")
+        @ [Edit(Project(SetIndicated(Specific(Fold)))), Tab],
+      )
+    )
+  }),
+  test_case(
+    "With no chip, Tab inserts the missing word beside selected code",
+    `Quick,
+    () => {
+      open Test_EditSequence;
+      let keys =
+        type_keys("if a + b") @ [shift(Local(Left, ByToken)), Tab];
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (before, key, _, after) =>
+            if (key == Tab) {
+              Alcotest.check(
+                Alcotest.bool,
+                "fallback",
+                true,
+                Option.is_none(CompletionQuery.tab_action(zipper(before))),
+              );
+              Alcotest.check(
+                Alcotest.string,
+                "kept b",
+                "if a +? then¦ b",
+                Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
+              );
+            },
+        keys,
+      );
+    },
+  ),
+];
 let tests = [
+  ("TabDispatch: selection", put_down_tests),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
   (

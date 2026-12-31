@@ -16,7 +16,7 @@ let restore_selection = (~before: t, seg, z: t) => {
     && (
       switch (a, b) {
       | (Tile(a), Tile(b)) => List.equal(Int.equal, a.shards, b.shards)
-      | _ => true
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => true
       }
     );
   let rec seek = (first, last, rs, acc) => {
@@ -147,15 +147,37 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   go(z, None);
 };
 
-let rec move_to_id = (d: Direction.t, z: t, id: Id.t): option(t) =>
-  switch (Siblings.neighbor(d, z.relatives.siblings)) {
-  | Some(p) when Id.equal(Piece.id(p), id) => Some(z)
-  | _ =>
-    Option.bind(Move.local(ByToken, Right, z), ~f=z => move_to_id(d, z, id))
+let rec seek = (found: t => bool, z: t): option(t) =>
+  found(z)
+    ? Some(z) : Option.bind(Move.local(ByToken, Right, z), ~f=seek(found));
+
+/* Whether a caret stands where the one of [before] did: beside the same
+   piece or, inside a closing word as in `th|en`, at the end of the same
+   child. The word is then part of the tile around the caret. */
+let same_place = (~before: t, ~caret_init: Caret.t): (t => bool) => {
+  let beside = (d, p, z: t) =>
+    Option.exists(Siblings.neighbor(d, z.relatives.siblings), ~f=q =>
+      Id.equal(Piece.id(p), Piece.id(q))
+    );
+  switch (before.relatives.siblings, before.relatives.ancestors, caret_init) {
+  | ((_, [p, ..._]), _, _) => beside(Right, p)
+  | ((_, []), [(anc, _), ..._], Inner(_)) => (
+      z =>
+        switch (z.relatives) {
+        | { siblings: (_, []), ancestors: [(a, _), ..._] } =>
+          Id.equal(a.id, anc.id)
+          && List.equal(Int.equal, fst(a.shards), fst(anc.shards))
+        | { siblings: (_, [_, ..._]), _ }
+        | { ancestors: [], _ } => false
+        }
+    )
+  | (([_, ..._] as l, []), _, _) => beside(Left, List.last_exn(l))
+  | (([], []), _, _) => (_ => false)
   };
+};
 
 /* Reposition cursor after a transform, using layered fallback strategy:
-   1. Try to find the exact piece the cursor was on (by ID)
+   1. Try to find the same place (same_place)
    2. If deleted, find the rightmost "same-segment predecessor" that survives
    3. Fall back to ancestor-based positioning. */
 let reposition_cursor =
@@ -163,12 +185,11 @@ let reposition_cursor =
       z: t,
       ~predecessor_ids: Id.Map.t(unit),
       ~ancestor_ids: list((Id.t, option(int), int)),
-      ~id_init: Id.t,
-      ~d_init: Direction.t,
+      ~found: t => bool,
       ~caret_init: Caret.t,
     )
     : Zipper.t =>
-  switch (move_to_id(d_init, z, id_init)) {
+  switch (seek(found, z)) {
   | Some(z) => {
       ...z,
       caret: caret_init,
@@ -193,12 +214,6 @@ let try_transform =
     (z: Zipper.t, f: Segment.t => option(Segment.t)): option(Zipper.t) => {
   open OptUtil.Syntax;
   let before = z;
-  let (id_init, d_init: Direction.t) =
-    switch (z.relatives.siblings) {
-    | (_, [p, ..._]) => (Piece.id(p), Right)
-    | ([_, ..._] as l, []) => (Piece.id(List.last_exn(l)), Left)
-    | ([], []) => (Id.invalid, Left)
-    };
   let caret_init = Selection.is_empty(z.selection) ? z.caret : Outer;
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
@@ -226,8 +241,7 @@ let try_transform =
       z,
       ~predecessor_ids,
       ~ancestor_ids,
-      ~id_init,
-      ~d_init,
+      ~found=same_place(~before, ~caret_init),
       ~caret_init,
     );
   switch (before.selection) {

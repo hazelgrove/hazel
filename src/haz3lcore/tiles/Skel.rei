@@ -11,5 +11,4 @@ exception Nonconvex_segment;
 [@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
 let mk: (~sort: Sort.t=?, list(ip)) => t;
-let at: (int, t) => option(t);
 let range: t => (int, int);

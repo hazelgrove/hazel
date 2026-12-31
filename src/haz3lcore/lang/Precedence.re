@@ -30,8 +30,12 @@ let max: t = 0;
 let dot = 10 |> left_associative;
 
 // ========== TYPES ==========
-// _____.a
+/* A type path (`m.T`) binds tighter than every other type operator, as
+   the Menhir grammar's DOT does, so `m.T -> m.T` is a function type
+   between two paths. Not the expression `dot`, which is looser than all
+   of these. */
 let type_dot = 10 |> left_associative;
+// _____.T
 let type_sum_ap = 11;
 // _____ (Int)
 // + T1 + _____
@@ -41,9 +45,6 @@ let type_arrow = 13 |> right_associative;
 // Int -> _____
 // String , _____ , String
 let type_prod = 14;
-let type_binder = 15;
-// poly t -> _____
-// rec t -> _____
 
 // ======== PATTERNS =========
 // ======= EXPRESSIONS =======

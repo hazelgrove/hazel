@@ -19,6 +19,10 @@ type def = {
 type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
+/* Whether typing, deletion and paste make one token of this string: the one
+ * place that says where a run of symbols comes apart. */
+let is_potential_token: Token.t => bool;
+let tokens_of_run: string => list(Token.t);
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
@@ -45,18 +49,28 @@ module Expansion: {
     parent: Sort.t,
     in_case: Lazy.t(bool),
   };
-  let inside: (place, t, Mold.t, int) => place;
+  let at_root: Sort.t => place;
   let typed: (place, Token.t) => (Sort.t, FormLabel.t, Util.Direction.t);
   let is_leading: Token.t => bool;
+  /* Whether `t`, a later delimiter that a form waits for, goes to that form.
+     One that can also start a form or stand alone, as the `test` of
+     `hint … test … end` or the `->` of several forms, goes only to the form that
+     waits for it next (`is_next`): behind others it is its own. Typing asks it,
+     and so does who reads a finished text (Reassociate). */
+  let is_taken: (~is_next: bool, Token.t) => bool;
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* Put the answer for a token into a table, which is emptied when it has grown
+   large, and give it. */
+let remember: (Core.Hashtbl.t(Token.t, 'a), Token.t, 'a) => 'a;
 /* Entries in the atomic and base candidate tables, respectively. */
 let remembered_tokens: unit => (int, int);
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;
+let hides_opener: (Expansion.place, Token.t) => bool;
 let classify_label: (Sort.t, FormLabel.t) => (t, Sort.t);
 let parens_form: Sort.t => (t, Sort.t);
 let remold_candidates: (FormLabel.t, Sort.t) => list((t, Sort.t));

@@ -8,16 +8,18 @@ module EvalObj = {
     d_loc: DHExp.t,
     ctx: EvalCtx.t,
     knd: step_kind,
+    at: option(Id.t),
     /* A part that the evaluator would evaluate first still has steps. The
        user may choose such a step, but it is not taken automatically. */
     is_early: bool,
   };
 
-  let mk = (~is_early, ctx, env, d_loc, knd) => {
+  let mk = (~is_early, ctx, env, d_loc, knd, at) => {
     ctx,
     env,
     d_loc,
     knd,
+    at,
     is_early,
   };
 
@@ -57,6 +59,8 @@ let rec matches =
   let (act, idx) =
     switch (ctx) {
     | Term({ term: Filter(_, _), _ }) => (pact, pidx)
+    /* No filter picks out a filter form, only what is in it. Every other
+       form takes the newest action whose pattern it matches. */
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -102,6 +106,12 @@ let rec matches =
       | Theorem(dp, d1, ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Theorem(dp, d1, ctx) |> rewrap;
+      | ModuleItem(prefix, item, ctx, suffix) =>
+        let+ ctx = matches(env, flt, ctx, exp, act, idx);
+        ModuleItem(prefix, item, ctx, suffix) |> rewrap;
+      | ModuleVal(items, ctx, ds) =>
+        let+ ctx = matches(env, flt, ctx, exp, act, idx);
+        ModuleVal(items, ctx, ds) |> rewrap;
       | Fun(dp, ctx, ty, name) =>
         // TODO: Should this env include the bound variables?
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
@@ -207,6 +217,7 @@ let rec matches =
         ids: [Id.mk()],
       }),
     )
+  /* What was found inside stands, whatever the form. */
   | _ => (ract, ridx, rctx)
   };
 };
@@ -239,9 +250,8 @@ let should_hide_eval_obj =
     };
   };
 
-/* Whether the step at `d` puts something in place of a name that a derivation
-   term quotes. What is quoted has to be such a term by then: another expression
-   in its place would be an error for good, also one that still has steps. */
+/* Substituting an unfinished expression for a name quoted by a
+   derivation freezes it there, since quoted terms do not step. */
 let binds_quoted = (d: DHExp.t): bool => {
   let quotes = (p, body) => {
     let quoted = ref([]);
@@ -271,6 +281,20 @@ let binds_quoted = (d: DHExp.t): bool => {
     };
   switch (DHExp.term_of(d)) {
   | Let(p, _, body) => quotes(p, body)
+  | Module(items) =>
+    /* As in the module step, the pending binding scopes over the
+       remaining items. An earlier value is already substituted. */
+    Option.exists(snd(Mod.split_pending(items)), ~f=((item, rest)) =>
+      Option.exists(Mod.binder(item), ~f=p =>
+        quotes(
+          p,
+          {
+            ...d,
+            term: Module(rest),
+          },
+        )
+      )
+    )
   | Match(_, rules) =>
     List.exists(rules, ~f=((p, body)) => quotes(p, body))
   | Ap(_, f, _) => is_quoting_function(f)
@@ -352,18 +376,40 @@ module Decompose = {
       | Constructor => r
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-      /* A user who takes the cast before the function is evaluated can lose a
-         failure of it, or a cast of a parameter that goes into the function. */
+      /* Taking the cast early can lose a failure or a parameter cast.
+         Discarding an item early would skip the steps of its expression. */
       | Step(s)
           when
             !List.is_empty(rq_steps)
-            && (Poly.equal(s.kind, AscriptionAp) || binds_quoted(undo)) => r
+            && (
+              Poly.equal(s.kind, AscriptionAp)
+              || Poly.equal(s.kind, ModuleDiscardExp)
+              || binds_quoted(undo)
+            ) => r
       | Step(s) =>
-        let is_early = !List.is_empty(rq_steps);
         Result.Step([
-          EvalObj.mk(~is_early, Mark, env, undo, s.kind),
+          EvalObj.mk(
+            ~is_early=!List.is_empty(rq_steps),
+            Mark,
+            env,
+            undo,
+            s.kind,
+            s.at,
+          ),
           ...rq_steps,
-        ]);
+        ])
+      | ModuleStep({ kind, _ }) =>
+        Result.Step([
+          EvalObj.mk(
+            ~is_early=!List.is_empty(rq_steps),
+            Mark,
+            env,
+            undo,
+            kind,
+            None,
+          ),
+          ...rq_steps,
+        ])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -405,6 +451,8 @@ module TakeStep = {
     let (let.) = (rq: requirements('a, DHExp.t), rl: 'a => rule) =>
       switch (rl(rq)) {
       | Step({ expr, _ }) => Some(expr)
+      | ModuleStep({ items, rest, _ }) =>
+        Some(Substitution.with_items_in_front(items, rest))
       | Constructor
       | Value
       | Indet => None
@@ -424,8 +472,7 @@ module TakeStep = {
       ~in_closure?,
       env,
       d,
-    )
-    |> Option.map(~f=DHExp.replace_all_ids);
+    );
 };
 
 let take_step = TakeStep.take_step;
@@ -466,7 +513,8 @@ let get_status = (~settings: CoreSettings.t, exp, env) => {
   };
 };
 
-let get_step_id = (step: step): Id.t => step.d_loc |> DHExp.rep_id;
+let get_step_id = (step: step): Id.t =>
+  Option.value(step.at, ~default=DHExp.rep_id(step.d_loc));
 
 let get_step_kind = (step: step): step_kind => step.knd;
 

@@ -1,4 +1,7 @@
 exception Mismatch;
+/* Menhir's lexer and parser, which read text as the editor does or fail */
+let token: Lexing.lexbuf => MenhirParser.Parser.token;
+let parse_program: string => MenhirParser.AST.exp;
 let bail_note: ref(option(string));
 type tok = {
   gap: string,
@@ -13,6 +16,8 @@ type lexed = {
 /* A program's tokens as Menhir's lexer cuts them, each with the space and
    comments before it, and what follows the last. None if it can't lex it. */
 let lex_with_gaps: string => option(lexed);
+/* Convert Menhir's parse directly, retaining the source's hole tokens. */
+let term_of_lexed: lexed => option(Language.Exp.t);
 type materialize = (string, Segment.t) => option(Piece.t);
 /* Whether two float tokens spell the same float */
 let float_equal_toks: (string, string) => bool;
@@ -23,8 +28,8 @@ type parsed = {
 let parsed_of_text:
   (
     ~materialize: materialize=?,
+    ~loading: bool=?,
     ~collect_refractors: bool=?,
-    ~context: (Segment.t, Segment.t)=?,
     ~root: Sort.t,
     string
   ) =>

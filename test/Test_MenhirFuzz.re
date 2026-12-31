@@ -12,16 +12,7 @@ let make_term_parse = (s: string): option(Exp.t) =>
   |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
 
 let menhir_parse = (s: string): option(Exp.t) =>
-  switch (MenhirParser.Interface.parse_program(s)) {
-  | ast =>
-    Some(
-      Grammar.map_exp_annotation(
-        _ => IdTagged.IdTag.fresh(),
-        MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-      ),
-    )
-  | exception _ => None
-  };
+  Option.bind(FastParse.lex_with_gaps(s), ~f=FastParse.term_of_lexed);
 
 let equal_terms =
   Equality.(
@@ -37,26 +28,34 @@ let arb_fuzzed = {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 6).gen;
-    let+ choices = array_size(int_bound(24), int_bound(4));
+    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
+    let+ choices = array_size(int_bound(24), int_bound(5));
     (QCheck_Util.show_core_exp(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);
 };
 
-let qcheck_fuzz_test =
-  QCheck.Test.make(
-    ~name="Menhir and MakeTerm agree on whitespace-fuzzed text",
-    ~count=300,
-    arb_fuzzed,
-    ((txt, choices)) => {
-      let fuzzed = QCheck_Util.fuzz_whitespace(choices, txt);
-      switch (make_term_parse(fuzzed), menhir_parse(fuzzed)) {
-      | (Some(mk), Some(mh)) => equal_terms(mk, mh)
-      | (Some(_), None) => false /* menhir must accept what the editor accepts here */
-      | (None, _) => QCheck.assume_fail() /* printer artifact; not this test's business */
-      };
-    },
-  );
+/* The grammar reads a printed program, with any blanks and comments between its
+   tokens, as the program that the editor makes of it. It may not give up:
+   programs are saved as they are printed. */
+let parses_the_printed_program = text => {
+  let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, text);
+  switch (make_term_parse(text), menhir_parse(text)) {
+  | (Some(editor), Some(grammar)) =>
+    equal_terms(editor, grammar) || fail("The two read different programs")
+  | (Some(_), None) => fail("The grammar doesn't read what the editor reads")
+  | (None, _) => fail("The editor doesn't read")
+  };
+};
 
-let tests = ("MenhirFuzz", [QCheck_alcotest.to_alcotest(qcheck_fuzz_test)]);
+let tests = (
+  "MenhirFuzz",
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=1000,
+    "Menhir reads a printed program as the editor does",
+    arb_fuzzed,
+    ((text, choices)) =>
+    parses_the_printed_program(QCheck_Util.fuzz_whitespace(choices, text))
+  ),
+);

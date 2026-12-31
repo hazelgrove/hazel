@@ -83,13 +83,12 @@ module Stacks = {
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
     | Grout({ shape: Concave, _ }) =>
-      /* In Mod/Sig sort context, grout acts like a module/sig semicolon
-         (very loose) so that incomplete syntax between module items
-         doesn't absorb surrounding items into one broken body. */
+      /* A missing separator binds more loosely than a declaration but
+         more tightly than a written semicolon in either kind of body. */
       let prec =
         switch (sort) {
-        | Mod => Precedence.mod_gap
-        | Sig => Precedence.mod_seq
+        | Mod
+        | Sig => Precedence.mod_gap
         | Drv(_)
         | Any
         | Pat
@@ -97,6 +96,7 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
+        | Hyp
         | MPat
         | Label => Precedence.concave_grout
         };
@@ -196,29 +196,6 @@ let mk = (~sort=Sort.Exp, seg: list(ip)): t => {
        )
     |> Stacks.finish(~sort);
   List.hd(stacks.output) |> OptUtil.get_or_raise(Nonconvex_segment);
-};
-
-/* The subtree rooted at the indicated operator, including the
-   operands inside a chain. Indices refer to the untrimmed segment. */
-let rec at = (i, tree) => {
-  let op = root(tree);
-  if (i == Aba.first_a(op)) {
-    Some(tree);
-  } else if (i < Aba.first_a(op)) {
-    switch (tree) {
-    | Post(l, _)
-    | Bin(l, _, _) => at(i, l)
-    | _ => None
-    };
-  } else if (i > Aba.last_a(op)) {
-    switch (tree) {
-    | Pre(_, r)
-    | Bin(_, _, r) => at(i, r)
-    | _ => None
-    };
-  } else {
-    List.find_map(Aba.get_bs(op), ~f=at(i));
-  };
 };
 
 let rec range = (skel: t): (int, int) =>

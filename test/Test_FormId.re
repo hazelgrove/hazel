@@ -116,9 +116,7 @@ let check_family_grouping = (): unit => {
 };
 
 /* family uniqueness: within a family, (out sort -> mold) is a
-   function — rows sharing an out sort must have identical molds
-   (the Dot family's duplicate Typ row — the historical
-   DotTyp/ProdProjection pair — is the one such case). */
+   function — rows sharing an out sort must have identical molds. */
 let check_family_uniqueness = (): unit =>
   List.iter(
     ~f=
@@ -436,6 +434,35 @@ let tests = (
       check_family_grouping,
     ),
     test_case("same-label candidate order", `Quick, check_same_label_order),
+    /* A hole typed where a module item, signature item or module name goes
+       is molded at that sort; with an expression mold there it would be
+       styled as sort-inconsistent rather than as a hole. */
+    test_case(
+      "hole forms have a mold at every sort a hole is typed in", `Quick, () =>
+      List.iter(
+        ~f=
+          (form: Form.atomic_form) => {
+            let (_, molds) = Form.get_atomic_form(form);
+            List.iter(
+              ~f=
+                (sort: Sort.t) =>
+                  check(
+                    bool,
+                    Form.show_atomic_form(form)
+                    ++ " at "
+                    ++ Sort.to_string(sort),
+                    true,
+                    List.exists(
+                      ~f=(m: Mold.t) => Sort.equal(m.out, sort),
+                      molds,
+                    ),
+                  ),
+              Sort.[Exp, Pat, Typ, TPat, Mod, Sig, MPat],
+            );
+          },
+        [Form.ExplicitHole, Form.ImplicitHoleMarker],
+      )
+    ),
     test_case(
       "family uniqueness: (out sort -> mold) is a function; labels agree",
       `Quick,
@@ -836,71 +863,6 @@ let tests = (
           "the same molds afterwards",
           before,
           molds(),
-        );
-      },
-    ),
-    test_case(
-      "Expansion.try_get and get agree with sorted_expansions in order",
-      `Quick,
-      () => {
-        let expansion_testable =
-          pair(
-            label_testable,
-            testable(
-              Fmt.using(Util.Direction.show, Fmt.string),
-              Util.Direction.equal,
-            ),
-          );
-        let tokens =
-          Form.Expansion.sorted_expansions
-          |> List.map(~f=((tok, _, _, _)) => tok)
-          |> List.dedup_and_sort(~compare=String.compare);
-        List.iter(
-          ~f=
-            sort =>
-              List.iter(
-                ~f=
-                  tok => {
-                    let expected_try =
-                      Form.Expansion.sorted_expansions
-                      |> List.find(~f=((t, s, _, _)) =>
-                           String.equal(t, tok) && Sort.equal(s, sort)
-                         )
-                      |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
-                    check(
-                      option(expansion_testable),
-                      "try_get " ++ Sort.to_string(sort) ++ " / " ++ tok,
-                      expected_try,
-                      Form.Expansion.try_get(sort, tok),
-                    );
-                    let expected_get =
-                      switch (expected_try) {
-                      | Some(e) => e
-                      | None =>
-                        switch (sort) {
-                        | Rul =>
-                          switch (
-                            Form.Expansion.sorted_expansions
-                            |> List.find(~f=((t, _, _, _)) =>
-                                 String.equal(t, tok)
-                               )
-                          ) {
-                          | Some((_, _, lbl, dir)) => (lbl, dir)
-                          | None => ([tok], Util.Direction.Right)
-                          }
-                        | _ => ([tok], Util.Direction.Right)
-                        }
-                      };
-                    check(
-                      expansion_testable,
-                      "get " ++ Sort.to_string(sort) ++ " / " ++ tok,
-                      expected_get,
-                      Form.Expansion.get(sort, tok),
-                    );
-                  },
-                tokens,
-              ),
-          Sort.all,
         );
       },
     ),
