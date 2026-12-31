@@ -377,7 +377,7 @@ let carries_evidence = {
   has;
 };
 
-let rec comparable = (values: list(t)): bool =>
+let rec comparable = (checked, values: list(t)): bool =>
   switch (values) {
   | []
   | [_] => true
@@ -415,7 +415,8 @@ let rec comparable = (values: list(t)): bool =>
         ),
         lists => {
           let (elements, types) = List.unzip([(xs, ty), ...lists]);
-          comparable_types(types) && comparable(List.concat(elements));
+          comparable_types(types)
+          && comparable(checked, List.concat(elements));
         },
       )
     | Tuple(xs) =>
@@ -437,7 +438,7 @@ let rec comparable = (values: list(t)): bool =>
                   ~default=false,
                 )
               )
-              && comparable(List.map(entries, ~f=TupleEntry.value));
+              && comparable(checked, List.map(entries, ~f=TupleEntry.value));
             }),
         )
       )
@@ -464,9 +465,7 @@ let rec comparable = (values: list(t)): bool =>
           comparable_types(types)
           && List.filter_map(args, ~f=Fn.id)
           |> String.Map.of_alist_multi
-          |> Map.for_all(~f=ds =>
-               !List.exists(ds, ~f=carries_evidence) || comparable(ds)
-             );
+          |> Map.for_all(~f=payloads_comparable(checked));
         },
       );
     | Module(items) =>
@@ -485,10 +484,10 @@ let rec comparable = (values: list(t)): bool =>
                List.transpose_exn(rows),
                ~f=pairs => {
                  let (_, (first, _)) = List.hd_exn(pairs);
-                 comparable([
-                   first,
-                   ...List.map(pairs, ~f=((_, (_, d))) => d),
-                 ]);
+                 comparable(
+                   checked,
+                   [first, ...List.map(pairs, ~f=((_, (_, d))) => d)],
+                 );
                },
              )
            )
@@ -496,9 +495,32 @@ let rec comparable = (values: list(t)): bool =>
     /* No other form is a comparable value. */
     | _ => false
     };
+  }
+/* Two fields can refer to the very same subtree. Remember a successful
+   check for the whole group of arguments, since the same first argument
+   with different peers can still reveal a conflict. A failure ends this
+   comparison, so only successes need to be remembered. */
+and payloads_comparable = (checked, ds) =>
+  switch (ds) {
+  | []
+  | [_] => true
+  | [first, ...rest] =>
+    !List.exists(ds, ~f=carries_evidence)
+    || {
+      let previous = ObjectTable.find_or_add(checked, first, () => ref([]));
+      List.mem(previous^, rest, ~equal=List.equal(phys_equal))
+      || {
+        let ok = comparable(checked, ds);
+        if (ok) {
+          previous := [rest, ...previous^];
+        };
+        ok;
+      };
+    }
   };
 
-let ty_comparable = (d1: t, d2: t): bool => comparable([d1, d2]);
+let ty_comparable = (d1: t, d2: t): bool =>
+  comparable(ObjectTable.create(), [d1, d2]);
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {

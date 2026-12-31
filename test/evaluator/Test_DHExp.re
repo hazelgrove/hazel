@@ -721,6 +721,34 @@ let drv = (v, sort) =>
 
 let ty_comparable_tests = [
   test_case(
+    "a shared constructor payload can have different peers",
+    `Quick,
+    () => {
+      let hole = Typ.unknown(Internal);
+      let sum = Typ.sum([variant("A", Some(hole))]);
+      let wrap = v =>
+        Exp.ap(
+          Forward,
+          Exp.constructor("A", Some(Some(Typ.arrow(hole, sum)))),
+          v,
+        );
+      let pair = (a, b) => Exp.tuple_entries([Unlabeled(a), Unlabeled(b)]);
+      let rec shared = (depth, v) =>
+        depth == 0 ? v : shared(depth - 1, wrap(pair(v, v)));
+      let ints = Exp.list_lit(~ty=Typ.int(), []);
+      let bools = Exp.list_lit(~ty=Typ.bool(), []);
+      let left = shared(10, ints);
+      let right = shared(10, bools);
+      comparable("shared children", true, left, left);
+      comparable(
+        "conflict in second peer",
+        false,
+        pair(left, left),
+        pair(left, right),
+      );
+    },
+  ),
+  test_case(
     "ty_comparable: atoms compare only within a class",
     `Quick,
     () => {
