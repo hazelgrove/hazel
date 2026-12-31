@@ -1213,6 +1213,8 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
     | Convex
     | Concave(_) => None
     };
+  /* Outside the item syntax above, the shared shape and sort rules decide
+     whether the tile fits. */
   | _ => remold_tile(sort, shape, t)
   }
 and remold_mod = (acc: t, shape, seg: t): t =>
