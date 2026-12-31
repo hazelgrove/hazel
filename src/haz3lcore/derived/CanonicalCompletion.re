@@ -2183,6 +2183,7 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
     List.fold_map(
       seg, ~init=(`Operand, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (at_item, p) {
+      /* Until this form closes, every piece belongs to its child, regardless of the piece kind. */
       | (`Open, _)
       | (_, Secondary(_)) => ((at_item, changed), [p])
       /* On one line a missing operator between declarations can be
