@@ -601,8 +601,9 @@ module UnseenPatternList: UnseenPatternList = {
   let empty_witness = (ctx, first, head, ctrs) => {
     let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
       switch (ctrs, head.term) {
-      /* An empty map has no constructor to name, whatever the type.
-         One wildcard keeps this field in place without consuming a sibling. */
+      /* Whatever the type, an empty map gives find_first_unseen_ctr
+         nothing to pick. A wildcard fills just this field, even for an
+         open sum whose only variants are unknown. */
       | (Finite(map), _) when Ctr.Map.is_empty(map) => cons_wild(tail)
       | (Finite(map), Prod(_)) =>
         let (ctr, fields) = Ctr.Map.min_elt_exn(map);
@@ -627,9 +628,10 @@ module UnseenPatternList: UnseenPatternList = {
             List.fold_right(fields, ~init=tail, ~f=field),
           );
         };
-      /* No row has used any constructor. For types that need no field
-         expansion, cons_unseen picks the first known constructor with wild
-         arguments, a fresh literal, or a wildcard if neither is available. */
+      /* Only products need field examples. For any other finite type the
+         map is nonempty and Seen.init leaves every constructor available,
+         so cons_unseen can pick one and wildcard its arguments. Infinite
+         types use cons_from_type's exhaustive literal or wildcard rules. */
       | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
       };
     /* 63 positions fit five complete levels of pairs and their leaves. */
