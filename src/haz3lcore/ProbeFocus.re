@@ -243,9 +243,55 @@ let align_to_indicated_probe =
 let after_edit = (~before, ~after, z: Zipper.t) => {
   /* Cutting just the head of f(2) can leave the application ID on (2). */
   let is_call = (terms: TermMap.t, id) =>
-    switch (Id.Map.find(terms, id)) {
-    | Some(Exp({ term: Ap(_) | TypAp(_) | DeferredAp(_), _ })) => true
-    | _ => false
+    switch (Option.bind(Id.Map.find(terms, id), ~f=Any.is_exp)) {
+    | None => false
+    | Some(e) =>
+      switch (e.term) {
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_) => true
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | Forall(_)
+      | FixF(_)
+      | TyAlias(_)
+      | Use(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Module(_)
+      | ModuleExp(_) => false
+      }
     };
   let removed =
     List.exists(~f=(frame: CallStack.frame) =>
