@@ -6,6 +6,8 @@
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  /* Only a checked projection witnesses a path step. Missing information and
+     other classifications cannot establish one. */
   | _ => false
   };
 
