@@ -630,9 +630,146 @@ let step_scroll = () => {
   });
 };
 
+module Breadcrumbs = {
+  let call_stack: Language.CallStack.t = [
+    {
+      id: Haz3lcore.Id.mk(),
+      name: Some("f"),
+      fn_def_id: None,
+    },
+  ];
+  let show = (page: Web.Page.Model.t, ~index=(-1), call_stack) => {
+    Web.SampleFocusBar.view(
+      ~globals={
+        ...page.globals,
+        inject_global: _ => Ui_effect.Ignore,
+      },
+      ~shown={
+        ...Language.(Shown.of_run(Sample.Focus.init, Haz3lcore.Id.Map.empty)),
+        bar: call_stack,
+        here:
+          Language.CallStack.ids_of_stack(call_stack)
+          |> (ids => List.drop(ids, List.length(ids) - index - 1)),
+      },
+      ~info_map=Haz3lcore.Id.Map.empty,
+    );
+  };
+
+  let with_bar = (test, ()) => {
+    let page = Test_Undo.mk_model().current;
+    let bar =
+      Js.Unsafe.eval_string(
+        {|({getBoundingClientRect(){return {width:this.width,height:32}}})|},
+      );
+    let resize = width => {
+      Js.Unsafe.set(bar, "width", width);
+      FakePage.layout(~resized=[bar], ());
+    };
+    Exn.protect(
+      ~f=
+        () =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(Js.wrap_callback(_ => bar)),
+              ),
+            ],
+            () => {
+              JsUtil.setup_focus_bar_scroll_compensation();
+              test(page, resize);
+            },
+          ),
+      ~finally=
+        () => {
+          show(page, []) |> ignore;
+          JsUtil.setup_focus_bar_scroll_compensation();
+        },
+    );
+  };
+
+  /* A changed width alone requests one redraw, even with unchanged rows. */
+  let resize_once =
+    with_bar((page, resize) => {
+      resize(900);
+      show(page, call_stack) |> ignore;
+      resize(540);
+      switch (Web.Page.View.follow_rows(page)) {
+      | Some(Globals(Redraw)) => ()
+      | _ => fail("a changed width must redraw the call path")
+      };
+      show(page, call_stack) |> ignore;
+      resize(540);
+      check(
+        bool,
+        "no further action",
+        true,
+        Option.is_none(Web.Page.View.follow_rows(page)),
+      );
+    });
+
+  /* Narrowing a stack preserves exactly the selected call. */
+  let keeps_focus = (page, width, n, index) => {
+    let frame = List.hd_exn(call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    let stack =
+      List.init(n, ~f=i =>
+        {
+          ...frame,
+          name: Some(name(n - i - 1)),
+        }
+      );
+    open Virtual_dom_test_helpers.Node_helpers;
+    let node = unsafe_convert_exn(show(page, ~index, stack));
+    let entries = selector =>
+      node |> select(~selector) |> List.map(~f=inner_text);
+    check(
+      list(string),
+      "focused call at " ++ Int.to_string(width),
+      [name(index)],
+      entries(".breadcrumb-entry.focused"),
+    );
+    if (width <= 200) {
+      check(
+        list(string),
+        "sole call in a narrow bar",
+        [name(index)],
+        entries(".breadcrumb-entry"),
+      );
+    };
+  };
+
+  let windows =
+    with_bar((page, resize) =>
+      List.iter(
+        [85, 200, 400, 540, 900],
+        ~f=width => {
+          resize(width);
+          for (n in 1 to 5) {
+            for (index in 0 to n - 1) {
+              keeps_focus(page, width, n, index);
+            };
+          };
+          keeps_focus(page, width, 1000, 501);
+        },
+      )
+    );
+};
+
 let tests = (
   "CaretReveal",
   [
+    test_case(
+      "refit the call path when the bar narrows",
+      `Quick,
+      Breadcrumbs.resize_once,
+    ),
+    test_case(
+      "keep the chosen call in each window",
+      `Quick,
+      Breadcrumbs.windows,
+    ),
     test_case("the margin band", `Quick, band),
     test_case(
       "switch calls or cells before revealing the latest step",
