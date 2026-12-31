@@ -226,6 +226,9 @@ module Field = {
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
       | PasteClipboard => edit(replace(f, String.lstrip(clipboard^)))
+      /* The generator defines the subset this model supports. Any key
+         without a field rule must fail here, since ignoring it would
+         compare the editor and the field after different inputs. */
       | _ => invalid_arg("no text-field rule for " ++ show_key(key))
       };
       current^;
