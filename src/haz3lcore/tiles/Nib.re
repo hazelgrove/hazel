@@ -1,17 +1,13 @@
 open Util;
 
 module Shape = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Convex
     | Concave(Precedence.t);
 
   let concave = (~p=?, ()) => {
-    let p =
-      switch (p) {
-      | None => Precedence.min
-      | Some(p) => p
-      };
+    let p = Option.value(p, ~default=Precedence.min);
     Concave(p);
   };
 
@@ -42,7 +38,7 @@ module Shape = {
     };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   shape: Shape.t,
   sort: Sort.t,

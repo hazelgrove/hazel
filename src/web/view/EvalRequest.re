@@ -28,14 +28,43 @@ let request =
       }),
     ~on_timeout,
     ~on_ack=
-      List.iter(~f=((key, stream)) =>
-        dispatch(
-          pos_of_key(key),
-          EvalResult.Update.UpdateStreamingEval(
-            Language.IncrEval.outbox_of_completed(stream),
-          ),
-        )
+      List.iter(~f=((key, _)) =>
+        dispatch(pos_of_key(key), EvalResult.Update.StartStreamingEval)
       ),
     ~on_stream=(key, stream) =>
     dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(stream))
   );
+
+/* A single code slide can be evaluated while another one is visible.
+   Distinct keys let WorkerClient.supersede carry both requests. */
+let calculate_slide =
+    (
+      ~key,
+      ~dispatch,
+      ~settings,
+      ~autoprobe_mode,
+      ~is_edited,
+      ~statics_mode=StaticsMode.Normal,
+      ~ana=?,
+      editor,
+    ) => {
+  let batch = ref([]);
+  let editor =
+    CellEditor.Update.calculate(
+      ~settings,
+      ~autoprobe_mode,
+      ~is_edited,
+      ~statics_mode,
+      ~ana?,
+      ~stitch=Fun.id,
+      ~queue_worker=Some(value => batch := [(key, value), ...batch^]),
+      editor,
+    );
+  request(
+    batch^,
+    ~pos_of_key=Fun.id,
+    ~dispatch=(_, action) => dispatch(action),
+    ~on_timeout=_ => dispatch(UpdateResult(ResultFail(Timeout))),
+  );
+  editor;
+};

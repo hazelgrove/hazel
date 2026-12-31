@@ -15,6 +15,9 @@
  * is how display and Tab drifted apart (a bubble reading "else ? end
  * in" while Tab typed end; zones leaking past a child segment). */
 
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Haz3lcore;
@@ -169,7 +172,7 @@ let delimiter_nodes =
        let apply_attrs =
          switch (on_apply, d.of_shard) {
          | (Some(f), Some((tid, _))) => [
-             Attr.on_pointerdown(evt =>
+             Attr.on_pointerdown_js_of_ocaml(evt =>
                Js_of_ocaml.Js.to_bool(evt##.metaKey)
                || Js_of_ocaml.Js.to_bool(evt##.ctrlKey)
                  ? Effect.Many([
@@ -251,7 +254,7 @@ let flagpole_geometry =
 };
 
 let flagpole_view = (~font_metrics, ~row, ~col, ~caret_form, body) => {
-  let {top, left, width, height}: DecUtil.fdims =
+  let { top, left, width, height }: DecUtil.fdims =
     flagpole_geometry(~font_metrics, ~row, ~col, ~caret_form);
   div(
     ~attrs=[
@@ -346,14 +349,13 @@ let chip_view =
 /* Plain-text length of a chip's delimiters (for overlap coalescing) */
 let delimiters_len =
     (delimiters: list(CanonicalCompletion.delimiter_info)): int =>
-  delimiters
-  |> List.map(~f=(d: CanonicalCompletion.delimiter_info) =>
-       String.length(d.text)
-       + (Option.is_some(d.trailing_hole) ? 2 : 0)
-       + (d.leading_hole ? 2 : 0)
-     )
-  |> List.fold_left(~f=(+), ~init=0)
-  |> (n => n + max(0, List.length(delimiters) - 1));
+  List.sum(
+    (module Int), delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+    String.length(d.text)
+    + (Option.is_some(d.trailing_hole) ? 2 : 0)
+    + (d.leading_hole ? 2 : 0)
+  )
+  + max(0, List.length(delimiters) - 1);
 
 /* Overlapping same-row chips coalesce into ONE bubble. The merged
    bubble's text never follows pixel order (a wandering pin would
@@ -453,7 +455,7 @@ let bubbles =
            ? (None: option(positioned_insertion))
            : rest_position(~idx, ~seg, measured, ins)
        )
-    |> List.filter_map(~f=x => x);
+    |> List.filter_opt;
   let caret_bubble =
     switch (caret_pos, owned) {
     | (Some((row, col)), [_, ..._]) => [
@@ -505,10 +507,6 @@ let view =
       seg: Segment.t,
     )
     : Node.t => {
-  /* reset even when nothing draws: a vanished quiver must not leave
-     stale row claims displacing probe offsides */
-  RowOffsets.reset();
-
   switch (bubbles(~measured, ~font_metrics, ~caret_pos, ~owned, seg)) {
   | [] =>
     /* No completions needed */

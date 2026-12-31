@@ -124,12 +124,7 @@ let linear_contents = (agent: Agent.Model.t, chat_id: Id.t): list(string) => {
 };
 
 let count_substring = (needle: string, haystack: list(string)): int =>
-  List.length(
-    List.filter(
-      ~f=c => StringUtil.plain_search(needle, c, 0) >= 0,
-      haystack,
-    ),
-  );
+  List.count(haystack, ~f=c => StringUtil.plain_search(needle, c, 0) >= 0);
 
 let index_of_substring =
     (needle: string, haystack: list(string)): option(int) => {
@@ -176,6 +171,14 @@ let test_stop_sets_ignore_and_clears_awaiting = () => {
   );
 };
 
+let is_agent = (m: Message.Model.t): bool =>
+  switch (m.role) {
+  | Agent(_) => true
+  | ToolResult(_)
+  | User
+  | System(_) => false
+  };
+
 let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let agent = with_busy_main(~seq=2, Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -183,18 +186,11 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let after_stop =
     run_update(Agent.Update.Action.StopAgenticLoop, agent, scheduled);
   let n_before =
-    List.length(
-      List.filter(
-        ~f=
-          (m: Message.Model.t) =>
-            switch (m.role) {
-            | Message.Model.Agent(_) => true
-            | _ => false
-            },
-        Chat.Utils.linearize(
-          ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
-        ),
+    List.count(
+      Chat.Utils.linearize(
+        ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
       ),
+      ~f=is_agent,
     );
   let late = mk_reply(~content="late_reply_should_not_appear", []);
   let scheduled2 = ref([]);
@@ -214,18 +210,7 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
     Chat.Utils.linearize(
       ChatSystem.Utils.find_chat(chat_id, after_late.chat_system),
     );
-  let n_after =
-    List.length(
-      List.filter(
-        ~f=
-          (m: Message.Model.t) =>
-            switch (m.role) {
-            | Message.Model.Agent(_) => true
-            | _ => false
-            },
-        msgs,
-      ),
-    );
+  let n_after = List.count(msgs, ~f=is_agent);
   check(
     bool,
     "no new agent message from ignored flight",
@@ -498,10 +483,10 @@ let test_handle_compaction_reply_ignored_after_stop = () => {
     Option.is_none(after_stop.compaction_in_progress),
   );
   check(
-    bool,
+    option(int),
     "pending_ignore_compaction",
-    true,
-    after_stop.pending_ignore_compaction_reply_seq == Some(2),
+    Some(2),
+    after_stop.pending_ignore_compaction_reply_seq,
   );
   let summary = mk_reply(~content="phantom summary", []);
   let scheduled2 = ref([]);
@@ -666,6 +651,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -699,6 +685,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -774,6 +761,10 @@ let test_eval_gate_gives_up_after_budget = () => {
 
 /* Settled evaluation: no wait, flag consumed on the first dispatch. */
 let test_eval_gate_settled_dispatches = () => {
+  /* The gate also waits for debounced statics, which an earlier test may have
+     left pending: its timer can't fire while the suite runs. */
+  CodeWithStatics.StaticsDebounce.timer_id := None;
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -810,10 +801,91 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
+let stream_settings = {
+  let settings = Settings.Model.init;
+  let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "fake",
+    name: "fake",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("fake"),
+      active_llm: Some(llm),
+    },
+  };
+};
+
+let stream_owners = (~compact, ()) => {
+  module J = Js_of_ocaml.Js;
+  let xhr =
+    J.Unsafe.eval_string(
+      {|(function Request() {
+    Request.sent = Request.sent || [];
+    Request.sent.push(this);
+    this.open = this.setRequestHeader = this.send = function(){};
+    this.abort = function(){this.aborted = true;};
+    this.aborted = false;
+  })|},
+    );
+  let start = () => {
+    let a = Agent.Utils.init();
+    let chat_id = a.chat_system.current;
+    let (a, action: Agent.Update.Action.t) =
+      if (compact) {
+        (
+          Agent.Utils.append_message(
+            ~chat_id,
+            Message.Utils.mk_user_message("summarize"),
+            a,
+          ),
+          RequestForcedCompaction(chat_id),
+        );
+      } else {
+        (with_busy_main(~seq=1, a), DoRetryApiSend(chat_id, 0, 1));
+      };
+    Agent.Update.update(action, a, cell_editor(), stream_settings, _ => ())
+    |> fst;
+  };
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let a = start();
+      let b = start();
+      let aborted = i =>
+        J.to_bool(
+          J.Unsafe.get(
+            J.Unsafe.get(J.Unsafe.get(xhr, "sent"), i),
+            "aborted",
+          ),
+        );
+      ignore(run_update(StopAgenticLoop, a, ref([])));
+      check(bool, "first request stopped", true, aborted(0));
+      check(bool, "other request still running", false, aborted(1));
+      ignore(run_update(StopAgenticLoop, b, ref([])));
+      check(bool, "second handle retained", true, aborted(1));
+    },
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("separate streams", `Quick, stream_owners(~compact=false)),
+      test_case(
+        "separate compactions",
+        `Quick,
+        stream_owners(~compact=true),
+      ),
       test_case(
         "tool_allowed_in_mode: Edit allows edit/workbench/overlay tools",
         `Quick,

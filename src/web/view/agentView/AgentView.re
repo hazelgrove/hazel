@@ -35,10 +35,10 @@ let availability = (editors: Editors.Model.t): availability =>
   switch (editors) {
   | Scratch(m)
   | Documentation(m) =>
-    let {id, kind, _}: ScratchMode.Scratchpad.t =
+    let { id, kind, _ }: ScratchMode.Scratchpad.t =
       List.nth_exn(m.scratchpads, m.current);
     switch (kind) {
-    | Code({editor, agent}) =>
+    | Code({ editor, agent }) =>
       Available({
         agent,
         editor,
@@ -47,7 +47,7 @@ let availability = (editors: Editors.Model.t): availability =>
     | Drv(_) => Excluded(Derivation)
     };
   | Config(m) =>
-    let (config_type, {editor, agent}: ConfigurationMode.Model.slide) =
+    let (config_type, { editor, agent }: ConfigurationMode.Model.slide) =
       ConfigurationMode.Model.get_current_slide(m);
     Available({
       agent,
@@ -71,7 +71,7 @@ let view =
   | AgentGlobals.Model.MainMenu => AgentMainMenuView.view(~globals, ~signal)
   | AgentGlobals.Model.AgentChatInterface =>
     switch (availability(editors)) {
-    | Available({agent, editor, action}) =>
+    | Available({ agent, editor, action }) =>
       ChatView.view(
         ~globals,
         ~agent_model=agent,

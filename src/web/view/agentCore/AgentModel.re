@@ -2,13 +2,13 @@ open Util;
 open Haz3lcore;
 open Ppx_yojson_conv_lib.Yojson_conv;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type llm_error_origin =
   | MainRequest(int)
   | CompactionRequest(int);
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type prompting = {
     // Note: We allow the user/developer to edit these in-app
     // but the new changes will only appear when a new chat is created
@@ -19,7 +19,7 @@ module Model = {
     disabled_tool_names: list(string),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_system: ChatSystem.Model.t,
     prompting,
@@ -46,8 +46,7 @@ module Model = {
     pending_dispatch_send: option(Id.t),
     /* Accumulated SSE deltas for the in-flight main reply. Cleared on
        HandleLLMResponse, ApiErrorResponse, and StopAgenticLoop. The XHR
-       handle itself is not serializable and lives in a module-level ref
-       ([pending_main_stream_handle] inside Update). */
+       handle itself is not serializable and lives in a registry in AgentFlight. */
     [@yojson.default ""] [@sexp.default ""]
     pending_assistant_content: string,
     [@yojson.default ""] [@sexp.default ""]
@@ -75,7 +74,7 @@ module Model = {
 };
 
 module Persistent = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.t;
 
   /* The composed system prompt is ~47KB and a fresh agent carries THREE

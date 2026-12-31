@@ -13,7 +13,13 @@ let scratch_model = (): SM.Model.t => {
 let update = (action: SM.Update.t, model: SM.Model.t): SM.Model.t =>
   SM.Update.update(
     ~schedule_action=_ => (),
-    ~settings=Web.Settings.Model.init,
+    ~settings={
+      ...Web.Settings.Model.init,
+      core: {
+        ...Web.Settings.Model.init.core,
+        dynamics: false,
+      },
+    },
     ~is_documentation=false,
     action,
     model,
@@ -26,7 +32,7 @@ let chat_title = (agent: Web.Agent.Model.t): string =>
 
 let agent_of = (sp: SM.Scratchpad.t): Web.Agent.Model.t =>
   switch (sp.kind) {
-  | Code({agent, _}) => agent
+  | Code({ agent, _ }) => agent
   | Drv(_) => fail("expected a code slide")
   };
 
@@ -149,48 +155,29 @@ let background_slide_persists = () => {
   let asker = List.nth_exn(model.scratchpads, 0);
   let chat = agent_of(asker).chat_system.current;
   let switched = update(SwitchSlide(1), model);
-  SM.Persist.save(prefix, switched);
+  SM.Persist.save_left(prefix, ~from=model, switched);
   let replied =
     update(
       AgentAction(asker.id, HandleChatNamingResponse("Saved away", chat)),
       switched,
     );
-  let edited: SM.Model.t = {
-    ...replied,
-    scratchpads:
-      Util.ListUtil.put_nth(
-        0,
-        SM.Scratchpad.mk_code(
-          ~name=asker.name,
-          ~editor=
-            Web.CellEditor.Model.mk(
-              Haz3lcore.Editor.Model.mk(
-                Option.value_exn(
-                  Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 2"),
-                ),
-                ~root=Exp,
-              ),
-            ),
-          (),
-        )
-        |> (
-          (sp: SM.Scratchpad.t) =>
-            switch (sp.kind) {
-            | Code({editor, _}) => {
-                ...sp,
-                kind:
-                  Code({
-                    editor,
-                    agent: agent_of(List.nth_exn(replied.scratchpads, 0)),
-                  }),
-              }
-            | Drv(_) => sp
-            }
-        ),
-        replied.scratchpads,
-      ),
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 2")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  let edited =
+    update(AgentAction(asker.id, LoadSegmentIntoEditor(segment)), replied);
+  switch (List.hd_exn(edited.scratchpads).kind) {
+  | Code({ editor, _ }) =>
+    check(
+      bool,
+      "background program checked",
+      false,
+      Haz3lcore.Id.Map.is_empty(editor.editor.statics.info_map),
+    )
+  | Drv(_) => fail("expected code")
   };
-  SM.Persist.save(prefix, edited);
+  SM.Persist.save_left(prefix, ~from=switched, edited);
   let reloaded =
     SM.Persist.load_scratchpad(
       ~settings=Language.CoreSettings.on,
@@ -208,15 +195,91 @@ let background_slide_persists = () => {
     "the background slide's editor is saved",
     "1 + 2",
     switch (reloaded.kind) {
-    | Code({editor, _}) => Web.CellEditor.Model.to_string(editor)
+    | Code({ editor, _ }) => Web.CellEditor.Model.to_string(editor)
     | Drv(_) => fail("expected a code slide")
     },
   );
 };
 
+/* Run the actual batch and callbacks recorded by the Node worker stub. */
+let finish_worker = () => {
+  let latest = Option.value_exn(Web.WorkerClient.latest_request^);
+  let batch = latest.request.batch;
+  Web.WorkerClient.cancel();
+  latest.callbacks.on_ack(batch);
+  List.iter(batch, ~f=((key, _)) =>
+    latest.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
+  );
+  latest.callbacks.on_result(
+    List.map(batch, ~f=((key, request)) =>
+      (key, WorkerServer.evaluate_sync(request))
+    ),
+  );
+};
+
+let hidden_results = () => {
+  let model = ref(scratch_model());
+  let asker = List.hd_exn(model^.scratchpads);
+  model := update(SwitchSlide(1), model^);
+  let rec send = a => {
+    model :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        ~is_documentation=false,
+        a,
+        model^,
+      ).
+        model;
+  };
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  send(AgentAction(asker.id, LoadSegmentIntoEditor(segment)));
+  finish_worker();
+  switch (List.hd_exn(model^.scratchpads).kind) {
+  | Code({ editor, _ }) =>
+    check(
+      option(int),
+      "test count before switching back",
+      Some(1),
+      Option.map(Web.EvalResult.Model.test_results(editor.result), ~f=r =>
+        r.total
+      ),
+    )
+  | Drv(_) => fail("expected code")
+  };
+};
+
+let dormant_reply = () => {
+  let m = scratch_model();
+  let sp = List.hd_exn(m.scratchpads);
+  let chat = agent_of(sp).chat_system.current;
+  let dormant: SM.Scratchpad.t = {
+    ...SM.Scratchpad.dormant_code(sp.name),
+    id: sp.id,
+  };
+  let restored: SM.Model.t = {
+    current: 1,
+    scratchpads: [dormant, List.nth_exn(m.scratchpads, 1)],
+  };
+  let after =
+    update(
+      AgentAction(sp.id, HandleChatNamingResponse("gone", chat)),
+      restored,
+    );
+  check(bool, "placeholder left intact", true, phys_equal(restored, after));
+};
+
 let tests = (
   "ScratchMode.agent",
   [
+    test_case("hidden test results", `Quick, hidden_results),
+    test_case("dormant after undo", `Quick, dormant_reply),
     test_case(
       "agent reply follows its slide",
       `Quick,

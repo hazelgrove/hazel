@@ -10,7 +10,7 @@ open Haz3lcore;
    cause, since neither shows up in a type-level test. */
 
 let pieces_of = (config_type): Base.segment => {
-  let (_, source) = Web.ConfigurationMode.Model.default_source(config_type);
+  let source = Web.ConfigurationMode.Model.default_source(config_type);
   Zipper.zip(PersistentZipper.unpersist(source, ~root=Exp));
 };
 
@@ -24,7 +24,7 @@ let rec bad_tiles = (seg: Base.segment): list(string) =>
           let here =
             List.length(t.shards) != List.length(t.children) + 1
               ? [
-                String.concat(~sep="", Tile.label(t))
+                String.concat(Tile.label(t))
                 ++ " shards="
                 ++ string_of_int(List.length(t.shards))
                 ++ " children="
@@ -155,6 +155,18 @@ let edited_key_differs = () =>
       ),
   );
 
+/* A theme cached by another build must not pass for this one's: the key
+   starts with the committed table's stamp, where the head script looks. */
+let key_starts_with_the_table_stamp = () =>
+  check(
+    string,
+    "the key's first part is the table's stamp",
+    Lazy.force(Web.ColorConfiguration.table_stamp),
+    CM.theme_key(CM.StoreConfig.default())
+    |> String.split(~on=':')
+    |> List.hd_exn,
+  );
+
 /* The inline <head> script in index.html parses this format too, so the
    values that actually occur — parens, commas, spaces, percent, hash — have
    to survive it. Newline is the delimiter precisely because no CSS color
@@ -180,7 +192,7 @@ let startup_theme_is_complete = () => {
   let produced =
     List.map(
       ~f=fst,
-      Web.ColorConfiguration.vars_of_source(
+      Web.ColorConfiguration.theme_of_slide(
         CM.colors_source(CM.StoreConfig.default()),
       ),
     );
@@ -193,6 +205,35 @@ let startup_theme_is_complete = () => {
       ~f=n => !List.mem(produced, n, ~equal=String.equal),
       declared,
     ),
+  );
+};
+
+/* Which slides the committed table answers for. An older build may have
+   stored an unchanged slide as text of its own, which must still count as
+   the committed one; any other slide must get its own colors, or none. */
+let the_table_is_only_for_the_committed_slide = () => {
+  module CC = Web.ColorConfiguration;
+  check(
+    bool,
+    "a stored copy that was not changed counts as committed",
+    true,
+    CC.is_committed(
+      PersistentZipper.persist(
+        PersistentZipper.unpersist(CC.source, ~root=Exp),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "an edited slide does not",
+    false,
+    CC.is_committed(edited_source()),
+  );
+  check(
+    list(pair(string, string)),
+    "a slide that is no theme gets no colors from the table",
+    [],
+    CC.theme_of_slide(PersistentZipper.of_slide_text("1 + 1")),
   );
 };
 
@@ -231,10 +272,145 @@ let value_read_back_matches_the_event = () => {
     bool,
     "get_value returns the very value UpdateResult carried",
     true,
-    switch (Web.EvalResult.Model.get_value(evaluated(result))) {
-    | Some(v) => phys_equal(v, result)
-    | None => false
-    },
+    Web.EvalResult.Model.get_value(evaluated(result))
+    |> Option.exists(~f=v => phys_equal(v, result)),
+  );
+};
+
+/* Routing is independent of the large built-in settings programs. */
+let config_model = (): CM.Model.t => {
+  current: 0,
+  configs:
+    List.map(CM.Model.all_of_config_type, ~f=ct =>
+      (
+        ct,
+        CM.Model.mk_slide(
+          Web.CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
+        ),
+      )
+    ),
+};
+
+/* Every evaluation of the slide arrives here, those of a half-finished edit
+   included, and such a slide may be no theme at all. The cached theme has to
+   survive it, or a reload before the slide is repaired loses the colors. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let cached =
+    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
+  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=_ => (),
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(EmptyHole),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      config_model(),
+    );
+  check(
+    option(string),
+    "the cache still holds the last theme",
+    Some(cached),
+    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+  );
+};
+
+let slide_models = () => {
+  let load = CM.Model.unpersist(~settings=Language.CoreSettings.on);
+  let defaults = CM.StoreConfig.default();
+  let original = load(defaults);
+  let zipper = (cell: Web.CellEditor.Model.t) =>
+    cell.editor.editor.state.zipper;
+  let colors = CM.Model.get_current_config(original) |> snd |> zipper;
+  /* The slide starts with comments. Put the caret on the first let. */
+  let seg = Zipper.zip(colors);
+  let multi =
+    Move.jump_to_id_indicated(
+      colors,
+      Segment.root_id(Segment.skel(seg), seg),
+    )
+    |> Option.value_exn
+    |> Test_Editing.perform_one(Probe(ToggleManual))
+    |> Result.ok
+    |> Option.value_exn;
+  check(
+    bool,
+    "multi on Colors",
+    false,
+    Id.Map.is_empty(multi.refractors.multis.ids),
+  );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(multi, ~root=Exp));
+  let (_, stored) =
+    CM.Model.persist({
+      ...original,
+      configs: [(ColorScheme, CM.Model.mk_slide(cell))],
+    });
+  check(
+    bool,
+    "save the multi alone",
+    true,
+    Option.is_some(snd(List.hd_exn(stored))),
+  );
+  let edit = ((ct, { editor: cell, _ }: CM.Model.slide)) => {
+    let z = zipper(cell);
+    let edited =
+      ZipperBase.MapPiece.go(
+        fun
+        | Projector(p) => [
+            Projector({
+              ...p,
+              model: p.model ++ " ",
+            }),
+          ]
+        | piece => [piece],
+        z,
+      );
+    check(bool, "edited projectors", false, phys_equal(z, edited));
+    check(
+      string,
+      "same text",
+      PersistentZipper.to_string(z),
+      PersistentZipper.to_string(edited),
+    );
+    (
+      ct,
+      CM.Model.mk_slide(
+        Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)),
+      ),
+    );
+  };
+  let edited = {
+    ...original,
+    configs: List.map(original.configs, ~f=edit),
+  };
+  let saved = CM.Model.persist(edited);
+  List.iter(snd(saved), ~f=((name, cell)) =>
+    check(bool, name, true, Option.is_some(cell))
+  );
+  check(
+    bool,
+    "unchanged defaults",
+    true,
+    Poly.equal(defaults, CM.Model.persist(original)),
+  );
+  let programs = (m: CM.Model.t) =>
+    List.map(m.configs, ~f=((_, { editor: cell, _ }: CM.Model.slide)) =>
+      PersistentZipper.persist(zipper(cell)).zipper
+    );
+  check(
+    bool,
+    "saved models survive reload",
+    true,
+    Poly.equal(programs(edited), programs(load(saved))),
   );
 };
 
@@ -244,17 +420,17 @@ let value_read_back_matches_the_event = () => {
    available here" placeholder, together with Tutorial and Exercises. Config
    slides are plain cell editors, like Scratch code slides, so the agent runs
    there: each slide has its own agent, and its edits land in that slide. */
-let config_model = () =>
-  CM.Model.unpersist(
-    ~settings=Language.CoreSettings.on,
-    CM.StoreConfig.default(),
-  );
-
 let update = (action: CM.Update.t, model: CM.Model.t) =>
   CM.Update.update(
     ~schedule_action=_ => (),
     ~schedule_global=_ => (),
-    ~settings=Web.Settings.Model.init,
+    ~settings={
+      ...Web.Settings.Model.init,
+      core: {
+        ...Web.Settings.Model.init.core,
+        dynamics: false,
+      },
+    },
     action,
     model,
   ).
@@ -262,10 +438,14 @@ let update = (action: CM.Update.t, model: CM.Model.t) =>
 
 /* An agent action from the current slide's panel, as AgentView routes it */
 let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
-  update(
-    AgentAction(CM.Model.get_current_config_type(model), action),
-    model,
-  );
+  switch (Web.AgentView.availability(Config(model))) {
+  | Available(target) =>
+    switch (target.action(action)) {
+    | Configuration(a) => update(a, model)
+    | _ => fail("wrong mode")
+    }
+  | Excluded(_) => fail("missing panel")
+  };
 
 let chat_title = (agent: Web.Agent.Model.t): string =>
   Web.ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system).
@@ -279,7 +459,7 @@ let agent_available_in_config = () => {
     "the panel targets the current config slide's editor and agent",
     true,
     switch (Web.AgentView.availability(Config(model))) {
-    | Available({editor, agent, _}) =>
+    | Available({ editor, agent, _ }) =>
       phys_equal(editor, slide.editor) && phys_equal(agent, slide.agent)
     | Excluded(_) => false
     },
@@ -329,8 +509,86 @@ let agent_edits_land_in_config_editor = () => {
   );
 };
 
-let agent_is_per_slide = () => {
+let background_edit = () => {
   let model = config_model();
+  let asker = CM.Model.get_current_config_type(model);
+  let switched = update(SwitchConfig(1), model);
+  let segment =
+    Parser.to_zipper(~root=Exp, "1 + 2") |> Option.value_exn |> Zipper.zip;
+  let edited =
+    update(AgentAction(asker, LoadSegmentIntoEditor(segment)), switched);
+  let slide = CM.Model.get_slide(asker, edited);
+  check(
+    string,
+    "edited program",
+    "1 + 2",
+    Web.CellEditor.Model.to_string(slide.editor),
+  );
+  check(
+    bool,
+    "background program checked",
+    false,
+    Id.Map.is_empty(slide.editor.editor.statics.info_map),
+  );
+};
+
+let background_result = () => {
+  let m = ref(config_model());
+  let current = CM.Model.get_current_slide(m^) |> snd;
+  let rec send = a => {
+    m :=
+      CM.Update.update(
+        ~schedule_action=send,
+        ~schedule_global=_ => (),
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        a,
+        m^,
+      ).
+        model;
+  };
+  let segment =
+    Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Zipper.zip;
+  send(AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)));
+  Test_ScratchAgent.finish_worker();
+  check(
+    bool,
+    "Colors unchanged",
+    true,
+    phys_equal(current, CM.Model.get_current_slide(m^) |> snd),
+  );
+  let ed = CM.Model.get_slide(Shortcuts, m^).editor;
+  check(
+    bool,
+    "result reached Shortcuts",
+    true,
+    Web.AgentSend.eval_settled(ed.result),
+  );
+};
+
+let undo_title = () => {
+  let m = config_model();
+  let added = agent_update(ChatSystemAction(NewChat("s", "d")), m);
+  let id =
+    (CM.Model.get_current_slide(added) |> snd).agent.chat_system.current;
+  let after = agent_update(HandleChatNamingResponse("obsolete", id), m);
+  check(
+    bool,
+    "old chat ignored",
+    true,
+    phys_equal(
+      (CM.Model.get_current_slide(after) |> snd).agent,
+      (CM.Model.get_current_slide(m) |> snd).agent,
+    ),
+  );
+};
+
+let agent_is_per_slide = () => {
+  let model = update(SwitchConfig(1), config_model());
   let disabled = (slide: CM.Model.slide) =>
     List.mem(
       slide.agent.prompting.disabled_tool_names,
@@ -396,7 +654,7 @@ let agent_persists_apart_from_config = () => {
       HandleChatNamingResponse(title, slide.agent.chat_system.current),
       model,
     );
-  CM.AgentStore.save(named);
+  CM.AgentStore.save(~autosave=false, named);
   CM.StoreConfig.save(CM.Model.persist(named));
   let reloaded = config_model() |> CM.AgentStore.load;
   check(
@@ -419,6 +677,48 @@ let agent_persists_apart_from_config = () => {
 };
 
 let tests = [
+  (
+    "ConfigurationMode.agent",
+    [
+      test_case("title after undo", `Quick, undo_title),
+      test_case("worker result follows its slide", `Quick, background_result),
+      test_case("background edit is checked", `Quick, background_edit),
+      test_case(
+        "agent is available in Configuration",
+        `Quick,
+        agent_available_in_config,
+      ),
+      test_case(
+        "agent is excluded on derivation slides",
+        `Quick,
+        agent_excluded_on_derivation_slides,
+      ),
+      test_case(
+        "agent edits land in the config editor",
+        `Quick,
+        agent_edits_land_in_config_editor,
+      ),
+      test_case(
+        "agent reply follows its slide",
+        `Quick,
+        agent_reply_follows_its_slide,
+      ),
+      test_case(
+        "agent persists apart from the config blob",
+        `Quick,
+        TestStore.with_clean_store(agent_persists_apart_from_config),
+      ),
+      test_case(
+        "each config slide has its own agent",
+        `Quick,
+        agent_is_per_slide,
+      ),
+    ],
+  ),
+  (
+    "ConfigurationMode.models",
+    [test_case("save model-only changes", `Slow, slide_models)],
+  ),
   (
     "ConfigurationMode.default_source",
     List.map(
@@ -445,12 +745,20 @@ let tests = [
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
-      /* Slow: it analyzes the whole Colors slide (see
-         Test_ColorConfiguration) */
+      test_case(
+        "the key starts with the table's stamp",
+        `Quick,
+        key_starts_with_the_table_stamp,
+      ),
       test_case(
         "startup theme is complete",
-        `Slow,
+        `Quick,
         startup_theme_is_complete,
+      ),
+      test_case(
+        "the table is only for the committed slide",
+        `Quick,
+        the_table_is_only_for_the_committed_slide,
       ),
     ],
   ),
@@ -462,40 +770,10 @@ let tests = [
         `Quick,
         value_read_back_matches_the_event,
       ),
-    ],
-  ),
-  (
-    "ConfigurationMode.agent",
-    [
       test_case(
-        "agent is available in Configuration",
+        "a slide that is no theme keeps the cached one",
         `Quick,
-        agent_available_in_config,
-      ),
-      test_case(
-        "agent is excluded on derivation slides",
-        `Quick,
-        agent_excluded_on_derivation_slides,
-      ),
-      test_case(
-        "agent edits land in the config editor",
-        `Quick,
-        agent_edits_land_in_config_editor,
-      ),
-      test_case(
-        "agent reply follows its slide",
-        `Quick,
-        agent_reply_follows_its_slide,
-      ),
-      test_case(
-        "agent persists apart from the config blob",
-        `Quick,
-        agent_persists_apart_from_config,
-      ),
-      test_case(
-        "each config slide has its own agent",
-        `Quick,
-        agent_is_per_slide,
+        a_non_theme_keeps_the_cached_theme,
       ),
     ],
   ),
