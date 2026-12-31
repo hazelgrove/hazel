@@ -1878,14 +1878,17 @@ and uexp_to_info_map_core =
         (def, def_elab, def.elab_syn_ty, m);
       } else {
         let (def_base, def_base_elab, m_base) = Lazy.force(probe);
+        /* RULE. No entry speaks of itself. The probe has the names at [p_syn_ty], and
+           what its type says of them ends with it: the `a` that `f(a).T -> ()` names
+           for `let a = fun (x : f(a).T) -> ()` is not the one that gets this type. */
+        let (def_ty, _) =
+          outside_pattern(~ctx, ~inner=probe_ctx, def_base.elab_syn_ty);
         /* Analyze pattern to incorporate def type into ctx */
-        let def_ctx = binder_info(~ana=def_base.elab_syn_ty, p).ctx;
+        let def_ctx = binder_info(~ana=def_ty, p).ctx;
         /* It is the body of a `fix`, where its own names end. */
         let ended = (def, def_elab, m) => {
           let (def, m) =
             leaving_many(~ctx, ~inner=def_ctx, ~ana=def_ana, def, m);
-          let (def_ty, _) =
-            outside_pattern(~ctx, ~inner=probe_ctx, def_base.elab_syn_ty);
           (def, def_elab, def_ty, m);
         };
         /* Where the probe is reused, pass 2 would give its type, so
@@ -5107,22 +5110,35 @@ and uexp_to_info_map_core =
             def,
             m,
           );
+        let read_at = side =>
+          expected_with(side, redefined)
+          |> read
+          |> by_name
+          |> expectations
+          |> snd;
+        let either = lazy(read_at(snd));
+        /* RULE. What is disputed changes only what the signature says of it. A member
+           of which it says the same without that has the type that it would have if
+           nothing was disputed: a trial gives a module at `?` the type that it is
+           written with. */
+        let is_apart = () =>
+          List.equal(
+            ((x, ty), (y, other)) =>
+              String.equal(x, y) && Typ.fast_equal(ty, other),
+            declared,
+            Lazy.force(either),
+          );
         let (b, m) =
           switch (redefined) {
           | [] => bind(declared)
+          | [_, ..._] when is_apart() => bind(declared)
           | [_, ..._] =>
             /* Each member can have the type given by either reading.
                Two members of one pattern make that choice separately.
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
-            let read = side =>
-              expected_with(side, redefined)
-              |> read
-              |> by_name
-              |> expectations
-              |> snd;
-            let either = read(snd);
-            let actual = lazy(read(fst));
+            let either = Lazy.force(either);
+            let actual = lazy(read_at(fst));
             let id = Mod.rep_id(item);
             let against = bindings => {
               let neither =

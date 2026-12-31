@@ -132,6 +132,9 @@ and need = {
   what: needed,
   /* In a path, where a `?` is a constant. */
   exact: bool,
+  /* In a function that is called or in its argument. An argument is told by more than
+     its name: by its type and the input of the function it can be a tuple (Compare). */
+  given: bool,
   /* Of a signature or a module: the type of it that is meant, or the module in
      it, for a message. */
   member: option(string),
