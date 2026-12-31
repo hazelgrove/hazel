@@ -132,22 +132,29 @@ type persistent_state = {
 
 let clamp_idx = (eds: p('a), idx: int) => {
   let length = List.length(eds.hidden_bugs);
-  let idx = idx > length - 1 ? idx - 1 : idx;
+  let idx = min(idx, length - 1);
   idx >= 0 ? Some(idx) : None;
 };
 
+/* Keep a surviving neighbour selected, or the implementation if none remain. */
+let clamp_position = (eds, pos: pos) =>
+  switch (pos) {
+  | HiddenBugs(i) =>
+    switch (clamp_idx(eds, i)) {
+    | Some(idx) => HiddenBugs(idx)
+    | None => YourImpl
+    }
+  | _ => pos
+  };
+
 let main_editor_of_state = (~selection: pos, eds) =>
-  switch (selection) {
+  switch (clamp_position(eds, selection)) {
   | Prelude => eds.prelude
   | CorrectImpl => eds.correct_impl
   | YourTestsValidation => eds.your_tests.tests
   | YourTestsTesting => eds.your_tests.tests
   | YourImpl => eds.your_impl
-  | HiddenBugs(i) =>
-    switch (clamp_idx(eds, i)) {
-    | Some(idx) => List.nth_exn(eds.hidden_bugs, idx).impl
-    | None => eds.your_impl
-    }
+  | HiddenBugs(i) => List.nth_exn(eds.hidden_bugs, i).impl
   | HiddenTests => eds.hidden_tests.tests
   };
 

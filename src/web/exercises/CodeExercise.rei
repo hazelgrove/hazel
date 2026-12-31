@@ -72,6 +72,7 @@ type persistent_state = {
   syntax_tests: list(syntax_test),
   hidden_test_hints: list(string),
 };
+let clamp_position: (p('a), pos) => pos;
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let editors: p('a) => list('a);

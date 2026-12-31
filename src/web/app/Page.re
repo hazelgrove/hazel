@@ -578,7 +578,11 @@ module Update = {
     let model = {
       ...model,
       selection:
-        Editors.Selection.clamp(~selection=model.selection, model.editors),
+        Editors.Selection.clamp(
+          ~instructor_mode=model.globals.settings.instructor_mode,
+          ~selection=model.selection,
+          model.editors,
+        ),
     };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
