@@ -382,7 +382,10 @@ let join_probes = ((values, row, backwards)) => {
           switch (key) {
           | Edit(Destruct(_))
           | Redo => joined
-          | _ => source
+          | Edit(Paste(_) | Move(_))
+          | Undo => source
+          /* Only the keys in join_keys have an expected state in this trace. */
+          | _ => Alcotest.fail("unexpected key: " ++ show_key(key))
           };
         Alcotest.(check(string))(
           show_key(key),
