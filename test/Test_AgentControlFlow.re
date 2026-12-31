@@ -124,12 +124,7 @@ let linear_contents = (agent: Agent.Model.t, chat_id: Id.t): list(string) => {
 };
 
 let count_substring = (needle: string, haystack: list(string)): int =>
-  List.length(
-    List.filter(
-      ~f=c => StringUtil.plain_search(needle, c, 0) >= 0,
-      haystack,
-    ),
-  );
+  List.count(haystack, ~f=c => StringUtil.plain_search(needle, c, 0) >= 0);
 
 let index_of_substring =
     (needle: string, haystack: list(string)): option(int) => {
@@ -176,6 +171,14 @@ let test_stop_sets_ignore_and_clears_awaiting = () => {
   );
 };
 
+let is_agent = (m: Message.Model.t): bool =>
+  switch (m.role) {
+  | Agent(_) => true
+  | ToolResult(_)
+  | User
+  | System(_) => false
+  };
+
 let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let agent = with_busy_main(~seq=2, Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -183,18 +186,11 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let after_stop =
     run_update(Agent.Update.Action.StopAgenticLoop, agent, scheduled);
   let n_before =
-    List.length(
-      List.filter(
-        ~f=
-          (m: Message.Model.t) =>
-            switch (m.role) {
-            | Message.Model.Agent(_) => true
-            | _ => false
-            },
-        Chat.Utils.linearize(
-          ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
-        ),
+    List.count(
+      Chat.Utils.linearize(
+        ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
       ),
+      ~f=is_agent,
     );
   let late = mk_reply(~content="late_reply_should_not_appear", []);
   let scheduled2 = ref([]);
@@ -214,18 +210,7 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
     Chat.Utils.linearize(
       ChatSystem.Utils.find_chat(chat_id, after_late.chat_system),
     );
-  let n_after =
-    List.length(
-      List.filter(
-        ~f=
-          (m: Message.Model.t) =>
-            switch (m.role) {
-            | Message.Model.Agent(_) => true
-            | _ => false
-            },
-        msgs,
-      ),
-    );
+  let n_after = List.count(msgs, ~f=is_agent);
   check(
     bool,
     "no new agent message from ignored flight",
@@ -498,10 +483,10 @@ let test_handle_compaction_reply_ignored_after_stop = () => {
     Option.is_none(after_stop.compaction_in_progress),
   );
   check(
-    bool,
+    option(int),
     "pending_ignore_compaction",
-    true,
-    after_stop.pending_ignore_compaction_reply_seq == Some(2),
+    Some(2),
+    after_stop.pending_ignore_compaction_reply_seq,
   );
   let summary = mk_reply(~content="phantom summary", []);
   let scheduled2 = ref([]);
@@ -666,6 +651,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -699,6 +685,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -774,6 +761,10 @@ let test_eval_gate_gives_up_after_budget = () => {
 
 /* Settled evaluation: no wait, flag consumed on the first dispatch. */
 let test_eval_gate_settled_dispatches = () => {
+  /* The gate also waits for debounced statics, which an earlier test may have
+     left pending: its timer can't fire while the suite runs. */
+  CodeWithStatics.StaticsDebounce.timer_id := None;
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -813,7 +804,7 @@ let test_eval_gate_settled_dispatches = () => {
 /* -- Deleting a chat with work in flight -------------------------------- */
 
 /** Start a second chat and delete the first one. The second chat is now
-    current. Returns the agent and the deleted chat's id. */
+    current. */
 let delete_first_chat =
     (
       agent: Agent.Model.t,
@@ -997,7 +988,7 @@ let test_retry_after_backoff_for_deleted_chat = () => {
     delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
   let after =
     run_update(
-      Agent.Update.Action.DoRetryApiSend(deleted, 0),
+      Agent.Update.Action.DoRetryApiSend(deleted, 0, 1),
       after_delete,
       scheduled,
     );
@@ -1008,6 +999,26 @@ let test_retry_after_backoff_for_deleted_chat = () => {
     "retry consumed the ignore flag",
     true,
     Option.is_none(after.pending_ignore_main_reply_seq),
+  );
+};
+
+let test_stale_retry = () => {
+  let agent = with_busy_main(~seq=1, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let remaining = delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let busy = with_busy_main(~seq=2, remaining);
+  let after =
+    run_update(
+      Agent.Update.Action.DoRetryApiSend(deleted, 0, 1),
+      busy,
+      scheduled,
+    );
+  check(
+    bool,
+    "new request still owns the stream",
+    true,
+    phys_equal(after, busy),
   );
 };
 
@@ -1041,6 +1052,23 @@ let test_late_compaction_reply_for_deleted_chat = () => {
     true,
     Option.is_none(after.pending_ignore_compaction_reply_seq),
   );
+};
+
+let test_superseded_compaction = () => {
+  let agent = with_compaction_in_flight(~seq=2, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let remaining = delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let newer = with_compaction_in_flight(~seq=3, remaining);
+  let stopped = run_update(StopAgenticLoop, newer, scheduled);
+  let busy = with_compaction_in_flight(~seq=4, stopped);
+  let after =
+    run_update(
+      HandleCompactionLLMReply(mk_reply(~content="old", []), deleted, 2),
+      busy,
+      scheduled,
+    );
+  check(bool, "new compaction untouched", true, phys_equal(busy, after));
 };
 
 let test_delete_chat_in_dispatch_gap = () => {
@@ -1149,10 +1177,205 @@ let test_delete_chat_flushes_queue_of_remaining_chat = () => {
   );
 };
 
+let system = (agent, action) =>
+  run_update(ChatSystemAction(action), agent, ref([]));
+
+let history_event = (agent, event_name, key) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module J = Js_of_ocaml.Js;
+  let ed = cell_editor();
+  let model = ref(agent);
+  let node =
+    ChatView.view(
+      ~globals=Globals.Model.init(~settings=Settings.Model.init, ()),
+      ~agent_model=agent,
+      ~agent_inject=
+        a => {
+          model := run_update(a, model^, ref([]));
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~code_with_statics=ed.editor,
+      ~eval_result=ed.result,
+    )
+    |> H.unsafe_convert_exn;
+  let noop = J.Unsafe.inject(J.wrap_callback(() => ()));
+  H.trigger(
+    H.select_first_exn(node, ~selector=".history-chat-item-delete"),
+    ~event_name,
+    ~extra_fields=[
+      ("stopPropagation", noop),
+      ("preventDefault", noop),
+      ("key", J.Unsafe.inject(J.string(key))),
+    ],
+  );
+  model^;
+};
+
+let history_confirm = () => {
+  let agent = system(Agent.Utils.init(), SwitchScreen(History));
+  let id = agent.chat_system.current;
+  let ask = history_event(agent, "onclick", "");
+  check(
+    bool,
+    "first click keeps chat",
+    true,
+    Id.Map.mem(ask.chat_system.chat_map, id),
+  );
+  let kept = history_event(ask, "onkeydown", "Escape");
+  check(
+    bool,
+    "Escape restores history",
+    true,
+    kept.chat_system.ui.active_screen == History,
+  );
+  let ask = history_event(kept, "onclick", "");
+  let after = history_event(ask, "onkeydown", "Enter");
+  check_chat_gone(after, id);
+  check(
+    bool,
+    "fresh current",
+    true,
+    Id.Map.mem(after.chat_system.chat_map, after.chat_system.current),
+  );
+};
+
+let reopen_queue = () => {
+  let a = with_busy_main(~seq=1, Agent.Utils.init());
+  let b = with_chat_queue(system(a, NewChat("s", "d")), ["queued_b"]);
+  let c = system(b, NewChat("s", "d"));
+  let deleted = system(c, DeleteChat(a.chat_system.current));
+  let scheduled = ref([]);
+  let id = b.chat_system.current;
+  let opened =
+    run_update(ChatSystemAction(SwitchChat(id)), deleted, scheduled);
+  let after = drain_scheduled(opened, scheduled, ~max_rounds=8);
+  check(
+    int,
+    "sent once",
+    1,
+    count_substring("queued_b", linear_contents(after, id)),
+  );
+};
+
+let delete_idle = () => {
+  let a = with_busy_main(~seq=1, Agent.Utils.init());
+  let b = system(a, NewChat("s", "d"));
+  let after = system(b, DeleteChat(b.chat_system.current));
+  check(
+    bool,
+    "send kept",
+    true,
+    after.awaiting_response == a.awaiting_response,
+  );
+};
+
+let retry_owner = () => {
+  module J = Js_of_ocaml.Js;
+  let a = with_busy_main(~seq=3, Agent.Utils.init());
+  let b = with_busy_main(~seq=3, Agent.Utils.init());
+  let scheduled = ref([]);
+  let timer =
+    J.Unsafe.inject(
+      J.wrap_callback((f, _) => {
+        let _: unit = J.Unsafe.fun_call(f, [||]);
+        0;
+      }),
+    );
+  FakePage.with_props(FakePage.window, [("setTimeout", timer)], () => {
+    ignore(
+      run_update(RetryApiError(a.chat_system.current, 0, 3), a, scheduled),
+    )
+  });
+  switch (scheduled^) {
+  | [DoRetryApiSend(_, 0, 3) as retry] =>
+    check(
+      bool,
+      "foreign retry ignored",
+      true,
+      phys_equal(b, run_update(retry, b, ref([]))),
+    )
+  | _ => fail("retry timer lost flight")
+  };
+};
+
+let stream_settings = {
+  let settings = Settings.Model.init;
+  let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "fake",
+    name: "fake",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("fake"),
+      active_llm: Some(llm),
+    },
+  };
+};
+
+let stream_owners = () => {
+  module J = Js_of_ocaml.Js;
+  let xhr =
+    J.Unsafe.eval_string(
+      {|(function Request() {
+    Request.sent = Request.sent || [];
+    Request.sent.push(this);
+    this.open = this.setRequestHeader = this.send = function(){};
+    this.abort = function(){this.aborted = true;};
+    this.aborted = false;
+  })|},
+    );
+  let start = () => {
+    let a = with_busy_main(~seq=1, Agent.Utils.init());
+    Agent.Update.update(
+      DoRetryApiSend(a.chat_system.current, 0, 1),
+      a,
+      cell_editor(),
+      stream_settings,
+      _ =>
+      ()
+    )
+    |> fst;
+  };
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let a = start();
+      let b = start();
+      let aborted = i =>
+        J.to_bool(
+          J.Unsafe.get(
+            J.Unsafe.get(J.Unsafe.get(xhr, "sent"), i),
+            "aborted",
+          ),
+        );
+      ignore(run_update(StopAgenticLoop, a, ref([])));
+      check(bool, "first request stopped", true, aborted(0));
+      check(bool, "other request still running", false, aborted(1));
+      ignore(run_update(StopAgenticLoop, b, ref([])));
+      check(bool, "second handle retained", true, aborted(1));
+    },
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("separate streams", `Quick, stream_owners),
+      test_case("history_confirm", `Quick, history_confirm),
+      test_case("reopen_queue", `Quick, reopen_queue),
+      test_case("delete_idle", `Quick, delete_idle),
+      test_case("retry_owner", `Quick, retry_owner),
       test_case(
         "tool_allowed_in_mode: Edit allows edit/workbench/overlay tools",
         `Quick,
@@ -1274,9 +1497,19 @@ let tests = [
         test_retry_after_backoff_for_deleted_chat,
       ),
       test_case(
+        "DeleteChat: delayed retry leaves the new flight alone",
+        `Quick,
+        test_stale_retry,
+      ),
+      test_case(
         "DeleteChat: late compaction reply for the deleted chat is dropped",
         `Quick,
         test_late_compaction_reply_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: a second stop cannot revive the old compaction",
+        `Quick,
+        test_superseded_compaction,
       ),
       test_case(
         "DeleteChat: in the phase-1/phase-2 gap cancels the pending dispatch",

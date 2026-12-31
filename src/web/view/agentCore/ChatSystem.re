@@ -3,18 +3,19 @@ open Haz3lcore;
 open AgentResult;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type active_screen =
     | Chat
-    | History;
+    | History
+    | ConfirmDelete(Haz3lcore.Id.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_menu_state = {
     filter: string,
     selected_index: int,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type ui = {
     active_screen,
     current_text_box_content: string,
@@ -22,7 +23,7 @@ module Model = {
     slash_menu: option(slash_menu_state),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_map: Id.Map.t(Chat.Model.t),
     current: Id.t,
@@ -69,6 +70,19 @@ module Utils = {
          Float.compare(a.created_at, b.created_at)
        );
   };
+
+  let dismiss = (model: Model.t) =>
+    switch (model.ui.active_screen) {
+    | ConfirmDelete(_) => {
+        ...model,
+        ui: {
+          ...model.ui,
+          active_screen: History,
+        },
+      }
+    | Chat
+    | History => model
+    };
 
   let delete_chat = (id: Id.t, model: Model.t): Model.t => {
     let model = {
@@ -137,7 +151,7 @@ module Utils = {
 
 module Update = {
   module Action = {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
       | SwitchChat(Id.t)
       | NewChat(string, string)
@@ -180,7 +194,8 @@ module Update = {
           slash_menu: None,
         },
       });
-    | DeleteChat(chat_id) => Ok(Utils.delete_chat(chat_id, model))
+    | DeleteChat(chat_id) =>
+      Ok(Utils.delete_chat(chat_id, Utils.dismiss(model)))
     | SwitchScreen(active_screen) =>
       Ok({
         ...model,

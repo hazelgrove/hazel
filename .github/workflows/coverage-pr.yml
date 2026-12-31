@@ -1,0 +1,48 @@
+# Coverage for a pull request into dev that was opened after its last push, which
+# ci.yml then ran without it. Only Coverage runs here: the required checks are the
+# push's. Whether it runs is for .github/scripts/plan-checks.js to say. A PR with
+# merge conflicts starts no pull_request run.
+name: PR coverage
+
+on:
+  pull_request:
+    # edited: for a change of base only, which the planner sorts out.
+    types: [opened, reopened, edited]
+    branches: [dev]
+
+jobs:
+  plan:
+    name: Plan coverage
+    # Forks have fork-ci.yml.
+    if: ${{ !github.event.pull_request.head.repo.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      run-coverage: ${{ steps.plan.outputs.run-coverage }}
+    steps:
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Look for a Coverage run of this commit
+        id: plan
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./.github/scripts/plan-checks.js').run({ github, context, core });
+
+  coverage:
+    name: checks
+    needs: plan
+    if: ${{ needs.plan.outputs.run-coverage == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/coverage.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+    secrets: inherit

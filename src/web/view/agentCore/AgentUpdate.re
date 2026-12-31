@@ -24,7 +24,61 @@ let update =
       schedule_action: Action.t => unit,
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
+  /* A snapshot can contain the same sequence on a different slide.
+     Only a live owner or the matching Stop cleanup may consume a callback. */
+  let owns = (owner, id) =>
+    Option.exists(owner, ~f=Id.equal(id))
+    && Id.Map.mem(model.chat_system.chat_map, id);
+  let accepts = (owner, id, seq, current, ignored) =>
+    Int.equal(seq, current)
+    && (owns(owner, id) || Option.equal(Int.equal, ignored, Some(seq)));
   switch (action) {
+  | RetryApiError(id, _, seq)
+      when
+        !owns(model.awaiting_response, id)
+        || !Int.equal(seq, model.main_llm_seq) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | DoRetryApiSend(id, _, seq)
+  | RetryEmptyResponse(id, _, seq)
+  | HandleLLMResponse(_, id, seq, _)
+  | ApiErrorResponse(id, _, MainRequest(seq))
+  | StreamDelta(id, seq, _, _)
+      when
+        !
+          accepts(
+            model.awaiting_response,
+            id,
+            seq,
+            model.main_llm_seq,
+            model.pending_ignore_main_reply_seq,
+          ) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | HandleCompactionLLMReply(_, id, seq)
+  | ApiErrorResponse(id, _, CompactionRequest(seq))
+      when
+        !
+          accepts(
+            model.compaction_in_progress,
+            id,
+            seq,
+            model.compaction_llm_seq,
+            model.pending_ignore_compaction_reply_seq,
+          ) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | FlushPendingSend(id)
+  | SendMessage(_, id)
+  | HandleChatNamingResponse(_, id)
+  | AppendSlashCommandOutput(id, _)
+      when !Id.Map.mem(model.chat_system.chat_map, id) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
   | ChatSystemAction(chat_system_action) =>
     let apply = (model: Model.t): Model.t => {
       ...model,
@@ -37,15 +91,44 @@ let update =
       /* Cancel the chat's in-flight work first, so its late replies are
          dropped and sends queued in the now-current chat go out. */
       let model = apply(AgentSend.cancel_work_for_chat(chat_id, model));
+      let model =
+        if (Id.Map.is_empty(model.chat_system.chat_map)) {
+          {
+            ...model,
+            chat_system:
+              ChatSystem.Update.update(
+                NewChat(
+                  model.prompting.system_prompt,
+                  model.prompting.dev_notes,
+                ),
+                model.chat_system,
+              )
+              |> ChatSystem.Update.get,
+          };
+        } else {
+          model;
+        };
       AgentSend.schedule_flush_pending_if_idle_for_chat(
         model,
         model.chat_system.current,
         schedule_action,
       );
       (model, editor |> Updated.return);
-    | SwitchChat(_)
+    | SwitchChat(id) =>
+      let model = apply(model);
+      AgentSend.schedule_flush_pending_if_idle_for_chat(
+        model,
+        id,
+        schedule_action,
+      );
+      (model, editor |> Updated.return);
+    | SwitchScreen(ConfirmDelete(_))
+    | SwitchScreen(History) => (
+        apply(model),
+        editor |> Updated.return_quiet,
+      )
     | NewChat(_)
-    | SwitchScreen(_)
+    | SwitchScreen(Chat)
     | SaveTextBoxContent(_)
     | SlashMenuAdjustSelection(_)
     | ChatAction(_) => (apply(model), editor |> Updated.return)
@@ -142,11 +225,7 @@ let update =
     );
     (model, editor |> Updated.return);
   | RunSlashCommandShowKey(chat_id) =>
-    let key =
-      switch (settings.agent_globals.api_key) {
-      | None => ""
-      | Some(k) => k
-      };
+    let key = Option.value(settings.agent_globals.api_key, ~default="");
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );
@@ -213,7 +292,7 @@ let update =
       editor,
       schedule_action,
     )
-  | RetryApiError(chat_id, attempt) =>
+  | RetryApiError(chat_id, attempt, _) =>
     AgentSend.retry_api_error(
       chat_id,
       attempt,
@@ -221,7 +300,7 @@ let update =
       editor,
       schedule_action,
     )
-  | DoRetryApiSend(chat_id, attempt) =>
+  | DoRetryApiSend(chat_id, attempt, _) =>
     AgentSend.do_retry_api_send(
       chat_id,
       attempt,
@@ -230,7 +309,7 @@ let update =
       settings,
       schedule_action,
     )
-  | RetryEmptyResponse(chat_id, attempt) =>
+  | RetryEmptyResponse(chat_id, attempt, _) =>
     AgentSend.retry_empty_response(
       chat_id,
       attempt,

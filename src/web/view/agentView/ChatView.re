@@ -5,6 +5,47 @@ open Util;
 open Icons;
 open Poly;
 
+/* Keep the button in place so it retains keyboard focus while asking. */
+let delete_button =
+    (~agent_inject, id, screen: ChatSystem.Model.active_screen) => {
+  let asking = screen == ConfirmDelete(id);
+  let act = (action: ChatSystem.Update.Action.t) =>
+    Effect.Many([
+      Effect.Stop_propagation,
+      agent_inject(Agent.Update.Action.ChatSystemAction(action)),
+    ]);
+  let keep = () => act(SwitchScreen(History));
+  let choose = () =>
+    act(asking ? DeleteChat(id) : SwitchScreen(ConfirmDelete(id)));
+  span([
+    Node.button(
+      ~attrs=[
+        clss(["history-chat-item-delete"]),
+        Attr.title("Delete chat"),
+        Attr.create(
+          "aria-label",
+          asking ? "Confirm deletion" : "Delete chat",
+        ),
+        Attr.on_click(_ => choose()),
+        Attr.on_keydown_js_of_ocaml(event => {
+          module J = Js_of_ocaml.Js;
+          switch (J.to_string(J.Unsafe.get(event, "key"))) {
+          | "Escape" when asking => keep()
+          | "Enter" =>
+            Js_of_ocaml.Dom.preventDefault(event);
+            choose();
+          | _ => Effect.Ignore
+          };
+        }),
+      ],
+      [text(asking ? "Delete chat?" : "×")],
+    ),
+    asking
+      ? Node.button(~attrs=[Attr.on_click(_ => keep())], [text("Keep")])
+      : Node.none,
+  ]);
+};
+
 let view =
     (
       ~globals: Globals.t,
@@ -100,15 +141,15 @@ let view =
     ]);
   };
 
-  div(
-    ~attrs=[clss(["chat-view-container"])],
+  div_c(
+    "chat-view-container",
     [
       // Header
-      div(
-        ~attrs=[clss(["chat-view-header"])],
+      div_c(
+        "chat-view-header",
         [
-          div(
-            ~attrs=[clss(["chat-view-header-left"])],
+          div_c(
+            "chat-view-header-left",
             [
               // View selection buttons (only show when in Chat screen)
               if (chat_system.ui.active_screen == ChatSystem.Model.Chat) {
@@ -126,11 +167,11 @@ let view =
                   };
                 let is_workbench_active =
                   current_chat.current_view == Chat.Model.Workbench;
-                div(
-                  ~attrs=[clss(["chat-view-buttons-container"])],
+                div_c(
+                  "chat-view-buttons-container",
                   [
-                    div(
-                      ~attrs=[clss(["chat-view-buttons"])],
+                    div_c(
+                      "chat-view-buttons",
                       [
                         div(
                           ~attrs=[
@@ -138,7 +179,9 @@ let view =
                               ["chat-view-button"]
                               @ (is_chat_view_active ? ["active"] : []),
                             ),
-                            Attr.on_click(switch_to_chat_messages),
+                            Attr.on_click_js_of_ocaml(
+                              switch_to_chat_messages,
+                            ),
                           ],
                           [text("Chat")],
                         ),
@@ -148,7 +191,7 @@ let view =
                               ["chat-view-button"]
                               @ (is_workbench_active ? ["active"] : []),
                             ),
-                            Attr.on_click(switch_to_workbench),
+                            Attr.on_click_js_of_ocaml(switch_to_workbench),
                           ],
                           [text("Workbench")],
                         ),
@@ -161,13 +204,13 @@ let view =
               },
             ],
           ),
-          div(
-            ~attrs=[clss(["chat-view-header-right"])],
+          div_c(
+            "chat-view-header-right",
             [
               div(
                 ~attrs=[
                   clss(["chat-view-header-icon-button"]),
-                  Attr.on_click(new_chat),
+                  Attr.on_click_js_of_ocaml(new_chat),
                   Attr.title("New Chat"),
                 ],
                 [add],
@@ -177,13 +220,14 @@ let view =
                   clss(
                     ["chat-view-header-icon-button"]
                     @ (
-                      chat_system.ui.active_screen == ChatSystem.Model.History
+                      chat_system.ui.active_screen != ChatSystem.Model.Chat
                         ? ["active"] : []
                     ),
                   ),
-                  Attr.on_click(_ =>
+                  Attr.on_click_js_of_ocaml(_ =>
                     toggle_history(
                       switch (chat_system.ui.active_screen) {
+                      | ChatSystem.Model.ConfirmDelete(_)
                       | ChatSystem.Model.History => ChatSystem.Model.Chat
                       | ChatSystem.Model.Chat => ChatSystem.Model.History
                       },
@@ -196,7 +240,7 @@ let view =
               div(
                 ~attrs=[
                   clss(["chat-view-header-button"]),
-                  Attr.on_click(switch_to_settings),
+                  Attr.on_click_js_of_ocaml(switch_to_settings),
                 ],
                 [text("Settings")],
               ),
@@ -257,8 +301,8 @@ let view =
           | Chat.Model.AgentEditorView
           | Chat.Model.StaticErrors => false
           };
-        div(
-          ~attrs=[clss(["chat-view-content-with-bottom-bar"])],
+        div_c(
+          "chat-view-content-with-bottom-bar",
           [
             content_view,
             if (show_bottom_bar) {
@@ -275,26 +319,27 @@ let view =
             },
           ],
         );
+      | ChatSystem.Model.ConfirmDelete(_)
       | ChatSystem.Model.History =>
         div(
           ~attrs=[clss(["chat-view-content", "history-view"])],
           [
             // Exit button
-            div(
-              ~attrs=[clss(["history-exit-button-container"])],
+            div_c(
+              "history-exit-button-container",
               [
                 div(
                   ~attrs=[
                     clss(["history-exit-button"]),
-                    Attr.on_click(switch_to_chat),
+                    Attr.on_click_js_of_ocaml(switch_to_chat),
                   ],
                   [text("Return to Chat")],
                 ),
               ],
             ),
             // Chat list
-            div(
-              ~attrs=[clss(["history-chat-list"])],
+            div_c(
+              "history-chat-list",
               List.map(
                 ~f=
                   (chat: Chat.Model.t) => {
@@ -319,60 +364,19 @@ let view =
                         Effect.Stop_propagation,
                       ]);
                     };
-                    // Deleting the only chat first starts a fresh one, so there
-                    // is always a chat to return to.
-                    let delete_this_chat = _ => {
-                      let start_fresh_chat =
-                        if (List.length(chats_list) <= 1) {
-                          [
-                            agent_inject(
-                              Agent.Update.Action.ChatSystemAction(
-                                ChatSystem.Update.Action.NewChat(
-                                  agent_model.prompting.system_prompt,
-                                  agent_model.prompting.dev_notes,
-                                ),
-                              ),
-                            ),
-                          ];
-                        } else {
-                          [];
-                        };
-                      Effect.Many(
-                        start_fresh_chat
-                        @ [
-                          agent_inject(
-                            Agent.Update.Action.ChatSystemAction(
-                              ChatSystem.Update.Action.DeleteChat(chat.id),
-                            ),
-                          ),
-                          Effect.Stop_propagation,
-                        ],
-                      );
-                    };
                     let time_ago = TimeUtil.format_time_diff(chat.created_at);
                     div(
                       ~attrs=[
                         clss(classes),
-                        Attr.on_click(switch_to_this_chat),
+                        Attr.on_click_js_of_ocaml(switch_to_this_chat),
                       ],
                       [
-                        div(
-                          ~attrs=[clss(["history-chat-item-title"])],
-                          [text(chat.title)],
-                        ),
-                        div(
-                          ~attrs=[clss(["history-chat-item-time"])],
-                          [text(time_ago)],
-                        ),
-                        div(
-                          ~attrs=[
-                            clss(["history-chat-item-delete"]),
-                            Attr.title("Delete chat"),
-                            Attr.create("role", "button"),
-                            Attr.create("aria-label", "Delete chat"),
-                            Attr.on_click(delete_this_chat),
-                          ],
-                          [text("×")],
+                        div_c("history-chat-item-title", [text(chat.title)]),
+                        div_c("history-chat-item-time", [text(time_ago)]),
+                        delete_button(
+                          ~agent_inject,
+                          chat.id,
+                          chat_system.ui.active_screen,
                         ),
                       ],
                     );

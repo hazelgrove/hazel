@@ -1,11 +1,10 @@
 /* Insert spacing at bare token junctions in a printed segment.
  *
  * In a PARSED buffer, two adjacent tokens with nothing between them
- * cannot occur — the lexer would have merged them at typing time. So
- * any junction with no secondary in roundtrip-printed output is
- * provably a boundary of SYNTHESIZED syntax (refactorings, agent
- * edits), and this pass can be generous there without ever touching
- * user-authored spacing.
+ * are ones that typing keeps apart (Form.is_potential_token), and stay
+ * as they were written. Generated code (refactorings, agent edits) gets
+ * spaces around keywords and between symbols, which this pass can be
+ * generous with.
  *
  * With ~canonicalize=true the pass additionally rewrites pure-space
  * runs between two tokens to policy width (one space or none). Runs
@@ -13,8 +12,8 @@
  * or grout are left alone, so line structure and comments are never
  * affected. Canonicalize is opt-in (explicit Format action only). */
 
-let tight_after = ["(", "[", "^^", "@<", "."];
-let tight_before = [")", "]", ",", ";", ">", "."];
+let tight_after = ["(", "[", "^^", "@<", ".", ".."];
+let tight_before = [")", "]", ",", ";", ">", ".", ".."];
 
 /* Self-delimiting punctuation: adjacency without spacing is normal in
  * user code (`(a)(b)`, `f(x)`), so never treat it as synthesized */
@@ -23,10 +22,20 @@ let self_delim = ["(", ")", "[", "]", ",", ";", "{", "}"];
 let is_symbolic = (t: Token.t): bool =>
   !Token.is_wordish(t) && !List.mem(self_delim, t, ~equal=String.equal);
 
+let sort_of_piece = (p: Piece.t): Sort.t =>
+  switch (p) {
+  | Tile({ sort, _ }) => sort
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => Sort.Exp
+  };
+
 /* Tokens that always deserve surrounding space when synthesized next
- * to something (keyword forms, rule delimiters) */
-let spaced = (t: Token.t): bool =>
-  Token.is_keyword(t) || List.mem(["|", "=>"], t, ~equal=String.equal);
+ * to something (keyword forms, rule delimiters). Type-position-only
+ * keywords (`poly`, `abs`, `rec`) are only spaced when on a `Typ` tile. */
+let spaced = (~sort: Sort.t=Sort.Exp, t: Token.t): bool =>
+  Token.is_keyword_for_sort(sort, t)
+  || List.mem(["|", "=>"], t, ~equal=String.equal);
 
 /* Junctions where canonicalization deletes spacing entirely */
 let tight_junction = (prev: Token.t, next: Token.t): bool =>
@@ -76,18 +85,26 @@ let is_infix_op = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Typing the first character of the next token can already join it to
+   the previous one, as the dot in `1 . x` joins the number. */
+let joins = (prev, next) =>
+  Form.is_potential_token(
+    Token.append(prev, fst(Token.split_nth(next, 1))),
+  );
+
 /* Canonical spacing for a token junction, where the policy is
  * confident; None = preserve what the user authored (collapse runs
  * to one). */
 let canonical_sep =
     (p1: Piece.t, a: Token.t, p2: Piece.t, b: Token.t): option(bool) =>
   if (tight_junction(a, b)) {
-    Some(false);
+    Some(joins(a, b));
   } else if (is_ap_open(p2)) {
     Some(false);
   } else if (is_list_separator(p1)) {
     Some(true);
-  } else if (spaced(a) || spaced(b)) {
+  } else if (spaced(~sort=sort_of_piece(p1), a)
+             || spaced(~sort=sort_of_piece(p2), b)) {
     Some(true);
   } else if (is_infix_op(p1) || is_infix_op(p2)) {
     Some(true);
@@ -95,11 +112,17 @@ let canonical_sep =
     None;
   };
 
-let needs_space = (prev: Token.t, next: Token.t): bool =>
-  if (List.mem(tight_after, prev, ~equal=String.equal)
-      || List.mem(tight_before, next, ~equal=String.equal)) {
-    false;
-  } else if (spaced(prev) || spaced(next)) {
+let needs_space =
+    (
+      ~sort_prev: Sort.t=Sort.Exp,
+      ~sort_next: Sort.t=Sort.Exp,
+      prev: Token.t,
+      next: Token.t,
+    )
+    : bool =>
+  if (tight_junction(prev, next)) {
+    !List.mem(self_delim, prev, ~equal=String.equal) && joins(prev, next);
+  } else if (spaced(~sort=sort_prev, prev) || spaced(~sort=sort_next, next)) {
     true;
   } else if (Token.is_wordish(prev) && Token.is_wordish(next)) {
     true;
@@ -108,7 +131,7 @@ let needs_space = (prev: Token.t, next: Token.t): bool =>
     true;
         /* could lex as a longer operator */
   } else {
-    false;
+    joins(prev, next);
   };
 
 let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
@@ -121,11 +144,7 @@ let last_token = (p: Piece.t): option(Token.t) =>
   };
 let first_token = (p: Piece.t): option(Token.t) =>
   switch (p) {
-  | Tile(t) =>
-    switch (Tile.effective_label(t)) {
-    | [tok, ..._] => Some(tok)
-    | [] => None
-    }
+  | Tile(t) => List.hd(Tile.effective_label(t))
   | _ => None
   };
 
@@ -135,109 +154,117 @@ let first_token = (p: Piece.t): option(Token.t) =>
  * including the shard<->child junctions (a tile's child segment sits
  * between two shard tokens) */
 let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
+  List.rev(rev_go(~canonicalize, [], seg))
+/* What is done, last piece first: a list can be longer than the stack. */
+and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
   switch (seg) {
-  | [] => []
-  | [p] => [normalize_piece(~canonicalize, p)]
+  | [] => done_
+  | [p] => [normalize_piece(~canonicalize, p), ...done_]
   | [p1, ...rest] =>
     let p1 = normalize_piece(~canonicalize, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
-    switch (last_token(p1), rest) {
-    | (Some(a), [p2, ..._]) =>
-      switch (first_token(p2)) {
-      | Some(b) =>
-        /* canonicalize: policy-confident junctions get exactly their
-           canonical spacing (inserting or deleting); elsewhere an
-           existing run collapses to one space and a bare junction is
-           preserved as authored (gaining a space only for glom
-           repair). Repair mode (run always []) only ever inserts. */
-        let sep =
-          if (canonicalize) {
-            switch (canonical_sep(p1, a, p2, b), run) {
-            | (Some(true), []) => [space()]
-            | (Some(true), [first, ..._]) => [first]
-            | (Some(false), _) => []
-            | (None, []) => needs_space(a, b) ? [space()] : []
-            | (None, [first, ..._]) => [first]
-            };
-          } else {
-            needs_space(a, b) ? [space()] : [];
+    /* A hole has no text: the tokens on either side of it touch. */
+    let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
+    let sep =
+      switch (last_token(p1), after) {
+      | _ when !List.is_empty(holes) && !List.is_empty(run) => run
+      | (Some(a), [p2, ..._]) =>
+        switch (first_token(p2)) {
+        | Some(b) =>
+          /* canonicalize: policy-confident junctions get exactly their
+             canonical spacing (inserting or deleting); elsewhere an
+             existing run collapses to one space and a bare junction is
+             preserved as authored (gaining a space only for glom
+             repair). Repair mode (run always []) only ever inserts. */
+          let policy =
+            canonicalize && List.is_empty(holes)
+              ? canonical_sep(p1, a, p2, b) : None;
+          switch (policy, run) {
+          | (Some(false), _) => []
+          | (_, [first, ..._]) => [first]
+          | (Some(true), []) => [space()]
+          | (None, []) =>
+            needs_space(
+              ~sort_prev=sort_of_piece(p1),
+              ~sort_next=sort_of_piece(p2),
+              a,
+              b,
+            )
+              ? [space()] : []
           };
-        [p1] @ sep @ go(~canonicalize, rest);
-      | None => [p1] @ run @ go(~canonicalize, rest)
-      }
-    | _ => [p1] @ run @ go(~canonicalize, rest)
-    };
+        | None => run
+        }
+      | _ => run
+      };
+    rev_go(~canonicalize, List.rev_append(sep, [p1, ...done_]), rest);
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
-    let shards_tokens = Tile.effective_label(t);
+    let shards = Tile.effective_label(t);
+    /* Work from either end of the child, putting the tokens back in
+       reading order for the same spacing rule as between siblings. */
+    let pad = (~left, shard, child) => {
+      let (run, rest) =
+        canonicalize ? Segment.split_space_run(child) : ([], child);
+      /* A hole has no text: look past edge holes so child-ending keywords
+         still separate from the enclosing shard. */
+      let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
+      let token = left ? first_token : last_token;
+      if (!List.is_empty(holes) && !List.is_empty(run)) {
+        child;
+      } else {
+        switch (List.nth(shards, shard), after) {
+        | (Some(s), [Piece.Tile(hd) as p, ..._]) =>
+          switch (token(p)) {
+          | None => child
+          | Some(b) =>
+            let (prev, next, a, b) =
+              left ? (t.sort, hd.sort, s, b) : (hd.sort, t.sort, b, s);
+            if (List.is_empty(holes)) {
+              !List.is_empty(run)
+              && !tight_junction(a, b)
+              || needs_space(~sort_prev=prev, ~sort_next=next, a, b)
+                ? [space(), ...rest] : rest;
+            } else {
+              needs_space(~sort_prev=prev, ~sort_next=next, a, b)
+                ? [space(), ...rest] : child;
+            };
+          }
+        | (None, _)
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) => child
+        };
+      };
+    };
     let children =
-      t.children
-      |> List.mapi(~f=(i, child) => {
-           let child = go(~canonicalize, child);
-           /* pad the child against its surrounding shards */
-           let left = List.nth(shards_tokens, i);
-           let right = List.nth(shards_tokens, i + 1);
-           let child =
-             if (canonicalize) {
-               /* collapse a leading space run against the left shard */
-               switch (Segment.split_space_run(child), left) {
-               | (([_, ..._], [Piece.Tile(_) as hd, ...tl]), Some(l)) =>
-                 switch (first_token(hd)) {
-                 | Some(b) =>
-                   (tight_junction(l, b) ? [] : [space()]) @ [hd, ...tl]
-                 | None => child
-                 }
-               | _ => child
-               };
-             } else {
-               child;
-             };
-           let child =
-             switch (child, left) {
-             | ([Piece.Tile(_), ..._], Some(l)) =>
-               switch (first_token(List.hd_exn(child))) {
-               | Some(b) when needs_space(l, b) => [space(), ...child]
-               | _ => child
-               }
-             | _ => child
-             };
-           let child =
-             if (canonicalize) {
-               /* collapse a trailing space run against the right shard */
-               switch (Segment.split_space_run(List.rev(child)), right) {
-               | (
-                   ([_, ..._], [Piece.Tile(_) as lastp, ...revrest]),
-                   Some(r),
-                 ) =>
-                 switch (last_token(lastp)) {
-                 | Some(a) =>
-                   List.rev(
-                     (tight_junction(a, r) ? [] : [space()])
-                     @ [lastp, ...revrest],
-                   )
-                 | None => child
-                 }
-               | _ => child
-               };
-             } else {
-               child;
-             };
-           switch (List.rev(child), right) {
-           | ([Piece.Tile(_) as lastp, ...revrest], Some(r)) =>
-             switch (last_token(lastp)) {
-             | Some(a) when needs_space(a, r) =>
-               List.rev([space(), lastp, ...revrest])
-             | _ => child
-             }
-           | _ => child
-           };
-         });
+      List.mapi(t.children, ~f=(i, child) =>
+        (
+          /* Its own delimiters touch, as `|` and `=>` with a hole between. */
+          List.for_all(child, ~f=Piece.is_gap)
+          && !
+               List.mem(
+                 self_delim,
+                 List.nth_exn(shards, i),
+                 ~equal=String.equal,
+               )
+          && joins(List.nth_exn(shards, i), List.nth_exn(shards, i + 1))
+            ? [space(), ...child] : go(~canonicalize, child)
+        )
+        |> pad(~left=true, i)
+        |> List.rev
+        |> pad(~left=false, i + 1)
+        |> List.rev
+      );
     Tile({
       ...t,
       children,
     });
   | p => p
   };
+
+/* For a program that is formatted: a space in front of a comment's `#`
+   moves its first row, and the other rows follow. */
+let go_with_comments = (~canonicalize=?, seg: Segment.t): Segment.t =>
+  go(~canonicalize?, seg)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));

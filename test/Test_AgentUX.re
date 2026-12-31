@@ -286,10 +286,10 @@ let chat_context_meter_tests = [
           chat,
         );
       check(
-        bool,
+        option(int),
         "Some(42)",
-        true,
-        Chat.Utils.context_meter_prompt_tokens(chat) == Some(42),
+        Some(42),
+        Chat.Utils.context_meter_prompt_tokens(chat),
       );
     },
   ),
@@ -334,10 +334,10 @@ let chat_context_meter_tests = [
           chat,
         );
       check(
-        bool,
+        option(int),
         "Some(99)",
-        true,
-        Chat.Utils.context_meter_prompt_tokens(chat) == Some(99),
+        Some(99),
+        Chat.Utils.context_meter_prompt_tokens(chat),
       );
     },
   ),
@@ -709,11 +709,8 @@ let prompt_caching_tests = [
          just before the snapshot) gets the advancing anchor; the snapshot
          (index 3) stays unmarked. */
       let anchored_count =
-        List.length(
-          List.filter(
-            ~f=(m: OpenRouter.Message.Model.t) => m.cache_anchor,
-            msgs,
-          ),
+        List.count(msgs, ~f=(m: OpenRouter.Message.Model.t) =>
+          m.cache_anchor
         );
       check_int("two anchors", 2, anchored_count);
       let snapshot = List.nth_exn(msgs, 3);
@@ -1877,14 +1874,32 @@ let chat_system_tests = {
         let sys = two_chats();
         let sys =
           ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
-        let chats = ChatSystem.Utils.chats_to_list(sys);
-        let middle = List.nth_exn(chats, 1);
-        let latest = List.nth_exn(chats, 2);
-        let sys' = ChatSystem.Utils.delete_chat(latest.id, sys);
+        let chats = Id.Map.data(sys.chat_map);
+        let oldest = List.nth_exn(chats, 0);
+        let newest = List.nth_exn(chats, 2);
+        let current = List.nth_exn(chats, 1);
+        let sys =
+          {
+            ...sys,
+            current: current.id,
+          }
+          |> ChatSystem.Utils.update_chat({
+               ...oldest,
+               created_at: 1.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...newest,
+               created_at: 3.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...current,
+               created_at: 2.0,
+             });
+        let sys' = ChatSystem.Utils.delete_chat(current.id, sys);
         check_bool(
           "current is the most recent remaining chat",
           true,
-          Id.equal(sys'.current, middle.id),
+          Id.equal(sys'.current, newest.id),
         );
       },
     ),
@@ -1893,7 +1908,14 @@ let chat_system_tests = {
       `Quick,
       () => {
         let sys = two_chats();
+        let sys =
+          ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
         let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let (current, _) = Id.Map.max_elt_exn(sys.chat_map);
+        let sys = {
+          ...sys,
+          current,
+        };
         let sys' = ChatSystem.Utils.delete_chat(first, sys);
         check_bool(
           "current unchanged when another chat is deleted",

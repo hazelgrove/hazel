@@ -9,7 +9,7 @@
    of this type, tagged with the appropriate constructor, so
    [[ExerciseSettings_base.re]] can simply list them without additional
    wrapping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | Code(CodeExercise.spec)
   | Derivation(DerivationExercise.spec)
@@ -28,14 +28,4 @@ let title_of = (e: t): string =>
   | Code(s) => s.title
   | Derivation(s) => s.title
   | Theorem(s) => s.title
-  };
-
-let max_points_of = (e: t): int =>
-  switch (e) {
-  | Code(s) =>
-    let {test_validation, mutation_testing, impl_grading}: CodeExercise.point_distribution =
-      s.point_distribution;
-    test_validation + mutation_testing + impl_grading;
-  | Derivation(s) => s.max_points
-  | Theorem(s) => s.max_points
   };
