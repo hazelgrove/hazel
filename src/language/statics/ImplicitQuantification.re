@@ -156,13 +156,12 @@ let is_free = (ctx: Ctx.t, name: string): bool =>
    in one of its `type` members is an error there. */
 let free_tvars =
     (~ctx: Ctx.t, tys: list(Typ.t)): list((string, option(Id.t))) =>
-  List.concat_map(tys, ~f=TypWalk.first_uses)
+  TypWalk.first_uses(tys)
   |> List.filter_map(~f=((x, use)) =>
        TyVar.as_written(x)
        |> Option.filter(~f=is_free(ctx))
        |> Option.map(~f=name => (name, IdTagged.place(use)))
-     )
-  |> ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y));
+     );
 
 type variable = (TyVar.t, option(Id.t));
 

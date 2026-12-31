@@ -505,6 +505,7 @@ let rec of_quantified = (t: Quantified.typ): ty =>
   | Pair(t1, t2) => Pair(of_quantified(t1), of_quantified(t2))
   | Arrow(t1, t2) => Arrow(of_quantified(t1), of_quantified(t2))
   | Alias(_, _, t) => of_quantified(t)
+  | Signature(_) => failwith("a parameter signature in a generated result")
   | Var(a) => failwith("a use of a type with the variable " ++ a)
   };
 

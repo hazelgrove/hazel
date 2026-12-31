@@ -306,6 +306,33 @@ let typ_forms: list((string, list(Typ.t), Typ.t)) = {
   ];
 };
 
+/* Written signatures, before their members are resolved. */
+let signature_forms = {
+  let (a, b) = (typ_var("a"), typ_var("b"));
+  let signature = items => Typ.fresh(Sig(Open(items)));
+  let later = typ_var("a");
+  let shared = first =>
+    Typ.fresh(
+      Arrow(
+        signature([first, Sig.val_item("x", a)]),
+        Typ.fresh(Arrow(b, later)),
+      ),
+    );
+  [
+    ("a line's own variable", [], signature([Sig.val_item("x", a)])),
+    (
+      "a first use in a signature beside a value of the same name",
+      [a, b],
+      shared(Sig.val_item("a", typ_var("local"))),
+    ),
+    (
+      "a type member hides the outer variable",
+      [b, later],
+      shared(Sig.type_item(~id=Id.mk(), "a", Typ.fresh(Atom(Int)))),
+    ),
+  ];
+};
+
 let tests = (
   "Statics.ImplicitQuantification",
   [
@@ -480,7 +507,7 @@ let tests = (
     ),
     test_case("the variables quantified in each form of type", `Quick, () =>
       List.iter(
-        typ_forms,
+        typ_forms @ signature_forms,
         ~f=((name, first_uses, t)) => {
           let expected =
             List.map(first_uses, ~f=use =>

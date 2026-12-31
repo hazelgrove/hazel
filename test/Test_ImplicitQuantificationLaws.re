@@ -10,7 +10,8 @@
    `type`s, `if`s, `case`s and ascriptions around an annotated definition's
    function that use its variables too, functions that are defined together and
    name each other, a second name for a function that is a `poly` already, and
-   modules whose signature's lines quantify, given through an alias or not. Types
+   modules whose signature's lines quantify, given through an alias or not.
+   A parameter's signature can be the first place a variable is named. Types
    name aliases of a module (`lib.T`), some with parameters that they drop or
    reorder, and a module may have such aliases of its own, which its items' types
    are shown without outside of it.
@@ -60,6 +61,7 @@ type typ =
   | Var(string)
   | List(typ)
   | Option(typ)
+  | Signature(typ)
   | Pair(typ, typ)
   | Arrow(typ, typ)
   /* An alias by its name, applied to these if it has parameters, and what that
@@ -76,6 +78,7 @@ let rec print = (t: typ): string =>
   | Var(a) => name_of(a)
   | List(t) => "[" ++ print(t) ++ "]"
   | Option(t) => "Option(" ++ print(t) ++ ")"
+  | Signature(t) => "{ let item : " ++ print(t) ++ " }"
   | Pair(t1, t2) => "(" ++ print(t1) ++ ", " ++ print(t2) ++ ")"
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
   | Alias(name, [], _) => name
@@ -95,6 +98,7 @@ let rec vars = (t: typ): list(string) =>
   | Bool => []
   | Var(a) => [a]
   | List(t)
+  | Signature(t)
   | Option(t) => vars(t)
   | Pair(t1, t2)
   | Arrow(t1, t2) => dedup(vars(t1) @ vars(t2))
@@ -109,6 +113,7 @@ let rec expand = (t: typ): typ =>
   | Var(_) => t
   | List(t) => List(expand(t))
   | Option(t) => Option(expand(t))
+  | Signature(t) => Signature(expand(t))
   | Pair(t1, t2) => Pair(expand(t1), expand(t2))
   | Arrow(t1, t2) => Arrow(expand(t1), expand(t2))
   | Alias(_, _, t) => expand(t)
@@ -124,6 +129,7 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
     |> Option.value(~default=Var(a))
   | List(t) => List(go(t))
   | Option(t) => Option(go(t))
+  | Signature(t) => Signature(go(t))
   | Pair(t1, t2) => Pair(go(t1), go(t2))
   | Arrow(t1, t2) => Arrow(go(t1), go(t2))
   | Alias(name, args, t) => Alias(name, List.map(args, ~f=go), go(t))
@@ -280,6 +286,16 @@ let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
       @ List.map(dropped, ~f=a => const(aliases, Int, Var(a))),
       rs,
     );
+  /* Repeat a later variable in a signature before the first parameter.
+     A name used only in that signature would belong to its line. */
+  let params =
+    switch (dedup(List.concat_map(params, ~f=vars))) {
+    | [_, ...[_, ..._] as later] when Gen.bool(rs) => [
+        Signature(Var(Gen.oneof_list(later, rs))),
+        ...params,
+      ]
+    | _ => params
+    };
   (params, gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs));
 };
 
@@ -320,6 +336,7 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       /* a type variable is used only where a value of it is in scope */
       | None => failf("no value of type %s", a)
       }
+    | Signature(t) => cat([same("{ let item = "), gen(t, rs), same(" }")])
     | List(t) =>
       switch (fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
       | 0 => same("[]")
@@ -1994,6 +2011,16 @@ let module_function_like_let = ((ordinary, modular, ill)) => {
   && shows_its_variables(modular);
 };
 
+/* Writing the quantifiers in order of first use preserves types and results. */
+let writing_quantifiers_preserves_meaning = p => {
+  let (left_out, e) = checked(p.implicit);
+  let (written, e') = checked(p.explicit);
+  same_lines(marks(written), [])
+  && same_lines(marks(left_out), marks(written))
+  && same_lines(types_of_names(left_out), types_of_names(written))
+  && same_result(result(e), result(e'));
+};
+
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -2015,16 +2042,9 @@ let tests = (
     ),
     law(
       ~quick=2,
-      "a program means what it does with its quantifiers written out",
+      "writing quantifiers in order of first use preserves types and results",
       ~ill=false,
-      p => {
-        let (left_out, e) = checked(p.implicit);
-        let (written, e') = checked(p.explicit);
-        List.is_empty(marks(left_out))
-        && List.is_empty(marks(written))
-        && same_lines(types_of_names(left_out), types_of_names(written))
-        && same_result(result(e), result(e'));
-      },
+      writing_quantifiers_preserves_meaning,
     ),
     law(
       ~quick=4,
