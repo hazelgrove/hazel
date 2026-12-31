@@ -158,6 +158,25 @@ let binding_of =
   };
 };
 
+/* View, sizing and event dispatch ask for the same dependency list.
+   Cache just the free names of an immutable term. Keep looking up their
+   binding sites in the current context on every use. */
+module Names =
+  Stdlib.Ephemeron.K1.Make({
+    type t = Exp.t;
+    let equal = phys_equal;
+    let hash = Stdlib.Hashtbl.hash;
+  });
+let names = Names.create(32);
+let free_names = def =>
+  switch (Names.find_opt(names, def)) {
+  | Some(xs) => xs
+  | None =>
+    let xs = Exp.free_vars(def);
+    Names.replace(names, def, xs);
+    xs;
+  };
+
 /* The lets def depends on, added to found. A name is looked up in the ctx
    def was checked in, so it finds the binding where it stands, not a later
    one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
@@ -168,7 +187,7 @@ let binding_of =
 let rec dependencies =
         (~statics_at, ctx: Ctx.t, def: Exp.t, found: list(binding))
         : result(list(binding), string) =>
-  List.fold(Exp.free_vars(def), ~init=Ok(found), ~f=(found, x) =>
+  List.fold(free_names(def), ~init=Ok(found), ~f=(found, x) =>
     Result.bind(found, ~f=found =>
       switch (Ctx.lookup_var(ctx, x)) {
       | Some({ id: site, _ } as entry) when !Ctx.is_builtin(entry) =>

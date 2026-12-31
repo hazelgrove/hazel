@@ -246,6 +246,21 @@ module Update = {
     };
   };
 
+  /* The projection is immutable until statics, probes or targets change.
+     Keep only the most recent projection, scoped to its live info map. */
+  let projection = ref(None);
+  let project = (~targets, ~probe_all, info_map) => {
+    module E = Stdlib.Ephemeron.K1;
+    switch (Option.bind(projection^, ~f=e => E.query(e, info_map))) {
+    | Some((all, value: EvalInfo.t))
+        when probe_all == all && phys_equal(value.targets, targets) => value
+    | _ =>
+      let value = EvalInfo.of_info_map(~targets, ~probe_all, info_map);
+      projection := Some(E.make(info_map, (probe_all, value)));
+      value;
+    };
+  };
+
   let calculate =
       (
         ~settings: CoreSettings.t,
@@ -308,7 +323,7 @@ module Update = {
      * going through the info map. */
     let eval_info_map =
       lazy(
-        EvalInfo.of_info_map(
+        project(
           ~targets=Calc.get_value(targets),
           ~probe_all=Calc.get_value(settings).probe_all,
           statics.info_map,
