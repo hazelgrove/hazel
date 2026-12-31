@@ -2333,6 +2333,46 @@ let drawer_programs =
     ),
   );
 
+/* A proof before complete and unfinished items. Keep the blank lines, open
+   delimiters and literal projectors when moving the caret into the proof. */
+let proof_programs = {
+  let outer = (items, tail) =>
+    "module M = {\n" ++ items ++ "\n} in\n" ++ tail;
+  let bodies = [|
+    "let a = 1 in\nlet b = 2 in\na + b",
+    "let a = (1,2) in\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42) in\n\nlet b = ^^fold(a) in\nb",
+    "let x = [1, 2] in\nlet y = (x",
+    "let f = fun x -> x in\nf(2) + 3 * 4",
+    "let a = 1 in\n#hi#\n\nlet b = (a + 1) in\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+  |];
+  Array.map(bodies, ~f=body => "theorem two = 2 == 2 in\n" ++ body ++ "\n");
+};
+
+let proof_edits =
+  edits_of(proof_programs)
+  |> QCheck.set_print(((i, left, edits)) =>
+       Printf.sprintf(
+         "%s\n%d left, %s",
+         proof_programs[i],
+         left,
+         show_actions(List.map(edits, ~f=wide_action_of)),
+       )
+     );
+
 /* Site choices follow the source, so a seed does not depend on UUID order.
    A mask chooses any subset, a separate index chooses a sample to step. */
 let drawer_cases =

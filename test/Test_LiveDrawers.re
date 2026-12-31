@@ -32,6 +32,97 @@ let layout_agrees = (msg, a: Measured.t, b: Measured.t) => {
   );
 };
 
+let same_layout = (msg, fresh: CachedSyntax.t, current: CachedSyntax.t) => {
+  require(
+    msg ++ " live drawers",
+    Id.Map.equal(Int.equal, fresh.refractor_rows, current.refractor_rows),
+  );
+  layout_agrees(msg, fresh.measured, current.measured);
+};
+
+/* Resize the actual opening. In the fresh layout give that many rows
+   directly to the proof, without using the resize or refresh paths. */
+let proof_height = (id, z, old: CachedSyntax.t, rows) => {
+  let live = n => rows == 0 ? [] : [(CachedSyntax.Proofs([id]), n)];
+  let ds = CachedSyntax.live_drawers(live(1), old.drawers);
+  let drawers =
+    switch (Id.Map.find(ds.proofs, id)) {
+    | Some(d) => CachedSyntax.resize(d.owner, rows, ds)
+    | None => ds
+    };
+  let next = CachedSyntax.with_drawers(z, drawers, old);
+  let fresh =
+    CachedSyntax.mk(
+      ~drawers=
+        CachedSyntax.live_drawers(
+          live(rows),
+          {
+            proofs: Id.Map.empty,
+            steps: None,
+          },
+        ),
+      ~show_implicit_quantifiers=false,
+      ~info_map=Id.Map.empty,
+      ~dyn_map=Id.Map.empty,
+      z,
+    );
+  same_layout("proof of " ++ Int.to_string(rows) ++ " rows", fresh, next);
+  next;
+};
+
+/* Reopening the current text must put every piece back at the same
+   position, even if an edit removed the theorem that reported its height. */
+let proof_edits = ((i, left, edits)) => {
+  let z =
+    Fn.apply_n_times(
+      ~n=left,
+      z => Fuzz.apply(z, Move(Local(Left, ByToken))),
+      /* Loading restores the final hole of an unfinished binding. */
+      PersistentZipper.parse_text(
+        ~source="proof edits",
+        ~root=Exp,
+        Fuzz.proof_programs[i],
+      )
+      |> Option.value_exn
+      |> Move.to_end,
+    );
+  let initial = CachedSyntax.init(z);
+  let id = Piece.id(List.hd_exn(initial.segment));
+  let opened =
+    List.fold(
+      [2, 3 + left mod 4, 0, 2],
+      ~init=initial,
+      ~f=proof_height(id, z),
+    );
+  require(
+    "the reopened proof reserves two rows",
+    Option.equal(
+      Int.equal,
+      Id.Map.find(opened.refractor_rows, id),
+      Some(2),
+    ),
+  );
+  ignore(
+    List.fold(
+      edits,
+      ~init=(z, opened),
+      ~f=((z, old), n) => {
+        let z = Fuzz.apply(z, Fuzz.wide_action_of(n));
+        let current =
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=false,
+            z,
+            Id.Map.empty,
+            Id.Map.empty,
+            CachedSyntax.mark_old(old),
+          );
+        (z, proof_height(id, z, current, 1 + n mod 3));
+      },
+    ),
+  );
+  true;
+};
+
 /* Read the mounted nodes, independently of the row reservation.
    Samples scroll after fifteen rows. Each proof and trace has a title. */
 module Drawn = {
@@ -451,17 +542,22 @@ module Drawn = {
   let retried =
     QuickAndSlow.aim("subsets with no samples, also tried all sites");
 
+  let chosen_sites = ((src, mask, _)) => {
+    let z = AtOnce.zipper(src);
+    let sites = Fuzz.drawer_sites(z);
+    let chosen =
+      List.filteri(sites, ~f=(i, _) => mask land 1 lsl (i mod 30) != 0);
+    (z, sites, chosen);
+  };
+
   /* Keep the empty display as a case and also require a call to open.
      Choose among all samples of each site in source order. */
-  let call = ((src, mask, k)) => {
-    let z = Test_TailProbe.zipper(src);
-    let sites = Fuzz.drawer_sites(z);
+  let call = ((_, _, k) as case) => {
+    let (z, sites, chosen) = chosen_sites(case);
     let from_sites = ids => {
       let ce = start(Fuzz.probes(z, ids));
       (ce, List.concat_map(ids, ~f=id => samples(ce, id)));
     };
-    let chosen =
-      List.filteri(sites, ~f=(i, _) => mask land 1 lsl (i mod 30) != 0);
     let (ce, spans) =
       switch (from_sites(chosen)) {
       | (ce, []) =>
@@ -590,17 +686,21 @@ module Drawn = {
     );
     true;
   };
-  /* A source edit ends stepping. An old height arriving afterwards
-     must neither mount a drawer nor keep its reservation. */
-  let edit_open_call = (span, before, key) => {
-    let text = (ce: C.Model.t) => C.Model.to_string(ce);
-    let h = height(before, span);
-    require("steps were measured when editing", h > 0);
+  let change = (key, before) => {
     let edited = act(key, before);
     require(
       "edit changed the source",
-      !String.equal(text(edited), text(before)),
+      !String.equal(C.Model.to_string(edited), C.Model.to_string(before)),
     );
+    edited;
+  };
+
+  /* A source edit ends stepping. An old height arriving afterwards
+     must neither mount a drawer nor keep its reservation. */
+  let edit_open_call = (span, before, key) => {
+    let h = height(before, span);
+    require("steps were measured when editing", h > 0);
+    let edited = change(key, before);
     require(
       "steps close on edit",
       Option.is_none(edited.editor.editor.syntax.drawers.steps),
@@ -633,29 +733,31 @@ module Drawn = {
       )
     };
 
+  let agrees_after_edit = (next: C.Model.t) => {
+    let fresh = start(next.editor.editor.state.zipper);
+    same_layout(
+      "edited with samples",
+      fresh.editor.editor.syntax,
+      next.editor.editor.syntax,
+    );
+    inspect(next);
+    true;
+  };
+
+  /* Keep the chosen subset, including a probe without a sample. */
+  let edit_samples = ((_, _, k) as case) => {
+    let (z, _, ids) = chosen_sites(case);
+    let ce = start(Fuzz.probes(z, ids));
+    let (before, key) = edit_key(act(Move(End), ce), k);
+    agrees_after_edit(change(key, before));
+  };
+
   /* Compare the edited page with a new editor without saved drawers. */
   let edit = ((_, _, k) as case) => {
     let (ce, span) = call(case);
     let (_, measured) = measured_steps(ce, span, 5 + k mod 7);
     let (before, key) = edit_key(act(Move(End), measured), k);
-    let next = edit_open_call(span, before, key);
-    let fresh = start(next.editor.editor.state.zipper);
-    let syntax = next.editor.editor.syntax;
-    require(
-      "drawers after an edit",
-      Id.Map.equal(
-        Int.equal,
-        syntax.refractor_rows,
-        fresh.editor.editor.syntax.refractor_rows,
-      ),
-    );
-    layout_agrees(
-      "edited with samples",
-      fresh.editor.editor.syntax.measured,
-      syntax.measured,
-    );
-    inspect(next);
-    true;
+    agrees_after_edit(edit_open_call(span, before, key));
   };
   /* Removing measured steps must leave an unchanged proof at its own height. */
   let keep_proof = () => {
@@ -1645,12 +1747,26 @@ module Replay = {
 let drawn =
   QuickAndSlow.law(
     ~quick=1,
-    ~count=25,
-    ~aims=[Drawn.retried],
-    "the tallest visible drawer determines every gap",
-    Fuzz.drawer_cases,
-    Drawn.random,
+    ~count=35,
+    "after edits, opening, resizing and closing a drawer agrees with reopening the program",
+    Fuzz.proof_edits,
+    proof_edits,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=30,
+      "after an edit visible samples and proofs leave the same gaps as a fresh editor",
+      Fuzz.drawer_cases,
+      Drawn.edit_samples,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=25,
+      ~aims=[Drawn.retried],
+      "the tallest visible drawer determines every gap",
+      Fuzz.drawer_cases,
+      Drawn.random,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=15,
