@@ -1,3 +1,5 @@
+/* Print types and locate differences for diagnostics. */
+
 open Util;
 open OptUtil.Syntax;
 open TypSyntax;

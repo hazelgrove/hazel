@@ -1,3 +1,5 @@
+/* Substitute types while avoiding capture by local binders. */
+
 open Util;
 open TypSyntax;
 

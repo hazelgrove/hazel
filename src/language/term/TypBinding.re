@@ -1,3 +1,5 @@
+/* Bind and resolve names in types and the terms that contain them. */
+
 open Util;
 open TypSyntax;
 open TypSubstitution;

@@ -1,3 +1,5 @@
+/* Read definitions back as types and reduce a type to its outer form. */
+
 open Util;
 open OptUtil.Syntax;
 open TypSyntax;

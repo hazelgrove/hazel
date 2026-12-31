@@ -1,3 +1,5 @@
+/* Build and inspect written types, their labels and annotations. */
+
 open Util;
 open OptUtil.Syntax;
 
