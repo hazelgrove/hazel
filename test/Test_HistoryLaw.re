@@ -302,6 +302,105 @@ let formatted_selection =
     },
   );
 
+/* Delete the newline from either side, including when the two probes
+   have identical values. Copying a slide must keep the chosen renderer. */
+let join_inputs = {
+  open QCheck.Gen;
+  let gen = {
+    let* values = list_size(int_range(2, 5), int_bound(3));
+    let+ row = int_bound(List.length(values) - 2)
+    and+ backwards = bool;
+    (values, row, backwards);
+  };
+  QCheck.make(
+    ~print=
+      QCheck.Print.triple(
+        QCheck.Print.list(QCheck.Print.int),
+        QCheck.Print.int,
+        QCheck.Print.bool,
+      ),
+    gen,
+  );
+};
+
+let table = n => Printf.sprintf("[(x=%d)]", n);
+let lines = (~join=?, values) =>
+  List.mapi(values, ~f=(i, n) =>
+    if (Poly.equal(join, Some(i))) {
+      table(n) ++ ";";
+    } else {
+      "^^probe_table("
+      ++ table(n)
+      ++ ")"
+      ++ (i + 1 == List.length(values) ? "" : ";\n");
+    }
+  )
+  |> String.concat(~sep="");
+
+/* Line motion counts source lines even where an open drawer occupies
+   several screen rows. */
+let join_keys = (source, row, backwards) => {
+  let last = Edit(Move(Line(Right)));
+  let next = Edit(Move(Local(Right, ByChar)));
+  let to_row = List.init(row, ~f=_ => [last, next]) |> List.concat;
+  let join =
+    backwards
+      ? [next, backspace] : [Edit(Destruct(Local(Right, ByChar)))];
+  [Edit(Paste(source)), Edit(Move(Start))]
+  @ to_row
+  @ [last]
+  @ join
+  @ [Undo, Redo];
+};
+
+/* Every surviving probe keeps its place and renderer in a fresh copy. */
+let copy_probes = (m: History.Model.t, expected) => {
+  let copy =
+    Editor.Model.refresh_ids(Page.Update.get_editor(m.current).editor);
+  Alcotest.(check(string))(
+    "copied probes",
+    expected,
+    Editor.Model.to_string(copy),
+  );
+};
+
+/* Only the rightmost probe on a joined line survives. Undo restores both. */
+let join_probes = ((values, row, backwards)) => {
+  let source = lines(values);
+  let joined = lines(~join=row, values);
+  let observe = start();
+  run(
+    ~attempt=_ => (),
+    ~observe=
+      (before, key, clipboard, after) => {
+        observe(before, key, clipboard, after);
+        let expected =
+          switch (key) {
+          | Edit(Destruct(_))
+          | Redo => joined
+          | _ => source
+          };
+        Alcotest.(check(string))(
+          show_key(key),
+          expected,
+          PersistentZipper.to_string(zipper(after)),
+        );
+        copy_probes(after, expected);
+      },
+    join_keys(source, row, backwards),
+  );
+  true;
+};
+
+let probe_join_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=80,
+    "joining probed rows, undo and redo keep the right probes in a copy",
+    join_inputs,
+    join_probes,
+  );
+
 let tests = (
   "History Law",
   [
@@ -314,5 +413,6 @@ let tests = (
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection],
+  @ [formatted_selection]
+  @ probe_join_law,
 );
