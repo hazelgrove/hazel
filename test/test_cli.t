@@ -9,6 +9,15 @@ saves, including the probes. Compare the entire output, final newline too.
   $ hazel format <program >formatted
   $ diff -u page formatted
 
+A comment's continuation moves with its first line.
+
+  $ printf 'let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)' | hazel format
+  let f = fun x ->
+    # note one
+      note two #
+    x + 1 in
+  f(1)
+
 Warnings go to stderr. A warning alone leaves the command successful.
 
   $ printf 'let x=1 in 2' | hazel analyze -W 2>warnings

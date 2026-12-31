@@ -725,26 +725,16 @@ let tests = (
         printed(z),
       );
     }),
-    run("CLI format moves continuation rows with their first row", () => {
-      /* Cli.format_hazel: strip code indentation, parse, prettify */
-      let cli_format = text => {
-        let text =
-          String.split(Token.trim_leading_code_whitespace(text), ~on='\n')
-          |> List.map(~f=String.rstrip)
-          |> String.concat(~sep="\n");
-        Zipper.unselect_and_zip(~erase_buffer=true, parse(text))
-        |> PrettySegment.prettify
-        |> Printer.of_segment(~holes="");
-      };
+    run("trimming code keeps relative indentation inside comments", () =>
       check(
         string,
-        "reindented",
-        "let f = fun x ->\n  # note one\n    note two #\n  x + 1 in\nf(1)",
-        cli_format(
-          "let f = fun x ->\n      # note one\n        note two #\n  x + 1 in f(1)",
+        "comment continuation",
+        "# note one\n  note two #\nx",
+        Token.trim_leading_code_whitespace(
+          "      # note one\n        note two #\n  x",
         ),
-      );
-    }),
+      )
+    ),
     run("copy and paste keep continuation rows under the opening #", () => {
       let source = "let y = 1 in\n  # a\n  b #\ny";
       let z = at(source, 1, 2);
