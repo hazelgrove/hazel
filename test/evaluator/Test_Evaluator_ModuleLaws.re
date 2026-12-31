@@ -1318,20 +1318,16 @@ let same_scope = declared => {
   let defs =
     switch (parse_exp("{ " ++ as_items(declared) ++ "0 }").term) {
     | Module(items) =>
-      List.filter_map(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModType(tp, ty) =>
-          Option.map(TPat.alias_head(tp), ~f=((name, _, params)) =>
-            (
-              name,
-              Typ.free_vars(
-                ~bound=[name, ...List.concat_map(params, ~f=TPat.tyvars_of)],
-                ty,
-              ),
-            )
+      List.filter_map(TermBase.module_equations(items), ~f=((tp, ty)) =>
+        Option.map(TPat.alias_head(tp), ~f=((name, _, params)) =>
+          (
+            name,
+            Typ.free_vars(
+              ~bound=[name, ...List.concat_map(params, ~f=TPat.tyvars_of)],
+              ty,
+            ),
           )
-        | _ => None
-        }
+        )
       )
     | _ => fail("expected a module")
     };

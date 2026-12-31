@@ -663,7 +663,7 @@ and closed_items =
         | SigType(tp, Some(ty))
             when
               !TPat.in_previous_scope(tp, ty)
-              && List.exists(Typ.free_vars(~types_only=true, ty), ~f=x =>
+              && List.exists(TypWalk.type_dependencies(ty), ~f=x =>
                    List.exists(all, ~f=({ root, _ }) =>
                      Grammar.equal_member_root(
                        root,

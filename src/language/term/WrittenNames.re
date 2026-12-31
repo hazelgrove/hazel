@@ -628,13 +628,15 @@ let apart =
           let result: TermBase.signature =
             switch (s) {
             | Open(items) =>
+              let future =
+                ahead(~member, scope, TermBase.signature_heads(items));
               Open(
                 List.folding_map(
                   items,
                   ~init=scope,
-                  ~f=signature(~member, ~sibling=None),
+                  ~f=signature(~member, ~future, ~sibling=None),
                 ),
-              )
+              );
             | Closed(items) =>
               /* In a closed signature only TypeMember refers to a sibling.
                  A plain variable, even one with the same spelling, refers
@@ -681,13 +683,13 @@ let apart =
         | _ => go(t)
         };
       }
-    and signature = (~member, ~future=?, ~sibling, scope, item: Sig.t) =>
+    and signature = (~member, ~future, ~sibling, scope, item: Sig.t) =>
       switch (item.term) {
       | SigType(tp, def) =>
         let (below, inside, tp) =
           declaration(
             ~member,
-            ~future?,
+            ~future,
             ~sibling?,
             ~previous=Option.exists(def, ~f=TPat.in_previous_scope(tp)),
             scope,

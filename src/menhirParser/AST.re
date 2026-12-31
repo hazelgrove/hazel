@@ -961,7 +961,7 @@ let gen_tpat_alias: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     let+ params = list_size(return(len), gen_var);
     ParamTPat(head, params);
   };
-  gen_alias_head(oneof([gen_var, gen_paren(gen_param)]));
+  oneof([gen_var, gen_paren(gen_param)]);
 };
 
 /* The same names as variables, so that labels pun with them, repeat, and are
@@ -1078,7 +1078,7 @@ let rec gen_exp_sized =
   let gen_pat_sized = n => gen_pat_sized(~with_makers, ~minimal_idents, n);
   let gen_typ_sized = n => gen_typ_sized(~with_makers, ~minimal_idents, n);
   let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
-  let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
+  let gen_tpat_alias = gen_alias_head(gen_tpat_alias(~minimal_idents));
   let leaf =
     oneof([
       map(x => Atom(Int(x |> Bigint.of_int)), nat_small),
@@ -1564,7 +1564,7 @@ and gen_typ_sized
                             SigItemLet(p);
                           },
                           {
-                            let* tp = gen_tpat_alias;
+                            let* tp = gen_alias_head(gen_tpat_alias);
                             let+ t = self(size);
                             SigItemType(tp, t);
                           },

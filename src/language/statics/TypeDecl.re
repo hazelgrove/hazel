@@ -456,8 +456,11 @@ let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => 
     let d = Option.value_exn(done_[i]);
     let earlier = d.at;
     if (!phys_equal(ctx, earlier) && TypWalk.has_module_path(lines[i].body)) {
-      List.iter(Typ.free_vars(lines[i].body), ~f=x =>
-        Option.iter(Ctx.lookup_var(ctx, TyVar.written(x)), ~f=v =>
+      /* The value now has its site. A type with the same spelling
+         must not add an edge through that value. */
+      let resolved = Typ.resolve_vars(ctx, lines[i].body);
+      List.iter(Typ.free_vars(resolved), ~f=x =>
+        Option.iter(Ctx.lookup_var_named(ctx, x), ~f=v =>
           if (Option.is_none(Ctx.lookup_var_named(earlier, v.name))) {
             record(i, v);
           }

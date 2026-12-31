@@ -10,11 +10,7 @@ let check = (source, expected) => {
   let program = read(source);
   let (map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
-  let marks =
-    Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
-      Id.equal(id, Info.id_of(info))
-        ? List.append(Info.marks_of(info), acc) : acc
-    );
+  let marks = List.concat_map(infos_in(map), ~f=Info.marks_of);
   let kinds = List.map(marks, ~f=Mark.Variants.to_name);
   if (!List.equal(String.equal, expected, kinds)) {
     QCheck.Test.fail_reportf(
@@ -717,6 +713,10 @@ let examples = {
       | _ => false,
     ),
     good(
+      "A type beside a path creates no dependency on a module of its name",
+      "type X=Int in module V={type T=Int} in {type A=B; module X={let u:A=?}; type nonrec B=(V.T,X); let x:A=(1,2)}",
+    ),
+    good(
       "Intervening module shadows a path only on the later line",
       "module P = { type T = Bool } in { type A = (P.T,B); let x : A = (true,2); module P = {type T = Int}; type B = P.T }",
     ),
@@ -767,6 +767,11 @@ let examples = {
       "A signature can name an outer parameter hidden by a later line",
       "typfun T -> let it = {type nonrec A = [T]; type T = Bool} in it",
       "{ type nonrec A = [T]; type T = Bool }",
+    ),
+    shows(
+      "A nested signature still uses the outer parameter",
+      "typfun T -> let it = {type nonrec A = {let y:T}; type T = Bool} in it",
+      "{ type nonrec A = { let y:T }; type T = Bool }",
     ),
     shows(
       "A signature value names an outer parameter before it is hidden",

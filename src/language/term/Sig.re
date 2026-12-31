@@ -637,9 +637,10 @@ let read_in_order = (~recursive=_ => Missing, items, ~f) => {
           lazy(
             {
               reading := true;
-              let item = f(read(pos), item);
-              reading := false;
-              item;
+              Exn.protect(
+                ~f=() => f(read(pos), item),
+                ~finally=() => reading := false,
+              );
             }
           );
         Option.iter(

@@ -95,6 +95,8 @@ let check_all = (~first=?, pairs: list((TypReference.t, TypReference.t))) => {
     List.filter_map(pairs, ~f=((a, b)) =>
       (
         switch (wrong(~first?, a, b)) {
+        | exception Loop when Option.is_some(first) =>
+          Some("the guarded reference did not reach its head")
         | exception Loop => None
         | exception Stack_overflow => Some("does not end")
         | wrong => wrong
@@ -120,9 +122,12 @@ let check_all = (~first=?, pairs: list((TypReference.t, TypReference.t))) => {
 };
 
 /* A quick run compares one of [every] pairs, the slow one all. */
-let enumerated = (~every=5, ~first=?, name, pairs) => [
+let enumerated = (~every=5, ~offset=0, ~first=?, name, pairs) => [
   test_case(name, `Quick, () =>
-    check_all(~first?, List.filteri(pairs(), ~f=(i, _) => i % every == 0))
+    check_all(
+      ~first?,
+      List.filteri(pairs(), ~f=(i, _) => i % every == offset),
+    )
   ),
   test_case(name ++ ", all of them", `Slow, () =>
     check_all(~first?, pairs())
@@ -251,6 +256,11 @@ let in_two_orders = (order: list(string), n: int) => {
   );
 };
 
+/* Even when the bounded reference stops, splitting the binder preserves the tree. */
+let same_tree = (single, split) =>
+  Typ.equal_up_to_aliases(Ctx.empty, single, split)
+  && Typ.equal_up_to_aliases(Ctx.empty, split, single);
+
 /* Split a generated recursion into two signature equations. Only the
    implementation sees the split, the reference still unrolls one binder. */
 let through_sibling = t =>
@@ -268,7 +278,11 @@ let through_sibling = t =>
         ),
       );
     let ty = Typ.temp(TypParamAp(fn, to_typ(arg)));
-    TypeDecl.read(Ctx.empty, Typ.resolve_vars(Ctx.empty, ty));
+    let split = TypeDecl.read(Ctx.empty, Typ.resolve_vars(Ctx.empty, ty));
+    if (!same_tree(to_typ(t), split)) {
+      failf("splitting the binder changed %s", Typ.pretty_print(to_typ(t)));
+    };
+    split;
   | _ => failwith("expected a recursive application")
   };
 
@@ -278,7 +292,9 @@ let through_sibling = t =>
 let tests = (
   "Statics.TypReference",
   enumerated(
-    ~every=43,
+    /* Leave the growing argument at index zero to the full run. */
+    ~offset=43,
+    ~every=86,
     ~first=through_sibling,
     "two sibling equations agree with a single recursive binder",
     () =>

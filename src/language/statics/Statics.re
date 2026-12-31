@@ -8635,14 +8635,21 @@ and resolved_utyp_to_info_map_once =
           );
         let as_vars = Typ.of_member_refs(~siblings);
         let items = List.map(items, ~f=Sig.map_typ(as_vars));
+        /* Look up a definition inside the signature. A projection
+           from outside would hide its use of an abstract sibling. */
+        let member = Typ.sig_member(~ctx, s);
         let ctx =
           List.fold(items, ~init=ctx, ~f=(ctx, item: Sig.t) =>
             switch (item.term, Sig.declared_by(item)) {
             | (SigType(tp, Some(_)), Some((label, name))) =>
-              let typ =
-                Typ.temp(ProdProjection(utyp, Label.temp(Label(label))));
-              let typ_kind = Kinding.kind_of_typ(ctx, typ);
-              Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+              switch (member(TypeRoot(label))) {
+              | Manifest(def) =>
+                let typ = as_vars(def);
+                let typ_kind = Kinding.kind_of_typ(ctx, typ);
+                Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+              | Abstract(_)
+              | Missing => ctx
+              }
             | _ => Typ.bind_sig_item(ctx, item)
             }
           );
