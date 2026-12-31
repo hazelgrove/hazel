@@ -285,10 +285,30 @@ let equal_reuse_map =
     b,
   );
 
-/* Record the scope and the names by reference. Even on an edit most
-   enclosing terms fail the program check, so never collect their bindings.
-   Only the current dirty flags matter: a binding evaluated afresh when the
-   entry was made can have been reused this time. */
+/* Keep the scope and the names by reference without walking either.
+   Closed terms and single reads need no whole scope. In particular, a
+   module of constants would otherwise send the scope after each member
+   and all the builtins back from the worker (PerfBudgets.module_cache_test). */
+let closed = {
+  scope: empty_reuse_map,
+  names: [],
+};
+let remember_dependencies = ({ scope, names } as deps) =>
+  switch (names) {
+  | [] => closed
+  | [(name, _)] =>
+    switch (Maps.StringMap.find(scope, name)) {
+    | None => closed
+    | Some(binding) => {
+        scope: Maps.StringMap.set(empty_reuse_map, ~key=name, ~data=binding),
+        names: [(name, [])],
+      }
+    }
+  | [_, _, ..._] => deps
+  };
+
+/* Only the current dirty flags matter: a binding evaluated afresh when
+   the entry was made can have been reused this time. */
 let dependencies_hold = (~same_typ, before, now) => {
   let same_binding = name =>
     switch (
@@ -435,23 +455,19 @@ let update_maps_after_binding =
    includes these names in the let except for recursive bindings
    (ProgramEntries checks this). An inserted cast can leave those names
    in the definition's entry. Leave them to the full comparison. */
-let definition_is_dirty = (eval_info, scope, term: Exp.t) =>
-  switch (term.term) {
-  | Let(pat, rhs, _) =>
-    Option.exists(
-      EvalInfo.find_opt(Exp.rep_id(rhs), eval_info),
-      ~f=def => {
-        let dirty = ((name, _)) =>
-          Option.exists(Maps.StringMap.find(scope, name), ~f=p =>
-            equal_flag(p.flag, Dirty)
-          );
-        Option.exists(List.find(def.co_ctx, ~f=dirty), ~f=((name, _)) =>
-          !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)
+let definition_is_dirty = (eval_info, scope, pat, rhs) =>
+  Option.exists(
+    EvalInfo.find_opt(Exp.rep_id(rhs), eval_info),
+    ~f=def => {
+      let dirty = ((name, _)) =>
+        Option.exists(Maps.StringMap.find(scope, name), ~f=p =>
+          equal_flag(p.flag, Dirty)
         );
-      },
-    )
-  | _ => false
-  };
+      Option.exists(List.find(def.co_ctx, ~f=dirty), ~f=((name, _)) =>
+        !List.mem(Pat.bound_vars(pat), name, ~equal=String.equal)
+      );
+    },
+  );
 
 let reuse_check =
     (
@@ -468,34 +484,14 @@ let reuse_check =
 
   let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
-  let* () =
-    Option.some_if(
-      !definition_is_dirty(eval_info, scope, program.program_term),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
-      same.exp(entry.prev_program_term, program.program_term),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
-      Option.equal(same.typ, entry.prev_ascribed, ascribed),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
-      EvalInfo.equal_probe_targets(
-        entry.prev_probe_targets,
-        program.probe_targets,
-      ),
-      (),
-    );
-
-  Option.some_if(
+  let same_program = () =>
+    same.exp(entry.prev_program_term, program.program_term)
+    && Option.equal(same.typ, entry.prev_ascribed, ascribed)
+    && EvalInfo.equal_probe_targets(
+         entry.prev_probe_targets,
+         program.probe_targets,
+       );
+  let same_bindings = () =>
     dependencies_hold(
       ~same_typ=same.typ,
       entry.prev_dependencies,
@@ -503,7 +499,17 @@ let reuse_check =
         scope,
         names: program.co_ctx,
       },
-    ),
-    entry,
-  );
+    );
+  /* Reject dirty inputs before comparing potentially large annotations
+     (nested modules). At a let check the definition first, leaving the
+     reads of the entire remaining body until the program matches. */
+  let holds =
+    switch (program.program_term.term) {
+    | Let(pat, rhs, _) =>
+      !definition_is_dirty(eval_info, scope, pat, rhs)
+      && same_program()
+      && same_bindings()
+    | _ => same_bindings() && same_program()
+    };
+  Option.some_if(holds, entry);
 };

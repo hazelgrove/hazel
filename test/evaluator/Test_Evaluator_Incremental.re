@@ -2572,7 +2572,11 @@ let agrees_with_filtered_scopes =
     );
   Bool.equal(
     M.equal(Poly.equal, recorded, used(now)),
-    dependencies_hold(~same_typ=Equality.syntactic.typ, before, now),
+    dependencies_hold(
+      ~same_typ=Equality.syntactic.typ,
+      remember_dependencies(before),
+      now,
+    ),
   );
 };
 

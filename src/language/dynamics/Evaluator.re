@@ -480,10 +480,11 @@ let rec evaluate =
           let entry: IncrEval.entry(EvaluatorState.t) = {
             prev_program_term,
             prev_ascribed: ascribed,
-            prev_dependencies: {
-              scope: reuse_map,
-              names: co_ctx,
-            },
+            prev_dependencies:
+              IncrEval.remember_dependencies({
+                scope: reuse_map,
+                names: co_ctx,
+              }),
             prev_probe_targets,
             value: with_omitted_closure(omitted_closure, env, final_value),
             state: EvaluatorState.clear_transient(state^),

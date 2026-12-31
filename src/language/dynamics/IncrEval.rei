@@ -85,6 +85,8 @@ let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
+/* Keep just what the next evaluation needs, without walking the names. */
+let remember_dependencies: dependencies => dependencies;
 /* Whether the same names are bound to the same sources and paths,
    and all those bindings are clean in the current scope. */
 let dependencies_hold:
