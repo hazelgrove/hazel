@@ -275,6 +275,8 @@ let within = (body, z: Zipper.t) => {
             }
         ),
       ))
+    /* Only the inner gap of the literal {} can supply a path without an ancestor.
+       No other position identifies both braces of this empty module. */
     | _ => None
     }
   };
