@@ -4,6 +4,8 @@ Searching the context finds exactly the variable that Hazel resolves at the curs
 
 The bar lists the first five names. Open cursor details to read every candidate in a long diagnostic. Projector errors have the same priority as on the bar. When a module member has the wrong type, the comparison identifies that member by name.
 
+[See the running inspector in light, dark and narrow windows.](tour.md#in-the-running-editor)
+
 Fixes #623
 Fixes #1419
 Part of #3403
