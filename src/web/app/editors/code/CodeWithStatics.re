@@ -154,6 +154,7 @@ module Update = {
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
+        ~extra_probes=Language.Id.Map.empty,
         ~ctx=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
@@ -165,13 +166,8 @@ module Update = {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
      * ids change, else stale info_map probe_targets let IncrEval.reuse_check
      * reuse old probes and a new probe shows ∅ until the next refresh. */
-    let probes_differ = (z, statics: CachedStatics.t) =>
-      !
-        Language.Id.Map.equal(
-          (==),
-          CachedStatics.probe_ids_of_zipper(z),
-          statics.probe_ids,
-        );
+    let probes_differ = (probe_ids, statics: CachedStatics.t) =>
+      !Language.Id.Map.equal((==), probe_ids, statics.probe_ids);
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
      * tool path OFFERED for this very program (CachedStatics.offered_for),
@@ -183,6 +179,7 @@ module Update = {
         && ana == None
         && !is_dynamic_term
         && editor.root == Sort.Exp
+        && Language.Id.Map.is_empty(extra_probes)
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
       | Some(st) when phys_equal(stitch(st.term), st.term) => st
@@ -191,6 +188,7 @@ module Update = {
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
             ~settings,
+            ~extra_probes,
             ~stitch,
             ~ctx?,
             ~ana?,
@@ -202,7 +200,13 @@ module Update = {
       };
     let needs_refresh =
       statics_mode == StaticsMode.Force
-      || probes_differ(editor.state.zipper, statics)
+      || probes_differ(
+           CachedStatics.probe_ids_of_zipper(
+             ~extra_probes,
+             editor.state.zipper,
+           ),
+           statics,
+         )
       || is_edited
       && statics_mode != StaticsMode.Defer;
     /* A deferred edit can change external typing context even when this
@@ -249,16 +253,16 @@ module Update = {
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
      * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
+    let probe_ids =
+      CachedStatics.probe_ids_of_zipper(~extra_probes, editor.state.zipper);
     let statics =
-      probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+      probes_differ(probe_ids, statics) ? do_init(editor) : statics;
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
       is_dynamic_term
-        ? statics
-        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+        ? statics : CachedStatics.with_targets(~settings, ~probe_ids, statics);
     {
       editor,
       statics,

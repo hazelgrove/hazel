@@ -447,13 +447,11 @@ module Update = {
           cell: CellEditor.Model.t,
         ) =>
       {
+        ...cell,
         editor: {
+          ...cell.editor,
           editor,
-          statics: cell.editor.statics,
-          dynamics: EvalResult.Model.dynamics(cell.result),
-          context_menu: cell.editor.context_menu,
         },
-        result: cell.result,
       }
       |> CellEditor.Update.calculate(
            ~settings,
@@ -466,14 +464,18 @@ module Update = {
            ~stitch=_ =>
            term
          );
-    /* Only student tests may contribute samples to the implementation.
-       The result and stepper still evaluate the implementation alone. */
+    /* Place automatic probes before calculating the student tests. The
+       first pass uses the last samples, as for an ordinary cell. */
+    let user_impl =
+      calculate_cell(
+        ~probe_source=model.cells.user_tests.result,
+        YourImpl,
+        stitched_elabs.user_impl,
+        model.cells.user_impl,
+      );
     let user_tests =
       calculate_cell(
-        ~extra_probes=
-          CachedStatics.probe_ids_of_zipper(
-            model.editors.your_impl.state.zipper,
-          ),
+        ~extra_probes=user_impl.editor.statics.probe_ids,
         YourTestsTesting,
         stitched_elabs.user_tests,
         model.cells.user_tests,
@@ -483,8 +485,7 @@ module Update = {
         (pos, item, cell) =>
           switch (pos) {
           | YourTestsTesting => user_tests
-          | YourImpl =>
-            calculate_cell(~probe_source=user_tests.result, pos, item, cell)
+          | YourImpl => user_impl
           | _ => calculate_cell(pos, item, cell)
           },
         stitched_elabs,
@@ -559,7 +560,7 @@ module Update = {
         your_impl:
           calculate(
             cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
+            user_tests.editor.dynamics,
             model.editors.your_impl,
           ),
         hidden_bugs:
@@ -592,11 +593,23 @@ module Update = {
         syntax_tests: model.editors.syntax_tests,
       };
     };
+    /* The editor and view use only the student run for samples. The
+       result and stepper still belong to the implementation alone. */
+    let user_impl = {
+      ...user_impl,
+      editor: {
+        ...user_impl.editor,
+        editor: editors.your_impl,
+        dynamics: user_tests.editor.dynamics,
+      },
+    };
     {
-      spec: model.spec,
+      ...model,
       editors,
-      cells,
-      editing_flags: model.editing_flags,
+      cells: {
+        ...cells,
+        user_impl,
+      },
     };
   };
 };

@@ -115,6 +115,7 @@ module Update = {
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =
       CodeEditable.Update.calculate(
+        ~extra_probes,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -127,29 +128,6 @@ module Update = {
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
-    /* Capture probes in earlier cells against the combined program. Keep
-       the editor's own cached probe set local for edit invalidation. */
-    let statics = CodeEditable.Model.get_statics(editor);
-    let statics =
-      if (Id.Map.is_empty(extra_probes)) {
-        statics;
-      } else {
-        let probe_ids =
-          Id.Map.merge_skewed(
-            statics.probe_ids, extra_probes, ~combine=(~key as _, (), ()) =>
-            ()
-          );
-        {
-          ...statics,
-          targets:
-            CachedStatics.compute_targets(
-              ~settings,
-              ~term=statics.term,
-              ~info_map=statics.info_map,
-              ~probe_ids,
-            ),
-        };
-      };
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -159,7 +137,7 @@ module Update = {
         },
         ~queue_worker,
         ~is_edited,
-        statics,
+        CodeEditable.Model.get_statics(editor),
         result,
       );
     /* Detect if dynamics changed (ensures cursor aligns with render-time dynamics).
@@ -187,6 +165,7 @@ module Update = {
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
         CodeEditable.Update.calculate(
+          ~extra_probes,
           ~settings,
           ~autoprobe_mode,
           ~is_edited=false, /* Not an edit, just resolving pending focus/cursor */

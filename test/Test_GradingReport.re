@@ -258,9 +258,17 @@ let grading_boxes_have_distinct_ids = () => {
   );
 };
 
-/* Calls made only by the tests appear in implementation probes, but the
-   implementation ends at its own value. */
-let implementation_cells = tests => {
+let recalculate = (~autoprobe_mode=AutoProbe.Off, ~is_edited, model) =>
+  Web.CodeExerciseMode.Update.calculate(
+    ~use_worker=false,
+    ~settings=Language.CoreSettings.on,
+    ~autoprobe_mode,
+    ~is_edited,
+    ~schedule_action=_ => (),
+    model,
+  );
+
+let implementation_cells = (~placed=true, tests) => {
   open Web;
   let settings = Language.CoreSettings.on;
   let base =
@@ -282,7 +290,12 @@ let implementation_cells = tests => {
   let spec: CodeExercise.spec = {
     ...base,
     prelude: parse("let a = 41 in ?"),
-    your_impl: parse("let f = fun x -> ^^probe(x + 1) in a + 1"),
+    your_impl:
+      placed
+        ? parse("let f = fun x -> ^^probe(x + 1) in a + 1")
+        : Test_Indication.(
+            mk("let f = fun x -> x +¦ 1 in a + 1") |> perform(Zipper.init())
+          ),
     your_tests: {
       ...base.your_tests,
       tests: parse(tests),
@@ -290,16 +303,28 @@ let implementation_cells = tests => {
   };
   CodeWithStatics.StaticsDebounce.force_on_next := true;
   CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec)
-  |> CodeExerciseMode.Update.calculate(
-       ~use_worker=false,
-       ~settings,
-       ~autoprobe_mode=Off,
-       ~is_edited=true,
-       ~schedule_action=_ =>
-       ()
-     );
+  |> recalculate(~is_edited=true);
 };
 
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let shown_sample = impl =>
+  Web.CellEditor.View.view(
+    ~globals=Web.Globals.Model.init(),
+    ~signal=_ => Ui_effect.Ignore,
+    ~inject=_ => Ui_effect.Ignore,
+    ~selected=Some(MainEditor),
+    ~lines=false,
+    ~cull=false,
+    impl,
+  )
+  |> H.unsafe_convert_exn
+  |> H.select_first_exn(~selector=".projector.probe .sample .value")
+  |> Test_CursorInspector.text_content
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+  |> String.strip;
+
+/* Calls in the tests appear in probes without changing the implementation value. */
 let implementation_result = () => {
   let number = (result: option(Language.Exp.t)) =>
     switch (result) {
@@ -324,6 +349,12 @@ let implementation_result = () => {
         42,
         number(Web.EvalResult.Model.get_value(cells.user_impl.result)),
       );
+      check(
+        string,
+        "rendered student call",
+        Int.to_string(n + 1),
+        shown_sample(cells.user_impl),
+      );
       let probes = cells.user_impl.editor.statics.probe_ids |> Id.Map.keys;
       let probe = List.hd_exn(probes);
       let samples = Id.Map.find_exn(cells.user_impl.editor.dynamics, probe);
@@ -339,9 +370,63 @@ let implementation_result = () => {
   );
 };
 
+/* A probe added after a call must display that call on the next calculation. */
+let added_probe = () => {
+  open Web;
+  let model = implementation_cells(~placed=false, "f(3)");
+  let probed =
+    CodeExerciseMode.Update.update(
+      ~settings=Settings.Model.init,
+      ~schedule_action=_ => (),
+      Editor(YourImpl, MainEditor(Perform(Probe(ToggleManual)))),
+      model,
+    ).
+      model
+    |> recalculate(~is_edited=false);
+  let impl = probed.cells.user_impl;
+  check(
+    int,
+    "one probe placed",
+    1,
+    Id.Map.length(impl.editor.statics.probe_ids),
+  );
+  let probe = List.hd_exn(Id.Map.keys(impl.editor.statics.probe_ids));
+  check(
+    bool,
+    "new probe got the call",
+    true,
+    Id.Map.mem(impl.editor.dynamics, probe),
+  );
+  check(
+    string,
+    "displayed sample from student tests",
+    "4",
+    shown_sample(impl),
+  );
+};
+
+/* A newly generated probe participates in the same calculation as a manual one. */
+let automatic_probes = () => {
+  let model = implementation_cells(~placed=false, "f(3)");
+  let { cells, _ }: Web.CodeExerciseMode.Model.t =
+    recalculate(~autoprobe_mode=All, ~is_edited=false, model);
+  let ids = Id.Map.keys(cells.user_impl.editor.statics.probe_ids);
+  check(bool, "automatic probes were placed", false, List.is_empty(ids));
+  List.iter(ids, ~f=id =>
+    check(
+      bool,
+      "tests capture an automatic probe",
+      true,
+      Id.Map.mem(cells.user_tests.editor.statics.probe_ids, id),
+    )
+  );
+};
+
 let tests = (
   "GradingReport",
   [
+    test_case("a probe added after evaluation", `Quick, added_probe),
+    test_case("automatic exercise probes", `Quick, automatic_probes),
     test_case(
       "implementation and test results",
       `Quick,
