@@ -660,42 +660,56 @@ let agent_is_per_slide = () => {
   );
 };
 
-/* Agent replies arrive asynchronously. One that arrives after you switched
-   slides still belongs to the slide that asked: it used to land on the
-   current slide instead, raising "Chat not found" for chat-addressed
-   replies (dropping the reply and leaving the asking agent waiting). */
-let agent_reply_follows_its_slide = () => {
-  let model = config_model();
-  let (asker, slide) = CM.Model.get_current_slide(model);
-  let chat = slide.agent.chat_system.current;
-  let switched = update(SwitchConfig(1 - model.current), model);
-  let (other, _) = CM.Model.get_current_slide(switched);
-  let replied =
-    update(
-      AgentAction(asker, HandleChatNamingResponse("Greener comments", chat)),
-      switched,
-    );
-  check(
-    string,
-    "the reply lands on the slide that asked",
-    "Greener comments",
-    chat_title(CM.Model.get_slide(asker, replied).agent),
-  );
-  check(
-    bool,
-    "the current slide's agent is untouched",
-    true,
-    phys_equal(
-      CM.Model.get_slide(other, replied).agent,
-      CM.Model.get_slide(other, switched).agent,
-    ),
-  );
-  check(
-    int,
-    "the current slide stays current",
-    switched.current,
-    replied.current,
-  );
+/* A delayed title reaches the original chat, even after another chat opens. */
+let title_follows_chat = (ct, id, title, after) => {
+  let slide = CM.Model.get_slide(ct, after);
+  let chat = Web.ChatSystem.Utils.find_chat(id, slide.agent.chat_system);
+  String.equal(chat.title, title)
+  || QCheck.Test.fail_report("title_follows_chat");
+};
+
+/* A title changes neither the visible slide nor any other chat or editor. */
+let only_title = (ct, id, before: CM.Model.t, after: CM.Model.t) => {
+  let old = CM.Model.get_slide(ct, before).agent.chat_system;
+  let now = CM.Model.get_slide(ct, after).agent.chat_system;
+  let others = map => Id.Map.remove(map, id);
+  before.current == after.current
+  && Id.equal(old.current, now.current)
+  && Id.Map.equal(Poly.equal, others(old.chat_map), others(now.chat_map))
+  && List.for_all(before.configs, ~f=((kind, slide)) => {
+       let next = CM.Model.get_slide(kind, after);
+       phys_equal(slide.editor, next.editor)
+       && (Poly.equal(ct, kind) || phys_equal(slide.agent, next.agent));
+     })
+  || QCheck.Test.fail_report("only_title");
+};
+
+let reply_law = {
+  let index = QCheck.int_bound(List.length(CM.Model.all_of_config_type) - 1);
+  let cases = QCheck.(list_size(Gen.int_range(1, 6), triple(index, index, bool)));
+  let deliver = (model, (ask, visit, new_chat)) => {
+    let m = update(SwitchConfig(ask), model);
+    let (ct, slide) = CM.Model.get_current_slide(m);
+    let id = slide.agent.chat_system.current;
+    let title = chat_title(slide.agent) ++ "!";
+    let reply =
+      switch (Web.AgentView.availability(Config(m))) {
+      | Available(target) => target.action(HandleChatNamingResponse(title, id))
+      | Excluded(_) => fail("missing assistant")
+      };
+    let m = new_chat ? agent_update(ChatSystemAction(NewChat("s", "d")), m) : m;
+    let before = update(SwitchConfig(visit), m);
+    switch (editor_update(reply, Config(before))) {
+    | Config(after) =>
+      ignore(title_follows_chat(ct, id, title, after) && only_title(ct, id, before, after));
+      after;
+    | _ => fail("reply changed mode")
+    };
+  };
+  QuickAndSlow.law(~quick=4, ~count=200, "titles follow chats across Configuration slides", cases, steps => {
+    ignore(List.fold(steps, ~init=config_model(), ~f=deliver));
+    true;
+  });
 };
 
 let reply_after_mode_change = () => {
@@ -815,11 +829,6 @@ let tests = [
         agent_edits_land_in_config_editor,
       ),
       test_case(
-        "agent reply follows its slide",
-        `Quick,
-        agent_reply_follows_its_slide,
-      ),
-      test_case(
         "agent persists apart from the config blob",
         `Quick,
         TestStore.with_clean_store(agent_persists_apart_from_config),
@@ -829,7 +838,7 @@ let tests = [
         `Quick,
         agent_is_per_slide,
       ),
-    ],
+    ] @ reply_law,
   ),
   (
     "ConfigurationMode.models",
