@@ -302,19 +302,23 @@ let signature_hides = (ctx, ana, type_, name) =>
     },
   );
 
-/* Only the last definition of each name is exported. Check the old
-   and proposed orders with the same rule as the module checker. */
-let shadowed = (m: Statics.Map.t, id, item, type_, name) =>
-  switch (Statics.Map.lookup(id, m)) {
-  | Some(InfoExp({ user_term: { term: Module(items), _ }, _ })) =>
-    Id.Map.find(ModuleHelpers.exported_names(items), item)
-    |> Option.exists(~f=(names: ModuleHelpers.exported) =>
-         type_
-           ? !Option.exists(names.type_, ~f=String.equal(name))
-           : !List.mem(names.values, name, ~equal=String.equal)
-       )
-  | _ => false
+/* Only a module literal owns the list of sibling declarations. */
+let module_at = (m, id) =>
+  switch (Statics.Map.lookup_exp(id, m)) {
+  | Some({ user_term: { term: Module(items), _ }, typ_ctx, ana, _ }) =>
+    Some((items, typ_ctx, ana))
+  | Some(_)
+  | None => None
   };
+
+/* Ask the module checker which names survive later declarations. */
+let shadowed = (items, item, type_, name) =>
+  Id.Map.find(ModuleHelpers.exported_names(items), item)
+  |> Option.exists(~f=(names: ModuleHelpers.exported) =>
+       type_
+         ? !Option.exists(names.type_, ~f=String.equal(name))
+         : !List.mem(names.values, name, ~equal=String.equal)
+     );
 
 /* A module exports the last item of a name in each namespace.
    Even without a path referring to it, a rename must not reveal an
@@ -369,15 +373,8 @@ let member_refusal =
   |> Id.Set.of_list
   |> Id.Set.to_list
   |> List.find_map(~f=id =>
-       switch (Statics.Map.lookup(id, m)) {
-       | Some(
-           InfoExp({
-             user_term: { term: Module(items), _ },
-             typ_ctx,
-             ana,
-             _,
-           }),
-         ) =>
+       switch (module_at(m, id)) {
+       | Some((items, typ_ctx, ana)) =>
          let (renamed, others) =
            List.concat_map(items, ~f=members)
            |> List.partition_tf(~f=((_, x: Binding.t, _)) =>
@@ -394,10 +391,13 @@ let member_refusal =
            if (other(kind, by)) {
              /* Renaming back before a later declaration is safe
                 only when the current name is also private. */
-             hidden(kind, old) && shadowed(after, id, item, kind, by)
+             hidden(kind, old)
+             && Option.exists(module_at(after, id), ~f=((items, _, _)) =>
+                  shadowed(items, item, kind, by)
+                )
                ? None : collision(by);
            } else if (other(kind, old)) {
-             !shadowed(m, id, item, kind, old)
+             !shadowed(items, item, kind, old)
                ? collision(old)
                : hidden(kind, by)
                    ? None
@@ -412,17 +412,7 @@ let member_refusal =
              None;
            }
          );
-       /* Only an enclosing module has sibling items. */
-       | None
-       | Some(
-           InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoTyp(_) | InfoMod(_) |
-           InfoMPat(_) |
-           InfoSig(_) |
-           InfoLabel(_) |
-           InfoDrv(_) |
-           Secondary(_),
-         ) =>
-         None
+       | None => None
        }
      );
 };
