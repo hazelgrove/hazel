@@ -18,10 +18,3 @@ let statics = (~ana: Typ.t, source: PersistentZipper.t) => {
 
 let error_count = (~ana: Typ.t, source: PersistentZipper.t): int =>
   statics(~ana, source) |> fst |> Statics.Map.error_ids |> List.length;
-
-/* The slide's value, as a config applier sees it. */
-let evaluate = (~ana: Typ.t, source: PersistentZipper.t): Exp.t => {
-  let (_, elab) = statics(~ana, source);
-  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  result;
-};
