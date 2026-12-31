@@ -533,6 +533,25 @@ async function visibleAtEveryFocus(page, path) {
   for (const width of [260, 165, 85, 900]) {
     assert((await path(width, "f")).readable, "one letter fits");
   }
+
+  // The pin hangs outside the last entry. Without the separator it can
+  // intercept a click on the left edge of the jump-to-body button.
+  await short.focus();
+  await page.keyboard.press("p");
+  const pin = bar.locator(".pin-icon");
+  await pin.waitFor();
+  for (const width of [85, 100, 120, 165, 180, 240, 900]) {
+    await page.setViewportSize({width, height: 600});
+    await settle(page);
+    const targets = await pin.evaluate(icon => {
+      const body = icon.closest(".breadcrumbs").querySelector(".breadcrumb-body");
+      const p = icon.getBoundingClientRect(), b = body.getBoundingClientRect();
+      return p.right <= b.left &&
+        document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2) === icon &&
+        document.elementFromPoint(b.left + 1, b.top + b.height / 2) === body;
+    });
+    assert(targets, "separate pin and jump targets at " + width);
+  }
 }
 
 async function cells({page, scrolls}) {

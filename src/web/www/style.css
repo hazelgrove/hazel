@@ -568,6 +568,11 @@ textarea {
     display: none;
   }
 
+  /* Without the separator, leave room for the pin beyond its entry. */
+  #sample-focus-bar .breadcrumb-entry:has(> .pin-icon) {
+    margin-inline-end: 0.5em;
+  }
+
   #sample-focus-bar .breadcrumb-body {
     flex: none;
   }
