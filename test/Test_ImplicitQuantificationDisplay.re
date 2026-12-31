@@ -21,7 +21,12 @@ let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let mk_globals =
-    (~show_fn_bodies=false, ~show_implicit_quantifiers: bool, ())
+    (
+      ~show_fn_bodies=false,
+      ~enable_proof=?,
+      ~show_implicit_quantifiers: bool,
+      (),
+    )
     : Web.Globals.t => {
   let settings = Web.Settings.Model.init;
   Web.Globals.Model.init(
@@ -33,6 +38,11 @@ let mk_globals =
         evaluation: {
           ...settings.core.evaluation,
           show_fn_bodies,
+          enable_proof:
+            Option.value(
+              enable_proof,
+              ~default=settings.core.evaluation.enable_proof,
+            ),
         },
       },
     },
@@ -2135,7 +2145,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
        step indices when filtering out ids missing from syntax.term_data, so
        clicking a sibling .step-next tile dispatches its true index. */
     test_case(
-      "StepperEditor.View.deco preserves step click indices when an earlier id is absent (2955/F7)",
+      "A primary click steps immediately outside proofs and keeps the step index (2043, 2955/F7)",
       `Quick,
       () => {
         let (_, _, stepper) =
@@ -2161,59 +2171,96 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           | AxiomStep(_)
           | AlgebriteStep(_) => fail("expected MissingStep")
           };
-        /* The event sent by clicking the one decoration of class [cls],
-           where the first of two ids is absent. */
-        let clicked = (~next_steps, ~refls, cls) => {
+        /* Click the only visible tile. Its index must still be 1. */
+        let ids = [Id.mk(), real_step_id];
+        let clicked = (~proof, ~selected, ~button=0, ~refl=false, ()) => {
+          let globals =
+            mk_globals(
+              ~enable_proof=proof,
+              ~show_implicit_quantifiers=true,
+              (),
+            );
           let events = ref([]);
-          let deco_nodes =
-            Web.StepperEditor.View.deco(
-              ~syntax=editor.editor.syntax,
-              ~font_metrics=Web.FontMetrics.init,
-              ~inject=_ => Ui_effect.Ignore,
-              ~selected_id=Some(real_step_id),
-              ev => {
-                events := [ev, ...events^];
-                Ui_effect.Ignore;
-              },
+          let record = ev =>
+            Ui_effect.of_sync_fun(() => events := [ev, ...events^], ());
+          let root =
+            Web.StepperEditor.View.view(
+              ~globals,
+              ~selected=true,
+              ~selected_id=selected ? Some(real_step_id) : None,
+              ~inject=action => record(`Edit(action)),
+              ~signal=event => record(`Signal(event)),
               Web.StepperEditor.Model.{
                 editor,
                 taken_steps: [],
-                next_steps,
-                refls,
+                next_steps: refl ? [] : ids,
+                refls: refl ? ids : [],
               },
-            );
-          let deco_root =
-            Virtual_dom.Vdom.Node.div(deco_nodes) |> H.unsafe_convert_exn;
-          let nodes = H.select(deco_root, ~selector="." ++ cls);
-          check(int, "one ." ++ cls ++ " rendered", 1, List.length(nodes));
+            )
+            |> H.unsafe_convert_exn;
+          let nodes =
+            H.select(root, ~selector=refl ? ".step-refl" : ".step-next");
+          check(int, "one visible tile", 1, List.length(nodes));
           let clickable =
             find_with_handler("onmousedown", List.hd_exn(nodes))
             |> Option.value_exn(~message="expected onmousedown handler");
-          H.trigger(clickable, ~event_name="onmousedown");
+          H.trigger(
+            clickable,
+            ~event_name="onmousedown",
+            ~extra_fields=[
+              ("button", Js_of_ocaml.Js.Unsafe.inject(button)),
+            ],
+          );
           events^;
         };
-        let ids = [Id.mk(), real_step_id];
+        open Web.StepperEditor.View;
+        open Poly;
         check(
           bool,
-          "clicking surviving .step-next dispatches original index 1",
+          "first click steps outside proofs",
           true,
-          switch (clicked(~next_steps=ids, ~refls=[], "step-next")) {
-          | [Web.StepperEditor.View.TakeStep(i)] => i == 1
-          | [MakeActive | Refl(_)]
-          | []
-          | [_, _, ..._] => false
+          clicked(~proof=false, ~selected=false, ())
+          == [`Signal(TakeStep(1))],
+        );
+        check(
+          bool,
+          "right click does not step",
+          true,
+          clicked(~proof=false, ~selected=false, ~button=2, ()) == [],
+        );
+        check(
+          bool,
+          "first click selects in proofs",
+          true,
+          switch (clicked(~proof=true, ~selected=false, ())) {
+          | [`Edit(Web.CodeSelectable.Update.Select(PointToPoint(_)))] =>
+            true
+          | _ => false
           },
         );
         check(
           bool,
-          "clicking surviving .step-refl dispatches original index 1 (2955/F13)",
+          "selected step keeps its index",
           true,
-          switch (clicked(~next_steps=[], ~refls=ids, "step-refl")) {
-          | [Web.StepperEditor.View.Refl(i)] => i == 1
-          | [MakeActive | TakeStep(_)]
-          | []
-          | [_, _, ..._] => false
+          clicked(~proof=true, ~selected=true, ())
+          == [`Signal(TakeStep(1))],
+        );
+        check(
+          bool,
+          "reflexivity selects first",
+          true,
+          switch (clicked(~proof=true, ~selected=false, ~refl=true, ())) {
+          | [`Edit(Web.CodeSelectable.Update.Select(PointToPoint(_)))] =>
+            true
+          | _ => false
           },
+        );
+        check(
+          bool,
+          "selected reflexivity keeps its index (2955/F13)",
+          true,
+          clicked(~proof=true, ~selected=true, ~refl=true, ())
+          == [`Signal(Refl(1))],
         );
       },
     ),
