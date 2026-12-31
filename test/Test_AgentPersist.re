@@ -176,6 +176,22 @@ let tests = (
       },
     ),
     test_case(
+      "a diff keeps the holes written before what could take them in",
+      `Quick,
+      () =>
+      List.iter(["x ⧖ (y)", "¿(x)", "5 ⧖ ¿"], ~f=text =>
+        check(
+          string,
+          "diff preview",
+          text,
+          Haz3lcore.(
+            AgentToolResult.segment_of_diff_text(text)
+            |> MarkerParse.seg_to_text
+          ),
+        )
+      )
+    ),
+    test_case(
       "fresh agent persists small",
       `Quick,
       () => {
@@ -217,18 +233,16 @@ let tests = (
         /* every chat's root prompt message restored with its api copy */
         let prompts_ok =
           Haz3lcore.Id.Map.for_all(
-            (_, chat: Chat.Model.t) =>
-              Haz3lcore.Id.Map.for_all(
-                (_, msg: Message.Model.t) =>
-                  switch (msg.role) {
-                  | System(Prompt) =>
-                    String.equal(msg.content, String.strip(cur))
-                    && Option.is_some(msg.api_message)
-                  | _ => true
-                  },
-                chat.message_map,
-              ),
-            round.chat_system.chat_map,
+            round.chat_system.chat_map, ~f=(chat: Chat.Model.t) =>
+            Haz3lcore.Id.Map.for_all(
+              chat.message_map, ~f=(msg: Message.Model.t) =>
+              switch (msg.role) {
+              | System(Prompt) =>
+                String.equal(msg.content, String.strip(cur))
+                && Option.is_some(msg.api_message)
+              | _ => true
+              }
+            )
           );
         check(bool, "chat prompt messages restored", true, prompts_ok);
       },

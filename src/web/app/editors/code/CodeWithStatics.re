@@ -12,10 +12,10 @@ module Model = {
   /* Context menu state lives in Util.Menu — None = closed, Some({…})
    * holds the selected item index and (unused for the editor menu) the
    * submenu path. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type context_menu_state = Util.Menu.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Updated:
     editor: Editor.t,
@@ -23,6 +23,9 @@ module Model = {
     statics: CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
   };
+
+  let context_menu_is_open = (model: t): bool =>
+    Util.Menu.is_open(model.context_menu);
 
   let mk =
       (
@@ -38,6 +41,7 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
         ~root: Sort.t,
@@ -45,9 +49,11 @@ module Model = {
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
+      )
+      |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
@@ -56,21 +62,20 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
+    inspected:
+      Indicated.presented_ci(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({piece, _}: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(
-            ~indent=" ",
-            ~refractors=z.refractors.manuals,
-            z,
-          );
-        },
-      ),
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -81,7 +86,7 @@ module Model = {
     contextual_actions: [],
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Editor.Model.persistent;
   let persist = (model: t) => model.editor |> Editor.Model.persist;
   let to_string = (model: t) => model.editor |> Editor.Model.to_string;
@@ -128,7 +133,7 @@ module StaticsDebounce = {
               force_on_next := true;
               schedule_refresh();
             }),
-            debounce_ms,
+            Js_of_ocaml.Js.float(debounce_ms),
           ),
         );
       Defer;
@@ -154,7 +159,7 @@ module Update = {
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
         ~ana=?,
-        {editor, statics, context_menu, _}: Model.t,
+        { editor, statics, context_menu, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -165,7 +170,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(_ => (), statics.targets),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -209,6 +214,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -240,7 +256,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -269,7 +287,7 @@ module View = {
               term_data,
               _,
             },
-          state: {zipper: z, _},
+          state: { zipper: z, _ },
           _,
         },
       _,
@@ -294,10 +312,14 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        model.statics.error_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          model.statics.error_ids,
+        ),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
@@ -306,14 +328,18 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        warning_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          warning_ids,
+        ),
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

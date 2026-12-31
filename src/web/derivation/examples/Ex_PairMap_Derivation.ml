@@ -18,7 +18,7 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(((Secondary((id \
              29da2b63-dd10-4b81-9217-90aa5176215b)(content(Whitespace\" \
              \")))))((Grout((id bbfcab4e-72c2-48dd-bc9e-fa4ae356e50c)(shape \
-             Convex))))))(ancestors())))(caret \
+             Convex)(spaces 0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
@@ -152,8 +152,8 @@ let exercise : DerivationExercise.spec =
              8817062d-6def-41a9-9977-9e7777c06663)(content(Whitespace\" \
              \")))))))))(Secondary((id \
              a5598551-0275-4593-870d-bfdb08259d4a)(content(Whitespace\"\\n\")))))((Grout((id \
-             7f089dd8-7a3b-421f-8fd7-fe113b5ef3f6)(shape \
-             Convex))))))(ancestors())))(caret \
+             7f089dd8-7a3b-421f-8fd7-fe113b5ef3f6)(shape Convex)(spaces \
+             0))))))(ancestors())))(caret \
              Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";

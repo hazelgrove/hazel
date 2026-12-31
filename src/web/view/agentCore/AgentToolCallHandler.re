@@ -3,10 +3,10 @@ open Haz3lcore;
 open AgentResult;
 open AgentModel;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = CompositionActions.action;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result =
   | Success(Model.t, Updated.t(CellEditor.Model.t))
   | Failure(string);
@@ -16,10 +16,10 @@ type result =
     table). Falls back to the empty elaboration, in which case such projectors
     simply decline to attach. */
 let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
-  switch (syntax.shape_elaborated) {
-  | Some(e) => e
-  | None => CachedStatics.empty.elaborated
-  };
+  Option.value(
+    syntax.shape_elaborated,
+    ~default=CachedStatics.empty.elaborated,
+  );
 
 /** Shared dispatch for path-indexed overlay tools (probes, statics, syntax
     projectors). Each such tool takes a list of HighLevelNodeMap paths and
@@ -168,7 +168,7 @@ let update =
       | _ =>
         Error(
           Failure.Info(
-            Action.Failure.show(err)
+            Action.Failure.message(err)
             ++ " (structural editor tool could not be applied)",
           ),
         )
@@ -186,14 +186,12 @@ let update =
     /* the editor's statics for this program when it has them; the new
        program's statics computed once, the editor's way, and offered to it */
     let full_statics = (z: Zipper.t): CachedStatics.t =>
-      Util.PerfTimer.time("statics", () =>
-        CachedStatics.init(
-          ~settings=settings.core,
-          ~is_dynamic_term=false,
-          ~stitch=x => x,
-          ~root=Exp,
-          z,
-        )
+      CachedStatics.init(
+        ~settings=settings.core,
+        ~is_dynamic_term=false,
+        ~stitch=Fn.id,
+        ~root=Exp,
+        z,
       );
     let initial_info_map =
       switch (
@@ -404,7 +402,8 @@ let update =
                 z,
               )
             };
-          z_opt |> Option.map(~f=z' => (z', true));
+          z_opt
+          |> Option.map(~f=z' => (Settle.go(~was=z, z', ~root=Exp), true));
         },
       ~paths,
       ~agent,

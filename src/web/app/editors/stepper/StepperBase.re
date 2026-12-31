@@ -9,7 +9,7 @@ open Poly;
    this is in case we ever want to parameterize the types in
    the future, it'll be easier to please the OCaml compiler. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind_model =
   | SingleStep(SingleStep.model'(step_model))
   | InductionStep(InductionStep.model'(step_model))
@@ -41,7 +41,7 @@ let init_step = {
   editor_info_map: Calc.Pending,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_step_kind =
   | SingleStep(SingleStep.persistent'(persistent_step))
   | InductionStep(InductionStep.persistent'(persistent_step))
@@ -55,7 +55,7 @@ and persistent_step = {
   next_step: option(persistent_step),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind_action =
   | SingleStep(SingleStep.action'(step_action))
   | InductionStep(InductionStep.action'(step_action))
@@ -75,7 +75,7 @@ and step_action =
   | AddAxiomStep(string, int, Exp.t, Direction.t, string)
   | AddAlgebriteStep(int, Exp.t, Exp.t);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind_focus =
   | SingleStep(SingleStep.focus'(step_focus))
   | InductionStep(InductionStep.focus'(step_focus))
@@ -109,13 +109,13 @@ module rec StepKind: {
   module AxiomStep = AxiomStep.F(Stepper);
   module AlgebriteStep = AlgebriteStep.F(Stepper);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_kind_model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent_step_kind;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = step_kind_action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_kind_focus;
 
   let persist = (model: model): persistent => {
@@ -242,7 +242,7 @@ module rec StepKind: {
       let next_step_to_take =
         Calc.Calculated(None)
         |> {
-          let.calc next_steps: EvaluatorStep.status = next_steps;
+          let.calc (next_steps: EvaluatorStep.status) = next_steps;
           switch (next_steps) {
           | AutoStep(next) => Some(next)
           | AvailableSteps(_) => None
@@ -570,13 +570,13 @@ and Stepper: {
       type focus = step_focus;
   let get_validity: step_model => option(bool);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = step_model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent_step;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = step_action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_focus;
 
   let init = {
@@ -746,14 +746,19 @@ and Stepper: {
       |> {
         let.calc settings = settings
         and.calc expr = expr
-        and.calc _ctx = ctx
+        and.calc scope = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
       |> {
-        let.calc editor: CodeSelectable.Model.t = editor;
+        let.calc (editor: CodeSelectable.Model.t) = editor;
         editor.statics.info_map;
       };
     let (step_kind, hidden, next_expr, inner_validity) =
@@ -767,7 +772,7 @@ and Stepper: {
         ~ana,
         step_kind,
       )
-      |> OptUtil.get(() =>
+      |> Option.value_or_thunk(~default=() =>
            MissingStep(MissingStep.Model.init)
            |> StepKind.calculate(
                 ~settings,
@@ -811,12 +816,17 @@ and Stepper: {
       || Calc.is_new(settings)
       || Calc.is_new(ctx)
       || Calc.is_new(ana);
+    /* The expression is already elaborated, so its operators and literals are
+       decided. A theorem's context comes from the program's and has its use
+       mode, which would decide them again. */
+    let elaborated_ctx =
+      Ctx.set_use_mode(Calc.get_value(ctx) |> SemanticCtx.get_ctx, None);
     let editor =
       CodeSelectable.Update.calculate(
         ~is_dynamic_term=true,
         ~settings=Calc.get_value(settings),
         ~is_edited,
-        ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
+        ~ctx=elaborated_ctx,
         ~dynamics=Dynamics.Map.empty,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
@@ -920,10 +930,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -968,7 +978,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)
