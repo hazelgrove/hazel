@@ -607,6 +607,11 @@ async function editorMenu(page) {
   await dismiss();
   assert((await caret.boundingBox()).x > start.x + 2, "uncovered editor moves the caret");
   await open();
+  await page.mouse.move(start.x + 45, start.y + start.height / 2);
+  await page.mouse.wheel(0, 90);
+  await menu.waitFor({state: "detached"});
+  await settle(page);
+  await open();
   await page.keyboard.press("Escape");
   await menu.waitFor({state: "detached"});
   await editor.evaluate(e => e.style.removeProperty("isolation"));
