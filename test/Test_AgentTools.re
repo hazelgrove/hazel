@@ -4621,30 +4621,6 @@ let rename_and_path_safety_tests = (
         "swap",
       )
     ),
-    test_case(
-      "rename to a name shadowed later in scope is rejected", `Quick, ()
-      /* Renaming x -> y would make the rewritten use of x in [x + y] be
-         captured by the inner [let y = 2]; statics would not flag this. */
-      =>
-        expect_failure_mentioning(
-          "let x = 1 in let y = 2 in x + y",
-          Update(Pattern, "x", "y"),
-          ["use", "\"y\""],
-          "rename_to_shadowing_name",
-        )
-      ),
-    test_case(
-      "rename to an outer name referenced in scope is rejected", `Quick, ()
-      /* Renaming b -> a would make the existing reference to outer [a] in
-         [a + b] resolve to the renamed binding instead (capture). */
-      =>
-        expect_failure_mentioning(
-          "let a = 1 in let b = 2 in a + b",
-          Update(Pattern, "b", "a"),
-          ["use", "\"a\""],
-          "rename_captures_outer_reference",
-        )
-      ),
     test_case("tuple-pattern arity change is rejected", `Quick, ()
       /* Old binds 2 names, new binds 3: old->new use-site mapping is
          ambiguous, so this must hard-error instead of silently leaving
@@ -6338,7 +6314,6 @@ module RenameLaw = {
     };
     let (id, node, member, (name, by, fresh)) =
       List.nth_exn(available, index mod List.length(available));
-    QCheck.assume(!String.equal(name, by));
     let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
     let seg =
       CompositionGo.Local.segment_of_term(
@@ -6420,7 +6395,7 @@ module RenameLaw = {
     same("errors", sorted(a), sorted(List.map(b, ~f=undo)));
   };
 
-  /* The chosen declaration has its new name. A fresh edit is reversible. */
+  /* Renaming back restores the syntax even when the new name was in use. */
   let renamed = (edit, z, after, undo) => {
     let ns = nodes(after);
     let name = HighLevelNodeMap.id_to_name(ns, edit.id);
@@ -6432,20 +6407,20 @@ module RenameLaw = {
            QCheck_Util.show_core_exp(term(z)),
            undo(QCheck_Util.show_core_exp(term(after))),
          )
-      && (
-        switch (
-          run_agent_action_on(
-            after,
-            Update(Pattern, path_to(ns, edit.id), edit.pattern),
-          )
-        ) {
-        | Ok(back) =>
-          Equality.syntactic.exp(term(z), term(back))
-          || QCheck.Test.fail_report("rename back: " ++ render_zipper(back))
-        | Error(e) =>
-          QCheck.Test.fail_report("rename back: " ++ Action.Failure.show(e))
-        }
-      )
+    )
+    && (
+      switch (
+        run_agent_action_on(
+          after,
+          Update(Pattern, path_to(ns, edit.id), edit.pattern),
+        )
+      ) {
+      | Ok(back) =>
+        Equality.syntactic.exp(term(z), term(back))
+        || QCheck.Test.fail_report("rename back: " ++ render_zipper(back))
+      | Error(e) =>
+        QCheck.Test.fail_report("rename back: " ++ Action.Failure.show(e))
+      }
     );
   };
 
@@ -6454,7 +6429,8 @@ module RenameLaw = {
     switch (e) {
     | Action.Failure.Composition_action_failure(why)
         when
-          String.is_prefix(why, ~prefix="Not ")
+          !String.equal(edit.name, edit.by)
+          && String.is_prefix(why, ~prefix="Not ")
           && (
             !edit.fresh
             || edit.member
@@ -6570,6 +6546,46 @@ module RenameLaw = {
     parameter_preserved(code, action) && alias_protected(capture, action);
   };
 
+  /* Either rename merges the two spellings. Only a use of the outer x
+     under the inner y would change its binding. */
+  let capture_iff_outer_used = ((uses, outer, read)) => {
+    let program = (first, second, body) =>
+      Printf.sprintf(
+        "let %s = 1 in let %s = %s in %s",
+        first,
+        second,
+        read ? first ++ " + 1" : "2",
+        String.concat(~sep=" + ", body),
+      );
+    let code = program("x", "y", uses);
+    let (from, by) = outer ? ("x", "y") : ("y", "x");
+    let edit: Action.Structural.t = Update(Pattern, from, by);
+    if (List.mem(uses, "x", ~equal=String.equal)) {
+      expect_failure_mentioning(
+        code,
+        edit,
+        ["use", "\"" ++ by ++ "\""],
+        "capture_iff_outer_used",
+      );
+    } else {
+      check_rendered(
+        "capture_iff_outer_used",
+        program(by, by, List.map(uses, ~f=_ => by)),
+        apply_and_render(code, edit),
+      );
+    };
+    true;
+  };
+
+  let scopes = {
+    open QCheck.Gen;
+    let name = MenhirParser.AST.gen_ident(~minimal_idents=true);
+    QCheck.make(
+      ~print=QCheck.Print.(triple(list(string), bool, bool)),
+      triple(list_size(int_range(1, 5), name), bool, bool),
+    );
+  };
+
   let tests = (
     "AgentTools.RenameLaw",
     QuickAndSlow.law(
@@ -6608,6 +6624,13 @@ module RenameLaw = {
         "renaming an annotation parameter preserves meaning or refuses capture",
         QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
         type_parameter(~annotation=true),
+      )
+    @ QuickAndSlow.law(
+        ~quick=8,
+        ~count=100,
+        "capture_iff_outer_used",
+        scopes,
+        capture_iff_outer_used,
       ),
   );
 };
