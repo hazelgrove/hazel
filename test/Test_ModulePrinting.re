@@ -327,6 +327,16 @@ let ends_the_last_item = (before, after) => {
 let tests = (
   "ModulePrinting",
   [
+    Alcotest.test_case(
+      "A comment before the final semicolon stays in place", `Quick, () =>
+      List.iter(["{1 #k# ;}", "1 : {type T #k# ;}"], ~f=text =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => Alcotest.fail(why)
+        | Ok((_, z)) =>
+          Alcotest.(check(string))(text, text, Printer.of_zipper(z))
+        }
+      )
+    ),
     Alcotest.test_case("A terminal semicolon ends the last item", `Quick, () =>
       List.iter(
         [

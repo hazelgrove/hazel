@@ -351,7 +351,7 @@ and go_part =
                 List.fold_left(
                   ~f=
                     (into, child) =>
-                      go(~not_top=true, ~enter, ~into, level, child),
+                      go(~not_top=true, ~into, level, child),
                   ~init=map,
                   t.children,
                 );
