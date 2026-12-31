@@ -490,45 +490,49 @@ module Update = {
         model: Model.t,
       )
       : Updated.t(Model.t) => {
-    let update_cell = (config_type, action: CellEditor.Update.t) => {
-      let slide = Model.get_slide(config_type, model);
+    let background = ct =>
+      !Poly.equal(ct, Model.get_current_config_type(model));
+    let calculate = ct =>
+      calculate_slide(~schedule_action, ct, ~statics_mode=StaticsMode.Normal);
+    let update_result = (ct, action: EvalResult.Update.t) => {
       switch (action) {
-      | ResultAction(UpdateResult(ResultOk({ result, _ }))) =>
-        perform_side_effect(~schedule_global, model, config_type, result)
+      | UpdateResult(ResultOk({ result, _ })) =>
+        perform_side_effect(~schedule_global, model, ct, result)
       | _ => ()
       };
-      let* editor = CellEditor.Update.update(~settings, action, slide.editor);
-      Model.put_slide(
-        config_type,
-        {
-          ...slide,
-          editor,
-        },
-        model,
-      );
+      let* slide =
+        AgentSlide.result(
+          ~settings,
+          ~background=background(ct),
+          ~calculate=calculate(ct),
+          action,
+          Model.get_slide(ct, model),
+        );
+      Model.put_slide(ct, slide, model);
     };
     switch (action) {
-    | CellAction(a) => update_cell(Model.get_current_config_type(model), a)
-    | SlideResult(config_type, a) =>
-      update_cell(config_type, ResultAction(a))
-    | AgentAction(config_type, a) =>
-      let slide = Model.get_slide(config_type, model);
+    | CellAction(ResultAction(a)) =>
+      update_result(Model.get_current_config_type(model), a)
+    | CellAction(MainEditor(_) as a) =>
+      let* editor =
+        CellEditor.Update.update(
+          ~settings,
+          a,
+          Model.get_current_config(model) |> snd,
+        );
+      Model.put_current_editor(editor, model);
+    | SlideResult(ct, a) => update_result(ct, a)
+    | AgentAction(ct, a) =>
       let* slide =
         AgentSlide.update(
           ~settings,
-          ~schedule_action=a => schedule_action(AgentAction(config_type, a)),
-          ~background=
-            !Poly.equal(config_type, Model.get_current_config_type(model)),
-          ~calculate=
-            calculate_slide(
-              ~schedule_action,
-              config_type,
-              ~statics_mode=StaticsMode.Normal,
-            ),
+          ~schedule_action=a => schedule_action(AgentAction(ct, a)),
+          ~background=background(ct),
+          ~calculate=calculate(ct),
           a,
-          slide,
+          Model.get_slide(ct, model),
         );
-      Model.put_slide(config_type, slide, model);
+      Model.put_slide(ct, slide, model);
     | SwitchConfig(i) =>
       Updated.return({
         ...model,

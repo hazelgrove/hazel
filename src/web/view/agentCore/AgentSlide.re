@@ -11,25 +11,17 @@ let create = editor => {
   agent: Agent.Utils.init(),
 };
 
-let update =
+/* Worker results also need the calculation that derives test and probe
+   data before the assistant builds its next context. */
+let finish =
     (
       ~settings: Settings.t,
-      ~schedule_action,
       ~background,
       ~calculate,
-      action,
+      agent,
       slide: t,
+      updated: Updated.t(CellEditor.Model.t),
     ) => {
-  let (agent, updated) =
-    Agent.Update.update(
-      action,
-      slide.agent,
-      slide.editor,
-      settings,
-      schedule_action,
-    );
-  /* The page calculates the visible editor only. Check a background edit
-     before the next tool dispatch, without consuming the visible debounce. */
   let editor =
     if (background && !phys_equal(updated.model, slide.editor)) {
       calculate(
@@ -49,4 +41,34 @@ let update =
     },
     scroll: background ? Updated.Never : updated.scroll,
   };
+};
+
+let result = (~settings, ~background, ~calculate, action, slide: t) =>
+  finish(
+    ~settings,
+    ~background,
+    ~calculate,
+    slide.agent,
+    slide,
+    CellEditor.Update.update(~settings, ResultAction(action), slide.editor),
+  );
+
+let update =
+    (
+      ~settings: Settings.t,
+      ~schedule_action,
+      ~background,
+      ~calculate,
+      action,
+      slide: t,
+    ) => {
+  let (agent, updated) =
+    Agent.Update.update(
+      action,
+      slide.agent,
+      slide.editor,
+      settings,
+      schedule_action,
+    );
+  finish(~settings, ~background, ~calculate, agent, slide, updated);
 };

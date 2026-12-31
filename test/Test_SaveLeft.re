@@ -134,8 +134,25 @@ let lesson_cell: Page.Update.t =
 
 /* Edit after `enter`, then leave by `leave`: the edit is stored. */
 let leaving_saves =
-    (~mode, ~enter: list(Page.Update.t)=[], ~leave: Page.Update.t, part) =>
+    (
+      ~mode: Editors.Model.mode,
+      ~enter: list(Page.Update.t)=[],
+      ~leave: Page.Update.t,
+      part,
+    ) =>
   with_clean_store(() => {
+    /* The save depends on which slide we leave, not the size of either
+       built-in program. Use the same small editors as the panel tests. */
+    switch (mode, leave) {
+    | (Editors.Model.Config, _)
+    | (_, Editors(ShowConfig(_))) =>
+      ConfigurationMode.StoreConfig.save(
+        ConfigurationMode.Model.persist(
+          Test_ConfigurationMode.config_model(),
+        ),
+      )
+    | _ => ()
+    };
     let m = run_all(open_in(mode), enter);
     check(bool, "not there before", false, in_store(part));
     let _: History.Model.t = run_all(m, [paste, leave]);
@@ -1168,6 +1185,7 @@ module ConversationLaw = {
   type step =
     | Say
     | ReplyAfterAdd
+    | ReplyAfterUndo
     | Rename(string)
     | Add
     | GoTo(int)
@@ -1190,6 +1208,7 @@ module ConversationLaw = {
         (1, return(Redo)),
         (1, return(Say)),
         (2, return(ReplyAfterAdd)),
+        (2, return(ReplyAfterUndo)),
         (1, return(Add)),
         (1, map(i => GoTo(i), int_bound(1))),
       ]);
@@ -1247,8 +1266,31 @@ module ConversationLaw = {
     };
   };
 
+  /* Undo removes the new chat, so its late title leaves the restored chat alone. */
+  let undo_drops_title = m => {
+    let added =
+      run(
+        m,
+        Editors(panel(m).action(ChatSystemAction(NewChat("s", "d")))),
+      );
+    let target = panel(added);
+    let id = target.agent.chat_system.current;
+    let restored = run(added, undo);
+    let after =
+      run(
+        restored,
+        Editors(target.action(HandleChatNamingResponse("late", id))),
+      );
+    if (Util.Id.Map.mem(conversation(restored).chat_system.chat_map, id)
+        || !phys_equal(conversation(restored), conversation(after))) {
+      QCheck.Test.fail_report("undo_drops_title");
+    };
+    after;
+  };
+
   let take = (m: History.Model.t, step) =>
     switch (step) {
+    | ReplyAfterUndo => undo_drops_title(m)
     | Say => say(m)
     | ReplyAfterAdd => reply_follows_asker(m)
     | Rename(name) => renaming(m, name)
@@ -1270,9 +1312,19 @@ module ConversationLaw = {
       switch (sp.kind) {
       | Code({ agent, _ }) when !sp.dormant =>
         let held = said(Agent.Persistent.persist(agent));
-        let stored =
-          AgentPersist.load("scratch", sp.name)
-          |> Option.value_map(~f=said, ~default=0);
+        let saved = AgentPersist.load("scratch", sp.name);
+        let stored = Option.value_map(saved, ~f=said, ~default=0);
+        let titles = (a: Agent.Model.t) =>
+          Web.ChatSystem.Utils.chats_to_list(a.chat_system)
+          |> List.map(~f=(chat: Chat.Model.t) => chat.title);
+        if (!
+              List.equal(
+                String.equal,
+                titles(agent),
+                Option.value_map(saved, ~f=titles, ~default=["New Chat"]),
+              )) {
+          QCheck.Test.fail_report("stored titles");
+        };
         if (held != stored) {
           QCheck.Test.fail_reportf(
             "%s: %d messages in the page, %d in the store",
@@ -1312,7 +1364,7 @@ module ConversationLaw = {
     QuickAndSlow.law(
       ~quick=8,
       ~count=300,
-      "reply_follows_asker and every conversation is stored",
+      "reply_follows_asker, undo_drops_title and every conversation is stored",
       steps,
       holds,
     );

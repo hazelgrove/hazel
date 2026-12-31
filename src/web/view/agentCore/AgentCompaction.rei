@@ -1,6 +1,5 @@
 module Utils = AgentUtils;
 module Action = AgentAction;
-let abort_compaction_stream_handle: unit => unit;
 let maybe_start_compaction:
   (
     ~manual: bool,

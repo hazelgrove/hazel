@@ -723,9 +723,15 @@ module Update = {
         };
       };
     };
+    let background = id =>
+      !Id.equal(id, List.nth_exn(model.scratchpads, model.current).id);
+    let calculate = id =>
+      calculate_slide(~schedule_action, id, ~statics_mode=StaticsMode.Normal);
     let on_slide = (id, f) =>
       switch (Model.index_of_id(id, model)) {
       | None => model |> return_quiet
+      | Some(i) when List.nth_exn(model.scratchpads, i).dormant =>
+        model |> return_quiet
       | Some(i) => update_code(i, f)
       };
     let update_cell = (a, code: Scratchpad.code) => {
@@ -737,21 +743,24 @@ module Update = {
     };
     switch (action) {
     | CellAction(a) => update_code(model.current, update_cell(a))
-    | SlideResult(id, a) => on_slide(id, update_cell(ResultAction(a)))
+    | SlideResult(id, a) =>
+      on_slide(
+        id,
+        AgentSlide.result(
+          ~settings,
+          ~background=background(id),
+          ~calculate=calculate(id),
+          a,
+        ),
+      )
     | AgentAction(id, a) =>
       on_slide(
         id,
         AgentSlide.update(
           ~settings,
           ~schedule_action=a => schedule_action(AgentAction(id, a)),
-          ~background=
-            !Id.equal(id, List.nth_exn(model.scratchpads, model.current).id),
-          ~calculate=
-            calculate_slide(
-              ~schedule_action,
-              id,
-              ~statics_mode=StaticsMode.Normal,
-            ),
+          ~background=background(id),
+          ~calculate=calculate(id),
           a,
         ),
       )

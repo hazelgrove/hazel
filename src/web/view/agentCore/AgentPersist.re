@@ -35,7 +35,6 @@ let save_if_changed = (~autosave, prefix, name, agent: Agent.Model.t) => {
   let unchanged =
     switch (Hashtbl.find(last_saved_agent, agent_key_str)) {
     | Some(prev) =>
-      let prev: Agent.Model.t = prev;
       phys_equal(prev, agent)
       || phys_equal(prev.chat_system, agent.chat_system)
       && phys_equal(prev.prompting, agent.prompting)
@@ -48,7 +47,7 @@ let save_if_changed = (~autosave, prefix, name, agent: Agent.Model.t) => {
            Id.equal,
            prev.awaiting_response,
            agent.awaiting_response,
-         );
+         )
     | None => false
     };
   /* while the agent works (tools landing every few hundred ms) one save

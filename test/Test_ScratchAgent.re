@@ -201,9 +201,85 @@ let background_slide_persists = () => {
   );
 };
 
+/* Run the actual batch and callbacks recorded by the Node worker stub. */
+let finish_worker = () => {
+  let latest = Option.value_exn(Web.WorkerClient.latest_request^);
+  let batch = latest.request.batch;
+  Web.WorkerClient.cancel();
+  latest.callbacks.on_ack(batch);
+  List.iter(batch, ~f=((key, _)) =>
+    latest.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
+  );
+  latest.callbacks.on_result(
+    List.map(batch, ~f=((key, request)) =>
+      (key, WorkerServer.evaluate_sync(request))
+    ),
+  );
+};
+
+let hidden_results = () => {
+  let model = ref(scratch_model());
+  let asker = List.hd_exn(model^.scratchpads);
+  model := update(SwitchSlide(1), model^);
+  let rec send = a => {
+    model :=
+      SM.Update.update(
+        ~schedule_action=send,
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        ~is_documentation=false,
+        a,
+        model^,
+      ).
+        model;
+  };
+  let segment =
+    Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Haz3lcore.Zipper.zip;
+  send(AgentAction(asker.id, LoadSegmentIntoEditor(segment)));
+  finish_worker();
+  switch (List.hd_exn(model^.scratchpads).kind) {
+  | Code({ editor, _ }) =>
+    check(
+      option(int),
+      "test count before switching back",
+      Some(1),
+      Option.map(Web.EvalResult.Model.test_results(editor.result), ~f=r =>
+        r.total
+      ),
+    )
+  | Drv(_) => fail("expected code")
+  };
+};
+
+let dormant_reply = () => {
+  let m = scratch_model();
+  let sp = List.hd_exn(m.scratchpads);
+  let chat = agent_of(sp).chat_system.current;
+  let dormant: SM.Scratchpad.t = {
+    ...SM.Scratchpad.dormant_code(sp.name),
+    id: sp.id,
+  };
+  let restored: SM.Model.t = {
+    current: 1,
+    scratchpads: [dormant, List.nth_exn(m.scratchpads, 1)],
+  };
+  let after =
+    update(
+      AgentAction(sp.id, HandleChatNamingResponse("gone", chat)),
+      restored,
+    );
+  check(bool, "placeholder left intact", true, phys_equal(restored, after));
+};
+
 let tests = (
   "ScratchMode.agent",
   [
+    test_case("hidden test results", `Quick, hidden_results),
+    test_case("dormant after undo", `Quick, dormant_reply),
     test_case(
       "agent reply follows its slide",
       `Quick,

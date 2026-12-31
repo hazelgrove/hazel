@@ -277,6 +277,20 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* Routing is independent of the large built-in settings programs. */
+let config_model = (): CM.Model.t => {
+  current: 0,
+  configs:
+    List.map(CM.Model.all_of_config_type, ~f=ct =>
+      (
+        ct,
+        CM.Model.mk_slide(
+          Web.CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
+        ),
+      )
+    ),
+};
+
 /* Every evaluation of the slide arrives here, those of a half-finished edit
    included, and such a slide may be no theme at all. The cached theme has to
    survive it, or a reload before the slide is repaired loses the colors. */
@@ -300,10 +314,7 @@ let a_non_theme_keeps_the_cached_theme = () => {
           ),
         ),
       ),
-      CM.Model.unpersist(
-        ~settings=Language.CoreSettings.on,
-        CM.StoreConfig.default(),
-      ),
+      config_model(),
     );
   check(
     option(string),
@@ -409,20 +420,6 @@ let slide_models = () => {
    available here" placeholder, together with Tutorial and Exercises. Config
    slides are plain cell editors, like Scratch code slides, so the agent runs
    there: each slide has its own agent, and its edits land in that slide. */
-/* Routing is independent of the large built-in settings programs. */
-let config_model = (): CM.Model.t => {
-  current: 0,
-  configs:
-    List.map(CM.Model.all_of_config_type, ~f=ct =>
-      (
-        ct,
-        CM.Model.mk_slide(
-          Web.CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
-        ),
-      )
-    ),
-};
-
 let update = (action: CM.Update.t, model: CM.Model.t) =>
   CM.Update.update(
     ~schedule_action=_ => (),
@@ -441,10 +438,14 @@ let update = (action: CM.Update.t, model: CM.Model.t) =>
 
 /* An agent action from the current slide's panel, as AgentView routes it */
 let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
-  update(
-    AgentAction(CM.Model.get_current_config_type(model), action),
-    model,
-  );
+  switch (Web.AgentView.availability(Config(model))) {
+  | Available(target) =>
+    switch (target.action(action)) {
+    | Configuration(a) => update(a, model)
+    | _ => fail("wrong mode")
+    }
+  | Excluded(_) => fail("missing panel")
+  };
 
 let chat_title = (agent: Web.Agent.Model.t): string =>
   Web.ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system).
@@ -532,36 +533,62 @@ let background_edit = () => {
 };
 
 let background_result = () => {
-  let model = config_model();
-  let result = Language.Exp.fresh(EmptyHole);
-  let current = CM.Model.get_current_slide(model) |> snd;
-  let action =
-    Web.EvalResult.Update.UpdateResult(
-      ResultOk({
-        result,
-        state: Language.EvaluatorState.empty,
-      }),
-    );
-  let edited = update(SlideResult(Shortcuts, action), model);
-  check(
-    bool,
-    "result reaches Shortcuts",
-    true,
-    Web.EvalResult.Model.get_value(
-      CM.Model.get_slide(Shortcuts, edited).editor.result,
-    )
-    |> Option.exists(~f=value => phys_equal(result, value)),
-  );
+  let m = ref(config_model());
+  let current = CM.Model.get_current_slide(m^) |> snd;
+  let rec send = a => {
+    m :=
+      CM.Update.update(
+        ~schedule_action=send,
+        ~schedule_global=_ => (),
+        ~settings={
+          ...Web.Settings.Model.init,
+          core: Language.CoreSettings.on,
+        },
+        a,
+        m^,
+      ).
+        model;
+  };
+  let segment =
+    Parser.to_zipper(~root=Exp, "test true end")
+    |> Option.value_exn
+    |> Zipper.zip;
+  send(AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)));
+  Test_ScratchAgent.finish_worker();
   check(
     bool,
     "Colors unchanged",
     true,
-    phys_equal(current, CM.Model.get_current_slide(edited) |> snd),
+    phys_equal(current, CM.Model.get_current_slide(m^) |> snd),
+  );
+  let ed = CM.Model.get_slide(Shortcuts, m^).editor;
+  check(
+    bool,
+    "result reached Shortcuts",
+    true,
+    Web.AgentSend.eval_settled(ed.result),
+  );
+};
+
+let undo_title = () => {
+  let m = config_model();
+  let added = agent_update(ChatSystemAction(NewChat("s", "d")), m);
+  let id =
+    (CM.Model.get_current_slide(added) |> snd).agent.chat_system.current;
+  let after = agent_update(HandleChatNamingResponse("obsolete", id), m);
+  check(
+    bool,
+    "old chat ignored",
+    true,
+    phys_equal(
+      (CM.Model.get_current_slide(after) |> snd).agent,
+      (CM.Model.get_current_slide(m) |> snd).agent,
+    ),
   );
 };
 
 let agent_is_per_slide = () => {
-  let model = config_model();
+  let model = update(SwitchConfig(1), config_model());
   let disabled = (slide: CM.Model.slide) =>
     List.mem(
       slide.agent.prompting.disabled_tool_names,
@@ -653,6 +680,7 @@ let tests = [
   (
     "ConfigurationMode.agent",
     [
+      test_case("title after undo", `Quick, undo_title),
       test_case("worker result follows its slide", `Quick, background_result),
       test_case("background edit is checked", `Quick, background_edit),
       test_case(

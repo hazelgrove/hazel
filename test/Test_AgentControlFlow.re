@@ -651,6 +651,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -684,6 +685,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -799,10 +801,91 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
+let stream_settings = {
+  let settings = Settings.Model.init;
+  let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "fake",
+    name: "fake",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("fake"),
+      active_llm: Some(llm),
+    },
+  };
+};
+
+let stream_owners = (~compact, ()) => {
+  module J = Js_of_ocaml.Js;
+  let xhr =
+    J.Unsafe.eval_string(
+      {|(function Request() {
+    Request.sent = Request.sent || [];
+    Request.sent.push(this);
+    this.open = this.setRequestHeader = this.send = function(){};
+    this.abort = function(){this.aborted = true;};
+    this.aborted = false;
+  })|},
+    );
+  let start = () => {
+    let a = Agent.Utils.init();
+    let chat_id = a.chat_system.current;
+    let (a, action: Agent.Update.Action.t) =
+      if (compact) {
+        (
+          Agent.Utils.append_message(
+            ~chat_id,
+            Message.Utils.mk_user_message("summarize"),
+            a,
+          ),
+          RequestForcedCompaction(chat_id),
+        );
+      } else {
+        (with_busy_main(~seq=1, a), DoRetryApiSend(chat_id, 0, 1));
+      };
+    Agent.Update.update(action, a, cell_editor(), stream_settings, _ => ())
+    |> fst;
+  };
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let a = start();
+      let b = start();
+      let aborted = i =>
+        J.to_bool(
+          J.Unsafe.get(
+            J.Unsafe.get(J.Unsafe.get(xhr, "sent"), i),
+            "aborted",
+          ),
+        );
+      ignore(run_update(StopAgenticLoop, a, ref([])));
+      check(bool, "first request stopped", true, aborted(0));
+      check(bool, "other request still running", false, aborted(1));
+      ignore(run_update(StopAgenticLoop, b, ref([])));
+      check(bool, "second handle retained", true, aborted(1));
+    },
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("separate streams", `Quick, stream_owners(~compact=false)),
+      test_case(
+        "separate compactions",
+        `Quick,
+        stream_owners(~compact=true),
+      ),
       test_case(
         "tool_allowed_in_mode: Edit allows edit/workbench/overlay tools",
         `Quick,
