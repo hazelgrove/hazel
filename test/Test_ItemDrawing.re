@@ -370,6 +370,147 @@ let history = {
   );
 };
 
+/* Projector and drawer sizes change while the entire segment stays put.
+   Then the next calculation discards the old sizes. */
+let discard = (z, old: CachedSyntax.t, shape_map, refractor_rows, id) => {
+  let measured =
+    Measured.of_program_segment(
+      ~previous=old.measured,
+      old.segment,
+      shape_map,
+      refractor_rows,
+    );
+  let stale = {
+    ...old,
+    measured,
+    shape_map,
+    refractor_rows,
+    shape_info_map: Id.Map.singleton(id, Test_ProbeDrawer.statics),
+  };
+  let s =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      z,
+      Id.Map.empty,
+      Id.Map.empty,
+      stale,
+    );
+  require(
+    "refreshed shapes",
+    Id.Map.equal(Poly.equal, old.shape_map, s.shape_map),
+  );
+  require(
+    "refreshed drawers",
+    Id.Map.equal(Int.equal, old.refractor_rows, s.refractor_rows),
+  );
+  Draw.check([], s.segment, s.shape_map, s.refractor_rows, s.measured);
+};
+
+/* Every displayed line agrees with a fresh rendering at the current
+   font, suggestion range, heights and choice of whitespace icons. */
+let redisplay = (s: CachedSyntax.t, shapes, rows) => {
+  let measured =
+    Measured.of_program_segment(
+      ~previous=s.measured,
+      s.segment,
+      shapes,
+      rows,
+    );
+  let whole = Measured.of_segment(s.segment, shapes, rows);
+  Draw.check([], s.segment, shapes, rows, measured);
+  let s = {
+    ...s,
+    measured,
+    shape_map: shapes,
+    refractor_rows: rows,
+  };
+  (
+    ~font_metrics=Web.FontMetrics.init,
+    ~settings=Web.Settings.Model.init,
+    ~buffer_ids=[],
+    (),
+  ) => {
+    let draw = m =>
+      Draw.draw_code(~settings, ~buffer_ids, ~font_metrics, s, m);
+    let nodes = draw(measured);
+    require("a saved row is displayed", List.exists(nodes, ~f=Draw.span));
+    require(
+      "whole visible text and colour",
+      Poly.equal(Draw.flatten(nodes), Draw.flatten(draw(whole))),
+    );
+    s;
+  };
+};
+
+let presentation = ((at_module, cols, n)) => {
+  let root = at_module ? Sort.Mod : Exp;
+  let text =
+    "module M = {\n  let x = ^^slider(42);\n  #漢#\n\n  let y = ^^fold(1)\n}"
+    ++ (at_module ? ";\nM.y" : " in\nM.y");
+  let z = loaded_at_end(~root, text);
+  let s = Draw.refresh(~root, None, z);
+  let slider =
+    List.find_exn(s.projector_list, ~f=id =>
+      Poly.equal(Id.Map.find_exn(s.projectors, id).kind, Slider)
+    );
+  let outer = Piece.id(List.hd_exn(s.segment));
+  let others = List.tl_exn(Segment.ids(s.segment));
+  let inner = List.nth_exn(others, n mod List.length(others));
+  let h = 1 + n mod 3;
+  let rows = Id.Map.of_list([(outer, h), (inner, h + 1)]);
+  let shape = vertical =>
+    Id.Map.singleton(
+      slider,
+      ProjectorCore.Shape.{
+        horizontal: cols + 1,
+        vertical,
+      },
+    );
+  let tab = shape(Tab(h));
+  let block = shape(Block(h));
+  discard(z, s, block, s.refractor_rows, slider);
+  discard(z, s, s.shape_map, rows, slider);
+  let empty = Id.Map.empty;
+  let first = redisplay(s, empty, empty, ());
+  let second = redisplay(first, tab, empty, ());
+  let third = redisplay(second, block, empty, ());
+  let draw = redisplay(third, block, rows);
+  let font = Web.FontMetrics.init;
+  let settings = Web.Settings.Model.init;
+  ignore(draw());
+  ignore(
+    draw(
+      ~font_metrics={
+        ...font,
+        col_width: font.col_width +. 2.0,
+      },
+      (),
+    ),
+  );
+  ignore(draw(~buffer_ids=Segment.ids(s.segment), ()));
+  ignore(draw(~buffer_ids=[outer], ()));
+  ignore(draw());
+  let icons =
+    draw(
+      ~settings={
+        ...settings,
+        secondary_icons: !settings.secondary_icons,
+      },
+      (),
+    );
+  ignore(redisplay(icons, empty, empty, ()));
+  true;
+};
+
+let displays =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=80,
+    "resizing displays and moving suggestions preserves the whole text and every position",
+    QCheck.(triple(bool, int_bound(5), int_bound(300))),
+    presentation,
+  );
+
 let tests = (
   "ItemDrawing",
   [
@@ -379,6 +520,7 @@ let tests = (
     ),
   ]
   @ history
+  @ displays
   @ grouping
   @ List.concat_map([Sort.Exp, Mod], ~f=root =>
       strays(~root) @ after_edits(~root)

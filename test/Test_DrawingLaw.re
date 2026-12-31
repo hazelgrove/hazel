@@ -428,6 +428,7 @@ let draw_code =
     (
       ~refine_sort=(_, x) => x,
       ~buffer_ids=[],
+      ~font_metrics=Web.FontMetrics.init,
       ~settings=Web.Settings.Model.init,
       s: CachedSyntax.t,
       measured,
@@ -438,7 +439,7 @@ let draw_code =
     ~measured,
     ~buffer_ids,
     ~term_data=s.term_data,
-    ~font_metrics=Web.FontMetrics.init,
+    ~font_metrics,
     ~shape_map=s.shape_map,
     ~refractor_rows=s.refractor_rows,
     s.segment,
