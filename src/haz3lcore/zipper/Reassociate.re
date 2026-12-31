@@ -1331,12 +1331,33 @@ type item =
    that both end with, and the last item before that and the first after. What they
    share is not looked into. */
 let differences = (a: Segment.t, b: Segment.t) => {
-  let opened = (d: Direction.t, t: Tile.t): list(item) => {
-    let items =
-      Aba.mk(t.shards, List.map(t.children, ~f=List.map(~f=p => Whole(p))))
-      |> Aba.join(i => [Token(Tile.token(t, i))], Fn.id)
-      |> List.concat;
-    Direction.equal(d, Left) ? items : List.rev(items);
+  /* Put a child's pieces directly before the remaining items.
+     A child may be a whole module, so keep this stack safe. */
+  [@tail_mod_cons]
+  let rec items = (ps, tail) =>
+    switch (ps) {
+    | [] => tail
+    | [p, ...ps] => [Whole(p), ...items(ps, tail)]
+    };
+  let opened = (d: Direction.t, t: Tile.t, tail): list(item) => {
+    let pieces = Aba.mk(t.shards, t.children);
+    let token = i => Token(Tile.token(t, i));
+    let first = i => [token(i), ...tail];
+    switch (d) {
+    | Left =>
+      Aba.fold_right(
+        (i, child, rest) => [token(i), ...items(child, rest)],
+        first,
+        pieces,
+      )
+    | Right =>
+      Aba.fold_left(
+        first,
+        (rest, child, i) =>
+          [token(i), ...List.rev_map_append(child, rest, ~f=p => Whole(p))],
+        pieces,
+      )
+    };
   };
   /* From the `d` side, where the items of both start. No helper calls this, which
      would take a frame for each item. */
@@ -1355,15 +1376,14 @@ let differences = (a: Segment.t, b: Segment.t) => {
         when String.equal(t, t') =>
       skip_common(~last=Some(item), d, a, b)
     | ([Whole(Tile(t)), ...a], [Whole(Tile(t')), ...b]) =>
-      skip_common(~last, d, opened(d, t) @ a, opened(d, t') @ b)
+      skip_common(~last, d, opened(d, t, a), opened(d, t', b))
     | ([Whole(Tile(t)), ...a], [_, ..._]) =>
-      skip_common(~last, d, opened(d, t) @ a, b)
+      skip_common(~last, d, opened(d, t, a), b)
     | ([_, ..._], [Whole(Tile(t)), ...b]) =>
-      skip_common(~last, d, a, opened(d, t) @ b)
+      skip_common(~last, d, a, opened(d, t, b))
     | _ => (last, a, b)
     };
-  let items = List.map(~f=p => Whole(p));
-  let (before, a, b) = skip_common(Left, items(a), items(b));
+  let (before, a, b) = skip_common(Left, items(a, []), items(b, []));
   let (after, a, b) = skip_common(Right, List.rev(a), List.rev(b));
   (before, (a, b), after);
 };
