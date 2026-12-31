@@ -69,6 +69,10 @@ module Model = {
     };
   };
 
+  let no_editor_marker = "{{no_editor}}";
+  let has_editor = (model: t) =>
+    !String.is_substring(model.editors.prompt, ~substring=no_editor_marker);
+
   let all_tests_passed = (exercise: t) => {
     let test_results =
       Tutorial.map_stitched(
@@ -351,6 +355,7 @@ module Selection = {
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
     switch (selection) {
+    | Cell(YourImpl, _) when !Model.has_editor(model) => empty
     | Cell(pos, s) =>
       switch (Tutorial.get_stitched(pos, model.cells)) {
       | cell_editor =>
@@ -371,7 +376,8 @@ module Selection = {
       (~settings: Settings.t, tile, model: Model.t): option((Update.t, t)) => {
     Tutorial.positioned_editors(model.editors)
     |> List.find(~f=((p, e: Editor.t)) =>
-         Option.is_some(TermData.root_piece(tile, e.syntax.term_data))
+         (p != Tutorial.YourImpl || Model.has_editor(model))
+         && Option.is_some(TermData.root_piece(tile, e.syntax.term_data))
          && Tutorial.is_editable(p, ~instructor_mode=settings.instructor_mode)
        )
     |> Option.map(~f=((pos, _)) =>
@@ -408,15 +414,8 @@ module View = {
    * stays plain data (no extra spec field):
    *   {{video:FILE}}  embeds a <video> player with src "img/FILE"
    *   {{no_editor}}   hides the implementation editor (text-only slide) */
-  let no_editor_marker = "{{no_editor}}";
   let video_open = "{{video:";
   let video_close = "}}";
-
-  let has_marker = (s: string, marker: string): bool =>
-    switch (Util.StringUtil.plain_split(s, marker)) {
-    | [_] => false
-    | _ => true
-    };
 
   let remove_all = (s: string, marker: string): string =>
     Util.StringUtil.plain_split(s, marker) |> String.concat(~sep="");
@@ -505,7 +504,7 @@ module View = {
         model: Model.t,
       ) => {
     let eds = model.editors;
-    let text_only = has_marker(eds.prompt, no_editor_marker);
+    let text_only = !Model.has_editor(model);
     /* Only "task" slides show the grading face + report icon. We use the
        slide's show_report flag (the immutable spec value, not the toggleable
        editor state) as the signal: task slides set it, exploration slides
@@ -586,7 +585,7 @@ module View = {
     };
     let prompt_placeholder =
       String.equal(eds.prompt, "") ? "Empty Prompt" : eds.prompt;
-    let prompt_clean = remove_all(prompt_placeholder, no_editor_marker);
+    let prompt_clean = remove_all(prompt_placeholder, Model.no_editor_marker);
     let (prompt_preamble, prompt_tasks) = split_tasks(prompt_clean);
     let prompt_view =
       div(

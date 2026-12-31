@@ -446,6 +446,34 @@ let hidden_cursor = (mode, selection) =>
     remaining_cursor(instructor_mode(false, selected));
   });
 
+let text_only_cursor =
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    let (index, _) =
+      List.findi_exn(
+        TutorialSettings.lessons, ~f=(_, lesson: TutorialText.lesson) =>
+        String.equal(lesson.title, "Probes / Intro")
+      );
+    let selected =
+      run_all(
+        open_in(Tutorial) |> instructor_mode(true),
+        [
+          lesson(index),
+          MakeActive(Tutorial(Cell(HiddenTests, MainEditor))),
+        ],
+      );
+    let hidden = instructor_mode(false, selected);
+    let page = hidden.current;
+    let cursor =
+      Editors.Selection.get_cursor_info(
+        ~inject=_ => Ui_effect.Ignore,
+        ~selection=page.selection,
+        page.editors,
+      );
+    check(bool, "no invisible editor", true, Option.is_none(cursor.editor));
+    remaining_cursor(run(hidden, lesson(0)));
+  });
+
 let removed_cursor =
   TestStore.with_clean_store(() => {
     open Test_SaveLeft;
@@ -486,6 +514,11 @@ let removed_cursor =
 let tests = (
   "ExerciseGrades",
   [
+    test_case(
+      "hide the only editor on a text lesson",
+      `Quick,
+      text_only_cursor,
+    ),
     test_case("delete selected mutant", `Quick, removed_cursor),
     test_case(
       "hide selected tests",
