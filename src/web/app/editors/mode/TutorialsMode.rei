@@ -83,7 +83,6 @@ module Update: {
     | Tutorial(TutorialMode.Update.t)
     | ExportModule
     | ExportSubmission;
-  let export_exercise_module: Model.t => unit;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);
