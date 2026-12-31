@@ -1044,6 +1044,7 @@ let expected_groups = [
   "ModuleDotExp",
   "ModuleDotTyp",
   "ModuleExp",
+  "ImportNamesExp",
   "ModuleKeywordDecl",
   "ModuleKeywordExp",
   "ModuleMember",

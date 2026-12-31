@@ -170,6 +170,7 @@ let custom_statics_of_head =
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_)
   | Parens(_)
   | Projector(_) => None
@@ -445,6 +446,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
       switch (item.term) {
       | ModLet(p, def)
       | ModRenamed(_, p, def) => of_binding(p, def)
+      | ModImport(_) => []
       | ModuleMod(mp, def) => of_binding(MPat.to_pat(mp), def)
       | ModType(_)
       | ModExp(_)
@@ -499,6 +501,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | Match(_)
   | TupleExtension(_)
   /* The rule goes only to the let this stands for. */
+  | Import(_)
   | ModuleExp(_)
   | Projector(_) => []
   };
@@ -2195,7 +2198,7 @@ and uexp_to_info_map_core =
             _,
             {
               term:
-                Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
+                Many(_) | Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
                 MultiHole(_),
               _,
             },
@@ -2275,6 +2278,62 @@ and uexp_to_info_map_core =
     let (exp_probe_targets, exp_elabs) =
       List.unzip(List.filter_map(results, ~f=snd));
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
+  };
+
+  /* The list belongs to a dot, but is neither a tuple projection nor
+     a value expression. Check its receiver once for the written infos.
+     Generated definitions use the same binder pass as let. Their infos
+     are private: each written name has just one Label info, even if it
+     introduces bindings in both namespaces. */
+  let import_names = (~ctx, ~ancestors, source: Exp.t, m) => {
+    let (receiver, list) =
+      switch (source.term) {
+      | Dot(receiver, {term: Many(labels), _} as l) =>
+        (receiver, Some((l, labels)))
+      | Dot(receiver, {term: EmptyHole, _} as l) =>
+        (receiver, Some((l, [])))
+      | _ => (source, None)
+      };
+    let under_dot = [Exp.rep_id(source), ...ancestors];
+    let (info, _, m) =
+      go(~ctx, ~ancestors=Option.is_some(list) ? under_dot : ancestors,
+         ~ap_head=BeforeDot, receiver, m);
+    let (members, marks, m) =
+      switch (list) {
+      | None => ([], [Mark.ImportError("List the names to import, as in import M.(a, b) in …")], m)
+      | Some((l, labels)) =>
+        let request = ImportNames.read(~ctx, info, labels);
+        let m = append_mark_exp(m, receiver, request.receiver_error);
+        let (_, _, m) =
+          label_to_info_map(~only_type, ~ctx, ~ancestors=under_dot,
+            ~probe_ids, ~field=request.errors, ~cls=Exp(ModuleMember),
+            ~dot_labels=Lazy.from_val(request.names), l, m);
+        let dot: Info.exp = {
+          ...info, user_term: source, cls: Exp(ModuleProjection), ancestors, marks: [],
+        };
+        (request.members, [], add_info(Exp.info_ids(source), InfoExp(dot), m));
+      };
+    let (inner, bindings) =
+      List.fold_map(members, ~init=ctx, ~f=(inner, member: ImportNames.member) => {
+        let inner = ImportNames.aliases(inner, member);
+        if (!member.value) {
+          (inner, None);
+        } else {
+          let id = Label.rep_id(member.label);
+          let p: Pat.t = IdTagged.mk_internal([id], Var(member.name));
+          let def: Exp.t = IdTagged.derived(~salt="import-dot", id,
+            member.missing ? EmptyHole : Dot(receiver, member.label));
+          let (b, generated) = let_binding(~ctx=inner, ~ancestors, p, def, Map.empty);
+          let (f, _) = let_finish(~ctx=inner, ~ancestors, ~user_pat=p,
+            b, ~scope_co_ctx=CoCtx.empty, generated);
+          (b.ctx_scope, Some((f.p_elab, f.def_elab)));
+        };
+      });
+    let finish = (scope_co_ctx, m) => (
+      CoCtx.union([info.co_ctx, CoCtx.mk(ctx, inner, scope_co_ctx)]),
+      ImportNames.warnings(members, scope_co_ctx, m),
+    );
+    (inner, List.filter_opt(bindings), marks, info.probe_targets, finish, m);
   };
 
   // This is the case where we aren't a singleton labeled tuple
@@ -3349,7 +3408,7 @@ and uexp_to_info_map_core =
           ) => {
         let label_marks =
           switch (l.term) {
-          | ExplicitNonlabel => [Mark.BadLabel(Label(l)), ...label_marks]
+          | Many(_) | ExplicitNonlabel => [Mark.BadLabel(Label(l)), ...label_marks]
           | Label(_)
           | Invalid(_)
           | EmptyHole
@@ -3467,7 +3526,7 @@ and uexp_to_info_map_core =
                   };
               (unknown, [mark], Some(Message.Exp(message)), None);
             }
-          | ExplicitNonlabel
+          | Many(_) | ExplicitNonlabel
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => (unknown, [], None, None)
@@ -3531,7 +3590,7 @@ and uexp_to_info_map_core =
               elab_syn_ty,
               Path.member(info_e1.known, name),
             )
-          | (_, ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
+          | (_, Many(_) | ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_)) => (
               elab_syn_ty,
               Known.nothing,
             )
@@ -3580,7 +3639,7 @@ and uexp_to_info_map_core =
             | Invalid(_)
             | EmptyHole
             | MultiHole(_)
-            | ExplicitNonlabel => (unknown, Known.nothing, [])
+            | Many(_) | ExplicitNonlabel => (unknown, Known.nothing, [])
             };
           dot(
             ~cls=TupleProjection,
@@ -3650,7 +3709,7 @@ and uexp_to_info_map_core =
           let known =
             switch (l.term) {
             | Label(name) => Path.member(info_e1.known, name)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => Known.nothing
@@ -4386,6 +4445,21 @@ and uexp_to_info_map_core =
         m,
       );
 
+    | Import(source, body) =>
+      let (inner, bindings, marks, targets, finish, m) =
+        import_names(~ctx, ~ancestors=ancestors_inclusive, source, m);
+      let (body, body_elab, m) = go(~result, ~guide, ~ctx=inner, ~ana, body, m);
+      let (co_ctx, m) = finish(body.co_ctx, m);
+      let leave = leaving(~inner);
+      let elab_term = List.fold_right(bindings, ~init=body_elab, ~f=((p, def), body) =>
+        IdTagged.derived(~salt="import-let", Pat.rep_id(p), Let(p, def, body): Exp.term)
+      );
+      add(~elab_term,
+          ~elab_syn_ty=leave.typ(body.elab_syn_ty),
+          ~syn_ty=leave.typ(body.syn_ty),
+          ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave.typ),
+          ~known=leave.known(body.known), ~marks, ~co_ctx,
+          ~probe_targets=SubexpProbeTargets.union_all([targets, body.probe_targets]), m);
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
       let (b, m) = let_binding(~ctx, binder, def, m);
@@ -5754,6 +5828,19 @@ and uexp_to_info_map_core =
                 m,
               );
             };
+          | ModImport(source) =>
+            let (inner, bindings, marks, targets, finish, m) =
+              import_names(~ctx, ~ancestors, source, m);
+            let (c, m) = go_rest(~ctx=inner, ~siblings, m);
+            let (co_ctx, m) = finish(c.co_ctx, m);
+            let m = add_item(~ctx, ~marks, ~ty=None, ~co_ctx, ~scope_co_ctx=c.co_ctx, item, m);
+            let items = List.fold_right(bindings, ~init=c.items, ~f=((p, def), rest) => {
+              let local: Mod.t =
+                IdTagged.derived(~salt="import-item", Pat.rep_id(p), ModLet(p, def));
+              [Mod.local(local), ...rest];
+            });
+            ({...c, items, co_ctx,
+              probe_targets: SubexpProbeTargets.union_all([targets, c.probe_targets])}, m);
           | ModExp(e) =>
             /* A bare expression item is its expression: they share ids, the
                expression's info is the item's, and its parent is the
@@ -8515,7 +8602,7 @@ and resolved_utyp_to_info_map_once =
                 ]
               };
             | Label(_)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => []
@@ -8536,7 +8623,7 @@ and resolved_utyp_to_info_map_once =
                 [InvalidLabel(name, labels)],
               )
             | Label(_)
-            | ExplicitNonlabel
+            | Many(_) | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => (Lazy.from_val(labels), false, [])
@@ -8575,7 +8662,7 @@ and resolved_utyp_to_info_map_once =
     let marks =
       switch (label.term) {
       /* `_` leaves an entry unlabeled; it names nothing to project */
-      | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
+      | Many(_) | ExplicitNonlabel => [Mark.BadLabel(Label(label))]
       | Label(_)
       | Invalid(_)
       | EmptyHole
@@ -9437,6 +9524,7 @@ and mod_to_info_map =
     let (co_ctx_e, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     (CoCtx.union([co_ctx_mp, co_ctx_e]), Mod(m_term), add_mod_info(m));
+  | ModImport(e)
   | ModVal(_, e) =>
     let (co_ctx, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
@@ -9813,6 +9901,8 @@ and label_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
+      ~field: option(list(list(Mark.t)))=?,
+      ~projection=false,
       ~dot_labels: lazy_t(list(string))=lazy([]),
       ~labels_to_apply: lazy_t(list(string))=lazy([]),
       ~cls: option(Cls.t)=?,
@@ -9822,6 +9912,62 @@ and label_to_info_map =
     : (CoCtx.t, Label.t, Map.t) => {
   let (co_ctx, l_elab, marks, m): (CoCtx.t, Label.t, list(Mark.t), Map.t) =
     switch (l.term) {
+    | Many(ls) =>
+      let seen = Hash_set.create((module String));
+      let checks =
+        Option.value_or_thunk(field, ~default=() => List.map(ls, ~f=_ => []));
+      let (children, m) =
+        List.fold2_exn(
+          ls,
+          checks,
+          ~init=([], m),
+          ~f=((acc, m), child, marks) => {
+            let marks =
+              switch (Label.name(child)) {
+              | Some(name) when Hash_set.mem(seen, name) => [
+                  Mark.DuplicateLabel(name, Typ.temp(Label(name))),
+                ]
+              | Some(name) =>
+                Hash_set.add(seen, name);
+                marks;
+              | None => marks
+              };
+            let (co, elab, m) =
+              label_to_info_map(
+                ~only_type,
+                ~pending,
+                ~ctx,
+                ~ancestors=[Label.rep_id(l), ...ancestors],
+                ~probe_ids,
+                ~marks,
+                ~dot_labels,
+                ~projection=true,
+                ~cls?,
+                child,
+                m,
+              );
+            ([(co, elab), ...acc], m);
+          },
+        );
+      let (cos, ls) = List.unzip(List.rev(children));
+      let marks =
+        List.is_empty(ls)
+          ? [Mark.BadLabel(Label(l))] : [];
+      (
+        CoCtx.union(cos),
+        {
+          ...l,
+          term: Many(ls),
+        },
+        marks,
+        m,
+      );
+    | ExplicitNonlabel when projection => (
+        CoCtx.empty,
+        l,
+        [Mark.BadLabel(Label(l))],
+        m,
+      )
     | Label(_)
     | ExplicitNonlabel
     | EmptyHole => (CoCtx.empty, l, [], m)
@@ -9856,6 +10002,7 @@ and label_to_info_map =
     };
   let info =
     Info.InfoLabel({
+      warnings: [],
       user_term: l,
       cls: Option.value(cls, ~default=Cls.Label(Label.cls_of_term(l.term))),
       ctx,
@@ -9872,7 +10019,7 @@ and label_to_info_map =
       l_elab,
       add_missing_info(IdTagged.ids(l), info, m),
     )
-  | Label(_)
+  | Many(_) | Label(_)
   | ExplicitNonlabel
   | EmptyHole
   | Invalid(_) => (

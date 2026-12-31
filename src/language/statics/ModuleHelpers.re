@@ -88,7 +88,7 @@ let exported_names = (items: list(Mod.t)) => {
     ~f=(item: Mod.t, rest) => {
       let values =
         List.filter_map(
-          Mod.bound_names(item),
+          Mod.is_local(item) ? [] : Mod.bound_names(item),
           ~f=name => {
             let label = Mod.label(item, name);
             Option.some_if(first(Grammar.ValueRoot(label)), (name, label));

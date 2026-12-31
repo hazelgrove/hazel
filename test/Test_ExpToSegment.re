@@ -3157,6 +3157,9 @@ end|}),
       {|Module: with type alias|},
       {|{ type T = Int; let x = 1 }|},
     ),
+    roundtrip_test("Import a value", "import M.(a) in a"),
+    roundtrip_test("Import from a nested module", "import N.M.(a, T) in a : T"),
+    roundtrip_test("Import in a module", "{ import M.(a); let b = a }"),
     /* ModuleExp round-trip tests */
     roundtrip_test({|ModuleExp: basic|}, {|module M = { let x = 1 } in M|}),
     roundtrip_test(

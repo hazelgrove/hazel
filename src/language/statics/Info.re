@@ -218,6 +218,7 @@ type hyp = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
+  warnings: list(Warning.list_item),
   user_term: Label.t,
   cls: Cls.t,
   ctx: Ctx.t,
@@ -621,6 +622,7 @@ let is_error = (ci: t): bool =>
 let warnings_of: t => list(Warning.list_item) =
   fun
   | InfoExp({ warnings, _ })
+  | InfoLabel({ warnings, _ })
   | InfoPat({ warnings, _ }) => warnings
   | InfoTyp(_)
   | InfoTPat(_)
@@ -629,7 +631,6 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoSig(_)
   | InfoHyp(_)
   | InfoMPat(_)
-  | InfoLabel(_)
   | Secondary(_) => [];
 
 let is_warning = (ci: t): bool => !List.is_empty(warnings_of(ci));

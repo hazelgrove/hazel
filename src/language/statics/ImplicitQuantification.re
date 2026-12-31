@@ -72,6 +72,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Parens(_)
     | Projector(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => false
     }
   | Invalid(_)
@@ -116,6 +117,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => false
   };
 
@@ -276,6 +278,7 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -330,6 +333,7 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => []
   };
 
@@ -576,6 +580,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
+        | ModImport(_)
         | ModExp(_) => Names.union(names_in(Mod(item)), after)
         | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
         }
@@ -940,6 +945,7 @@ let example_instantiation =
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   switch (MatchedTyp.head(ctx, ana).term) {
@@ -1323,6 +1329,7 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => None
   };
 
@@ -1381,6 +1388,7 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
   | Parens(_)
   | Projector(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => continue(e)
   };
 

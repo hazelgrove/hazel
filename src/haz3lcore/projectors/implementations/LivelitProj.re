@@ -68,6 +68,7 @@ module Shape = {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   };

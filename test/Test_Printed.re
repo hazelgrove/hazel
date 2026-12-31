@@ -317,6 +317,7 @@ module Law = {
             | ModVal(_)
             | ModType(_)
             | ModExp(_)
+            | ModImport(_)
             | ModuleMod(_) => ()
             };
             continue(m);
@@ -1020,6 +1021,7 @@ module Law = {
       switch (e.term) {
       | Let(_)
       | TyAlias(_)
+      | Import(_)
       | ModuleExp(_) => true
       /* The generator draws no other form that ends in a body. */
       | _ => false

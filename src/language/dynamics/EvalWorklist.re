@@ -20,6 +20,7 @@ type shape =
 let shape_of = (exp: Exp.t): shape =>
   switch (Exp.term_of(exp)) {
   | Let(_, def, body)
+  | Import(def, body)
   | ModuleExp(_, def, body)
   | Seq(def, body) => Chain(Some(def), body)
   /* These elaborate to their body: no result ever arrives for their own id. */

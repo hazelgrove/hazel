@@ -647,6 +647,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
            submodule binding should have elaborated to ModLet. */
         | ModExp(_)
         | Invalid(_)
+        | ModImport(_)
         | ModuleMod(_) => stuck()
         }
       };
@@ -806,6 +807,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | TyAlias(_)
   | Test(_)
   | HintedTest(_)
+  | Import(_)
   | ModuleExp(_)
   | Deferral(_) => stuck()
   };

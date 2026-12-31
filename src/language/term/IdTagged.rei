@@ -387,6 +387,7 @@ module FreshGrammar: {
     let module_:
       (~ann: IdTag.t=?, list(Grammar.mod_t(IdTag.t))) =>
       Grammar.exp_t(IdTag.t);
+    let import: (~ann: IdTag.t=?, exp, exp) => exp;
     let module_exp:
       (
         ~ann: IdTag.t=?,
@@ -575,6 +576,7 @@ module FreshGrammar: {
     let mod_type:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.mod_t(IdTag.t);
+    let mod_import: (~ann: IdTag.t=?, exp) => mod_;
     let mod_exp:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.mod_t(IdTag.t);
     let module_mod:

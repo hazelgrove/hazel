@@ -239,6 +239,7 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_) => e
   };
 

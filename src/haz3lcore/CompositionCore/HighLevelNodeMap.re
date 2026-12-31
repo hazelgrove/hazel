@@ -77,6 +77,7 @@ module Utils = {
         switch (Exp.term_of(term)) {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
+        | Import(_)
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
         | Module(_) => Some(start_point)
         | _ => None
@@ -463,6 +464,7 @@ let rec build_children =
             | ModLet(_)
             | ModRenamed(_)
             | ModType(_)
+            | ModImport(_)
             | ModuleMod(_)
             | ModVal(_) =>
               switch (Id.Map.find(info_map, Mod.rep_id(item))) {

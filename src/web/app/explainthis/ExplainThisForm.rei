@@ -151,6 +151,7 @@ type example_id =
   | SigTypeAbstract1
   | SigType1
   | SigModule1
+  | ImportNames1
   | ModuleKeyword1
   | ModuleKeywordDecl1
   | ModuleDotTyp1
@@ -302,6 +303,7 @@ type form_id =
   | SigTypeAbstractDecl
   | SigTypeDecl
   | SigModuleDecl
+  | ImportNamesExp
   | ModuleKeywordExp
   | ModuleKeywordDecl
   | ModuleRefTyp

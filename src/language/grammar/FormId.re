@@ -142,6 +142,8 @@ type family =
      `type` starts bare and Segment.reopen_forms reads a following `=`. */
   | SigTypeAbstract
   | ModType
+  | Import
+  | ModImport
   | ModuleExp
   | ModuleMod
   | SigLet
@@ -261,6 +263,8 @@ let label_of_family: family => FormLabel.t =
   | ModLet => ["let", "="]
   | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
+  | Import => ["import", "in"]
+  | ModImport => ["import"]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]

@@ -367,6 +367,7 @@ and go_mod_items =
                 term: (ModVal(x, go(avoid, env, e)): Mod.term),
               },
             )
+          | ModImport(e) => (env, {...item, term: (ModImport(go(avoid, env, e)): Mod.term)})
           | ModExp(e) => (
               env,
               {

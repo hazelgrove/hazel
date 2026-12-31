@@ -1465,6 +1465,22 @@ let tests = (
         check(int, "highlight count at M.L", 1, overlay_count);
       },
     ),
+    test_case("An import and its use point to the module member", `Quick, () => {
+      let map = statics(parse_exp("module M = {let a = 1; let b = 2} in import M.(a, b) in a"));
+      let (binding, _) = Option.value_exn(find_var_binding(map, "a"));
+      let (_, use) = first("use", find_var_refs(map, "a"));
+      let ids = highlight_ids(map, use);
+      check(bool, "member", true, has_id(ids, binding));
+      check(int, "member, import and use", 3, List.length(ids));
+      switch (Statics.Map.warning_ids(map)) {
+      | [id] =>
+        switch (Statics.Map.lookup(id, map)) {
+        | Some(InfoLabel({user_term: {term: Label("b"), _}, _})) => ()
+        | _ => fail("expected a warning on b in the list")
+        }
+      | _ => fail("expected exactly one warning")
+      };
+    }),
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
     test_sig_module_binder_highlights_projection_label,

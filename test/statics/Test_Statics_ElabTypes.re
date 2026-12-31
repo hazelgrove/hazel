@@ -888,6 +888,7 @@ let rec type_of =
     /* See NOT LOOKED AT, above. */
     | TyAlias(_)
     | Use(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   /* A cast can give the whole a type even when its operand had none. */

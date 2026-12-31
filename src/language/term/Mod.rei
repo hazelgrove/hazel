@@ -6,6 +6,7 @@ type cls =
   | ModLet
   | ModType
   | ModExp
+  | ModImport
   | ModuleMod
   | ModVal;
 include (module type of TermBase.Mod);
@@ -41,6 +42,8 @@ let bound_names: t => list(string);
 let label: (t, string) => string;
 /* The labels of the members a binding item exports. */
 let labels: t => list(string);
+let local: t => t;
+let is_local: t => bool;
 let exported: t => list((string, TermBase.Typ.t));
 let with_exports: (list((string, TermBase.Typ.t)), t) => t;
 /* A single renamed item with its exported names. */

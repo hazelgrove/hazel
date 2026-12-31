@@ -1751,6 +1751,7 @@ let as_the_exact_one =
           | ModType(_) => true
           | ModLet(_)
           | ModRenamed(_)
+          | ModImport(_)
           | ModuleMod(_)
           | ModVal(_)
           | ModExp(_)
@@ -1898,9 +1899,89 @@ let shown_cases = (~short) => {
   );
 };
 
+/* Reuse the module model's definitions, shadowing, functions and nested
+   paths. Include one type and two distinct values even for a draw without
+   leaves, so order and splitting always have something to compare. */
+module Imports = {
+  let draw = {
+    open Gen;
+    let* d = gen_drawn;
+    let+ n = int_range(1, 9);
+    let leaves = List.map(d.leaves, ~f=((path, _)) => String.drop_prefix(path, 2));
+    let names =
+      List.map(leaves, ~f=path =>
+        String.take_while(path, ~f=c => !Char.equal(c, '(') && !Char.equal(c, '.'))
+      ) |> List.dedup_and_sort(~compare=String.compare);
+    let items =
+      Printf.sprintf("%s; type Number = Int; let first = %d; let second = 11", d.items, n);
+    let prefix = body =>
+      among(~z="3", d, "module Q = { " ++ items ++ " } in " ++ body);
+    let body = q =>
+      tuple([q ++ "first - " ++ q ++ "second", "(1 : " ++ q ++ "Number)",
+        ...List.map(leaves, ~f=path => q ++ path)]);
+    (prefix("IMPORT_BODY"), ["Number", "first", "second", ...names], body("Q."), body(""));
+  };
+
+  let header = names => "import Q.(" ++ String.concat(~sep=", ", names) ++ ") in ";
+  let observe = (prefix, body) => {
+    let text = String.substr_replace_first(prefix, ~pattern="IMPORT_BODY", ~with_=body);
+    let exp = parse_exp(text);
+    let (map, elab) = Statics.mk(CoreSettings.on, Lazy.force(builtins), exp);
+    check(list(string), text, [], Haz3lcore.ErrorPrint.all(map));
+    (Typ.pretty_print(elaborated_type(map, exp)), printed_with_ascriptions(evaluate(elab)));
+  };
+
+  let same = check(pair(string, string));
+  /* Writing the paths gives the same type and result. */
+  let paths = (expected, actual) => same("paths", expected, actual);
+  /* The written order cannot decide which member is meant. */
+  let order = (expected, actual) => same("reversed list", expected, actual);
+  /* One import for each part of a list has the same scope. */
+  let split = (expected, actual) => same("split list", expected, actual);
+  let holds = ((prefix, names, qualified, body)) => {
+    let run = observe(prefix);
+    let imported = run(header(names) ++ body);
+    paths(run(qualified), imported);
+    order(imported, run(header(List.rev(names)) ++ body));
+    let (left, right) = List.split_n(names, 2);
+    split(imported, run(header(left) ++ header(right) ++ body));
+    true;
+  };
+
+  let example = (text, expected) =>
+    test_case(text, `Quick, () => check(option(string), text, Some(expected), result_of(text)));
+  let marked = (text, expected) =>
+    test_case(text, `Quick, () => {
+      let (map, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(text));
+      let sites = Statics.Map.error_ids(map) |> List.map(~f=id =>
+        switch (Statics.Map.lookup(id, map)) {
+        | Some(InfoLabel({user_term: {term: Label(name), _}, _})) => name
+        | Some(InfoExp({user_term: {term: Var(name), _}, _})) => name
+        | Some(InfoExp({user_term: {term: Import(_), _}, _})) => "import"
+        | _ => "other"
+        }
+      );
+      check(list(string), text, expected, sites);
+    });
+
+  let tests = [
+    example("module M = { type T = Int; module T = { let n = 6 } } in import M.(T) in let x : T = T.n in x", "6"),
+    example("module M = {let x = 3} in module N = { import M.(x); let y = x + 1 } in N.y", "4"),
+    example("module M = {let x = 3; ?} in import M.(unknown, x) in x + 1", "4"),
+    example("module M = {type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x end", "7"),
+    marked("module M = {let x = 3} in import M.(x, bad) in x", ["bad"]),
+    marked("module M = {let x = 3} in import M.(x, x) in x", ["x"]),
+    marked("module M = {} in import M in 0", ["import"]),
+    marked("let m = 1 in import m.(x, y) in x + y", ["m"]),
+    marked("module M = {let x = 3} in module N = {import M.(x)} in N.x", ["x"]),
+  ] @ QuickAndSlow.law(~quick=2, ~count=70, "Imports agree with paths, reversal and splitting",
+       QCheck.make(draw, ~print=((prefix, names, _, body)) => prefix ++ header(names) ++ body), holds);
+};
+
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
+    Imports.tests,
     [
       test_case("The cast may permute all the named entries", `Quick, () =>
         ignore(

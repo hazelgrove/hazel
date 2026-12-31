@@ -129,6 +129,8 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (HintedTest, _) => ["hint a test %e end"]
   /* Module templates below already supply the optional ascription. */
   | (TypeAsc, MPat) => []
+  | (Import, _) => ["import M.(a, b) in %e"]
+  | (ModImport, _) => ["import M.(a, b)"]
   | (ModuleExp, _) => [
       "module %n = {%m} in %e",
       "module %n : %t = {%m} in %e",
@@ -137,6 +139,7 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
   | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
+  | (Comma | Parens, Label) => []
   | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]
   | (TupleLabeled, _) => ["(a = " ++ hole(out) ++ ")"]
   | (Comma, Exp | Pat | Typ | Drv(Pat)) => [

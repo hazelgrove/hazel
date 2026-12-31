@@ -317,6 +317,7 @@ rule raw_token =
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)
     | "\xe2\xa7\x96" {CONCAVE_HOLE} (* ⧖ concave-grout marker: an OPERATOR hole *)
     | "_" {WILD}
+    | "import" {IMPORT}
     | "use" {USE}
     | "fix" {FIX}
     | "typfun" {TYP_FUN}        (* value-level type abstraction *)

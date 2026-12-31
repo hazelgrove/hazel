@@ -41,7 +41,7 @@ let check_label =
     | None =>
       is_repeated ? [DuplicateLabel(name, Label(name) |> Typ.temp)] : []
     }
-  | ExplicitNonlabel
+  | Many(_) | ExplicitNonlabel
   | EmptyHole
   | Invalid(_)
   | MultiHole(_) => []
@@ -275,6 +275,7 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Use(_, e)
   | Seq(_, e)
   | Filter(_, e)
+  | Import(_,e)
   | ModuleExp(_, _, e) => [e]
   | Invalid(_)
   | EmptyHole
@@ -355,6 +356,7 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
+  | Import(_)
   | ModuleExp(_)
   | Parens(_)
   | Projector(_) => None
@@ -465,6 +467,7 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
+    | Import(_)
     | ModuleExp(_) => None
     };
   switch (Option.map(name, ~f=Ctx.lookup_value(ctx))) {
@@ -965,7 +968,7 @@ let match_entries =
   /* Its own error, if not one check_label sees */
   let malformed = (entry: TupleEntry.t('e)) =>
     switch (entry) {
-    | Labeled(_, { term: Invalid(_) | MultiHole(_), _ }, _) => true
+    | Labeled(_, { term: Many(_) | Invalid(_) | MultiHole(_), _ }, _) => true
     | Labeled(_, { term: Label(_) | ExplicitNonlabel | EmptyHole, _ }, _)
     | Unlabeled(_) => false
     };

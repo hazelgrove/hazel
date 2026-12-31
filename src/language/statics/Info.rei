@@ -150,6 +150,7 @@ type hyp = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
+  warnings: list(Warning.list_item),
   user_term: Label.t,
   cls: Cls.t,
   ctx: Ctx.t,

@@ -647,6 +647,7 @@ and exp =
   /* Stripped on print. */
   | DynamicErrorHole(exp, [@gen gen_ppx_error] string)
   | TyAlias(tpat, typ, exp)
+  | Import(exp, exp)
   | Use(typ, exp)
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
@@ -659,6 +660,7 @@ and mod_item =
   | ModItemExp(exp)
   /* The annotation on a nested module needs both this and AscMPat. */
   | [@weight 4] ModItemModule(mpat, exp)
+  | ModItemImport(exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
@@ -1054,6 +1056,15 @@ let rec gen_exp_sized =
   let gen_ident = gen_ident(~minimal_idents);
   let gen_label = gen_label(~minimal_idents);
 
+  let gen_import = {
+    let* root = gen_constructor_ident;
+    let+ names = list_size(int_range(1, 3), oneof([gen_ident, gen_constructor_ident]));
+    let labels = List.map(names, ~f=name => Label(name));
+    Dot(Constructor(root, None), ParenExp(switch (labels) {
+      | [l] => l
+      | _ => TupleExp(labels)
+    }));
+  };
   let gen_pat_sized = n => gen_pat_sized(~with_makers, ~minimal_idents, n);
   let gen_typ_sized = n => gen_typ_sized(~with_makers, ~minimal_idents, n);
   let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
@@ -1156,6 +1167,11 @@ let rec gen_exp_sized =
             let* t = gen_typ_sized((n - 1) / 2);
             let+ e = self((n - 1) / 2);
             Use(t, e);
+          },
+          {
+            let* source = gen_import;
+            let+ body = self(n - 1);
+            Import(source, body);
           },
           {
             let* p = gen_pat_sized((n - 1) / 3);
@@ -1328,6 +1344,7 @@ let rec gen_exp_sized =
                           let+ e = self(size / 2);
                           ModItemModule(mp, e);
                         },
+                        map(e => ModItemImport(e), gen_import),
                       ]),
                   sizes,
                 ),
@@ -2112,6 +2129,8 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_typ(t);
             return(TyAlias(tpat, shrunk, e));
           }
+        | Import(source, e) =>
+          return(e) <+> (shrink_exp(e) >|= (e => Import(source, e)))
         | Use(t, e) =>
           return(e)
           <+> {
@@ -2161,6 +2180,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
                 fun
                 | ModItemLet(_, e)
                 | ModItemExp(e)
+                | ModItemImport(e)
                 | ModItemModule(_, e) => Some(e)
                 | ModItemType(_) => None,
               items,
@@ -2191,6 +2211,7 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
         | ModItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
         | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
+        | ModItemImport(e) => shrink_exp(e) >|= ((e: exp) => ModItemImport(e))
         | ModItemModule(mp, e) =>
           shrink_exp(e)
           >|= ((e: exp) => ModItemModule(mp, e))

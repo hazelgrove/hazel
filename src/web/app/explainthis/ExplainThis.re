@@ -878,6 +878,7 @@ let decide =
     switch (cls) {
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
+    | Mod(ModImport) => message_single(ImportExp.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
     | Mod(ModExp) =>
       Prose(
@@ -948,7 +949,7 @@ let decide =
         ),
       )
     | (Label(name), _) => get_message(LabelTerm.labels(name))
-    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+    | (Invalid(_) | EmptyHole | MultiHole(_) | Many(_) | ExplicitNonlabel, _) =>
       Prose(Cls.show(cls))
     }
   | Some(InfoExp({ user_term: term, cls, _ })) =>
@@ -1601,6 +1602,7 @@ let decide =
           ? get_message(TerminalExp.var_exps(v))
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
+      | Import(_) => message_single(ImportExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
       | Projector(_, e) => get_message_exp(e.term)
       };

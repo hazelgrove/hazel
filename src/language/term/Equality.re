@@ -609,6 +609,8 @@ let equality_with =
     | (Module(items1), Module(items2)) =>
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
+    | (Import(s, b), Import(t, c)) => exp'(s,t) && exp'(b,c)
+    | (Import(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
       let (mp1, def1) =
         exp_alpha ? SugaredLet.desugar_module(mp1, def1) : (mp1, def1);
@@ -837,6 +839,8 @@ let equality_with =
            (alphas_exp, Alphas.combine(alphas_typ', alphas_typ))
          )
     | (ModType(_, _), _) => None
+    | (ModImport(e1), ModImport(e2)) => binds_nothing(exp'(e1,e2))
+    | (ModImport(_), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
@@ -1428,7 +1432,7 @@ let equality_with =
           _,
           {
             term:
-              ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
+              Many(_) | ExplicitNonlabel | Label(_) | Invalid(_) | EmptyHole |
               MultiHole(_),
             _,
           },
@@ -1461,6 +1465,9 @@ let equality_with =
       true
     | (Label(s1), Label(s2)) => String.equal(s1, s2)
     | (Label(_), _) => false
+    | (Many(xs), Many(ys)) =>
+      List.equal(label(alphas_exp, alphas_typ), xs, ys)
+    | (Many(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (ExplicitNonlabel, _) => false
     | (EmptyHole, EmptyHole) => true

@@ -136,6 +136,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
             |> find_in_let(name, MPat.to_pat(mp), def)
             |> find_fn(name, def)
           | ModVal(_, def)
+          | ModImport(def)
           | ModExp(def) => acc |> find_fn(name, def)
           | ModType(_, _)
           | Invalid(_)
@@ -145,6 +146,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
       ~init=l,
       items,
     )
+  | Import(s, body) => l |> find_fn(name, s) |> find_fn(name, body)
   | ModuleExp(mp, def, body) =>
     l
     |> find_in_let(name, MPat.to_pat(mp), def)
@@ -234,6 +236,7 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | Projector(_, u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
+  | Import(_,u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u) => visit(u)
@@ -314,6 +317,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Test(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
+  | Import(_,u)
   | Use(_, u)
   | Asc(u, _)
   | Filter(_, u)

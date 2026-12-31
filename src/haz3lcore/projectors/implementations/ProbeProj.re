@@ -1167,7 +1167,7 @@ let call_arg_row =
     )
   | Labeled(
       _,
-      { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+      { term: Many(_) | Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
       _,
     ) => (
       None,
