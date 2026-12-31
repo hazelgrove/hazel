@@ -17,8 +17,8 @@ open Poly;
  */
 
 /* Helper to get all samples from evaluated code with probes */
-let get_all_samples = (code: string): list(Sample.t) => {
-  let (_term, elaborated, _info_map, targets) = parse_with_probes(code);
+let samples_with_statics = (code: string) => {
+  let (_term, elaborated, info_map, targets) = parse_with_probes(code);
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
@@ -26,8 +26,10 @@ let get_all_samples = (code: string): list(Sample.t) => {
       elaborated,
     );
   let probes = EvaluatorState.get_probes(state);
-  Id.Map.to_alist(probes) |> List.concat_map(~f=snd);
+  (info_map, Id.Map.to_alist(probes) |> List.concat_map(~f=snd));
 };
+
+let get_all_samples = code => snd(samples_with_statics(code));
 
 /* Show call stack for debugging */
 let show_call_stack = (cs: CallStack.t): string =>
@@ -353,17 +355,7 @@ let step_into_frame_tests = [
         | Some(_) => "NonExpInfo"
         };
       let check_resolves = (label, code) => {
-        let (_term, elaborated, info_map, targets) = parse_with_probes(code);
-        let (_, state) =
-          Evaluator.evaluate(
-            ~eval_info=EvalInfo.of_targets(targets),
-            ~env=Builtins.env_init,
-            elaborated,
-          );
-        let samples =
-          EvaluatorState.get_probes(state)
-          |> Id.Map.to_alist
-          |> List.concat_map(~f=snd);
+        let (info_map, samples) = samples_with_statics(code);
         let dump =
           List.map(
             ~f=

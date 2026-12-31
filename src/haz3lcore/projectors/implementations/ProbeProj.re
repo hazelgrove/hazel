@@ -1090,47 +1090,17 @@ let get_fn_name_from_statics =
   | _ => None
   };
 
-let get_arg_var_info =
-    (statics: Language.Statics.Info.t): list(option(string)) => {
-  let rec extract_var = (e: Exp.t): option(string) =>
-    switch (e.term) {
-    | Var(name) => Some(name)
-    | Parens(inner) => extract_var(inner)
-    | _ => None
-    };
-  switch (statics) {
-  | InfoExp({ user_term: { term: Ap(_, _, arg), _ }, _ }) =>
-    switch (arg.term) {
-    | Var(name) => [Some(name)]
-    | Parens(inner) => [extract_var(inner)]
-    /* The argument value has its labeled entries in the function's order,
-       not as written, so a written name is shown only for an entry
-       matched by position */
-    | Tuple(elements) =>
-      List.map(
-        elements,
-        ~f=
-          fun
-          | Unlabeled(e) => extract_var(e)
-          | Labeled(_) => None,
-      )
-    | _ => [None]
-    }
-  | _ => []
-  };
-};
-
 let fn_header = (fn_name: string): list(Node.t) => [
   Node.span(~attrs=[Attr.classes(["fn-name"])], [Node.text(fn_name)]),
   Node.span(~attrs=[Attr.classes(["paren"])], [Node.text("(")]),
 ];
 
 let arg_row =
-    (~var_info: option(string), ~is_last: bool, rendered: Node.t): Node.t =>
+    (~label: option(string), ~is_last: bool, rendered: Node.t): Node.t =>
   div(
     ~attrs=[Attr.classes(["call-arg-row"])],
     (
-      switch (var_info) {
+      switch (label) {
       | Some(name) => [
           Node.span(
             ~attrs=[Attr.classes(["arg-name"])],
@@ -1152,15 +1122,11 @@ let arg_row =
     ),
   );
 
-/* The name beside a call argument's row, and the value in it. A labeled
-   argument shows its label where a positional one shows its parameter's
-   name (var_info); a label not known yet shows as written, inside its
-   one-entry tuple. */
-let call_arg_row =
-    (~var_info: option(string), elem: TupleEntry.t(Exp.t))
-    : (option(string), Exp.t) =>
+/* Only the evaluated entry names a row. Elaboration can move labeled
+   arguments past positional ones. Keep an unfinished label with its value. */
+let call_arg_row = (elem: TupleEntry.t(Exp.t)): (option(string), Exp.t) =>
   switch (elem) {
-  | Unlabeled(v) => (var_info, v)
+  | Unlabeled(v) => (None, v)
   | Labeled(_, { term: Label(name), _ }, v) => (
       Some(Token.quote_label_when_necessary(name)),
       v,
@@ -1180,7 +1146,6 @@ let sample_call_display =
   switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
   | (Some(arg_val), Some(fn_name)) =>
     let length = dropdown_value_width;
-    let arg_var_info = get_arg_var_info(ctx.statics);
     let render_exp = (exp: Exp.t) => {
       let (seg, _) = abbreviated_seg_of(ctx.utility, length, exp);
       view_seg(~text_only=false, seg);
@@ -1204,13 +1169,9 @@ let sample_call_display =
           List.mapi(
             elements,
             ~f=(i, elem) => {
-              let (var_info, value) =
-                call_arg_row(
-                  ~var_info=Option.join(List.nth(arg_var_info, i)),
-                  elem,
-                );
+              let (label, value) = call_arg_row(elem);
               arg_row(
-                ~var_info,
+                ~label,
                 ~is_last=i == num_elems - 1,
                 render_exp(value),
               );
@@ -1228,23 +1189,10 @@ let sample_call_display =
             @ arg_rows,
           ),
         ];
-      | _ =>
-        let var_label =
-          switch (arg_var_info) {
-          | [Some(name)] => [
-              Node.span(
-                ~attrs=[Attr.classes(["arg-name"])],
-                [Node.text(name)],
-              ),
-              Node.text(" = "),
-            ]
-          | _ => []
-          };
-        [
+      | _ => [
           div(
             ~attrs=[Attr.classes(["call-display"])],
             fn_header(fn_name)
-            @ var_label
             @ [
               render_exp(arg_exp),
               Node.span(
@@ -1253,31 +1201,14 @@ let sample_call_display =
               ),
             ],
           ),
-        ];
+        ]
       }
     };
   | _ => []
   };
 
-let filtered_env_entries =
-    (~filter_vars: list(string), sample: Sample.t): list(Sample.Env.entry) =>
-  sample.env
-  |> ListUtil.dedup
-  |> Sample.Env.remove_opaques
-  |> List.filter(~f=(en: Sample.Env.entry) =>
-       !List.mem(filter_vars, en.binding.name, ~equal=String.equal)
-     );
-
-/* Variable bindings. filter_vars: names already shown in the call display. */
-let sample_environment =
-    (
-      ctx: probe_ctx,
-      ~filter_vars: list(string)=[],
-      view_seg,
-      sample: Sample.t,
-    )
-    : list(Node.t) => {
-  let elems = filtered_env_entries(~filter_vars, sample);
+let sample_environment = (ctx: probe_ctx, view_seg, sample: Sample.t) => {
+  let elems = sample.env |> ListUtil.dedup |> Sample.Env.remove_opaques;
   List.is_empty(elems)
     ? []
     : [
@@ -1304,10 +1235,6 @@ let hide_env = (statics: Language.Statics.Info.t): bool =>
 let sample_context_sections =
     (ctx: probe_ctx, ~include_rich: bool=true, view_seg, sample: Sample.t)
     : (bool, bool, list(Node.t)) => {
-  let filter_vars =
-    List.filter_map(~f=Fun.id, get_arg_var_info(ctx.statics));
-  let env_elems = filtered_env_entries(~filter_vars, sample);
-  let has_env = !List.is_empty(env_elems);
   let has_call = Option.is_some(sample.args);
   let primary =
     sample_primary_actions(
@@ -1317,7 +1244,8 @@ let sample_context_sections =
       sample,
     );
   let call_display = sample_call_display(ctx, view_seg, sample);
-  let env = sample_environment(ctx, ~filter_vars, view_seg, sample);
+  let env = sample_environment(ctx, view_seg, sample);
+  let has_env = !List.is_empty(env);
   /* Emit no nodes when empty so the caller suppresses the whole menu. */
   let nodes =
     List.is_empty(primary)
