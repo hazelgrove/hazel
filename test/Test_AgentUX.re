@@ -1928,14 +1928,13 @@ let chat_system_tests = {
       "ChatSystem.delete_chat: deleting the last chat leaves current in place",
       `Quick,
       () => {
-        let sys = two_chats();
-        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
-        let sys' = ChatSystem.Utils.delete_chat(first, sys);
-        let sys'' = ChatSystem.Utils.delete_chat(sys.current, sys');
+        let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+        let after = ChatSystem.Utils.delete_chat(sys.current, sys);
+        check_bool("no chats remain", true, Id.Map.is_empty(after.chat_map));
         check_bool(
           "current stays when nothing remains",
           true,
-          Id.equal(sys''.current, sys.current),
+          Id.equal(after.current, sys.current),
         );
       },
     ),
