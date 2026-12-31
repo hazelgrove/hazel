@@ -6404,14 +6404,15 @@ and upat_to_info_map =
         switch (Ctx.lookup_var(bound, name)) {
         | None => ([use, ...free], m)
         | Some({ id, _ }) =>
-          let m =
-            switch (Id.Map.find(m, id)) {
-            | Some(Info.InfoPat(info)) =>
-              let co_ctx = CoCtx.union([[use], info.co_ctx]);
-              let warnings =
-                List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
-                  !String.equal(name, x)
-                );
+          /* The binding site records the use. Each singleton lift moves
+             its warning to the enclosing pattern, up to the written one. */
+          let rec record_use = (info: Info.pat, m) => {
+            let co_ctx = CoCtx.union([[use], info.co_ctx]);
+            let warnings =
+              List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
+                !String.equal(name, x)
+              );
+            let m =
               add_info(
                 Pat.info_ids(info.user_term),
                 InfoPat({
@@ -6421,6 +6422,25 @@ and upat_to_info_map =
                 }),
                 m,
               );
+            let site = Pat.rep_id(info.user_term);
+            switch (Map.parent_ci_of(m, site)) {
+            | Some(
+                InfoPat(
+                  {
+                    label_inference:
+                      Some(SingletonLabelInference({ pre_labeled_info, _ })),
+                    _,
+                  } as parent,
+                ),
+              )
+                when Id.equal(Pat.rep_id(pre_labeled_info.user_term), site) =>
+              record_use(parent, m)
+            | _ => m
+            };
+          };
+          let m =
+            switch (Id.Map.find(m, id)) {
+            | Some(Info.InfoPat(info)) => record_use(info, m)
             | _ => m
             };
           (free, m);

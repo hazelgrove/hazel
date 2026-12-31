@@ -12,13 +12,21 @@ let unused_by = (key, s: Statics.Map.t) =>
 let unused_warnings = s =>
   unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
 
-let check_unused = (name, input, expected_unused) =>
+let check_unused = (~valid=false, name, input, expected_unused) =>
   test_case(
     name,
     `Quick,
     () => {
       let exp = parse_exp(input);
       let s = statics(exp);
+      if (valid) {
+        check(
+          list(testable_issue),
+          input,
+          [],
+          List.map(errors(s), ~f=((_, ms)) => Marks(ms)),
+        );
+      };
       let actual = unused_warnings(s);
       let expected = List.sort(~compare=String.compare, expected_unused);
       check(list(string), name, expected, actual);
@@ -408,6 +416,16 @@ let binding_cases: list(binding_case) = {
         body,
       ),
     ),
+    /* Only the next parameter's type can use the lifted binding. */
+    binds(
+      Printf.sprintf(
+        "let _ : ((%s={type T=Int}), Int) -> ? = fun (%s, y : %s) -> %s in 0",
+        var,
+        var,
+        used ? var ++ ".T" : "Int",
+        has_hole ? "(y, ?)" : "y",
+      ),
+    ),
     binds(Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body)),
     binds(Printf.sprintf("module N = { let n(%s) = %s } in N", var, body)),
     binds(Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body)),
@@ -461,6 +479,24 @@ let tests = (
       "a tuple sibling names a module in a type",
       "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",
       [],
+    ),
+    check_unused(
+      ~valid=true,
+      "a sibling type uses a lifted parameter",
+      "let _ : ((m={type T=Int}), Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
+    check_unused(
+      ~valid=true,
+      "a sibling type uses a twice lifted parameter",
+      "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
+    check_unused(
+      ~valid=true,
+      "an unused twice lifted parameter warns once",
+      "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : Int) -> x in 0",
+      ["m"],
     ),
     check_unused(
       "a list sibling names a module in a type",
