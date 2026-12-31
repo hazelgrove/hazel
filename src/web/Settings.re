@@ -641,51 +641,9 @@ module Update = {
          ~scroll=Never,
          ~historic=
            switch (action) {
+           /* Only opening or closing the stepper settings is outside history. */
            | Evaluation(ShowSettings) => false
-           | Evaluation(
-               ShowRecord | ForceShowRecord | EnableProof | ShowCaseClauses |
-               ShowFnBodies |
-               ShowAscriptionSteps |
-               ShowAscriptions |
-               ShowCaseSteps |
-               ShowFixpoints |
-               ShowLookups |
-               ShowFilters |
-               ShowHiddenSteps |
-               ProjectTables,
-             )
-           | Captions
-           | SecondaryIcons
-           | Statics
-           | Dynamics
-           | ProbeAll
-           | IncrementalEval
-           | AutoReindent
-           | FormatShortcut(_)
-           | SelectionChunkiness
-           | Assist
-           | Elaborate
-           | Benchmark
-           | ContextInspector
-           | InstructorMode
-           | ShowLogPanel
-           | ShowDebugPanel
-           | Sidebar(_)
-           | ExplainThis(_)
-           | DisplayWarnings
-           | ShowImplicitQuantifiers
-           | FlipAnimations
-           | CompletionDisplay(_)
-           | AutoprobeMode
-           | SetAutoprobe(_)
-           | SampleStickyInPlace
-           | ToggleLineNumbers
-           | ToggleRelativeLineNumbers
-           | CapUndoStack
-           | ShowRowLines
-           | ShowIncrementalDeco
-           | SetShortcutOverrides(_)
-           | SimpleIndication => true
+           | _ => true
            },
        );
   };

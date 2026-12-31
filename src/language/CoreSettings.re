@@ -55,8 +55,8 @@ type t = {
   dynamics: bool,
   probe_all: bool,
   /* Reuse the previous evaluation's cache. Off forces every evaluation
-     from scratch. When on, the main-thread path always reuses; the worker
-     additionally reuses only for large or expensive programs (see
+     from scratch. When on, the main thread offers the previous cache.
+     The worker considers reuse only for large or expensive programs (see
      WorkerServer.wants_incremental). */
   incremental_eval: bool,
   /* Completion-triggered local re-indentation (experimental) */

@@ -42,7 +42,75 @@ let old_blob = () => {
   );
 };
 
+let switch_action = settings => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = Globals.Model.init(~settings, ());
+  let actions = ref([]);
+  let globals = {
+    ...globals,
+    live: {
+      ...globals.live,
+      settings_filter: "Incremental evaluation",
+    },
+    inject_global: action =>
+      Ui_effect.of_sync_fun(() => actions := [action, ...actions^], ()),
+  };
+  let panel =
+    SettingsPanel.view(~globals, ~editors_inject=_ => Ui_effect.Ignore)
+    |> H.unsafe_convert_exn;
+  let button = H.select_first_exn(panel, ~selector=".settings-toggle");
+  check(
+    string,
+    "switch label",
+    "Incremental evaluation",
+    H.inner_text(H.select_first_exn(button, ~selector=".settings-name")),
+  );
+  H.trigger(button, ~event_name="onclick", ~extra_fields=[]);
+  switch (actions^) {
+  | [Globals.Action.Set(action)] => action
+  | _ => fail("expected one settings action")
+  };
+};
+
+let incremental_switch = () => {
+  let initial = Settings.Model.init;
+  let toggle = settings =>
+    Settings.Update.update(
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
+      ~action=switch_action(settings),
+      ~settings,
+    ).
+      model;
+  let off = toggle(initial);
+  check(bool, "on by default", true, initial.core.incremental_eval);
+  check(
+    bool,
+    "only incremental evaluation changed",
+    true,
+    Poly.equal(
+      {
+        ...initial,
+        core: {
+          ...initial.core,
+          incremental_eval: false,
+        },
+      },
+      off,
+    ),
+  );
+  check(
+    bool,
+    "second click restores settings",
+    true,
+    Poly.equal(initial, toggle(off)),
+  );
+};
+
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("Incremental evaluation switch", `Quick, incremental_switch),
+    test_case("settings saved before the panel load", `Quick, old_blob),
+  ],
 );

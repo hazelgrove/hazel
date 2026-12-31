@@ -521,38 +521,22 @@ module IncrementalSetting = {
   let sync = (~incremental_eval, model, term) =>
     Model.latest_incr_eval(calculate(~incremental_eval, model, term));
 
-  /* With reuse off an edit replays no entry, but still records a fresh cache. */
-  let from_scratch = (cache: EvaluatorState.incr_eval) =>
-    Id.Map.is_empty(cache.reused) && !IncrEval.is_empty(cache);
+  /* With reuse off the cache records the edited literal and no reuse marks. */
+  let from_scratch = (term, cache: EvaluatorState.incr_eval) => {
+    let edited = Test_Evaluator_Incremental.nth_top_level_rhs(1, term);
+    Id.Map.is_empty(cache.reused)
+    && Option.exists(
+         Id.Map.find(cache.entries, Exp.rep_id(edited)), ~f=entry =>
+         Exp.fast_equal(entry.value, edited)
+       );
+  };
 
   /* The unchanged first binding makes this edit reusable on both paths. */
   let respects_setting = (run, model, term) => {
     let on: EvaluatorState.incr_eval =
       run(~incremental_eval=true, model, term);
     !Id.Map.is_empty(on.reused)
-    && from_scratch(run(~incremental_eval=false, model, term));
-  };
-
-  let toggle = settings =>
-    Web.Settings.Update.update(
-      ~mode=Scratch,
-      ~tutorial_reference_available=false,
-      ~action=IncrementalEval,
-      ~settings,
-    ).
-      model;
-
-  let test_toggle = () => {
-    let initial = Web.Settings.Model.init;
-    let off = toggle(initial);
-    check(bool, "on by default", true, initial.core.incremental_eval);
-    check(bool, "off after one click", false, off.core.incremental_eval);
-    check(
-      bool,
-      "second click restores settings",
-      true,
-      Poly.equal(initial, toggle(off)),
-    );
+    && from_scratch(term, run(~incremental_eval=false, model, term));
   };
 
   let program = defs => "let keep = 10 + 1 in " ++ Programs.source_of(defs);
@@ -672,11 +656,6 @@ let tests = (
       "an edit during an evaluation: marks and cache",
       `Quick,
       test_superseded_evaluation,
-    ),
-    test_case(
-      "Incremental evaluation toggle",
-      `Quick,
-      IncrementalSetting.test_toggle,
     ),
   ]
   @ IncrementalSetting.law,
