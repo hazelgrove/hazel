@@ -101,7 +101,7 @@ let color_unary = (name, f): BuiltinsUtil.fn => {
   imp:
     binary((d1, d2) => {
       let-unbox amount = (Atom(Float), d2);
-      C.of_exp(d1) |> Option.map(~f=c => C.exp_of(f(c, amount)));
+      C.of_exp(d1) |> Option.map(~f=c => Ok(C.exp_of(f(c, amount))));
     }),
   custom_statics: None,
 };
@@ -135,7 +135,7 @@ let builtins: list(BuiltinsUtil.fn) = [
       binary((d1, d2) => {
         let-unbox a = (Atom(Float), d2);
         C.of_exp(d1)
-        |> Option.map(~f=c => C.exp_of(C.Fade(c, clamp(0., 100., a))));
+        |> Option.map(~f=c => Ok(C.exp_of(C.Fade(c, clamp(0., 100., a)))));
       }),
     custom_statics: None,
   },
@@ -148,7 +148,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     arg: ty,
     ret: Atom(Float),
     imp: d =>
-      C.of_exp(d) |> Option.map(~f=c => Fresh.Exp.float(lightness(c))),
+      C.of_exp(d) |> Option.map(~f=c => Ok(Fresh.Exp.float(lightness(c)))),
     custom_statics: None,
   },
   {
@@ -159,7 +159,7 @@ let builtins: list(BuiltinsUtil.fn) = [
       ternary((d1, d2, d3) => {
         let-unbox t = (Atom(Float), d3);
         switch (C.of_exp(d1), C.of_exp(d2)) {
-        | (Some(c1), Some(c2)) => Some(C.exp_of(mix(c1, c2, t)))
+        | (Some(c1), Some(c2)) => Some(Ok(C.exp_of(mix(c1, c2, t))))
         | _ => None
         };
       }),

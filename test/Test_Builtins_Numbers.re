@@ -6,8 +6,19 @@ open IdTagged.FreshGrammar.Exp;
 let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
 let expect = (name, arg, value) =>
   evaluation_test(name, value, call(name, arg));
+/* A failed builtin keeps the direction and the operands of its call. */
 let stopped = (name, arg, err) =>
-  expect(name, arg, dynamic_error_hole(call(name, arg), err));
+  List.iter(
+    [Operators.Forward, Reverse],
+    ~f=dir => {
+      let op = ap(dir, builtin_fun(name), arg);
+      evaluation_test(
+        name ++ " keeps the failed call",
+        dynamic_error_hole(op, err),
+        op,
+      );
+    },
+  );
 
 let integers = {
   let signed = QCheck.gen(Test_Atom.short_digits);
@@ -32,14 +43,16 @@ let zero_divisors = QuickAndSlow.aim(~minimum=10, "zero divisors");
 /* Euclidean residue is truncating remainder adjusted into [0, |divisor|). */
 let euclidean = (x, y) => {
   let args = tuple([big_int(x), big_int(y)]);
-  let result =
-    if (Bigint.equal(y, Bigint.zero)) {
-      dynamic_error_hole(call("int_mod", args), DivideByZero);
-    } else {
-      let r = Bigint.rem(x, y);
-      big_int(Bigint.(r < zero) ? Bigint.(r + abs(y)) : r);
-    };
-  expect("int_mod", args, result);
+  if (Bigint.equal(y, Bigint.zero)) {
+    stopped("int_mod", args, DivideByZero);
+  } else {
+    let r = Bigint.rem(x, y);
+    expect(
+      "int_mod",
+      args,
+      big_int(Bigint.(r < zero) ? Bigint.(r + abs(y)) : r),
+    );
+  };
 };
 
 /* Magnitude removes only the sign and natural subtraction stops at zero. */
