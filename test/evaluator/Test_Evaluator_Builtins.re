@@ -35,6 +35,8 @@ let check_float_slide = (text, probes: Sample.Map.t) => {
     Id.Map.data(probes)
     |> List.concat
     |> List.map(~f=(s: Sample.t) => s.value.term);
+  /* Both counts select exact probe results. Any other term, including a
+     future constructor, is neither a DivideByZero hole nor a string atom. */
   let errors =
     List.count(
       values,
