@@ -19,9 +19,10 @@ program or edit has the shape, add the shape there: every law gains it.
 The specialized generators keep inputs or relationships that these laws need.
 
 - `Test_DynamicType` puts a terminating expression from `QCheck_Util.gen_program`
-  behind a parameter with a type hole. Filling the hole with the dynamic type
-  keeps the marks, result and visible blame for any failed cast. Its printing
-  law asks both readers to recover nested types containing both spellings.
+  behind a parameter with a type hole. Filling ordinary annotation holes keeps
+  marks, result syntax up to that edit (including constructor types) and the
+  operand positions of visible cast failures. The edit skips module receivers.
+  Both readers must recover mixed types from editor and diagnostic text.
 - `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
   on terms.
 - `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.

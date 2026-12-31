@@ -445,8 +445,7 @@ let displayed_errors = (editor: Web.CodeSelectable.Model.t) => {
 };
 
 /* Ask for the marks only after deciding what failed independently. */
-let classify = (~probe=false, info, e) => {
-  let observed = Final.observe(~probe, info, e);
+let classify_observed = (~probe=false, info, e, observed: Final.observation) => {
   switch (observed.required) {
   | [] => observed.status
   | [_, ..._] =>
@@ -462,6 +461,9 @@ let classify = (~probe=false, info, e) => {
     Final.classify(~shown=displayed_errors(result_editor(e)), observed);
   };
 };
+
+let classify = (~probe=false, info, e) =>
+  classify_observed(~probe, info, e, Final.observe(~probe, info, e));
 
 /* A test steps to (), so check each report against the return from that call. */
 let test_results = (~complete, info, state) => {

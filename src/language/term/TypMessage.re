@@ -197,11 +197,12 @@ and print_written_label = (l: Label.t): string =>
 and print_written_entry = (entry: TupleEntry.t(t)): string =>
   switch (entry) {
   | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
-  /* `(?)` takes no label, and `?` may. */
+  /* Parentheses prevent an unknown from taking a label. */
   | Unlabeled(t)
       when
         written_unknown(strip_wrappers(t))
-        && TupleEntry.type_is_closed(entry) => "(?)"
+        && TupleEntry.type_is_closed(entry) =>
+    "(" ++ print_written(t) ++ ")"
   | Unlabeled(t) => print_written(t)
   };
 
