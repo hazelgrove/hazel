@@ -49,6 +49,100 @@ let differ = (name, a, b) =>
     check(bool, "hash apart", false, Poly.equal(hash(a), hash(b)))
   );
 
+let variable = name => t(Var(TyVar.of_written(name)));
+
+let applied = arg => t(TypParamAp(variable("R"), arg));
+
+/* Repeating an application across a release should leave only one key
+   for it in each scope. */
+let application_counts = named => {
+  let count = ctx => {
+    ignore(Typ.normalize(ctx, applied(ty_int())));
+    Typ.cached_applications(ctx);
+  };
+  (count(Ctx.empty), count(named));
+};
+
+/* A variable crossing the combined name limit must get a fresh number
+   on the next run. Live types and copies must still agree. */
+let start_over = (what, run: unit => unit) =>
+  test_case(
+    what ++ " forgets the names of a long session",
+    `Quick,
+    () => {
+      TypHash.start_over();
+      let named =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("T"),
+          Id.mk(),
+          ty_int(),
+        );
+      let counts = application_counts(named);
+      check(int, "applications in new scope", 1, snd(counts));
+      check(pair(int, int), "same run", counts, application_counts(named));
+      let site = Sig.fresh(EmptyHole);
+      let signature = () => t(Sig(Closed(ClosedSig.of_items([site]))));
+      let original = signature();
+      let cast = ty => Option.value_exn(Typ.hash_for_cast(ty));
+      let old_cast = cast(original);
+      for (i in TypHash.names_known() to TypHash.names_kept - 1) {
+        ignore(TypHash.of_string(what ++ Int.to_string(i)));
+      };
+      TypHash.start_over();
+      check(
+        int,
+        "keep exactly the limit",
+        TypHash.names_kept,
+        TypHash.names_known(),
+      );
+      let name = what ++ "Overflow";
+      let before = variable(name);
+      let old_hash = hash(before);
+      check(
+        int,
+        "count the variable",
+        TypHash.names_kept + 1,
+        TypHash.names_known(),
+      );
+      run();
+      check(bool, "few", true, TypHash.names_known() < TypHash.names_kept);
+      check(
+        pair(int, int),
+        "after release",
+        (1, 1),
+        application_counts(named),
+      );
+      let after = hash(before);
+      check(
+        triple(int, int, int),
+        "same site",
+        cast(original),
+        cast(signature()),
+      );
+      check(
+        bool,
+        "fresh site number",
+        false,
+        Poly.equal(old_cast, cast(original)),
+      );
+      check(
+        triple(int, int, int),
+        "hash alike",
+        after,
+        hash(variable(name)),
+      );
+      check(
+        bool,
+        "fresh numbers after reset",
+        false,
+        Poly.equal(old_hash, after),
+      );
+    },
+  );
+
+let one = () => Exp.fresh(Atom(Int(Bigint.one)));
+
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
@@ -199,9 +293,7 @@ let remembered_is_direct =
   );
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
-let variable = name => t(Var(TyVar.of_written(name)));
 let abs = p => t(TypAbs(p, variable("a")));
-let applied = arg => t(TypParamAp(variable("R"), arg));
 let family = arg => {
   let body =
     sum([
@@ -552,6 +644,14 @@ let tests = (
         };
         check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
       },
+    ),
+    start_over("a check", () =>
+      ignore(
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), one()),
+      )
+    ),
+    start_over("an evaluation", () =>
+      ignore(Evaluator.evaluate(~env=Builtins.env_init, one()))
     ),
     test_case(
       "a sum with a projector in it gets no hash, and is still answered",
