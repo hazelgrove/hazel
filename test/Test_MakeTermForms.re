@@ -758,6 +758,16 @@ let projected_syntax = [
     },
   ),
   no_static_errors("folded hypothesis", "theorem ^^fold(t) = true in 1"),
+  test_case("folded theorem holes keep their spelling", `Quick, () =>
+    List.iter(["??", "?a"], ~f=hole =>
+      check(
+        string,
+        hole,
+        "theorem " ++ hole ++ " = true in 1",
+        reprint("theorem ^^fold(" ++ hole ++ ") = true in 1"),
+      )
+    )
+  ),
   no_static_errors("folded module name", "module ^^fold(M) = {} in M"),
   no_static_errors(
     "nested folded constructor",

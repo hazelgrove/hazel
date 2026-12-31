@@ -533,6 +533,13 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
  * after — so the value can never leak across terms. */
 let pending_lexeme: ref(option(string)) = ref(None);
 let set_lexeme = (t: Token.t): unit => pending_lexeme := Some(t);
+/* A projected name takes the visible tile's ids and spacing, but its
+   spelling (including the kind of hole) comes from inside the fold. */
+let projected_name = (name: IdTagged.t('a)): 'a => {
+  Option.iter(name.annotation.lexeme, ~f=set_lexeme);
+  name.term;
+};
+
 let take_lexeme = (): option(string) => {
   let l = pending_lexeme^;
   pending_lexeme := None;
@@ -2728,10 +2735,8 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
-  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => {
-      Option.iter(body.annotation.lexeme, ~f=set_lexeme);
-      ret(body.term);
-    }
+  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) =>
+    ret(projected_name(body))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2766,7 +2771,10 @@ and hyp = unsorted => {
      including a pair of parens around an otherwise valid name. */
   let (term, name_ids): (Hyp.term, list(Id.t)) =
     switch (unsorted) {
-    | Op(([(_, (ProjWrap, [Hyp(h)]))], [])) => (h.term, ids(unsorted))
+    | Op(([(_, (ProjWrap, [Hyp(h)]))], [])) => (
+        projected_name(h),
+        ids(unsorted),
+      )
     | Op(([(_, (F(Tok(t)), []))], [])) when Token.is_var(t) => (
         Var(t),
         ids(unsorted),
@@ -2834,9 +2842,7 @@ and label_term: unsorted => TermBase.Label.term = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_, (ProjWrap, [Label(l)]))], []) =>
-      Option.iter(l.annotation.lexeme, ~f=set_lexeme);
-      ret(l.term);
+    | ([(_, (ProjWrap, [Label(l)]))], []) => ret(projected_name(l))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
