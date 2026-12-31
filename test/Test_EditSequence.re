@@ -153,17 +153,15 @@ let with_fake_dom = f => {
   );
 };
 
-let view_page = (m: History.Model.t): unit =>
-  with_fake_dom(() =>
-    ignore(
-      Page.View.view(
-        ~log_model=empty_log_model,
-        ~get_log_and=_ => (),
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        m.current,
-      ),
-    )
+let page = (m: History.Model.t) =>
+  Page.View.view(
+    ~log_model=empty_log_model,
+    ~get_log_and=_ => (),
+    ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+    m.current,
   );
+
+let view_page = m => with_fake_dom(() => ignore(page(m)));
 
 let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
@@ -185,18 +183,87 @@ let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
     EvalResult.Model.get_value(cell.result)
   );
 
-/* The text of that value, which can be copied into the program */
-let shown_result = (m: History.Model.t): option(Zipper.t) =>
-  switch (scratch_cell(m)) {
-  | Some({ result: { display: Evaluation(display), _ }, _ }) =>
-    Util.Calc.get_saved_opt(display)
-    |> Option.join
-    |> Option.map(~f=((_, result: CodeSelectable.Model.t)) =>
-         result.editor.state.zipper
-       )
-  | Some({ result: { display: Stepper(_), _ }, _ })
-  | None => None
+/* Scratch no longer keeps a second editor. Give its value to the
+   exercise result row, with only that display left to calculate. */
+let selectable_result = ({ editor, result }: CellEditor.Model.t) => {
+  let refractors = editor.editor.state.zipper.refractors;
+  let row =
+    EvalResult.Update.calculate(
+      ~settings=Util.Calc.get_saved_exc(result.cached_settings),
+      ~result_row=true,
+      ~last_expression=editor.editor.syntax.last_expression,
+      ~tail=refractors.tail_target,
+      ~stepping=refractors.stepping,
+      ~queue_worker=
+        Some(
+          _ => Alcotest.fail("printing a value started another evaluation"),
+        ),
+      ~is_edited=false,
+      CodeEditable.Model.get_statics(editor),
+      {
+        ...result,
+        display: Evaluation(Pending),
+      },
+    );
+  switch (row.display) {
+  | Evaluation(Calculated(Some(display))) => display
+  | _ => Alcotest.fail("no selectable text for the evaluated result")
   };
+};
+
+/* The text has distinct ids and its marks can be drawn, even on a fold. */
+let check_result = (m: History.Model.t) =>
+  switch (scratch_cell(m)) {
+  | Some(cell) when Option.is_some(EvalResult.Model.get_value(cell.result)) =>
+    let (_, editor) as display = selectable_result(cell);
+    check_ids(editor.editor.state.zipper);
+    with_fake_dom(() =>
+      ignore(
+        EvalResult.View.live_eval(
+          ~globals=m.current.globals,
+          ~signal=_ => Ui_effect.Ignore,
+          ~inject=_ => Ui_effect.Ignore,
+          ~selected=false,
+          ~locked=true,
+          Util.Calc.get_value(cell.result.result),
+          Some(display),
+        ),
+      )
+    );
+  | _ => ()
+  };
+
+/* These one-paste examples can run synchronously. Enable the actual
+   final probe here. The random player limits steps with dynamics off. */
+let evaluate_drawer = m => {
+  let editor = Test_ResultLine.run(Option.value_exn(scratch_cell(m)));
+  let pad = ScratchMode.Scratchpad.mk_code(~name="result", ~editor, ());
+  Test_Undo.mk_model(
+    ~scratch={
+      current: 0,
+      scratchpads: [pad],
+    },
+    (),
+  );
+};
+
+/* The value or the point where evaluation stopped is actually on the page. */
+let check_drawer = (text, m) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  Alcotest.(check(bool))(
+    "has a value for " ++ text,
+    true,
+    Option.is_some(shown_value(m)),
+  );
+  let node = with_fake_dom(() => H.unsafe_convert_exn(page(m)));
+  let count = selector => List.length(H.select(node, ~selector));
+  Alcotest.(check(int))(
+    "one drawer for " ++ text,
+    1,
+    count(".program-value .sample")
+    + count(".program-value .value-stopped-code"),
+  );
+};
 
 let eval_result_of_scratch =
     (m: History.Model.t)
@@ -323,7 +390,7 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     };
   check_caret(zipper(after));
   check_ids(zipper(after));
-  Option.iter(shown_result(after), ~f=check_ids);
+  check_result(after);
   after;
 };
 
@@ -1454,15 +1521,9 @@ let shown_twice =
       ],
       ~f=text =>
       run(
-        ~evaluate=evaluate_scratch,
+        ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) =>
-            Alcotest.(check(bool))(
-              "has a result",
-              true,
-              Option.is_some(shown_result(m)),
-            ),
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
@@ -1544,17 +1605,9 @@ let shows_ended_constructors =
       ],
       ~f=text =>
       run(
-        ~evaluate=evaluate_scratch,
+        ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
-        ~observe=
-          (_, _, _, m) => {
-            Alcotest.(check(bool))(
-              "shows a result",
-              true,
-              Option.is_some(shown_result(m)),
-            );
-            view_page(m);
-          },
+        ~observe=(_, _, _, m) => check_drawer(text, m),
         [Edit(Paste(text))],
       )
     )
