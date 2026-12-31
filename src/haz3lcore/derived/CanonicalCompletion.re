@@ -382,17 +382,8 @@ let clippable_sort = (s: Sort.t): bool =>
   | Any => false
   };
 
-/* Whether a segment contains a content piece (a tile or a projector,
-   not merely whitespace or grout). */
 let has_content: Segment.t => bool =
-  List.exists(
-    ~f=
-      fun
-      | Piece.Tile(_)
-      | Piece.Projector(_) => true
-      | Piece.Grout(_)
-      | Piece.Secondary(_) => false,
-  );
+  List.exists(~f=p => !Segment.skip_secondary_and_grout(p));
 
 /* === Junction drop (middle shards) ===
  * When exactly one interior shard is missing and the displaced child

@@ -6,40 +6,19 @@ open Util;
  * so nothing around it is left to settle. */
 
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
-  let z0: Zipper.t = {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: ([], seg),
-      ancestors: [],
-    },
-    caret: Outer,
-    refractors: z.refractors,
+  let z0 = {...Zipper.unzip(~direction=Left, seg), refractors: z.refractors};
+  switch (Zipper.representative_piece(z)) {
+  | Some((p, d)) =>
+    Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
+    |> Option.value_or_thunk(~default=() => {
+         /* A witness or junction can disappear. Use the same surviving
+            neighbors and enclosing child as formatting, with the selection
+            already committed and no inner offset into the lost token. */
+         let before = Zipper.unselect(Zipper.clear_unparsed_buffer(z));
+         CaretPreserving.transform({...before, caret: Outer}, _ => seg);
+       })
+  | None => z0
   };
-  /* Try the caret's representative piece first; if materialization absorbed it
-     (a witness prefix token or replaced junction grout), fall back to the
-     nearest surviving neighbor so the caret stays at the edit site. */
-  let candidates =
-    Option.to_list(
-      Zipper.representative_piece(z)
-      |> Option.map(~f=((p, d)) => (Piece.id(p), Direction.toggle(d))),
-    )
-    @ List.map(List.rev(fst(z.relatives.siblings)), ~f=p =>
-        (Piece.id(p), Direction.Right)
-      )
-    @ List.map(snd(z.relatives.siblings), ~f=p =>
-        (Piece.id(p), Direction.Left)
-      )
-    @ List.concat_map(z.relatives.ancestors, ~f=((anc: Ancestor.t, sibs)) =>
-        List.map(List.rev(fst(sibs)), ~f=p =>
-          (Piece.id(p), Direction.Right)
-        )
-        @ List.map(snd(sibs), ~f=p => (Piece.id(p), Direction.Left))
-        @ [(anc.id, Direction.Left)]
-      );
-  List.find_map(candidates, ~f=((id, side)) =>
-    Move.jump_to_side_of_id(side, z0, id)
-  )
-  |> Option.value(~default=z0);
 };
 
 let prepared = (z: Zipper.t): Segment.t =>

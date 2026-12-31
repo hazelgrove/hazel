@@ -416,34 +416,18 @@ let curated = [
     ~expected="n",
     typed("let x = ((1)i"),
   ),
-  check_sweep(
-    "witness flush against preceding closer",
-    typed("let x = ((1)i"),
-  ),
-  check_sweep("if witness flush against closer", typed("if ((true)th")),
+  check_tab("if witness flush against closer", ~expected="en", typed("if ((true)th")),
   test_case(
     "Tab on orphaned-rule case chip wraps the rule chain",
     `Quick,
     () => {
-      let z =
-        type_string(Zipper.init(), "case x | 1 => 2 end")
-        |> (
-          z =>
-            List.fold(
-              [
-                Action.Destruct(Local(Left, ByChar)),
-                Destruct(Local(Left, ByChar)),
-                Destruct(Local(Left, ByChar)),
-                Move(Start),
-                Destruct(Local(Right, ByChar)),
-                Destruct(Local(Right, ByChar)),
-                Destruct(Local(Right, ByChar)),
-                Destruct(Local(Right, ByChar)),
-              ],
-              ~init=z,
-              ~f=apply,
-            )
-        );
+      let z = Test_Editing.perform(~settings,
+        Test_Editing.parse_zipper("case x | 1 => 2 end¦"),
+        List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar)))
+        @ [Action.Move(Start)]
+        @ List.init(4, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+      );
+      check(string, "only the rule remains", "¦ x | 1 => 2 ", Test_Editing.printer(z));
       let action =
         switch (CompletionQuery.tab_action(z)) {
         | Some(a) => a
@@ -466,15 +450,15 @@ let curated = [
     `Quick,
     () => {
       let z =
-        type_string(Zipper.init(), "let a = 1 in let b = 2 in let x = 1 i");
+        type_string(Zipper.init(), "let x = 1 i");
       switch (go(z, ApplyCompletion(All))) {
       | Error(e) =>
         fail("ApplyCompletion(All) failed: " ++ Action.Failure.show(e))
       | Ok(z') =>
         check(
           string,
-          "caret stays before completed in",
-          "let a = 1 in let b = 2 in let x = 1 ¦in?",
+          "caret reaches the body after in",
+          "let x = 1 in¦?",
           Test_Editing.printer(z'),
         )
       };

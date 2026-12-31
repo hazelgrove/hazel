@@ -32,6 +32,12 @@ let source_words = seg =>
 
 let words = seg => List.map(source_words(seg), ~f=snd);
 
+/* A word that extends a typed prefix must lead the offer at that token. */
+let leads_offer = (id, ins: CanonicalCompletion.insertion, matches) =>
+  Util.Id.equal(ins.adjacent_id, id)
+  && ins.side == Right
+  && Option.exists(List.hd(ins.delimiters), ~f=matches);
+
 /* Several delimiters can share an insertion point. Each typed prefix
    names its own source token, even if another word has the same text. */
 let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
@@ -45,8 +51,7 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
   let extends = (id, x, y) =>
     String.is_prefix(y, ~prefix=x)
     && List.exists(plan.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
-         List.exists(
-           ins.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+         leads_offer(id, ins, (d: CanonicalCompletion.delimiter_info) =>
            d.text == y
            && d.typed_len == Some(String.length(x))
            && Option.exists(d.of_shard, ~f=names(id))
@@ -273,6 +278,8 @@ let scenarios = {
       "fun x",
       "if a th",
       "let x = 1 i",
+      "let x = ((" ++ word ++ ")i",
+      "if ((" ++ word ++ ")th",
       "case x | 1 =",
       "if a + b",
       "(" ++ word,
