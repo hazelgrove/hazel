@@ -135,6 +135,25 @@ async function nativeComposition(page) {
   assert.equal(await code(page), "x");
 }
 
+// The click ends composition before it moves the code caret.
+async function clickDuringComposition(page, selected) {
+  const cdp = await page.createCDPSession();
+  await key(page, "a", true);
+  await key(page, "x");
+  if (selected) await key(page, "a", true);
+  await cdp.send("Input.imeSetComposition", {
+    text: "に", selectionStart: 1, selectionEnd: 1,
+  });
+  await frames(page);
+  await page.click(".code-editor.selected .code-text", {offset: {x: 1, y: 6}});
+  await frames(page);
+  assert.equal(await code(page), selected ? "に" : "xに");
+  await key(page, "z", true);
+  assert.equal(await code(page), "x");
+  await key(page, "q");
+  assert.equal(await code(page), selected ? "q" : "xq");
+}
+
 // Cancellation and losing focus leave both the program and history alone.
 async function cancellation(page) {
   await key(page, "a", true);
@@ -160,14 +179,44 @@ async function cancellation(page) {
   assert.equal(await code(page), "x");
 }
 
-// A text projector retains its surrounding text and original Undo selection.
-async function projector(page) {
+async function openProjector(page) {
   await key(page, "a", true);
   await key(page, "Backspace");
   await key(page, '"');
   await key(page, "a");
   await key(page, "Enter");
   await page.waitForSelector(".text-projector-input:focus");
+}
+
+// Cancel restores the range even when the browser already restored the value.
+async function cancelReplacement(page, native) {
+  await openProjector(page);
+  await page.evaluate(() => document.activeElement.setSelectionRange(0, 1, "backward"));
+  if (native) {
+    const cdp = await page.createCDPSession();
+    for (const text of ["n", ""]) {
+      await cdp.send("Input.imeSetComposition", {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+      await frames(page);
+    }
+  } else {
+    await compose(page, "compositionstart");
+    await preview(page, "n", "n\n");
+    await compose(page, "compositionend");
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    const el = document.activeElement;
+    return [el.value, el.selectionStart, el.selectionEnd, el.selectionDirection];
+  }), ["a\n", 0, 1, "backward"]);
+  await key(page, "q");
+  assert.equal(await page.evaluate(() => document.activeElement.value), "q\n");
+  await page.focus(".code-editor.selected");
+}
+
+// A text projector retains its surrounding text and original Undo selection.
+async function projector(page) {
+  await openProjector(page);
   const state = () => page.evaluate(() => {
     const el = document.activeElement;
     return [el.value, el.selectionStart, el.selectionEnd];
@@ -202,7 +251,13 @@ async function run(browser, executablePath, offset) {
     await oneEdit(page, '"', "e\u0301日本語");
     await replacement(page);
     if (browser === "chrome") await nativeComposition(page);
+    if (browser === "chrome") await clickDuringComposition(page, false);
     await cancellation(page);
+    if (browser === "chrome") {
+      await clickDuringComposition(page, true);
+      await cancelReplacement(page, true);
+    }
+    await cancelReplacement(page, false);
     await projector(page);
     assert.deepEqual(errors, []);
     console.log(await b.version(), "passed");

@@ -39,8 +39,17 @@ document.addEventListener("keyup", compositionKey, true);
 document.addEventListener("compositionstart", event => {
   const target = field(event);
   committed.delete(target);
-  composing.set(target, {value: target.value, first: true});
+  const {value, selectionStart, selectionEnd, selectionDirection} = target;
+  composing.set(target, {value, selectionStart, selectionEnd, selectionDirection, first: true});
   target.setAttribute("data-composing", "");
+}, true);
+
+// Hazel moves the caret on pointerdown, before the default focus change.
+// Let the browser finish the code candidate at the old selection first.
+document.addEventListener("pointerdown", event => {
+  const input = document.activeElement;
+  if (composing.has(input) && codeInput(input) && event.target.closest(".code-editor"))
+    input.blur();
 }, true);
 
 // Only the first beforeinput records the selection for Undo. Revisions
@@ -80,6 +89,8 @@ function finishComposition(target, data) {
   if (state.value === undefined) return;
   if (!data) {
     if (target.value !== state.value) target.value = state.value;
+    if (state.selectionStart != null)
+      target.setSelectionRange(state.selectionStart, state.selectionEnd, state.selectionDirection);
     return;
   }
   // Code has a transient field. Other text boxes hold their whole value,
