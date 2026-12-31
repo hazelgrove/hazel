@@ -4569,7 +4569,10 @@ module Computed = {
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
       | InfoTyp({
-          message: Some(TypOk(WHNormalizedTo({ whnormalized, _ }))),
+          message:
+            Some(
+              TypOk(WHNormalizedTo({ whnormalized: lazy(whnormalized), _ })),
+            ),
           ctx,
           _,
         }) =>

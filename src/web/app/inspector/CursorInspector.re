@@ -703,7 +703,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
       text("is equal to"),
-      view_type(whnormalized),
+      view_type(Lazy.force(whnormalized)),
     ]
   | Kind(kind) => [text("has kind "), code(TypKind.to_string(kind))]
   | TypeFunction(ty, kind) => [

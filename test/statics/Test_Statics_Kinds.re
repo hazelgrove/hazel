@@ -2972,7 +2972,7 @@ let tests = (
             | Some(
                 Message.TypOk(
                   WHNormalizedTo({
-                    whnormalized: { term: Atom(Int), _ },
+                    whnormalized: lazy({ term: Atom(Int), _ }),
                     _,
                   }),
                 ),

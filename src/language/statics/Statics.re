@@ -7826,7 +7826,7 @@ and resolved_utyp_to_info_map_once =
           let message =
             Message.WHNormalizedTo({
               unnormalized: ty,
-              whnormalized: Typ.head(ctx, ty'),
+              whnormalized: lazy(Typ.head(ctx, ty')),
             });
           if (!List.is_empty(sites)) {
             circular(sites);
@@ -7882,7 +7882,7 @@ and resolved_utyp_to_info_map_once =
             let message =
               Message.WHNormalizedTo({
                 unnormalized: ty,
-                whnormalized: Typ.head(ctx, projection),
+                whnormalized: lazy(Typ.head(ctx, projection)),
               });
             ok_of_kind(message);
           | (Some(_), [_, ..._]) => circular(sites)
@@ -7917,7 +7917,7 @@ and resolved_utyp_to_info_map_once =
           ok(
             Message.WHNormalizedTo({
               unnormalized: ty,
-              whnormalized,
+              whnormalized: Lazy.from_val(whnormalized),
             }),
           )
         | None =>

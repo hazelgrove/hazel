@@ -123,7 +123,10 @@ type facts = {
   at_args,
   mutable needs: option(list(need)),
   mutable written: option(written),
-  mutable comes_back: option(bool),
+  /* The parts that it comes back to itself over, itself too. None of them if it does
+     not. */
+  mutable circle: option(list(int)),
+  mutable parts_called: option(list(Part.t)),
 };
 
 type scope = {
@@ -221,7 +224,8 @@ let no_facts = () => {
   at_args: no_args(),
   needs: None,
   written: None,
-  comes_back: None,
+  circle: None,
+  parts_called: None,
 };
 
 /* VALID for as long as the names in the part mean the same: always, if it has none.
@@ -1307,7 +1311,9 @@ type distances('q) = {
    part is that does, by the names of the members it is under. The least set over
    the parts, found in rounds as [needs] is: a parameter says what its argument
    does, so `F([a])`, which grows without end, is asked nothing new. The rounds end,
-   as there are finitely many parts and a distance only gets less. */
+   as there are finitely many parts and a distance only gets less. What a part leads
+   to is found before a round, which goes from the last found to the first, so that a
+   chain of definitions takes one. */
 let nearest_that_says =
     (
       type q,
@@ -1357,6 +1363,8 @@ let nearest_that_says =
     );
   let found = Hashtbl.Poly.create();
   let asked = ref([]);
+  /* Those that it is not known of yet what they lead to. */
+  let new_ = ref([]);
   let changed = ref(false);
   /* VALID for one round: an argument can be one object in many places. */
   let of_closures = ref(ObjectTable.create());
@@ -1383,8 +1391,9 @@ let nearest_that_says =
           | Args(_) => Part.impossible("a signature without its binder")
           };
         let env = around(s, part, ~self);
-        asked :=
-          [((q, part.id, places(env)), q, value(s, part, env)), ...asked^];
+        let part = ((q, part.id, places(env)), q, value(s, part, env));
+        asked := [part, ...asked^];
+        new_ := [part, ...new_^];
         changed := true;
         none;
       },
@@ -1435,8 +1444,19 @@ let nearest_that_says =
          )
       |> nearest
     };
+  let rec find_parts = () =>
+    switch (new_^) {
+    | [] => of_closures := ObjectTable.create()
+    | [(_, q, v), ...rest] =>
+      new_ := rest;
+      ignore(of_seen(q, look(s, v)): distances(q));
+      find_parts();
+    };
   let rec distance = (q, v): option(int) => {
     let { own, _ } = of_value(q, v);
+    if (!List.is_empty(new_^)) {
+      find_parts();
+    };
     List.iter(
       asked^,
       ~f=((key, q, v)) => {

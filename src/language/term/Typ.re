@@ -3624,6 +3624,19 @@ let lookup_entry:
 
 let project_entry = (entries, label) => fst(lookup_entry(entries, label));
 
+/* One product is the head of each type that names it. VALID as above. */
+let without_repeated_labels = {
+  let kept = ObjectTable.create();
+  (entries: list(TupleEntry.t(t))) =>
+    switch (entries) {
+    | [] => []
+    | [_, ..._] =>
+      ObjectTable.find_or_add(kept, entries, () =>
+        TupleEntry.without_repeated_labels(entries)
+      )
+    };
+};
+
 let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
   switch (lookup_entry(tys, label)) {
   | (Some(entry), _) => Some(TupleEntry.value(entry))
@@ -4032,7 +4045,7 @@ let head = (ctx: Ctx.t, ty: t): t =>
           } =>
       typ_of_head(s, seen.head)
     | Prod(ts) =>
-      let kept = TupleEntry.without_repeated_labels(ts);
+      let kept = without_repeated_labels(ts);
       phys_equal(kept, ts)
         ? head
         : {
