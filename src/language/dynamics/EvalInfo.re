@@ -131,7 +131,12 @@ let of_info_map =
         all: probe_all,
         own: program.probe_targets,
         full: Option.value(Id.Map.find(full, id), ~default=[]),
-        pin: Id.Map.mem(around, id) ? witness : None,
+        pin:
+          switch (witness) {
+          | Some(_) when Id.Map.mem(around, id) => witness
+          | None
+          | Some(_) => None
+          },
       };
     },
   };

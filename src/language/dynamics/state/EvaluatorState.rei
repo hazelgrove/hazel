@@ -38,12 +38,12 @@ let get_theorems:
 let get_incr_eval: t => incr_eval;
 let update:
   (
-    EvalInfo.t,
+    option(Sample.capture_spec),
     t,
     CallStack.t,
     list(Util.Id.t),
     Environment.t(Exp.t),
-    DHExp.t,
+    Util.Id.t,
     list(effect)
   ) =>
   (CallStack.t, list(Util.Id.t), t);

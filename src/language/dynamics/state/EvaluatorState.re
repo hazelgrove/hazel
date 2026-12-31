@@ -173,12 +173,12 @@ let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let update =
     (
-      eval_info: EvalInfo.t,
+      probe: option(Sample.capture_spec),
       state: t,
       call_stack: CallStack.t,
       pinned_tail: list(Id.t),
       env: Environment.t(Exp.t),
-      init: DHExp.t,
+      site: Id.t,
       side_effects: list(effect),
     )
     : (CallStack.t, list(Id.t), t) => {
@@ -203,16 +203,15 @@ let update =
     };
   };
 
-  let app_id = DHExp.rep_id(init);
   /* For the sample of this application, if it has a probe. Only store data for
-   * probe-target app_ids, else app_data balloons for programs with many calls
+   * probe-target sites, else app_data balloons for programs with many calls
    * but no probes on them. */
   let record_enter = (state, stack, ~frame, arg) =>
-    Id.Map.mem(eval_info.targets, app_id)
+    Option.is_some(probe)
       ? record_event(
           state,
           ObsTrace.CallEnter({
-            syntax_id: app_id,
+            syntax_id: site,
             frame,
             arg: elide_arg(env, arg),
             stack,
@@ -226,109 +225,117 @@ let update =
     step_count: state.step_count + 1,
   };
 
-  List.fold_left(
-    ~f=
-      (
-        (call_stack: CallStack.t, pinned_tail: list(Id.t), state: t),
-        effect: effect,
-      ) =>
-        switch (effect) {
-        | RecordStackFrame(fn_name, arg, fn_def_id) =>
-          let frame: CallStack.frame = {
-            id: app_id,
-            name: fn_name,
-            fn_def_id,
-          };
-          let state =
-            Option.fold(arg, ~init=state, ~f=(state, arg) =>
-              record_enter(state, call_stack, ~frame=Some(frame), arg)
-            );
-          /* Match the pinned call outermost-first in O(1) per call so cost
-             does not grow with recursion depth. */
-          let (pinned_tail, state) =
-            switch (pinned_tail) {
-            | [id] when Id.equal(id, app_id) => (
-                [],
-                record_event(
-                  state,
-                  ObsTrace.Minted(
-                    Sample.mk_pinned(
-                      ~step=state.step_count,
-                      ~frame,
-                      call_stack,
-                    ),
-                  ),
-                ),
-              )
-            | [id, ...rest] when Id.equal(id, app_id) => (rest, state)
-            | []
-            | [_, ..._] => ([], state)
+  /* Most transitions only advance the counter. Keep the stack and the
+     unmatched part of the pin intact in that case. */
+  switch (side_effects) {
+  | [] => (call_stack, pinned_tail, state)
+  | [_, ..._] =>
+    List.fold_left(
+      ~f=
+        (
+          (call_stack: CallStack.t, pinned_tail: list(Id.t), state: t),
+          effect: effect,
+        ) =>
+          switch (effect) {
+          | RecordStackFrame(fn_name, arg, fn_def_id) =>
+            let frame: CallStack.frame = {
+              id: site,
+              name: fn_name,
+              fn_def_id,
             };
-          (CallStack.add_entry(call_stack, frame), pinned_tail, state);
-        | RecordPartialArg(arg) => (
-            call_stack,
-            pinned_tail,
-            record_enter(state, call_stack, ~frame=None, arg),
-          )
-        | RecordTest(instance_report) => (
-            call_stack,
-            pinned_tail,
-            add_test(state, instance_report),
-          )
-        | RecordPatMatch({ samples: sample_closures, _ }) =>
-          /* Pattern probes are recorded at the current step, then we
-           * increment to ensure patterns don't share step boundaries
-           * with subsequent expressions (which would cause incorrect
-           * containment classification in StepRange mode) */
-          let step = state.step_count;
-          let state =
-            List.fold_left(
-              ~f=
-                (
-                  state: t,
-                  sample_closure: (CallStack.t, int, int) => Sample.t,
-                ) =>
+            let state =
+              Option.fold(arg, ~init=state, ~f=(state, arg) =>
+                record_enter(state, call_stack, ~frame=Some(frame), arg)
+              );
+            /* Match the pinned call outermost-first in O(1) per call so cost
+               does not grow with recursion depth. */
+            let (pinned_tail, state) =
+              switch (pinned_tail) {
+              | [id] when Id.equal(id, site) => (
+                  [],
                   record_event(
                     state,
-                    ObsTrace.Minted(sample_closure(call_stack, step, step)),
+                    ObsTrace.Minted(
+                      Sample.mk_pinned(
+                        ~step=state.step_count,
+                        ~frame,
+                        call_stack,
+                      ),
+                    ),
                   ),
-              ~init=state,
-              sample_closures,
-            );
-          /* Advance step count past pattern evaluation */
-          let state = {
-            ...state,
-            step_count: state.step_count + 1,
-          };
-          (call_stack, pinned_tail, state);
-        | RecordPrint(value) =>
-          /* Print happens in a single step */
-          let step = state.step_count;
-          let sample =
-            Sample.mk(
-              ~origin=Sample.Print,
-              ~step_start=step,
-              ~step_end=step,
-              DHExp.rep_id(init),
-              value,
-              env,
+                )
+              | [id, ...rest] when Id.equal(id, site) => (rest, state)
+              | []
+              | [_, ..._] => ([], state)
+              };
+            (CallStack.add_entry(call_stack, frame), pinned_tail, state);
+          | RecordPartialArg(arg) => (
               call_stack,
-              Sample.empty_capture_spec,
+              pinned_tail,
+              record_enter(state, call_stack, ~frame=None, arg),
+            )
+          | RecordTest(instance_report) => (
+              call_stack,
+              pinned_tail,
+              add_test(state, instance_report),
+            )
+          | RecordPatMatch({ samples: sample_closures, _ }) =>
+            /* Pattern probes are recorded at the current step, then we
+             * increment to ensure patterns don't share step boundaries
+             * with subsequent expressions (which would cause incorrect
+             * containment classification in StepRange mode) */
+            let step = state.step_count;
+            let state =
+              List.fold_left(
+                ~f=
+                  (
+                    state: t,
+                    sample_closure: (CallStack.t, int, int) => Sample.t,
+                  ) =>
+                    record_event(
+                      state,
+                      ObsTrace.Minted(
+                        sample_closure(call_stack, step, step),
+                      ),
+                    ),
+                ~init=state,
+                sample_closures,
+              );
+            /* Advance step count past pattern evaluation */
+            let state = {
+              ...state,
+              step_count: state.step_count + 1,
+            };
+            (call_stack, pinned_tail, state);
+          | RecordPrint(value) =>
+            /* Print happens in a single step */
+            let step = state.step_count;
+            let sample =
+              Sample.mk(
+                ~origin=Sample.Print,
+                ~step_start=step,
+                ~step_end=step,
+                site,
+                value,
+                env,
+                call_stack,
+                Sample.empty_capture_spec,
+              );
+            (
+              call_stack,
+              pinned_tail,
+              record_event(state, ObsTrace.Minted(sample)),
             );
-          (
-            call_stack,
-            pinned_tail,
-            record_event(state, ObsTrace.Minted(sample)),
-          );
-        | RecordTheorem(id, name, env, goal) => (
-            call_stack,
-            pinned_tail,
-            add_theorem(state, id, name, env, goal),
-          )
-        },
-    ~init=(call_stack, pinned_tail, state),
-    side_effects,
-  );
+          | RecordTheorem(id, name, env, goal) => (
+              call_stack,
+              pinned_tail,
+              add_theorem(state, id, name, env, goal),
+            )
+          },
+      ~init=(call_stack, pinned_tail, state),
+      side_effects,
+    )
+  };
 };
 
 /* What the names stand for after a step with these effects. The definition or
