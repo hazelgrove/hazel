@@ -955,6 +955,13 @@ let compare_pair = (~prefix="", wrap, (left, right)) => {
   compares(prefix ++ operand(left) ++ " == " ++ operand(right));
 };
 
+/* Distinct label holes can be filled differently, even on empty lists. */
+let independent_labels = ty => {
+  let operand = l => empty("(" ++ l ++ "=" ++ ty ++ ")");
+  let answer = (a, b) => compares(operand(a) ++ " == " ++ operand(b));
+  !answer("?", "?") && !answer("a", "?") && answer("a", "a");
+};
+
 /* Empty lists compare exactly when None at the same two types compares. */
 let empty_like_none = pair => {
   let none = compare_pair(ty => "None@<" ++ ty ++ ">", pair);
@@ -1041,6 +1048,9 @@ let tests = (
   @ List.map(
       ~f=cast_result,
       [
+        ("[[(a=1)]]", "([[1]]:?):[[(a=Int)]]"),
+        ("(b=2,a=[[(v=1)]])", "((a=[[1]],b=2):?):(b=Int,a=[[(v=Int)]])"),
+        ("[[(b=2,a=1)]]", "([[(a=1,b=2)]]:?):[[(b=Int,a=Int)]]"),
         ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
         ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
         ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
@@ -1275,6 +1285,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
+      law(
+        ~quick=2,
+        ~count=30,
+        "Empty lists wait for independently fillable labels",
+        element_type,
+        independent_labels,
+      ),
       law(
         ~quick=6,
         ~count=300,

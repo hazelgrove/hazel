@@ -712,7 +712,19 @@ let mixed_tuple = (~in_list, rs) => {
     List.map(fields, ~f=e =>
       Poly.equal(e, x) ? y : Poly.equal(e, y) ? x : e
     );
-  let wrap = s => in_list ? "[" ++ s ++ "]" : s;
+  let wrap =
+    if (in_list) {
+      pick(
+        [
+          s => "[" ++ s ++ "]",
+          s => "[[" ++ s ++ "]]",
+          s => "[(a=" ++ s ++ ")]",
+        ],
+        rs,
+      );
+    } else {
+      s => s;
+    };
   let src = wrap(print_value(v));
   let ty = wrap(print(Tuple(target)));
   let through = ty => Printf.sprintf("((%s : ?) : %s)", src, ty);
@@ -726,12 +738,11 @@ let mixed_tuple = (~in_list, rs) => {
 };
 
 /* A cast through ? produces the direct value, including stored list types. */
-let same_as_direct = (direct, through) => {
+let same_as_direct = (direct, through) =>
   switch (outcome_of(direct)) {
   | Some(Value(_)) => Exp.fast_equal(direct, through)
   | _ => false
   };
-};
 
 /* A missing destination label must keep the cast waiting. */
 let waits_for_label = pending =>
@@ -772,7 +783,7 @@ let tests = (
     "A mixed tuple cast through ? agrees with its annotation and waits for a missing label",
   )
   @ QuickAndSlow.law(
-      ~quick=8,
+      ~parts=48,
       ~count=3000,
       "a value cast from type to type",
       QCheck.make(

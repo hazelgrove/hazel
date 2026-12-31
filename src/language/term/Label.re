@@ -12,6 +12,7 @@ type cls =
 include TermBase.Label;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
+let site = l => Option.value(IdTagged.place(l), ~default=rep_id(l));
 let ids: t => list(Id.t) = IdTagged.ids;
 
 let temp: term => t = term => {
@@ -54,7 +55,7 @@ let for_type = (l: t): t =>
   | (Label(_) | ExplicitNonlabel) as term => temp(term)
   | EmptyHole
   | Invalid(_)
-  | MultiHole(_) => temp(EmptyHole)
+  | MultiHole(_) => IdTagged.mk_internal([site(l)], EmptyHole: term)
   };
 
 /* Same kind of label with the same text; a malformed label's pieces are

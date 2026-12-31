@@ -170,6 +170,32 @@ let lifts = (v: Exp.t, ~singleton, inner) => {
   possible && finite([], inner);
 };
 
+/* A nonempty list can also step when its values supply the fields
+   by name or by lifting, even several levels down. */
+let rec supplies = (v: Exp.t, t) =>
+  switch (v.term, Types.head(t)) {
+  | (ListLit((vs, _)), List(inner)) =>
+    !List.is_empty(vs) && List.for_all(vs, ~f=x => supplies(x, inner))
+  | (_, Prod(fields)) =>
+    switch (
+      FinalPattern.product(
+        ~lifts=lifts(v),
+        fields,
+        FinalPattern.entries(v),
+        v,
+      )
+    ) {
+    | Ordered(es) =>
+      List.for_all2_exn(es, fields, ~f=(e, field) =>
+        supplies(TupleEntry.value(e), TupleEntry.value(field))
+      )
+    | Undecided
+    | Different => false
+    }
+  | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
+  | _ => false
+  };
+
 /* A cast that reveals the same outer form. Its parts may still have
    casts of their own, even when the outer form is visible. */
 let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
@@ -178,7 +204,8 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Fun(_), Arrow(_))
   | (Cons(_) | ListConcat(_), List(_)) => true
   | (ListLit((_, own)), List(written)) =>
-    Typ.is_consistent(Ctx.empty, own, written)
+    Option.is_some(Typ.meet(~labels_known=true, Ctx.empty, own, written))
+    || supplies(v, t)
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
     Typ.is_unknown(a) && Typ.is_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
@@ -194,7 +221,7 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
       ),
       Sum(_),
     ) =>
-    Typ.is_consistent(Ctx.empty, s, t)
+    Option.is_some(Typ.meet(~labels_known=true, Ctx.empty, s, t))
   | _ => false
   };
 
@@ -225,15 +252,7 @@ let variables = (a, b) =>
 /* A return to a failed demand can drop the intervening casts.
    A hole or a suspended label check may still receive a value. */
 let rec settled = (v: Exp.t) => {
-  let known = t =>
-    !
-      Typ.somewhere(
-        fun
-        | { term: Prod(es), _ } =>
-          List.exists(es, ~f=TupleEntry.label_unknown)
-        | _ => false,
-        t,
-      );
+  let known = t => !Typ.has_label_hole(t);
   switch (v.term) {
   | Asc(x, t) => known(t) && settled(x)
   | Tuple(es) => !List.exists(es, ~f=TupleEntry.label_unknown)

@@ -131,7 +131,7 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
    dropped.
 
-   VALID for good. Only the ids of signature holes matter to a cast,
+   VALID for good. Only the sites of signature and label holes matter to a cast,
    and the hash includes them. An embedded type has no aliases in it
    (StaticsBase.embedded_typ). */
 let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
@@ -916,15 +916,6 @@ let is_lifted_at = (ty: Typ.t): bool =>
    middle cast to or across such a type changes the result. */
 let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
 
-let has_label_hole: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 /* A refinement as it is remembered: by hash, so for all types equal to the two,
    which can have been written by other names. The one it was ascribed is the one
    at hand, and one made of both has no names. */
@@ -935,8 +926,8 @@ type remembered =
 
 /* A cast asks whether the stored and requested types meet for good.
    The evaluator often ascribes fresh copies of the same type, which
-   [by_hashes] recognizes. Like the hash, the answer ignores how a
-   hole came about. A combined type has the first pair's temporary ids. */
+   [by_hashes] recognizes. Only label and signature holes need their
+   source sites. A combined type has the first pair's temporary ids. */
 let refinement = {
   let remembered =
     by_hashes((ty_con, ty) => {
@@ -977,13 +968,36 @@ let payload_type = (written, stored) =>
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
-/* Two equal-looking signatures can contain independently fillable
+/* Two equal-looking types can contain independently fillable
    holes. Omit a cast only when they also agree at the hole sites and
    the arguments visible there, as for an explicit sequence of casts. */
 let same_cast = (a, b) =>
   phys_equal(a, b)
   || Typ.fast_equal(a, b)
-  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+  && (
+    !Typ.has_hole_item(a)
+    && !Typ.has_label_hole(a)
+    || Option.is_some(meet_for_good(a, b))
+  );
+
+/* Use the same field order for a value and its stored constraints. */
+let field_order = (entry, fields, entries) =>
+  switch (
+    TupleEntry.line_up_all(
+      List.map(entries, ~f=entry),
+      List.map(fields, ~f=Typ.label_claim),
+    )
+  ) {
+  | Fit(_) => Some(entries)
+  | MayFit(_) => None
+  | Misfit =>
+    TupleEntry.in_order_of_names(
+      ~place=Typ.label_claim,
+      ~entry,
+      fields,
+      entries,
+    )
+  };
 
 /* A record cast can move fields or wrap an element in a field.
    Refine the old constraints at their new positions. With no values
@@ -998,15 +1012,47 @@ let rec list_element_type = (ds, from, ty) => {
   | None when List.is_empty(ds) => None
   | None =>
     switch (Typ.term_of(head_of(from)), Typ.term_of(head_of(ty))) {
-    | (Prod(entries), Prod([_, _, ..._] as fields)) =>
-      let* ordered =
-        TupleEntry.in_order_of_names(
-          ~place=Typ.label_claim,
-          ~entry=Typ.label_claim,
-          fields,
-          entries,
+    | (List(own), List(written)) =>
+      let* rows =
+        Util.OptUtil.traverse(
+          d =>
+            switch (DHExp.term_of(d)) {
+            | ListLit((vs, _)) => Some(vs)
+            | _ => None
+            },
+          ds,
         );
-      at(Typ.temp(Prod(ordered)));
+      let+ stored = list_element_type(List.concat(rows), own, written);
+      Typ.temp(List(stored));
+    | (Prod(entries), Prod(fields))
+        when
+          List.length(entries) == List.length(fields)
+          && (
+            List.length(fields) > 1 || Typ.may_line_up_all(entries, fields)
+          ) =>
+      let* ordered = field_order(Typ.label_claim, fields, entries);
+      let* rows =
+        Util.OptUtil.traverse(
+          d =>
+            switch (DHExp.term_of(d)) {
+            | Tuple(es) => field_order(TupleEntry.value_claim, fields, es)
+            | _ => None
+            },
+          ds,
+        );
+      let refine = (own, written, column) => {
+        let+ stored =
+          list_element_type(
+            List.map(column, ~f=TupleEntry.value),
+            TupleEntry.value(own),
+            TupleEntry.value(written),
+          );
+        TupleEntry.map(_ => stored, own);
+      };
+      let* refined =
+        List.map3_exn(ordered, fields, List.transpose_exn(rows), ~f=refine)
+        |> Option.all;
+      at(Typ.temp(Prod(refined)));
     | _ =>
       let* (field, _, inner) =
         LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty);
@@ -1023,7 +1069,7 @@ let rec list_element_type = (ds, from, ty) => {
    still block it, and a module may have an item to seal. Only cons
    and append can keep the elements of the very same module type. */
 let leaves_as_is = (~joining=false, ~from, ty) =>
-  if (has_label_hole(ty)) {
+  if (Typ.has_label_hole(ty)) {
     false;
   } else if (same_cast(from, ty)) {
     joining || !Typ.knows_a_module(from);
@@ -1151,7 +1197,7 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
    others. The demands also stay where a cast waits for a label. */
 let rec has_failed = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) => !has_label_hole(ty) && has_failed(d)
+  | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
   | ListLit(_)
@@ -1162,9 +1208,10 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) =>
+    is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
-    !has_label_hole(ty)
+    !Typ.has_label_hole(ty)
   /* Not surely one. */
   | _ => false
   };
@@ -1344,23 +1391,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          gives its labels only to a tuple that is written out, in statics.
          Entries whose names are those of the type in another order are put
          in its order. */
-      let* arranged =
-        switch (
-          TupleEntry.line_up_all(
-            List.map(es, ~f=TupleEntry.value_claim),
-            List.map(tys, ~f=Typ.label_claim),
-          )
-        ) {
-        | Fit(_) => Some(es)
-        | MayFit(_) => None
-        | Misfit =>
-          TupleEntry.in_order_of_names(
-            ~place=Typ.label_claim,
-            ~entry=TupleEntry.value_claim,
-            tys,
-            es,
-          )
-        };
+      let* arranged = field_order(TupleEntry.value_claim, tys, es);
       let es' =
         List.map2_exn(arranged, tys, ~f=(entry, ty) =>
           TupleEntry.map(cast_part(_, TupleEntry.value(ty)), entry)

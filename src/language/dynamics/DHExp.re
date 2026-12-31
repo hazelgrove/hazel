@@ -318,9 +318,6 @@ let common_types = (items, others) => {
      );
 };
 
-/* A comparison needs one common type for every set of values in the
-   same position. For lists all the elements share one position. For a
-   sum each tag has its own argument position, even across a list. */
 /* A cast still present on data has not succeeded. In particular a
    label hole can change the value that would be compared. */
 let comparison_term = d => term_of(strip_wrappers(d));
@@ -347,6 +344,9 @@ let carries_evidence = {
   has;
 };
 
+/* A comparison needs one common type for every set of values in the
+   same position. For lists all the elements share one position. For a
+   sum each tag has its own argument position, even across a list. */
 let rec comparable = (values: list(t)): bool =>
   switch (values) {
   | []

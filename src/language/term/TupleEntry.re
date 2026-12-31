@@ -319,7 +319,8 @@ let line_up_all =
     shared_holes
     && (
       switch (c1, c2) {
-      | (Written(_, l1), Written(_, l2)) => Label.equal(l1, l2)
+      | (Written(_, l1), Written(_, l2)) =>
+        Label.equal(l1, l2) && Id.equal(Label.site(l1), Label.site(l2))
       | (Open | Closed | Written(_), _) => false
       }
     );

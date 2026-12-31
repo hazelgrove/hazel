@@ -83,7 +83,22 @@ let all_ids_temp = {
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
-      ~f_label=f,
+      /* As on implicit binders, the second id names the written site.
+         Distinct holes can be filled independently after elaboration. */
+      ~f_label=
+        (continue, l) =>
+          switch (Label.status(l)) {
+          | UnknownLabel =>
+            let site = Label.site(l);
+            continue(
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="label-hole", site), site],
+                l.term,
+              ),
+            );
+          | Named(_)
+          | NoLabel => f(continue, l)
+          },
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );
@@ -799,7 +814,16 @@ let has_hole_item =
     }
   );
 
-/* Two occurrences of one signature hole have the same possible
+let has_label_hole: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* No other form has labels of its own. */
+    | _ => false
+    }
+  );
+
+/* Two occurrences of one signature or label hole have the same possible
    fillings. Two separately written holes can be filled independently.
    Only casts need to distinguish the sites. Their memoized comparisons
    must make the same distinction, even inside another type. */
@@ -811,7 +835,7 @@ let hole_site = item =>
 let hash_for_cast = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    !has_hole_item(ty)
+    !has_hole_item(ty) && !has_label_hole(ty)
       ? TypHash.hash(ty)
       : ObjectTable.find_or_add(
           table,
@@ -820,6 +844,14 @@ let hash_for_cast = {
             let* h = TypHash.hash(ty);
             let sites =
               switch (ty.term) {
+              | Prod(entries) =>
+                List.filter_map(entries, ~f=entry =>
+                  switch (entry) {
+                  | Labeled(_, l, _) when TupleEntry.label_unknown(entry) =>
+                    Some(TypHash.of_string(Id.to_string(Label.site(l))))
+                  | _ => None
+                  }
+                )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(hole_site(item)))
