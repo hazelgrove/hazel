@@ -131,6 +131,19 @@ module Model = {
       pairs,
     );
   };
+
+  let map_editors =
+      (
+        ~editor: Editor.t => Editor.t,
+        ~cell: CellEditor.Model.t => CellEditor.Model.t,
+        model: t,
+      )
+      : t => {
+    spec: model.spec,
+    editors: CodeExercise.map(model.editors, editor, editor),
+    cells: CodeExercise.map_stitched((_, c) => cell(c), model.cells),
+    editing_flags: model.editing_flags,
+  };
 };
 
 module Update = {

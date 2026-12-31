@@ -71,32 +71,10 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
-/* No id stands twice in a program: ids are what statics, results, decorations
-   and reassembly go by. The pieces are those of the whole program, with what is
-   in projectors, blanks and comments. One id may stand on several pieces only
-   if they are shards of one tile that is not whole, and each shard once:
-   `let x = 1` and an `in` further on are two pieces of the one form that
-   they will be. In a result, the fold of a function has the function's id, so
-   that a mark on the function is drawn on the fold. */
-let check_ids = (z: Zipper.t) => {
-  let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
-    Hashtbl.create((module Util.Id.Key));
-  let are_apart = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u)) =>
-      Form.equal(t.form, u.form)
-      && !
-           List.exists(t.shards, ~f=i =>
-             List.mem(u.shards, i, ~equal=Int.equal)
-           )
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
-    };
-  let rec visit = (~folds, p: Piece.t) => {
-    let id = Piece.id(p);
-    let others =
-      Hashtbl.find_multi(seen, id)
-      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
-    if (!List.for_all(others, ~f=are_apart(p))) {
+let check_ids = (z: Zipper.t) =>
+  PieceIds.iter_duplicates(
+    Zipper.unselect_and_zip(z),
+    ~f=(id, p, others) => {
       let show = p =>
         Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
       wrong(
@@ -109,19 +87,8 @@ let check_ids = (z: Zipper.t) => {
           Printer.of_zipper(~holes="?", z),
         ),
       );
-    };
-    Hashtbl.add_multi(seen, ~key=id, ~data=p);
-    switch (p) {
-    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
-    | Projector({ kind: Fold, syntax, _ }) =>
-      visit(~folds=[p, ...folds], syntax)
-    | Projector({ syntax, _ }) => visit(~folds, syntax)
-    | Grout(_)
-    | Secondary(_) => ()
-    };
-  };
-  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
-};
+    },
+  );
 
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
@@ -282,22 +249,7 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
-  let paste = text =>
-    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
-  let active = a => Page.Update.Globals(ActiveEditor(a));
-  let action: Page.Update.t =
-    switch (key) {
-    | Undo => Globals(Undo)
-    | Redo => Globals(Redo)
-    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
-    | PasteClipboard => active(paste(clipboard^))
-    | Edit(Paste(text)) => active(paste(text))
-    | Edit((Copy | Cut) as a) =>
-      clipboard := Test_Editing.copy_selection(zipper(m));
-      active(a);
-    | Edit(a) => active(a)
-    };
+let perform = (~evaluate=?, m: History.Model.t, action: Page.Update.t) => {
   let after =
     switch (
       History.Update.update(
@@ -325,6 +277,25 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   check_ids(zipper(after));
   Option.iter(shown_result(after), ~f=check_ids);
   after;
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+  let paste = text =>
+    Action.Paste(Parser.prepare_clipboard(zipper(m), text));
+  let active = a => Page.Update.Globals(ActiveEditor(a));
+  let action: Page.Update.t =
+    switch (key) {
+    | Undo => Globals(Undo)
+    | Redo => Globals(Redo)
+    | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+    | PasteClipboard => active(paste(clipboard^))
+    | Edit(Paste(text)) => active(paste(text))
+    | Edit((Copy | Cut) as a) =>
+      clipboard := Test_Editing.copy_selection(zipper(m));
+      active(a);
+    | Edit(a) => active(a)
+    };
+  perform(~evaluate?, m, action);
 };
 
 let run = (~evaluate=?, ~observe, ~attempt, keys) => {
@@ -769,6 +740,7 @@ let gestures = {
     backspace,
   ];
   QCheck.Gen.oneof_list([
+    type_keys("th") @ [Edit(Move(Local(Right, ByChar))), Tab],
     type_keys("[a")
     @ [left, backspace, Undo, Edit(Move(Start))]
     @ type_keys("f("),
