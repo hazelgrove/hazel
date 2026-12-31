@@ -377,6 +377,7 @@ let curated = [
               [{ of_shard: Some((tid, 0)), typed_len: None, _ }, ..._],
             _,
           }) => tid
+        /* The pairing check requires the ID on the first offered opener. Any other chip fails the precondition. */
         | _ => fail("expected opener chip")
         };
       let z2' =
