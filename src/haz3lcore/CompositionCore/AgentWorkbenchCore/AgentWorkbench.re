@@ -814,7 +814,7 @@ module Update = {
          - Keeps the active task set in the model
          */
         switch (MainUtils.active_task(model)) {
-        | None => Failure("No active task to mark complete")
+        | None => Failure("No active task to mark incomplete")
         | Some(active_task) =>
           let clock_it = JsUtil.timestamp();
           let task = {
