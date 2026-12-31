@@ -56,13 +56,16 @@ let is_poly: Typ.t => bool;
 /* The type constructor [name] is declared with, a `poly`, where [ana] says
    none of its type arguments: [exp_typ] and [pat_typ] use it at unknown ones. */
 let typ_if_unsaid: Info.t => option(Typ.t);
+let takes_no_argument: Typ.t => bool;
+let applied_marks:
+  (~applied: bool, Constructor.t, Typ.t, list(Mark.t)) => list(Mark.t);
 /* The type of constructor [name] where [ana] is expected, and its marks, in
    an expression and in a pattern: a polymorphic constructor's schema at the
    type arguments [ana] implies. The last argument is the type a prior
    elaboration recorded on the constructor, if any. What fits [ana] by these
    is what completion offers (TyDiCtx). */
 let exp_typ:
-  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~applied: bool=?, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 let pat_typ:
   (

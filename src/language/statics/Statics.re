@@ -277,6 +277,14 @@ let directly_applied =
   | Unapplied
   | Deferred(_) => false;
 
+let applied_to_value =
+  fun
+  | Direct(_)
+  | Deferred(_) => true
+  | BeforeDot
+  | Unapplied
+  | TypeArgument(_) => false;
+
 let constructor_target = (head, ana) =>
   switch (head) {
   | BeforeDot
@@ -292,6 +300,13 @@ let constructor_target = (head, ana) =>
 let any_fn = Arrow(syn, syn) |> Typ.temp;
 let constructor_head = (ctx, ana, name) =>
   switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
+  /* A function expected of the application can identify the family,
+     but its eventual result cannot supply this call's type arguments.
+     Let owner_args count the application itself as an arrow. */
+  | Some(_) when Typ.is_arrow(Typ.head(ctx, ana)) => (
+      any_fn,
+      Arrow(syn, ana) |> Typ.temp,
+    )
   | Some(ty) => (Typ.is_arrow(ty) ? ty : any_fn, ty)
   | None => (any_fn, any_fn)
   };
@@ -1204,6 +1219,13 @@ and uexp_to_info_map_core =
           m,
         );
       | _ =>
+        let marks =
+          ConstructorStaticsHelpers.applied_marks(
+            ~applied=applied_to_value(ap_head),
+            ctr,
+            syn_ty,
+            marks,
+          );
         /* Embed the selected schema once, even when this use supplies
            its arguments implicitly. */
         let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
@@ -1241,6 +1263,7 @@ and uexp_to_info_map_core =
                 ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
+          ~mark_mismatch=List.is_empty(marks),
           ~marks,
           ~cls=Exp(Constructor),
           ~co_ctx,
@@ -3987,12 +4010,31 @@ and uexp_to_info_map_core =
             );
           };
         };
+      /* A capitalized name may also be a module. Only the elaborated
+         constructor carries its schema. */
+      let extra =
+        if (applied_to_value(ap_head)
+            && Option.is_some(DHExp.constructor_type(fn_elab))) {
+          switch (Exp.ctr_name(fn_elab)) {
+          | Some(name) =>
+            ConstructorStaticsHelpers.applied_marks(
+              ~applied=true,
+              name,
+              elab_syn_ty,
+              [],
+            )
+          | None => []
+          };
+        } else {
+          [];
+        };
       add(
         ~elab_term,
         ~casts,
         ~elab_syn_ty,
+        ~mark_mismatch=List.is_empty(extra),
         ~known=Path.instantiate(ctx, fn.known, arg_ty),
-        ~marks,
+        ~marks=marks @ extra,
         ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
         ~probe_targets=fn.probe_targets,
         m,
@@ -4184,6 +4226,13 @@ and uexp_to_info_map_core =
                   partial,
                 ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
+              /* The head already explains why there is no partial function. */
+              ~mark_mismatch=
+                !
+                  Option.exists(
+                    DHExp.constructor_type(fn_elab),
+                    ~f=ConstructorStaticsHelpers.takes_no_argument,
+                  ),
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=

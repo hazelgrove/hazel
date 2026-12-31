@@ -142,6 +142,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedTheoremName, ExpectedTheoremName) => true
@@ -244,6 +245,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
