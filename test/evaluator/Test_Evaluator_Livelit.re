@@ -84,8 +84,7 @@ let probed = () => {
   let probes = EvaluatorState.get_probes(state);
   let values =
     List.concat_map(own^, ~f=id =>
-      Sample.Map.lookup(id, probes)
-      |> Option.value(~default=[])
+      Sample.Map.lookup(id, probes) |> Option.value(~default=[])
     )
     |> List.map(~f=(sample: Sample.t) => sample.value);
   check(list(dhexp_typ), "the probe's values", [parse_exp("12")], values);

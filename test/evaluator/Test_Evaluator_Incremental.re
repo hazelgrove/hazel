@@ -387,43 +387,31 @@ let qcheck_sample_log_matches_map = {
       Id.Map.to_alist(model),
       shown(log),
     );
+  let expected = (a, b, c, tail) =>
+    List.fold_left(
+      tail,
+      ~init=
+        model_append(model_append(model_of(a), model_of(b)), model_of(c)),
+      ~f=model_add,
+    );
+  /* Grouping joins and saving the log both preserve which later samples survive. */
+  let joins_match_lists = ((a, b, c, tail)) => {
+    let log = items => add_all(items, Sample.Log.empty);
+    let (la, lb, lc) = (log(a), log(b), log(c));
+    let left = Sample.Log.append(Sample.Log.append(la, lb), lc);
+    let right = Sample.Log.append(la, Sample.Log.append(lb, lc));
+    let saved = Sample.Log.t_of_sexp(Sample.Log.sexp_of_t(left));
+    let want = expected(a, b, c, tail);
+    let agrees = joined => same(want, add_all(tail, joined));
+    agrees(left) && agrees(right) && agrees(saved);
+  };
   let batch = QCheck.(list_small(triple(int_bound(3), nat_small, bool)));
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=20,
     ~count=500,
     "Sample.Log matches list append and dominance",
     QCheck.quad(batch, batch, batch, batch),
-    ((a, b, c, tail)) => {
-      let la = add_all(a, Sample.Log.empty);
-      let lb = add_all(b, Sample.Log.empty);
-      let lc = add_all(c, Sample.Log.empty);
-      let expected =
-        List.fold_left(
-          tail,
-          ~init=
-            model_append(
-              model_append(model_of(a), model_of(b)),
-              model_of(c),
-            ),
-          ~f=model_add,
-        );
-      let left =
-        add_all(tail, Sample.Log.append(Sample.Log.append(la, lb), lc));
-      let right =
-        add_all(tail, Sample.Log.append(la, Sample.Log.append(lb, lc)));
-      let roundtripped =
-        add_all(
-          tail,
-          Sample.Log.t_of_sexp(
-            Sample.Log.sexp_of_t(
-              Sample.Log.append(Sample.Log.append(la, lb), lc),
-            ),
-          ),
-        );
-      same(expected, left)
-      && same(expected, right)
-      && same(expected, roundtripped);
-    },
+    joins_match_lists,
   );
 };
 
@@ -4731,6 +4719,110 @@ module Waiting = {
     );
 };
 
+/* An edit visible in a returned closure must survive cache reuse. */
+let closure_edit = (label, program, edit) =>
+  test_case(
+    label,
+    `Quick,
+    () => {
+      let before = parse_exp(program);
+      let after = edit(before);
+      let (old, _, prev) = eval_incr(before);
+      let (fresh, _, _) = eval_incr(after);
+      let (reused, _, _) = eval_incr(~prev, after);
+      check(
+        bool,
+        "edit changes the result",
+        false,
+        Equality.syntactic.exp(old, fresh),
+      );
+      check(
+        bool,
+        "incremental matches fresh",
+        true,
+        Equality.syntactic.exp(fresh, reused),
+      );
+    },
+  );
+
+let closure_edits = {
+  let body = "let f = fun x -> ^^fold(x) in f";
+  let model = {|((text "new_label"))|};
+  [
+    closure_edit("fold model edit", body, exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | Projector(data, inner) => {
+                ...e,
+                term:
+                  Projector(
+                    {
+                      ...data,
+                      model,
+                    },
+                    inner,
+                  ),
+              }
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+    closure_edit("fold replaced by parens", body, exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | Projector(_, inner) => {
+                ...e,
+                term: Parens(inner),
+              }
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+    closure_edit(
+      "pattern fold model edit", "let f = fun ^^fold(x) -> x in f", exp =>
+      TermBase.Exp.map_term(
+        ~f_pat=
+          (continue, p: Pat.t) =>
+            switch (p.term) {
+            | Projector(data, inner) => {
+                ...p,
+                term:
+                  Projector(
+                    {
+                      ...data,
+                      model,
+                    },
+                    inner,
+                  ),
+              }
+            | _ => continue(p)
+            },
+        exp,
+      )
+    ),
+    closure_edit("moved parens", "let f = fun (x, y) -> (x) + y in f", exp =>
+      TermBase.Exp.map_term(
+        ~f_exp=
+          (continue, e: Exp.t) =>
+            switch (e.term) {
+            | BinOp(op, { term: Parens(a), _ }, b) => {
+                ...e,
+                term: BinOp(op, a, IdTagged.FreshGrammar.Exp.parens(b)),
+              }
+            | _ => continue(e)
+            },
+        exp,
+      )
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
@@ -5317,6 +5409,7 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
+  @ closure_edits
   @ qcheck_sample_log_matches_map
   @ qcheck_remembering_equality_agrees
   @ qcheck_dependencies

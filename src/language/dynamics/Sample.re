@@ -235,14 +235,12 @@ module Log = {
       step_end: s.step_end + delta,
     };
 
-
     Id.Map.map(log, ~f=of_probe =>
       {
         ...of_probe,
         samples: JoinList.map(of_probe.samples, ~f),
       }
     );
-
   };
   /* RAW, as Map has them */
   let to_map = (log: t): Map.t =>

@@ -85,9 +85,7 @@ let get_step_count = ({ step_count, _ }: t): int => step_count;
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
-    delta == 0
-      ? ext.probes
-      : Sample.Log.shift_steps(delta, ext.probes);
+    delta == 0 ? ext.probes : Sample.Log.shift_steps(delta, ext.probes);
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
