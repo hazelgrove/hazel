@@ -217,6 +217,37 @@ let permuted = (~every, params: list(string)) => {
      );
 };
 
+/* Two functions of [n] parameters, each with a `?` where the other has a type. Both
+   call themselves with the parameters rotated, and then the first with the first two
+   swapped, and the second with the first three in this order. */
+let in_two_orders = (order: list(string), n: int) => {
+  let params = List.take(["a", "b", "c", "d", "e", "f", "g"], n);
+  let define = (beside, order) =>
+    Poly(
+      params,
+      at(
+        Rec(
+          "F",
+          Abs(
+            params,
+            Prod(
+              beside
+              @ [
+                at(Var("F"), List.tl_exn(params) @ ["a"]),
+                at(Var("F"), order @ List.drop(params, 3)),
+              ],
+            ),
+          ),
+        ),
+        params,
+      ),
+    );
+  (
+    define([Var("a"), Hole], ["b", "a", "c"]),
+    define([Hole, Var("a")], order),
+  );
+};
+
 /* With holes, each says what the other does not, so the meet is a third, of
    which the recursion can come up under other names than those it is made
    with. */
@@ -264,31 +295,7 @@ let tests = (
       "calls that permute three to seven parameters",
       `Quick,
       () => {
-        let pair = params => {
-          let define = (beside, order) =>
-            at(
-              Rec(
-                "F",
-                Abs(
-                  params,
-                  Prod(
-                    beside
-                    @ [
-                      at(Var("F"), List.tl_exn(params) @ ["a"]),
-                      at(Var("F"), order @ List.drop(params, 3)),
-                    ],
-                  ),
-                ),
-              ),
-              params,
-            );
-          (
-            Poly(params, define([Var("a"), Hole], ["b", "a", "c"])),
-            Poly(params, define([Hole, Var("a")], ["a", "c", "b"])),
-          );
-        };
-        let pairs = n =>
-          pair(List.take(["a", "b", "c", "d", "e", "f", "g"], n));
+        let pairs = in_two_orders(["a", "c", "b"]);
         check_all([pairs(3), pairs(4), pairs(7)]);
         List.iter(
           [
@@ -317,6 +324,26 @@ let tests = (
               true,
               TypWalk.work^ - before <= most_work,
             );
+          },
+        );
+      },
+    ),
+    /* `b, a, c` and `a, c, b` are one swap, rotated, so the two definitions above
+       come up in 5,040 pairs of orders. These come up in millions, and the
+       comparison before the meet has to stop. */
+    test_case(
+      "calls that permute seven parameters, in millions of pairs",
+      `Slow,
+      () => {
+        let (a, b) = in_two_orders(["c", "b", "a"], 7);
+        check(
+          bool,
+          "stopped",
+          true,
+          switch (Typ.compare(Ctx.empty, to_typ(a), to_typ(b))) {
+          | Stopped => true
+          | Yes(_)
+          | No => false
           },
         );
       },
