@@ -1037,6 +1037,7 @@ let view =
                 [
                   textarea(
                     ~attrs=[
+                      WebUtil.writing_assistant_opt_out,
                       clss(["user-message-input"]),
                       Attr.id(unique_id),
                       Attr.value(user_msg.content),
