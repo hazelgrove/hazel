@@ -1013,6 +1013,7 @@ module Law = {
   type seen = list((place, string));
   type t = {
     page: History.Model.t,
+    log: list((place, Page.Update.t)),
     seen,
     undo: list(seen),
     redo: list(seen),
@@ -1036,19 +1037,42 @@ module Law = {
     let seen = List.map(places, ~f=place => (place, stored(place)));
     {
       page: open_in(Documentation),
+      log: [],
       seen,
       undo: [],
       redo: [],
     };
   };
 
+  let dispatch = (t: t, action) => {
+    let result =
+      Logged.Update.update(
+        ~import_log=Log.import,
+        ~get_log_and=Log.get_and,
+        ~schedule_action=_ => (),
+        action,
+        {
+          current: t.page,
+          past_log: [],
+          future_log: [],
+          replay_messages: [],
+          replay_toggle: false,
+        },
+      );
+    let page = result.model.current;
+    let log =
+      result.logged ? [(fst(on_screen(page)), action), ...t.log] : t.log;
+    (page, log);
+  };
+
   let act = (t: t, action): t => {
-    let page = run(t.page, action);
+    let (page, log) = dispatch(t, action);
     let (place, text) = on_screen(page);
     let seen = List.Assoc.add(t.seen, place, text, ~equal=Poly.equal);
     let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
     {
       page,
+      log,
       seen,
       undo: historic ? [t.seen, ...t.undo] : t.undo,
       redo: historic ? [] : t.redo,
@@ -1061,22 +1085,28 @@ module Law = {
     | Undo =>
       switch (t.undo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, undo),
+      | [seen, ...rest] =>
+        let (page, log) = dispatch(t, undo);
+        {
+          page,
+          log,
           seen,
           undo: rest,
           redo: [t.seen, ...t.redo],
-        }
+        };
       }
     | Redo =>
       switch (t.redo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, redo),
+      | [seen, ...rest] =>
+        let (page, log) = dispatch(t, redo);
+        {
+          page,
+          log,
           seen,
           undo: [t.seen, ...t.undo],
           redo: rest,
-        }
+        };
       }
     | Save => act(t, Save)
     | GoTo(i) =>
@@ -1154,38 +1184,50 @@ module Law = {
     };
 
   /* Each run in the exported log identifies the work seen on screen. */
-  let sections_match = (~flush: Test_HazelDB.flush, places) => {
+  let sections_match = (~flush: Test_HazelDB.flush, events) => {
     let log = ref("");
     Log.get_and(text => log := text);
     flush();
-    let expected =
-      List.map(places, ~f=label)
-      |> List.remove_consecutive_duplicates(~equal=Poly.equal);
+    let (_, expected) =
+      List.fold_map(
+        events,
+        ~init=None,
+        ~f=(previous, (place, action)) => {
+          let (mode, id) as here = label(place);
+          let entry = Page.Update.sexp_of_t(action);
+          let items: list(Sexplib.Sexp.t) =
+            Poly.equal(previous, Some(here))
+              ? [entry]
+              : [
+                List([
+                  Atom("Section"),
+                  List([Atom("build"), Atom(BuildMeta.label)]),
+                  List([Atom("mode"), Atom(mode)]),
+                  List([Atom("assignment"), List([Atom(id)])]),
+                ]),
+                entry,
+              ];
+          (Some(here), items);
+        },
+      );
     let actual =
       switch (Sexplib.Sexp.of_string(log^)) {
       | List(items) =>
-        List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
+        List.map(items, ~f=(item: Sexplib.Sexp.t) =>
           switch (item) {
-          | List([
-              Atom("Section"),
-              List([Atom("build"), Atom(build)]),
-              List([Atom("mode"), Atom(mode)]),
-              List([Atom("assignment"), List([Atom(id)])]),
-            ])
-              when String.equal(build, BuildMeta.label) =>
-            Some((mode, id))
-          | _ => None
+          | List([Atom(_), action]) => action
+          /* Preserve all other shapes verbatim so a malformed row fails comparison. */
+          | List(_)
+          | Atom(_) => item
           }
         )
-      | _ => []
+      | Atom(_) => QCheck.Test.fail_reportf("invalid export %s", log^)
       };
-    if (!Poly.equal(expected, actual)) {
+    let expected = List.concat(expected);
+    if (!List.equal(Sexplib.Sexp.equal, expected, actual)) {
       QCheck.Test.fail_reportf(
-        "sections_match: expected %s, exported %s",
-        QCheck.Print.list(
-          QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
-          expected,
-        ),
+        "expected %s, exported %s",
+        Sexplib.Sexp.to_string(List(expected)),
         log^,
       );
     };
@@ -1193,18 +1235,17 @@ module Law = {
 
   let holds = steps =>
     Test_HazelDB.with_transactions((~flush, ~get as _) => {
-      let (_, places) =
-        List.fold_map(
+      let t =
+        List.fold(
           steps,
           ~init=start(),
           ~f=(t, step) => {
             let t = take(t, step);
             check(t);
-            Log.update(Globals(Undo), Updated.return(t.page));
-            (t, fst(on_screen(t.page)));
+            t;
           },
         );
-      sections_match(~flush, places);
+      sections_match(~flush, List.rev(t.log));
       true;
     });
 
