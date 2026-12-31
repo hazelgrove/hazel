@@ -16,6 +16,44 @@ module DB = {
     );
 };
 
+/* Use the keys of the saved work. A position alone can refer to a
+   different assignment after a slide moves or a deck is imported. */
+[@deriving sexp]
+type section =
+  | Section({
+      build: string,
+      mode: string,
+      assignment: option(string),
+    });
+
+let header = (editors: Editors.Model.t) => {
+  let assignment =
+    switch (editors) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.map(List.nth(m.scratchpads, m.current), ~f=slide => slide.name)
+    | Exercises(m) =>
+      Option.map(List.nth(m.exercises, m.current), ~f=exercise =>
+        ExercisesMode.Model.get_exercise_id(exercise) |> Id.to_string
+      )
+    | Tutorial(m) =>
+      Option.map(List.nth(m.exercises, m.current), ~f=lesson =>
+        Tutorial.id_of(Lazy.force(lesson.model).editors) |> Id.to_string
+      )
+    | Config(m) =>
+      Option.map(List.nth(m.configs, m.current), ~f=((kind, _)) =>
+        ConfigurationMode.Model.persistence_key(kind)
+      )
+    };
+  Section({
+    build: BuildMeta.label,
+    mode: Editors.Model.mode_string(editors),
+    assignment,
+  })
+  |> sexp_of_section
+  |> Sexplib.Sexp.to_string;
+};
+
 module Entry = {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type timestamp = float;
@@ -31,8 +69,9 @@ module Entry = {
   };
 
   let serialize = entry => entry |> sexp_of_t |> Sexplib.Sexp.to_string;
-  let save = entry =>
+  let save = (~editors, entry) =>
     HazelDB.log_append(
+      ~header=header(editors),
       ~failed=() => Store.report("Could not save the latest action."),
       ~committed=LogCount.increment,
       serialize(entry),
@@ -48,11 +87,11 @@ let sync_count = (): unit =>
 
 /* A complete import replaces the preceding history. A broken import
    inside a replay is itself one unreadable action. */
-let flatten_imports = (~of_data, log: Entry.s) => {
-  let rec inner = (log: Entry.s, acc) =>
+let flatten_imports = (~of_data, log) => {
+  let rec inner = (log: list((option(string), Entry.t)), acc) =>
     switch (log) {
     | [] => acc
-    | [(_t, Globals(FinishImportAll(Some(data)))), ...rest] =>
+    | [(_, (_t, Globals(FinishImportAll(Some(data))))), ...rest] =>
       switch (of_data(data)) {
       | Some(entries) => inner(List.rev(entries), acc)
       | None => inner(rest, acc)
@@ -72,9 +111,29 @@ let report_omissions = count =>
     );
   };
 
+let entries = (~keep, text) =>
+  switch (Sexplib.Sexp.of_string(text)) {
+  | List(items) =>
+    /* Old logs begin with unlabelled actions. Keep the header even
+       when the first action in a section is unreadable. */
+    let current = ref(None);
+    List.filter_map(items, ~f=(item: Sexplib.Sexp.t) =>
+      switch (item) {
+      | List([Atom("Section"), ..._]) =>
+        current :=
+          Some(
+            section_of_sexp(item) |> sexp_of_section |> Sexplib.Sexp.to_string,
+          );
+        None;
+      | _ => keep(() => (current^, Entry.t_of_sexp(item)))
+      }
+    );
+  | Atom(_) => failwith("Expected a list of actions")
+  };
+
 /* Only a list delimits entries safely. Count omissions across the whole
    replay, including the logs inside previous imports. */
-let read = (~from_export=?, data) => {
+let read_rows = (~from_export=?, data) => {
   let omitted = ref(0);
   let keep = parse =>
     switch (Result.try_with(parse)) {
@@ -83,12 +142,7 @@ let read = (~from_export=?, data) => {
       incr(omitted);
       None;
     };
-  let entries = text =>
-    switch (Sexplib.Sexp.of_string(text)) {
-    | List(items) =>
-      List.filter_map(items, ~f=item => keep(() => Entry.t_of_sexp(item)))
-    | Atom(_) => failwith("Expected a list of actions")
-    };
+  let entries = entries(~keep);
   let parse = data =>
     switch (from_export) {
     | None => entries(data)
@@ -106,8 +160,11 @@ let read = (~from_export=?, data) => {
      });
 };
 
+let read = (~from_export=?, data) =>
+  read_rows(~from_export?, data) |> Result.map(~f=List.map(~f=snd));
+
 let import = (data: string): unit =>
-  switch (read(data)) {
+  switch (read_rows(data)) {
   | Error(reason) => Store.report(reason ++ " Kept the existing log.")
   | Ok(entries) =>
     HazelDB.log_replace(
@@ -117,34 +174,14 @@ let import = (data: string): unit =>
             "Could not replace the action log. Kept the existing log.",
           ),
       ~committed=() => LogCount.set(List.length(entries)),
-      List.map(entries, ~f=Entry.serialize),
+      List.map(entries, ~f=((header, entry)) =>
+        (header, Entry.serialize(entry))
+      ),
     )
   };
 
-let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
+let update =
+    (action: Page.Update.t, result: Updated.t(History.Model.t)): unit =>
   if (result.logged) {
-    Entry.save(Entry.mk(action));
+    Entry.save(~editors=result.model.current.editors, Entry.mk(action));
   };
-
-let to_actions = () => {
-  print_endline("HELLO??");
-  let actions = ref([]);
-  DB.get_all(entries => {
-    print_endline(
-      "num of entries: " ++ string_of_int(List.length(entries)),
-    );
-    entries
-    |> List.iter(~f=entry_str =>
-         try({
-           let (_ts, action) =
-             entry_str |> Sexplib.Sexp.of_string |> Entry.t_of_sexp;
-           actions := [action, ...actions^];
-         }) {
-         | _ => print_endline("Log.to_actions: Deserialization error")
-         }
-       );
-    actions := List.rev(actions^);
-  });
-  print_endline("num of actions: " ++ string_of_int(List.length(actions^)));
-  actions^;
-};

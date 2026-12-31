@@ -360,9 +360,15 @@ let recover_journal: unit => unit;
 let with_import:
   (~failed: unit => unit, ~finished: unit => unit, unit => unit) => unit;
 let log_append:
-  (~failed: unit => unit, ~committed: unit => unit, string) => unit;
+  (~failed: unit => unit, ~committed: unit => unit, ~header: string, string) =>
+  unit;
 let log_replace:
-  (~failed: unit => unit, ~committed: unit => unit, list(string)) => unit;
+  (
+    ~failed: unit => unit,
+    ~committed: unit => unit,
+    list((option(string), string))
+  ) =>
+  unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

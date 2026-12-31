@@ -337,13 +337,121 @@ let check_actions = (expected, entries) =>
     Log.Entry.show_s(entries),
   );
 
-let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
+let exported_log = (~flush: Test_HazelDB.flush) => {
   let data = ref(None);
   Log.get_and(log => data := Some(log));
   flush();
+  Option.value_exn(data^);
+};
+
+let occurrences = (log, text) =>
+  List.length(
+    String.substr_index_all(log, ~may_overlap=false, ~pattern=text),
+  );
+
+let check_slide_headers = log =>
+  switch (Sexplib.Sexp.of_string(log)) {
+  | List([first, a, b, second, c, d]) =>
+    let check_header = (name, header) => {
+      let text = Sexplib.Sexp.to_string(header);
+      check(int, "build", 1, occurrences(text, BuildMeta.label));
+      check(int, "slide", 1, occurrences(text, name));
+    };
+    check_header("FirstSlide", first);
+    check_header("SecondSlide", second);
+    List.iter([a, b, c, d], ~f=item => ignore(Log.Entry.t_of_sexp(item)));
+  | _ => fail("expected a header before each pair of actions")
+  };
+
+/* Each run identifies its build and slide once, including after reimport. */
+let log_sections = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    save("scratch", 0, [("FirstSlide", "1"), ("SecondSlide", "2")]);
+    let first = Test_SaveLeft.open_in(Scratch);
+    let second = Test_SaveLeft.run(first, Test_SaveLeft.slide(1));
+    let record = state => Log.update(Globals(Undo), Updated.return(state));
+    record(first);
+    record(first);
+    record(second);
+    record(second);
+    let log = exported_log(~flush);
+    check(int, "build once per run", 2, occurrences(log, BuildMeta.label));
+    check_slide_headers(log);
+    check(int, "first slide", 1, occurrences(log, "FirstSlide"));
+    check(int, "second slide", 1, occurrences(log, "SecondSlide"));
+    Log.import(log);
+    check(string, "export after import", log, exported_log(~flush));
+    record(second);
+    check(
+      int,
+      "continuing the run",
+      2,
+      occurrences(exported_log(~flush), BuildMeta.label),
+    );
+    Log.sync_count();
+    flush();
+    check(int, "only actions count", 5, LogCount.get());
+  });
+
+/* A build change on one slide starts a section. A failed first write
+   must roll back the boundary with its action. */
+let log_build_change = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    save("scratch", 0, [("SameSlide", "1")]);
+    let editors = Test_SaveLeft.open_in(Scratch).current.editors;
+    let a: Log.Entry.t = (1., Globals(Undo));
+    let b: Log.Entry.t = (2., Globals(Redo));
+    Log.Entry.save(~editors, a);
+    let old =
+      String.substr_replace_all(
+        exported_log(~flush),
+        ~pattern=BuildMeta.label,
+        ~with_="older-build",
+      );
+    Log.import(old);
+    flush();
+    Log.Entry.save(~editors, b);
+    reported("latest action", () => flush(~fail_at=2, ()));
+    check(string, "aborted append", old, exported_log(~flush));
+    Log.Entry.save(~editors, b);
+    let log = exported_log(~flush);
+    check(int, "previous build", 1, occurrences(log, "older-build"));
+    check(int, "new build", 1, occurrences(log, BuildMeta.label));
+    check(int, "same slide in each run", 2, occurrences(log, "SameSlide"));
+    let file = log_file(Test_LivePage.small_export(Off), log);
+    check_actions(
+      [a, b],
+      Log.read(~from_export=Export.import_just_log, file)
+      |> Result.ok_or_failwith,
+    );
+  });
+
+/* Clearing a log starts a new run even on the same exercise. */
+let log_clear = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let first = List.hd_exn(ExerciseSettings.exercises);
+    let id = Exercise.id_of(first);
+    ExercisesMode.StoreExerciseKey.save(id);
+    let editors = Test_SaveLeft.open_in(Exercises).current.editors;
+    let record = () => Log.Entry.save(~editors, (1., Globals(Undo)));
+    record();
+    Log.DB.clear_and(() => ());
+    record();
+    let log = exported_log(~flush);
+    check(
+      int,
+      "first header after clear",
+      1,
+      occurrences(log, BuildMeta.label),
+    );
+    check(int, "exercise id", 1, occurrences(log, Util.Id.to_string(id)));
+    check(int, "action count after clear", 1, LogCount.get());
+  });
+
+let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   check_actions(
     expected,
-    data^ |> Option.value_exn |> Sexplib.Sexp.of_string |> Log.Entry.s_of_sexp,
+    exported_log(~flush) |> Log.read |> Result.ok_or_failwith,
   );
   check(int, "committed count", List.length(expected), LogCount.get());
 };
@@ -359,7 +467,7 @@ let rejected_log = () =>
     Log.import(Log.Entry.sexp_of_s(old) |> Sexplib.Sexp.to_string);
     flush();
     List.iter(
-      ["(", "atom"],
+      ["(", "atom", "((Section broken))"],
       ~f=log => {
         reported("action log", () => Log.import(log));
         stored_actions(~flush, old);
@@ -976,8 +1084,9 @@ let log_transactions = () =>
     store(old);
     store(actions);
     let next: Log.Entry.t = (1., Globals(Redo));
-    Log.Entry.save(next);
-    Log.Entry.save(next);
+    let editors = Test_SaveLeft.open_in(Scratch).current.editors;
+    Log.Entry.save(~editors, next);
+    Log.Entry.save(~editors, next);
     stored_actions(~flush, actions @ [next, next]);
   });
 
@@ -1231,6 +1340,9 @@ let row = (~speed=`Quick, name, f) =>
 let tests = (
   "Saved work",
   [
+    row("tag each build and assignment run once", log_sections),
+    row("clearing starts a new run on the current exercise", log_clear),
+    row("change builds on one slide, abort and retry", log_build_change),
     row(
       "an aborted log import keeps the old log and a new import replaces it",
       log_transactions,

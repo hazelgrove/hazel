@@ -218,9 +218,10 @@ let local_storage = () =>
 
 /* A digest, not the base itself: values are whole serialized pages, and
    localStorage holds a few megabytes. */
+let digest = value => Stdlib.Digest.(to_hex(string(value)));
 let journal_base = (base: option(string)): string =>
   switch (base) {
-  | Some(b) => Stdlib.Digest.(to_hex(string(b)))
+  | Some(b) => digest(b)
   | None => "none"
   };
 
@@ -446,16 +447,37 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
 
 /* === Log operations === */
 
-/* Timestamps are payload, never keys. The dense positions of a replacement
-   and subsequent appends sort in insertion order, including equal times. */
-let log_entry = (st, index, value) =>
-  IDBStore.add(~key=Printf.sprintf("!%010d", index), st, value);
+/* One row per action. The first action of a section carries its header.
+   The empty key sorts first and holds just the latest header's digest.
+   Read it inside the append transaction so writes from other tabs and
+   aborted writes cannot leave a tab with a stale idea of the section. */
+let section_prefix = "section:";
+let log_entry = (st, index, previous, (header, value)) => {
+  let current = Option.map(header, ~f=h => section_prefix ++ digest(h));
+  let value =
+    switch (header, current) {
+    | (Some(h), Some(key))
+        when !Option.equal(String.equal, previous, current) =>
+      IDBStore.put(~key="", st, key);
+      h ++ " " ++ value;
+    | _ => value
+    };
+  /* Sort after both the original timestamp keys and the !-prefixed
+     positions. Count includes the section key once one exists. */
+  IDBStore.add(~key=Printf.sprintf(":%010d", index), st, value);
+  current;
+};
 
-/* Count and append in one read-write transaction. A concurrent append
-   or replacement cannot take this position in between. */
-let log_append = (~failed, ~committed, value) =>
+let log_append = (~failed, ~committed, ~header, value) =>
   schedule(~failed, ~committed, log_table, st =>
-    IDBStore.count(st, n => log_entry(st, n, value))
+    IDBStore.count(st, n =>
+      IDBStore.get(
+        st,
+        previous =>
+          ignore(log_entry(st, n, previous, (Some(header), value))),
+        IDBStore.K(""),
+      )
+    )
   );
 
 let log_replace = (~failed, ~committed, entries) =>
@@ -465,13 +487,24 @@ let log_replace = (~failed, ~committed, entries) =>
     log_table,
     st => {
       IDBStore.clear(st);
-      List.iteri(entries, ~f=log_entry(st));
+      let previous = ref(None);
+      List.iteri(entries, ~f=(i, entry) =>
+        previous := log_entry(st, i, previous^, entry)
+      );
     },
   );
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db => IDBStore.get_all(~error, log_store(db), f));
+  with_db(db =>
+    IDBStore.get_all(~error, log_store(db), rows =>
+      switch (rows) {
+      | [first, ...rest] when String.is_prefix(first, ~prefix=section_prefix) =>
+        f(rest)
+      | _ => f(rows)
+      }
+    )
+  );
 };
 
 let log_clear = (~callback=() => (), ()): unit =>

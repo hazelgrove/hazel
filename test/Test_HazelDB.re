@@ -96,6 +96,7 @@ let transactions = () =>
             }
             return {
               transaction: tx,
+              get: k => request(() => rows.get(k)),
               count: () => request(() => rows.size),
               getAll: () => request(() => keys().map(k => rows.get(k))),
               getAllKeys: () => request(keys),
