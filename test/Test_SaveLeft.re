@@ -1312,7 +1312,7 @@ module ConversationLaw = {
   let check = (m: History.Model.t) =>
     List.iter(scratchpads(m).scratchpads, ~f=sp =>
       switch (sp.kind) {
-      | Code({ agent, _ }) when !sp.dormant =>
+      | Code({ agent, _ }) =>
         let held = said(Agent.Persistent.persist(agent));
         let saved = AgentPersist.load("scratch", sp.name);
         let stored = Option.value_map(saved, ~f=said, ~default=0);
@@ -1335,7 +1335,6 @@ module ConversationLaw = {
             stored,
           );
         };
-      | Code(_)
       | Drv(_) => ()
       }
     );
