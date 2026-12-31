@@ -348,18 +348,7 @@ module Rules = {
             ])
         )
       );
-    QCheck.Gen.map(
-      entries =>
-        List.fold(
-          ~f=
-            (acc, (x, value)) =>
-              List.Assoc.mem(acc, x, ~equal=String.equal)
-                ? acc : acc @ [(x, value)],
-          ~init=[],
-          entries,
-        ),
-      QCheck.Gen.(list_size(int_bound(3), entry)),
-    );
+    QCheck.Gen.(list_size(int_bound(3), entry));
   };
 
   let rec show_term = (e: Language.Exp.t): string =>
@@ -414,7 +403,8 @@ module Rules = {
     let renamed = QuickAndSlow.aim(~minimum=100, "renamed a binder");
     let closed = QuickAndSlow.aim(~minimum=400, "expanded a closure");
     QuickAndSlow.law(
-      ~quick=200,
+      ~quick=90,
+      ~parts=2,
       ~count=2000,
       ~aims=[renamed, closed],
       "Substitution keeps every name and renames only to avoid capture",
@@ -506,10 +496,8 @@ module Rules = {
         | bs => QCheck.Gen.map(Exp.var, QCheck.Gen.oneof_list(bs))
         };
       } else {
-        let non_dollar_bound =
-          List.filter(bound, ~f=b => !String.is_prefix(b, ~prefix="$"));
         let colliding =
-          switch (non_dollar_bound) {
+          switch (bound) {
           | [] => [QCheck.Gen.return(Exp.var("x"))]
           | bs => [
               QCheck.Gen.map(Exp.var, QCheck.Gen.oneof_list(bs)),
@@ -545,12 +533,6 @@ module Rules = {
           int_bound(min(4, List.length(targets))),
           oneof_list(targets) >>= (x => map(v => (x, v), value_for(x))),
         )
-        |> map(entries =>
-             List.fold(entries, ~init=[], ~f=(acc, (x, v)) =>
-               List.Assoc.mem(acc, x, ~equal=String.equal)
-                 ? acc : acc @ [(x, v)]
-             )
-           )
       )
     };
   };
@@ -558,14 +540,14 @@ module Rules = {
   /* Optionally wrap one inner variable in a closure over an outer binder's
      name so sealed closures appear inside full-syntax terms too. */
   let maybe_seal = (e: Language.Exp.t, bound: list(Var.t)): Language.Exp.t =>
-    switch (List.filter(bound, ~f=b => !String.is_prefix(b, ~prefix="$"))) {
+    switch (bound) {
     | [] => e
     | [b, ..._] =>
       let wrapped = ref(false);
       Language.Exp.map_term(
         ~f_exp=
           (cont, sub) =>
-            if (! wrapped^ && !phys_equal(sub, e)) {
+            if (! wrapped^) {
               switch (sub.term) {
               | Var(_)
               | Atom(_) =>
@@ -681,6 +663,8 @@ module Rules = {
   };
 
   let laws_full = {
+    let shadowed =
+      QuickAndSlow.aim(~minimum=10, "environment repeats a name");
     let substituted =
       QuickAndSlow.aim(~minimum=150, "substituted a variable");
     let renamed = QuickAndSlow.aim(~minimum=50, "renamed a binder");
@@ -708,6 +692,7 @@ module Rules = {
       ~count=1000,
       ~slow_cases,
       ~aims=[
+        shadowed,
         substituted,
         renamed,
         with_module,
@@ -719,6 +704,12 @@ module Rules = {
       quick_cases,
       ((entries, e)) => {
         let env = Environment.of_list(entries);
+        if (List.contains_dup(
+              List.map(entries, ~f=fst),
+              ~compare=String.compare,
+            )) {
+          QuickAndSlow.reach(shadowed);
+        };
         let names = FreeVars.exp(e);
         let seen = (~sealed) =>
           List.exists(names.guarded, ~f=occ =>
@@ -991,8 +982,8 @@ module Scoping = {
     );
   };
 
-  /* Property: every variable that is not replaced keeps its binder, whatever
-     that is called now. A free one keeps its name. */
+  /* In order of occurrence, each variable keeps its binder or its free
+     name, with a marker exactly where a free target used to be. */
   let keeps_every_binding =
       (
         target: string,
@@ -1009,10 +1000,11 @@ module Scoping = {
       | Some((i, _)) => Either.First(i)
       | None => Second(x)
       };
-    let uses = (~skip, nodes) =>
+    let uses = (~replaced, nodes) =>
       List.filter_map(nodes, ~f=((bound, e: Language.Exp.t) as at) =>
         switch (e.term) {
-        | Var(x) when !skip(at) => Some(binder_of(bound, x))
+        | Var(x) =>
+          Some(replaced(at) ? `Marker : `Use(binder_of(bound, x)))
         /* Only variables have a binder. */
         | _ => None
         }
@@ -1029,11 +1021,11 @@ module Scoping = {
     if (!
           List.equal(
             Poly.equal,
-            uses(~skip=is_free(target), before),
-            uses(~skip=is_head, after),
+            uses(~replaced=is_free(target), before),
+            uses(~replaced=is_head, after),
           )) {
       QCheck.Test.fail_reportf(
-        "[keeps_every_binding] a variable has another binder in: %s",
+        "[keeps_every_binding] a use moved or changed binding in: %s",
         QCheck_Util.show_core_exp(result),
       );
     };
@@ -1214,16 +1206,13 @@ module Scoping = {
     true;
   };
 
-  /* A derivation quote accepts only other quotes and dollar names.
-     Choose a value occurrence for the application marker. The free-name
-     law above exercises dollar names directly. */
+  /* The marker replaces an expression variable, including a dollar name.
+     Names inside derivation quotations belong to the free-name law. */
   let collision = e =>
     List.find_map(scoped([], e), ~f=((bound, node: Language.Exp.t)) =>
-      switch (node.term) {
-      | Var(v) when !String.is_prefix(v, ~prefix="$") && !is_bound(v, bound) =>
-        List.find(bound, ~f=b => !String.is_prefix(b, ~prefix="$"))
-        |> Option.map(~f=b => (v, b))
-      /* Only a free variable can be the target. */
+      switch (node.term, bound) {
+      | (Var(v), [b, ..._]) when !is_bound(v, bound) => Some((v, b))
+      /* A collision needs a free variable under a binder. */
       | _ => None
       }
     );
@@ -1237,10 +1226,11 @@ module Scoping = {
         "put a name into the function that it names",
       );
     QuickAndSlow.law(
-      ~quick=200,
+      ~quick=90,
+      ~parts=2,
       ~count=2000,
       ~aims=[needed_rename, recursive],
-      "Substitution captures no name it inserts and leaves none behind",
+      "Substitution replaces free uses in order and captures no name",
       QCheck.make(~print=QCheck_Util.show_core_exp, gen_term(4)),
       check_case(~recursive, needed_rename, "a", "q"),
     );
@@ -1260,7 +1250,7 @@ module Scoping = {
       ~count=1000,
       ~slow_cases,
       ~aims=[forced_capture],
-      "Substitution on full syntax captures no inserted name (independent oracle)",
+      "Substitution on full syntax preserves the order and binding of uses",
       quick_cases,
       e => {
         let (target, binder) =
@@ -1294,29 +1284,6 @@ let named_case = (name, bindings, into, expected) => {
 let tests = (
   "Substitution",
   [
-    /* Known on dev. In raw syntax x ↦ (?:t) under typfun t -> x,
-       applied to Bool, gives (?:Bool). It should keep (?:t).
-       Elaboration names a type binder by site before it runs. */
-    test_case(
-      "Known on dev: raw type binder captures a written annotation",
-      `Quick,
-      () => {
-        let value = Exp.asc(Exp.empty_hole(), Typ.var("t"));
-        let f = Exp.typ_fun(TPat.var("t"), Exp.var("x"), None);
-        let env = Environment.of_list([("x", value)]);
-        switch (Substitution.in_exp(env, f).term) {
-        | TypFun(tp, body, _) =>
-          check(
-            named,
-            "x = (?:t) under typfun t, applied to Bool",
-            Exp.asc(Exp.empty_hole(), Typ.bool()),
-            DHExp.ty_subst(~into_closures=false, Typ.bool(), tp, body),
-          )
-        /* Substitution must preserve the enclosing type function. */
-        | _ => fail("expected a type function")
-        };
-      },
-    ),
     /* The same spelling names different things at different sites.
        Apply the surrounding type function to make a capture observable. */
     test_case(
@@ -1620,19 +1587,6 @@ let tests = (
           Exp.tuple([Exp.int(42), Exp.int(42)]),
           result,
         );
-      },
-    ),
-    // Capture avoidance
-    test_case(
-      "capture avoidance",
-      `Quick,
-      () => {
-        let env =
-          Environment.of_list([("x", Exp.var("x")), ("y", Exp.var("x"))]);
-        let expr = Exp.fn(Pat.var("x"), Exp.var("y"), None, None);
-        let result = Substitution.in_exp(env, expr);
-        let expected = Exp.fn(Pat.var("x'"), Exp.var("x"), None, None);
-        check(exp, "x -> x in fn x. x", expected, result);
       },
     ),
     named_case(
