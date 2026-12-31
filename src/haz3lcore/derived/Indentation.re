@@ -17,46 +17,31 @@ let trim_non_content: Segment.t => Segment.t =
       | p => Some(p),
   );
 
-/* Context (effective_prev, next, effective_next) per piece, one pass;
- * the effective_* fields skip linebreaks. Convex grout counts as
- * content: a hole filling a branch must anchor the next line's indent
- * exactly as a literal would, else the incrementor/child rules re-fire
- * and every hole-bearing line drifts deeper. */
-let compute_context =
-    (seg: Segment.t)
-    : list((option(Piece.t), option(Piece.t), option(Piece.t))) => {
-  /* Find next non-linebreak piece by scanning ahead */
+/* A trailing comment cannot hide the preceding operator or arrow.
+   Remember whether a break already followed it, so comment-only lines
+   inherit that indentation. A comment ahead still needs its own line.
+   Convex grout counts as content just like a literal. */
+let compute_context = (seg: Segment.t) => {
   let rec find_effective_next = (xs: list(Piece.t)): option(Piece.t) =>
     switch (xs) {
     | [] => None
-    | [Secondary(s), ...rest] when Secondary.is_linebreak(s) =>
-      find_effective_next(rest)
+    | [p, ...rest] when Piece.is_linebreak(p) => find_effective_next(rest)
     | [x, ..._] => Some(x)
     };
 
-  let rec go =
-          (acc, xs: list(Piece.t), last_contentful: option(Piece.t))
-          : list((option(Piece.t), option(Piece.t), option(Piece.t))) =>
+  let rec go = (acc, xs: Segment.t, prev, seen_break) =>
     switch (xs) {
     | [] => List.rev(acc)
     | [x, ...rest] =>
-      let effective_prev = last_contentful;
-      let next = List.hd(rest);
-      let effective_next = find_effective_next(rest);
-      let new_last_contentful =
-        switch (x) {
-        | Secondary(_) => last_contentful /* Skip linebreaks and comments */
-        | Tile(_)
-        | Grout(_)
-        | Projector(_) => Some(x) /* Update for contentful pieces (incl. grout) */
-        };
-      go(
-        [(effective_prev, next, effective_next), ...acc],
-        rest,
-        new_last_contentful,
-      );
+      let ctx = (prev, List.hd(rest), find_effective_next(rest), seen_break);
+      switch (x) {
+      | Secondary(w) =>
+        go([ctx, ...acc], rest, prev, seen_break || Secondary.is_linebreak(w))
+      | Tile(_) | Grout(_) | Projector(_) =>
+        go([ctx, ...acc], rest, Some(x), false)
+      };
     };
-  go([], seg, None);
+  go([], seg, None, false);
 };
 
 /* This does not strictly 'complete' a segment but rather does a
@@ -235,33 +220,11 @@ and go_part =
   let trimmed = trim_non_content(seg);
   let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
-  /* Mark linebreaks that are not the first since the last non-comment
-     piece: a run of linebreaks (including comment-only lines between
-     them) must share one indent, not staircase (each one's effective
-     prev is still the incrementor). */
-  let prev_is_lb = {
-    let rec mark = (acc, seen_lb, xs) =>
-      switch (xs) {
-      | [] => List.rev(acc)
-      | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-        mark([seen_lb, ...acc], true, rest)
-      | [Piece.Secondary(_), ...rest] =>
-        mark([seen_lb, ...acc], seen_lb, rest)
-      | [Tile(_) | Grout(_) | Projector(_), ...rest] =>
-        mark([seen_lb, ...acc], false, rest)
-      };
-    mark([], false, complete_trimmed_seg);
-  };
-  /* stack-safe zip (List.combine is not tail-recursive) */
-  let context =
-    List.rev(
-      List.rev_map2_exn(context, prev_is_lb, ~f=(ctx, lb) => (ctx, lb)),
-    );
   let (_, map) =
     List.fold2_exn(
       ~f=
         ((level: int, map: Id.Map.t(int)), p: Piece.t, ctx) => {
-          let ((prev, next, effective_next), prev_is_lb) = ctx;
+          let (prev, next, effective_next, seen_break) = ctx;
           switch (p) {
           | Secondary(w) when Secondary.is_linebreak(w) =>
             let indent =
@@ -281,7 +244,7 @@ and go_part =
               /* only the FIRST linebreak after an incrementor takes
                  the +2; consecutive linebreaks inherit its level */
               | (Some(prev), _) when is_incrementor(prev) =>
-                prev_is_lb ? level : level + 2
+                seen_break ? level : level + 2
               | (None, _) when not_top => base + 2
               /* Check effective_next (skipping linebreaks) for case rule */
               | _
