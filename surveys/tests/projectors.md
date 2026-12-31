@@ -221,3 +221,38 @@ send the old boolean, always edit card zero, reverse table rows, ignore a
 livelit replacement, treat Delete as Backspace, leave expanded unchanged,
 strip the card tuple on SetSyntax. I used the detailed ten-mistake limit.
 No separate pull request or list of repairs was supplied.
+
+### What the switches did
+
+I saved the patch and ran ten separate processes on one test build, with
+only one switch enabled per process. All the first runs used seed 42 and
+`-e`. In the table, “through” means the targeted groups passed at all
+three seeds (42, 73, 109). Examples have no random choices. Repeating those
+at a different seed cannot by itself give them different inputs.
+
+| Switch | First witness or hole |
+| --- | --- |
+| 1 Leave parentheses around the restored term | Typing Order Edits 265 compares the text |
+| 2 Skip manual migration on specific placement | Editing.Selections 0 checks probe ID |
+| 3 Dispatch SliderF to Slider | Through Projector edits, LivelitProj and CheckboxProj. Also through Round-Trip Projectors at 73 and 109. Unexpanded invocation text can round trip too |
+| 4 Send the old boolean | Through CheckboxProj. One message is still sent |
+| 5 Replace card zero for any pick | Through Projector edits and CardSyntax. The expected hand changes too |
+| 6 Reverse rows after parsing | Through TableCore and TableTransforms. Lengths, headings and column alignment are unchanged |
+| 7 Keep the old livelit argument | LivelitProj 8 checks the new argument |
+| 8 Use Backspace offsets for Delete | StringEnterProjector 7 joins both ways |
+| 9 Leave expansion unchanged | Through Projector edits and HighlightProjector. Editing a serialized model does not exercise Toggle |
+| 10 Strip tuple parens before adding storage wrapper | Projector edits 21 cannot read the picked card |
+
+### Other comparisons read
+
+Round-Trip Projectors in Test_ExpToSegment includes float and integer,
+literal booleans, nested folds, spacing, types and patterns. Printing a
+trigger unchanged need not mean it expanded. Typing Order's fold_and
+already edits on either side and compares against plain source. It can
+return None when a selection cannot fold. It cannot require an operand to
+admit a particular view. History Law's probe cursor example requires a
+changed state and an automatic probe, then tests undo. Neither checks the
+actual messages sent on a click. The six AgentTools.WithProjectors
+examples replace definitions, update a body and place probes. None
+invalidates just the child of a projected term.
+Each survivor also passed all 15,045 quick cases in an isolated process. The runner printed more than one failing example for switch 10 even with -e. I give the first here.
