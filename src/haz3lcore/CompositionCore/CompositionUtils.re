@@ -61,7 +61,8 @@ module Local = {
     switch (API.Json.dot(field, args)) {
     | Some(`String("")) => None
     | Some(`String(s)) => Some(s)
-    | _ => None
+    | None => None
+    | Some(_) => raise(Failure("Expected a string for " ++ field))
     };
   };
 
