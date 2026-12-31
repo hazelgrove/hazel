@@ -86,7 +86,7 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
           };
           /* map_term visits the name as a Var. The application tile
              needs its own id on the variant, beside the name's. */
-          switch (Grammar.written(ty).term) {
+          switch (Typ.written_term(ty)) {
           | Sum(variants) =>
             List.iter(
               ~f=

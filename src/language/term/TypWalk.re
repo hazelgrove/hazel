@@ -111,7 +111,7 @@ let member_depth = {
       ty,
       () => {
         let body =
-          switch (Grammar.written(ty).term) {
+          switch (Typ.written_term(ty)) {
           | TypeMember({ up, _ }) => up + 1
           | Sig(Closed(_)) =>
             let n = deepest(-1, parts(ty));
@@ -149,7 +149,7 @@ let holds_this = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
     ObjectTable.find_or_add(table, ty, () =>
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Path(This) => true
       /* In its entry it is another thing. */
       | Path(Hidden(_)) => false
@@ -163,7 +163,7 @@ let holds_this = {
    the head of a type application (`f` in `f(Int)`) it names a type
    function, and before a dot (`m` in `m.t`) a module, not a type. */
 let rec is_name = (ty: t): bool =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Var(_) => true
   | Parens(t)
   | Projector(_, t) => is_name(t)
@@ -192,7 +192,7 @@ let rec is_name = (ty: t): bool =>
    path even when there are no expressions in the type. */
 let has_module_path =
   somewhere((ty: t) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Path(Select(_, _, _)) => true
     | _ => false
     }
@@ -207,7 +207,7 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
      for example after let b = f(a)(a). */
   let shared = lazy(ObjectTable.create());
   let rec go = (p: t) =>
-    switch (Grammar.written(p).term) {
+    switch (Typ.written_term(p)) {
     | Path(Call(_)) =>
       ObjectTable.find_or_add(Lazy.force(shared), p, () => f(below, p))
     | _ => f(below, p)
@@ -256,7 +256,7 @@ let as_expression =
       term,
     };
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
-    switch (Grammar.written(p).term) {
+    switch (Typ.written_term(p)) {
     | Var(x) => Ok(wrap(Var(root(x))))
     | Path(Hidden({ name, _ })) => Ok(wrap(Var(root(name))))
     | Path(Literal(a)) => Ok(wrap(Atom(a)))
@@ -284,7 +284,7 @@ let find_root = (~f, path) => {
   ignore(
     map_value_path(
       (go, p) =>
-        switch (found^, Grammar.written(p).term) {
+        switch (found^, Typ.written_term(p)) {
         | (Some(_), _) => p
         | (None, Var(x)) =>
           if (f(x)) {
@@ -316,7 +316,7 @@ let path_types = p => {
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
    of `m.t`, nor what an unknown type was made of. */
 let types_in = (ty: t): list(t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | Path(Select(m, _, _)) => path_types(m)
   | ProdProjection(m, _) when is_name(m) => []
@@ -408,7 +408,7 @@ let free_vars_by =
     | _ => free_in_term(ty)
     }
   and free_in_term = (ty: t): list('x) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Var(x) => [found(ty, x)]
     | Rec(tp, _)
     | Poly(tp, _)
@@ -542,7 +542,7 @@ let hidden_in: t => list(hidden) = {
   /* VALID for good: they are written in the type. */
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Path(Hidden(it)) => [it]
     | Atom(_)
     | Var(_)
@@ -637,7 +637,7 @@ let rec table_for =
 /* What has ended is kept from the first step on: it holds all that is known of it,
    and has to stay one object in each type that it is in. */
 let is_ended = (ty: t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Path(Hidden(_)) => true
   /* The rest holds no more than what is written there. */
   | _ => false
@@ -671,7 +671,7 @@ let map_roots = (f: t => t) => {
   let visits = visits();
   let rec go = (path: t) =>
     visit(visits, path, () =>
-      switch (Grammar.written(path).term) {
+      switch (Typ.written_term(path)) {
       | Var(_)
       | Path(This | Hidden(_)) => f(path)
       | _ => map_parts(go, path)

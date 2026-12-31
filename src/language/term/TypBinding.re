@@ -29,10 +29,7 @@ let forget_tokens = (ty: t): t =>
       TypWalk.once((continue, ty: t) =>
         switch (written_term(ty)) {
         | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) =>
-          Grammar.typ({
-            ...Grammar.written(ty),
-            term: Unknown(Internal),
-          })
+          with_term(ty, Unknown(Internal))
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
@@ -1062,12 +1059,7 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
          and can keep inserting another view under the last one. */
       | Path(Call(f, x)) =>
         let arg = written_spelling(at, x);
-        phys_equal(x, arg)
-          ? p
-          : Grammar.typ({
-              ...Grammar.written(p),
-              term: Path(Call(f, arg)),
-            });
+        phys_equal(x, arg) ? p : with_term(p, Path(Call(f, arg)));
       | Var(x) when resolve(x) =>
         Ctx.lookup_var_named(ctx, x)
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)

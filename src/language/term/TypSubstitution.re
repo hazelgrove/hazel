@@ -532,10 +532,7 @@ let bind_paths = (~siblings, ty: t): t =>
   switch (written_term(ty)) {
   | Sig(Closed(items)) =>
     let close = bind_members(~siblings, ());
-    Grammar.typ({
-      ...Grammar.written(ty),
-      term: Sig(Closed(ClosedSig.map(Sig.map_typ(close), items))),
-    });
+    with_term(ty, Sig(Closed(ClosedSig.map(Sig.map_typ(close), items))));
   | _ => ty
   };
 
@@ -560,14 +557,13 @@ let leave_signature = (~here) =>
     ~f=
       (~out, { up, root }, ty) =>
         if (out > 0) {
-          Grammar.typ({
-            ...Grammar.written(ty),
-            term:
-              TypeMember({
-                up: up - 1,
-                root,
-              }),
-          });
+          with_term(
+            ty,
+            TypeMember({
+              up: up - 1,
+              root,
+            }),
+          );
         } else {
           here(up, root, ty);
         },

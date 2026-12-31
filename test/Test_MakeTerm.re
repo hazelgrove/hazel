@@ -2803,12 +2803,9 @@ module InvalidText = {
                 ~f_typ=
                   (continue, t) => {
                     switch (Language.Typ.written_term(t)) {
-                    | Sig(_) =>
-                      of_sigs := IdTagged.ids(Grammar.written(t)) @ of_sigs^
+                    | Sig(_) => of_sigs := Typ.ids(t) @ of_sigs^
                     /* Every non-signature id must be disjoint from the signature. */
-                    | _ =>
-                      of_others :=
-                        IdTagged.ids(Grammar.written(t)) @ of_others^
+                    | _ => of_others := Typ.ids(t) @ of_others^
                     };
                     continue(t);
                   },

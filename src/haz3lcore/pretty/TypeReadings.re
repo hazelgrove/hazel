@@ -41,7 +41,7 @@ let own = (unsaid, syn) => {
 };
 
 let is_label = (ty: Typ.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Label(_) => true
   /* No other form is a label. */
   | _ => false

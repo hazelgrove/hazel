@@ -523,7 +523,7 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
      );
 
 let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Parens(t) => bypass_parens_typ(t)
   /* Any form but parentheses is what they would be around. */
   | _ => typ
@@ -1715,7 +1715,7 @@ let decide =
     };
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
-    switch (Grammar.written(typ).term) {
+    switch (Typ.written_term(typ)) {
     | _ when Typ.written_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)
@@ -1782,7 +1782,7 @@ let decide =
           ~explanation=ArrowTyp.arrow_typ_explanation(~arg_id, ~result_id),
           doc,
         );
-      switch (Grammar.written(result).term) {
+      switch (Typ.written_term(result)) {
       | Arrow(arg2, result2) =>
         let arg2_id = IdTagged.rep_id(Grammar.written(arg2));
         let result2_id = IdTagged.rep_id(Grammar.written(result2));

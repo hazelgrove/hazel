@@ -116,7 +116,7 @@ module Option = {
           Unlabeled(applied),
           Unlabeled(arrow(unknown_internal, unknown_internal)),
         ]),
-      ret: Grammar.written(applied).term,
+      ret: TermBase.Typ.written_term(applied),
       imp: {
         Fresh.(
           Exp.(
@@ -153,7 +153,7 @@ module Option = {
           Unlabeled(applied),
           Unlabeled(arrow(unknown_internal, applied)),
         ]),
-      ret: Grammar.written(applied).term,
+      ret: TermBase.Typ.written_term(applied),
       imp: {
         Fresh.(
           Exp.(
@@ -181,7 +181,7 @@ module Option = {
     },
     {
       name: "option_to_list",
-      arg: Grammar.written(applied).term,
+      arg: TermBase.Typ.written_term(applied),
       ret: List(unknown_internal),
       str: {|fix option_to_list -> fun opt -> case opt
                | None => []
@@ -1265,7 +1265,7 @@ let of_atom_compare =
   BuiltinsUtil.{
     name,
     arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
-    ret: Grammar.written(Ord.named).term,
+    ret: Typ.written_term(Ord.named),
     imp:
       binary((d1, d2) => {
         let-unbox n1 = (Atom(kind), d1);
@@ -1287,8 +1287,8 @@ let of_atom_compare =
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
     name: "invert_ord",
-    arg: Grammar.written(Ord.named).term,
-    ret: Grammar.written(Ord.named).term,
+    arg: Typ.written_term(Ord.named),
+    ret: Typ.written_term(Ord.named),
     imp: d =>
       switch (DHExp.term_of(d)) {
       | Constructor("Lt", _) => Some(Ord.gt)

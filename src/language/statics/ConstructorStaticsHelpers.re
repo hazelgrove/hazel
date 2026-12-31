@@ -21,7 +21,7 @@ let ctr_ana_typ = (ctx, ana, ctr) =>
    length of that tuple. */
 let schema_arity = (ty: Typ.t): int => {
   let rec go = (ty: Typ.t, n) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Poly(b, body) =>
       let arity = List.length(TPat.binders_of(b));
       go(body, n + arity);
@@ -50,7 +50,7 @@ let wrap_typ_param_aps =
 /* The number of arrows in a constructor's schema: none for a nullary
    constructor, one for a constructor with a payload. */
 let rec schema_arrows = (ty: Typ.t): int =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Poly(_, body) => schema_arrows(body)
   | Arrow(_, out) => 1 + schema_arrows(out)
   | Atom(_)
@@ -93,7 +93,7 @@ let rec owner_args =
   };
 
 let is_poly = (ty: Typ.t): bool =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Poly(_, _) => true
   | Atom(_)
   | Unknown(_)
@@ -372,7 +372,7 @@ let explicit_type = (ctx, name, ana) =>
     switch (MatchedTyp.constructor(ctx, name, ana)) {
     | (DeclaredInAna(id), Some(typ)) =>
       let result =
-        switch (Grammar.written(typ).term) {
+        switch (Typ.written_term(typ)) {
         | Arrow(_, result) => result
         /* A nullary constructor already has the result type. */
         | _ => typ
@@ -420,7 +420,7 @@ let resolve =
     at(SynTy.unknown_internal(), [Mark.FreeConstructor(name)]);
   let instance = (schema: Typ.t, expected) => {
     let syn = Option.value(expected, ~default=schema);
-    switch (Grammar.written(schema).term) {
+    switch (Typ.written_term(schema)) {
     /* A pattern already given its type by the scrutinee needs no
        instantiation. A bare polymorphic pattern gets unknown arguments. */
     | Poly(binder, body) when allow_poly || is_poly(syn) =>

@@ -237,7 +237,7 @@ let keeps_lists = (ctx, first, last) => {
     Typ.fast_equal(a, b)
     || !(lists(a) || lists(b))
     || (
-      switch (Grammar.written(a).term, Grammar.written(b).term) {
+      switch (Typ.written_term(a), Typ.written_term(b)) {
       | (Unknown(_), _)
       | (_, Unknown(_)) => true
       | (List(x), List(y)) => Typ.is_more_precise(ctx, y, x) && keeps(x, y)
@@ -323,7 +323,7 @@ let signature = ty =>
   };
 
 let guard = (t: Typ.t) =>
-  switch (Grammar.written(t).term) {
+  switch (Typ.written_term(t)) {
   | Sig(Closed(s)) =>
     Option.first_some(
       ClosedSig.guard(s),
@@ -378,7 +378,7 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
   /* A seal erases the representation, but the signature retained on the
      erased member still gives the kind a later seal must respect. */
   let member_kind = (name, own: Typ.t) =>
-    switch (Grammar.written(own).term) {
+    switch (Typ.written_term(own)) {
     | Unknown(Erased(ty)) =>
       switch (signature(ty)) {
       | Some(view) =>

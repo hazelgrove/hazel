@@ -20,12 +20,8 @@ let as_written = (term: Any.t): Any.t => {
     Any.map_term(
       ~f_typ=
         TypWalk.once((go, ty) =>
-          switch (Grammar.written(ty).term) {
-          | Var(x) =>
-            Grammar.typ({
-              ...Grammar.written(ty),
-              term: Var(f(x)),
-            })
+          switch (Typ.written_term(ty)) {
+          | Var(x) => Typ.with_term(ty, Var(f(x)))
           | _ => go(ty)
           }
         ),

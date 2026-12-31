@@ -90,7 +90,7 @@ module Map = {
       /* A submodule can have the same name. Follow the result of the
          selection already checked, even if another type was expected. */
       let (ctx, ty) =
-        switch (Grammar.written(syn_ty).term) {
+        switch (Typ.written_term(syn_ty)) {
         | Poly(p, t) =>
           let (ctx, _, t) = Typ.under_binder(ctx, p, t);
           (ctx, t);
@@ -728,8 +728,8 @@ let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
   Typ.equal_up_to_aliases(ctx, fn1, fn2)
   || (
     switch (
-      Grammar.written(Typ.strip_wrappers(fn1)).term,
-      Grammar.written(Typ.strip_wrappers(fn2)).term,
+      Typ.written_term(Typ.strip_wrappers(fn1)),
+      Typ.written_term(Typ.strip_wrappers(fn2)),
     ) {
     | (TypParamAp(fn1, _), TypParamAp(fn2, _)) =>
       same_type_function(ctx, fn1, fn2)
@@ -813,8 +813,8 @@ let refined_where_consistent =
       let unapplied = ty => Typ.last_call(ctx, ty);
       let by_arguments =
         switch (
-          Grammar.written(unapplied(ana)).term,
-          Grammar.written(unapplied(syn)).term,
+          Typ.written_term(unapplied(ana)),
+          Typ.written_term(unapplied(syn)),
         ) {
         | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
             when same_type_function(ctx, ana_fn, syn_fn) =>
@@ -841,10 +841,7 @@ let refined_where_consistent =
         let ana_head = Typ.head(ctx, ana);
         let syn_head = Typ.head(ctx, syn);
         let refined =
-          switch (
-            Grammar.written(ana_head).term,
-            Grammar.written(syn_head).term,
-          ) {
+          switch (Typ.written_term(ana_head), Typ.written_term(syn_head)) {
           | (Prod(anas), Prod(syns))
               when
                 only_conflicts
@@ -1154,7 +1151,7 @@ let rec refined_by_binder =
     let ty = Typ.temp(term);
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
-  switch (p.term, Grammar.written(ana_head).term) {
+  switch (p.term, Typ.written_term(ana_head)) {
   | (Parens(p) | Projector(_, p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
@@ -1298,16 +1295,16 @@ let expected_in_message = {
     };
   let has_implicit =
     Typ.somewhere(ty =>
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Prod(ts) => List.exists(ts, ~f=implicit)
       | _ => false
       }
     );
   let rec show = (ana: Typ.t, syn: Typ.t): Typ.t =>
-    switch (Grammar.written(ana).term) {
+    switch (Typ.written_term(ana)) {
     | Prod(ts) when has_implicit(ana) =>
       let actual =
-        switch (Grammar.written(Typ.strip_wrappers(syn)).term) {
+        switch (Typ.written_term(Typ.strip_wrappers(syn))) {
         | Prod(es) when List.length(es) == List.length(ts) => es
         | _ => List.map(ts, ~f=_ => Grammar.Unlabeled(unknown))
         };
@@ -1320,20 +1317,14 @@ let expected_in_message = {
             TupleEntry.map(_ => ty, implicit(t) ? e : t);
           },
         );
-      Grammar.typ({
-        ...Grammar.written(ana),
-        term: Prod(entries),
-      });
+      Typ.with_term(ana, Prod(entries));
     | List(t) when has_implicit(ana) =>
       let elem =
-        switch (Grammar.written(Typ.strip_wrappers(syn)).term) {
+        switch (Typ.written_term(Typ.strip_wrappers(syn))) {
         | List(elem) => elem
         | _ => unknown
         };
-      Grammar.typ({
-        ...Grammar.written(ana),
-        term: List(show(t, elem)),
-      });
+      Typ.with_term(ana, List(show(t, elem)));
     | _ => ana
     };
   show;
@@ -1473,7 +1464,7 @@ let module_depth = {
       () => {
         let deepest = tys =>
           List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         | Sig(s) =>
           (argument || Typ.written_any_module(ty) ? 0 : 1)
           + deepest(
@@ -1561,7 +1552,7 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
      arrows and polymorphic types made solely of synthesis holes,
      none of which casts a value. Decide these before looking up any
      names, since this is asked at every expression. */
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Atom(_)
   | Label(_)
   | Deferral

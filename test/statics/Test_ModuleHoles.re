@@ -513,15 +513,12 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           },
       ~f_typ=
         (continue, ty) =>
-          switch (Grammar.written(ty).term) {
+          switch (Typ.written_term(ty)) {
           /* The arguments of an application are no type. */
           | TypTuple(_) => continue(ty)
           | _ when is_next() =>
             gone := [(Typ(ty): Any.t), ...gone^];
-            Grammar.typ({
-              ...Grammar.written(ty),
-              term: Unknown(Hole(EmptyHole)),
-            });
+            Typ.with_term(ty, Unknown(Hole(EmptyHole)));
           | _ => continue(ty)
           },
       e,
@@ -571,7 +568,7 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
       Any.map_term(
         ~f_typ=
           (continue, ty) => {
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Sum(variants) =>
               List.iter(
                 variants,

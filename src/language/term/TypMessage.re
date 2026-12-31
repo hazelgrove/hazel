@@ -288,10 +288,7 @@ let in_message_order = ty =>
             let t: t = go(t);
             switch (written_term(t)) {
             | Sig(Closed(s)) =>
-              Grammar.typ({
-                ...Grammar.written(t),
-                term: Sig(Closed(ordered_signature(s))),
-              })
+              with_term(t, Sig(Closed(ordered_signature(s))))
             | _ => t
             };
           }),
@@ -397,10 +394,10 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
           ClosedSig.items(xs),
           ClosedSig.items(ys),
         );
-      Grammar.typ({
-        ...Grammar.written(a),
-        term: Sig(Closed(agree ? common : ordered_signature(common))),
-      });
+      with_term(
+        a,
+        Sig(Closed(agree ? common : ordered_signature(common))),
+      );
     /* In any other form by order; shared_names_with finds what does not fit. */
     | _ =>
       let others = ref(parts(b));
@@ -689,8 +686,7 @@ let rec diff =
   | (_, Parens(t2)) =>
     let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
     let wrapped_replaced =
-      IdTagged.ids(Grammar.written(t2))
-      |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
+      ids(t2) |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
     wrapped_replaced ? IdTagged.ids(Grammar.written(ty')) @ inner : inner;
   /* Runtime knowing less than statics is not something runtime supplied:
      `?` on the right is unmarked whatever stands on the left. */

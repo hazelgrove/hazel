@@ -156,7 +156,7 @@ let no_names: names = {
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells. A name can stand for the type of one, and `?` can be one. */
 let rec may_be_module = (ty: TermBase.typ_t): bool =>
-  switch (Grammar.written(ty).term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty) => may_be_module(ty)
@@ -184,7 +184,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
 /* An expression in a type can also use the result of applying
    a function, possibly more than once, to supply a module. */
 let rec may_supply_module = (ty: TermBase.typ_t) =>
-  switch (Grammar.written(ty).term) {
+  switch (TermBase.Typ.written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty)
   | Rec(_, ty)
@@ -544,7 +544,7 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
    constructor schema's result-type head with an analysis target's
    head for type-directed disambiguation. */
 let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (TermBase.Typ.written_term(ty)) {
   /* Look-through forms: walk towards the result-type's head. */
   | Poly(_, body) => result_head_name_of(body)
   | Arrow(_, out) => result_head_name_of(out)

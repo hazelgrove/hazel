@@ -485,7 +485,7 @@ module Coverage = {
       note("Exp", Grammar.sexp_of_exp_term(ignore_tag), continue, e);
     };
     let f_typ = (continue, t: Typ.t) => {
-      switch (Grammar.written(t).term) {
+      switch (Typ.written_term(t)) {
       | Sum(entries) =>
         seen("Typ.Sum");
         List.iter(entries, ~f=v => seen(entry(v)));

@@ -148,10 +148,7 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
         | Path(Select(_, TypeStep, label)) =>
           let parent =
             project(~last=ModuleStep, left, List.drop_last_exn(path));
-          Grammar.typ({
-            ...Grammar.written(source),
-            term: ProdProjection(parent, label),
-          });
+          with_term(source, ProdProjection(parent, label));
         | _ => source
         };
       switch (path) {

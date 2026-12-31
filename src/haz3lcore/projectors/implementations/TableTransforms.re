@@ -99,7 +99,7 @@ let can_move_column =
   );
 
 let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
-  switch (Typ.cls_of_term(Grammar.written(ty).term)) {
+  switch (Typ.cls_of_term(Typ.written_term(ty))) {
   | Typ.Atom(cls) => Some(cls)
   /* Only an atom has a class of atoms. */
   | _ => None

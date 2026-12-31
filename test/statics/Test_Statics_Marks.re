@@ -190,7 +190,7 @@ let type_case = rs => {
     Typ.map_term(
       ~f_typ=
         (go, t: Typ.t) =>
-          switch (Grammar.written(t).term) {
+          switch (Typ.written_term(t)) {
           | Var(x) when String.equal(TyVar.written(x), "Target") => bad
           /* Only a variable is replaced. */
           | _ => go(t)

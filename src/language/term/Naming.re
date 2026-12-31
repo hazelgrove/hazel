@@ -340,7 +340,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   /* The name of a view or an explicit type argument can be
      shadowed while every value in the path is still in scope. */
   let name_in_scope = (by: IdTagged.IdTag.called) =>
-    switch (Grammar.written(by.name).term) {
+    switch (Typ.written_term(by.name)) {
     | Path(Select(_)) => {
         ...by,
         name: TypWalk.map_path_types(go, by.name),
@@ -351,7 +351,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   let by_name = names => {
     let try_name =
         ({ name, args } as called: IdTagged.IdTag.called): option(Typ.t) =>
-      switch (Grammar.written(name).term) {
+      switch (Typ.written_term(name)) {
       /* A failed cast can name an abstract member after its enclosing
          module has disappeared. Its bound label needs no outer name. */
       | TypeMember(_)
@@ -459,13 +459,10 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   /* A member of a thing that has no name here is called by it, as `X~.n`. It is a thing,
      and no type to be written out. */
   let rec argument = (x: Typ.t): Typ.t =>
-    switch (Grammar.written(x).term) {
+    switch (Typ.written_term(x)) {
     | Path(Select(owner, ModuleStep, label))
         when !List.is_empty(TypWalk.hidden_in(Typ.hidden_in_scope(ctx, x))) =>
-      Grammar.typ({
-        ...Grammar.written(x),
-        term: Path(Select(argument(owner), ModuleStep, label)),
-      })
+      Typ.with_term(x, Path(Select(argument(owner), ModuleStep, label)))
     | _ => go(x)
     };
   let structure = (): Typ.t =>

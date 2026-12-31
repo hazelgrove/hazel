@@ -94,7 +94,7 @@ let elab_binders =
         },
       ~f_typ=
         (continue, t) => {
-          switch (Grammar.written(t).term) {
+          switch (Typ.written_term(t)) {
           | Poly(tp, _) => polys := [entry(tp), ...polys^]
           /* only these nodes are collected; map_term visits every node */
           | _ => ()
@@ -419,7 +419,7 @@ let tests = (
       () => {
         let not_poly =
           List.filter(typ_forms, ~f=((_, _, t)) =>
-            switch (Grammar.written(t).term) {
+            switch (Typ.written_term(t)) {
             | Poly(_) => false
             /* every form but the one this test leaves out */
             | _ => true
@@ -1000,11 +1000,7 @@ let tests = (
             | Projector(data, _) => data
             | _ => fail("not a folded type")
             };
-          let folded: Typ.t =
-            Grammar.typ({
-              ...Grammar.written(folded),
-              term: Projector(data, poly),
-            });
+          let folded: Typ.t = Typ.with_term(folded, Projector(data, poly));
           check(
             string,
             "hidden",

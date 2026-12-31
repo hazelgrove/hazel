@@ -61,10 +61,7 @@ let erased_member = (ctx, signature, name, args) => {
                 )
               );
             continue(
-              Grammar.typ({
-                ...Grammar.written(ty),
-                term: Sig(Closed(ClosedSig.of_items(items))),
-              }),
+              with_term(ty, Sig(Closed(ClosedSig.of_items(items)))),
             );
           | _ => continue(ty)
           }
@@ -374,42 +371,28 @@ let leave_scope =
         } else {
           written_out(ty, folded_head(inner, ty));
         };
-      | Prod(entries) =>
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Prod(map_entries(go, entries)),
-        })
+      | Prod(entries) => with_term(ty, Prod(map_entries(go, entries)))
       /* A name that is bound here is no name of [inner], as the `B` below `rec B -> …`,
          which is what `type B = (A, [B])` stands for where `A` ends. */
       | Rec(tp, body) when shadows(tp) =>
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Rec(tp, below(tp, body)),
-        })
+        with_term(ty, Rec(tp, below(tp, body)))
       | Poly(tp, body) when shadows(tp) =>
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Poly(tp, below(tp, body)),
-        })
+        with_term(ty, Poly(tp, below(tp, body)))
       | TypAbs(tp, body) when shadows(tp) =>
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: TypAbs(tp, below(tp, body)),
-        })
+        with_term(ty, TypAbs(tp, below(tp, body)))
       /* It is an entry, wherever it is written. */
       | Path(Hidden({ name, typ, known })) =>
         ObjectTable.find_or_add(entries, ty, (): t =>
-          Grammar.typ({
-            ...Grammar.written(ty),
-            term:
-              Path(
-                Hidden({
-                  name,
-                  typ: in_an_entry(typ),
-                  known: in_what_is_known(known),
-                }),
-              ),
-          })
+          with_term(
+            ty,
+            Path(
+              Hidden({
+                name,
+                typ: in_an_entry(typ),
+                known: in_what_is_known(known),
+              }),
+            ),
+          )
         )
       | _ => continue(ty)
       };

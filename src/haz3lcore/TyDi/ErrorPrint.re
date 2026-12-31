@@ -571,7 +571,7 @@ let core_mark_string =
     switch (Typ.meet(ctx, ana, syn)) {
     | Some(_) => "(static error)"
     | None =>
-      switch (Grammar.written(ana).term, Grammar.written(syn).term) {
+      switch (Typ.written_term(ana), Typ.written_term(syn)) {
       | (Label(_), _) => "Invalid label"
       /* Only a label has a message of its own. The general one shows the
          two types, whatever their forms. */

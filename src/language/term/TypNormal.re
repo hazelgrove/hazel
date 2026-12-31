@@ -199,12 +199,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Unknown(Hole(MultiHole([Typ(held)]))) =>
       let forms = new_normal_forms(~is_held=true, forms.own);
       let.trampoline held = Trampoline.Next(() => out(forms, ctx, held));
-      typ(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Unknown(Hole(MultiHole([Typ(held)]))),
-        }),
-      );
+      typ(with_term(ty, Unknown(Hole(MultiHole([Typ(held)])))));
     | Unknown(_) => return(ty)
     | TypTuple(_) => out_parts(forms, ctx, ty)
     /* What it is of is said by the signature around it. */
@@ -331,22 +326,10 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       let.trampoline fn = Trampoline.Next(() => out(forms, ctx, fn));
       let.trampoline arg =
         map_in_steps(f => TypDeferral.map_slots(~f, arg), out(forms, ctx));
-      return(
-        apply_written_abs(
-          Grammar.typ({
-            ...Grammar.written(ty),
-            term: TypParamAp(fn, arg),
-          }),
-        ),
-      );
+      return(apply_written_abs(with_term(ty, TypParamAp(fn, arg))));
     | ProdProjection(of_, label) =>
       let.trampoline of_ = Trampoline.Next(() => out(forms, ctx, of_));
-      typ(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: ProdProjection(of_, label),
-        }),
-      );
+      typ(with_term(ty, ProdProjection(of_, label)));
     | ProdExtension(_) => out_parts(forms, ctx, ty)
     /* A member that comes back to itself through its module. */
     | _ => return(ty)
@@ -387,14 +370,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         List.mem(free_vars(body), x, ~equal=TyVar.equal)
       );
     /* Question.recursive_call can say yes where no part has the name in the end. */
-    typ(
-      is_used
-        ? Grammar.typ({
-            ...Grammar.written(ty),
-            term: Rec(tp, body),
-          })
-        : body,
-    );
+    typ(is_used ? with_term(ty, Rec(tp, body)) : body);
   }
   /* The parts of a head. */
   and parts = (forms, ctx, ty: t): Trampoline.t(t) => {
@@ -419,20 +395,10 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     switch (written_term(ty)) {
     | TypAbs(tp, body) =>
       let.trampoline (tp, body) = under(tp, body);
-      typ(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: TypAbs(tp, body),
-        }),
-      );
+      typ(with_term(ty, TypAbs(tp, body)));
     | Poly(tp, body) =>
       let.trampoline (tp, body) = under(tp, body);
-      typ(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Poly(tp, body),
-        }),
-      );
+      typ(with_term(ty, Poly(tp, body)));
     /* An item that declares no member is dropped, except a hole, which could
        declare any. A reference to a sibling stays, so this shows `let x : T` as
        written. */
@@ -447,12 +413,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           f => ClosedSig.map(Sig.map_typ(f), kept),
           out(forms, ctx),
         );
-      typ(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Sig(Closed(items)),
-        }),
-      );
+      typ(with_term(ty, Sig(Closed(items))));
     /* An abstract type, by the name of its module. */
     | Path(_)
     | Var(_)

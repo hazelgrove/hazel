@@ -45,7 +45,7 @@ let tests = (
           | Some({ term: Fun({ term: Asc(p, t), _ }, _, _, _), _ }) =>
             switch (
               Pat.strip_wrappers(p).term,
-              Grammar.written(Typ.strip_wrappers(t)).term,
+              Typ.written_term(Typ.strip_wrappers(t)),
             ) {
             | (Tuple([Labeled(_, l1, _)]), Prod([Labeled(_, l2, _)])) =>
               Some((l1.term, l2.term))

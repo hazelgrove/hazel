@@ -435,7 +435,7 @@ let token_ends_type = (token: Token.t): bool =>
 
 /* Whether what follows a type is read as part of it: not after such a token. */
 let rec stays_type = (typ: Typ.t): bool =>
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(Invalid(token))) => !token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     switch (List.last(pieces)) {
@@ -582,7 +582,7 @@ let rec sides = (piece: Any.t): sides => {
     | MultiHole(pieces) => hole_sides(Sort.Pat, p.annotation, pieces)
     }
   | Typ(t) =>
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Path(Literal(_) | Hidden(_) | This) => closed
     | Path(Call(_) | Instantiate(_)) => postfix(Precedence.type_dot)
     | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
@@ -719,7 +719,7 @@ let external_precedence = (piece: Any.t): Precedence.t => {
 let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   incr(types_searched);
   let holds = holds_other_sort(~in_binder);
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(Invalid(token))) => in_binder && token_ends_type(token)
   | Unknown(Hole(MultiHole(pieces))) =>
     List.exists(
@@ -781,7 +781,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
    is no better to read. Between delimiters, as in `[A + B]`, it is bare. So is a
    binder, but for whoever reads it not in a tuple: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | _ when holds_other_sort(typ) => external_precedence(Typ(typ))
   | Sum([_, ..._]) => Precedence.mod_seq
   | Rec(_)
@@ -897,7 +897,7 @@ let paren_typ_at =
 /* The hole made of pieces that a type is, or that its last part is: the `a ; b`
    of `poly t -> a ; b`. */
 let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(MultiHole(pieces))) =>
     Some((Grammar.written(typ).annotation, pieces))
   | Rec(_, t)
@@ -942,7 +942,7 @@ let rec paren_last_piece = (typ: Typ.t): Typ.t => {
       ...Grammar.written(typ),
       term,
     });
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(MultiHole(pieces))) =>
     let close = (piece: Any.t) =>
       switch (piece) {
@@ -996,7 +996,7 @@ let rec has_type_piece = (piece: Any.t): bool =>
    that are types. Where no delimiter closes the type, they would be read as
    terms. */
 let rec is_cut_short = (typ: Typ.t): bool =>
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Unknown(Hole(MultiHole(pieces))) =>
     operator_ends_type(
       ~before_term=true,
@@ -1077,7 +1077,7 @@ let paren_typ_assoc_at =
    types, which would end it. */
 let paren_last_typ = (~parenthesization, t: Typ.t): Typ.t => {
   let ends_early =
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Unknown(Hole(MultiHole(_))) => true
     | _ => Equality.has_leading_plus(t)
     };
@@ -2151,7 +2151,7 @@ and parenthesize_typ =
     let inner =
       Prod([
         Labeled(
-          IdTagged.IdTag.mk_internal(IdTagged.ids(Grammar.written(typ))),
+          IdTagged.IdTag.mk_internal(Typ.ids(typ)),
           Label.temp(ExplicitNonlabel),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
         ),
@@ -2166,7 +2166,7 @@ and parenthesize_typ =
         Labeled(
           {
             ...eq,
-            ids: IdTagged.ids(Grammar.written(typ)),
+            ids: Typ.ids(typ),
           },
           parenthesize_label(~beside=Precedence.lab, l),
           parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
@@ -2256,7 +2256,7 @@ and parenthesize_typ =
            ~parens=paren_typ_at(Precedence.type_arrow),
            Precedence.type_arrow,
          ),
-      switch (Grammar.written(t2).term) {
+      switch (Typ.written_term(t2)) {
       /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
          `B -> C` ends as it does, and has no other operator open. To ask each
          arrow of a chain would go through all that follow it. */
@@ -5010,7 +5010,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   /* The delimiter closing a type argument cannot join the next
      token in M@<A>.T or f@<A>(x). */
   let postfix = (t: Typ.t, left, right) =>
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Path(Instantiate(_)) => list_append(left, right)
     | _ => left @ right
     };
@@ -5123,8 +5123,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            IdTagged.ids(Grammar.written(typ))
-            |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
+            Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ)),
             ts,
             ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
@@ -5172,7 +5171,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
     let form: Form.family =
-      switch (Grammar.written(typ).term) {
+      switch (Typ.written_term(typ)) {
       | ProdProjection(_) => DoubleDot
       | _ => Dot
       };
@@ -5239,10 +5238,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       t
       @ List.concat(
           List.map2_exn(
-            IdTagged.ids(Grammar.written(typ))
-            |> PadIds.pad_ids(List.length(ts)),
-            ts,
-            ~f=(id, t) =>
+            Typ.ids(typ) |> PadIds.pad_ids(List.length(ts)), ts, ~f=(id, t) =>
             [mk_form(Comma, id, [])] @ t
           ),
         ),
@@ -5259,10 +5255,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
     let has_leading =
-      ConstructorMap.has_leading_plus(
-        ~ids=IdTagged.ids(Grammar.written(typ)),
-        [t, ...ts],
-      );
+      ConstructorMap.has_leading_plus(~ids=Typ.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>
@@ -5272,12 +5265,12 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading) {
-      let ids = IdTagged.ids(Grammar.written(typ)) |> PadIds.pad_ids(n);
+      let ids = Typ.ids(typ) |> PadIds.pad_ids(n);
       let id = List.hd_exn(ids);
       let ids = List.tl_exn(ids);
       wrap(typ, [mk_form(SumSingle, id, [])] @ t @ plus_entries(ids, ts));
     } else {
-      let ids = IdTagged.ids(Grammar.written(typ)) |> PadIds.pad_ids(n - 1);
+      let ids = Typ.ids(typ) |> PadIds.pad_ids(n - 1);
       wrap(typ, t @ plus_entries(ids, ts));
     };
   | Sig(s) when List.is_empty(Sig.items(s)) =>
@@ -5288,9 +5281,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     )
   | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
-    let ids =
-      IdTagged.ids(Grammar.written(typ))
-      |> PadIds.pad_ids(PadIds.necessary_ids(typ));
+    let ids = Typ.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
     let+ items_pretty =

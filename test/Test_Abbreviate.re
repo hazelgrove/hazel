@@ -2478,7 +2478,7 @@ let with_holes = (kept: Any.t): Any.t =>
         },
     ~f_typ=
       (k, t) =>
-        switch (Grammar.written(t).term) {
+        switch (Language.Typ.written_term(t)) {
         | Var(v) when marked(TyVar.written(v)) =>
           Typ.fresh(Unknown(Internal))
         /* Unmarked syntax keeps its constructor. Look inside for cuts. */

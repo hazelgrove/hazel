@@ -39,7 +39,7 @@ let names =
   TypWalk.somewhere((ty: T.t) =>
     TermBase.holds_other_terms(ty)
     || (
-      switch (Grammar.written(ty).term) {
+      switch (T.written_term(ty)) {
       | Var(_)
       | TypeMember(_)
       | Rec(_)
@@ -52,7 +52,7 @@ let names =
 
 let refers =
   TypWalk.somewhere(~in_names=true, (ty: T.t) =>
-    switch (Grammar.written(ty).term) {
+    switch (T.written_term(ty)) {
     | TypeMember(_) => true
     | _ => false
     }
@@ -66,7 +66,7 @@ let names_in = (of_term: T.term => list(string)): (T.t => String.Set.t) => {
     names(ty)
       ? ObjectTable.find_or_add(table, ty, () =>
           String.Set.union_list([
-            String.Set.of_list(of_term(Grammar.written(ty).term)),
+            String.Set.of_list(of_term(T.written_term(ty))),
             ...List.map(TypWalk.parts(ty), ~f=go),
           ])
         )
@@ -126,7 +126,7 @@ let written_alike = (ty: T.t, a: scope, b: scope): bool => {
    even in the middle of a path. A value M still reads as M.T. */
 let projection = (t: T.t): T.t => {
   let rec from_type = (t: T.t) =>
-    switch (Grammar.written(t).term) {
+    switch (T.written_term(t)) {
     | Rec(_)
     | Sig(Closed(_))
     | ProdProjection(_) => true
@@ -135,15 +135,12 @@ let projection = (t: T.t): T.t => {
     | Path(Select(inner, _, _)) => from_type(inner)
     | _ => false
     };
-  switch (Grammar.written(t).term) {
+  switch (T.written_term(t)) {
   | Path(Select(p, _, l))
       when
         IdTagged.IdTag.selected(Grammar.written(t).annotation)
         && from_type(p) =>
-    Grammar.typ({
-      ...Grammar.written(t),
-      term: ProdProjection(p, l),
-    })
+    T.with_term(t, ProdProjection(p, l))
   | _ => t
   };
 };
@@ -326,7 +323,7 @@ let apart =
       };
     };
     let rec head = (ty: T.t) =>
-      switch (Grammar.written(ty).term) {
+      switch (T.written_term(ty)) {
       | TypAbs(_, t)
       | Rec(_, t)
       | Parens(t)
@@ -335,7 +332,7 @@ let apart =
       };
     let constructors = (scope, member, ty) => {
       let sum = head(ty);
-      switch (Grammar.written(sum).term) {
+      switch (T.written_term(sum)) {
       | Sum(entries) =>
         List.fold(entries, ~init=scope, ~f=(scope, entry) =>
           switch (entry) {
@@ -542,43 +539,32 @@ let apart =
               ~written=true,
               ~in_type=typ(scope),
               (go, p) =>
-                switch (Grammar.written(p).term) {
+                switch (T.written_term(p)) {
                 /* Statics resolves an application to a call and
                    selects the intermediate modules after reading. */
                 | Path(Call(fn, arg)) =>
-                  go(
-                    Grammar.typ({
-                      ...Grammar.written(p),
-                      term: TypParamAp(fn, arg),
-                    }),
-                  )
+                  go(T.with_term(p, TypParamAp(fn, arg)))
                 | Path(Select(left, ModuleStep, label)) =>
-                  go(
-                    Grammar.typ({
-                      ...Grammar.written(p),
-                      term: Path(Select(left, TypeStep, label)),
-                    }),
-                  )
+                  go(T.with_term(p, Path(Select(left, TypeStep, label))))
                 | Var(x) =>
-                  Grammar.typ({
-                    ...Grammar.written(p),
-                    term: Var(TyVar.of_written(value(~save, scope, x))),
-                  })
+                  T.with_term(
+                    p,
+                    Var(TyVar.of_written(value(~save, scope, x))),
+                  )
                 | TypeMember({ root: ValueRoot(x), up }) =>
-                  Grammar.typ({
-                    ...Grammar.written(p),
-                    term:
-                      Var(
-                        TyVar.of_written(
-                          value(
-                            ~save,
-                            ~sibling=scope.depth - up,
-                            scope,
-                            TyVar.of_written(x),
-                          ),
+                  T.with_term(
+                    p,
+                    Var(
+                      TyVar.of_written(
+                        value(
+                          ~save,
+                          ~sibling=scope.depth - up,
+                          scope,
+                          TyVar.of_written(x),
                         ),
                       ),
-                  })
+                    ),
+                  )
                 | _ => go(p)
                 },
               t,
@@ -737,7 +723,7 @@ let apart =
          an application of the family to its parameters. Name the
          family itself. A specialized value also needs its argument. */
       let rec family = (ty: T.t): (T.t, option(T.t)) =>
-        switch (Grammar.written(ty).term) {
+        switch (T.written_term(ty)) {
         | Poly(p, t) =>
           let (def, arg) = family(t);
           (Option.is_some(arg) ? def : Make.Typ.typ_abs(p, def), None);
@@ -753,7 +739,7 @@ let apart =
       let sum = head(def);
       let same = other => Equality.semantic.typ(sum, other);
       let restore = (~missing=false, ()) =>
-        switch (Grammar.written(sum).term) {
+        switch (T.written_term(sum)) {
         /* Only a sum that declares x is a spelling for it. In an
            unfinished term the constructor can carry a recovery type. */
         | Sum(entries)
@@ -812,7 +798,7 @@ let apart =
          that name (a later declaration may have reused it). */
       let selection = () => {
         let rec result = (~poly, t: T.t) =>
-          switch (Grammar.written(t).term) {
+          switch (T.written_term(t)) {
           | Poly(_, body) => result(~poly=true, body)
           | Arrow(_, out) => result(~poly, out)
           | _ => (poly, t)
@@ -830,7 +816,7 @@ let apart =
                  }
                );
         List.find_map(IdTagged.called(t), ~f=(name: IdTagged.IdTag.called) =>
-          switch (Grammar.written(name.name).term) {
+          switch (T.written_term(name.name)) {
           | Path(Select(owner, TypeStep, _))
               when Option.is_none(TypWalk.find_root(~f=missing, owner)) =>
             TypWalk.as_expression(
@@ -849,7 +835,7 @@ let apart =
                    poly
                      ? dot
                      : List.fold(name.args, ~init=dot, ~f=(e, t) =>
-                         switch (Grammar.written(t).term) {
+                         switch (T.written_term(t)) {
                          | Unknown(Internal) => e
                          | _ => Make.Exp.typ_ap(e, typ(scope, t))
                          }
@@ -886,17 +872,14 @@ let apart =
               )
               |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
             let known =
-              switch (
-                Grammar.written(def).term,
-                Grammar.written(declared).term,
-              ) {
+              switch (T.written_term(def), T.written_term(declared)) {
               | (Sum(entries), TypAbs(p, body)) =>
                 switch (T.written_term(body)) {
                 | Sum(known) =>
                   let parameters = TPat.tyvars_of(p);
                   ConstructorMap.equal(
                     (payload, formal: T.t) =>
-                      switch (Grammar.written(formal).term) {
+                      switch (T.written_term(formal)) {
                       | Var(x)
                           when List.mem(parameters, x, ~equal=TyVar.equal) =>
                         true

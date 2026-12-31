@@ -828,7 +828,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Arrow([TypKind.Type], type_to_type),
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | TypAbs(_, body) =>
                 switch (Language.Typ.written_term(body)) {
                 | TypAbs(_) => true
@@ -846,7 +846,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           type_to_type,
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | TypParamAp(callee, _) =>
                 Option.exists(Language.Typ.var_of(callee), ~f=v =>
                   String.equal(TyVar.written(v), "C")
@@ -863,7 +863,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Type,
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | TypParamAp(callee, _) =>
                 Option.exists(Language.Typ.var_of(callee), ~f=v =>
                   String.equal(TyVar.written(v), "C1")
@@ -880,7 +880,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           type_to_type,
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | Parens(ty) =>
                 switch (Language.Typ.written_term(ty)) {
                 | Path(Select(_, TypeStep, { term: Label("Box"), _ })) =>
@@ -899,7 +899,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Unknown,
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | TypParamAp(t, _) => Language.Typ.written_unknown(t)
               /* Only an applied hole is sought. */
               | _ => false
@@ -913,7 +913,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           TypKind.Unknown,
           find_kind(
             (ti: Info.typ) =>
-              switch (Grammar.written(ti.user_term).term) {
+              switch (Typ.written_term(ti.user_term)) {
               | Var(v) => String.equal(TyVar.written(v), "Foo")
               /* Only the reference to `Foo` is sought. */
               | _ => false
@@ -1040,7 +1040,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             | _ => false,
           );
         let forms = ty => [ty, Typ.head(ctx, ty)];
-        switch (Grammar.written(Typ.head(ctx, ana)).term) {
+        switch (Typ.written_term(Typ.head(ctx, ana))) {
         | Prod([Unlabeled(a), Unlabeled(b)]) =>
           List.iter(forms(a), ~f=a =>
             List.iter(

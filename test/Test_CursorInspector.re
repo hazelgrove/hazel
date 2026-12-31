@@ -2763,7 +2763,7 @@ let tests = (
             Exp.map_term(
               ~f_typ=
                 (continue, t) => {
-                  switch (Grammar.written(t).term) {
+                  switch (Typ.written_term(t)) {
                   | Var(x) => note(Typ.rep_id(t), x)
                   /* No other form is a name. */
                   | _ => ()

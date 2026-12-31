@@ -290,9 +290,7 @@ let classification_tests = [
         bool,
         n,
         true,
-        String.length(
-          Typ.show_cls(Typ.cls_of_term(Grammar.written(ty).term)),
-        )
+        String.length(Typ.show_cls(Typ.cls_of_term(Typ.written_term(ty))))
         > 0,
       )
     )

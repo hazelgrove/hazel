@@ -15,7 +15,7 @@ module TPat = TermBase.TPat;
    with `Exp.is_deferral`, only a bare `_` is: `(_)` is a parenthesized
    `_`, which statics marks as it does any `_` outside an argument slot. */
 let rec is_deferral = (slot: Typ.t): bool =>
-  switch (Grammar.written(slot).term) {
+  switch (Typ.written_term(slot)) {
   | Deferral => true
   | Projector(_, inner) => is_deferral(inner)
   | Unknown(_)
@@ -43,7 +43,7 @@ let rec is_deferral = (slot: Typ.t): bool =>
 /* The argument slots of a multi-argument group `T(a, b)`, None for a
    single argument `T(a)`. */
 let group = (arg: Typ.t): option(list(Typ.t)) =>
-  switch (Grammar.written(arg).term) {
+  switch (Typ.written_term(arg)) {
   | TypTuple(ts) => Some(ts)
   | Unknown(_)
   | Atom(_)
@@ -76,11 +76,7 @@ let slots = (arg: Typ.t): list(Typ.t) =>
 /* [arg] with [f] applied to each of its [slots]. */
 let map_slots = (~f: Typ.t => Typ.t, arg: Typ.t): Typ.t =>
   switch (group(arg)) {
-  | Some(ts) =>
-    Grammar.typ({
-      ...Grammar.written(arg),
-      term: TypTuple(List.map(ts, ~f)),
-    })
+  | Some(ts) => Typ.with_term(arg, TypTuple(List.map(ts, ~f)))
   | None => f(arg)
   };
 
@@ -98,7 +94,7 @@ let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
     List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>
       List.iter(args, ~f=arg => TypWalk.visit(named, arg, () => go(arg)))
     );
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Var(x) => names := [x, ...names^]
     /* Only a variable is a name. */
     | _ => ()
@@ -151,13 +147,7 @@ let expand =
               binder_base,
             );
           (
-            [
-              Grammar.typ({
-                ...Grammar.written(slot),
-                term: (Var(x): Typ.term),
-              }),
-              ...rev_slots,
-            ],
+            [Typ.with_term(slot, Var(x): Typ.term), ...rev_slots],
             [temp_tpat(Var(x)), ...rev_binders],
             [x, ...taken],
           );
@@ -168,10 +158,7 @@ let expand =
     let plugged =
       switch (group(arg), List.rev(rev_slots)) {
       | (Some(_), plugged_slots) =>
-        Grammar.typ({
-          ...Grammar.written(arg),
-          term: (TypTuple(plugged_slots): Typ.term),
-        })
+        Typ.with_term(arg, TypTuple(plugged_slots): Typ.term)
       | (None, [single]) => single
       | (None, ([] | [_, _, ..._]) as plugged_slots) =>
         temp_typ(TypTuple(plugged_slots))
@@ -193,7 +180,7 @@ let expand =
 /* [ty] as the type function it is when it is an application with
    deferred slots (see [expand]); None for any other type. */
 let expand_ap = (ty: Typ.t): option(Typ.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | TypParamAp(fn, arg) =>
     expand(~annotation=Grammar.written(ty).annotation, fn, arg)
   | Unknown(_)

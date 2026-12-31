@@ -436,7 +436,7 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
    means one that statics has renamed, as in the terms that the stepper shows,
    or one with the name of a base type, which is marked in the annotation. */
 let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
-  switch (Grammar.written(Typ.strip_wrappers(ty)).term) {
+  switch (Typ.written_term(Typ.strip_wrappers(ty))) {
   | Poly(tp, body) =>
     List.filter_map(TPat.binders_of(tp), ~f=b =>
       TPat.tyvar_of_utpat(b)
@@ -479,7 +479,7 @@ let rec written_type = (p: Pat.t): Typ.t =>
 let rec annotated_parts =
         (ty: Typ.t, def: Exp.t): list((Exp.t, list((TyVar.t, Id.t)))) =>
   switch (
-    Grammar.written(Typ.strip_wrappers(ty)).term,
+    Typ.written_term(Typ.strip_wrappers(ty)),
     Exp.strip_wrappers(def).term,
   ) {
   | (Prod(tys), Tuple(es)) when List.length(tys) <= List.length(es) =>
@@ -627,7 +627,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     e;
   };
   let f_typ = (continue, t: Typ.t) => {
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Var(x) => add(Names.singleton(x))
     | Path(Select(base, _, _)) =>
       List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
@@ -1191,7 +1191,7 @@ let wrap_exp =
 
 /* Looks through parentheses and projectors. */
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Parens(t)
   | Projector(_, t) => split_implicit_poly(t)
   | Poly(tp, body) when is_implicit_tpat(tp) => Some((tp, body))

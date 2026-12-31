@@ -33,7 +33,7 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    two checks combine, even if the other check says the same thing. */
 let private_name = (ty: Typ.t) =>
   List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
-    switch (Grammar.written(name).term) {
+    switch (Typ.written_term(name)) {
     | TypeMember(_) => true
     | Path(Select(_, TypeStep, _)) => Option.is_some(Typ.dependency(name))
     | _ => false
@@ -423,7 +423,7 @@ let rec is_finished = (d: DHExp.t): bool =>
    left by [seal] still states their full types, even for members after
    the last hole, and does not cast them a second time. */
 let guard = (ty: Typ.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Sig(Closed(s)) =>
     switch (ClosedSig.guard(s)) {
     | Some(_) as guard => guard
@@ -485,7 +485,7 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    how many parameters the member takes. Read that declaration when
    checking another view, including a cast through unknown. */
 let hidden_kind = (name, ty: Typ.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(Erased(public)) =>
     switch (Typ.written_term(public)) {
     | Sig(s) =>

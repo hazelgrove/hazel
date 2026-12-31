@@ -1046,10 +1046,11 @@ and Typ: {
   type t = typ_t;
 
   type sum_map = ConstructorMap.t(t);
+  /* Only syntax and annotations. For the shape a type stands for use Typ.view. */
   let written_term: t => term;
-
+  let with_term: (t, term) => t;
   let unwrap_written: t => (term, term => t);
-
+  let ids: t => list(Util.Id.t);
   let rep_id: t => Util.Id.t;
   let fresh: term => t;
   /* Adapt a generic annotation walk to types. */
@@ -1087,6 +1088,12 @@ and Typ: {
 
   type sum_map = ConstructorMap.t(t);
   let written_term: t => term = ty => Grammar.written(ty).term;
+  let with_term = (ty, term) =>
+    Grammar.typ({
+      ...Grammar.written(ty),
+      term,
+    });
+  let ids = ty => IdTagged.ids(Grammar.written(ty));
   let unwrap_written: t => (term, term => t) = ty => {
     let (term, wrap) = IdTagged.unwrap(Grammar.written(ty));
     (term, term => Grammar.typ(wrap(term)));

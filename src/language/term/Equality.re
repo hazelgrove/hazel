@@ -195,7 +195,7 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   };
 
 let has_leading_plus = (t: Typ.t): bool =>
-  switch (Grammar.written(t).term) {
+  switch (Typ.written_term(t)) {
   | Sum(variants) =>
     ConstructorMap.has_leading_plus(
       ~ids=Grammar.written(t).annotation.ids,
@@ -1066,22 +1066,10 @@ let equality_with =
        just this receiver as a call. Its arguments pass through
        receiver again, except for @<...> and the type of a view. */
     let rec as_call = (p: Typ.t): Typ.t =>
-      switch (Grammar.written(p).term) {
-      | TypParamAp(f, arg) =>
-        Grammar.typ({
-          ...Grammar.written(p),
-          term: Path(Call(f, arg)),
-        })
-      | Parens(x) =>
-        Grammar.typ({
-          ...Grammar.written(p),
-          term: Parens(as_call(x)),
-        })
-      | Projector(data, x) =>
-        Grammar.typ({
-          ...Grammar.written(p),
-          term: Projector(data, as_call(x)),
-        })
+      switch (Typ.written_term(p)) {
+      | TypParamAp(f, arg) => Typ.with_term(p, Path(Call(f, arg)))
+      | Parens(x) => Typ.with_term(p, Parens(as_call(x)))
+      | Projector(data, x) => Typ.with_term(p, Projector(data, as_call(x)))
       | _ => p
       };
     let receiver = (p, q) =>
@@ -1766,7 +1754,7 @@ let ignoring_ascriptions = equality(ignoring_ascriptions_settings);
 /* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
    signature item or expression, which have annotations of their own. */
 let is_of_types = (ty: Typ.t): bool =>
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(Hole(MultiHole(_)))
   | Path(_)
   | ProdProjection(_)

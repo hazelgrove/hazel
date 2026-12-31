@@ -178,7 +178,7 @@ let builtin = (name, ty, map): BuiltinsUtil.fn => {
   arg:
     Grammar.written(Fresh.Typ.prod([ty, Fresh.Typ.arrow(unknown, unknown)])).
       term,
-  ret: Grammar.written(ty).term,
+  ret: Typ.written_term(ty),
   imp: binary((d, f) => map(f, d)),
   custom_statics: None,
 };

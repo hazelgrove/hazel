@@ -4773,10 +4773,7 @@ let parse_renaming = (renamings, text) => {
           continue(
             switch (Typ.var_of(ty)) {
             | Some(x) =>
-              Grammar.typ({
-                ...Grammar.written(ty),
-                term: (Var(rename(x)): Typ.term),
-              })
+              Language.Typ.with_term(ty, Var(rename(x)): Typ.term)
             | None => ty
             },
           ),
@@ -5296,7 +5293,7 @@ let hole_operator_tests = (
           Exp.map_term(
             ~f_typ=
               (go, t) =>
-                switch (Grammar.written(t).term) {
+                switch (Language.Typ.written_term(t)) {
                 | Parens(t) => go(t)
                 | _ => go(t)
                 },

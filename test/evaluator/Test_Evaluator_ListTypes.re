@@ -205,7 +205,7 @@ let constructed = (rs): (string, string) => {
 
 /* Any `?` is the same, wherever it comes from. */
 let same_unknowns = (continue, ty: Typ.t) =>
-  switch (Grammar.written(ty).term) {
+  switch (Language.Typ.written_term(ty)) {
   | Unknown(_) => Typ.temp(Unknown(Internal))
   | Parens(t) when Typ.written_unknown(t) => Typ.temp(Unknown(Internal))
   /* Any other type is what its parts are. */
@@ -549,12 +549,8 @@ let steps = (rs): (string, (string, string), ty) => {
 let named_as_written = (e: Exp.t): Exp.t => {
   let written = x => TyVar.of_written(TyVar.written(x));
   let f_typ = (continue, ty: Typ.t) =>
-    switch (Grammar.written(ty).term) {
-    | Var(x) =>
-      Grammar.typ({
-        ...Grammar.written(ty),
-        term: (Var(written(x)): Typ.term),
-      })
+    switch (Language.Typ.written_term(ty)) {
+    | Var(x) => Language.Typ.with_term(ty, Var(written(x)): Typ.term)
     /* No other type is a name. */
     | _ => continue(ty)
     };

@@ -1083,7 +1083,7 @@ let show_case = c =>
 
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
-  switch (Grammar.written(Typ.head(ctx, ty)).term) {
+  switch (Typ.written_term(Typ.head(ctx, ty))) {
   | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")

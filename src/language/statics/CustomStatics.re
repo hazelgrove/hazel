@@ -76,7 +76,7 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
     ~error_override=BuiltinError(ArgumentMustBeListOfTuples),
     ~extract_entries=
       typ =>
-        switch (Grammar.written(typ).term) {
+        switch (Typ.written_term(typ)) {
         | List(row) =>
           switch (Typ.tuple_type(ctx, row)) {
           | Entries(entries) => Success(entries)

@@ -91,7 +91,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   fun
   | Exp(tm) => IdTagged.ids(tm)
   | Pat(tm) => IdTagged.ids(tm)
-  | Typ(tm) => IdTagged.ids(Grammar.written(tm))
+  | Typ(tm) => Typ.ids(tm)
   | TPat(tm) => IdTagged.ids(tm)
   | Rul(tm) => Rul.ids(~any_ids=ids, tm)
   | Drv(tm) => Drv.Any.ids(tm)

@@ -163,7 +163,7 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
   } else {
     let added = Ctx.added_bindings(ctx, typ_ctx);
     let rec strip = (ty: Typ.t) =>
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
           when
             !List.is_empty(TPat.tyvars_of(tp))
@@ -213,13 +213,13 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
 
 let close_open_entries =
   Typ.map_term(~f_typ=(cont, ty) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Prod(entries) =>
       cont(
-        Grammar.typ({
-          ...Grammar.written(ty),
-          term: Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
-        }),
+        Typ.with_term(
+          ty,
+          Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
+        ),
       )
     /* Only product entries can be open; every other type form is unchanged. */
     | _ => cont(ty)
@@ -345,7 +345,7 @@ let has_module = (exp: Language.Exp.t): bool => {
     found^ ? e : continue(e);
   };
   let f_typ = (continue, t: Typ.t) => {
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Sig(_) => found := true
     /* Only signatures are looked for. */
     | _ => ()
@@ -794,7 +794,7 @@ let unmarked_undeclared =
     (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
   let declared = ref(String.Set.empty);
   let f_typ = (continue, t: Typ.t) => {
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Sum(variants) =>
       List.iter(
         variants,

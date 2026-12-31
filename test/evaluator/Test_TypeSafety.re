@@ -46,7 +46,7 @@ type said = {
    check the types of the actual fields, even beneath inserted casts
    and implicit type functions. */
 let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
-  switch (e.term, Grammar.written(from).term) {
+  switch (e.term, Typ.written_term(from)) {
   | (Asc(v, _), Prod(ts)) when List.exists(ts, ~f=TupleEntry.label_unknown) =>
     let v = Exp.strip_wrappers(v);
     switch (v.term, Statics.Map.lookup_exp(Exp.rep_id(v), info)) {
@@ -154,7 +154,7 @@ let cast_fits = (e: Exp.t, from, to_) => {
                   Typ.type_function(params, Typ.temp(Unknown(Internal)));
                 Typ.somewhere(
                   ty =>
-                    switch (Grammar.written(ty).term) {
+                    switch (Typ.written_term(ty)) {
                     | Unknown(Erased(_)) => true
                     | _ => false
                     },

@@ -1415,7 +1415,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
     Exp.map_term(
       ~f_typ=
         (continue, t) => {
-          switch (Grammar.written(t).term) {
+          switch (Typ.written_term(t)) {
           | Unknown(Hole(MultiHole(pieces)))
               when List.exists(pieces, ~f=p => Option.is_none(Any.is_typ(p))) =>
             found := true

@@ -47,14 +47,13 @@ let selection = (ty: t) =>
 
 /* A module slot and a type slot of the same name are different demands. */
 let reproject = (ty: t, operand, label): t =>
-  Grammar.typ({
-    ...Grammar.written(ty),
-    term:
-      switch (selection(ty)) {
-      | Some(kind) => Path(Select(operand, kind, label))
-      | None => ProdProjection(operand, label)
-      },
-  });
+  with_term(
+    ty,
+    switch (selection(ty)) {
+    | Some(kind) => Path(Select(operand, kind, label))
+    | None => ProdProjection(operand, label)
+    },
+  );
 
 let fast_equal = Equality.semantic.typ;
 /* Binder identity and literal value for the value parts of a path.
@@ -317,14 +316,13 @@ and put_in = (s, { part, env, _ }: Definition.closure): t => {
         (~out, { up, root }, ty) =>
           switch (List.nth(signatures, out)) {
           | None =>
-            Grammar.typ({
-              ...Grammar.written(ty),
-              term:
-                TypeMember({
-                  up: up - List.length(signatures),
-                  root,
-                }),
-            })
+            with_term(
+              ty,
+              TypeMember({
+                up: up - List.length(signatures),
+                root,
+              }),
+            )
           | Some(binder_depth) =>
             switch (frame(binder_depth)) {
             | Self(p) =>
@@ -530,12 +528,7 @@ let read_head = (s, seen: Definition.seen): t => {
     typ_of_head(s, seen.head)
   | Prod(ts) =>
     let kept = without_repeated_labels(ts);
-    phys_equal(kept, ts)
-      ? head
-      : Grammar.typ({
-          ...Grammar.written(head),
-          term: Prod(kept),
-        });
+    phys_equal(kept, ts) ? head : with_term(head, Prod(kept));
   | _ => head
   };
 };

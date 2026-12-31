@@ -108,7 +108,7 @@ let kept_tests = [
       written_out(
         "type Tag(a) = Int in let it : poly c -> (Tag(c), Tag([c])) = ? in it",
       );
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Poly(tp, body) =>
       Alcotest.(check(list(string)))(
         "the body at Bool",
@@ -218,7 +218,7 @@ let unseen_tests = [
           ),
         );
       let own: Typ.t =
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         | Sum([n, Variant(s, ann, _)]) =>
           Sum([n, Variant(s, ann, Some(Unknown(Internal) |> Typ.temp))])
           |> Typ.temp
@@ -887,7 +887,7 @@ let shown_tests = [
       last(
         "type Tag(a) = Int in type R(a) = [a] in let it : poly c -> (Tag(c), R(Int)) = ? in it",
       );
-    switch (Grammar.written(Typ.normalize(ctx, ty)).term) {
+    switch (Typ.written_term(Typ.normalize(ctx, ty))) {
     | Poly(_, body) =>
       Alcotest.(check(string))(
         "the body",
@@ -1746,7 +1746,7 @@ let laws =
       (_, ctx, ty) => {
         let named = Typ.normalize(ctx, ty);
         let plain = Typ.nameless(named);
-        switch (Grammar.written(named).term, Grammar.written(plain).term) {
+        switch (Typ.written_term(named), Typ.written_term(plain)) {
         | (Prod([a, b]), Prod([a', b'])) =>
           let (a, b, a', b') =
             TupleEntry.(value(a), value(b), value(a'), value(b'));
@@ -2251,7 +2251,7 @@ let meeting_law = (~unknown, name, holds) =>
    is called, and stay or go by where it was taken from. */
 let without_parens: Typ.t => Typ.t =
   Typ.map_term(~f_typ=(continue, ty) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Parens(ty) => continue(ty)
     /* Only parentheses are dropped. */
     | _ => continue(ty)
@@ -2301,7 +2301,7 @@ let meeting_laws =
               String.concat(~sep=", ", elements),
             ),
           );
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         | Prod([a, b, ..._]) =>
           let (a, b) = TupleEntry.(value(a), value(b));
           /* A recursive type can come out unfolded less. */

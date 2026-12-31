@@ -1616,8 +1616,8 @@ and uexp_to_info_map_core =
           ? None : Some(expected);
       switch (
         Pat.strip_wrappers(p).term,
-        Grammar.written(own).term,
-        Grammar.written(expected).term,
+        Typ.written_term(own),
+        Typ.written_term(expected),
       ) {
       /* The tuple groups several members. Only an ascription on the
          member itself can give it a wider signature here. */
@@ -1736,7 +1736,7 @@ and uexp_to_info_map_core =
         };
         /* A path of types in the definition may start at a binder. */
         let f_typ = (continue, ty: Typ.t) => {
-          switch (Grammar.written(ty).term) {
+          switch (Typ.written_term(ty)) {
           | Var(x) when is_bound(TyVar.written(x)) => has_other_use := true
           /* Every other form has a name in a type or expression inside,
              whatever forms there are. */
@@ -4927,10 +4927,7 @@ and uexp_to_info_map_core =
                     Ctx.TyVarMap.find(siblings, v.name),
                     Some(member.root),
                   ) =>
-              Grammar.typ({
-                ...Grammar.written(t),
-                term: Var(v.name),
-              })
+              Typ.with_term(t, Var(v.name))
             | _ => t
             }
           | TypeRoot(_) => t
@@ -5556,7 +5553,7 @@ and uexp_to_info_map_core =
                 ) {
                 | (Some((mark, _)), Some(_)) =>
                   add_info(
-                    IdTagged.ids(Grammar.written(def)),
+                    Typ.ids(def),
                     Info.InfoTyp({
                       ...d.def_info,
                       marks: [mark, ...d.def_info.marks],
@@ -5846,7 +5843,7 @@ and uexp_to_info_map_core =
       let rec sealed = (items: list(Mod.t)) =>
         switch (items) {
         | [{ term: ModType(_, def), _ }, ...rest] =>
-          switch (Grammar.written(def).term) {
+          switch (Typ.written_term(def)) {
           | Unknown(Erased(ty)) =>
             switch (Typ.written_term(ty)) {
             | Sig(Closed(s)) => Some(s)
@@ -7778,7 +7775,7 @@ and resolved_utyp_to_info_map_once =
         }
       | [mark, ..._] => err(mark)
       };
-    switch (expects, Grammar.written(ty).term) {
+    switch (expects, Typ.written_term(ty)) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (ProjectionExpected, Var(name)) =>
       switch (Ctx.lookup_var_named(ctx, name)) {
@@ -8128,7 +8125,7 @@ and resolved_utyp_to_info_map_once =
       | NoTuple => ([TypWantProduct(found)], None)
       | Entries(_)
       | MayBeTuple =>
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         /* Keep the alias name or say which entry it is. */
         | Var(_) when TypExpectation.equal(expects, EntryExpected) => (
             [],
@@ -8159,8 +8156,8 @@ and resolved_utyp_to_info_map_once =
     let cls: Cls.t =
       switch (
         expects,
-        Typ.cls_of_term(Grammar.written(utyp).term),
-        Grammar.written(ty).term,
+        Typ.cls_of_term(Typ.written_term(utyp)),
+        Typ.written_term(ty),
       ) {
       | (
           TypExpectation.VariantExpected(_) |
@@ -8401,7 +8398,7 @@ and resolved_utyp_to_info_map_once =
       switch (term) {
       | ProdProjection(_) => (EntryExpected, false, t)
       | _ =>
-        switch (Grammar.written(Typ.strip_wrappers(t)).term) {
+        switch (Typ.written_term(Typ.strip_wrappers(t))) {
         | Path(_)
         | Unknown(_)
         | TypeMember(_) => (ProjectionExpected, false, t)
@@ -8660,7 +8657,7 @@ and resolved_utyp_to_info_map_once =
        whatever it expands to is closed. */
     let ty = TypeDecl.close(ctx, utyp);
     let closed_body =
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Rec(_, body) => body
       /* Closing only changes signatures. */
       | _ => assert(false)

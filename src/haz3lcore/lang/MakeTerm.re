@@ -708,33 +708,16 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
          tuple type, with its labeled entries. A payload defers nothing, so
          a `_` in it is an invalid type again. */
       let rec undefer_slot = (slot: Typ.t): Typ.t =>
-        switch (Grammar.written(slot).term) {
+        switch (Typ.written_term(slot)) {
         | Deferral =>
           let slot: Typ.t =
-            Grammar.typ({
-              ...Grammar.written(slot),
-              term: Unknown(Hole(Invalid(Token.wild))),
-            });
-          map :=
-            TermMap.set_all(
-              IdTagged.ids(Grammar.written(slot)),
-              Typ(slot),
-              map^,
-            );
+            Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild))));
+          map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
           slot;
         | Projector(pr, inner) =>
           let inner = undefer_slot(inner);
-          let slot: Typ.t =
-            Grammar.typ({
-              ...Grammar.written(slot),
-              term: Projector(pr, inner),
-            });
-          map :=
-            TermMap.set_all(
-              IdTagged.ids(Grammar.written(slot)),
-              Typ(slot),
-              map^,
-            );
+          let slot: Typ.t = Typ.with_term(slot, Projector(pr, inner));
+          map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
           slot;
         /* Only a deferral (possibly folded) is reverted in a constructor payload. */
         | _ => slot
@@ -749,12 +732,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
               term: Prod(entries),
               annotation: Grammar.written(u).annotation,
             });
-          map :=
-            TermMap.set_all(
-              IdTagged.ids(Grammar.written(payload)),
-              Typ(payload),
-              map^,
-            );
+          map := TermMap.set_all(Typ.ids(payload), Typ(payload), map^);
           own_eq_tiles(entries, Typ(payload));
           payload;
         | None => u
@@ -1126,8 +1104,7 @@ let typ_args = (arg: Typ.t): Typ.t =>
         term: TypTuple(List.map(~f=arg_of_entry, entries)),
         annotation: Grammar.written(arg).annotation,
       });
-    map :=
-      TermMap.set_all(IdTagged.ids(Grammar.written(args)), Typ(args), map^);
+    map := TermMap.set_all(Typ.ids(args), Typ(args), map^);
     args;
   | None => arg
   };
@@ -1136,33 +1113,15 @@ let typ_args = (arg: Typ.t): Typ.t =>
    before what it stands in, as the invalid type it is anywhere else. */
 let typ_param_args = (arg: Typ.t): Typ.t => {
   let rec defer_slot = (slot: Typ.t): Typ.t =>
-    switch (Grammar.written(slot).term) {
+    switch (Typ.written_term(slot)) {
     | Unknown(Hole(Invalid(t))) when Token.is_wild(t) =>
-      let slot: Typ.t =
-        Grammar.typ({
-          ...Grammar.written(slot),
-          term: Deferral,
-        });
-      map :=
-        TermMap.set_all(
-          IdTagged.ids(Grammar.written(slot)),
-          Typ(slot),
-          map^,
-        );
+      let slot: Typ.t = Typ.with_term(slot, Deferral);
+      map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
       slot;
     | Projector(pr, inner) =>
       let inner = defer_slot(inner);
-      let slot: Typ.t =
-        Grammar.typ({
-          ...Grammar.written(slot),
-          term: Projector(pr, inner),
-        });
-      map :=
-        TermMap.set_all(
-          IdTagged.ids(Grammar.written(slot)),
-          Typ(slot),
-          map^,
-        );
+      let slot: Typ.t = Typ.with_term(slot, Projector(pr, inner));
+      map := TermMap.set_all(Typ.ids(slot), Typ(slot), map^);
       slot;
     /* Only a `_` by itself (possibly folded) is deferred: see TypDeferral.is_deferral. */
     | _ => slot
@@ -2348,7 +2307,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Compound(Parens)), [kid])) =>
           /* Cross-sort kids: see the exp case */
           Parens(typ_kid(kid))
-        | (_, (ProjWrap, [Typ(body)])) => Grammar.written(body).term
+        | (_, (ProjWrap, [Typ(body)])) => Typ.written_term(body)
         | (_, (F(Compound(ListLit)), [kid])) => List(typ_kid(kid))
         | (_, (F(Tok(t)), [])) when is_hole_label(t) =>
           set_lexeme(t);

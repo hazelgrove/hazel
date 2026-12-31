@@ -89,7 +89,7 @@ let evaluate = (elab: Exp.t): Exp.t =>
 
 let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   /* An entry that takes no label may be `(?)`. */
-  switch (Grammar.written(Typ.strip_wrappers(ty)).term) {
+  switch (Language.Typ.written_term(Typ.strip_wrappers(ty))) {
   | Unknown(_) => true
   | Atom(cls) =>
     switch (Exp.strip_wrappers(v).term) {
@@ -365,7 +365,7 @@ let soundness = (~stops=false, src: string): verdict => {
       };
     let result = evaluate(elab);
     let holds =
-      switch (Grammar.written(Typ.strip_wrappers(ty)).term) {
+      switch (Language.Typ.written_term(Typ.strip_wrappers(ty))) {
       /* `?` does not say what the value is, but there has to be one, unless it
          has not got what the program asks of it. */
       | Unknown(_) =>
@@ -2091,7 +2091,7 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
         },
       ~f_typ=
         (continue, t: Typ.t) => {
-          switch (Grammar.written(t).term) {
+          switch (Language.Typ.written_term(t)) {
           | Prod(entries) => find(Typ.rep_id(t), entries)
           /* only what has entries is looked for */
           | _ => ()

@@ -2397,18 +2397,8 @@ let lexeme_edit_test =
  * id: an ascription edited in place. */
 let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
   let f_typ = (continue, t: Typ.t): Typ.t =>
-    Typ.fast_equal(
-      t,
-      Grammar.typ({
-        ...Grammar.written(t),
-        term: from,
-      }),
-    )
-      ? Grammar.typ({
-          ...Grammar.written(t),
-          term: to_,
-        })
-      : continue(t);
+    Typ.fast_equal(t, Typ.with_term(t, from))
+      ? Typ.with_term(t, to_) : continue(t);
   TermBase.Exp.map_term(~f_typ, exp);
 };
 
@@ -2493,13 +2483,9 @@ let module_annotation_edits =
           TermBase.Exp.map_term(
             ~f_typ=
               (continue, t) =>
-                switch (Grammar.written(t).term) {
+                switch (Typ.written_term(t)) {
                 | Atom(Int)
-                | Unknown(_) =>
-                  Grammar.typ({
-                    ...Grammar.written(t),
-                    term: Atom(Bool),
-                  })
+                | Unknown(_) => Typ.with_term(t, Atom(Bool))
                 | _ => continue(t)
                 },
             before,
@@ -2704,7 +2690,7 @@ let qcheck_remembering_equality_agrees = {
         | _ => of_kind(`Exp, continue, e)
         };
       let f_typ = (continue, t: Typ.t) =>
-        switch (kind, Grammar.written(t).term) {
+        switch (kind, Typ.written_term(t)) {
         /* One entry alone always has the plus. */
         | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
         | _ => Typ.map_written(of_kind(`Typ), continue, t)
@@ -2925,12 +2911,9 @@ let partial_completion_edit_test =
    the id it has. */
 let replace_type_name = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
   let f_typ = (continue, ty: Typ.t): Typ.t =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Var(x) when String.equal(TyVar.written(x), from) =>
-      Grammar.typ({
-        ...Grammar.written(ty),
-        term: Var(TyVar.of_written(to_)),
-      })
+      Typ.with_term(ty, Var(TyVar.of_written(to_)))
     | _ => continue(ty)
     };
   TermBase.Exp.map_term(~f_typ, exp);
@@ -3080,11 +3063,7 @@ let replace_annotation = (~from: string, ~to_: string, exp: Exp.t): Exp.t => {
     ~f_typ=
       (continue, t: Typ.t) =>
         Typ.fast_equal(t, from)
-          ? Grammar.typ({
-              ...Grammar.written(t),
-              term: Grammar.written(to_).term,
-            })
-          : continue(t),
+          ? Typ.with_term(t, Typ.written_term(to_)) : continue(t),
     exp,
   );
 };
@@ -3206,12 +3185,8 @@ let test_reversed_sum_edit = () => {
     Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
-          switch (Grammar.written(t).term) {
-          | Sum(entries) =>
-            Grammar.typ({
-              ...Grammar.written(t),
-              term: Sum(List.rev(entries)),
-            })
+          switch (Typ.written_term(t)) {
+          | Sum(entries) => Typ.with_term(t, Sum(List.rev(entries)))
           /* There is only the one sum. */
           | _ => continue(t)
           },
@@ -4336,24 +4311,23 @@ let without_items =
         },
     ~f_typ=
       (continue, ty) =>
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         | Sig(Open(items)) =>
           continue(
-            Grammar.typ({
-              ...Grammar.written(ty),
-              term:
-                Sig(
-                  Open(
-                    List.filter(items, ~f=item =>
-                      switch (Sig.member_of_item(item)) {
-                      | Some(Val(name, _)) => is_kept(name)
-                      | Some(TypeManifest(_) | TypeAbstract(_))
-                      | None => true
-                      }
-                    ),
+            Typ.with_term(
+              ty,
+              Sig(
+                Open(
+                  List.filter(items, ~f=item =>
+                    switch (Sig.member_of_item(item)) {
+                    | Some(Val(name, _)) => is_kept(name)
+                    | Some(TypeManifest(_) | TypeAbstract(_))
+                    | None => true
+                    }
                   ),
                 ),
-            }),
+              ),
+            ),
           )
         | _ => continue(ty)
         },
@@ -4416,12 +4390,8 @@ let retype_int_to_string = (exp: Exp.t): Exp.t =>
   TermBase.Exp.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (Grammar.written(t).term) {
-        | Atom(Int) =>
-          Grammar.typ({
-            ...Grammar.written(t),
-            term: Atom(String),
-          })
+        switch (Typ.written_term(t)) {
+        | Atom(Int) => Typ.with_term(t, Atom(String))
         /* Intentionally a wildcard: only `Int` changes, and every other
            type, leaf or not, goes to `continue`, the standard traversal,
            which looks for `Int`s in its children. */

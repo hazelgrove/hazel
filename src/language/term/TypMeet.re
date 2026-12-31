@@ -162,10 +162,10 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
   let first = (path: t): t =>
     switch (written_term(path)) {
     | Path(Select(owner, TypeStep, name)) =>
-      Grammar.typ({
-        ...Grammar.written(path),
-        term: Path(Select(canonical_path(ctx, owner), TypeStep, name)),
-      })
+      with_term(
+        path,
+        Path(Select(canonical_path(ctx, owner), TypeStep, name)),
+      )
     | _ => canonical_path(ctx, path)
     };
   go(first(p), first(q));
@@ -621,11 +621,7 @@ let synswitch_to_internal = (ty: t): t =>
         ~f_typ=
           TypWalk.once((continue, ty: t) =>
             switch (written_term(ty)) {
-            | Unknown(SynSwitch) =>
-              Grammar.typ({
-                ...Grammar.written(ty),
-                term: Unknown(Internal),
-              })
+            | Unknown(SynSwitch) => with_term(ty, Unknown(Internal))
             /* Every other type is kept, with the same done inside it: also
                right for a type former added later. */
             | _ => continue(ty)

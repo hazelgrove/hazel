@@ -210,7 +210,7 @@ let bound_aps =
 let applied_result = (position: ctr_position, name, ty) => {
   let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
   let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
-  switch (Grammar.written(typ).term) {
+  switch (Typ.written_term(typ)) {
   | Arrow(_, ty_out)
       when
         List.is_empty(marks)

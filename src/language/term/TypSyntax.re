@@ -187,13 +187,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | Prod(_) =>
       let outer = products^;
       products :=
-        [
-          (
-            IdTagged.ids(Grammar.written(node)),
-            IdTagged.ids(Grammar.written(node')),
-          ),
-          ...outer,
-        ];
+        [(ids(node), IdTagged.ids(Grammar.written(node'))), ...outer];
       let node' = cont(node');
       products := outer;
       node';
@@ -631,8 +625,7 @@ let align_entries =
    entries' `=` tiles */
 let info_ids = (ty: t): list(Id.t) =>
   switch (written_term(ty)) {
-  | Prod(entries) =>
-    IdTagged.ids(Grammar.written(ty)) @ TupleEntry.eq_ids(entries)
+  | Prod(entries) => ids(ty) @ TupleEntry.eq_ids(entries)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -653,7 +646,7 @@ let info_ids = (ty: t): list(Id.t) =>
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)
-  | Sig(_) => IdTagged.ids(Grammar.written(ty))
+  | Sig(_) => ids(ty)
   };
 
 /* A product entry labeled by statics rather than written by the user */

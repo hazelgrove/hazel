@@ -144,7 +144,7 @@ and judge_form = (scope, ctx, ty) => {
       };
     List.exists(tys, ~f=is_unknown) ? written_unknown : term;
   };
-  switch (Grammar.written(ty).term) {
+  switch (Typ.written_term(ty)) {
   | Unknown(_)
   /* Only its signature says what it refers to. */
   | TypeMember(_) => as_written(Unknown)
@@ -218,7 +218,7 @@ and judge_form = (scope, ctx, ty) => {
           rewrap(
             taking_entries(
               [Lazy.force(t)],
-              Grammar.written(projection()).term,
+              Typ.written_term(projection()),
             ),
           )
         ),
@@ -297,11 +297,7 @@ and judge_form = (scope, ctx, ty) => {
           let arg =
             switch (slots, TypDeferral.group(arg)) {
             | ([slot], None) => slot
-            | (slots, _) =>
-              Grammar.typ({
-                ...Grammar.written(arg),
-                term: TypTuple(slots),
-              })
+            | (slots, _) => Typ.with_term(arg, TypTuple(slots))
             };
           let (fn_kind, absorbs) = Lazy.force(at_slots);
           let callee = Lazy.force(fn.typ);

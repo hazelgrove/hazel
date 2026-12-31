@@ -106,7 +106,7 @@ let apply_change =
     | Labeled(_) => true
     | Unlabeled(_) => false
     };
-  switch (change, Grammar.written(t).term) {
+  switch (change, Typ.written_term(t)) {
   /* The type that a list carries, which nobody wrote (see ListLit in
      Grammar.re). A `?` that is written is a hole. */
   | (_, Unknown(SynSwitch)) => None
@@ -235,7 +235,7 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
          for id renaming. Only their payloads are types here. */
       let rec f_typ = (continue, t: Typ.t) => {
         let parts = (t: Typ.t): Typ.t =>
-          switch (Grammar.written(t).term) {
+          switch (Typ.written_term(t)) {
           | Sum(_) => TypWalk.map_parts(TermBase.Typ.map_term(~f_typ), t)
           /* Only sums have constructor names masquerading as types. */
           | _ => continue(t)
@@ -312,7 +312,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   ignore(Exp.map_term(~f_mod, ~f_sig, exp));
   let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Path(Select(_, TypeStep, _))
     | ProdProjection(_) =>
       let map = Lazy.force(statics);
@@ -341,10 +341,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
               )
          )
       |> Option.map(~f=ty =>
-           Grammar.typ({
-             ...Grammar.written(t),
-             term: Grammar.written(Exp.replace_all_ids_typ(ty)).term,
-           })
+           Typ.with_term(t, Typ.written_term(Exp.replace_all_ids_typ(ty)))
          );
     /* Other types can contain a projection but do not name a member. */
     | _ => None
@@ -597,11 +594,7 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
     e =>
       switch (e.term) {
       | Ap(dir, { term: TypAp(f, t), _ } as fn, arg) =>
-        let t: Typ.t =
-          Grammar.typ({
-            ...Grammar.written(t),
-            term: t',
-          });
+        let t: Typ.t = Typ.with_term(t, t');
         let fn: Exp.t = {
           ...fn,
           term: TypAp(f, t),
@@ -718,13 +711,10 @@ let break_signature = (index, item, replaces, exp) =>
           replaces ? [broken] : [written, broken];
         };
       let f_typ = (continue: Typ.t => Typ.t, t: Typ.t) =>
-        switch (Grammar.written(t).term) {
+        switch (Typ.written_term(t)) {
         | Sig(Open(items)) =>
           continue(
-            Grammar.typ({
-              ...Grammar.written(t),
-              term: Sig(Open(List.concat_map(items, ~f=change))),
-            }),
+            Typ.with_term(t, Sig(Open(List.concat_map(items, ~f=change)))),
           )
         /* No other type has written declarations. */
         | _ => continue(t)

@@ -314,7 +314,7 @@ let left_in =
 /* Narrowing and the cast that implements it follow the same finite
    signature. Leave recursive references folded in its members. */
 let sig_inside = (ctx, ty) =>
-  switch (Grammar.written(Typ.folded_head(ctx, ty)).term) {
+  switch (Typ.written_term(Typ.folded_head(ctx, ty))) {
   | Sig(s) => Some(s)
   | _ => None
   };
@@ -700,7 +700,7 @@ let at_members = (items, ~below) => {
 let disputed_type = (ctx, ~declared, actual) => {
   let rec recover = (ctx, declared: Typ.t, actual: Typ.t) => {
     Util.OptUtil.Syntax.(
-      switch (Grammar.written(declared).term, Grammar.written(actual).term) {
+      switch (Typ.written_term(declared), Typ.written_term(actual)) {
       | (TypAbs(p, t), TypAbs(q, u)) =>
         let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
         let ctx = Typ.bind_apart(ctx, p);

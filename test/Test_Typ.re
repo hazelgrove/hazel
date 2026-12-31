@@ -416,7 +416,7 @@ let alias_cycle_tests = {
             |> TypeDecl.bind(ctx);
           let ctx = alias(Ctx.empty, "A", "B") |> alias(_, "B", "A");
           let a = Typ.resolve_vars(ctx, F.Typ.var("A"));
-          switch (Grammar.written(Typ.normalize(ctx, a)).term) {
+          switch (Typ.written_term(Typ.normalize(ctx, a))) {
           | Unknown(Hole(Invalid("B"))) => ()
           | _ => fail("A should still refer to the unbound B")
           };
@@ -594,7 +594,7 @@ let closed_entry_tests = {
   let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
   let pairs = List.cartesian_product(types, types);
   let first = (ty: Typ.t) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Prod([e, _]) => e
     | _ => fail("expected a type of two entries")
     };
@@ -1261,7 +1261,7 @@ let bind_tvar_tests = {
             );
           let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
-            switch (Grammar.written(t1).term, Grammar.written(t2).term) {
+            switch (Typ.written_term(t1), Typ.written_term(t2)) {
             | (
                 Unknown(Hole(MultiHole([Exp(e1)]))),
                 Unknown(Hole(MultiHole([Exp(e2)]))),
@@ -1340,7 +1340,7 @@ let bind_tvar_tests = {
           let (first, m1) = bind(ctx1);
           let (second, m2) = bind(first);
           let inside = (ty: Typ.t) =>
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
             | _ => fail("lost the annotation inside the hole")
             };
@@ -1390,7 +1390,7 @@ let bind_tvar_tests = {
               Typ.map_term(
                 ~f_typ=
                   (continue, ty) => {
-                    switch (Grammar.written(ty).term) {
+                    switch (Typ.written_term(ty)) {
                     | Var(x) => found := [x, ...found^]
                     | _ => ()
                     };
@@ -4647,15 +4647,15 @@ let id_refresh_tests = {
             );
           let (ty, _) = Typ.uniquify_ids(F.Typ.arrow(single(), single()));
           let eq_owned =
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
               List.map([t1, t2], ~f=(t: Typ.t) =>
-                switch (Grammar.written(t).term) {
+                switch (Typ.written_term(t)) {
                 | Prod(entries) =>
                   List.equal(
                     Id.equal,
                     TupleEntry.eq_ids(entries),
-                    IdTagged.ids(Grammar.written(t)),
+                    Typ.ids(t),
                   )
                 | _ => fail("expected a product")
                 }
@@ -4672,14 +4672,10 @@ let id_refresh_tests = {
             Alcotest.bool,
             "the two products apart",
             false,
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Arrow(t1, t2) =>
-              List.exists(IdTagged.ids(Grammar.written(t1)), ~f=id =>
-                List.mem(
-                  IdTagged.ids(Grammar.written(t2)),
-                  id,
-                  ~equal=Id.equal,
-                )
+              List.exists(Typ.ids(t1), ~f=id =>
+                List.mem(Typ.ids(t2), id, ~equal=Id.equal)
               )
             | _ => fail("expected an arrow")
             },
@@ -4777,7 +4773,7 @@ let own_binder_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let index =
                 List.findi(bound, ~f=(_, y) =>
@@ -4946,7 +4942,7 @@ let member_site_tests = {
       Typ.map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (Grammar.written(ty).term) {
+            switch (Typ.written_term(ty)) {
             | Var(x) =>
               let site =
                 switch (TyVar.site(x)) {
@@ -5086,7 +5082,7 @@ let binder_property_tests = {
   };
   let value = (name, ty) => W.Sig.sig_let(W.Pat.asc(W.Pat.var(name), ty));
   let children = (ty: Typ.t): list(Typ.t) =>
-    switch (Grammar.written(ty).term) {
+    switch (Typ.written_term(ty)) {
     | Poly(_, body)
     | Rec(_, body)
     | List(body)
@@ -5187,7 +5183,7 @@ let binder_property_tests = {
   let rec shrink = (ty: Typ.t): list(Typ.t) => {
     let (_, rewrap) = Typ.unwrap_written(ty);
     let under =
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body) =>
         List.map(shrink(body), ~f=body => rewrap(Poly(tp, body)))
       | Rec(tp, body) =>
@@ -5248,7 +5244,7 @@ let binder_property_tests = {
     /* [bound]: the names in scope, the innermost first. [members]: the type
        members of each signature around, the innermost first. */
     let rec go = (bound, members, ty: Typ.t) =>
-      switch (Grammar.written(ty).term) {
+      switch (Typ.written_term(ty)) {
       | Poly(tp, body)
       | Rec(tp, body) =>
         go([(TPat.tyvar_of_utpat(tp), number()), ...bound], members, body)

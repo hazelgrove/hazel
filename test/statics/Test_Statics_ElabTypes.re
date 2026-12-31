@@ -54,7 +54,7 @@ let published = ty =>
   Typ.map_term(
     ~f_typ=
       TypWalk.once((continue, t) =>
-        switch (Grammar.written(t).term) {
+        switch (Typ.written_term(t)) {
         | Sig(Closed(s)) =>
           let items =
             Sig.realize(ClosedSig.items(s), ~by=(_, _) => Some(unknown));
@@ -78,7 +78,7 @@ let as_written = t => {
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Prod(es) => continue(Typ.temp(Prod(List.map(es, ~f=field))))
     | _ => continue(t)
     };
@@ -930,7 +930,7 @@ let at_evaluation = (info, ctx, ty) => {
     : Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (Grammar.written(t).term) {
+            switch (Typ.written_term(t)) {
             | Path(Select(_, TypeStep, _))
             | TypParamAp(_)
                 when

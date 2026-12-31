@@ -474,7 +474,7 @@ let region_tests = [
       let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
       let (ctx, ty) = Test_Statics_Naming.last(src);
       let ty =
-        switch (Grammar.written(ty).term) {
+        switch (Typ.written_term(ty)) {
         | Arrow(arg, _) => arg
         | _ => fail("expected a function")
         };
@@ -701,7 +701,7 @@ let count_tests =
             Some(int()),
           );
         let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
-        switch (Grammar.written(PadIds.pad_typ_ids(hole)).term) {
+        switch (Typ.written_term(PadIds.pad_typ_ids(hole))) {
         | Unknown(Hole(MultiHole([Typ(ty)]))) =>
           switch (Language.Typ.written_term(ty)) {
           | Sum([Variant(_, ann, _)]) =>

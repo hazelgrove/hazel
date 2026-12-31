@@ -1687,7 +1687,7 @@ let history = d => {
   let text = fmt("{module K:View; type T=%s.S}", path(d, "K"));
   let shared = Show.read(fst(first), text);
   List.iter([first, second, first], ~f=((ctx, expected)) =>
-    switch (Grammar.written(shared).term) {
+    switch (Typ.written_term(shared)) {
     | Sig(s) =>
       switch (Typ.sig_member(~ctx, s, TypeRoot("T"))) {
       | Manifest(ty)

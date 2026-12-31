@@ -287,18 +287,11 @@ let form = (any: Any.t): Any.t => {
     let arg =
       TypDeferral.map_slots(arg, ~f=slot =>
         TypDeferral.is_deferral(slot)
-          ? Grammar.typ({
-              ...Grammar.written(slot),
-              term: Unknown(Hole(Invalid(Token.wild))),
-            })
-          : slot
+          ? Typ.with_term(slot, Unknown(Hole(Invalid(Token.wild)))) : slot
       );
-    switch (Grammar.written(arg).term) {
+    switch (Typ.written_term(arg)) {
     | TypTuple(args) =>
-      Grammar.typ({
-        ...Grammar.written(arg),
-        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
-      })
+      Typ.with_term(arg, Prod(List.map(~f=Typ.entry_of_arg, args)))
     /* Any other is one argument. */
     | _ => arg
     };
@@ -342,14 +335,14 @@ let form = (any: Any.t): Any.t => {
           );
         };
       };
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Parens(x)
     | Projector(_, x) => typ(continue, x)
     | Prod([Unlabeled(x)]) =>
       continue(rewrap(Prod([marked(Grammar.written(t).annotation, x)])))
     | Prod(entries) =>
-      let formed = continue(rewrap(Grammar.written(t).term));
-      switch (Grammar.written(formed).term) {
+      let formed = continue(rewrap(Typ.written_term(t)));
+      switch (Typ.written_term(formed)) {
       | Prod(formed_entries) =>
         /* `((?), Int)` is not `(?, Int)`: only a bare `?` leaves its label
            open (TupleEntry.type_claim), so there the parentheses stay. */
@@ -362,18 +355,15 @@ let form = (any: Any.t): Any.t => {
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
     | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) =>
-      Grammar.typ({
-        ...Grammar.written(t),
-        term: Unknown(Hole(EmptyHole)),
-      })
+      Typ.with_term(t, Unknown(Hole(EmptyHole)))
     | Unknown(Hole(MultiHole(written))) =>
       let formed = continue(t);
-      switch (Grammar.written(formed).term) {
+      switch (Typ.written_term(formed)) {
       | Unknown(Hole(MultiHole(pieces))) =>
-        Grammar.typ({
-          ...Grammar.written(formed),
-          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
-        })
+        Typ.with_term(
+          formed,
+          Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
+        )
       /* as in an expression */
       | _ => formed
       };
@@ -394,7 +384,7 @@ let form = (any: Any.t): Any.t => {
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
-    | Sig(_) => continue(rewrap(Grammar.written(t).term))
+    | Sig(_) => continue(rewrap(Typ.written_term(t)))
     };
   };
 

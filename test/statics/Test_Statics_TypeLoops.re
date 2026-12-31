@@ -85,7 +85,7 @@ let make = (~contractive=false, name, prop) =>
           /* Only the hole is sought. */
           | _ => false,
         );
-      switch (Grammar.written(Typ.head(ctx, ana)).term) {
+      switch (Typ.written_term(Typ.head(ctx, ana))) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -605,7 +605,7 @@ let x : mk(1).T = mk(1).cur in x|},
           let products = ref(0);
           TypWalk.each(
             ty =>
-              switch (Grammar.written(ty).term) {
+              switch (Typ.written_term(ty)) {
               | Prod(_) => incr(products)
               /* Count the products only. */
               | _ => ()

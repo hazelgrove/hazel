@@ -857,13 +857,13 @@ let pair : poly a, b -> a -> b -> (a, b) =
           Exp.map_term(
             ~f_typ=
               (continue, t) => {
-                switch (Grammar.written(t).term) {
+                switch (Typ.written_term(t)) {
                 | Poly({ term: Tuple([_, _]), _ }, _) =>
                   incr(poly_tuple_binders)
                 /* Only a `Poly` with a pair of binders is counted. */
                 | _ => ()
                 };
-                switch (Grammar.written(t).term) {
+                switch (Typ.written_term(t)) {
                 | Poly(_, body) =>
                   switch (Language.Typ.written_term(body)) {
                   | Poly(_) => incr(nested_poly)
@@ -1276,9 +1276,9 @@ A
           /* Schema shape: `Poly(Tuple([a, b]), Arrow(a, result_type))`.
              Result type = the rightmost component of the arrow. */
           let result =
-            switch (Grammar.written(t).term) {
+            switch (Typ.written_term(t)) {
             | Poly(_, body) =>
-              switch (Grammar.written(body).term) {
+              switch (Typ.written_term(body)) {
               | Arrow(_, out) => out
               /* A constructor without an argument has the result type as its
                  whole body. */
@@ -1288,9 +1288,9 @@ A
                below still applies. */
             | _ => t
             };
-          switch (Grammar.written(result).term) {
+          switch (Typ.written_term(result)) {
           | TypParamAp(callee, arg) =>
-            switch (Grammar.written(callee).term, Grammar.written(arg).term) {
+            switch (Typ.written_term(callee), Typ.written_term(arg)) {
             | (Var(_), TypTuple(args)) =>
               Alcotest.check(
                 int,
@@ -1371,15 +1371,15 @@ A
              there's no self-reference, so we expect a bare
              `TypAbs(Tuple([a, b]), body)`. */
           let inner =
-            switch (Grammar.written(t).term) {
+            switch (Typ.written_term(t)) {
             | Rec(_, body) => body
             /* Only a `Rec` wraps the alias body. */
             | _ => t
             };
           let n_top_binders =
-            switch (Grammar.written(inner).term) {
+            switch (Typ.written_term(inner)) {
             | TypAbs(p, body) =>
-              switch (Grammar.written(body).term) {
+              switch (Typ.written_term(body)) {
               | TypAbs(_, _) =>
                 Alcotest.fail(
                   "alias body is curried `TypAbs(a, TypAbs(b, _))` "
@@ -1723,7 +1723,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
         check(int, "1 None info", 1, List.length(none_infos));
         let none_syn = List.hd_exn(none_infos).syn_ty;
         let has_myint =
-          switch (Grammar.written(none_syn).term) {
+          switch (Typ.written_term(none_syn)) {
           | TypParamAp(_, arg) =>
             Option.exists(Language.Typ.var_of(arg), ~f=v =>
               String.equal(TyVar.written(v), "MyInt")
@@ -1766,7 +1766,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
                 },
               ~f_typ=
                 (cont, t) => {
-                  ids := IdTagged.ids(Grammar.written(t)) @ ids^;
+                  ids := Typ.ids(t) @ ids^;
                   cont(t);
                 },
               elab,

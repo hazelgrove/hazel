@@ -68,11 +68,7 @@ let with_shadowing = (e: Any.t, seed: int): Any.t => {
     ~f_typ=
       (continue, t) =>
         Option.is_some(Language.Typ.var_of(t))
-          ? Grammar.typ({
-              ...Grammar.written(t),
-              term: Var(draw()),
-            })
-          : continue(t),
+          ? Language.Typ.with_term(t, Var(draw())) : continue(t),
     ~f_tpat=
       (continue, tp) =>
         Option.is_some(Language.TPat.tyvar_of_utpat(tp))
@@ -287,7 +283,7 @@ module Law = {
           },
         ~f_typ=
           (continue, t) => {
-            switch (Grammar.written(t).term) {
+            switch (Language.Typ.written_term(t)) {
             | Unknown(Hole(EmptyHole | MultiHole(_))) =>
               hole(Grammar.written(t).annotation)
             /* As in an expression. */
@@ -707,34 +703,30 @@ module Law = {
              Evaluation can put one there, as it substitutes in the expressions
              in a type, so the law does not cover all that it makes. */
           let t =
-            switch (Grammar.written(t).term) {
+            switch (Language.Typ.written_term(t)) {
             | Unknown(Hole(MultiHole(_))) => t
             /* Any other form, a new one too, can hold types to disguise. */
             | _ => continue(t)
             };
-          switch (Grammar.written(t).term) {
+          switch (Language.Typ.written_term(t)) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
           | Prod([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) =>
-            Grammar.typ({
-              ...Grammar.written(t),
-              term: Prod([Unlabeled(v)]),
-            })
+            Language.Typ.with_term(t, Prod([Unlabeled(v)]))
           | Sum(variants) =>
-            Grammar.typ({
-              ...Grammar.written(t),
-              term:
-                Sum(
-                  List.map(variants, ~f=v =>
-                    switch (v) {
-                    | Variant(c, _, None) =>
-                      ConstructorMap.BadEntry(Typ.var(c))
-                    | Variant(_, _, Some(_))
-                    | BadEntry(_) => v
-                    }
-                  ),
+            Language.Typ.with_term(
+              t,
+              Sum(
+                List.map(variants, ~f=v =>
+                  switch (v) {
+                  | Variant(c, _, None) =>
+                    ConstructorMap.BadEntry(Typ.var(c))
+                  | Variant(_, _, Some(_))
+                  | BadEntry(_) => v
+                  }
                 ),
-            })
+              ),
+            )
           /* No other form is changed. */
           | _ => t
           };
@@ -943,7 +935,7 @@ module Law = {
           },
         ~f_typ=
           (continue, t) => {
-            switch (Grammar.written(t).term) {
+            switch (Language.Typ.written_term(t)) {
             | Unknown(Hole(MultiHole(pieces))) =>
               hole(Grammar.written(t).annotation, pieces)
             /* As in an expression. */
@@ -2672,7 +2664,7 @@ let tests = (
             Language.Exp.map_term(
               ~f_typ=
                 (continue, t) =>
-                  switch (Grammar.written(t).term) {
+                  switch (Language.Typ.written_term(t)) {
                   | Parens(_) =>
                     Grammar.typ({
                       ...Grammar.written(continue(t)),

@@ -217,7 +217,7 @@ let close_recursive =
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
-    switch (Grammar.written(t).term) {
+    switch (Typ.written_term(t)) {
     | Sig(Open(_))
     | Path(Literal(Int(_))) => true
     | _ => false
