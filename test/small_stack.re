@@ -557,6 +557,8 @@ let page = () => {
         Id.Map.mem(all_targets, Exp.rep_id(def)),
       );
       last(body);
+    /* The ancestor count below requires exactly the generated Let
+       prefix. Its first non-Let is the final probe target. */
     | _ => Exp.rep_id(e)
     };
   };
