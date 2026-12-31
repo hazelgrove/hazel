@@ -257,7 +257,7 @@ let weave =
      printer setting) exist only because the menhir AST loses concrete
      syntax: atom spellings, optional tokens, display-flag ids. When
      provenance lands, each one deletes; if this list grows past a
-     handful, flip priorities and land provenance first. Members: float
+     handful, flip priorities and land provenance first. Members: number
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
   /* The printer quotes labels only when necessary; a source label may
@@ -279,7 +279,7 @@ let weave =
     };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
-     the segment's token except through the float-equivalence accept. */
+     the segment's token except for number spellings and label quoting. */
   let expect = (text: string): (string, string) => {
     if (idx^ >= Array.length(toks)) {
       note(
@@ -289,6 +289,9 @@ let weave =
     };
     let t = toks[idx^];
     if (String.equal(t.text, text)
+        || Option.exists(Token.int_value(t.text), ~f=i =>
+             String.equal(Language.Atom.to_literal(Int(i)), text)
+           )
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
       incr(idx);
@@ -542,7 +545,7 @@ let weave =
           List.tl_exn(label),
           t.children,
         );
-      /* expect's float/backtick equivalence can accept a source token
+      /* expect's number/backtick equivalence can accept a source token
          that differs from the reference tile's label; the source text
          is what must land. Such mismatches arise only on single-token
          atoms, where reclassifying the source token at the tile's
