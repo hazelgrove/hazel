@@ -23,7 +23,9 @@ let binder_mark = (~info_map, id) =>
   Option.bind(Statics.Map.parent_ci_of(info_map, id), ~f=owner =>
     switch (coverage_site(owner)) {
     | `Binder(binder, mark) when Id.equal(id, binder) => Some(mark)
-    | _ => None
+    | `Binder(_)
+    | `Header
+    | `Whole => None
     }
   );
 
