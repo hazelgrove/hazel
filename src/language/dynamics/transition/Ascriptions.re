@@ -191,9 +191,29 @@ let rec may_take_argument = (d: DHExp.t): bool => {
     switch (Typ.term_of(head_of(ty))) {
     | Arrow(_)
     | Unknown(_)
-    | Var(_) => may_take_argument(inner)
-    /* Any other head rules out an arrow. */
-    | _ => false
+    /* Stuck on a variable or an abstract type, which can stand for an arrow. */
+    | Var(_)
+    | TypParamAp(_)
+    | ProdProjection(_)
+    | Path(_)
+    | TypeMember(_) => may_take_argument(inner)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | List(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdExtension(_)
+    | Poly(_)
+    | Sig(_)
+    /* No value has one of these. */
+    | TypAbs(_)
+    | TypTuple(_)
+    | Deferral => false
+    /* No head is one of these; what is inside decides. */
+    | Rec(_)
+    | Parens(_)
+    | Projector(_) => may_take_argument(inner)
     }
   | Ap(_, { term: Constructor(_), _ }, _)
   | Atom(_)
@@ -205,8 +225,40 @@ let rec may_take_argument = (d: DHExp.t): bool => {
   | Tuple(_)
   | TypFun(_)
   | Module(_) => false
-  /* A function, a partial application or a term whose value is unknown. */
-  | _ => true
+  | Fun(_)
+  | BuiltinFun(_)
+  | DeferredAp(_)
+  /* Nothing says yet what these give. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Closure(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | ModuleExp(_) => true
   };
 };
 
