@@ -1,4 +1,5 @@
-/* After edits, every caret gets a bar and an explanation. A marked term
+/* After edits, each problem has a row in either layout. Every caret
+   gets a bar and an explanation. A marked term
    has a visible error. When statics has no entry we can still name
    the visible syntax. This uses the read-only cursor, without quiver. */
 
@@ -118,10 +119,64 @@ let inspect = (~statics, ~editor: Editor.Model.t, z) => {
   require("explains_subject", explains_subject(cursor));
 };
 
+let problems = QuickAndSlow.aim(~minimum=1, "distinct problems");
+
+/* Every distinct problem in the raw list contributes one count and one
+   click to the same site in both layouts, even under a fold. */
+let problem_rows = (~statics, ~syntax) => {
+  open ProblemCollection;
+  let ctx = make_problem_context(~statics, ~syntax, ~display_warnings=true);
+  let keys =
+    collect_all_problems(ctx)
+    |> List.map(~f=(p: problem) => (p.id, p.category))
+    |> List.dedup_and_sort(~compare=Poly.compare);
+  let expected =
+    List.map(
+      keys,
+      ~f=((id, _)) => {
+        QuickAndSlow.reach(problems);
+        Option.value(ctx.nearest_measured_id(id), ~default=id);
+      },
+    );
+  let collection =
+    Test_ProblemCollection.single_source({
+      statics,
+      syntax,
+    });
+  let sorted = List.sort(~compare=Id.compare);
+  let matches = flat =>
+    List.equal(
+      Id.equal,
+      sorted(expected),
+      sorted(Test_ProblemCollection.jumps(collection, flat)),
+    );
+  List.for_all(
+    all_of_problem_category,
+    ~f=cat => {
+      let count = List.Assoc.find(collection.counts, cat, ~equal=Poly.equal);
+      Option.value(count, ~default=0)
+      == List.count(keys, ~f=((_, c)) => Poly.equal(c, cat));
+    },
+  )
+  && matches(false)
+  && matches(true);
+};
+
 let inspect_all = z => {
   let editor = Editor.Model.mk(~root=Exp, z);
   let statics = Test_ProblemCollection.statics_of_editor(editor);
-  let inspect = inspect(~editor, ~statics);
+  let syntax = Test_ProblemCollection.with_elaboration(statics, editor);
+  if (!problem_rows(~statics, ~syntax)) {
+    QCheck.Test.fail_report("problem_rows");
+  };
+  let inspect =
+    inspect(
+      ~editor={
+        ...editor,
+        syntax,
+      },
+      ~statics,
+    );
   if (!List.is_empty(z.selection.content)) {
     QuickAndSlow.reach(selections);
     inspect(z);
@@ -189,6 +244,7 @@ let tests = (
       ~parts=4,
       ~aims=[
         carets,
+        problems,
         unchecked,
         selections,
         incomplete,
@@ -196,7 +252,7 @@ let tests = (
         deletes,
         probes,
       ],
-      "the bar and ExplainThis answer at every caret after edits",
+      "edits keep every problem and give an answer at every caret",
       edits,
       after_edits,
     ),

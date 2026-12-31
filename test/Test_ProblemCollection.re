@@ -1275,19 +1275,21 @@ let test_active_row = () =>
     },
   );
 
+let single_source = (~display_warnings=true, source) =>
+  ProblemCollection.make(
+    ~display_warnings,
+    [
+      {
+        label: None,
+        sources: [source],
+      },
+    ],
+  );
+
 /* The status shown on each row of the sidebar for [code], or on each of the
    [rows] selected. */
 let check_row_statuses = (~rows=".problem-row", code, expected) => {
-  let collection =
-    ProblemCollection.make(
-      ~display_warnings=true,
-      [
-        {
-          label: None,
-          sources: [source_from_string(code)],
-        },
-      ],
-    );
+  let collection = single_source(source_from_string(code));
   open Virtual_dom_test_helpers.Node_helpers;
   let sidebar =
     Web.ProblemSidebar.view(
@@ -1315,55 +1317,48 @@ let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
 };
 
+let jumps = (collection, flat) => {
+  let settings = Web.Settings.Model.init;
+  let sidebar = settings.sidebar;
+  let settings = {
+    ...settings,
+    sidebar: {
+      ...sidebar,
+      problems: {
+        ...sidebar.problems,
+        flat,
+      },
+    },
+  };
+  let targets = ref([]);
+  let globals =
+    Web.Globals.Model.{
+      ...init(~settings, ()),
+      inject_global: action => {
+        switch (action) {
+        | JumpToTile(id) => targets := [id, ...targets^]
+        | _ => fail("a problem row jumps to its term")
+        };
+        Ui_effect.Ignore;
+      },
+    };
+  open Virtual_dom_test_helpers.Node_helpers;
+  Web.ProblemSidebar.view(~globals, ~cursor=Web.Cursor.empty, ~collection)
+  |> unsafe_convert_exn
+  |> select(~selector=".problem-row")
+  |> List.iter(~f=row => User_actions.click_on(row));
+  List.rev(targets^);
+};
+
 /* Grouped rows follow source order within a category. Flat rows follow
    source order across categories too. Each click goes to that row's term. */
 let row_order = () => {
   let source = source_from_string("let x = missing in absent");
-  let collection =
-    ProblemCollection.make(
-      ~display_warnings=true,
-      [
-        {
-          label: None,
-          sources: [source],
-        },
-      ],
-    );
+  let collection = single_source(source);
   let id = token =>
     Test_HighlightProjector.tile(token, source.syntax.segment)
     |> Option.value_exn;
-  let jumps = flat => {
-    let settings = Web.Settings.Model.init;
-    let sidebar = settings.sidebar;
-    let settings = {
-      ...settings,
-      sidebar: {
-        ...sidebar,
-        problems: {
-          ...sidebar.problems,
-          flat,
-        },
-      },
-    };
-    let targets = ref([]);
-    let globals =
-      Web.Globals.Model.{
-        ...init(~settings, ()),
-        inject_global: action => {
-          switch (action) {
-          | JumpToTile(id) => targets := [id, ...targets^]
-          | _ => fail("a problem row jumps to its term")
-          };
-          Ui_effect.Ignore;
-        },
-      };
-    open Virtual_dom_test_helpers.Node_helpers;
-    Web.ProblemSidebar.view(~globals, ~cursor=Web.Cursor.empty, ~collection)
-    |> unsafe_convert_exn
-    |> select(~selector=".problem-row")
-    |> List.iter(~f=row => User_actions.click_on(row));
-    List.rev(targets^);
-  };
+  let jumps = jumps(collection);
   let sites =
     list(
       testable(
@@ -1385,33 +1380,32 @@ let row_order = () => {
   );
 };
 
-/* A table that fails after elaboration has a row as well as an inline error. */
-let table_error = () => {
-  open Haz3lcore;
-  let editor = editor_of_src("^^table([(a=1)]) : [(b=Int)]");
-  let statics = statics_of_editor(editor);
-  let syntax =
+let with_elaboration =
+    (statics: Haz3lcore.CachedStatics.t, editor: Haz3lcore.Editor.Model.t) => {
+  Haz3lcore.(
     CachedSyntax.mk(
       ~info_map=statics.info_map,
       ~dyn_map=Language.Dynamics.Map.empty,
       ~show_implicit_quantifiers=false,
       ~elaborated=Some(statics.elaborated),
       editor.state.zipper,
-    );
+    )
+  );
+};
+
+/* A table that fails after elaboration has a row as well as an inline error. */
+let table_error = () => {
+  open Haz3lcore;
+  let editor = editor_of_src("^^table([(a=1)]) : [(b=Int)]");
+  let statics = statics_of_editor(editor);
+  let syntax = with_elaboration(statics, editor);
   let collection =
-    ProblemCollection.make(
+    single_source(
       ~display_warnings=false,
-      [
-        {
-          label: None,
-          sources: [
-            {
-              statics,
-              syntax,
-            },
-          ],
-        },
-      ],
+      {
+        statics,
+        syntax,
+      },
     );
   let messages =
     List.map(
