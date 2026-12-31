@@ -1,0 +1,205 @@
+/* The section syntax shared by exercise and tutorial .hzt files. */
+type section('m) = {
+  marker: 'm,
+  line: int, /* one-based marker line, or zero for markerless content */
+  arg: string,
+  lines: list(string),
+};
+
+let error = (rel, line, msg) =>
+  failwith(Printf.sprintf("%s:%d: %s", rel, line, msg));
+
+let section = (~arg="", name, body) => {
+  let escape = line =>
+    String.is_prefix(line, ~prefix="@") ? "@" ++ line : line;
+  let escaped =
+    String.split(body, ~on='\n')
+    |> List.map(~f=escape)
+    |> String.concat(~sep="\n");
+  "@"
+  ++ name
+  ++ (String.is_empty(arg) ? "" : " " ++ arg)
+  ++ "\n"
+  ++ escaped
+  ++ "\n";
+};
+
+let body = lines => String.concat(~sep="\n", lines);
+
+let marker_line = line => {
+  let t = String.drop_prefix(line, 1) |> String.rstrip;
+  switch (
+    String.lfindi(t, ~f=(_, c) => Char.equal(c, ' ') || Char.equal(c, '\t'))
+  ) {
+  | None => (t, "")
+  | Some(i) => (
+      String.prefix(t, i),
+      String.strip(String.drop_prefix(t, i)),
+    )
+  };
+};
+
+/* Each body line has a terminator. Exactly one empty line immediately
+   before another marker is a separator, if present. Further empty lines,
+   and all empty lines at EOF, belong to the body. */
+let sections = (~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
+  let close = (~last, cur, acc) => {
+    let lines =
+      switch (cur.lines) {
+      | ["", ...rest] when !last => rest
+      | ls => ls
+      };
+    if (cur.line == 0
+        && List.for_all(lines, ~f=l => String.is_empty(String.strip(l)))) {
+      acc;
+    } else {
+      [
+        {
+          ...cur,
+          lines: List.rev(lines),
+        },
+        ...acc,
+      ];
+    };
+  };
+  let content =
+    Util.StringUtil.replace(Util.StringUtil.regexp("\r\n?"), content, "\n");
+  let (acc, cur) =
+    Util.StringUtil.strip_final_newline(content)
+    |> String.split(~on='\n')
+    |> List.foldi(
+         ~init=(
+           [],
+           {
+             marker: default,
+             line: 0,
+             arg: "",
+             lines: [],
+           },
+         ),
+         ~f=(i, (acc, cur), raw) => {
+           let line = i + 1;
+           let add = s => (
+             acc,
+             {
+               ...cur,
+               lines: [s, ...cur.lines],
+             },
+           );
+           if (String.is_prefix(raw, ~prefix="@@")) {
+             add(String.drop_prefix(raw, 1));
+           } else if (String.is_prefix(raw, ~prefix="@")) {
+             let (name, arg) = marker_line(raw);
+             let marker =
+               switch (marker_of(name, arg)) {
+               | Some(m) => m
+               | None =>
+                 error(
+                   rel,
+                   line,
+                   "unexpected "
+                   ++ raw
+                   ++ ", expected a section marker or @@ for literal @",
+                 )
+               };
+             let acc = close(~last=false, cur, acc);
+             if (!repeatable(marker)
+                 && List.exists(acc, ~f=s => equal(s.marker, marker))) {
+               error(
+                 rel,
+                 line,
+                 "duplicate @" ++ name ++ ", expected only one section",
+               );
+             };
+             (
+               acc,
+               {
+                 marker,
+                 line,
+                 arg,
+                 lines: [],
+               },
+             );
+           } else {
+             add(raw);
+           };
+         },
+       );
+  List.rev(close(~last=true, cur, acc));
+};
+
+/* Keep the location of each option even when the settings span lines. */
+let settings = (~rel, ~keys, ~switches=[], s) =>
+  s.lines
+  |> List.concat_mapi(~f=(i, line) =>
+       String.split_on_chars(line, ~on=[' ', '\t'])
+       |> List.filter_map(~f=tok =>
+            String.is_empty(tok) ? None : Some((s.line + i + 1, tok))
+          )
+     )
+  |> List.fold(
+       ~init=[],
+       ~f=(acc, (line, tok)) => {
+         let (key, value) =
+           switch (String.lsplit2(tok, ~on='=')) {
+           | Some((k, v))
+               when
+                 List.mem(keys, k, ~equal=String.equal)
+                 && !String.is_empty(v) => (
+               k,
+               v,
+             )
+           | None when List.mem(switches, tok, ~equal=String.equal) => (
+               tok,
+               "",
+             )
+           | _ =>
+             error(
+               rel,
+               line,
+               "unexpected "
+               ++ tok
+               ++ ", expected "
+               ++ String.concat(
+                    ~sep=", ",
+                    switches @ List.map(keys, ~f=k => k ++ "=<value>"),
+                  ),
+             )
+           };
+         if (List.Assoc.mem(acc, key, ~equal=String.equal)) {
+           error(
+             rel,
+             line,
+             "duplicate " ++ key ++ ", expected only one value",
+           );
+         };
+         [(key, (line, value)), ...acc];
+       },
+     );
+
+let number = (~rel, key, (line, value)) =>
+  switch (Int.of_string_opt(value)) {
+  | Some(n) when n >= 0 && String.for_all(value, ~f=Char.is_digit) => n
+  | _ =>
+    error(
+      rel,
+      line,
+      key ++ "=" ++ value ++ ", expected a nonnegative integer",
+    )
+  };
+
+let id = (~rel, (line, value)) =>
+  switch (Haz3lcore.Id.of_string(value)) {
+  | Some(id) => id
+  | None => error(rel, line, "expected id=<uuid>, got id=" ++ value)
+  };
+
+/* parse_text consumes the writer's final newline. Supply that terminator
+   separately so even a program ending in a blank line survives. */
+let zipper_of = (~source, text) =>
+  switch (
+    Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text ++ "\n")
+  ) {
+  | Some(z) => z
+  | None => failwith(source ++ ": expected a Hazel program")
+  };
