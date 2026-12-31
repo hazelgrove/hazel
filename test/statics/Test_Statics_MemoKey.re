@@ -437,7 +437,7 @@ let tests = (
   [
     test_case(
       "Eight large programs are remembered separately",
-      `Quick,
+      `Slow,
       () => {
         /* Just over the 500 infos that Statics.by_key takes for large. */
         let fresh = () =>
