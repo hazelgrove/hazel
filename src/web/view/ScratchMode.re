@@ -456,6 +456,8 @@ module Persist = {
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
+  let read_editor = ExportFormat.read(CellEditor.Model.persistent_of_yojson);
+
   let decode = data => {
     let saved =
       data
@@ -982,8 +984,7 @@ module Update = {
       switch (data) {
       | None => model |> return_quiet
       | Some(data) =>
-        let cell =
-          ExportFormat.read(CellEditor.Model.persistent_of_yojson, data);
+        let cell = Persist.read_editor(data);
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>

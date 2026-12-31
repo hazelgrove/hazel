@@ -63,6 +63,11 @@ let rec replay_rev = (entries: Entry.s) =>
   List.fold(entries, ~init=[], ~f=(acc, entry) =>
     switch (entry) {
     | (_, Globals(FinishImportAll(Some(file)))) => read_rev(file)
+    | (_, Editors(Scratch(FinishImportScratchpad(Some(file))))) =>
+      ignore(ScratchMode.Persist.read_editor(file));
+      [entry, ...acc];
+    /* Only a submission replaces the preceding history. All ordinary
+       actions must reach replay unchanged, with their original timestamp. */
     | _ => [entry, ...acc]
     }
   )

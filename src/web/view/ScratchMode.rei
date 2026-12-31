@@ -77,6 +77,7 @@ module Persist: {
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
   let export_all:
     (string, ~default_names: list(string), ~default_current: int) => string;
+  let read_editor: string => CellEditor.Model.persistent;
   let decode: string => Model.persistent;
   let import_all: (string, Model.persistent) => unit;
 };

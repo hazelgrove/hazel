@@ -669,40 +669,49 @@ let refuses_components = (model, all: Export.all) => {
 };
 
 /* Replay starts with the imported history, followed by later edits. */
-let nested_replay = (model, all: Export.all, file) => {
+let nested_replay = (model, all: Export.all, file, slide) => {
   let text = entries =>
     entries |> Log.Entry.sexp_of_s |> Sexplib.Sexp.to_string;
   let after = (3., insert("3"));
-  let outer = inner => {
-    let log =
-      text([
-        (1., insert("1")),
-        (2., Globals(FinishImportAll(Some(inner)))),
-        after,
-      ]);
+  let entries = action => [(1., insert("1")), (2., action), after];
+  let outer = action => {
+    let log = text(entries(action));
     Export.to_json({
       ...all,
       log,
     })
     |> Yojson.Safe.to_string;
   };
-  log_round_trip(text(Log.read(file) @ [after]), outer(file));
-  List.iter(
-    damaged(file),
-    ~f=((fault, bad)) => {
-      let data = Some(outer(bad));
-      refuses(
-        model,
-        "nested replay " ++ fault,
-        Globals(Log(FinishImport(data))),
-      );
-      refuses(
-        model,
-        "nested submission " ++ fault,
-        Globals(FinishImportAll(data)),
-      );
-    },
+  let submission = data => Page.Update.Globals(FinishImportAll(Some(data)));
+  let scratchpad = data =>
+    Page.Update.Editors(Scratch(FinishImportScratchpad(Some(data))));
+  log_round_trip(
+    text(Log.read(file) @ [after]),
+    outer(submission(file)),
   );
+  log_round_trip(
+    text(entries(scratchpad(slide))),
+    outer(scratchpad(slide)),
+  );
+  let check_damaged = (file, action) =>
+    List.iter(
+      damaged(file),
+      ~f=((fault, bad)) => {
+        let data = Some(outer(action(bad)));
+        refuses(
+          model,
+          "nested replay " ++ fault,
+          Globals(Log(FinishImport(data))),
+        );
+        refuses(
+          model,
+          "nested submission " ++ fault,
+          Globals(FinishImportAll(data)),
+        );
+      },
+    );
+  check_damaged(file, submission);
+  check_damaged(slide, scratchpad);
 };
 
 let stores = {
@@ -819,7 +828,7 @@ let files_round_trip = n =>
     slide_round_trip(model, slide);
     refuses_each(undone, slide, file);
     refuses_components(undone, all);
-    nested_replay(undone, all, file);
+    nested_replay(undone, all, file, slide);
     source_round_trip(model);
     true;
   });
