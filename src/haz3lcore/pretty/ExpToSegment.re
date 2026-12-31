@@ -4087,10 +4087,12 @@ let item_name =
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* Defensive printing puts parentheses between a semicolon and
-     the next binding. They too can recur once per line. */
+     the next binding. Follow only those around program lines.
+     Parens(Fun) and Parens(FixF) print the function themselves. */
   let body_of = (e: Exp.t) =>
     switch (e.term) {
-    | Parens(body) => Some(body)
+    | Parens(body) when Option.is_some(Grammar.program_body(body)) =>
+      Some(body)
     | _ => Grammar.program_body(e)
     };
   Grammar.map_program(~body_of, exp_to_pretty_node(~settings), exp);
