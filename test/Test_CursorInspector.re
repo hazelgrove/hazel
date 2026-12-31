@@ -1352,6 +1352,46 @@ let same_error = (~set_summary, observed) => {
   check(int, "different editor", 3, writes());
 };
 
+/* Shift+End selects the if. Right collapses it at the same point,
+   where Quiver can now show the expected type of the condition. */
+let collapse_selection = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  send(Edit(Paste("if\nlet y = 2 in y")));
+  ignore(draw());
+  send(Edit(Move(Start)));
+  ignore(draw());
+  send(Edit(Select(Resize(Line(Right)))));
+  let selected = draw();
+  let (_, writes, _) = observed();
+  send(Edit(Move(Local(Right, ByChar))));
+  let hole = draw();
+  check(bool, "inspector changed", false, String.equal(selected, hole));
+  check(
+    bool,
+    "condition",
+    true,
+    String.is_substring(hole, ~substring="Bool"),
+  );
+  let (_, count, text) = observed();
+  check(
+    pair(int, string),
+    "new hole",
+    (writes + 1, "if, " ++ hole),
+    (count, text),
+  );
+  send(Edit(Select(All)));
+  ignore(draw());
+  let (reads, writes, _) = observed();
+  send(Edit(Insert("x")));
+  ignore(draw());
+  check(
+    triple(int, int, string),
+    "typing over the selection only clears",
+    (reads, writes + 1, ""),
+    observed(),
+  );
+};
+
 let delimiters = (~set_summary, observed) => {
   let (send, draw, _) = cursor_page(set_summary);
   send(Edit(Paste("(1, 2)")));
@@ -1468,6 +1508,9 @@ let tests = (
       "the last move survives every display boundary",
       `Quick,
       display_boundaries,
+    ),
+    test_case("collapsing a selection reveals a hole", `Quick, () =>
+      with_status(collapse_selection)
     ),
     test_case("both ends of one tile", `Quick, () => with_status(delimiters)),
     test_case("equal errors on different terms", `Quick, () =>

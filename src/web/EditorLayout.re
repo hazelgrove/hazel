@@ -45,18 +45,26 @@ let selected_cursor = (page: Page.Model.t) => {
 };
 
 let moved = (before: Haz3lcore.Editor.t, after: Haz3lcore.Editor.t) => {
+  open Haz3lcore;
   let a = before.state.zipper;
   let b = after.state.zipper;
-  !(
+  let unchanged =
     phys_equal(a.relatives, b.relatives)
     && phys_equal(a.selection, b.selection)
-    && Haz3lcore.Zipper.equal_caret(a.caret, b.caret)
-  )
-  && !
-       Util.Point.equals(
-         Haz3lcore.Zipper.Caret.point(before.syntax.measured, a),
-         Haz3lcore.Zipper.Caret.point(after.syntax.measured, b),
+    && Zipper.equal_caret(a.caret, b.caret);
+  /* Reassociation can leave both endpoints in place. Collapsing a
+     selection can reveal an implied hole without moving the caret. */
+  let same_position = () =>
+    Point.equals(
+      Zipper.Caret.point(before.syntax.measured, a),
+      Zipper.Caret.point(after.syntax.measured, b),
+    )
+    && Option.equal(
+         Point.equals,
+         Zipper.selection_anchor_point(before.syntax.measured, a),
+         Zipper.selection_anchor_point(after.syntax.measured, b),
        );
+  !(unchanged || same_position());
 };
 
 /* An edit sets a new baseline, even if it moved the caret. During a
