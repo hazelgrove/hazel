@@ -170,6 +170,43 @@ let equality_tests = [
 
 let relation_tests = [
   test_case(
+    "call colors and depths extend beyond the immediate call",
+    `Quick,
+    () => {
+      let settings = {
+        ...Haz3lcore.ProbeProj.Settings.init,
+        sample_base: Calls,
+      };
+      let outer = [frame(id_a)];
+      let inner = [frame(id_d), frame(id_c), frame(id_b), ...outer];
+      let classes = (~ap_id=None, sample_focus, stack) => {
+        let sample = mk_sample(stack);
+        Haz3lcore.ProbeProj.cursor_clss(
+          ~settings,
+          ~ap_id,
+          {
+            samples: [sample],
+            sample_focus,
+            pinned_interval: None,
+          },
+          sample,
+        );
+      };
+      check(
+        list(string),
+        "caller",
+        ["related-before", "depth-above", "depth-3"],
+        classes(~ap_id=Some(id_b), mk_cursor(inner), outer),
+      );
+      check(
+        list(string),
+        "callee",
+        ["related-after", "depth-below", "depth-3"],
+        classes(mk_cursor(~indicated_call=Some(id_b), outer), inner),
+      );
+    },
+  ),
+  test_case(
     "relation: Same call stack",
     `Quick,
     () => {

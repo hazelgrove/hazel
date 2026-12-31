@@ -257,6 +257,54 @@ let tests = (
   "ProbeDrawer",
   [
     test_case(
+      "only the current probe format restores the selected view",
+      `Quick,
+      () => {
+        let saved =
+          ProbeProj.model_string_for_renderer("table") |> Option.value_exn;
+        let load = sexp =>
+          ProbeProj.M.model_of_sexp(sexp) |> ProbeProj.M.sexp_of_model;
+        let original = Sexplib.Sexp.of_string(saved);
+        check(
+          string,
+          "round trip",
+          saved,
+          Sexplib.Sexp.to_string(load(original)),
+        );
+        switch (original) {
+        | List([Atom(_), payload]) =>
+          check(
+            string,
+            "unsupported version discards the whole view",
+            Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+            Sexplib.Sexp.to_string(load(List([Atom("999"), payload]))),
+          )
+        | _ => fail("missing probe format number")
+        };
+      },
+    ),
+    test_case(
+      "a probe can opt out of automatic card views and back in",
+      `Quick,
+      () => {
+        let info = probe([card]);
+        let cards = model =>
+          view(info, model).offside
+          |> Option.value_exn
+          |> H.unsafe_convert_exn
+          |> count(_, ".sample .value-rich");
+        let text = plain |> update(info, ToggleAutoRich);
+        check(int, "automatic", 1, cards(plain));
+        check(int, "text", 0, cards(text));
+        check(
+          int,
+          "restored",
+          1,
+          cards(text |> update(info, ToggleAutoRich)),
+        );
+      },
+    ),
+    test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
       () => {
