@@ -2635,7 +2635,7 @@ let members_with_in = {
 let word_for_an_operator =
   Alcotest.test_case(
     "a word between two operands leaves a text unfinished", `Quick, () =>
-    List.iter(["1 : + abs t->_", "a t b"], ~f=text =>
+    List.iter(["1 : ? + abs t->_", "a t b"], ~f=text =>
       Alcotest.(check(pair(bool, bool)))(
         text,
         (true, false),
@@ -3801,6 +3801,7 @@ let compact_source = {
     sum
       ? oneof_list([
           ("type t=", " in 1"),
+          ("A:", ""),
           ("let x:", "=? in x"),
           ("let x:Int->", "=? in x"),
           ("let x:(Int,", ")=? in x"),
@@ -3859,10 +3860,19 @@ let reads_as_typed = text => {
 
 let annotated_child = {
   open QCheck.Gen;
-  let* term = oneof_list(["1", "a", "f()", string_over_lines]);
-  let* annotation = oneof_list(["A + B", "A ... b", "+ A", "Int", "(A + B)"]);
-  let child = term ++ " : " ++ annotation;
-  let* child = oneof_list([child, "(" ++ child ++ ")"]);
+  let* term = oneof_list(["1", "A", "a", "f()", string_over_lines]);
+  let* (annotation, rest) =
+    oneof_list([
+      ("A", " + B"),
+      ("Int", " + 2"),
+      ("A ... b", ""),
+      ("+ A", ""),
+      ("+A + B", ""),
+      ("+ A(Int) + B + C", ""),
+      ("Int", ""),
+      ("(A + B)", ""),
+    ]);
+  let* parens = bool;
   let+ (l, r) =
     oneof_list([
       ("", ""),
@@ -3870,8 +3880,10 @@ let annotated_child = {
       ("f(", ")"),
       ("let x = ", " in x"),
     ]);
-  let atom = !String.equal(term, "f()");
-  (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
+  let wrap = child => l ++ (parens ? "(" ++ child ++ ")" : child) ++ r;
+  let text = wrap(term ++ " : " ++ annotation ++ rest);
+  let control = wrap("(" ++ term ++ " : (" ++ annotation ++ "))" ++ rest);
+  (text, control);
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -3906,13 +3918,27 @@ let every_operator_after_a_type =
 let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
-/* The fast reader must handle an annotated atom. It may leave the annotation
-   `+ A` to the editor. */
-let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
-  reads_as_typed(text)
+/* Parentheses spelling out where the type ends do not change the program. */
+let annotation_groups_as_written = (text, control) => {
+  let expected = Test_MenhirFuzz.make_term_parse(control) |> Option.value_exn;
+  let agrees = (name, read) =>
+    Option.exists(read(text), ~f=Test_MenhirFuzz.equal_terms(expected))
+    || QCheck.Test.fail_reportf(
+         "annotation_groups_as_written: %s did not read %s as %s",
+         name,
+         text,
+         control,
+       );
+  agrees("editor", Test_MenhirFuzz.make_term_parse)
+  && agrees("Menhir", Test_MenhirFuzz.menhir_parse);
+};
+
+/* Each generated annotation has a fast reading. */
+let annotated_child_reads_as_typed = ((text, control)) => {
+  annotation_groups_as_written(text, control)
+  && reads_as_typed(text)
   && (
-    !must_be_fast
-    || fast_reader_accepts(text)
+    fast_reader_accepts(text)
     || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text)
   );
 };
@@ -5705,6 +5731,9 @@ let tests = [
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
+      /* Changing the first plus also changes the sort of the second. */
+      edit_case(`Quick, ("A : A + B", Type(4, "+"))),
+      edit_case(`Quick, ("A : +A + B", Key(4, Right))),
       edit_case(`Quick, ("^x", Wrap(0, 1, "{"))),
       edit_case(`Quick, ("&&", Wrap(0, 1, "{"))),
     ]
@@ -5996,16 +6025,16 @@ let tests = [
     QuickAndSlow.law(
       ~quick=4,
       ~count=200,
-      "an annotation inside a form loads and pastes as typed",
-      QCheck.make(~print=snd, annotated_child),
+      "an annotation groups as written and loads and pastes as typed",
+      QCheck.make(~print=fst, annotated_child),
       annotated_child_reads_as_typed,
     )
     @ List.map(
         [
-          /* An expression's ascription ends before a `+`, in the editor and in
-             the grammar, so `1 : + A` is `(1 : ?) + A`. The grammar has no rule
-             for a type that is not there: the editor reads it. */
-          ("(1 : + ?)", false),
+          ("+1", false),
+          ("(1 : + ?)", true),
+          ("let x = A : +A + B in x", true),
+          ("A : #sum# + A(Int) + B({let y : Int})", true),
           ("(1 : A + B)", true),
           ("(a:A ... b)", true),
           ("f(1 : A + B)", true),
@@ -6026,6 +6055,11 @@ let tests = [
               "reads_as_typed",
               true,
               reads_as_typed(text),
+            );
+            Alcotest.(check(bool))(
+              "tokens_read_as_typed",
+              true,
+              tokens_read_as_typed(text),
             );
           },
         )

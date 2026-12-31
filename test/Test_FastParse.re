@@ -475,28 +475,28 @@ let tests = (
         );
       },
     ),
-    test_case(
-      "refractor pins collected and reprinted",
-      `Quick,
-      () => {
-        let text = "let a = 1 in\n^^probe(a + 1)";
-        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
-        check(int, "one manual pin", 1, List.length(z.refractors.manuals));
-        let (_, entry: ZipperBase.Refractor.entry) =
-          List.hd_exn(z.refractors.manuals);
-        check(
-          bool,
-          "pin is a Probe",
-          true,
-          entry.kind == Language.ProjectorKind.Probe,
-        );
-        check(
-          string,
-          "pin reprints as its trigger",
-          text,
-          String.strip(MarkerParse.to_text(z)),
-        );
-      },
+    test_case("refractor pins collected and reprinted", `Quick, () =>
+      List.iter(
+        ["let a = 1 in\n^^probe(a + 1)", "^^probe(A : +A + B)"],
+        ~f=text => {
+          let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+          check(int, "one manual pin", 1, List.length(z.refractors.manuals));
+          let (_, entry: ZipperBase.Refractor.entry) =
+            List.hd_exn(z.refractors.manuals);
+          check(
+            bool,
+            "pin is a Probe",
+            true,
+            entry.kind == Language.ProjectorKind.Probe,
+          );
+          check(
+            string,
+            "pin reprints as its trigger",
+            text,
+            String.strip(MarkerParse.to_text(z)),
+          );
+        },
+      )
     ),
     test_case(
       "nested triggers: refractor pinned on a projector",

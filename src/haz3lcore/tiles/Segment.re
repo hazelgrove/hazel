@@ -201,13 +201,26 @@ let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   | Compound(_) => false
   };
 
-/* Whether the infix operator `t`, molded as in a type, ends the type that stands
-   before it in code of another sort: the `,` in `(1 : A, 2)` does, and in an
-   expression the `+` in `1 : A + 2`, and `-`. */
-let ends_a_type = (~in_exp: bool, t: Tile.t): bool =>
+let skip_secondary_and_grout = (p: Piece.t): bool =>
+  switch (p) {
+  | Secondary(_)
+  | Grout(_) => true
+  | _ => false
+  };
+
+/* A leading `+` after the colon gives every `+` in this type to the sum.
+   Otherwise the first `+` returns to the expression, as in `1 : Int + 2`.
+   Commas and expression operators such as `-` still end either type. */
+let starts_sum = (seg: t) =>
+  switch (List.drop_while(seg, ~f=skip_secondary_and_grout)) {
+  | [Tile(t), ..._] => Tile.has_label_of(t, Plus)
+  | _ => false
+  };
+
+let ends_a_type = (~in_exp, ~leading_plus, t: Tile.t) =>
   Tile.has_label_of(t, Comma)
   || in_exp
-  && (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t));
+  && (!leading_plus && Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t));
 
 /* The shape a label takes after this tile, when a label belongs on its right,
    as after `.` or a tuple's `=`. */
@@ -788,15 +801,23 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     }
   }
 and remold_typ_uni =
-    (acc: t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
+    (acc: t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) => {
+  let in_exp = List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal);
+  let ends = ends_a_type(~in_exp, ~leading_plus=in_exp && starts_sum(seg));
+  remold_typ_until(ends, acc, shape, seg, parent_sorts);
+}
+and remold_typ_until =
+    (ends, acc: t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
   switch (seg) {
   | [] => (acc, shape, [])
   | [hd, ...tl] =>
     switch (hd) {
     | Secondary(_)
-    | Grout(_) => remold_typ_uni([hd, ...acc], shape, tl, parent_sorts)
+    | Grout(_) =>
+      remold_typ_until(ends, [hd, ...acc], shape, tl, parent_sorts)
     | Projector(p) =>
-      remold_typ_uni(
+      remold_typ_until(
+        ends,
         [hd, ...acc],
         snd(ProjectorCore.shapes(p)),
         tl,
@@ -805,7 +826,8 @@ and remold_typ_uni =
     | Tile(t) =>
       switch (remold_operand(Typ, shape, t, tl)) {
       | None when is_unmolded(t) =>
-        remold_typ_uni(
+        remold_typ_until(
+          ends,
           [Tile(t), ...acc],
           snd(Tile.shapes(t)),
           tl,
@@ -839,20 +861,11 @@ and remold_typ_uni =
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       /* An infix operator, so what comes before it is convex: a type, or
          the hole a missing one gets. */
-      | Some(t)
-          when
-            ends_a_type(
-              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
-              t,
-            ) => (
-          acc,
-          Nib.Shape.Convex,
-          seg,
-        )
+      | Some(t) when ends(t) => (acc, Nib.Shape.Convex, seg)
       | Some(t) =>
         let (acc, shape, rest) =
           remold_label_after([Tile(t), ...acc], t, tl);
-        remold_typ_uni(acc, shape, rest, parent_sorts);
+        remold_typ_until(ends, acc, shape, rest, parent_sorts);
       }
     }
   }
@@ -3089,12 +3102,6 @@ let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_) => true
-  | _ => false
-  };
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
   | _ => false
   };
 
