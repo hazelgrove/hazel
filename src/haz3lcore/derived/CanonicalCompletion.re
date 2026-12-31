@@ -1401,7 +1401,9 @@ let partition_segment =
           | Piece.Tile(t) =>
             !Tile.has_end(Left, t)
             && Token.is_opening_bracket(Tile.token(t, 0))
-          | _ => false,
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
       )
     );
   /* [parts], the partitions before, last one first, keeps the recursion a tail
