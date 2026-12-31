@@ -1,5 +1,3 @@
-let is_first_shard_delimiter: Tile.t => bool;
-
 type edit =
   | Typing
   | Deletion

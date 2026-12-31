@@ -81,12 +81,10 @@ let indentation_tests = [
     check(
       testable(Fmt.string, String.equal),
       "flush repro 2",
-      /* NOTE vs artifact-grout: there the same gesture suggests 2
-         (level_of derives the let's def hole fresh, so the fresh
-         line reads as the def slot); this branch's stored-grout
-         channel has no hole here, so the suggestion is flat. Both
-         are NON-ADDITIVE, which is the pinned property. */
-      "let a =\nlet b =\nlet c =\nlet d =\n9",
+      /* The caret is before the hole of the last definition, as when its
+         `let` is typed, so the new line is the definition's. That it is
+         one level in and not four is the pinned property. */
+      "let a =\nlet b =\nlet c =\nlet d =\n  9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =")]
       @ string_to_ltr_actions("\n9")
       |> perform(Zipper.init())
@@ -278,8 +276,25 @@ Var("bro")))
   ),
   test_indent(
     ~name="Case rules with and without linebreaks after `=>`",
-    ~init=
-      {|let length : [Int] -> Int =
+    ~init={|fun x ->
+case x
+| 0 => 1
+| _ =>
+2
+end|},
+    ~goal={|fun x ->
+  case x
+  | 0 => 1
+  | _ =>
+    2
+  end|},
+  ),
+  /* Typing the whole recursive function checks it after every character. */
+  slow(
+    test_indent(
+      ~name="Case rules in the definition of length",
+      ~init=
+        {|let length : [Int] -> Int =
 fun xs ->
 case xs
 | [] => 0
@@ -287,8 +302,8 @@ case xs
 1 + length(tl)
 end
 in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
+      ~goal=
+        {|let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
@@ -296,6 +311,7 @@ in 1|},
       1 + length(tl)
     end
 in 1|},
+    ),
   ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */
@@ -1224,7 +1240,7 @@ let level_map_tests = [
       that tile's level.
    Each case starts from `init` (¦ marks the caret), types `typed`, and
    checks the text with the caret. Settings are the tests' defaults
-   (auto_reindent off): neither rule depends on it. */
+   (auto_reindent off): only the current line follows a changed delimiter. */
 let typed_with = (~settings, ~name, ~init, ~typed, ~expected) =>
   test_case(name, `Quick, () =>
     check(
@@ -1263,6 +1279,87 @@ let first_expression = (~typed, ~expected, ~completed) =>
   );
 
 let pending_delimiter_tests = [
+  test_case(
+    "The caret line can start inside an earlier child",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x\n= ¦1 in x"),
+          [AdjustIndent(Right, Always)],
+        );
+      check(
+        string,
+        "indent the equals line",
+        "let x\n  = ¦1 in x",
+        printer(z),
+      );
+    },
+  ),
+  typed(
+    ~name="A fold before a closer owns the start of the line",
+    ~init="(\n    ^^fold(1)¦",
+    ~typed=")",
+    ~expected="(\n    ^^fold(1))¦",
+  ),
+  typed(
+    ~name="Match a manually indented opening bracket",
+    ~init="  (\n  ¦",
+    ~typed=")",
+    ~expected="  (?\n  )¦",
+  ),
+  typed(
+    ~name="A comma stays with manually indented elements",
+    ~init="  [\n    1\n    ¦",
+    ~typed=",",
+    ~expected="  [\n    1\n    ,¦?",
+  ),
+  test_case(
+    "Backspacing a keyword restores the line and comment",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let x =\n  1\n  i¦ #a\n   b#");
+      let restored = perform(z, [Insert("n"), bsp]);
+      check(string, "back to i", printer(z), printer(restored));
+      check(
+        string,
+        "continue with it",
+        printer(perform(z, [Insert("t")])),
+        printer(perform(restored, [Insert("t")])),
+      );
+    },
+  ),
+  test_case(
+    "Backspace forming a keyword aligns it again",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x =\n  1¦"),
+          [
+            Insert("\n"),
+            Insert("i"),
+            Insert("n"),
+            Insert("p"),
+            bsp,
+            Insert(" "),
+            Insert("x"),
+          ],
+        );
+      check(string, "corrected in", "let x =\n  1\nin x¦", printer(z));
+    },
+  ),
+  test_case(
+    "Deleting the buffer discards clamped comment originals",
+    `Quick,
+    () => {
+      let z =
+        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+      check(int, "clamped", 1, List.length(z.clamped_comments));
+      let empty = perform(z, [Select(All), bsp]);
+      check(int, "discarded", 0, List.length(empty.clamped_comments));
+    },
+  ),
   /* Cyrus's example: the second Enter used to land at column 0, as if
      the pending `in` sat right after `+ A` */
   typed(
@@ -1386,12 +1483,15 @@ let pending_delimiter_tests = [
     ~typed="\n",
     ~expected="case x\n| A =>\n  1\n  ¦\nend",
   ),
+  /* Slow cases type an entire second rule, checking each incomplete arrow. */
+  slow @@
   typed(
     ~name="case: `| B =>` at line start moves to arm level",
     ~init="case x\n| A =>\n  1¦\nend",
     ~typed="\n| B =>",
     ~expected="case x\n| A =>\n  1\n| B =>¦?\nend",
   ),
+  slow @@
   typed(
     ~name="case: the new rule's body follows at body level",
     ~init="case x\n| A =>\n  1¦\nend",
@@ -1433,7 +1533,7 @@ let pending_delimiter_tests = [
   ),
   test_case(
     "accepting a rule arrow dedents the bar",
-    `Quick,
+    `Slow,
     () => {
       /* Typing leaves the caret immediately after the equals, before
          the implicit operand hole. */
@@ -1478,6 +1578,7 @@ let pending_delimiter_tests = [
     ~typed="case x\n| A =>\n1\n",
     ~expected="case x\n| A =>\n  1\n  ¦",
   ),
+  slow @@
   typed(
     ~name="unclosed case: `| B =>` moves to arm level, body follows",
     ~init="¦",
@@ -1499,11 +1600,13 @@ let pending_delimiter_tests = [
   /* A case rule ends the pending child of an open tile before it: the
      next rule is the case's, not part of an unfinished `let`'s
      definition, nor of a bare `|`'s pattern */
+  /* A flush 1 starts a new partition, even inside the case. Its
+     indentation is the arm body's, outside the unfinished let. */
   test_case("an open `let` in an arm does not nest the next rule", `Quick, () =>
     check(
       string,
       "Format leaves the next rule at arm level",
-      "case x\n| A =>\n  let y =\n    1\n| B => 2\nend",
+      "case x\n| A =>\n  let y =\n  1\n| B => 2\nend",
       [Action.Format(Indent)]
       |> perform(
            parse_with_caret("case x\n| A =>\nlet y =\n1\n| B => 2\nend¦"),
@@ -1577,6 +1680,7 @@ let pending_delimiter_tests = [
     ~typed="\n+ 1",
     ~expected="let f =\n  fun y ->\n    y\n    + 1¦\nin\nf",
   ),
+  slow @@
   typed(
     ~name="2708: case: last arm still goes to arm level for the next `|`",
     ~init="case x\n| A => 1\n| B => 2¦\nend",
@@ -1610,6 +1714,7 @@ let pending_delimiter_tests = [
     ~typed="\n| B =>\n2",
     ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name="2708: typed rule moves to arm level when nested tiles are complete",
@@ -1619,6 +1724,7 @@ let pending_delimiter_tests = [
       "case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
   ),
   /* changed from #2708, which kept these at body level */
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name=
@@ -1628,12 +1734,14 @@ let pending_delimiter_tests = [
     ~expected=
       "case x\n| A =>\n  f(let y = 1)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed(
     ~name="2708 changed: typed rule moves with auto_reindent off",
     ~init="case x\n| A =>\n  1¦\n# todo #\nend",
     ~typed="\n| B =>\n2",
     ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name="2708 changed: typed rule in an unclosed case moves to arm level",
@@ -1703,7 +1811,7 @@ let pending_delimiter_tests = [
     check(
       string,
       "Format puts `end` at column 0",
-      "case x\n| A =>\n  let y =\n    1\nend",
+      "case x\n| A =>\n  let y =\n  1\nend",
       [Action.Format(Indent)]
       |> perform(parse_with_caret("case x\n| A =>\nlet y =\n1\nend¦"))
       |> Printer.of_zipper(~holes="", ~concave_holes=""),
@@ -1712,6 +1820,7 @@ let pending_delimiter_tests = [
   /* F4: a comment directly above a case rule stays in the open let's
      pending child (matching where Enter placed it) while the rule goes
      to arm level */
+  slow @@
   typed(
     ~name="comment above a rule after an open let stays in the let",
     ~init="¦",
@@ -1719,21 +1828,25 @@ let pending_delimiter_tests = [
     ~expected="case x\n| A =>\n  let y =\n    1\n    # c #\n| B =>¦?",
   ),
   test_case(
-    "Format: comment above a rule after an open let stays in the let",
+    "Format: a comment above a rule stays with the preceding expression",
     `Quick,
-    () =>
-    check(
-      string,
-      "Format keeps `# c #` at let body level and `| B =>` at arm level",
-      "case x\n| A =>\n  let y =\n    1\n    # c #\n| B => 2\nend",
-      [Action.Format(Indent)]
-      |> perform(
-           parse_with_caret(
-             "case x\n| A =>\nlet y =\n1\n# c #\n| B => 2\nend¦",
-           ),
-         )
-      |> Printer.of_zipper(~holes="", ~concave_holes=""),
-    )
+    () => {
+      let check_body = (input, expected) =>
+        check(
+          string,
+          "the next rule starts at arm level",
+          "case x\n| A =>\n  let y =\n" ++ expected ++ "\n| B => 2\nend",
+          [Action.Format(Indent)]
+          |> perform(
+               parse_with_caret(
+                 "case x\n| A =>\nlet y =\n" ++ input ++ "\n| B => 2\nend¦",
+               ),
+             )
+          |> Printer.of_zipper(~holes="", ~concave_holes=""),
+        );
+      check_body("1\n# c #", "  1\n  # c #");
+      check_body("  1\n  # c #", "    1\n    # c #");
+    },
   ),
   test_case(
     "Backspace reopens a paren at continuation level",
@@ -1781,23 +1894,35 @@ let pending_delimiter_tests = [
       |> Test_Editing.printer,
     )
   ),
-  /* F3 (current behaviour): rule 2 moves any line whose leading delimiter
-     changes, including lines away from the caret, even with auto_reindent
-     off */
   typed(
+    ~name="leave a distant closing parenthesis alone",
+    ~init="¦\n  1\n  )",
+    ~typed="(",
+    ~expected="(¦\n  1\n  )",
+  ),
+  typed(
+    ~name="leave a distant in alone",
+    ~init="¦\n  1\n  in x",
+    ~typed="let x =",
+    ~expected="let x =¦\n  1\n  in x",
+  ),
+  typed_with(
+    ~settings=reindent_on,
     ~name="typing `(` above moves a distant `)` line to column 0",
     ~init="¦\n  1\n  )",
     ~typed="(",
     ~expected="(¦\n  1\n)",
   ),
-  typed(
+  typed_with(
+    ~settings=reindent_on,
     ~name="typing `let x =` above moves a distant `in` line to column 0",
     ~init="¦\n  1\n  in x",
     ~typed="let x =",
     ~expected="let x =¦\n  1\nin x",
   ),
   /* F13: multiline comment continuation rows follow any line moved by rule 2 */
-  typed(
+  typed_with(
+    ~settings=reindent_on,
     ~name="multiline comment follows a distant closer moved by rule 2",
     ~init="¦\n  1\n  ) # a\n    b #",
     ~typed="(",
@@ -1857,77 +1982,6 @@ let pending_delimiter_tests = [
         "comment stays at left margin",
         "let x =\n  1\n  ~inp¦~ # a\nb #\nlet y =\n  2\nin?",
         printer(z3),
-      );
-    },
-  ),
-  test_case(
-    "is_first_shard_delimiter classifies every form family",
-    `Quick,
-    () => {
-      let mk = (~shards=[0], form) => {
-        Tile.id: Id.mk(),
-        form,
-        sort: Sort.Exp,
-        shards,
-        children: [],
-      };
-      check(
-        bool,
-        "Tok is not a first-shard delimiter",
-        false,
-        LeadingDelimiter.is_first_shard_delimiter(
-          mk(Language.FormId.Tok("x")),
-        ),
-      );
-      check(
-        bool,
-        "TokInfix is not a first-shard delimiter",
-        false,
-        LeadingDelimiter.is_first_shard_delimiter(
-          mk(Language.FormId.TokInfix("x")),
-        ),
-      );
-      List.iter(
-        Language.FormId.all_of_family,
-        ~f=fam => {
-          let label = Language.FormId.show_family(fam);
-          switch (fam) {
-          | Comma =>
-            check(
-              bool,
-              label,
-              true,
-              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
-            )
-          | Rule =>
-            check(
-              bool,
-              "incomplete Rule",
-              false,
-              LeadingDelimiter.is_first_shard_delimiter(
-                mk(~shards=[0], Compound(fam)),
-              ),
-            );
-            check(
-              bool,
-              "complete Rule",
-              true,
-              LeadingDelimiter.is_first_shard_delimiter(
-                mk(~shards=[0, 1], Compound(fam)),
-              ),
-            );
-          /* Every other FormId.family (including future non-separator forms)
-             must return false as a first shard; LeadingDelimiter.re itself
-             forces each new constructor to be classified explicitly. */
-          | _ =>
-            check(
-              bool,
-              label,
-              false,
-              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
-            )
-          };
-        },
       );
     },
   ),
@@ -2085,7 +2139,9 @@ let deleted_opener_tests = [
       check(
         string,
         "no extra indent",
-        "let go =\n   x ->\n    x\nin\ngo(1)",
+        /* The flush x starts a new partition in the binding child.
+           The leftover arrow no longer indents it as a function body. */
+        "let go =\n   x ->\n  x\nin\ngo(1)",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },

@@ -76,7 +76,7 @@ let semantics = (~globals: Globals.t): section => {
       "Implicit quantifiers",
       globals.settings.core.show_implicit_quantifiers,
       ShowImplicitQuantifiers,
-      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, an inserted poly still shows in error messages",
+      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, types show without an inserted poly, in error messages too",
     ),
     toggle(
       "Code completion",
@@ -293,7 +293,7 @@ let editing = (~globals: Globals.t): section => {
         "Auto re-indent",
         globals.settings.core.auto_reindent,
         AutoReindent,
-        "Re-indent a form's contents when its delimiters complete (experimental)",
+        "Re-indent completed forms and align delimiters on other lines. When off, only the current line adjusts.",
       ),
       toggle(
         "Character-level mouse",

@@ -143,7 +143,12 @@ let rec shallow_complete_segment' =
     /* Missing middle shards (e.g. `let x in`) don't open a new child,
        and backwards-incomplete tiles (missing opener) don't either. */
     | [Tile(t), ...rest]
-        when !Tile.has_end(Right, t) && Tile.l_shard(t) == 0 =>
+        when
+          !Tile.has_end(Right, t)
+          && Tile.l_shard(t) == 0
+          /* Unfinished members still end at the separator or closing brace. */
+          && t.sort != Mod
+          && t.sort != Sig =>
       completed := [t.id, ...completed^];
       let (child, after) =
         Tile.is_case(t) ? (rest, []) : split_at_rule(rest);
@@ -168,64 +173,6 @@ let rec shallow_complete_segment' =
 
 let shallow_complete_segment = (seg: Segment.t): Segment.t =>
   shallow_complete_segment'(~completed=ref([]), seg);
-
-/* Find the shortest prefix of the segment containing all incomplete tiles
- * followed by two consecutive linebreaks (aka a blank line) */
-let incomplete_subseg_before_blank_line =
-    (seg: Segment.t): option((Segment.t, Segment.t)) => {
-  let rec find_split_point =
-          (seg: Segment.t, acc: Segment.t, incomplete_before: bool)
-          : option((Segment.t, Segment.t)) => {
-    switch (seg) {
-    | [] => None
-    | [Secondary(w1) as p, Secondary(w2), ...rest]
-        when Secondary.is_linebreak(w1) && Secondary.is_linebreak(w2) =>
-      let incomplete_before = incomplete_before || !Piece.is_complete(p);
-      if (incomplete_before) {
-        /* Note: Leaves one linebreak in and one out (empty line) */
-        Some((
-          List.rev([Piece.Secondary(w1), ...acc]),
-          [Secondary(w2), ...rest],
-        ));
-      } else {
-        find_split_point(
-          rest,
-          [Secondary(w2), Secondary(w1), ...acc],
-          incomplete_before,
-        );
-      };
-    | [p, ...rest] =>
-      find_split_point(
-        rest,
-        [p, ...acc],
-        incomplete_before || !Piece.is_complete(p),
-      )
-    };
-  };
-  find_split_point(seg, [], false);
-};
-
-/* When a segment is incomplete, we try to complete it before calculating
- * indentation. This is necessarily a heuristic process. One obvious way
- * would be to consider dropping the missing shards at the cursor, but making
- * this calcuation cursor-sensitive (and hence active on movement) is
- * potentially expensive and janky. Thus we use a different indication
- * of user intent: leaving a blank line. In effect, this attempts to
- * completes the segment in the specific case where all incomplete tiles
- * in the segment are found before a blank line (two consecutive linebreaks).
- * There are many cases where this won't apply, but it is sufficient to
- * ensure non-janky left-to-right entry of a new definition seperated
- * from the rest of the existing below bidelimited context by an empty line,
- * assuming that the below bidelimited context doesn't contain incomplete
- * tiles at the top level. */
-let complete_segment =
-    (~completed: ref(list(Id.t)), seg: Segment.t): Segment.t => {
-  switch (incomplete_subseg_before_blank_line(seg)) {
-  | None => shallow_complete_segment'(~completed, seg)
-  | Some((before, after)) =>
-    shallow_complete_segment'(~completed, before) @ after
-  };
-};
 
 /* An incomplete case rule is just the `|` without the `=>`.
  * This has shards [0] instead of [0, 1]. */
@@ -254,7 +201,9 @@ let is_incrementor = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | _ when Tile.ends_with_in(t) => false
-    | (_, Concave(_)) when Tile.is_multidelimiter(t) => true
+    /* A leftover delimiter such as `->` after deleting `fun` opens no block. */
+    | (_, Concave(_)) when Tile.is_multidelimiter(t) =>
+      Tile.has_end(Left, t)
     | _ => false
     }
   | _ => false
@@ -263,10 +212,30 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
+/* On the first row of a child the partitioner counts from the child's
+   start, not from the column on the screen: a line after `( ` stays out of
+   the unfinished part only if it is no deeper than that. */
+let first_row_limit = (part: Segment.t): int => {
+  let (spaces, rest) = Segment.split_space_run(part);
+  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
+  List.for_all(row, ~f=Piece.is_complete)
+    ? Int.max_value : List.length(spaces);
+};
+
+/* The walk consumes the canonical completion's partitioner — the same
+   layout-intent reading that decides what the surfaced completion
+   absorbs — so indent suggestions agree with the completion about
+   which lines belong to an unclosed construct. Lines with content
+   partition by their actual layout; a contentless line is no evidence
+   (~absorb_empty_lines): the fresh line Enter just made stays inside
+   the open construct, where typing will land. Within a partition the
+   walk keeps its shallow absorb-reading rather than the completed
+   geometry: an owed closer's position is flexible, so it is not a
+   wall for next-line typing. */
 /* Adds each linebreak's level in `seg` to `into`.
 
    `~pending_close`: no typed shard follows `seg` (it is the last child
-   of a tile completed by `complete_segment`), so its trailing lines are
+   of a tile completed by the indentation walk), so its trailing lines are
    inside the block, not the line of a closer. `~pending`: ids of tiles
    completed by an enclosing call, whose last child is such a segment.
 
@@ -279,20 +248,74 @@ let rec go =
           ~not_top,
           ~pending_close=false,
           ~pending=Id.Set.empty,
+          ~opening_indent=(_, level) => level,
+          ~ignore_indent=?,
           ~target_id: option(Id.t)=?,
           ~into=Id.Map.empty,
           base: int,
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
+  /* Only the last partition of a real child can meet its typed
+     closer. A blank line ending any earlier partition still belongs
+     to the open block above it. Read layout before trimming spaces. */
+  let parts =
+    CanonicalCompletion.partition_segment(
+      ~absorb_empty_lines=true,
+      ~ignore_indent?,
+      seg,
+    );
+  let last = List.length(parts) - 1;
+  List.foldi(
+    parts,
+    ~init=(into, None),
+    ~f=(i, (into, boundary), (part, incomplete)) => {
+      let first = List.hd(incomplete);
+      let (into, next) =
+        go_part(
+          ~boundary,
+          ~first,
+          ~not_top,
+          ~pending_close=pending_close || not_top && i < last,
+          ~pending,
+          ~opening_indent,
+          ~ignore_indent?,
+          ~target_id?,
+          ~into,
+          base,
+          part,
+        );
+
+      (into, Option.map(next, ~f=min(first_row_limit(part))));
+    },
+  )
+  |> fst;
+}
+and go_part =
+    (
+      ~boundary,
+      ~first: option(Tile.t),
+      ~not_top,
+      ~pending_close,
+      ~pending,
+      ~opening_indent,
+      ~ignore_indent=?,
+      ~target_id=?,
+      ~into,
+      base,
+      seg,
+    ) => {
+  /* A flush sibling must stay no deeper than the first unfinished
+     tile after indentation. Shallow completion preserves its id. */
+  let next_boundary = ref(None);
   let completed = ref([]);
   let trimmed = trim_non_content(seg);
   let complete_trimmed_seg =
     if (not_top && !pending_close) {
       let (prefix, trailing_lb) = split_trailing_linebreak(trimmed);
-      complete_segment(~completed, prefix) @ trailing_lb;
+      shallow_complete_segment'(~completed, prefix) @ trailing_lb;
     } else {
-      complete_segment(~completed, trimmed);
+      shallow_complete_segment'(~completed, trimmed);
     };
   let pending = List.fold_left(~f=Id.Set.add, ~init=pending, completed^);
   /* children of `t`, each with whether a typed shard follows it */
@@ -382,8 +405,11 @@ let rec go =
               | (None | Some(_), Some(_)) when Option.is_none(effective_next) =>
                 not_top || pending_close ? level : base
               | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
-                /* Special case for kw prefixes */
-                base
+                /* Backspacing a keyword resumes the running level. A
+                   prefix after an indented body stays inside it, while
+                   en after flush case rules stays with those rules. */
+                Option.exists(ignore_indent, ~f=lost => lost(w.id))
+                  ? level : base
               /* Continuation lines in children: with content before and
                * after the linebreak, use child indentation. Only fires
                * after Format (at typing time next is unknown). max, not
@@ -392,6 +418,12 @@ let rec go =
                * must inherit. */
               | (_, Some(_)) when not_top => max(level, base + 2)
               | (_, Some(_)) => level
+              };
+            let indent =
+              switch (prev, effective_next, boundary) {
+              | (None, None, Some(_)) => base /* The closing shard owns the line. */
+              | (None, Some(_), Some(limit)) => min(indent, limit)
+              | _ => indent
               };
             switch (target_id) {
             | Some(id) when Id.equal(w.id, id) =>
@@ -403,6 +435,18 @@ let rec go =
           | Grout(_)
           | Projector(_) => (level, map)
           | Tile(t) =>
+            switch (first) {
+            | Some(tile)
+                when
+                  Option.is_none(next_boundary^) && Id.equal(tile.id, t.id) =>
+              /* A blank line separates the parts regardless of depth. */
+              let blank =
+                Option.exists(List.last(trimmed), ~f=Piece.is_linebreak);
+              next_boundary := Some(blank ? base + 2 : level);
+            | _ => ()
+            };
+            /* Local edits leave the opener where the user put it. */
+            let opening = opening_indent(t.id, level);
             switch (target_id) {
             | Some(_) =>
               /* target mode: just recurse, don't accumulate */
@@ -414,8 +458,10 @@ let rec go =
                         ~not_top=true,
                         ~pending_close,
                         ~pending,
+                        ~opening_indent,
+                        ~ignore_indent?,
                         ~target_id?,
-                        level,
+                        opening,
                         child,
                       ),
                     ),
@@ -431,60 +477,36 @@ let rec go =
                         ~not_top=true,
                         ~pending_close,
                         ~pending,
+                        ~opening_indent,
+                        ~ignore_indent?,
                         ~into,
-                        level,
+                        opening,
                         child,
                       ),
                   ~init=map,
                   children(t),
                 );
               (level, map);
-            }
+            };
           };
         },
       ~init=(base, into),
       complete_trimmed_seg,
       context,
     );
-  map;
+  (map, next_boundary^);
 };
 
-/* The walk consumes the canonical completion's partitioner — the same
-   layout-intent reading that decides what the surfaced completion
-   absorbs — so indent suggestions agree with the completion about
-   which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
-   walk keeps its shallow absorb-reading rather than the completed
-   geometry: an owed closer's position is flexible, so it is not a
-   wall for next-line typing. */
-let partitions = (~ignore_indent=?, seg: Segment.t): list(Segment.t) =>
-  CanonicalCompletion.partition_segment(
-    ~absorb_empty_lines=true,
-    ~ignore_indent?,
-    seg,
-  )
-  |> List.map(~f=fst);
-
-let level_map = (~ignore_indent=?, seg: Segment.t): Id.Map.t(int) =>
-  seg
-  |> partitions(~ignore_indent?)
-  |> List.fold_left(
-       ~f=(into, part) => go(~not_top=false, ~into, 0, part),
-       ~init=Id.Map.empty,
-     );
+let level_map =
+    (~ignore_indent=?, ~opening_indent=?, seg: Segment.t): Id.Map.t(int) =>
+  go(~not_top=false, ~ignore_indent?, ~opening_indent?, 0, seg);
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
 let level_of = (~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      seg
-      |> partitions
-      |> List.iter(~f=part =>
-           ignore(go(~not_top=false, ~target_id, 0, part))
-         );
+      ignore(go(~not_top=false, ~target_id, 0, seg));
       0;
     }
   ) {
@@ -495,17 +517,6 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
 
 /* === Helper functions for user-managed indentation === */
 
-/* Drop trailing space pieces from a segment (spaces at the end, before linebreak) */
-let drop_trailing_spaces = (seg: Segment.t): Segment.t => {
-  let rec drop_trailing = (rev_seg: Segment.t): Segment.t =>
-    switch (rev_seg) {
-    | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-      drop_trailing(rest)
-    | _ => rev_seg
-    };
-  seg |> List.rev |> drop_trailing |> List.rev;
-};
-
 /* Strip trailing spaces before each linebreak in a segment.
    Also processes tile children recursively. */
 let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
@@ -514,9 +525,8 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
       switch (seg) {
       | [] => List.rev(acc)
       | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-        /* Before emitting linebreak, strip trailing spaces from accumulated */
-        let acc_stripped = drop_trailing_spaces(List.rev(acc));
-        go([p, ...List.rev(acc_stripped)], rest);
+        /* acc is already reversed, with any trailing spaces at its head. */
+        go([p, ...List.drop_while(acc, ~f=Piece.is_space)], rest)
       | [p, ...rest] => go([p, ...acc], rest)
       };
     go([], seg);
@@ -549,6 +559,32 @@ let is_multiline_comment = (w: Secondary.t): bool =>
   Secondary.is_comment(w)
   && String.contains(Secondary.get_string(w.content), '\n');
 
+/* Visit each piece once, interleaving the shards of a tile with its
+   children. Both comment columns and leading delimiters need this order. */
+let iter_layout = (~piece, ~shard, seg) => {
+  let rec walk = (seg: Segment.t) =>
+    List.iter(
+      seg,
+      ~f=p => {
+        piece(p);
+        switch (p) {
+        | Tile(t) =>
+          List.iteri(
+            t.shards,
+            ~f=(i, index) => {
+              shard(t, index);
+              Option.iter(List.nth(t.children, i), ~f=walk);
+            },
+          )
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => ()
+        };
+      },
+    );
+  walk(seg);
+};
+
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. `restart`
    resets the column (once) at the first piece it accepts. Grout and
@@ -562,8 +598,7 @@ let walk_columns =
     : unit => {
   let col = ref(0);
   let restarted = ref(false);
-  let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
-  and go_piece = (p: Piece.t) => {
+  let piece = (p: Piece.t) => {
     if (! restarted^ && restart(p)) {
       restarted := true;
       col := 0;
@@ -576,20 +611,14 @@ let walk_columns =
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
     | Projector(_) => col := col^ + 1
-    | Tile(t) =>
-      List.iteri(
-        t.shards,
-        ~f=(i, shard) => {
-          col := col^ + Token.columns(Tile.token(t, shard));
-          switch (List.nth(t.children, i)) {
-          | Some(child) => go_seg(child)
-          | None => ()
-          };
-        },
-      )
+    | Tile(_) => ()
     };
   };
-  go_seg(seg);
+  iter_layout(
+    ~piece,
+    ~shard=(t, i) => col := col^ + Token.columns(Tile.token(t, i)),
+    seg,
+  );
 };
 
 /* Column of each multiline comment's opening `#` */

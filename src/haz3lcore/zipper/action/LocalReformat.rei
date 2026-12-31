@@ -1,3 +1,4 @@
+let governing_lb: Zipper.t => option(Id.t);
 let snapshot_seg: (~enabled: bool, Segment.t) => option(Id.Map.t(unit));
 let snapshot: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 /* An inner caret in a comment whose rows moved stays on its character */
@@ -34,9 +35,3 @@ let go_with_seg:
   ) =>
   Zipper.t;
 let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
-let around:
-  (~enabled: bool, Zipper.t, Zipper.t => option(Zipper.t)) =>
-  option(Zipper.t);
-let around_res:
-  (~enabled: bool, Zipper.t, Zipper.t => Core.result(Zipper.t, 'e)) =>
-  Core.result(Zipper.t, 'e);

@@ -212,8 +212,8 @@ let unary_frame_tests = [
       );
       check_compose(
         "Theorem",
-        in_frame(m => Theorem(x(), a(), m)),
-        Exp.theorem(x(), a(), hole_fill()),
+        in_frame(m => Theorem(Hyp.var("x"), a(), m)),
+        Exp.theorem(Hyp.var("x"), a(), hole_fill()),
       );
       check_compose(
         "Fun",

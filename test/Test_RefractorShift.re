@@ -17,7 +17,7 @@ let caret_on = (row: int, z: Zipper.t): Zipper.t =>
     },
     z,
   )
-  |> Option.value(~default=z);
+  |> Option.value_exn(~message=Printf.sprintf("could not reach row %d", row));
 
 /* The code laid out with these drawers. */
 let syntax_with =
@@ -51,21 +51,20 @@ let rec tiles = (seg: Segment.t): list((string, Id.t)) =>
 
 /* The correction for a caret on this row of the program, when its drawers
    change from `prev` to `curr`, each named by its tile's first token. */
-let delta = (~locus_row, prev, curr): int => {
+let delta = (~locus_row, ~deleted=false, prev, curr): int => {
   let z = parse(program) |> caret_on(locus_row);
   let ids = tiles(Zipper.unselect_and_zip(z));
   let rows = drawers =>
     drawers
     |> List.map(~f=((name, rows)) =>
-         (
-           List.Assoc.find(ids, name, ~equal=String.equal)
-           |> Option.value(~default=Id.mk_str(name)),
-           rows,
-         )
+         (List.Assoc.find_exn(ids, name, ~equal=String.equal), rows)
        )
     |> Id.Map.of_alist_exn;
+  let prev_rows = rows(prev);
+  let prev_rows =
+    deleted ? Id.Map.set(prev_rows, ~key=Id.mk(), ~data=1) : prev_rows;
   Web.RefractorShift.above_locus_delta_rows(
-    ~prev_rows=rows(prev),
+    ~prev_rows,
     ~syntax=syntax_with(z, rows(curr)),
     z,
   );
@@ -92,10 +91,10 @@ let correction_is_layout_change = {
       )
     )
     |> List.fold(~init=0, ~f=(+));
-  QCheck.Test.make(
-    ~name=
-      "the correction is the change of the layout's height above the caret",
+  QuickAndSlow.law(
+    ~quick=40,
     ~count=200,
+    "the correction is the change of the layout's height above the caret",
     QCheck.(
       triple(
         int_range(0, bare.measured |> Measured.total_rows |> pred),
@@ -126,9 +125,9 @@ module Page = {
   let make: Js.Unsafe.any =
     Js.Unsafe.eval_string(
       {|(() => {
-        const page = {scroll: 300, cell: 700, probe: 100, connected: true};
+        const page = {reads: 0, scroll: 300, cell: 700, probe: 100, connected: true};
         const at = (y, more) => ({
-          getBoundingClientRect: () => ({top: 50 + y()}),
+          getBoundingClientRect: () => {page.reads++; return {top: 50 + y(), height: 400};},
           get isConnected() { return page.connected; }, ...more});
         page.main = at(() => 0);
         Object.defineProperty(page.main, "scrollTop", {
@@ -157,37 +156,51 @@ module Page = {
 
   let row_height = 25.;
 
-  /* How far the page has scrolled once the render is over. */
+  /* How far the page has scrolled at the first paint after the render. */
   let scrolled_by =
-      ({ probe, own_cell, grown, anchored, connected }: t): float => {
+      (
+        ~short=false,
+        ~intermediate=[],
+        ~switch_editor=false,
+        { probe, own_cell, grown, anchored, connected }: t,
+      )
+      : float => {
     let page = Js.Unsafe.fun_call(make, [||]);
+    if (short) {
+      Js.Unsafe.set(page, "scroll", 0.);
+      Js.Unsafe.set(page, "cell", 16.);
+      Js.Unsafe.set(Js.Unsafe.get(page, "main"), "clientHeight", 700);
+    };
+    let start = short ? 0. : 300.;
     let get = name => Js.Unsafe.get(page, name);
     let set = (name, v) => Js.Unsafe.set(page, name, v);
     /* a fresh editor, so that nothing carries over from another case */
     let editor_key = Id.to_string(Id.mk());
     /* a drawer on the row above the caret's */
-    let zipper = parse(program) |> caret_on(1);
+    let zipper = parse("x+\ny") |> caret_on(1);
     let drawer = rows =>
       Id.Map.singleton(
         tiles(Zipper.unselect_and_zip(zipper)) |> List.hd_exn |> snd,
         rows,
       );
     let no_drawer = Id.Map.empty;
-    let render = rows => {
+    let render = (key, change) => {
+      let rows = drawer(10 + change);
       let own = own_cell ? rows : no_drawer;
       let cells = own_cell ? [own] : [rows, own];
-      Web.RefractorShift.before_render(~editor_key, ~own, ~cells);
-      () =>
-        Web.RefractorShift.update(
-          ~editor_key,
-          ~font_metrics={
-            row_height,
-            col_width: 10.,
-          },
-          ~syntax=syntax_with(zipper, own),
-          ~cells,
-          zipper,
-        );
+      Web.RefractorShift.before_render(~editor_key=key, ~own, ~cells);
+      let px = float_of_int(change) *. row_height;
+      own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
+      Web.RefractorShift.update(
+        ~editor_key=key,
+        ~font_metrics={
+          row_height,
+          col_width: 10.,
+        },
+        ~syntax=syntax_with(zipper, own),
+        ~cells,
+        zipper,
+      );
     };
     FakePage.with_props(
       FakePage.document(),
@@ -210,22 +223,120 @@ module Page = {
         ),
       ],
       () => {
-        render(drawer(10), ());
-        let after_render = render(drawer(10 + grown));
-        let px = float_of_int(grown) *. row_height;
-        own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
-        set("scroll", 300. +. anchored);
+        render(editor_key, 0);
+        FakePage.layout();
+        List.iter(intermediate, ~f=render(editor_key));
+        render(switch_editor ? Id.to_string(Id.mk()) : editor_key, grown);
         set("connected", Js.bool(connected));
-        after_render();
-        get("scroll") -. 300.;
+        let before = get("scroll");
+        let reads = get("reads");
+        /* The browser can anchor the page during layout. Apply only the
+           remaining correction, even when it anchored by whole pixels. */
+        set("scroll", start +. anchored);
+        FakePage.layout();
+        check(float(0.), "no correction before layout", start, before);
+        /* One read each of the anchor and #main, never an intermediate layout. */
+        check(int, "one baseline", 2, reads);
+        get("scroll") -. start;
       },
     );
   };
 };
 
+/* Two renders before the next layout must keep the caret at its last painted position. */
+let twice_before_layout = () =>
+  check(
+    float(0.),
+    "compensate for both rows",
+    2. *. Page.row_height,
+    Page.scrolled_by(
+      ~intermediate=[1],
+      {
+        probe: false,
+        own_cell: true,
+        grown: 2,
+        anchored: 0.,
+        connected: true,
+      },
+    ),
+  );
+
+/* The first painted position and the last render decide the net scroll. */
+let net_scroll = ((probe, own_cell, intermediate, grown)) => {
+  let scrolled =
+    Page.scrolled_by(
+      ~intermediate,
+      {
+        probe,
+        own_cell,
+        grown,
+        anchored: 7.,
+        connected: true,
+      },
+    );
+  Float.equal(scrolled, float_of_int(grown) *. Page.row_height);
+};
+
+let changes_before_layout =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "scroll by the net growth before layout",
+    QCheck.(
+      quad(
+        bool,
+        bool,
+        list_size(Gen.(1 -- 4), int_range(-8, 8)),
+        int_range(-8, 8),
+      )
+    ),
+    net_scroll,
+  );
+
+/* A measurement queued for the old editor must never scroll the new one. */
+let switch_before_layout = () =>
+  check(
+    float(0.),
+    "no scroll after changing cells",
+    0.,
+    Page.scrolled_by(
+      ~intermediate=[1],
+      ~switch_editor=true,
+      {
+        probe: false,
+        own_cell: true,
+        grown: 2,
+        anchored: 0.,
+        connected: true,
+      },
+    ),
+  );
+
 let tests = (
   "RefractorShift",
-  [
+  correction_is_layout_change
+  @ [
+    test_case(
+      "a short program keeps its first line when a proof opens", `Quick, () =>
+      List.iter([0., 25.], ~f=anchored =>
+        check(
+          float(0.01),
+          "no scroll",
+          0.,
+          Page.scrolled_by(
+            ~short=true,
+            {
+              probe: false,
+              own_cell: true,
+              grown: 1,
+              anchored,
+              connected: true,
+            },
+          ),
+        )
+      )
+    ),
+    test_case("two renders before one layout", `Quick, twice_before_layout),
     test_case("a drawer opening above the locus counts its rows", `Quick, () =>
       check(int, "delta", 3, delta(~locus_row=3, [], [("a", 3)]))
     ),
@@ -277,7 +388,7 @@ let tests = (
         int,
         "delta",
         0,
-        delta(~locus_row=5, [("a", 2), ("gone", 1)], [("a", 2)]),
+        delta(~locus_row=5, ~deleted=true, [("a", 2)], [("a", 2)]),
       )
     ),
     test_case(
@@ -297,10 +408,6 @@ let tests = (
           delta(~locus_row=4, [], [("(", 4)]),
         );
       },
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      correction_is_layout_change,
     ),
     test_case(
       "a focused probe is brought back by however far it moved",
@@ -396,5 +503,7 @@ let tests = (
         }),
       )
     ),
-  ],
+    test_case("switch editor before layout", `Quick, switch_before_layout),
+  ]
+  @ changes_before_layout,
 );
