@@ -1565,7 +1565,22 @@ module Mixed = {
     | Move(_)
     | Select(_)
     | Unselect => QuickAndSlow.reach(c.moves)
-    | _ => ()
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => ()
     };
     let historic = Action.is_historic(a) && !phys_equal(plain, want.plain);
     let saved = historic ? Some(want) : saved;
