@@ -216,6 +216,11 @@ type choice =
   /* It is, by a hole. */
   | Open;
 let hole = Typ.temp(Unknown(Internal));
+/* A call with any argument still open has no definite path. */
+let tuple_argument = (entries, values) =>
+  List.exists(values, ~f=Known.is_a_hole)
+    ? hole : Typ.temp(Prod(TupleEntry.with_values(entries, values)));
+
 let choice_of: Compare.answer => choice =
   fun
   | Yes(by_a_hole) => Lazy.force(by_a_hole) ? Open : Is
@@ -704,10 +709,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
           |> Option.bind(~f=rows =>
                Option.all(List.map(List.transpose_exn(rows), ~f=argument))
              )
-          |> Option.map(~f=values =>
-               List.exists(values, ~f=Known.is_a_hole)
-                 ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
-             );
+          |> Option.map(~f=tuple_argument(es));
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
@@ -1223,8 +1225,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 |> List.unzip;
               (
                 List.fold(near, ~init=not_named, ~f=Int.max),
-                List.exists(xs, ~f=Known.is_a_hole)
-                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
+                tuple_argument(es, xs),
               );
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
