@@ -4,7 +4,9 @@ module Point = Util.Point;
 
 /* Give each implicit hole a character of its own. A projector's printed
    invocation has no such correspondence with its on-screen width. */
-let printed = Printer.of_segment(~holes="?", ~concave_holes="~");
+let holes_char = Test_Editing.convex_char;
+let concave = Test_Editing.concave_char;
+let printed = Printer.of_segment(~holes=holes_char, ~concave_holes=concave);
 let text = z => printed(Zipper.zip(z));
 
 let attempt = (a, z) =>
@@ -38,27 +40,32 @@ let bare = (measured, source, expected, z: Zipper.t) =>
        Test_Editing.printer(z),
      );
 
+let check_highlight = (anchor: Point.t, focus: Point.t, z) =>
+  /* On one row the highlight spans the exact interval. Across rows
+     its backing bridges blank rows and omits continuation indents. */
+  if (anchor.row == focus.row) {
+    Test_MultilineComments.check_extents(
+      [
+        (anchor.row, min(anchor.col, focus.col), max(anchor.col, focus.col)),
+      ],
+      z,
+    );
+  };
+
 /* A range has the two requested endpoints and copies exactly their interval. */
 let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
   if (Point.equals(anchor, focus)) {
     bare(measured, source, focus, z);
   } else {
-    /* On one row the highlight spans the exact interval. Across rows
-       its backing bridges blank rows and omits continuation indents. */
-    if (anchor.row == focus.row) {
-      Test_MultilineComments.check_extents(
-        [
-          (
-            anchor.row,
-            min(anchor.col, focus.col),
-            max(anchor.col, focus.col),
-          ),
-        ],
-        z,
-      );
-    };
+    check_highlight(anchor, focus, z);
     let copy =
-      Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).text;
+      Printer.copied(
+        ~holes=holes_char,
+        ~concave_holes=concave,
+        ~shown=false,
+        z,
+      ).
+        text;
     Test_EditSequence.check_caret(z);
     String.equal(text(z), source)
     && Point.equals(focus, Zipper.Caret.point(measured, z))
@@ -144,42 +151,44 @@ let there_and_back = (check, start, i, at) => {
   step(Left, i - 1) && step(Right, i + 1);
 };
 
-/* Each shift back removes just one grapheme, ending at the bare anchor. */
-let select_and_return = (measured, source, start, chars, at, i, j) => {
-  let selected = act(Select(Resize(Point(at[j], Some(ByChar)))), start);
-  let collapse = (d, k) =>
-    bare(measured, source, at[k], act(Move(Local(d, ByChar)), selected));
-  let interval = k =>
-    List.sub(chars, ~pos=min(i, k), ~len=abs(i - k)) |> String.concat;
-  let rec shrink = (k, z) => {
-    range(measured, source, at[i], at[k], interval(k), z)
-    && (
-      k == i
-      || {
-        let d: Util.Direction.t = k < i ? Right : Left;
-        shrink(
-          k < i ? k + 1 : k - 1,
-          act(Select(Resize(Local(d, ByChar))), z),
-        );
-      }
-    );
+/* Every step towards the anchor removes one grapheme, down to a bare caret. */
+let rec shrink = (check, i, k, z) => {
+  check(i, k, z)
+  && (
+    k == i
+    || {
+      let d: Util.Direction.t = k < i ? Right : Left;
+      shrink(
+        check,
+        i,
+        k < i ? k + 1 : k - 1,
+        act(Select(Resize(Local(d, ByChar))), z),
+      );
+    }
+  );
+};
+
+/* Changing focus exchanges the endpoints without changing the interval. */
+let reverse = (check, i, j, z) => check(j, i, act(Select(ToggleFocus), z));
+
+/* A plain arrow collapses a nonempty range at the end it points to. */
+let collapse = (check, at, i, j, z) =>
+  check(at[min(i, j)], act(Move(Local(Left, ByChar)), z))
+  && check(at[max(i, j)], act(Move(Local(Right, ByChar)), z));
+
+/* The reference interval always comes from the text before the drag. */
+let drag = (measured, source, start, chars, at, i, j) => {
+  let check = (a, b, z) => {
+    let interval =
+      List.sub(chars, ~pos=min(a, b), ~len=abs(a - b)) |> String.concat;
+    range(measured, source, at[a], at[b], interval, z);
   };
-  /* A nonempty character range has the same text from either end. */
-  let reversed = () =>
-    range(
-      measured,
-      source,
-      at[j],
-      at[i],
-      interval(j),
-      act(Select(ToggleFocus), selected),
-    );
-  shrink(j, selected)
+  let selected = act(Select(Resize(Point(at[j], Some(ByChar)))), start);
+  shrink(check, i, j, selected)
   && (
     i == j
-    || reversed()
-    && collapse(Left, min(i, j))
-    && collapse(Right, max(i, j))
+    || reverse(check, i, j, selected)
+    && collapse(bare(measured, source), at, i, j, selected)
   );
 };
 
@@ -216,7 +225,7 @@ let walk = ((input, i, j)) => {
   let check = bare(measured, source);
   check(a, start)
   && there_and_back(check, start, i, at)
-  && select_and_return(measured, source, start, chars, at, i, j);
+  && drag(measured, source, start, chars, at, i, j);
 };
 
 let walk_law =
@@ -247,7 +256,7 @@ let known_faults = {
     };
   [
     test_case(
-      "Known fault: setting focus left puts the caret inside minus",
+      "Known fault #3942: setting focus left puts the caret inside minus",
       `Quick,
       () => {
         /* The range should still be -a. Left should land before the minus. */
@@ -264,7 +273,8 @@ let known_faults = {
         raises("Grapheme.split_nth", Insert("x"), from_start("¦-abc", 3));
       },
     ),
-    test_case("Known fault: toggling focus moves a bare caret", `Quick, () =>
+    test_case(
+      "Known fault #3943: toggling focus moves a bare caret", `Quick, () =>
       check(
         string,
         "should stay between a and b",
@@ -273,7 +283,7 @@ let known_faults = {
       )
     ),
     test_case(
-      "Known fault: toggling focus unrounds a smart selection",
+      "Known fault #3944: toggling focus unrounds a smart selection",
       `Quick,
       () => {
         let z = perform(mk_zipper("a¦b "), [smart, smart]);
@@ -287,7 +297,7 @@ let known_faults = {
       },
     ),
     test_case(
-      "Known fault: shrinking by character leaves the smart anchor rounded",
+      "Known fault #3945: shrinking by character leaves the smart anchor rounded",
       `Quick,
       () => {
         let z = perform(mk_zipper("a¦b "), [smart, smart]);
@@ -308,7 +318,7 @@ let known_faults = {
       },
     ),
     test_case(
-      "Known fault: Shift+Left after Select All drops all of end",
+      "Known fault #3949: Shift+Left after Select All drops all of end",
       `Quick,
       () => {
         let z =
@@ -326,7 +336,7 @@ let known_faults = {
       },
     ),
     test_case(
-      "Known fault: select enclosing term skips a partly selected word",
+      "Known fault #3948: select enclosing term skips a partly selected word",
       `Quick,
       () => {
         let z = perform(mk_zipper("¦ab"), sel_r(1));

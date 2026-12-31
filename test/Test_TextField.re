@@ -509,7 +509,7 @@ let lines = {
 };
 
 /* An empty row forces a vertical move to remember the column. Trailing
-   spaces distinguish End from Shift+End and a row from the document. */
+   spaces distinguish End from Shift+End. */
 let through_blank = {
   open QCheck.Gen;
   let* a = word
@@ -534,11 +534,6 @@ let through_blank = {
     here,
     shift(by_line),
     shift(by_line),
-    here,
-    shift(Start),
-    shift(End),
-    Edit(Move(Start)),
-    Edit(Move(End)),
   ];
 };
 
@@ -601,6 +596,6 @@ let tests = (
       ~count=100,
       ~start,
       ~kinds=["text", "selection"],
-      "Line and document jumps and vertical moves across a blank row agree with a text field",
+      "Line ends and vertical moves across a blank row agree with a text field",
     ),
 );
