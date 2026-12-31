@@ -2080,9 +2080,136 @@ let written_apart_tests = {
       | None => TyVar.written(var)
       }
     );
+  /* [ty] beside so much else that what is written is kept. */
+  let in_a_long_type = (ty: Typ.t): Typ.t =>
+    List.fold(List.init(60, ~f=Int.to_string), ~init=ty, ~f=(ty, n) =>
+      Arrow(Var(TyVar.of_written("Other" ++ n)) |> Typ.temp, ty) |> Typ.temp
+    );
+  let under = (binder: TyVar.t, ty): Typ.t =>
+    Poly(Var(binder) |> TPat.temp, ty) |> Typ.temp;
+  let arrow = (a, b): Typ.t => Arrow(a, b) |> Typ.temp;
+  /* Whichever side is gone through first, [part] is before [ty]. */
+  let between = (part, ty) => arrow(part(), arrow(ty, part()));
+  let sig_ = (items): Typ.t =>
+    Sig(
+      Closed(
+        ClosedSig.of_items(
+          List.map(items, ~f=((x, ty)) =>
+            Sig.temp(
+              Token.is_ctr(x)
+                ? SigType(TPat.temp(Var(TyVar.of_written(x))), Some(ty))
+                : SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), ty))),
+            )
+          ),
+        ),
+      ),
+    )
+    |> Typ.temp;
+  let member = (~up, ()): Typ.t =>
+    TypeMember({
+      up,
+      root: TypeRoot("T"),
+    })
+    |> Typ.temp;
+  let int_ = Typ.temp(Atom(Int));
+  let bool_ = Typ.temp(Atom(Bool));
+  /* Types that hold [part] in two scopes that write it otherwise. */
+  let in_two_scopes = [
+    (
+      "a member, and under a binder of its name",
+      member(~up=0),
+      part =>
+        sig_([
+          ("T", int_),
+          ("y", between(part, under(TyVar_Util.renamed("T", 1), part()))),
+        ]),
+    ),
+    (
+      "a member of the outer signature, and one of the inner",
+      member(~up=1),
+      part =>
+        sig_([
+          ("T", int_),
+          (
+            "z",
+            sig_([
+              ("T", bool_),
+              ("w", part()),
+              ("v", sig_([("u", part())])),
+            ]),
+          ),
+        ]),
+    ),
+  ];
   (
     "Typ.written_apart",
     [
+      QCheck_alcotest.to_alcotest(
+        QCheck.Test.make(
+          ~name="so does one object in three scopes",
+          ~count=5000,
+          QCheck.make(
+            ~print=Typ.show,
+            QCheck.Gen.(
+              map3(
+                (ty, x, y) =>
+                  arrow(ty, under(x, arrow(ty, under(y, ty)))),
+                gen_shadowing,
+                oneof_list(shadowing_pool),
+                oneof_list(shadowing_pool),
+              )
+            ),
+          ),
+          ty => {
+            let ty = in_a_long_type(ty);
+            List.equal(
+              String.equal,
+              refers_to(ty),
+              refers_to(Typ.written_apart(ty)),
+            );
+          },
+        ),
+      ),
+      ...List.map(in_two_scopes, ~f=((name, make, around)) =>
+           test_case(
+             "one object is written as two would be: " ++ name,
+             `Quick,
+             () => {
+               let written = part =>
+                 Typ.pretty_print(
+                   Typ.written_apart(in_a_long_type(around(part))),
+                 );
+               let one = make();
+               check(string, name, written(make), written(() => one));
+             },
+           )
+         ),
+    ]
+    @ [
+      test_case(
+        "one object has its quantifier kept if any of its scopes needs it",
+        `Quick,
+        () => {
+          let a = TyVar.of_written("a");
+          let one = under(a, Var(a) |> Typ.temp);
+          let kept = ref(false);
+          let keep = (~exposed as _, _) => kept := true;
+          let written = ty =>
+            ignore(
+              WrittenNames.apart(
+                ~functions=_ => None,
+                ~keep,
+                Typ(in_a_long_type(ty)),
+              ): Any.t,
+            );
+          written(arrow(one, one));
+          check(bool, "nothing has its name", false, kept^);
+          written(
+            between(() => one, under(TyVar_Util.renamed("a", 1), one)),
+          );
+          check(bool, "a binder around one has its name", true, kept^);
+        },
+      ),
       QCheck_alcotest.to_alcotest(
         QCheck.Test.make(
           ~name=
