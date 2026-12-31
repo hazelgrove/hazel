@@ -73,53 +73,48 @@ let bump_first_int = (e: Exp.t): Exp.t => {
   );
 };
 
+/* One memo per program, shared across overlapping subterms and edits.
+   A false positive can reuse a stale result. A false negative loses reuse. */
+let compare_program = (name, e) => {
+  let remembered = Equality.syntactic_with_annotations_remembering().exp;
+  let original = subterms(e);
+  let variants = [
+    ("a copy", copy(e)),
+    ("new ids", Exp.replace_all_ids(e)),
+    ("a literal edited", bump_first_int(e)),
+  ];
+  List.sum((module Int), variants, ~f=((how, edited)) =>
+    List.fold2_exn(
+      original,
+      subterms(edited),
+      ~init=0,
+      ~f=(i, a, b) => {
+        let fresh = Exp.fast_equal_with_annotations(a, b);
+        let cached = remembered(a, b);
+        if (!Bool.equal(fresh, cached)) {
+          check(
+            bool,
+            Printf.sprintf("%s, %s, subterm %d", name, how, i),
+            fresh,
+            cached,
+          );
+        };
+        i + 1;
+      },
+    )
+  );
+};
+
 let decisions = () => {
-  let old_check = (a, b) => Exp.fast_equal_with_annotations(a, b);
-  let new_check = (a, b) =>
-    Equality.syntactic_with_annotations_remembering().exp(a, b);
-  let laxer = ref([]);
-  let stricter = ref(0);
-  let pairs = ref(0);
-  Lazy.force(corpus)
-  |> List.iter(~f=((name, e)) =>
-       [
-         ("a copy", copy(e)),
-         ("new ids", Exp.replace_all_ids(e)),
-         ("a literal edited", bump_first_int(e)),
-       ]
-       |> List.iter(~f=((how, e')) =>
-            List.iter2_exn(
-              ~f=
-                (a, b) => {
-                  incr(pairs);
-                  let o = old_check(a, b);
-                  let n = new_check(a, b);
-                  if (n && !o) {
-                    laxer := [name ++ ", " ++ how, ...laxer^];
-                  } else if (o && !n) {
-                    incr(stricter);
-                  };
-                },
-              subterms(e),
-              subterms(e'),
-            )
-          )
-     );
+  let pairs =
+    List.sum((module Int), Lazy.force(corpus), ~f=((name, e)) =>
+      compare_program(name, e)
+    );
   check(
     bool,
-    Printf.sprintf(
-      "pairs compared: %d (the remembering check stricter at %d)",
-      pairs^,
-      stricter^,
-    ),
+    Printf.sprintf("pairs compared: %d", pairs),
     true,
-    pairs^ > 1000,
-  );
-  check(
-    list(string),
-    "where the remembering check reuses and the old one would not",
-    [],
-    laxer^,
+    pairs > 1000,
   );
 };
 
@@ -127,9 +122,15 @@ let tests = (
   "RememberingEquality",
   [
     test_case(
-      "the corpus: the remembering reuse check is never laxer",
+      "the corpus: remembering and fresh checks agree on every pair",
       `Slow,
       decisions,
+    ),
+    test_case(
+      "remembering and fresh checks agree on copied and edited subterms",
+      `Quick,
+      () =>
+      ignore(compare_program("functions and lists", elab(program)))
     ),
     test_case(
       "the reuse check's comparison of a long list literal with 200,000 elements",
