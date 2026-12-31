@@ -219,6 +219,26 @@ let edits = {
 let tests = (
   "InspectorEdits",
   [
+    Alcotest.test_case(
+      "closing a label before its equals still inspects x",
+      `Quick,
+      () => {
+        let (_, z) = Fuzz.edit_program("fun(x=)", ~left=3, [Insert(")")]);
+        let id =
+          Test_HighlightProjector.tile("x", Zipper.unselect_and_zip(z))
+          |> Option.value_exn;
+        let editor = Editor.Model.mk(~root=Exp, z);
+        let statics = Test_ProblemCollection.statics_of_editor(editor);
+        let at_x = Move.jump_to_side_of_id(Left, z, id) |> Option.value_exn;
+        let inspected =
+          Indicated.presented_ci(at_x, statics.info_map) |> Option.value_exn;
+        Alcotest.(check(bool))(
+          "x",
+          true,
+          Id.equal(Info.id_of(inspected), id),
+        );
+      },
+    ),
     Alcotest.test_case("missing operator inside an open call", `Quick, () =>
       inspect_all(AtOnce.zipper("f(x\ny"))
     ),
