@@ -40,7 +40,17 @@ let concrete = (ty: t): View.t =>
   | TypAbs(tp, t) => TypAbs(tp, t)
   | Poly(tp, t) => Poly(tp, t)
   | Sig(s) => Sig(s)
-  | _ => Part.impossible("a concrete head")
+  | Var(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_)
+  | Path(_) => Part.impossible("a concrete head")
   };
 
 /* Only parameters and hidden members can remain applied. Use the evidence
@@ -53,7 +63,17 @@ let rec rigid = (s, args, h: Definition.head): View.t =>
   | Applied(fn, values) =>
     let arg = argument_group(List.map(values, ~f=typ_of(s)));
     rigid(s, [arg, ...args], fn);
-  | _ => Part.impossible("a rigid head")
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | Abs(_)
+  | Poly(_)
+  | Sig(_) => Part.impossible("a rigid head")
   };
 
 let view = (ctx, ty): View.t =>
@@ -84,18 +104,50 @@ let view = (ctx, ty): View.t =>
 let is_unknown = (ctx, ty) =>
   switch (view(ctx, ty)) {
   | Unknown(_) => true
-  | _ => false
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | Sum(_)
+  | TypAbs(_)
+  | Poly(_)
+  | Sig(_)
+  | Variable(_)
+  | Hidden(_) => false
   };
 
 let is_arrow = (ctx, ty) =>
   switch (view(ctx, ty)) {
   | Arrow(_) => true
-  | _ => false
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Prod(_)
+  | Sum(_)
+  | TypAbs(_)
+  | Poly(_)
+  | Sig(_)
+  | Variable(_)
+  | Hidden(_) => false
   };
 
 let tuple_type = (ctx, ty) =>
   switch (view(ctx, ty)) {
   | Prod(entries) => Entries(entries)
   | Unknown(_) => MayBeTuple
-  | _ => NoTuple
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | TypAbs(_)
+  | Poly(_)
+  | Sig(_)
+  | Variable(_)
+  | Hidden(_) => NoTuple
   };

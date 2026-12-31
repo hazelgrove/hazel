@@ -745,6 +745,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
         },
         Some(closed_later(payload, incomplete)),
       );
+    /* A constructor application needs a name at its head. */
     | _ => BadEntry(ty)
     }
   /* Constructor applications in sum type definitions are implemented as having type sort;
@@ -777,6 +778,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) = ty =>
         },
         Some(closed_later(u, incomplete)),
       )
+    /* Recover only a name followed by postfix parentheses. */
     | _ => BadEntry(ty)
     }
   /* Only a name or its application declares a constructor. Keep any
@@ -2380,6 +2382,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | { term: Sum([_, ..._] as t0), annotation: { ids, _ } } =>
         adopted_ids := ids @ adopted_ids^;
         (Sum(t0), ids);
+      /* Only a nonempty sum already supplies a list of alternatives. */
       | _ => ret(Sum([parse_sum_term(t)]))
       }
     | _ => ret(hole(tm))
@@ -3097,6 +3100,7 @@ let for_projection =
               let t = typ(unsorted);
               switch (Typ.written_term(t)) {
               | Prod([_, ..._]) => None
+              /* Only a nonempty product needs to be split into entries. */
               | _ => Some(Typ(t))
               };
             | TPat => Some(TPat(tpat(unsorted)))

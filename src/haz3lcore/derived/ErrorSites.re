@@ -63,8 +63,10 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       | Parens(tuple) when Id.equal(Typ.rep_id(tuple), id) =>
         switch (Typ.written_tuple(tuple)) {
         | Entries(_) => Some(parent)
-        | _ => None
+        | MayBeTuple
+        | NoTuple => None
         }
+      /* Only the immediate enclosing parentheses can own this tuple. */
       | _ => None
       }
     | Some(

@@ -414,6 +414,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       | Some(Singleton(ty)) =>
         switch (Typ.written_term(ty)) {
         | Unknown(Internal) => None
+        /* Only the internal placeholder stands for a missing definition. */
         | _ => Some(ty)
         }
       | Some(Abstract | Called(_))

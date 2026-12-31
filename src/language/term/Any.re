@@ -116,6 +116,7 @@ let form_ids = (any: t): list(Id.t) =>
       switch (Typ.written_term(tm)) {
       | ProdProjection(_, label)
       | Path(Select(_, _, label)) => ids(any) @ Label.ids(label)
+      /* Only projection labels contribute additional ids here. */
       | _ => Typ.info_ids(tm)
       }
     | TPat(_)
@@ -170,6 +171,7 @@ let value_at_label = (id: Id.t, any: t): option(t) =>
     | Prod(entries) =>
       TupleEntry.value_at_label(id, entries)
       |> Option.map(~f=(v): t => Typ(v))
+    /* Only a product owns labeled tuple entries. */
     | _ => None
     }
   /* No other term has entries */
@@ -186,6 +188,7 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
     switch (Typ.written_term(ty)) {
     | Prod(entries) =>
       TupleEntry.value_at_eq(id, entries) |> Option.map(~f=(v): t => Typ(v))
+    /* Only a product owns tuple entry equals signs. */
     | _ => None
     }
   /* No other term has entries */

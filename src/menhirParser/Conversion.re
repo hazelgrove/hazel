@@ -1142,6 +1142,7 @@ and Typ: {
     | Parens(t) =>
       switch (Language.Grammar.written(t).term) {
       | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
+      /* Only a path ascription has a dedicated parenthesized form. */
       | _ => ParenTyp(of_core(t))
       }
     | Label(s) => LabelType(s)

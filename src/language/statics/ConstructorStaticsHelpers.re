@@ -178,6 +178,7 @@ let constructors =
     | Unknown(Hole(MultiHole([Typ(sum)]))) when disputed =>
       switch (Typ.written_term(sum)) {
       | Sum(ctrs) => Some(([], ctrs))
+      /* Recover alternatives only from a disputed sum. */
       | _ => None
       }
     | TypAbs(params, body) =>

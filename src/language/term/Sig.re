@@ -353,6 +353,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     let ty = f(Build.Typ.unknown(Internal));
     switch (TermBase.Typ.written_term(ty)) {
     | Unknown(_) => None
+    /* Keep the annotation whenever the transformation learned more than a hole. */
     | _ => Some(ty)
     };
   };

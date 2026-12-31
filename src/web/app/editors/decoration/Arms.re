@@ -369,6 +369,7 @@ let tiles_data =
       switch (Language.Typ.written_term(ty)) {
       | ProdProjection(_)
       | Path(Select(_)) => true
+      /* Only selections and projections introduce a label arm here. */
       | _ => false
       }
     | Exp(_)
