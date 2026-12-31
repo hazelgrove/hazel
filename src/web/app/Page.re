@@ -858,6 +858,8 @@ module View = {
               );
             },
       )
+    /* Only a clipboard read needs a snapshot without updating the model.
+       Forward every other action unchanged to the page update. */
     | _ => inject(action)
     };
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
