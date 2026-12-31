@@ -87,11 +87,15 @@ let error_at_end = text => {
 
 /* A delimiter cannot occur inside its own token. Close it before an
    unmatched ')', so every draw has a known error, even after a comment. */
-let misplaced_closer = (delim, newline, tokens) => {
+let check_closer = (delim, newline, tokens) => {
   let body =
     Test_ParserPieces.tokens_text(tokens)
     |> String.substr_replace_all(~pattern=delim, ~with_="");
-  delim ++ newline ++ body ++ delim ++ " )";
+  /* Only the last line contributes to the column. Include a character
+     there whose UTF-8 byte length differs from its display width. */
+  let check = suffix =>
+    error_at_end(delim ++ newline ++ body ++ suffix ++ delim ++ " )");
+  check("") && check("é");
 };
 
 let quoted_positions =
@@ -105,7 +109,7 @@ let quoted_positions =
     ),
     ((newline, tokens)) =>
     List.for_all(["#", "\"", "`"], ~f=delim =>
-      error_at_end(misplaced_closer(delim, newline, tokens))
+      check_closer(delim, newline, tokens)
     )
   );
 
