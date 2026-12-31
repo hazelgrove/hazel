@@ -198,6 +198,39 @@ let name_bench = ((name, before)) => {
   },
 };
 
+let keys_bench = ((name, before, keys)) => {
+  name: "keys/" ++ name,
+  run: samples => {
+    let z = zipper_of(before);
+    ignore(stage(samples, "0-open/statics", () => statics(z)));
+    ignore(
+      List.fold_left(
+        ((i, z), letter) => {
+          let st = statics(z);
+          let z = EditorWork.perform(z, [Action.Insert(letter)]);
+          ignore(st);
+          let label =
+            string_of_int(i) ++ "-" ++ (letter == " " ? "space" : letter);
+          ignore(stage(samples, label ++ "/statics", () => statics(z)));
+          (i + 1, z);
+        },
+        (1, z),
+        keys,
+      ),
+    );
+  },
+};
+let keys_benches = [
+  ("empty", "", ["O", "n", "e", " ", "1", "2"]),
+  ("on-above", "let x = On in ", ["1", "2", "3", "+", "4"]),
+  ("no-html", "let x = Some(1) in ", ["1", "2", "3", "+", "4"]),
+  (
+    "module",
+    "module M = {type T = Int; let a : T = 1} in M.a + ",
+    ["1", "2", "3", "+", "4"],
+  ),
+];
+
 let rich =
   "module Numbers = {let answer = 42} in\n"
   ++ "let identity = typfun A -> fun x : A -> x in\n"
@@ -366,6 +399,7 @@ let () = {
         name_bench,
         [("alone", ""), ("int", "1 + "), ("bool", "true && ")],
       )
+    @ List.map(keys_bench, keys_benches)
     @ List.concat_map(
         n =>
           [
