@@ -222,9 +222,11 @@ module Ctr = {
     | Unknown => false
     | Infinite => false
     | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
-        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
-        => Core.Set.mem(seen_ctrs, key))
+      /* A partial column cannot cover more constructors than it names. */
+      Core.Set.length(seen_ctrs) >= Map.length(all_ctrs)
+      && Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
+           /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
+           => Core.Set.mem(seen_ctrs, key))
     };
   };
 };

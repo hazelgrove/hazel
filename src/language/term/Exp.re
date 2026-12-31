@@ -1160,9 +1160,14 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) =>
-            List.fold(Mod.bound_names(item), ~init=used_after, ~f=Set.remove)
+            List.fold(Mod.bound_names(item), ~init=used_after, ~f=(used, x) =>
+              Set.mem(used, x) ? Set.remove(used, x) : used
+            )
           };
-        let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
+        let used_after =
+          List.fold(used_here, ~init=used_after, ~f=(used, x) =>
+            Set.mem(used, x) ? used : Set.add(used, x)
+          );
         ([Mod.module_item_as_written(item'), ...acc], used_after);
       },
     );

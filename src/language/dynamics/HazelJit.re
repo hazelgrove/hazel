@@ -46,25 +46,28 @@ let unsupported = reason => raise(Unsupported(reason));
    can fail at run time with no static error, where the interpreter stops at the failed cast and compiled code, its
    types erased, runs on (Evaluator.Function's "Ascription around deferral": f([1.0, 2.0] : ?), f taking [Int], is
    [1.0 : Int, 2.0 : Int] to the interpreter; a Float and an Int are both a JS number here, so no check could tell). */
-let no_type_hole = (t: Typ.t): unit => {
-  let found = ref(false);
-  let _ =
-    Typ.map_term(
-      ~f_typ=
-        (cont, t) => {
-          switch (Typ.term_of(t)) {
-          | Unknown(Hole(_)) => found := true
-          /* Any other form is not a hole itself; map_term goes on into its
-             parts, whatever the form, so a hole inside one is found. */
-          | _ => ()
-          };
-          cont(t);
-        },
-      t,
+let no_type_hole = {
+  /* Elaborated annotations share subtrees. A written hole depends only
+     on the immutable type, even when a different definition uses it.
+     Remember a successful check only after visiting every child. */
+  let checked: ObjectTable.t(Typ.t, unit) = ObjectTable.create();
+  (t: Typ.t) =>
+    ignore(
+      Typ.map_term(
+        ~f_typ=
+          (cont, ty) => {
+            ObjectTable.find_or_add(checked, ty, () =>
+              switch (Typ.term_of(ty)) {
+              | Unknown(Hole(_)) => unsupported("a type hole")
+              /* map_term traverses the children of every other form. */
+              | _ => ignore(cont(ty): Typ.t)
+              }
+            );
+            ty;
+          },
+        t,
+      ): Typ.t,
     );
-  if (found^) {
-    unsupported("a type hole");
-  };
 };
 
 /* What a compiled term needs at run time, passed to the compiled function as $R (Runtime.source is its JS text). */

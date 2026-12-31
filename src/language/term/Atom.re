@@ -148,13 +148,19 @@ let string_of_float = (f: float): string =>
     let (sign, unsigned) =
       String.is_prefix(shortest, ~prefix="-")
         ? ("-", String.drop_prefix(shortest, 1)) : ("", shortest);
+    /* Most literals omit the exponent. String.lsplit2 raises and catches
+       on absence, costly deep inside the browser's pretty printer. */
+    let split = (s, delim) =>
+      Option.map(String.index(s, delim), ~f=i =>
+        (String.prefix(s, i), String.drop_prefix(s, i + 1))
+      );
     let (mantissa, exponent) =
-      switch (String.lsplit2(unsigned, ~on='e')) {
+      switch (split(unsigned, 'e')) {
       | Some((m, e)) => (m, int_of_string(e))
       | None => (unsigned, 0)
       };
     let (whole, fraction) =
-      switch (String.lsplit2(mantissa, ~on='.')) {
+      switch (split(mantissa, '.')) {
       | Some((w, f)) => (w, f)
       | None => (mantissa, "")
       };
