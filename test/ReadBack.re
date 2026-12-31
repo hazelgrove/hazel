@@ -429,8 +429,9 @@ let recovered_items = (~include_splits, terms, completed, seg: Segment.t) => {
 
 let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
 
-/* Count a separator by the characters before it. A semicolon inside a
-   quoted label or string belongs to the token, never to the item list. */
+/* Count a separator by the characters before it, an empty label as one, so
+   that a separator cannot cross it. A semicolon inside a quoted label or
+   string belongs to the token, never to the item list. */
 let words_and_separators = text => {
   let (_, words, semis) =
     List.fold(
@@ -441,7 +442,7 @@ let words_and_separators = text => {
       | ";" => (at, words, [at, ...semis])
       | _ =>
         let word = unquote_label(token);
-        (at + String.length(word), [word, ...words], semis);
+        (at + Int.max(1, String.length(word)), [word, ...words], semis);
       }
     );
   (List.rev(words), semis);
