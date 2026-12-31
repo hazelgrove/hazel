@@ -58,7 +58,6 @@ type binding = {
   user_pat: Pat.t,
   def: Exp.t,
   expectation: option(ModuleHelpers.pat_expectation),
-  signature: option(ModuleHelpers.pat_expectation),
   guide: option(Typ.t),
   at_binder: list((string, Typ.t)),
 };
@@ -260,7 +259,6 @@ let same_binding = (a: binding, b: binding) =>
   && FloatLitBits.same_pat(a.p, b.p)
   && FloatLitBits.same_pat(a.user_pat, b.user_pat)
   && same_expectation(a.expectation, b.expectation)
-  && same_expectation(a.signature, b.signature)
   && same_guide(a.guide, b.guide)
   && List.equal(
        ((x, t), (y, u)) =>

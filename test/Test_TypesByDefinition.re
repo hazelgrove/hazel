@@ -701,13 +701,13 @@ let refresh = () => {
 };
 
 /* Replacing one token keeps its id. Check typing, then undo and redo. */
-let replace = (~speed=`Quick, (name, text, needle, repl)) =>
+let replace = (~index=0, ~speed=`Quick, (name, text, needle, repl)) =>
   test_case(
     name,
     speed,
     () => {
       let seg = segment(text);
-      let edited = retoken(seg, needle, repl);
+      let edited = retoken(~index, seg, needle, repl);
       let a = Zipper.unzip(seg);
       let b = Zipper.unzip(edited);
       ignore(
@@ -1374,6 +1374,118 @@ let nested = () => {
   );
 };
 
+/* The outer header carries its own pattern site. SugaredLet.desugar
+   keeps just the inner name and argument ids in its output. */
+let header = () => {
+  let a = Programs.parse("let f(x) = x in f(1)");
+  let b =
+    switch (a.term) {
+    | Let(p, d, body) =>
+      let q = Pat.fresh(p.term);
+      let (binder, _) = SugaredLet.desugar(p, d);
+      check(
+        bool,
+        "header has a separate site",
+        false,
+        Id.equal(Pat.rep_id(binder), Pat.rep_id(p)),
+      );
+      (
+        {
+          ...a,
+          term: Let(q, d, body),
+        }: Exp.t
+      );
+    | _ => fail("expected a function binding")
+    };
+  ignore(
+    List.fold([a, b, a], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* A result is reusable at the same checking position. Across different
+   positions the rule must run again even if this particular literal would
+   give the same answer. Count calls at the public boundary of the walk. */
+let distinct_positions = () => {
+  let ctx = WholeCheck.ctx;
+  let term = Programs.parse("1");
+  let probe_ids = Id.Map.empty;
+  let initial: DefinitionWalk.statement = {
+    term,
+    result: true,
+    ana: Statics.syn,
+    guide: None,
+    ap_head: Unapplied,
+    chain: ImplicitQuantification.empty_chain,
+    own_tvars: [],
+  };
+  let check_once = (previous, ana_written, source) => {
+    let pass = DefinitionWalk.start(~previous, ~probe_ids);
+    let mode: DefinitionWalk.mode = {
+      ana_written,
+      scope: ImplicitQuantification.empty_scope,
+      is_in_filter: false,
+    };
+    let checked = ref(false);
+    let analyze = m => {
+      checked := true;
+      Statics.uexp_to_info_map(~ctx, ~ancestors=[], term, m);
+    };
+    let (_, _, m) =
+      DefinitionWalk.statement(
+        ~pass,
+        ~mode,
+        ~ctx,
+        ~ancestors=[],
+        source,
+        Statics.Map.empty,
+        analyze,
+      );
+    (Some(snd(DefinitionWalk.finish(~probe_ids, pass, m))), checked^);
+  };
+  let (previous, _) = check_once(None, false, initial);
+  let ran = (written, source) => snd(check_once(previous, written, source));
+  check(bool, "same position", false, ran(false, initial));
+  check(bool, "written type", true, ran(true, initial));
+  check(
+    bool,
+    "non-result position",
+    true,
+    ran(
+      false,
+      {
+        ...initial,
+        result: false,
+      },
+    ),
+  );
+  check(
+    bool,
+    "application head",
+    true,
+    ran(
+      false,
+      {
+        ...initial,
+        ap_head: BeforeDot,
+      },
+    ),
+  );
+  check(
+    bool,
+    "guided position",
+    true,
+    ran(
+      false,
+      {
+        ...initial,
+        guide: Some(Typ.temp(Atom(Int))),
+      },
+    ),
+  );
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1437,5 +1549,34 @@ let tests = (
     test_case("One renaming", `Quick, bijection),
     test_case("Nested definition boundaries", `Quick, nested),
     test_case("Implicit position", `Quick, implicit_position),
+    test_case("The written function header", `Quick, header),
+    test_case("Different checking positions", `Quick, distinct_positions),
+    replace(
+      ~index=1,
+      (
+        "A path through a module member",
+        "module A={let x=1} in module B={let x=2} in module P={module I=A} in let y=P.I.x in y",
+        "A",
+        "B",
+      ),
+    ),
+    replace((
+      "A constructor is shadowed",
+      "type A=+Same(Int) in type B=+Other(Bool) in let x=Same(1) in x",
+      "Other",
+      "Same",
+    )),
+    replace((
+      "A formerly missing alias",
+      "type T=Int in let x:U=1 in x",
+      "T",
+      "U",
+    )),
+    replace((
+      "A known part without a path for the whole",
+      "let p = (a=1,b=2) in let y=p.a in y",
+      "1",
+      "3",
+    )),
   ],
 );

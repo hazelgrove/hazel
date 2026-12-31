@@ -1560,9 +1560,9 @@ and uexp_to_info_map_core =
      binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
-      (~pass, ~ctx, ~ancestors, ~settling, source: binding, m)
+      (~pass, ~ctx, ~ancestors, ~settling, ~signature, source: binding, m)
       : (let_binding, Map.t) => {
-    let { p, def, expectation, signature, guide, at_binder, user_pat: _ } = source;
+    let { p, def, expectation, guide, at_binder, user_pat: _ } = source;
     let (ana_pat, declared) =
       switch (expectation) {
       | Some({ ty, names }) => (Some(ty), names)
@@ -1978,18 +1978,17 @@ and uexp_to_info_map_core =
           };
         refined_where_consistent(ctx, inferred, expected);
       };
-    let scope_at = (~synthesized=?, ty) =>
+    let (ctx_scope, modules, ty_p) =
       bound_scope(
         ~ctx,
         ~ancestors,
         ~at_binder,
         ~declared,
-        ~synthesized?,
-        ~ana=ty,
+        ~synthesized=def.syn_ty,
+        ~ana=ty_p,
         p,
         def.known,
       );
-    let (ctx_scope, modules, ty_p) = scope_at(~synthesized=def.syn_ty, ty_p);
     (
       {
         p,
@@ -2163,7 +2162,16 @@ and uexp_to_info_map_core =
      a chain. Only a module literal delegates to its own members. */
   let prepare = (~ctx, ~ancestors, source: binding, m) => {
     let finish = complete(~ctx, ~ancestors, ~user_pat=source.user_pat);
-    let compute = let_binding(~ctx, ~ancestors, ~settling, source);
+    /* Only a dispute can have an expectation different from the
+       signature. Those trials call let_binding directly below. */
+    let compute =
+      let_binding(
+        ~ctx,
+        ~ancestors,
+        ~settling,
+        ~signature=source.expectation,
+        source,
+      );
     switch (active(pass)) {
     | Some(walk) when !Exp.is_module(Exp.strip_wrappers(source.def)) =>
       DefinitionWalk.prepare(
@@ -4892,7 +4900,6 @@ and uexp_to_info_map_core =
           expectation:
             phys_equal(bindings, declared)
               ? expectation : expectation_of(bindings),
-          signature: expectation,
           guide,
           at_binder:
             List.filter(bindings, ~f=((name, _)) =>
@@ -4909,6 +4916,7 @@ and uexp_to_info_map_core =
                 ~ctx,
                 ~ancestors,
                 ~settling,
+                ~signature=expectation,
                 input(bindings),
                 m,
               );
@@ -5974,7 +5982,6 @@ and uexp_to_info_map_core =
             user_pat: p,
             def,
             expectation: None,
-            signature: None,
             guide: None,
             at_binder: [],
           },

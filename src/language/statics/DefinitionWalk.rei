@@ -58,7 +58,6 @@ type binding = {
   user_pat: Pat.t,
   def: Exp.t,
   expectation: option(ModuleHelpers.pat_expectation),
-  signature: option(ModuleHelpers.pat_expectation),
   guide: option(Typ.t),
   at_binder: list((string, Typ.t)),
 };
