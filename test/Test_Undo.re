@@ -1209,6 +1209,52 @@ let tests = (
       }),
     ),
     test_case(
+      "undo and redo restore the timeline preview with the program",
+      `Quick,
+      () => {
+        let original = apply(mk_model(), insert("1"));
+        let preview =
+          assistant(
+            LoadTimelineSegment(
+              Haz3lcore.AgentToolResult.segment_of_text("2"),
+              0,
+            ),
+          );
+        let viewing = apply(original, preview);
+        let back = apply(viewing, undo);
+        check(string, "original program", "1", text_of(back));
+        let agent = scratchpad_of(back).agent;
+        check(
+          bool,
+          "no restore button",
+          true,
+          Option.is_none(agent.restore_editor_state),
+        );
+        check(
+          option(int),
+          "no active node",
+          None,
+          agent.active_timeline_node,
+        );
+        let again = apply(back, redo);
+        check(string, "preview", "2", text_of(again));
+        let restored = apply(again, assistant(RestoreOriginal));
+        let revisited = apply(restored, undo);
+        check(
+          option(int),
+          "active node",
+          Some(0),
+          scratchpad_of(revisited).agent.active_timeline_node,
+        );
+        check(
+          string,
+          "restore still works",
+          "1",
+          text_of(apply(revisited, assistant(RestoreOriginal))),
+        );
+      },
+    ),
+    test_case(
       "an edit by the assistant is undoable",
       `Quick,
       () => {

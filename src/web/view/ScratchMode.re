@@ -103,6 +103,18 @@ module Model = {
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
 
+  /* The selected timeline node and Restore Original target describe the
+     program being previewed, even though the chat stays live. */
+  let with_preview = (~from: Agent.Model.t, agent: Agent.Model.t) =>
+    phys_equal(from.restore_editor_state, agent.restore_editor_state)
+    && phys_equal(from.active_timeline_node, agent.active_timeline_node)
+      ? agent
+      : {
+        ...agent,
+        restore_editor_state: from.restore_editor_state,
+        active_timeline_node: from.active_timeline_node,
+      };
+
   /* No conversation in a program snapshot. A shared placeholder keeps the
      editor shape that calculate and the history cache pass both use. */
   let no_chats = lazy(Agent.Utils.init());
@@ -116,7 +128,7 @@ module Model = {
             kind:
               Code({
                 ...c,
-                agent: Lazy.force(no_chats),
+                agent: with_preview(~from=c.agent, Lazy.force(no_chats)),
               }),
           }
         | Drv(_) => s
@@ -483,7 +495,8 @@ module Persist = {
       switch (s.dormant, s.kind) {
       | (true, Code(_))
       | (_, Drv(_)) => s
-      | (false, Code({ editor, _ })) =>
+      | (false, Code({ editor, agent: preview })) =>
+        let with_preview = Model.with_preview(~from=preview);
         let put = agent =>
           Scratchpad.{
             ...s,
@@ -495,17 +508,22 @@ module Persist = {
           };
         switch (removed, current) {
         | (Some((name, p)), _) when String.equal(name, s.name) =>
-          put(Agent.Persistent.unpersist(p))
+          put(with_preview(Agent.Persistent.unpersist(p)))
         | (_, Some({ kind: Code(c), dormant: false, _ } as slide)) =>
           /* Reuse the live slide so save_left skips untouched editors. */
-          phys_equal(c.editor, editor) && String.equal(s.name, slide.name)
-            ? slide : put(c.agent)
+          let agent = with_preview(c.agent);
+          phys_equal(c.editor, editor)
+          && phys_equal(agent, c.agent)
+          && String.equal(s.name, slide.name)
+            ? slide : put(agent);
         | (_, Some({ kind: Drv(_), _ } | { dormant: true, _ }) | None) =>
           put(
-            switch (load_agent(prefix, s.name)) {
-            | Some(p) => Agent.Persistent.unpersist(p)
-            | None => Agent.Utils.init()
-            },
+            with_preview(
+              switch (load_agent(prefix, s.name)) {
+              | Some(p) => Agent.Persistent.unpersist(p)
+              | None => Agent.Utils.init()
+              },
+            ),
           )
         };
       };
