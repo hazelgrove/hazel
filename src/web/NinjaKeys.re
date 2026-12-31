@@ -77,11 +77,17 @@ let apply_override =
   hotkey: ShortcutAction.hotkey(~overrides, action.id),
 };
 
-/* On non-US layouts the physical Option key the recorder saw may have a
-   different keyCode. Named navigation keys still use hotkeys-js. */
-let option_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
+/* The recorder uses physical keys for Option on a Mac. Literal + and *
+   have to bypass the hotkeys-js pattern parser on every platform. */
+let direct_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
   let key = Key.mk(KeyDown, evt);
-  Key.name_of_code(key.code)
+  let name =
+    switch (key.sys, key.alt, key.key) {
+    | (Mac, Down, _) => Key.name_of_code(key.code)
+    | (_, _, D(("+" | "*") as name)) => Some(name)
+    | (_, _, D(_) | U(_)) => None
+    };
+  name
   |> Option.map(~f=name => {
        ShortcutAction.S.(Js.string(string_of_chord(mods_of(key), name)))
      })
@@ -118,9 +124,8 @@ let data =
     |> List.map(~f=of_contextual_action(~redo_alias))
     |> Array.of_list
     |> Js.array;
-  if (Util.Os.is_mac^) {
-    Js.Unsafe.set(items, "optionChord", Js.wrap_callback(option_chord));
-  };
+  Js.Unsafe.set(items, "mac", Js.bool(Util.Os.is_mac^));
+  Js.Unsafe.set(items, "directChord", Js.wrap_callback(direct_chord));
   Js.Unsafe.inject(items);
 };
 

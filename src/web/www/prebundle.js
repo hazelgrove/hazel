@@ -87,10 +87,13 @@ NinjaKeys.prototype.update = function (changedProperties) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
-      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias]);
+      // A literal + or * would be parsed as a separator or wildcard.
+      // Route these bindings through the same direct match as Option.
+      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias])
+        .map(key => key && /(?:^|\+)[+*]$/.test(key) ? '*' : key);
       // hotkeys-js runs wildcard listeners before matching by keyCode.
       // When Option has a physical name, only that name may run an action.
-      if (this.data.optionChord) keys.push('*');
+      if (this.data.mac) keys.push('*');
       for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
@@ -100,8 +103,8 @@ NinjaKeys.prototype.update = function (changedProperties) {
           if (this.visible || handledShortcuts.has(event)) return;
           let chord = hotkey;
           if (hotkey === '*') {
-            if (!event.altKey) return;
-            chord = this.data.optionChord?.(event);
+            if (!event.altKey && event.key !== '+' && event.key !== '*') return;
+            chord = this.data.directChord?.(event);
             if (!chord) return;
             handledShortcuts.add(event);
           }

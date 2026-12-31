@@ -928,7 +928,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"*":56, "+":187, Shift:16, "Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1021,6 +1021,44 @@ let default_dispatch = () =>
       )
     );
   });
+
+let literal_punctuation = () =>
+  on(
+    PC,
+    () => {
+      let send = browser();
+      let (actions, ran) = page_actions();
+      let overrides = [
+        (A.label(Fold), Some("ctrl+shift+*")),
+        (A.label(Statics), Some("ctrl+shift++")),
+      ];
+      let data = Web.NinjaKeys.data(~overrides, actions);
+      let event = press(~ctrl=true, ~shift=true);
+      List.iter(["Shift", "J"], ~f=key =>
+        dispatch(
+          ~prevented=false,
+          ~overrides,
+          ~event=event(key),
+          send,
+          data,
+          key,
+        )
+      );
+      check(int, "unrelated keys", 0, List.length(ran^));
+      let runs = (key, action) =>
+        reaches_action(
+          ~overrides,
+          ~event=event(key),
+          send,
+          PC,
+          (actions, ran),
+          action,
+          "ctrl+shift+" ++ key,
+        );
+      runs("*", Fold);
+      runs("+", Statics);
+    },
+  );
 
 let recorded_option_runs = () =>
   on(
@@ -1211,6 +1249,7 @@ let tests = [
       ),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
+      test_case("literal plus and asterisk", `Quick, literal_punctuation),
       test_case("one action per key", `Quick, one_action_per_key),
       test_case("Option is for typing", `Quick, option_is_for_typing),
       test_case("print without a command", `Quick, print_without_command),
