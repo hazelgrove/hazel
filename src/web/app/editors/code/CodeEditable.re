@@ -422,6 +422,7 @@ module Selection = {
                      model.editor.state.zipper,
                    ) =>
              Update.Perform(Insert(" "))
+           /* Only Option+Space outside a string needs rewriting here. */
            | _ => Update.Perform(action)
            }
          )
