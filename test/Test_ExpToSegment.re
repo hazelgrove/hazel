@@ -1281,6 +1281,8 @@ let tests = (
           switch (seg) {
           | [Projector({ kind: Fold, model, _ })] =>
             check(string, "fold label", expected_model, model)
+          /* Only a singleton fold projector can supply the label being
+             checked. */
           | _ => Alcotest.fail("expected folded FixF projector")
           };
           let seg =
