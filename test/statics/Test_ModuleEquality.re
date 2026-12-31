@@ -98,18 +98,26 @@ let var_type = (c: Laws.checked, name: string) =>
   Id.Map.to_alist(c.infos)
   |> List.find_map(~f=((_, info: Info.t)) =>
        switch (info) {
-       | InfoExp({ user_term: { term: Var(x), _ }, elab_syn_ty, ctx, _ })
+       | InfoExp({
+           user_term: { term: Var(x), _ },
+           elab_syn_ty,
+           ctx,
+           known,
+           _,
+         })
            when String.equal(x, name) =>
-         Some((ctx, elab_syn_ty))
+         Some((ctx, elab_syn_ty, known))
        /* Only variable occurrences carry the type we inspect. */
        | _ => None
        }
      )
   |> Option.value_exn(~message="missing " ++ name ++ " in\n" ++ c.source);
 
-/* [ty] with a number for each different type of a thing whose name has ended, in
-   the order in which they occur. */
-let hidden_numbered = (ctx, ty: Typ.t): Typ.t => {
+/* [ty], of a thing of which [known] is, with a number for each different type of a thing
+   whose name has ended, in the order in which they occur. One that is a member is called
+   by it, as at the end of a module: a `let` that ends leaves it its hidden name, so
+   `{ module I = M; let v = M.x }` says of v `I.T` or `M.T` by where M ended. */
+let hidden_numbered = (ctx, ty: Typ.t, known): Typ.t => {
   let seen = ref([]);
   let number = ty =>
     switch (
@@ -131,7 +139,9 @@ let hidden_numbered = (ctx, ty: Typ.t): Typ.t => {
         : Typ.fresh(Var(TyVar.of_written(fmt("hidden%d", number(ty)))));
     | _ => TypWalk.map_parts(go, ty)
     };
-  go(Typ.normalize(ctx, ty));
+  Path.of_members(ctx, ~siblings=Ctx.TyVarMap.empty, known, ty)
+  |> Typ.normalize(ctx)
+  |> go;
 };
 
 /* Check two client expressions under [pre]: both must give the same verdict,
@@ -166,13 +176,13 @@ let same_client = (~property, ~limit=?, pre, body_s, body_t) => {
     switch (accept(~property, ~limit?, both)) {
     | None => ()
     | Some(c) =>
-      let (_, ty_s) = var_type(c, "it_s");
-      let (ctx, ty_t) = var_type(c, "it_t");
+      let (_, ty_s, known_s) = var_type(c, "it_s");
+      let (ctx, ty_t, known_t) = var_type(c, "it_t");
       if (!
             Typ.equal_up_to_aliases(
               ctx,
-              hidden_numbered(ctx, ty_s),
-              hidden_numbered(ctx, ty_t),
+              hidden_numbered(ctx, ty_s, known_s),
+              hidden_numbered(ctx, ty_t, known_t),
             )) {
         fail_prop(
           property,
@@ -592,7 +602,8 @@ let prop_order_independent =
      its type definitions) across two separate checks in both orders. */
   let ctx_of_pre = () => {
     let c = Laws.check(pre ++ "let it = 0 in it");
-    fst(var_type(c, "it"));
+    let (ctx, _, _) = var_type(c, "it");
+    ctx;
   };
   let ctx1 = ctx_of_pre();
   let v_fresh = verdict_of(~ctx=ctx1, second);
@@ -3413,9 +3424,30 @@ let law_type_scopes = {
   );
 };
 
+/* A module that ends in a tuple, inside of the module K or around it. */
+let a_scope_in_a_tuple =
+  Alcotest.test_case(
+    "A module that ends in a tuple leaves one type, inside or outside",
+    `Quick,
+    () => {
+      let m = body =>
+        "(module M : { type T; let x : T } = { type T = Int; let x = 1 } in "
+        ++ body
+        ++ ")";
+      let members = "{ module I = M; let v = M.x }";
+      same_client(
+        ~property="a scope moved out",
+        "",
+        "({ module K = " ++ m(members) ++ " }, 1)",
+        "(" ++ m("{ module K = " ++ members ++ " }") ++ ", 1)",
+      );
+    },
+  );
+
 let tests = (
   "Module equality laws",
   List.concat([
+    [a_scope_in_a_tuple],
     law_equivalence,
     law_module_strengthening,
     law_congruence,

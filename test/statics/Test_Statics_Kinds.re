@@ -411,8 +411,9 @@ module Gen = {
     };
   };
 
-  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
-     it is written with, and the rest is unknown. */
+  /* A loop at the name itself, as in type T = abs a -> T, is marked
+     there and reads ?. A parameter list has its own mark, leaving the
+     name its written kind. An inner rec R -> R has its own binder too. */
   let loop = (name, rs): decl => {
     let (params, abs) = (
       params(int_bound(2, rs), rs),
@@ -420,11 +421,14 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    let direct = bool(rs);
     {
       name,
       params,
-      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
-      kind: arrows(params, arrows(abs, Unknown)),
+      def: direct ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind:
+        direct && List.is_empty(params)
+          ? Unknown : arrows(params, arrows(abs, Unknown)),
     };
   };
 
@@ -911,6 +915,14 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
         (name, kind),
         ...kinds,
       ]
+    | InfoTPat({
+        user_term: { term: Var(_), _ },
+        marks: [TypOnlyItself(name)],
+        _,
+      }) => [
+        (name, TypKind.Unknown),
+        ...kinds,
+      ]
     /* Only the names of declarations are sought. */
     | _ => kinds
     }
@@ -1390,7 +1402,9 @@ let has_hole =
 
 /* Reusing the recorded kinds must give exactly the same recovery. */
 let check_recorded = (m, info: Info.typ) => {
-  let ty = TypeDecl.close(info.ctx, info.user_term);
+  /* The kind belongs to the closed type in the map. In particular,
+     a definition that only returns to itself has become ? there. */
+  let ty = info.ty;
   let own = Kinding.kind_of_typ(info.ctx, ty);
   if (!TypKind.equal(own, info.typ_kind)) {
     says(
@@ -3145,6 +3159,33 @@ let tests = (
           ],
         );
       },
+    ),
+    Alcotest.test_case(
+      "A rejected type function leaves no arrow kind on the enclosing rec",
+      `Quick,
+      () => {
+        let m =
+          statics(
+            parse_exp(
+              "let x : (rec R -> (rec S -> abs a -> S), Int) = ? in 0",
+            ),
+          );
+        Alcotest.(check(list(string)))(
+          "only the inner definition is rejected",
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
+      },
+    ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "An extended tuple shares its labels but takes each call's argument",
+      "type A(t) = (x=A([t])..y) ... (y=t) in ((?:A(Int)..x), (?:A(Bool)..x))",
+      Some(parse_typ("([Int], [Bool])")),
     ),
     extension_is_explained,
     Alcotest.test_case(

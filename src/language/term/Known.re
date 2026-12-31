@@ -147,13 +147,13 @@ let map_through =
     );
   go;
 };
-let map = (~made=made(), ~f, k) =>
-  map_through(~through=_ => true, ~made, ~f, k);
-let map_members = (~f, k) =>
+let map = (~through=_ => true, ~made=made(), ~f, k) =>
+  map_through(~through, ~made, ~f, k);
+let map_members = (~through=_ => true, ~f, k) =>
   map_through(
     ~through=
       fun
-      | Members(_) => true
+      | Members(_) as parts => through(parts)
       | Nothing
       | Entries(_)
       | Result(_)
@@ -195,7 +195,7 @@ let places_by = (~is_new: ((option(typ), place), parts) => bool, k: t) => {
         )
         |> List.map(~f=((name, k)) => ([name, ...way], k))
       | Members(_)
-      /* No path leads to a part of these. */
+      /* Only a module has a name for itself, by which its types speak of its members. */
       | Nothing
       | Entries(_)
       | Result(_)

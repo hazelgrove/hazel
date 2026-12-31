@@ -10,6 +10,13 @@ let by_first_name = (ctx, path) =>
 /* What is known of the thing [this], as it is known of a thing without a name. */
 let relative = (~this: TyVar.t) =>
   Known.map_members(
+    ~through=
+      parts =>
+        List.mem(
+          TypWalk.mentioned_vars_in_parts(parts),
+          this,
+          ~equal=TyVar.equal,
+        ),
     ~f=
       TypWalk.map_roots(path =>
         switch (path.term) {
@@ -90,6 +97,30 @@ let element_in = (ctx, ty) =>
   | _ => None
   };
 
+/* RULE (the page, §5). An entry with a label is one thing of a thing at P, as a member
+   is: it has the path `P.l`, or that of what it is known to be. One by its position has
+   none, and nor has an entry of a tuple that has no path. [ty]: the tuple's. */
+let entry = (ctx, ty, k: Known.t, i): Known.t => {
+  let it = Known.entry(k, i);
+  switch (k.at, it.at) {
+  | (Some(this), None) =>
+    let label =
+      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      | Prod(entries) =>
+        Option.bind(List.nth(entries, i), ~f=TupleEntry.known_label_name)
+      /* Only tuples have entries. */
+      | _ => None
+      };
+    {
+      ...it,
+      at:
+        Option.map(label, ~f=l => Typ.project(~last=ModuleStep, this, [l])),
+    };
+  | (None, _)
+  | (_, Some(_)) => it
+  };
+};
+
 /* What is known of the parts of a thing of type [ty] that are a [This] of their own,
    in the form that [parts] has: [f] of the type of each, in its scope, and of how to
    find it in what is known of such a thing. */
@@ -111,7 +142,7 @@ let own_parts =
     switch (entries_of(ctx, ty)) {
     | Some(tys) =>
       Known.entries(
-        List.mapi(tys, ~f=(i, ty) => f(ctx, ty, Known.entry(_, i))),
+        List.mapi(tys, ~f=(i, typ) => f(ctx, typ, entry(ctx, ty, _, i))),
       )
     | None => Known.nothing
     }
@@ -551,7 +582,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
           [List.rev(way), ...places_in(way, k)];
         },
       )
-    /* No path leads to a part of these. */
+    /* Only a module has a name for itself, by which its types speak of its members. */
     | Nothing
     | Entries(_)
     | Result(_)
@@ -967,6 +998,12 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     };
   };
   let lost = ref([]);
+  /* Whether the type of what is at [place] has what is [below]. More can be known of a
+     thing than its type says: `B = (M : {})` is M, and has no member. */
+  let has_place = (part, place, below) =>
+    List.for_alli(below, ~f=(i, name) =>
+      has(name, part, place @ List.take(below, i))
+    );
   /* The first place of a thing in the nearest signature that is not a no, as it is
      called there. */
   let nearest = (around, ~typ=?, ~is, path) =>
@@ -974,7 +1011,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       around.namers, ~f=({ at: { part, place, _ }, near, _ } as namer) =>
       Sequence.find_map(places_of(namer, path), ~f=((below, choice)) =>
         Option.bind(name_at(around, namer, ~typ?, below), ~f=name =>
-          switch (and_(choice, () => is(part, place @ below))) {
+          switch (
+            has_place(part, place, below)
+              ? and_(choice, () => is(part, place @ below)) : Is_not
+          ) {
           | Is => Some((near, name))
           | Is_not => None
           | Open => Some((near, hole))
@@ -1163,29 +1203,33 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
    that a type has does not depend on what else the module has. [siblings]: the
    names of the members where [ty] is. */
 let of_members = (ctx, ~siblings, k: Known.t, ty) => {
-  let thing =
-    TypWalk.map_roots(path =>
-      switch (path.term) {
-      | Var(x) =>
-        switch (Ctx.TyVarMap.find(siblings, x)) {
-        | Some(Grammar.ValueRoot(label)) =>
-          Option.value(Known.member(k, label).at, ~default=path)
-        | Some(TypeRoot(_))
-        | None => path
-        }
-      | _ => path
-      }
-    );
-  let own =
-    List.filter_map(Known.first_places(k), ~f=((path, _)) =>
-      switch (path.term) {
-      | Path(Hidden({ name, _ })) => Some(name)
-      | _ => None
-      }
-    );
+  let thing = ty =>
+    List.exists(Typ.free_vars(ty), ~f=Ctx.TyVarMap.mem(siblings))
+      ? TypWalk.map_roots(
+          path =>
+            switch (path.term) {
+            | Var(x) =>
+              switch (Ctx.TyVarMap.find(siblings, x)) {
+              | Some(Grammar.ValueRoot(label)) =>
+                Option.value(Known.member(k, label).at, ~default=path)
+              | Some(TypeRoot(_))
+              | None => path
+              }
+            | _ => path
+            },
+          ty,
+        )
+      : ty;
   let closed = Typ.bind_paths(~siblings);
-  let (in_type, _, _) = naming(ctx, ~own, ~thing, ());
-  closed(in_type(part_in(ctx, closed(ty), k), ty));
+  /* Most types speak of nothing whose name has ended. All that is known of the
+     modules in this one is gone through only for those that do. One that no member is
+     keeps its hidden name. */
+  switch (names(TypWalk.hidden_in(thing(ty)))) {
+  | [] => closed(ty)
+  | [_, ..._] as own =>
+    let (in_type, _, _) = naming(ctx, ~own, ~thing, ());
+    closed(in_type(part_in(ctx, closed(ty), k), ty));
+  };
 };
 
 type lost = {
