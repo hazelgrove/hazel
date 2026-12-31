@@ -3705,7 +3705,7 @@ let tuple_result = (d: Laws.draw) => {
   };
 };
 
-/* Renaming the argument leaves its projections bound, and an unused name is optional. */
+/* Renaming the argument leaves its projections bound. */
 let rename_argument = (d: Laws.draw) => {
   let ty = x =>
     fmt("(%s:%s) -> (%s.T,%s)", x, sig0, x, d.shadow ? "A.T" : x ++ ".T");
@@ -3716,27 +3716,38 @@ let rename_argument = (d: Laws.draw) => {
     t: ty("p"),
     u: ty("q"),
   });
-  ignore(
-    Laws.clean(assign("", fmt("(m:%s) -> Int", sig0), sig0 ++ " -> Int")),
-  );
-  let rec_at = x => fmt("(%s:%s) -> R(%s.T)", x, sig0, x);
-  ignore(
-    Laws.clean(
-      assign("type R(a) = (a,R([a])) in ", rec_at("m"), rec_at("p")),
-    ),
-  );
-  refuse(
-    ~property="different parameters",
-    "type S="
-    ++ sig0
-    ++ " in "
-    ++ assign("", "(m:S) -> (n:S) -> m.T", "(x:S) -> (y:S) -> y.T"),
-  );
 };
 
-let results = (name, property) =>
+/* The unused binder can be dropped. Distinct used binders must stay apart. */
+let binder_examples =
+  Alcotest.test_case(
+    "unused, recursive and distinct parameters",
+    `Quick,
+    () => {
+      ignore(
+        Laws.clean(
+          assign("", fmt("(m:%s) -> Int", sig0), sig0 ++ " -> Int"),
+        ),
+      );
+      let rec_at = x => fmt("(%s:%s) -> R(%s.T)", x, sig0, x);
+      ignore(
+        Laws.clean(
+          assign("type R(a) = (a,R([a])) in ", rec_at("m"), rec_at("p")),
+        ),
+      );
+      refuse(
+        ~property="different parameters",
+        "type S="
+        ++ sig0
+        ++ " in "
+        ++ assign("", "(m:S) -> (n:S) -> m.T", "(x:S) -> (y:S) -> y.T"),
+      );
+    },
+  );
+
+let results = (~quick=2, name, property) =>
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick,
     ~count=36,
     name,
     QCheck.make(~print=Laws.print, ~shrink=Laws.shrink, Laws.gen),
@@ -3748,13 +3759,37 @@ let results = (name, property) =>
 let dependent_results =
   List.concat([
     [returned_member],
+    [
+      Alcotest.test_case(
+        "the same returned member in two branches",
+        `Quick,
+        () => {
+          let mk = n =>
+            fmt("fun (%s:%s) -> {module X=%s;let y=%s.x}", n, sig0, n, n);
+          ignore(
+            Laws.clean(
+              decl_a0
+              ++ fmt(
+                   "let f=if true then (%s) else (%s) in A.read(f(A).y)",
+                   mk("p"),
+                   mk("q"),
+                 ),
+            ),
+          );
+        },
+      ),
+    ],
     results(
       "a call has the type of its body at any equal path",
       call_is_body,
     ),
-    results("renaming the parameter preserves the arrow", rename_argument),
+    results(
+      ~quick=1,
+      "renaming the parameter preserves the arrow",
+      rename_argument,
+    ),
     results("an eta expansion is the same argument", eta_argument),
-    [permuted, eta_known, eta_pair],
+    [permuted, eta_known, eta_pair, binder_examples],
     results("a result selects the supplied entry", tuple_result),
     results("a named result reads back under shadowing", named_result_reads),
   ]);

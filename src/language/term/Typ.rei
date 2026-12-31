@@ -356,6 +356,7 @@ let bind_value:
 let domain: (~written: t=?, t, t) => t;
 let under_argument: (Ctx.t, TyVar.t, t, t) => Ctx.t;
 let result_at: (Ctx.t, t, t) => t;
+let known_result: (Ctx.t, option(t), Known.t) => Known.t;
 
 /* The value or abstract type that a signature item binds in the items
    after it. A manifest type gets its binding from its definition. */

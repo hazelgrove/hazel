@@ -127,17 +127,7 @@ let given = (ctx, result, path): Known.t => {
 /* The argument has already been checked. Its entries and their types
    are in parameter order, with the labels inferred there. */
 let call = (ctx, fn: Known.t, argument) => {
-  let result = Known.result_of(fn);
-  let result =
-    switch (Known.parameter(fn)) {
-    | None => result
-    | Some(x) =>
-      let bind = TPat.temp(Var(x));
-      Known.map(result, ~f=p =>
-        List.mem(Typ.free_vars(p), x, ~equal=TyVar.equal)
-          ? Option.map(argument, ~f=a => Typ.subst(a, bind, p)) : Some(p)
-      );
-    };
+  let result = Typ.known_result(ctx, argument, fn);
   given(
     ctx,
     result,
@@ -159,7 +149,13 @@ let entries_of = (ctx, ty) =>
   };
 let result_in = (ctx, ty) =>
   switch (Typ.term_of(Typ.head(ctx, ty))) {
-  | Arrow(_, ty) => Some((ctx, ty))
+  | Arrow(left, ty) =>
+    let inner =
+      switch (TypWalk.parameter(left)) {
+      | Some((x, node, input)) => Typ.under_argument(ctx, x, node, input)
+      | None => ctx
+      };
+    Some((inner, ty));
   | Poly(params, ty) =>
     let (ctx, _, ty) = Typ.under_binder(ctx, params, ty);
     Some((ctx, ty));
@@ -226,7 +222,20 @@ let own_parts =
     | None => Known.nothing
     }
   | Result(parameter, _) =>
-    one(Known.result(~parameter?), result_in, Known.result_of)
+    switch (Typ.term_of(Typ.head(ctx, ty)), parameter) {
+    | (Arrow(left, body), Some(x)) =>
+      let (x, node, input) =
+        Option.value(
+          TypWalk.parameter(left),
+          ~default=(x, Typ.temp(Var(x)), left),
+        );
+      let inner = Typ.under_argument(ctx, x, node, input);
+      Known.result(
+        ~parameter=x,
+        f(inner, body, Typ.known_result(inner, Some(node))),
+      );
+    | _ => one(k => Known.result(k), result_in, Known.result_of)
+    }
   | Elements(_) => one(Known.elements, element_in, Known.element_of)
   /* The members are parts of the module itself. */
   | Members(_)

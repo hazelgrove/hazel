@@ -4859,6 +4859,43 @@ let result_at = (ctx, fn, arg) => {
   };
 };
 
+/* Open a member path of the result in just the same way. A relative
+   reference (This) belongs to the result itself and stays relative. */
+let known_result = (ctx, argument, fn) => {
+  let result = Known.result_of(fn);
+  switch (Known.parameter(fn)) {
+  | None => result
+  | Some(x) =>
+    let at =
+      lazy({
+        let s = Definition.scope(ctx);
+        let argument = Option.bind(argument, ~f=Definition.argument_path(s));
+        (
+          path =>
+            Option.map(
+              argument,
+              ~f=p => {
+                let part =
+                  Part.of_known(~relative=false, ~parameters=[x], path);
+                typ_of(
+                  s,
+                  Definition.result_at(s, At_argument(part, []), p),
+                );
+              },
+            )
+        );
+      });
+    let has = names => List.mem(names, x, ~equal=TyVar.equal);
+    Known.map(
+      result,
+      ~through=parts => has(TypWalk.mentioned_vars_in_parts(parts)),
+      ~f=
+        path =>
+          has(mentioned_vars(path)) ? Lazy.force(at, path) : Some(path),
+    );
+  };
+};
+
 /* The head of the type of a module, where a path stands for one, and else of the
    type itself. */
 let projection_head = (ctx: Ctx.t, path: t): t =>
