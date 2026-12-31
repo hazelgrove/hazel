@@ -54,7 +54,8 @@ async function currentWorkingPR({ github, context }) {
   const { owner, repo } = context.repo;
   if (head.repo?.full_name !== `${owner}/${repo}` || !isWorkingBranch(head.ref)) return;
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-  if (pr.state === 'open' && pr.head.ref === head.ref && pr.head.sha === head.sha) return pr;
+  if (pr.state !== 'open' || pr.head.repo?.full_name !== head.repo.full_name) return;
+  if (pr.head.ref === head.ref && pr.head.sha === head.sha) return pr;
 }
 
 // Deploy publishes under the branch name, not refs/pull/<number>/merge.

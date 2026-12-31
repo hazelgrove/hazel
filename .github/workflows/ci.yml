@@ -23,9 +23,12 @@ on:
 concurrency:
   # A newer push cancels the branch's older run. Queue and dev runs each get
   # their own group, so they are never cancelled or evicted from a pending slot.
+  # Isolate PR retries too. A retry of an old head could otherwise cancel
+  # the current run before the planner can reject the stale event.
   group: >-
     ${{
-    (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
+    (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev'
+     || (github.event_name == 'pull_request' && github.run_attempt > 1))
     && format('ci-{0}', github.run_id)
     || format('ci-{0}', github.ref)
     }}

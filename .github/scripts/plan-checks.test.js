@@ -504,8 +504,9 @@ test('ordinary branches, queue branches, forks and deleted heads get no such cal
 test('a delayed PR event cannot check or deploy a closed or superseded head', async () => {
   for (const current of [
     { state: 'closed' },
-    { head: { ref: 'finish/a', sha: 'head2' } },
-    { head: { ref: 'finish/b', sha: 'head1' } },
+    { head: { ref: 'finish/a', sha: 'head1', repo: null } },
+    { head: { ref: 'finish/a', sha: 'head2', repo: local } },
+    { head: { ref: 'finish/b', sha: 'head1', repo: local } },
   ]) {
     await ignored('finish/a', { current });
   }
