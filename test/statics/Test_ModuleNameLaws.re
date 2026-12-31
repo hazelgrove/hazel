@@ -2349,6 +2349,8 @@ let member_type = c =>
          switch (p.term, Id.Map.find(c.infos, Pat.rep_id(p))) {
          | (Var("x"), Some(InfoPat({ ctx, ty, _ }))) =>
            Some(inspect(ctx, ty))
+         /* The observation is defined only for the variable x with
+            pattern information. No other binder can witness it. */
          | _ => None
          };
        /* The fixture deliberately binds x with a module let. No other
