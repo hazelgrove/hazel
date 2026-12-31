@@ -106,6 +106,20 @@ Tags identify an outside binder and are absent in plain text. Skipping tagged ty
 
 Statics.TypeLoops compared 500 pairs each for symmetry and agreement with normalization and 500 for a reduced head. The test for at most one base type tried 1,828 to get 500. It discards 1,328 (73%) with any error. An unguarded cycle can mean unknown and so agree with several base types. Excluding that is justified. Excluding every error is too broad as a way of selecting cycles. It could discard a new error on a valid projection too. A generator with a known guard in every cycle would let the test require no errors on those cases.
 
+### Casts of polymorphic values
+
+I ran Evaluator.Casts including its slow cases with counters at 42 on the repaired version. The generator made 3,949 attempts to compare 3,000 programs. Its three exclusions in order were as follows.
+
+* `None` from value_of, 476. The reference could not construct a value. Justified for a claim about casting values. It says nothing about the uninhabited or difficult types.
+* `List.is_empty(Test_Statics_Prelude.errors(info_map))` required, 473 excluded. An ill-typed program need not evaluate as intended. Too wide as a test of the checker since introducing a spurious mark would pass. A generator that tracks which steps must check could require success on those steps.
+* `!has_implicit_typfun(elab)` required, zero further exclusions. The reference value language has no type abstractions. Justified for comparing that value. The test could still lose a case to an unexpected insertion anywhere in the program. Count such losses or construct the intended abstraction explicitly.
+
+I counted 522 Applied, 459 Applied_to_two, 514 Applied_unnamed and 1,049 Rebuilt_from_unknown steps in accepted programs. A step that requests reconstruction can still fall back when its value has no suitable payload.
+
+Only 1,419 of the 3,000 demanded the same value back. The first reason that `fits_all` did not demand it was a wrong arity in 178, a label hole in 825, a value that did not fit all types in 336, two types that differed in 44 and the 300-pair reference limit in 198. Of these 1,581 cases, 781 ended in a failed cast and 800 returned values. Values must still fit the last type and retain the types of constructors where the judge recognizes them. The absence of any recognized outcome fails the test.
+
+A wrong arity or incompatible value can justify a failed cast. Accepting any failed cast is too wide. The wrong step could fail or the right step could silently disappear. A label hole anywhere in the definitions also excuses a failure far from the label, even if no step uses it. A limit tells us only that the reference stopped. A stricter law would identify the first operation demanding an incompatible type and compare the failing operation with that site. These counts are for the existing cast generator. I did not change casts or that law.
+
 ## Mistakes tried
 
 I selected ten mistakes before the first run, following the specific limit in the reading instructions. I built one copy with ten switches. One environment value at a time selected a mistake. Seed 42 first. I list the first detector I saw for each change. I used Alcotest `-e` as requested. It printed errors and carried on, so some groups ran beyond the first failure. I interrupted the remaining run after seeing the failures and replayed the suspected loop alone under a limit. I undid the switches with the saved reverse patch.
@@ -147,4 +161,9 @@ All 500 full draws at 42 compared, with 170 rec, 164 abs and 166 poly. The quick
 
 ### A hole cannot turn agreement into disagreement
 
-I kept two_and_one_hole and the independent bounded reference in Test_Statics_TypeEquality. Typ.is_consistent at Typ.re:6628 turns No and Stopped into the same boolean. Asking its underlying Typ.compare retains the reason. Only two stopped searches together can now excuse a missing agreement. At 42 all five exceptions really were stops. This is a narrower claim about the same draws. None of the ten mistakes demonstrates a new failure of this clause. The original premise still depends on Hazel. A minimum count catches a collapse in the number meeting it, and the independent comparison laws above test the premise separately.
+I kept the draws of two_and_one_hole, now called two_with_less, and the independent bounded reference in Test_Statics_TypeEquality. Typ.is_consistent at Typ.re:6628 turns No and Stopped into the same boolean. Asking its underlying Typ.compare retains the reason. Only two stopped searches together can now excuse a missing agreement. At 42 all five exceptions really were stops. This is a narrower claim about the same draws. None of the ten mistakes demonstrates a new failure of this clause. The original premise still depends on Hazel. A minimum count catches a collapse in the number meeting it, and the independent comparison laws above test the premise separately.
+
+
+## Checks on the changes
+
+I ran the three changed laws at seeds 67151 through 67170, including their slow parts. These counts exclude quick repeats. All 10,000 substitutions compared, with 3,296 rec, 3,330 abs and 3,374 poly. All 3,000 constructor pairs compared. Of those, 1,541 had three or four slots, 2,426 changed the arguments and 1,481 used recursive payloads. The family law took up to 0.60 seconds of processor time in isolation at five quick draws. I cut that to three and kept the 150 full draws in the same six parts. I reran the family law at all twenty seeds and the quick counterexamples for the repair and mistake 7. The largest isolated quick sample was then 0.47 seconds.
