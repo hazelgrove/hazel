@@ -696,7 +696,8 @@ let act =
             }
           );
       del_run(z) |> return(Cant_destruct);
-    | _ =>
+    | Local(_)
+    | Line(_) =>
       let comment_join =
         switch (d, settings.indentation_ux, comment_indent_prefix(z)) {
         | (Local(Left, ByChar), true, Some((prefix, spaces, suffix))) =>
