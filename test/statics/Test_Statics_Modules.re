@@ -2852,6 +2852,8 @@ M.x|},
     | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
       String.equal(Language.Typ.pretty_print(ana), "P.U")
       && String.equal(Language.Typ.pretty_print(syn), "Bool")
+    /* Only an expectation mismatch reports the expected and actual types
+       under test. Every other diagnostic must fail this assertion. */
     | _ => false,
   );
 
