@@ -297,7 +297,7 @@ let rec go =
               ~scope,
               ~recursive=?recursive_def(MPat.to_pat(mp), def, def'),
               env,
-              Option.to_list(MPat.name(mp)),
+              Pat.bound_vars(MPat.to_pat(mp)),
               FreeVars.exp(~memo, body),
               rename =>
               in_mpat(memo, normalized, ~scope, ~rename, env, mp)
@@ -596,7 +596,28 @@ and in_mpat =
         term: Asc(p', in_typ(memo, normalized, ~scope, env, t)),
       },
     );
-  | Arguments(_)
+  /* Arguments of a name are desugared (SugaredLet). Those of a hole are an
+     application pattern, as MPat.to_pat gives, whose head binds nothing. */
+  | Arguments(head, arg) =>
+    let (_, head') =
+      in_mpat(memo, normalized, ~scope, ~rename=x => x, env, head);
+    let (env', arg') =
+      in_pat(
+        memo,
+        normalized,
+        ~scope,
+        ~rename,
+        env,
+        env,
+        MPat.parameter(arg),
+      );
+    (
+      env',
+      {
+        ...mp,
+        term: Arguments(head', MPat.parameter(~written=true, arg')),
+      },
+    );
   | TypeParams(_)
   | Invalid(_)
   | EmptyHole

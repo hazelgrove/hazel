@@ -206,7 +206,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               add(exp(~memo?, def));
               add(
                 remove_vars(
-                  Option.to_list(MPat.name(mp)),
+                  Pat.bound_vars(MPat.to_pat(mp)),
                   exp(~memo?, body),
                 ),
               );

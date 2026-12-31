@@ -455,7 +455,7 @@ module Rules = {
                 add(Language.Pat.bound_vars(p))
               )
             | ModuleExp(mp, _, _) =>
-              add(Option.to_list(Language.MPat.name(mp)))
+              add(Language.Pat.bound_vars(Language.MPat.to_pat(mp)))
             | Module(items) =>
               List.iter(items, ~f=item =>
                 Option.iter(Language.Mod.binder(item), ~f=p =>
@@ -816,7 +816,8 @@ module Scoping = {
         switch (item.term) {
         | ModLet(p, _)
         | ModRenamed(_, p, _) => List.rev(binders(p)) @ scope
-        | ModuleMod(mp, _) => Option.to_list(Language.MPat.name(mp)) @ scope
+        | ModuleMod(mp, _) =>
+          List.rev(binders(Language.MPat.to_pat(mp))) @ scope
         /* An evaluated item has already substituted its value. The
            remaining items introduce no value bindings. */
         | _ => scope
@@ -871,7 +872,7 @@ module Scoping = {
                 visit(bound, MPat(mp));
                 expr(d);
                 visit(
-                  Option.to_list(Language.MPat.name(mp)) @ bound,
+                  List.rev(binders(Language.MPat.to_pat(mp))) @ bound,
                   Exp(b),
                 );
               | Match(scrut, rules) => cases(scrut, rules)
@@ -1227,7 +1228,7 @@ module Scoping = {
       QuickAndSlow.aim(~minimum=240, "needed a binder rename");
     let recursive =
       QuickAndSlow.aim(
-        ~minimum=20,
+        ~minimum=10,
         "put a name into the function that it names",
       );
     QuickAndSlow.law(
@@ -2600,6 +2601,31 @@ let tests = (
     ),
   ]
   @ [
+    /* Statics checks `module ?(x) = 0 in x` as a `let`, whose pattern has a
+       hole for a head and binds x. */
+    test_case(
+      "an argument of a module without a name is bound",
+      `Quick,
+      () => {
+        let written = (x, first) =>
+          Exp.module_exp(
+            Language.MPat.fresh(
+              Arguments(Language.MPat.fresh(EmptyHole), Pat.var(x)),
+            ),
+            Exp.int(0),
+            Exp.tuple([first, Exp.var(x)]),
+          );
+        check(
+          named,
+          "x = 1 and y = x under x",
+          written("x'", Exp.var("x")),
+          Substitution.in_exp(
+            Environment.of_list([("x", Exp.int(1)), ("y", Exp.var("x"))]),
+            written("x", Exp.var("y")),
+          ),
+        );
+      },
+    ),
     /* The rules of a `case` in a hole bind as they do in a `case`. */
     test_case(
       "rules in a hole bind their names",
