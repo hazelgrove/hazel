@@ -357,6 +357,12 @@ let transpose = (z: t, ~root): option(t) =>
             || quoted
             && !Token.is_string_or_comment(next)) {
           None;
+        } else if (next == t) {
+          /* Retyping an unchanged operator would retire its probe. */
+          Move.by_char(
+            Right,
+            z,
+          );
         } else if (!quoted
                    && (
                      !Form.is_potential_token(next)

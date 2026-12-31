@@ -699,6 +699,22 @@ let tests = (
         )
       )
     ),
+    Alcotest.test_case(
+      "transpose keeps the probed equality operator",
+      `Quick,
+      () => {
+        let z = Test_Editing.parse_text("^^probe(==)");
+        let (z, _, _) = List.hd_exn(interiors(z));
+        let before = pieces(z);
+        let after = Test_Editing.perform(z, [Transpose]);
+        Alcotest.(check(string))(
+          "caret",
+          "==¦",
+          Test_Editing.text_at_caret(after),
+        );
+        Alcotest.(check(bool))("same IDs", true, pieces(after) == before);
+      },
+    ),
     split_float,
     Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
       Array.iter(loaded, ~f=s =>
