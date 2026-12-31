@@ -6,14 +6,14 @@ open Util;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cells = {
     prelude: CellEditor.Model.t,
     lemmas: CellEditor.Model.t,
     theorem: CellEditor.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
@@ -26,7 +26,7 @@ module Model = {
     editing_prompt: false,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     title: string,
@@ -37,7 +37,7 @@ module Model = {
     editing_flags,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     lemmas: CellEditor.Model.persistent,
     theorem: EvalResult.Model.persistent,
@@ -117,12 +117,29 @@ module Model = {
     (Some("Lemmas"), [model.cells.lemmas.editor]),
     (Some("Theorem"), [model.cells.theorem.editor]),
   ];
+
+  /* That the lemmas change what the goal means */
+  let redefinitions = (model: t): option(list(Redefinitions.part)) => {
+    let { term: scratch, info_map, _ }: CachedStatics.t =
+      model.cells.lemmas.editor.statics;
+    Redefinitions.message(
+      ~prelude=model.cells.prelude.editor.statics.term,
+      ~scratch,
+      info_map,
+    );
+  };
+};
+
+let stitch = (~prelude, ~lemmas, ~theorem) => {
+  let append = EditorUtil.append_exp(~modules=true);
+  let scratch = append(prelude, lemmas);
+  (scratch, append(scratch, theorem));
 };
 
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -131,7 +148,7 @@ module Update = {
     | UpdateModuleName(string)
     | UpdatePrompt(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Instructor(instructor)
     | Prelude(CellEditor.Update.t)
@@ -316,17 +333,12 @@ module Update = {
       ).
         term;
 
-    let stitched_scratch =
-      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
-    let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
+    let (stitched_scratch, stitched_theorem) =
+      stitch(
+        ~prelude=just_prelude_term,
+        ~lemmas=just_lemmas_term,
+        ~theorem=just_theorem_term,
+      );
 
     // Worker Setup
     let worker_request: ref(list((string, WorkerServer.Request.value))) =
@@ -336,41 +348,69 @@ module Update = {
     };
 
     // Calculate each cell
-    let cells: Model.cells =
-      Model.{
-        prelude:
-          model.cells.prelude
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("prelude")),
-               ~stitch=_ =>
-               just_prelude_term
-             ),
-        lemmas:
-          model.cells.lemmas
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("lemmas")),
-               ~stitch=_ =>
-               stitched_scratch
-             ),
-        theorem:
-          model.cells.theorem
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("theorem")),
-               ~stitch=_ =>
-               stitched_theorem
-             ),
+    let prelude =
+      model.cells.prelude
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("prelude")),
+           ~stitch=_ =>
+           just_prelude_term
+         );
+    let lemmas =
+      model.cells.lemmas
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("lemmas")),
+           ~stitch=_ =>
+           stitched_scratch
+         );
+    let model = {
+      ...model,
+      cells: {
+        ...model.cells,
+        prelude,
+        lemmas,
+      },
+    };
+    let theorem =
+      switch (Model.redefinitions(model)) {
+      | None =>
+        model.cells.theorem
+        |> CellEditor.Update.calculate(
+             ~settings,
+             ~autoprobe_mode,
+             ~is_edited,
+             ~statics_mode,
+             ~queue_worker=Some(queue_worker("theorem")),
+             ~stitch=_ =>
+             stitched_theorem
+           )
+      /* The steps of a proof are looked for again in the goal, and one that is
+         not found is dropped. While the lemmas change what the goal means, the
+         proof stays that of the last lemmas that did not, and only the editor
+         follows the caret. */
+      | Some(_) =>
+        let { editor, result }: CellEditor.Model.t = model.cells.theorem;
+        {
+          editor:
+            CodeEditable.Update.calculate(
+              ~settings,
+              ~autoprobe_mode,
+              ~is_edited,
+              ~statics_mode=Defer,
+              ~stitch=_ => stitched_theorem,
+              ~dynamics=EvalResult.Model.dynamics(result),
+              ~is_dynamic_term=false,
+              editor,
+            ),
+          result,
+        };
       };
 
     // Send to worker
@@ -385,7 +425,7 @@ module Update = {
       };
     EvalRequest.request(
       worker_request^,
-      ~pos_of_key=key => key,
+      ~pos_of_key=Fn.id,
       ~dispatch,
       ~on_timeout=
         List.iter(~f=((key, _)) =>
@@ -395,14 +435,17 @@ module Update = {
 
     {
       ...model,
-      cells,
+      cells: {
+        ...model.cells,
+        theorem,
+      },
     };
   };
 };
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | Prelude(CellEditor.Selection.t)
@@ -544,9 +587,11 @@ module View = {
         ~inject=a => inject(Prelude(a)),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
+        ~lines=true,
         model.cells.prelude,
       );
 
+    let redefinitions = Model.redefinitions(model);
     let lemmas_view =
       CellEditor.View.view(
         ~globals,
@@ -560,7 +605,30 @@ module View = {
           },
         ~inject=a => inject(Lemmas(a)),
         ~result_kind=`NoTheorems,
-        ~caption=CellCommon.caption("Lemmas / Scratch Space"),
+        ~caption=
+          Virtual_dom.Vdom.Node.div([
+            CellCommon.caption("Lemmas / Scratch Space"),
+            ...Option.to_list(redefinitions)
+               |> List.map(~f=message =>
+                    WebUtil.div_c(
+                      "cell-error",
+                      List.map(
+                        message,
+                        ~f=
+                          fun
+                          | Redefinitions.Text(s) =>
+                            Virtual_dom.Vdom.Node.text(s)
+                          /* As a name in the label of a step */
+                          | Code(s) =>
+                            WebUtil.span_c(
+                              "substituted-var",
+                              [Virtual_dom.Vdom.Node.text(s)],
+                            ),
+                      ),
+                    )
+                  ),
+          ]),
+        ~lines=true,
         model.cells.lemmas,
       );
 
@@ -576,15 +644,27 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Theorem(a)),
-        ~result_kind=`JustTheorems,
+        /* The proof is kept, and shown again for the goal as it was. */
+        ~result_kind=
+          Option.is_some(redefinitions) ? `NoResults : `JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
+        ~lines=true,
         model.cells.theorem,
       );
 
     let score_view =
       Grading.score_view(
         Theorems.Model.get_score(model.cells.theorem.result.theorems)
-        |> Option.value(~default=(Float.nan, Float.nan)),
+        |> Option.value(~default=(Float.nan, Float.nan))
+        |> (
+          ((earned, total)) =>
+            switch (redefinitions) {
+            | None => (earned, total)
+            /* There is a theorem to prove, though none is known yet when the
+               page was loaded with these lemmas. */
+            | Some(_) => (0., Float.(total >= 1.) ? total : 1.)
+            }
+        ),
       );
 
     [

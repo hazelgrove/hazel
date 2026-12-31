@@ -50,6 +50,8 @@
 
 .projector.statics .offside {
   display: flex;
+  width: max-content;
+  white-space: nowrap;
   align-items: center;
   justify-content: center;
   gap: 0.6em;
@@ -65,6 +67,11 @@
   font-weight: 700;
   color: var(--main-base);
   filter: brightness(0.9);
+}
+
+.projector.statics .offside .mode:hover {
+  filter: none;
+  color: var(--main-indicated);
 }
 
 .projector.statics.indicated .offside .mode {

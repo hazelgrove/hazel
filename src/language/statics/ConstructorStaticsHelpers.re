@@ -1,16 +1,5 @@
 include StaticsBase;
 
-let free_constructor_syn_ty = (name: Constructor.t): Typ.t =>
-  Sum([
-    ConstructorMap.Variant(
-      name,
-      ConstructorMap.mk_variant_ann(~ids=[Id.invalid], ()),
-      None,
-    ),
-    ConstructorMap.BadEntry(SynTy.unknown_internal()),
-  ])
-  |> Typ.temp;
-
 let syn_marks_match =
     (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
   switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
@@ -21,66 +10,271 @@ let syn_marks_match =
   | Some(ty) => (ty, [])
   };
 
-let ctr_ana_typ =
-    (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
-  Util.OptUtil.Syntax.(
-    /* Normalize the head so an alias for an arrow (or a parenthesized
-       arrow) is recognized as one. */
-    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => None
-      | Some(ty_in) => Some(Arrow(ty_in, ty_out) |> Typ.temp)
-      };
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
-      };
-    }
-  );
+let ctr_ana_typ = (ctx, ana, ctr) =>
+  snd(MatchedTyp.constructor(ctx, ctr, ana));
+
+/* Type-parameter arity of a constructor's schema. A multi-parameter
+   alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
+   length of that tuple. */
+let schema_arity = (ty: Typ.t): int => {
+  let rec go = (ty: Typ.t, n) =>
+    switch (ty.term) {
+    | Poly(b, body) =>
+      let arity = List.length(TPat.binders_of(b));
+      go(body, n + arity);
+    /* Only a `Poly` quantifies, so the count ends at any other type. */
+    | _ => n
+    };
+  go(ty, 0);
 };
 
-let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
-    : (Typ.t, list(Mark.t)) =>
-  switch (ty) {
-  | Some(Some(ty)) => (ty, [])
-  | Some(None) => (
-      free_constructor_syn_ty(name),
-      [Mark.FreeConstructor(name)],
-    )
-  | None =>
-    switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) => (ty, [])
-    | None =>
-      switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
-      | None => (
-          free_constructor_syn_ty(name),
-          [Mark.FreeConstructor(name)],
-        )
-      }
-    }
+/* Build a `TypAp` around `ctor` that supplies `args` as a single
+   tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
+   `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
+   preserves the source constructor's id for probes (opening the probe span
+   before specialization and closing with the specialized `Constructor`).
+   Callers inserting an implicit instantiation give the inner `ctor` an
+   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
+let wrap_typ_param_aps =
+    (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
+    : Exp.t =>
+  switch (args) {
+  | [] => ctor
+  | [arg] => TypAp(ctor, arg) |> rewrap
+  | [_, _, ..._] => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
   };
+
+/* The number of arrows in a constructor's schema: none for a nullary
+   constructor, one for a constructor with a payload. */
+let rec schema_arrows = (ty: Typ.t): int =>
+  switch (ty.term) {
+  | Poly(_, body) => schema_arrows(body)
+  | Arrow(_, out) => 1 + schema_arrows(out)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => 0
+  };
+
+/* The result of the arrow [ty] after at most [arrows] arrows. [ty] is
+   already unfolded toward [owner], as is the result. The bound matters
+   for a recursive arrow, `type T(a) = Int -> T((a, a))`, which has a
+   result for every unrolling, each larger than the last. */
+let rec result_of_arrow_to_owner =
+        (ctx: Ctx.t, ~owner: TyVar.t, ~arrows: int, ty: Typ.t): Typ.t =>
+  switch (ty.term) {
+  | Arrow(_, out) when arrows > 0 =>
+    result_of_arrow_to_owner(
+      ctx,
+      ~owner,
+      ~arrows=arrows - 1,
+      Typ.unfold_to_family(ctx, ~owner, out),
+    )
+  | Arrow(_)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => ty
+  };
+
+let is_poly = (ty: Typ.t): bool =>
+  switch (ty.term) {
+  | Poly(_, _) => true
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
+/* Use the arguments of the owning alias at the result, or an unknown
+   per parameter when nothing is said about them. A constructor expected
+   at a poly type stays polymorphic until explicitly instantiated. */
+let instantiation_args_for = (~allow_poly, ctx: Ctx.t, typ: Typ.t, ana: Typ.t) => {
+  let arity = schema_arity(typ);
+  let fallback = () =>
+    List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
+  switch (Ctx.result_head_name_of(typ)) {
+  | None => allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
+  | Some(owner) =>
+    let ana_head = Typ.unfold_to_family(ctx, ~owner, ana);
+    if (allow_poly && is_poly(ana_head)) {
+      [];
+    } else {
+      let target =
+        result_of_arrow_to_owner(
+          ctx,
+          ~owner,
+          ~arrows=schema_arrows(typ),
+          ana_head,
+        );
+      let (head, args) = Typ.head_and_args(target);
+      /* `T(a, b)` and `T(a)(b)` give the same. */
+      let args = List.concat_map(args, ~f=TypDeferral.slots);
+      switch (Typ.var_of(head)) {
+      | Some(head_name)
+          when TyVar.equal(head_name, owner) && List.length(args) == arity => args
+      | Some(_)
+      | None => fallback()
+      };
+    };
+  };
+};
+
+type resolved = {
+  annotation: Typ.t,
+  type_args: list(Typ.t),
+  typ: Typ.t,
+  marks: list(Mark.t),
+};
+
+/* The declaration and the type at this use come from the same expected
+   sum. Use its declaration to choose a schema. An anonymous sum may
+   supply a type with no declaration in scope, even when another sum
+   declares the same name. */
+let resolve =
+    (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty)
+    : resolved => {
+  let at = (typ, marks) => {
+    annotation: typ,
+    type_args: [],
+    typ,
+    marks,
+  };
+  let free = () =>
+    at(SynTy.unknown_internal(), [Mark.FreeConstructor(name)]);
+  switch (ty) {
+  /* Elaboration already recorded which constructor this was. */
+  | Some(Some(typ)) => at(Typ.resolve_vars(ctx, typ), [])
+  | Some(None) => free()
+  | None =>
+    let (decl, expected) = MatchedTyp.constructor(ctx, name, ana);
+    let entry =
+      switch (decl) {
+      | NotInAna => Ctx.lookup_ctr(ctx, name)
+      | DeclaredInAna(Some(id)) =>
+        List.find(Ctx.lookup_ctrs(ctx, name), ~f=(entry: Ctx.var_entry) =>
+          Id.equal(entry.id, id)
+        )
+      | DeclaredInAna(None) => None
+      };
+    switch (entry, expected) {
+    | (None, None) => free()
+    | (None, Some(typ)) => at(typ, [])
+    | (Some({ typ: schema, _ }), _) =>
+      let syn = Option.value(expected, ~default=schema);
+      switch (schema.term) {
+      /* A pattern already given its type by the scrutinee needs no
+         instantiation. A bare polymorphic pattern gets unknown arguments. */
+      | Poly(binder, body) when allow_poly || is_poly(syn) =>
+        let type_args = instantiation_args_for(~allow_poly, ctx, schema, ana);
+        let binders = TPat.binders_of(binder);
+        let typ =
+          !List.is_empty(type_args)
+          && List.length(type_args) == List.length(binders)
+            ? Typ.subst_many(type_args, binders, body) : syn;
+        {
+          annotation: schema,
+          type_args,
+          typ,
+          marks: [],
+        };
+      /* Only a quantified schema takes arguments. */
+      | _ => at(syn, [])
+      };
+    };
+  };
+};
+
+let declaration_if_unsaid = (ctx, name, ana) =>
+  switch (resolve(ctx, name, ana, None)) {
+  | { annotation, type_args: [_, ..._] as args, _ }
+      when List.for_all(args, ~f=Typ.is_unknown) =>
+    Some(annotation)
+  | { type_args: _, _ } => None
+  };
+
+/* A module name can also be written like a constructor. Use the class
+   resolved by statics before looking up a declaration for display. */
+let typ_if_unsaid = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({
+      cls: Exp(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    })
+  | InfoPat({
+      cls: Pat(Constructor),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      _,
+    }) =>
+    declaration_if_unsaid(ctx, name, ana)
+  /* Only a constructor expression or pattern can be used at unsaid type arguments. */
+  | _ => None
+  };
+
+let exp_typ = (ctx, name, ana, ty) => {
+  let { typ, marks, _ } = resolve(ctx, name, ana, ty);
+  (typ, marks);
+};
+
+let pat_typ = (~is_ap_head, ctx, name, ana, ty) => {
+  let { typ: syn, marks, _ } =
+    resolve(~allow_poly=false, ctx, name, ana, ty);
+  /* Only the head of a constructor application pattern may have an arrow
+     type: a bare constructor pattern matches a value of the sum type, so a
+     constructor that takes an argument needs one here, even when the
+     scrutinee is itself a function (issue 1547). */
+  let missing_arg =
+    !is_ap_head
+    && List.is_empty(marks)
+    && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn));
+  (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
+};

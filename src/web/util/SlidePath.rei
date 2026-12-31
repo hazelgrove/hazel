@@ -21,7 +21,7 @@
  * aside here: both callers identify a slide by its index in the flat list, so
  * a tree would have to carry those indices at its leaves anyway. */
 
-[@deriving (show({with_path: false}), eq)]
+[@deriving (show({ with_path: false }), eq)]
 type t;
 
 /* Parse a name. Segments are trimmed, so spacing around a separator does not
