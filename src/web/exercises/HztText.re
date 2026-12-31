@@ -210,7 +210,8 @@ let settings = (~rel, ~keys, ~switches=[], s) =>
 let number = (~rel, key, (line, value)) =>
   switch (Int.of_string_opt(value)) {
   | Some(n) when n >= 0 && String.for_all(value, ~f=Char.is_digit) => n
-  | _ =>
+  | Some(_)
+  | None =>
     error(
       rel,
       line,
