@@ -8233,25 +8233,34 @@ and resolved_utyp_to_info_map_once =
       TPat.to_written(tp),
       m,
     );
-  /* A node that wraps [t], as [wrap] does its type, and is otherwise it. */
-  let wrapping = (t: Typ.t, wrap: Typ.t => Typ.term, m) =>
+  /* A node that wraps what [inner] is of, as [wrap] does its type, and is otherwise
+     it. [inner] was found with what is expected here (expects_inside). */
+  let expects_inside =
+    switch (expects) {
+    | TypeExpected
+    | AnyKindExpected
+    | ProductExpected
+    | EntryExpected
+    | ProjectionExpected => expects
+    | VariantExpected(_)
+    | ConstructorExpected(_) => TypeExpected
+    };
+  let wrapping = (inner: Info.typ, wrap: Typ.t => Typ.term, m) =>
     switch (expects) {
     | TypeExpected
     | AnyKindExpected
     | ProductExpected =>
-      let (inner, m) = go(~expects, t, m);
       add_with_status(
         ~co_ctx=inner.co_ctx,
         ~ty=wrap(inner.ty) |> rewrap,
         ~marks=inner.marks,
         ~message=inner.message,
         m,
-      );
+      )
     | EntryExpected
     | ProjectionExpected =>
       /* What is wrong with the left of a path is said once, on what is
          wrapped. A wrapper around a broken type is itself a parse failure. */
-      let (inner, m) = go(~expects, t, m);
       let ty = wrap(inner.ty) |> rewrap;
       add_with_status(
         ~co_ctx=inner.co_ctx,
@@ -8278,163 +8287,13 @@ and resolved_utyp_to_info_map_once =
          variants; analyze the inner type as a normal type and let
          `status_for_node` report `TypWantConstructorFoundType` on the
          wrapper. */
-      let (inner, m) = go(t, m);
-      add(~co_ctx=inner.co_ctx, ~ty=wrap(inner.ty) |> rewrap, m);
+      add(~co_ctx=inner.co_ctx, ~ty=wrap(inner.ty) |> rewrap, m)
     };
-  switch (term) {
-  /* Whatever the form: only this node's type can be read (see
-     any_to_info_map), and closing it at once gives what the walk below
-     builds. */
-  | _ when only_type =>
-    add_with_status(
-      ~co_ctx=CoCtx.empty,
-      ~ty=TypeDecl.close(ctx, utyp),
-      ~marks=[],
-      ~message=None,
-      m,
-    )
-  /* The elaboration can hold a type solely for constructor lookup.
-     A stranded prefix of the same shape has an operator lexeme. */
-  | Unknown(Hole(MultiHole([Typ(_)])))
-      when Option.is_none(utyp.annotation.lexeme) =>
-    add_with_status(
-      ~co_ctx=CoCtx.empty,
-      ~ty=utyp,
-      ~marks=[],
-      ~message=None,
-      m,
-    )
-  | Unknown(Hole(MultiHole(tms))) =>
-    let (co_ctxs, _, m) =
-      multi(
-        ~only_type,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        publish(m),
-        tms,
-      );
-    add(~co_ctx=CoCtx.union(co_ctxs), ~ty=utyp, m);
-  | Unknown(_)
-  | DrvQuoteTy(_)
-  | Atom(_)
-  | Label(_)
-  /* Names are resolved in this function's status rules */
-  | TypeMember(_) => leaf(~ty=utyp, m)
-  | Var(name) =>
-    /* Only the root of a path can name a value. */
-    let co_ctx =
-      switch (expects) {
-      | ProjectionExpected =>
-        ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp), name)
-      | TypeExpected
-      | AnyKindExpected
-      | ProductExpected
-      | EntryExpected
-      | ConstructorExpected(_)
-      | VariantExpected(_) => CoCtx.empty
-      };
-    add(~co_ctx, ~ty=utyp, m);
-  | List(t) =>
-    let (t, m) = go(t, m);
-    add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
-  | Parens(t) => wrapping(t, t => Parens(t), m)
-  | Projector(d, t) => wrapping(t, t => Projector(d, t), m)
-  | Arrow(t1, t2) =>
-    let (t1, m) = go(t1, m);
-    let (t2, m) = go(t2, m);
-    add(
-      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
-      ~ty=Arrow(t1.ty, t2.ty) |> rewrap,
-      m,
-    );
-  | TypParamAp(t1, t2) =>
-    /* The callee `t1` isn't in `TypeExpected` position — its kind
-       is constrained by the enclosing `TypParamAp`, not required
-       to be `Type`. Recurse with `AnyKindExpected` so `t1` and any
-       parenthesized/projected callee inside it don't get spurious
-       `TypKindMismatch` marks, then show a "has kind …" summary
-       on `t1` when it has no marks. */
-    let (fn_info, m) = go(~expects=AnyKindExpected, t1, m);
-    let fn_kind = fn_info.typ_kind;
-    let m =
-      List.is_empty(fn_info.marks)
-        ? add_info(
-            Typ.info_ids(t1),
-            InfoTyp({
-              ...fn_info,
-              message: Some(Message.TypOk(Message.Kind(fn_kind))),
-            }),
-            m,
-          )
-        : m;
-    let (arg_info, m) = go(t2, m);
-    /* A deferred slot (`_`) is None: it has no kind of its own to
-       check, and makes the application a type function. */
-    let slot_kinds =
-      List.map(TypDeferral.slots(t2), ~f=slot =>
-        TypDeferral.is_deferral(slot)
-          ? None
-          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
-      );
-    /* Even when ill-kinded, the application has the kind its callee and
-       arity give it, or an unknown kind: it or its argument carries the
-       mark, so `Result(Option, _)(Int)` is not marked again. */
-    add(
-      ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
-      ~ty=TypParamAp(fn_info.ty, arg_info.ty) |> rewrap,
-      ~ap_kinds=(fn_kind, slot_kinds),
-      m,
-    );
-  | TypTuple(ts) =>
-    /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the
-       node itself is checked at its parent's site. Recurse so each
-       element gets its own kind info. */
-    let (ts, m) = map_m(t => go(t), ts, m);
-    add(
-      ~co_ctx=CoCtx.union(List.map(ts, ~f=(t: Info.typ) => t.co_ctx)),
-      ~ty=TypTuple(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
-      m,
-    );
-  | Prod(ts) =>
-    let has_repeated_label = TupleEntry.has_repeated_label(ts);
-    let (m, entries) =
-      List.fold_map(
-        ts,
-        ~init=m,
-        ~f=(m, entry: TupleEntry.t(Typ.t)) => {
-          let (label_co_ctx, m) =
-            switch (entry) {
-            | Labeled(_, l, _) =>
-              entry_label_to_info_map(
-                ~pending,
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                ~expected_labels=None,
-                ~is_repeated=has_repeated_label(entry),
-                l,
-                m,
-              )
-              |> (((co_ctx, _, m)) => (co_ctx, m))
-            | Unlabeled(_) => (CoCtx.empty, m)
-            };
-          let (t, m) = go(TupleEntry.value(entry), m);
-          (
-            m,
-            (
-              CoCtx.union([label_co_ctx, t.co_ctx]),
-              TupleEntry.map(_ => t.ty, entry),
-            ),
-          );
-        },
-      );
-    let (co_ctxs, entries) = List.unzip(entries);
-    add(
-      ~co_ctx=CoCtx.union(co_ctxs),
-      ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
-      m,
-    );
-  | Path(Hidden(_) | This | Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) =>
+  /* The forms with much to say have functions of their own, as `wrapping` has: in
+     JavaScript the names of every case are in the frame of this function, which
+     is on the stack once for each level of a type. */
+  /* A path that is no selection. */
+  let of_other_path = m => {
     let invalid = (t, m) =>
       add_with_status(
         ~utyp=t,
@@ -8500,8 +8359,9 @@ and resolved_utyp_to_info_map_once =
       );
     | _ => invalid(utyp, m)
     };
-  | Path(Select(t, _, label))
-  | ProdProjection(t, label) =>
+  };
+  /* An entry, a type or a module of [t]. */
+  let of_selection = (t: Typ.t, label: Label.t, m) => {
     /* A single dot fixes the namespace. If there is only a type,
        read it for the diagnostic without silently selecting from it. */
     let (receiver, wrong_dot, t) =
@@ -8670,127 +8530,9 @@ and resolved_utyp_to_info_map_once =
     } else {
       add(~co_ctx, ~ty=Typ.reproject(utyp, t.ty, label), m);
     };
-  | ProdExtension(t1, t2) =>
-    let (t1, m) = go(~expects=ProductExpected, t1, m);
-    let (t2, m) = go(~expects=ProductExpected, t2, m);
-    add(
-      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
-      ~ty=ProdExtension(t1.ty, t2.ty) |> rewrap,
-      m,
-    );
-  | Deferral =>
-    /* It stands for the type argument supplied later, of kind `Type`. */
-    add_with_status(
-      ~co_ctx=CoCtx.empty,
-      ~ty=utyp,
-      ~marks=[],
-      ~message=Some(Message.TypOk(Message.Kind(TypKind.Type))),
-      m,
-    )
-  | Sum(variants) =>
-    let (m, _, closed, co_ctxs) =
-      List.fold_left(
-        ~f=
-          variant_to_info_map(
-            ~only_type,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            ~seen,
-            /* A constructor's message can be inspected before
-               the info for the sum, so it too needs a closed type. */
-            ~ty_sum=TypeDecl.close(ctx, utyp),
-          ),
-        ~init=(m, [], [], []),
-        variants,
-      );
-    add(
-      ~co_ctx=CoCtx.union(List.rev(co_ctxs)),
-      ~ty=Sum(List.rev(closed)) |> rewrap,
-      m,
-    );
-  | Poly(utpat, tbody) =>
-    /* `utpat` may be a single binder (`Var`) or `TPat.Tuple([…])`
-       representing `poly a, b, … -> body`. */
-    let (binder, m) = binder_info(utpat, m);
-    let (body, m) = under(utpat, tbody, m);
-    add(
-      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
-      ~ty=Poly(utpat, body.ty) |> rewrap,
-      m,
-    );
-  | TypAbs(utpat, tbody) =>
-    let (binder, m) = binder_info(utpat, m);
-    /* The body may itself be a `TypAbs` (curried alias) or a
-       partial `TypParamAp` whose result is an arrow kind; the
-       outer `TypAbs` already accounts for that extra arrow in
-       its own kind, so don't re-flag it here. */
-    let (body, m) = under(~expects=AnyKindExpected, utpat, tbody, m);
-    add(
-      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
-      ~ty=TypAbs(utpat, body.ty) |> rewrap,
-      m,
-    );
-  | Rec(utpat, tbody) =>
-    /* The body is read with the binder standing for the whole type, closed, so
-       whatever it expands to is closed. */
-    let ty = TypeDecl.close(ctx, utyp);
-    let closed_body =
-      switch (ty.term) {
-      | Rec(_, body) => body
-      /* Closing only changes signatures. */
-      | _ => assert(false)
-      };
-    /* The kind of the body, whatever is expected here: the `rec` is marked
-       if it is not the kind it should have, and its body is not again. Its
-       variable has it too, so it is found before the body is gone through. */
-    let typ_kind = kind(m, ty);
-    let (inside, checked, definition_marks) =
-      switch (TPat.tyvar_of_utpat(utpat)) {
-      | Some(name) =>
-        let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-        let (inside, checked, is_contractive) =
-          Kinding.recursive_body(abstract, utpat, [], typ_kind, closed_body);
-        (
-          inside,
-          Some((abstract, name, checked)),
-          is_contractive ? [] : [Mark.TypOnlyItself(TyVar.written(name))],
-        );
-      | None => (closed_body, None, [])
-      };
-    let ctx_body =
-      switch (TPat.tyvar_of_utpat(utpat)) {
-      | Some(name) =>
-        Typ.bind_named(
-          ctx,
-          ~name,
-          ~typ_kind,
-          TPat.unwrap_parens(utpat),
-          Singleton(Rec(utpat, inside) |> rewrap),
-        )
-      | None => ctx
-      };
-    let (binder, m) = binder_info(~alias_kind=typ_kind, utpat, m);
-    let (body, m) =
-      under(~ctx_body, ~expects=AnyKindExpected, utpat, tbody, m);
-    let m =
-      switch (checked) {
-      | None => m
-      | Some((abstract, name, checked)) =>
-        switch (TypeDecl.needs_entries_of_itself(abstract, name, checked)) {
-        | [] => m
-        | operands => mark_own_entries(publish(m), tbody, operands)
-        }
-      };
-    add(
-      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
-      ~ty=
-        List.is_empty(definition_marks)
-          ? Rec(utpat, body.ty) |> rewrap : Unknown(Internal) |> Typ.temp,
-      ~typ_kind,
-      ~definition_marks,
-      m,
-    );
-  | Sig(s) =>
+  };
+  /* A signature with its items. */
+  let of_signature = (s: Grammar.signature(IdTagged.IdTag.t), m) => {
     /* Written items scope sequentially, each read where the earlier ones
        are bound; a closed item refers to an earlier one by where it is. An
        item that binds nothing is marked where it is written. */
@@ -8873,6 +8615,292 @@ and resolved_utyp_to_info_map_once =
         },
       );
     add(~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
+  };
+  /* A recursive type, by its binder and its body. */
+  let of_recursive = (utpat: TPat.t, tbody: Typ.t, m) => {
+    /* The body is read with the binder standing for the whole type, closed, so
+       whatever it expands to is closed. */
+    let ty = TypeDecl.close(ctx, utyp);
+    let closed_body =
+      switch (ty.term) {
+      | Rec(_, body) => body
+      /* Closing only changes signatures. */
+      | _ => assert(false)
+      };
+    /* The kind of the body, whatever is expected here: the `rec` is marked
+       if it is not the kind it should have, and its body is not again. Its
+       variable has it too, so it is found before the body is gone through. */
+    let typ_kind = kind(m, ty);
+    let (inside, checked, definition_marks) =
+      switch (TPat.tyvar_of_utpat(utpat)) {
+      | Some(name) =>
+        let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
+        let (inside, checked, is_contractive) =
+          Kinding.recursive_body(abstract, utpat, [], typ_kind, closed_body);
+        (
+          inside,
+          Some((abstract, name, checked)),
+          is_contractive ? [] : [Mark.TypOnlyItself(TyVar.written(name))],
+        );
+      | None => (closed_body, None, [])
+      };
+    let ctx_body =
+      switch (TPat.tyvar_of_utpat(utpat)) {
+      | Some(name) =>
+        Typ.bind_named(
+          ctx,
+          ~name,
+          ~typ_kind,
+          TPat.unwrap_parens(utpat),
+          Singleton(Rec(utpat, inside) |> rewrap),
+        )
+      | None => ctx
+      };
+    let (binder, m) = binder_info(~alias_kind=typ_kind, utpat, m);
+    let (body, m) =
+      under(~ctx_body, ~expects=AnyKindExpected, utpat, tbody, m);
+    let m =
+      switch (checked) {
+      | None => m
+      | Some((abstract, name, checked)) =>
+        switch (TypeDecl.needs_entries_of_itself(abstract, name, checked)) {
+        | [] => m
+        | operands => mark_own_entries(publish(m), tbody, operands)
+        }
+      };
+    add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
+      ~ty=
+        List.is_empty(definition_marks)
+          ? Rec(utpat, body.ty) |> rewrap : Unknown(Internal) |> Typ.temp,
+      ~typ_kind,
+      ~definition_marks,
+      m,
+    );
+  };
+  switch (term) {
+  /* Whatever the form: only this node's type can be read (see
+     any_to_info_map), and closing it at once gives what the walk below
+     builds. */
+  | _ when only_type =>
+    add_with_status(
+      ~co_ctx=CoCtx.empty,
+      ~ty=TypeDecl.close(ctx, utyp),
+      ~marks=[],
+      ~message=None,
+      m,
+    )
+  /* The elaboration can hold a type solely for constructor lookup.
+     A stranded prefix of the same shape has an operator lexeme. */
+  | Unknown(Hole(MultiHole([Typ(_)])))
+      when Option.is_none(utyp.annotation.lexeme) =>
+    add_with_status(
+      ~co_ctx=CoCtx.empty,
+      ~ty=utyp,
+      ~marks=[],
+      ~message=None,
+      m,
+    )
+  | Unknown(Hole(MultiHole(tms))) =>
+    let (co_ctxs, _, m) =
+      multi(
+        ~only_type,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        publish(m),
+        tms,
+      );
+    add(~co_ctx=CoCtx.union(co_ctxs), ~ty=utyp, m);
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Atom(_)
+  | Label(_)
+  /* Names are resolved in this function's status rules */
+  | TypeMember(_) => leaf(~ty=utyp, m)
+  | Var(name) =>
+    /* Only the root of a path can name a value. */
+    let co_ctx =
+      switch (expects) {
+      | ProjectionExpected =>
+        ModuleHelpers.root_co_ctx(ctx, ~id=Typ.rep_id(utyp), name)
+      | TypeExpected
+      | AnyKindExpected
+      | ProductExpected
+      | EntryExpected
+      | ConstructorExpected(_)
+      | VariantExpected(_) => CoCtx.empty
+      };
+    add(~co_ctx, ~ty=utyp, m);
+  | List(t) =>
+    let (t, m) = go(t, m);
+    add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
+  | Parens(t) =>
+    let (t, m) = go(~expects=expects_inside, t, m);
+    wrapping(t, t => Parens(t), m);
+  | Projector(d, t) =>
+    let (t, m) = go(~expects=expects_inside, t, m);
+    wrapping(t, t => Projector(d, t), m);
+  | Arrow(t1, t2) =>
+    let (t1, m) = go(t1, m);
+    let (t2, m) = go(t2, m);
+    add(
+      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
+      ~ty=Arrow(t1.ty, t2.ty) |> rewrap,
+      m,
+    );
+  | TypParamAp(t1, t2) =>
+    /* The callee `t1` isn't in `TypeExpected` position — its kind
+       is constrained by the enclosing `TypParamAp`, not required
+       to be `Type`. Recurse with `AnyKindExpected` so `t1` and any
+       parenthesized/projected callee inside it don't get spurious
+       `TypKindMismatch` marks, then show a "has kind …" summary
+       on `t1` when it has no marks. */
+    let (fn_info, m) = go(~expects=AnyKindExpected, t1, m);
+    let fn_kind = fn_info.typ_kind;
+    let m =
+      List.is_empty(fn_info.marks)
+        ? add_info(
+            Typ.info_ids(t1),
+            InfoTyp({
+              ...fn_info,
+              message: Some(Message.TypOk(Message.Kind(fn_kind))),
+            }),
+            m,
+          )
+        : m;
+    let (arg_info, m) = go(t2, m);
+    /* A deferred slot (`_`) is None: it has no kind of its own to
+       check, and makes the application a type function. */
+    let slot_kinds =
+      List.map(TypDeferral.slots(t2), ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? None
+          : Some(Option.value(known(m, slot), ~default=TypKind.Unknown))
+      );
+    /* Even when ill-kinded, the application has the kind its callee and
+       arity give it, or an unknown kind: it or its argument carries the
+       mark, so `Result(Option, _)(Int)` is not marked again. */
+    add(
+      ~co_ctx=CoCtx.union([fn_info.co_ctx, arg_info.co_ctx]),
+      ~ty=TypParamAp(fn_info.ty, arg_info.ty) |> rewrap,
+      ~ap_kinds=(fn_kind, slot_kinds),
+      m,
+    );
+  | TypTuple(ts) =>
+    /* `TypTuple` is the multi-arg bundle in a `TypParamAp`; the
+       node itself is checked at its parent's site. Recurse so each
+       element gets its own kind info. */
+    let (ts, m) = map_m(t => go(t), ts, m);
+    add(
+      ~co_ctx=CoCtx.union(List.map(ts, ~f=(t: Info.typ) => t.co_ctx)),
+      ~ty=TypTuple(List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
+      m,
+    );
+  | Prod(ts) =>
+    let has_repeated_label = TupleEntry.has_repeated_label(ts);
+    let (m, entries) =
+      List.fold_map(
+        ts,
+        ~init=m,
+        ~f=(m, entry: TupleEntry.t(Typ.t)) => {
+          let (label_co_ctx, m) =
+            switch (entry) {
+            | Labeled(_, l, _) =>
+              entry_label_to_info_map(
+                ~pending,
+                ~only_type,
+                ~ctx,
+                ~ancestors=ancestors_inclusive,
+                ~expected_labels=None,
+                ~is_repeated=has_repeated_label(entry),
+                l,
+                m,
+              )
+              |> (((co_ctx, _, m)) => (co_ctx, m))
+            | Unlabeled(_) => (CoCtx.empty, m)
+            };
+          let (t, m) = go(TupleEntry.value(entry), m);
+          (
+            m,
+            (
+              CoCtx.union([label_co_ctx, t.co_ctx]),
+              TupleEntry.map(_ => t.ty, entry),
+            ),
+          );
+        },
+      );
+    let (co_ctxs, entries) = List.unzip(entries);
+    add(
+      ~co_ctx=CoCtx.union(co_ctxs),
+      ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
+      m,
+    );
+  | Path(Hidden(_) | This | Literal(_) | Call(_) | Instantiate(_) | Narrow(_)) =>
+    of_other_path(m)
+  | Path(Select(t, _, label))
+  | ProdProjection(t, label) => of_selection(t, label, m)
+  | ProdExtension(t1, t2) =>
+    let (t1, m) = go(~expects=ProductExpected, t1, m);
+    let (t2, m) = go(~expects=ProductExpected, t2, m);
+    add(
+      ~co_ctx=CoCtx.union([t1.co_ctx, t2.co_ctx]),
+      ~ty=ProdExtension(t1.ty, t2.ty) |> rewrap,
+      m,
+    );
+  | Deferral =>
+    /* It stands for the type argument supplied later, of kind `Type`. */
+    add_with_status(
+      ~co_ctx=CoCtx.empty,
+      ~ty=utyp,
+      ~marks=[],
+      ~message=Some(Message.TypOk(Message.Kind(TypKind.Type))),
+      m,
+    )
+  | Sum(variants) =>
+    let (m, _, closed, co_ctxs) =
+      List.fold_left(
+        ~f=
+          variant_to_info_map(
+            ~only_type,
+            ~ctx,
+            ~ancestors=ancestors_inclusive,
+            ~seen,
+            /* A constructor's message can be inspected before
+               the info for the sum, so it too needs a closed type. */
+            ~ty_sum=TypeDecl.close(ctx, utyp),
+          ),
+        ~init=(m, [], [], []),
+        variants,
+      );
+    add(
+      ~co_ctx=CoCtx.union(List.rev(co_ctxs)),
+      ~ty=Sum(List.rev(closed)) |> rewrap,
+      m,
+    );
+  | Poly(utpat, tbody) =>
+    /* `utpat` may be a single binder (`Var`) or `TPat.Tuple([…])`
+       representing `poly a, b, … -> body`. */
+    let (binder, m) = binder_info(utpat, m);
+    let (body, m) = under(utpat, tbody, m);
+    add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
+      ~ty=Poly(utpat, body.ty) |> rewrap,
+      m,
+    );
+  | TypAbs(utpat, tbody) =>
+    let (binder, m) = binder_info(utpat, m);
+    /* The body may itself be a `TypAbs` (curried alias) or a
+       partial `TypParamAp` whose result is an arrow kind; the
+       outer `TypAbs` already accounts for that extra arrow in
+       its own kind, so don't re-flag it here. */
+    let (body, m) = under(~expects=AnyKindExpected, utpat, tbody, m);
+    add(
+      ~co_ctx=CoCtx.union([binder.co_ctx, body.co_ctx]),
+      ~ty=TypAbs(utpat, body.ty) |> rewrap,
+      m,
+    );
+  | Rec(utpat, tbody) => of_recursive(utpat, tbody, m)
+  | Sig(s) => of_signature(s, m)
   };
 }
 and utpat_to_info_map =
