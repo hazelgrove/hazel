@@ -61,12 +61,20 @@ int main(int argc, char**argv) {
       [v setSelectedRange:NSMakeRange(anchor,0)];
       for (int i=0;i<abs((int)anchor-(int)focus);i++) if(anchor>focus)[v moveLeftAndModifySelection:nil];else [v moveRightAndModifySelection:nil];
       v.trace=[NSMutableArray array];
+      // AppKit shares the kill buffer between cases.
+      BOOL cut=NO;
       for (NSString *key in [c subarrayWithRange:NSMakeRange(1,c.count-1)]) {
         if ([key hasPrefix:@"Type:"]||[key hasPrefix:@"Paste:"]) {
            [v insertText:[key substringFromIndex:([key rangeOfString:@":"].location+1)] replacementRange:v.selectedRange];continue;
         }
+        if ([key isEqualToString:@"Ctrl+y"] && !cut) {
+          fprintf(stderr, "Yank needs a cut in the same case\n");
+          return 1;
+        }
+        NSUInteger length=v.string.length;
         NSEvent *e=keyEvent(key);
         if(argc>2) [v keyDown:e]; else [v interpretKeyEvents:@[e]];
+        if ([key isEqualToString:@"Ctrl+k"] && v.string.length<length) cut=YES;
       }
       NSRange sel=v.selectedRange;
       NSString *value=v.string.copy;

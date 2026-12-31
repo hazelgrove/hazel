@@ -49,6 +49,12 @@ let start = input => {
   let z=Move.to_point(~measured,~goal,z) |> Option.value_exn;
   selected ? Select.to_point(~chunkiness=ByChar,~goal=focus,~measured,z) |> Option.value_exn : z;
 };
+/* Page dispatches these before the editor sees them. */
+let history_key = (sys, k) => {
+  let cmd = Poly.equal(sys, Key.Mac) ? "Meta+" : "Ctrl+";
+  String.equal(k, cmd ++ "z") || String.equal(k, cmd ++ "Shift+z");
+};
+
 let run = () => {
   open Yojson.Safe;
   let inputs = from_file(Sys.getenv_exn("PROBE_INPUT")) |> Util.to_list;
@@ -59,15 +65,20 @@ let run = () => {
     let sys: Key.sys = String.equal(Util.to_string(get("sys")),"Mac") ? Mac:PC;
     Os.is_mac := Poly.equal(sys,Mac);
     let keys = get("keys") |> Util.to_list |> List.map(~f=Util.to_string);
-    let acts = List.filter_map(keys,~f=act(sys));
-    let (before,after) = try({
-      let z = parse(input);
-      let m = Editor.Model.mk(z,~root=Exp);
-      let result = List.fold_left(acts,~f=step,~init=m);
-      (Test_Editing.printer(z), Test_Editing.printer(result.state.zipper))
-    }) { | e => ("ERROR",Exn.to_string(e)) };
-    ("actions", String.concat(~sep=",",List.map(acts,~f=Action.show)),before,after)
+    if (List.exists(keys, ~f=history_key(sys))) {
+      `List([`String("unsupported page history"), `String(input), `Null]);
+    } else {
+      let acts = List.filter_map(keys,~f=act(sys));
+      let (before,after) = try({
+        let z = parse(input);
+        let m = Editor.Model.mk(z,~root=Exp);
+        let result = List.fold_left(acts,~f=step,~init=m);
+        (Test_Editing.printer(z), Test_Editing.printer(result.state.zipper))
+      }) { | e => ("ERROR",Exn.to_string(e)) };
+      let actions = String.concat(~sep=",",List.map(acts,~f=Action.show));
+      `List([`String(actions), `String(before), `String(after)]);
+    };
   });
-  to_file(Sys.getenv_exn("PROBE_OUTPUT"),`List(List.map(result,~f=((_,a,b,c))=>`List([`String(a),`String(b),`String(c)]))));
+  to_file(Sys.getenv_exn("PROBE_OUTPUT"), `List(result));
 };
 let tests = ("KeyboardProbe", [Alcotest.test_case("fields", `Quick, run)]);

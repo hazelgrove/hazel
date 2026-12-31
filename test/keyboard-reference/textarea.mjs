@@ -69,7 +69,7 @@ function samples() {
   const arrows = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End']
   const keys = ['','Shift+',word,word+'Shift+',...(mac?['Meta+','Meta+Shift+']:[])].flatMap(mod => arrows.map(k=>mod+k))
   keys.push('Backspace','Delete','Shift+Backspace','Shift+Delete',word+'Backspace',word+'Delete',pc+'a','Type:q','Paste:xyz', 'PageUp','PageDown','Shift+PageUp','Shift+PageDown','Escape')
-  if(mac) keys.push('Meta+Backspace','Meta+Delete','Ctrl+Backspace','Ctrl+ArrowLeft','Ctrl+ArrowRight','Ctrl+Alt+b','Ctrl+Alt+f',...Array.from('aebfhdknptvy',k=>'Ctrl+'+k),...Array.from('aebfnpv',k=>'Ctrl+Shift+'+k))
+  if(mac) keys.push('Meta+Backspace','Meta+Delete','Ctrl+Backspace','Ctrl+ArrowLeft','Ctrl+ArrowRight','Ctrl+Alt+b','Ctrl+Alt+f',...Array.from('aebfhdknptv',k=>'Ctrl+'+k),...Array.from('aebfnpv',k=>'Ctrl+Shift+'+k))
   else keys.push('Ctrl+Shift+Backspace','Ctrl+Shift+Delete','Alt+ArrowLeft','Alt+ArrowRight')
   const starts = ['ab\ncde¦fgh\nij','ab\nc§de¦fgh\nij','ab\nc¦de§fgh\nij','abc¦\ndef','abc\n¦def','abc¦','¦abc','a¦bc','ab¦   cd','ab   ¦cd','ab ¦  cd','x+a¦bc','x¦+abc','x+¦abc','abc¦&&xyz','abc&¦&xyz','abc&&¦xyz','ab¦.cd','12.¦56','1¦234','foo¦_bar', '"hi te¦st!"', '#one tw¦o#','abc\nx¦\ndef','a¦bc\nx\ndef','abcdef\nx\nghij¦kl','ab§c\nde¦f','ab¦c\nde§f','ab¦  \nxy','ab¦ + cd','ab   ¦+ cd','ab +¦ cd','ab + ¦cd','ab¦\n\ncd','ab\n¦\ncd','ab\n\n¦cd']
   const cases=starts.flatMap(s=>keys.map(k=>[s,k]))
@@ -79,6 +79,7 @@ function samples() {
   for(const sequence of [['Type:q','Type:r'],['Backspace','Backspace'],['Type:q','ArrowLeft','Type:r'],['Type:q','Backspace'],['Type:q','Type:r','Type: ','Type:s']]) {
     cases.push(['abcd¦',...sequence,pc+'z'],['abcd¦',...sequence,pc+'z',pc+'Shift+z'])
   }
+  if(mac) cases.push(['ab¦cd','Ctrl+k','Ctrl+y'])
   return cases
 }
 try {
@@ -91,7 +92,14 @@ try {
   for (const [input,...keys] of cases) {
     const state=await ev('(()=>{let s='+JSON.stringify(input)+', p=s.indexOf("¦"),a=s.indexOf("§");t.value=s.replace(/[¦§]/g,"");if(a===-1)a=p;else if(a<p)p--;else a--;t.setSelectionRange(Math.min(a,p),Math.max(a,p),a>p?"backward":"forward");return t.value})()')
     const method=[]
-    for(const k of keys) method.push(await press(k))
+    // The kill buffer outlives a textarea reset. Require a cut in this case.
+    let cut = false
+    for(const k of keys) {
+      if(mac && k==='Ctrl+y' && !cut) throw Error('Yank needs a cut in the same case')
+      const length = mac && k==='Ctrl+k' ? await ev('t.value.length') : 0
+      method.push(await press(k))
+      if(length && await ev('t.value.length') < length) cut = true
+    }
     const [v,i,j,dir] = await ev('[t.value,t.selectionStart,t.selectionEnd,t.selectionDirection]')
     const output=v.slice(0,i)+(i===j?'¦':(dir==='backward'?'¦':'§')+v.slice(i,j)+(dir==='backward'?'§':'¦'))+v.slice(j)
     rows.push({input,keys,output,method})
