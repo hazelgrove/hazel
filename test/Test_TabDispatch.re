@@ -585,6 +585,8 @@ let padding_tests =
     padding_case("{¦", "}", "{¦}"),
     padding_case("if true then 1¦", " else ?", "if true then 1 else ¦?"),
     padding_case("fun x¦", " -> ?", "fun x -> ¦?"),
+    padding_case("if ¿ then a¦", " else ?", "if ¦? then a else ?"),
+    padding_case("if ? then a¦", " else ?", "if ? then a else ¦?"),
     padding_case("if true then ? ¦", "else ?", "if true then ? else ¦?"),
     padding_case(
       "let x = 1¦\nlet y = 2 in y",

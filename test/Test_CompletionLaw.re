@@ -414,9 +414,11 @@ let start = ((), before, key, _clipboard, after) =>
   | _ => ()
   };
 
+let operand = QCheck.Gen.oneof_list(["abc", "x", "1", "true", "a + 2", "?"]);
+
 let scenarios = {
   open QCheck.Gen;
-  let* word = oneof_list(["abc", "x", "1", "true", "a + 2"]);
+  let* word = operand;
   let* s =
     oneof_list([
       "if " ++ word,
@@ -869,6 +871,67 @@ let opener_with_holes =
     },
   );
 
+/* Each input ends at the acceptance site. None means the caret
+   should be at the new end, whatever padding the offer supplies. */
+let caret_cases = {
+  open QCheck.Gen;
+  let* word = operand;
+  let* left =
+    oneof_list([
+      "(",
+      "[",
+      "{",
+      "if ",
+      "let ",
+      "fun ",
+      "case ",
+      "let x = ",
+      "if " ++ word ++ " then ",
+    ]);
+  let* filled = bool;
+  let input = filled ? left ++ word : left;
+  let+ paste = bool;
+  (
+    paste ? [Edit(Paste(input))] : type_keys(input),
+    filled ? None : Some(left),
+  );
+};
+
+/* Tab lands in the first empty place of the completed form, or after
+   the accepted text when every place is filled. */
+let first_empty_place = ((keys, prefix)) => {
+  close_call(
+    keys,
+    (before, after) => {
+      let field = read(after);
+      Alcotest.(check(bool))(
+        "accepted text",
+        true,
+        field.text != read(before).text,
+      );
+      Alcotest.(check(string))(
+        "first empty place: " ++ display(field),
+        Option.value(prefix, ~default=field.text),
+        String.prefix(field.text, field.focus),
+      );
+      Alcotest.(check(int))("no selection", field.focus, field.anchor);
+    },
+  );
+  true;
+};
+
+let caret_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=80,
+    "Tab lands in the first empty place or after the accepted text",
+    QCheck.make(
+      ~print=((keys, _)) => Test_EditSequence.show(keys),
+      caret_cases,
+    ),
+    first_empty_place,
+  );
+
 let caret_examples =
   Alcotest.test_case(
     "Tab fills a condition then the branch",
@@ -899,11 +962,12 @@ let tests = (
     opener_at_caret,
     opener_with_holes,
     caret_examples,
-    ...law(
-         ~cases,
-         ~start,
-         ~kinds=["offer", "tokens", "program", "partner"],
-         "Tab and accept-all keep code and insert the offer where shown",
-       ),
+    ...caret_law
+       @ law(
+           ~cases,
+           ~start,
+           ~kinds=["offer", "tokens", "program", "partner"],
+           "Tab and accept-all keep code and insert the offer where shown",
+         ),
   ],
 );
