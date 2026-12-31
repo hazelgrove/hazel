@@ -593,6 +593,8 @@ let literal_row = (src, a, b, actions) => {
           literal_edit(src, a, b, model, action);
         },
       );
+    /* Only the selection supplies the model used for each edit.
+       Other keys build the source before that snapshot. */
     | _ => ()
     };
   run(
