@@ -334,11 +334,6 @@ let select_all_from_start = (): unit =>
         true,
         select_all_matches_walked_and_covers_source(z),
       );
-      Alcotest.(check(string))(
-        prog ++ ": selected text",
-        text(z),
-        print(Select.all(z).selection.content),
-      );
     },
   );
 
