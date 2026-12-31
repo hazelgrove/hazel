@@ -1370,7 +1370,20 @@ module Mixed = {
       | Project(SetIndicated(_))
           when Selection.is_empty(z.selection) && !fits(v.plain, shown) =>
         Error(Action.Failure.show(Cant_project))
-      | _ => whole()
+      | AdjustIndent(_, AtBoundary)
+      | ApplyCompletion(Next)
+      | Probe(ToggleStatics | StepInto(_) | Pin(_) | RemoveAll)
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | Introduce
+      | Structural(_) => whole()
       };
     };
   };
