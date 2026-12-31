@@ -299,11 +299,8 @@ grow like `n`: the families hold finished programs only.
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 The fit compares successive increases. A final increase of at most 1% counts
-as flat. The preceding increase is the denominator. When it is flat or
-no larger than the two earlier increases combined, a few map comparisons
-or one rotation can dominate the fit. For linear work, the increase from
-`n` to `2n` already exceeds the increase from `n/4` to `n`.
-With five sizes available, the check in those uncertain cases fits
+as flat. If only the preceding increase is flat, dividing by it magnifies small
+changes in map lookup depth. With five sizes available, the check then fits
 every other size (two quadruplings), keeping the exponent of the last
 doubling alone as a lower bound. Where the counts also fall from one size to
 the next by as much as they rose before, only the last doubling counts.
