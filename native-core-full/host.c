@@ -1,5 +1,5 @@
 #include <JavaScriptCore/JavaScript.h>
-#include <CoreFoundation/CoreFoundation.h>
+#include <unicode/ustring.h>
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
@@ -24,11 +24,17 @@ CAMLprim value hazel_strings_init(value program) {
 
 /* Preserve embedded zeroes in both directions. */
 static JSValueRef argument(value s) {
-  CFStringRef cf = CFStringCreateWithBytes(NULL, Bytes_val(s),
-      caml_string_length(s), kCFStringEncodingUTF8, false);
-  if (!cf) caml_failwith("expected UTF-8 in JavaScriptCore adapter");
-  JSStringRef js = JSStringCreateWithCFString(cf);
-  CFRelease(cf);
+  int32_t len = caml_string_length(s), units;
+  UErrorCode status = U_ZERO_ERROR;
+  UChar *buf = malloc((len+1) * sizeof(UChar));
+  if (!buf) caml_raise_out_of_memory();
+  u_strFromUTF8WithSub(buf, len+1, &units, String_val(s), len, 0xfffd, NULL, &status);
+  if (U_FAILURE(status)) {
+    free(buf);
+    caml_failwith("UTF-8 conversion");
+  }
+  JSStringRef js = JSStringCreateWithCharacters(buf, units);
+  free(buf);
   JSValueRef v = JSValueMakeString(ctx, js);
   JSStringRelease(js);
   return v;

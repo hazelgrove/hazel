@@ -5,7 +5,7 @@ import os, re, shutil
 root = Path(os.environ["TMPDIR"]) / "native"
 here = Path(__file__).parent
 root.mkdir(exist_ok=True)
-(root/"dune-project").write_text("(lang dune 3.16)\n(using menhir 2.0)\n")
+(root/"dune-project").write_text("(lang dune 3.17)\n(using menhir 2.0)\n")
 for src in ["src/util", "src/language", "src/menhirParser", "src/haz3lcore", "src/ppx_fuse_fun", "src/docslides", "src/tutorialslides", "src/b2t2", "hazel-programs"]:
     shutil.copytree(src, root/src, dirs_exist_ok=True)
 
@@ -30,8 +30,8 @@ shutil.copy(here/'host.c', root/u)
 shutil.copy(here/'strings.ml.in', root/u/'HostStrings.ml')
 shutil.copy(here/'identity.ml.in', root/u/'Identity.ml')
 replace(u+'dune', '  csv)', '''  csv re unix)
- (foreign_stubs (language c) (names host))
- (c_library_flags -framework JavaScriptCore -framework CoreFoundation)''')
+ (foreign_stubs (language c) (names host) (flags :standard -I/usr/include/webkitgtk-4.1))
+ (c_library_flags -ljavascriptcoregtk-4.1 -licuuc)''')
 replace(u+'Util.re', 'module Aba =', 'module Identity = Identity;\nmodule HostStrings = HostStrings;\nmodule Aba =')
 adapter(u+'PhysMemo.re','''include Identity;
 let find_or_add = (table, key, ~compute) => lookup(table, key, compute);

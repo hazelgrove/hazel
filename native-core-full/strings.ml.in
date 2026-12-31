@@ -1,4 +1,4 @@
-(* Platform operations go to macOS JavaScriptCore. The script is constant.
+(* Platform operations go to JavaScriptCoreGTK. The script is constant.
    User text and patterns are always values. No browser or Node process. *)
 external init : string -> unit = "hazel_strings_init"
 external call : string -> string -> string -> string -> string = "hazel_string_call"
