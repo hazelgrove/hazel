@@ -521,7 +521,8 @@ let resolve = (~overrides, a) => {
   | Some(key) =>
     switch (explicit_owner(~overrides, key)) {
     | Some(owner) when !String.equal(owner, name) => Error((key, owner))
-    | _ => Ok(requested)
+    | None
+    | Some(_) => Ok(requested)
     }
   };
 };
