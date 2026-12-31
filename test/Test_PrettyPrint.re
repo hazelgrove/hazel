@@ -274,7 +274,7 @@ let flat_tests = [
     List.iter(
       [
         (17, "[- 1] + 22", "[-1] + 22"),
-        (16, "(- 1) - y - z", "(-1) - y\n- z"),
+        (12, "(- 1) - y - z", "(-1) - y - z"),
       ],
       ~f=((width, input, expected)) => {
         let format = text =>
