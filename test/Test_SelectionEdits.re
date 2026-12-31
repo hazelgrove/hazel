@@ -935,6 +935,23 @@ let tests = (
     paste_before_probe,
     paste_opens_probe,
     Alcotest.test_case(
+      "Typing a quote across the edge of a comment replaces the selection",
+      `Quick,
+      () => {
+        let at = Test_EditSequence.at;
+        let check = (a, b, expected) => {
+          let after =
+            Test_Editing.perform(
+              Test_Editing.parse_text("1 #abc# 2"),
+              [Select(PointToPoint((at(a), at(b)))), Insert("\"")],
+            );
+          Alcotest.(check(string))("replacement", expected, text(after));
+        };
+        check(1, 4, {|1""#bc# 2|});
+        check(8, 5, {|1 #ab#""2|});
+      },
+    ),
+    Alcotest.test_case(
       "A paste starting in a string normalizes only the code",
       `Quick,
       () => {

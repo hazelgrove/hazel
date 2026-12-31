@@ -813,15 +813,28 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* A partial selection keeps both delimiters, even when it covers one. */
-let literal_range = (z: t) =>
-  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
-  | ([_], (None, None)) => None
-  | ([p], offsets) =>
+/* Only a selection wholly inside one literal can wrap its contents.
+   Across pieces either cut can require restoring a delimiter. */
+let literal_range = (z: t) => {
+  let literal = (p, range) => {
     let* tok = Piece.token_of(p);
-    Token.is_string_or_comment(tok) ? Some((p, tok, offsets)) : None;
-  | _ => None
+    Token.is_string_or_comment(tok) ? Some((p, tok, range)) : None;
   };
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | ([], _)
+  | (_, (None, None)) => None
+  | ([p], (Some(l), Some(r))) => literal(p, Some((l, r)))
+  | ([first, ..._] as pieces, (left, right)) =>
+    let start =
+      Option.bind(left, ~f=_ => literal(Piece.l_shard_of(first), None));
+    switch (start, right) {
+    | (Some(_), _)
+    | (None, None) => start
+    | (None, Some(_)) =>
+      literal(Piece.r_shard_of(List.last_exn(pieces)), None)
+    };
+  };
+};
 
 let is_quote = s =>
   s == "'" || Token.is_string_delim(s) || Token.is_quoted_label_delim(s);
@@ -878,8 +891,8 @@ let try_wrap_selection =
 let wrap_typed = (~auto_indent, ~split_literal, char, z: t, ~root) =>
   switch (literal_range(z)) {
   /* Wrapping the selected delimiter would put it back a second time. */
-  | Some((_, _, (None, _) | (_, None))) => None
-  | Some((p, tok, (Some(l), Some(r)))) =>
+  | Some((_, _, None)) => None
+  | Some((p, tok, Some((l, r)))) =>
     if (Token.closing_stringlit_or_comment(char, tok)) {
       Option.bind(split_literal, ~f=split => split(char, z, ~root));
     } else if (Token.is_quoted_label(tok)) {
