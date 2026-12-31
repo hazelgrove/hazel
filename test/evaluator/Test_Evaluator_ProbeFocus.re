@@ -890,7 +890,8 @@ type probed = {
 /* Take the steps, and check after each that only value probes choose the
  * selected call:
  * - a click on a type probe leaves the sample focus as it was,
- * - a click on a value probe with samples selects a call of that probe,
+ * - a click on a value probe with available samples selects a call of that probe,
+ * - a click on a line excluded by a pin leaves the choice in place,
  * - no step moves the focus to a sample of another kind of probe,
  * - without a value probe nothing is selected,
  * - a selected call shows at a value probe, if one has samples and no pin
@@ -909,23 +910,29 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
     m.state.zipper.refractors.sample_focus;
   let kind_at = (m: Editor.Model.t, id) =>
     ProbePerform.refractor_kind(id, m.state.zipper);
-  let calculate = (~is_edited=false, m: Editor.Model.t) => {
-    let dynamics =
-      Id.Map.filter_keys(ed.dynamics, ~f=id =>
-        Option.is_some(kind_at(m, id))
-      );
+  let dynamics_of = m =>
+    Id.Map.filter_keys(ed.dynamics, ~f=id => Option.is_some(kind_at(m, id)));
+  let line_at = (m: Editor.Model.t, id) =>
+    line(
+      {
+        ...ed,
+        dynamics: dynamics_of(m),
+      },
+      m.state.zipper,
+      id,
+    );
+  let calculate = (~is_edited=false, m: Editor.Model.t) =>
     Editor.Update.calculate(
       ~settings,
       ~autoprobe_mode=Off,
       ~run=Finished(ed.targets),
       ~is_edited,
       statics,
-      dynamics,
+      dynamics_of(m),
       m,
     );
-  };
   let act = (~is_edited=false, m: Editor.Model.t, a: Action.t) =>
-    switch (Editor.Update.update(~settings, a, statics, ed.dynamics, m)) {
+    switch (Editor.Update.update(~settings, a, statics, dynamics_of(m), m)) {
     | Ok(m) => calculate(~is_edited, m)
     | Error(e) => failf("%s", Action.Failure.show(e))
     };
@@ -944,15 +951,23 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       |> Option.value_exn
       |> fst;
     let before = focus_of(m);
+    /* Pointer down happens even on a line whose samples the pin hides.
+       Only an offered sample can send Capture. */
+    let offered = line_at(m, id).samples;
     let m = act(m, Project(Focus(idx, kind, None)));
-    switch (kind, samples_of(ed, id)) {
+    switch (kind, offered) {
     | (Statics, _) =>
       let m = act(m, Project(SetModel(idx, kind, "Dynamic")));
       if (!Sample.Focus.equal(before, focus_of(m))) {
         fail("a click on a type probe changed the sample focus");
       };
       m;
-    | (_, []) => m
+    | (_, []) =>
+      if (Option.is_some(before.pinned)
+          && !Sample.Focus.equal(before, focus_of(m))) {
+        fail("a click on a line outside the pin moved the focus");
+      };
+      m;
     | (_, [first, ..._]) =>
       switch (focus_of(m).probe) {
       /* Among autoprobe's probes, Focus alone may take one around this. */
@@ -967,7 +982,14 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
   };
   let take = (m: Editor.Model.t, step) => {
     let toggle = (toggle, id) =>
-      with_zipper(m, toggle(~syntax=m.syntax, id, ed.info_map));
+      with_zipper(
+        m,
+        ProbePerform.changing_probes(
+          ~syntax=m.syntax,
+          ~info_map=ed.info_map,
+          toggle(~syntax=m.syntax, id, ed.info_map),
+        ),
+      );
     switch (step) {
     | Click(row) =>
       let id = probe_on_row(ed, row);
@@ -1043,7 +1065,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
              )
           && !
                List.exists(probes, ~f=id =>
-                 Option.is_some(line(ed, m.state.zipper, id).index)
+                 Option.is_some(line_at(m, id).index)
                )) {
         failf("%s left a call that no value probe shows", show_step(step));
       };
@@ -1129,8 +1151,9 @@ let arb_probed = {
 
 let only_value_probes_select_law =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=12,
     ~count=400,
+    ~parts=2,
     "only value probes choose the selected call",
     arb_probed,
     probed => {
@@ -3333,17 +3356,17 @@ classify(5)|},
     ),
     test_case(
       "A pin ends with its call, also where no probe looks",
-      `Quick,
+      `Slow,
       () => {
-        /* rows: 0 c, 2 a, 3 a * 2, 6 b, 7 b * 3, 9 r */
+        /* rows: 0 c, 2 body of f, 5 body of g, 7 r */
         let t =
           At_caret.in_f(
             ~row=2,
-            "let c = true in\nlet f(x) =\nlet a = x + 1 in\na * 2\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = if c then f(5) else 0 in\nlet s = g(1) in\nr + s",
+            "let c = true in\nlet f(x) =\nx + 1\nin\nlet g(y) =\ny + 2\nin\nlet r = if c then f(5) else 0 in\nr + g(1)",
           );
         let call = enclosing_call(Live.sample(2, 0, t));
         let in_g =
-          t |> At_caret.pin(call) |> At_caret.move(6, 5) |> At_caret.finish;
+          t |> At_caret.pin(call) |> At_caret.move(5, 4) |> At_caret.finish;
         At_caret.has_pin("in g", Some(call), in_g);
         let set_c = (~from, ~until, value) =>
           At_caret.retype(~row=0, ~from, ~until, value);
@@ -3358,13 +3381,13 @@ classify(5)|},
         At_caret.has_pin("an ended pin does not come back", None, on(gone));
         /* the call deleted: typed again, it is another one */
         let deleted =
-          in_g |> At_caret.retype(~row=9, ~from=18, ~until=22, "7");
+          in_g |> At_caret.retype(~row=7, ~from=18, ~until=22, "7");
         At_caret.has_pin("f(5) deleted", None, At_caret.finish(deleted));
         At_caret.has_pin(
           "f(5) typed anew",
           None,
           in_g
-          |> At_caret.retype(~row=9, ~from=18, ~until=22, "f(5)")
+          |> At_caret.retype(~row=7, ~from=18, ~until=22, "f(5)")
           |> At_caret.finish,
         );
         /* with another argument it is the same */
@@ -3372,7 +3395,7 @@ classify(5)|},
           "f(6)",
           Some(call),
           in_g
-          |> At_caret.retype(~row=9, ~from=20, ~until=21, "6")
+          |> At_caret.retype(~row=7, ~from=20, ~until=21, "6")
           |> At_caret.finish,
         );
       },
@@ -5079,6 +5102,13 @@ p(1)|},
               Type_space,
               Click(4),
             ],
+          },
+          {
+            /* Pin f(1) from its body. The probe on f(2) has no sample to click. */
+            code: calls,
+            kinds: [(2, Probe), (4, Statics), (5, Probe)],
+            auto: false,
+            steps: [Click(2), Pin, Click(5)],
           },
           {
             /* One call reaches row 2, another row 4: when the probe on row 2

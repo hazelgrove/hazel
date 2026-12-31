@@ -1088,8 +1088,7 @@ type pin_step =
   | Pin(int)
   | Unpin
   | Edit_number(int)
-  /* One of the pinned calls typed anew, which is another one. Not where all is
-     probed: a result kept from before has its samples in the call as it was. */
+  /* Retyping an application gives the call a new identity. */
   | Retype_call(int);
 
 /* with calls inside definitions, which a cached definition can hide */
@@ -1174,12 +1173,12 @@ let incremental_matches_fresh_under_a_pin = {
   open QCheck.Gen;
   let index = int_range(0, 999);
   let pin = map(n => Pin(n), index);
-  let step = (~probe_all) =>
+  let step =
     oneof([
       pin,
       return(Unpin),
       map(n => Edit_number(n), index),
-      map(n => probe_all ? Edit_number(n) : Retype_call(n), index),
+      map(n => Retype_call(n), index),
     ]);
   let literal = int_range(1, 3);
   let template =
@@ -1216,15 +1215,13 @@ let incremental_matches_fresh_under_a_pin = {
             String.concat(~sep="; ", List.map(steps, ~f=show_step)),
           ),
       ~shrink=QCheck.Shrink.(triple(nil, nil, list)),
-      bind(bool, probe_all =>
-        triple(
-          program,
-          return(probe_all),
-          map(
-            ((first, rest)) => [Unpin, first, ...rest],
-            pair(pin, list_size(int_range(1, 4), step(~probe_all))),
-          ),
-        )
+      triple(
+        program,
+        bool,
+        map(
+          ((first, rest)) => [Unpin, first, ...rest],
+          pair(pin, list_size(int_range(1, 4), step)),
+        ),
       ),
     );
   QuickAndSlow.law(
