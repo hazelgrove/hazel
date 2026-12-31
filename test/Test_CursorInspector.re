@@ -1407,11 +1407,16 @@ let tests = (
       },
     ),
     test_case(
-      "a projection shows its type at its label, and an entry's label its value's",
+      "a projection shows its type at its label, an entry's label its value's, and a constructor its error",
       `Quick,
       () =>
       List.iter(
         [
+          ("let x : + U = U¦(3) in 1", "U takes no argument"),
+          (
+            "let x : + A = A in case x | A¦(n) => 1 end",
+            "A takes no argument",
+          ),
           ("let p = (a=1, b=(c=\"s\")) in p.a¦", ": Int"),
           ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", ": (c=String)"),
           ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", ": String"),

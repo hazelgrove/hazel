@@ -992,6 +992,178 @@ let member_types = (speed, name, programs) =>
     )
   );
 
+/* A constructor of `+ A + B(Int)` where it is known: that sum is expected of it,
+   or a function that returns the sum, or its declaration is in scope and
+   something else or nothing is expected. */
+type constructor_use = {
+  program: string,
+  /* A, applied to an argument: all of it or a part, in an expression or in a
+     pattern. */
+  extra_arg: bool,
+};
+
+let constructor_use: QCheck.arbitrary(constructor_use) = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (declaration, sum, in_scope) =
+      oneof_list(
+        [
+          ("", "(+ A + B(Int))", false),
+          ("type T = + A + B(Int) in ", "T", true),
+          ("type T(a) = + A + B(a) in ", "T(Int)", true),
+          ("module M = { type T = + A + B(Int) } in ", "M.T", false),
+        ],
+        rs,
+      );
+    let by_sum =
+      List.map(["", "Int -> ", "Int -> Int -> "], ~f=arrows =>
+        " : " ++ arrows ++ sum
+      );
+    let expected =
+      oneof_list(in_scope ? ["", " : Int"] @ by_sum : by_sum, rs);
+    let ctr = oneof_list(["A", "B"], rs);
+    let pattern = oneof_list([ctr, "(" ++ ctr ++ ")"], rs);
+    let head =
+      switch (sum) {
+      | "M.T" when bool(rs) => "M." ++ ctr
+      | "T(Int)" when bool(rs) => ctr ++ "@<Int>"
+      | _ => ctr
+      };
+    let head = oneof_list([head, "(" ++ head ++ ")"], rs);
+    let (in_exp, applied, use) =
+      oneof_list(
+        [
+          (true, false, head),
+          (true, true, head ++ "(1)"),
+          (true, true, head ++ "(_)"),
+          (true, true, head ++ "(1, _)"),
+          (true, true, "1 |> " ++ head),
+          (false, false, pattern),
+          (false, true, pattern ++ "(n)"),
+        ],
+        rs,
+      );
+    {
+      program:
+        declaration
+        ++ (
+          in_exp
+            ? "let x" ++ expected ++ " = " ++ use ++ " in 1"
+            : "fun (x" ++ expected ++ ") -> case x | " ++ use ++ " => 1 end"
+        ),
+      extra_arg: applied && String.equal(ctr, "A"),
+    };
+  };
+  QCheck.make(gen, ~print=({ program, _ }) => program);
+};
+
+/* Leaving out the other variant is independent of the constructor use. */
+let constructor_errors = program =>
+  errors(statics(parse_exp(program)))
+  |> List.concat_map(~f=snd)
+  |> List.filter(~f=mark =>
+       switch (mark) {
+       | Mark.InexhaustiveMatch(_) => false
+       /* Keep every other error, including unrelated failures of the generator. */
+       | _ => true
+       }
+     );
+
+/* A constructor supplied by the scope or the expected sum is defined. */
+let known_constructor_is_defined = marks =>
+  !
+    List.exists(marks, ~f=mark =>
+      equal_mark(mark, FreeConstructor("A"))
+      || equal_mark(mark, FreeConstructor("B"))
+    );
+
+/* An extra argument is the sole error and only an applied A gets it. */
+let exactly_the_extra_argument = (extra_arg, marks) =>
+  extra_arg
+    ? List.equal(equal_mark, marks, [CtrExtraArg("A")])
+    : !
+        List.exists(marks, ~f=mark =>
+          equal_mark(mark, CtrExtraArg("A"))
+          || equal_mark(mark, CtrExtraArg("B"))
+        );
+
+let extra_arguments_are_marked =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "A known constructor is defined and an extra argument is the sole error",
+    constructor_use,
+    ({ program, extra_arg }) => {
+      let marks = constructor_errors(program);
+      let fail = name =>
+        QCheck.Test.fail_reportf(
+          "%s: %s",
+          name,
+          String.concat(~sep="; ", List.map(marks, ~f=Mark.show)),
+        );
+      (
+        known_constructor_is_defined(marks)
+        || fail("known_constructor_is_defined")
+      )
+      && (
+        exactly_the_extra_argument(extra_arg, marks)
+        || fail("exactly_the_extra_argument")
+      );
+    },
+  );
+
+let deferred_constructor = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (prefix, head, sum) =
+      oneof_list(
+        [
+          ("type T(a) = + B(a) in ", "B", "T(Int)"),
+          ("type T(a) = + B(a) in ", "B@<Int>", "T(Int)"),
+          ("module M = { type T(a) = + B(a) } in ", "M.B", "M.T(Int)"),
+        ],
+        rs,
+      );
+    let head =
+      oneof_list(
+        [
+          head,
+          "(" ++ head ++ ")",
+          "^^fold(" ++ head ++ ")",
+          "^^probe(" ++ head ++ ")",
+        ],
+        rs,
+      );
+    let expected =
+      oneof_list(
+        ["Bool -> " ++ sum, "Int -> Bool", "Int -> Int -> " ++ sum],
+        rs,
+      );
+    let program = suffix =>
+      prefix ++ "(" ++ head ++ suffix ++ " : " ++ expected ++ ")";
+    (program(""), program("(_)"));
+  };
+  QCheck.make(~print=snd, gen);
+};
+
+/* Deferring the only payload preserves the bare constructor's mismatch. */
+let deferred_mismatch = ((bare, deferred)) =>
+  switch (constructor_errors(bare)) {
+  | [Mark.ExpectationMismatch(_)] as expected =>
+    List.equal(equal_mark, expected, constructor_errors(deferred))
+    || QCheck.Test.fail_report("deferred_mismatch")
+  | _ => QCheck.Test.fail_report("bare constructor must have one mismatch")
+  };
+
+let deferred_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=60,
+    "Deferring a unary constructor preserves its mismatch",
+    deferred_constructor,
+    deferred_mismatch,
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -1397,5 +1569,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       },
     ),
   ]
+  @ extra_arguments_are_marked
+  @ deferred_law
   @ elaboration_laws,
 );

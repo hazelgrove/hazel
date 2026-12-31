@@ -362,6 +362,7 @@ let kinds = [
   ("TypParseFailure", "? : (Int Int)"),
   ("IsDeferral", "_"),
   ("FreeConstructor", "Nope"),
+  ("CtrExtraArg", "let x : + U = U(3) in 1"),
   (
     "CtrPatMissingArg",
     "type T = + A(Int) + B in fun (x : T) -> case x | A => 1 | B => 2 end",
