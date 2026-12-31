@@ -6881,27 +6881,12 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
   | Secondary(_) => p
   };
 
-/* Display segments must never contain two tile pieces claiming the same
-   (id, shard): Segment.reassemble (run by PrettySegment.format during
-   drawer layout, and by editor init on result views) groups tile pieces
-   BY ID, and duplicated complete tiles make it die with
-   "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
-   tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier).
-
-   Printed VALUES can legitimately embed the same source subterm more than
-   once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths —
-   cf. the pad_ids HACK note above, which only de-dupes ids WITHIN one
-   term's id list, not across sibling subterms). The printer is not the
-   place to enforce evaluator invariants: after printing, freshen every
-   tile whose (id, shard) was already emitted, keeping the FIRST
-   occurrence's id so sample→source linking still works.
-
-   Keying on (id, shard) repeats — not bare id repeats — means a logical
-   tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. A hole is one piece, so it
-   shares its id with no tile and no other hole. */
+/* A single evaluation of `let x = [1] in ^^probe((x,x))` already
+   shares tile ids between the two copies in the sample. Both copies
+   need their own tiles even when the answer is current. Reassembly
+   groups pieces by id. Keep the first occurrence for links to source,
+   and freshen a later tile only if a shard would be printed twice.
+   Distinct shards of a split tile must still share its id. A hole shares its id with no tile or other hole. */
 let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   /* Most tiles are complete. Hash the id just once for all their shards.
      A hole has none. */
