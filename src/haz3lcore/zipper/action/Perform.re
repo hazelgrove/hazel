@@ -400,6 +400,7 @@ let act =
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
+      ~on_manual=?,
       ~root,
       a: Action.t,
       { zipper: z, col_target }: state,
@@ -456,6 +457,7 @@ let act =
                 ~zipper_init=
                   Selection.is_empty(z.selection)
                     ? z : Zipper.normalize_and_destroy_selection(z, ~root),
+                ~on_manual?,
                 clipboard,
               )
         )
@@ -883,13 +885,20 @@ let settle =
       ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
+      ~on_manual=?,
+      ~added_manuals=ref([]),
       ~root,
       a: Action.t,
       z: Zipper.t,
     )
     : Zipper.t => {
   let trigger = z =>
-    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
+    Settle.trigger(
+      ~ci=Indicated.ci_of(was, statics.info_map),
+      ~on_manual?,
+      z,
+      ~root,
+    );
   switch (a) {
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
@@ -913,7 +922,13 @@ let settle =
        surviving tiles. Avoid taking the pasted program apart. */
     switch (was.relatives) {
     | { ancestors: [], siblings: ([] | [Grout(_)], [] | [Grout(_)]) } => z
-    | _ => Reassociate.preserve_ids(~was, `Paste, z)
+    | _ =>
+      Reassociate.preserve_ids(
+        ~was,
+        ~added_manuals=List.rev(added_manuals^),
+        `Paste,
+        z,
+      )
     };
   | _ when !Action.is_edit(a) => z
   | Reparse
@@ -1010,10 +1025,14 @@ let go =
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
+  let added_manuals = ref([]);
+  let on_manual = (id, entry) =>
+    added_manuals := [(id, entry), ...added_manuals^];
   act(
     ~settings,
     ~statics,
     ~syntax,
+    ~on_manual,
     ~root,
     a,
     {
@@ -1022,7 +1041,16 @@ let go =
     },
   )
   |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+       settle(
+         ~grout_id,
+         ~statics,
+         ~was=state.zipper,
+         ~on_manual,
+         ~added_manuals,
+         ~root,
+         a,
+         z',
+       )
        |> reformat
      );
 };

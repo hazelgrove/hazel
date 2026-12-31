@@ -33,6 +33,7 @@ let trigger:
   (
     ~loading: bool=?,
     ~ci: option(Language.Info.t)=?,
+    ~on_manual: (Util.Id.t, Refractors.entry) => unit=?,
     Zipper.t,
     ~root: Sort.t
   ) =>
@@ -48,6 +49,7 @@ let type_text:
     ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~on_manual: (Util.Id.t, Refractors.entry) => unit=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

@@ -191,6 +191,7 @@ let type_keys =
       ~name: string,
       ~root,
       ~last: string,
+      ~on_manual=?,
       z: Zipper.t,
       cs: list(string),
     ) => {
@@ -201,6 +202,7 @@ let type_keys =
         ~loading,
         ~auto_indent=false,
         ~apart=is_apart(~loading, ~last, z, cs),
+        ~on_manual?,
         [String.concat(keys)],
         z,
         ~root,
@@ -615,6 +617,7 @@ let read =
       ~name,
       ~within_budget=() => true,
       ~min_segment_size,
+      ~on_manual=?,
       ~root,
       z,
       str,
@@ -624,7 +627,7 @@ let read =
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~loading, ~name, ~root, ~last, ~on_manual?, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
@@ -701,6 +704,7 @@ let to_zipper =
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
+      ~on_manual=?,
       str: string,
     )
     : option(Zipper.t) => {
@@ -708,7 +712,15 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     );
-  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(
+    ~loading,
+    ~name="to_zipper",
+    ~min_segment_size=1,
+    ~on_manual?,
+    ~root,
+    z,
+    str,
+  )
   |> Result.ok
   |> Option.map(~f=restore);
 };

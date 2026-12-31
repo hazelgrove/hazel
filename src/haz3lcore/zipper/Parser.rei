@@ -21,6 +21,7 @@ let to_zipper:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~zipper_init: Zipper.t=?,
+    ~on_manual: (Util.Id.t, Refractors.entry) => unit=?,
     string
   ) =>
   option(Zipper.t);

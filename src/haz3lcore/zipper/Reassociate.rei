@@ -7,6 +7,7 @@ type t = ZipperBase.t;
 let preserve_ids:
   (
     ~was: t,
+    ~added_manuals: Refractors.RefractorList.t=?,
     [
       | `Paste
       | `Recut

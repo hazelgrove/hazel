@@ -5398,6 +5398,48 @@ let tests = [
       paste_examples,
       joined_names,
       Alcotest.test_case(
+        "closing a trigger before a surviving token keeps each probe on its term",
+        `Quick,
+        () => {
+          let check = (~pin=false, trigger, paste, expected) => {
+            let z =
+              move_to(
+                String.length(trigger),
+                enter(Typed, Zipper.init(), trigger ++ "x"),
+              );
+            let x_id = List.last_exn(reading(Zipper.zip(z)).tokens).tile;
+            let z = pin ? Zipper.add_manual(x_id, Probe, z) : z;
+            let after = paste_at(z, paste);
+            let seg = Zipper.zip(after);
+            check_ids(seg);
+            let x_now = List.last_exn(reading(seg).tokens);
+            Alcotest.(check(string))(
+              trigger ++ "x + " ++ paste,
+              expected,
+              MarkerParse.to_text(after),
+            );
+            Alcotest.(check(bool))(
+              "surviving x keeps its ID",
+              true,
+              Id.equal(x_id, x_now.tile),
+            );
+            Alcotest.(check(bool))(
+              "surviving x keeps its original probe status",
+              pin,
+              Zipper.has_manual(after, x_id),
+            );
+          };
+          check("^^probe(", "y)+", "^^probe(y)+x");
+          check(
+            "^^probe(",
+            "y)",
+            "^^probe(y)" ++ Token.concave_hole_marker ++ "x",
+          );
+          check(~pin=true, "^^statics(", "y)+", "^^statics(y)+^^probe(x)");
+          check(~pin=true, "^^probe(", "y)+", "^^probe(y)+^^probe(x)");
+        },
+      ),
+      Alcotest.test_case(
         "the pasted let and the loose equals have distinct IDs", `Quick, () =>
         ignore(
           paste_preserves_tiles(

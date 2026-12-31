@@ -905,7 +905,7 @@ let outside_paste = (was: t, old) => {
 /* A paste is a single edit. Its intermediate keys may have given the ID
    to another piece ('a(' before 'x') or lost it altogether ('fix ' before
    'x' in '[x]'). Rename all shards together, leaving probes at their IDs. */
-let preserve_ids = (~was: t, edit, z: t): t => {
+let preserve_ids = (~was: t, ~added_manuals=[], edit, z: t): t => {
   let old = Zipper.zip(was);
   if (!List.exists(old, ~f=p => Option.is_some(Piece.is_tile(p)))) {
     z;
@@ -935,7 +935,41 @@ let preserve_ids = (~was: t, edit, z: t): t => {
     } else {
       let rename = id =>
         Option.value(Hashtbl.find(changes, id), ~default=id);
-      Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z);
+      let z =
+        Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z);
+      /* Triggers expanded during the paste may have pinned a refractor onto
+         an ID temporarily borrowed from a surviving tile. Keep pre-existing
+         manuals on `was`'s IDs and move newly added ones with their tile. */
+      let moved =
+        List.filter(added_manuals, ~f=((id, _)) =>
+          Hashtbl.mem(changes, id)
+        );
+      if (List.is_empty(moved)) {
+        z;
+      } else {
+        let z =
+          List.fold(moved, ~init=z, ~f=(z, (id, _)) =>
+            switch (
+              List.Assoc.find(was.refractors.manuals, id, ~equal=Id.equal)
+            ) {
+            | Some(old) =>
+              ZipperBase.add_manual(~model=old.model, id, old.kind, z)
+            | None =>
+              ZipperBase.update_manuals(
+                List.Assoc.remove(_, id, ~equal=Id.equal),
+                z,
+              )
+            }
+          );
+        List.fold(moved, ~init=z, ~f=(z, (id, entry: Refractors.entry)) =>
+          ZipperBase.add_manual(
+            ~model=entry.model,
+            rename(id),
+            entry.kind,
+            z,
+          )
+        );
+      };
     };
   };
 };
