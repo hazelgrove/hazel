@@ -73,7 +73,10 @@ let ctx_after_shared_type =
     "context keeps its signed zero after sharing with the expected type",
     `Quick,
     () => {
-      let ty = proof_of(-0.0);
+      let ty =
+        IdTagged.FreshGrammar.(
+          Typ.unknown(Hole(MultiHole([Exp(Exp.float(-0.0))])))
+        );
       let ctx =
         Ctx.extend(
           Ctx.empty,
