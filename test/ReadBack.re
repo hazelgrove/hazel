@@ -430,8 +430,17 @@ let rec contains_separators = (all, required) =>
     contains_separators(xs, x == y ? ys : required)
   };
 
-let same_characters = (a, b) =>
-  String.equal(String.concat(a), String.concat(b));
+/* Ignore word boundaries except at empty labels. Keep each empty label
+   as its own group, even when two are adjacent. */
+let same_characters = (a, b) => {
+  let runs = words =>
+    words
+    |> List.group(~break=(x, y) =>
+         String.is_empty(x) || String.is_empty(y)
+       )
+    |> List.map(~f=words => String.concat(words));
+  List.equal(String.equal, runs(a), runs(b));
+};
 
 /* Segment.map_deep stops at a projector. Expose its contents as the
    printer does so the gaps inside a fold count too. */

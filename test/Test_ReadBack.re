@@ -328,6 +328,7 @@ let keeps_its_grouping = (typed: string): unit => {
 let separators =
   List.map(
     [
+      ("{a;``b}", "{``;ab}", false),
       ("1;2", "12", false),
       ("{let x=1+\n2}", "{let x=1;+2}", false),
       ("1\n2", "1;2", false),
