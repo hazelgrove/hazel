@@ -4339,6 +4339,87 @@ module Abstract = {
       )
     );
 
+  /* Rebuild two or three levels, optionally inside an unlabeled pair. */
+  let projections = e => {
+    let pair = (x, y, a, b) =>
+      e.d.shadow ? fmt("(%s=%s,%s=%s)", x, a, y, b) : fmt("(%s,%s)", a, b);
+    let nest = pair("a", "b");
+    let call = x => e.d.int_ ? fmt("f(%s,1)", x) : fmt("f(%s)", x);
+    let (args, p, q) =
+      switch (e.d.alias) {
+      | Block => ("m:{let p:P;let q:P}", "m.p", "m.q")
+      | Lift => ("g:Int -> P", "g(1)", "g(2)")
+      | Match => ("g:poly t -> Int -> P", "g@<Int>(1)", "g@<Bool>(1)")
+      | _ => ("p:P,q:P", "p", "q")
+      };
+    let alias = Poly.equal(e.d.alias, Match);
+    let same = alias ? "g@<I>(1)" : p;
+    let (deep, empty) = e.table;
+    let inner = "(c=Int,d=Int)";
+    let ty = deep ? fmt("(a=%s,b=Int)", inner) : inner;
+    let (other, b) =
+      e.d.other_first
+        ? ("P", p ++ ".b") : empty ? ("()", "()") : ("(k=())", "(k=())");
+    let pre =
+      (alias ? "type I=Int in " : "")
+      ++ fmt(
+           "type P=(a=%s,b=%s) in fun (f:%s -> {type T;let x:T},%s) -> ",
+           ty,
+           other,
+           e.d.int_ ? "(P,Int)" : "P",
+           args,
+         );
+    let at = x => x ++ (deep ? ".a.a." : ".a.");
+    let rebuild = (x, l, r) => {
+      let last = pair("c", "d", at(x) ++ l, at(p) ++ r);
+      call(nest(deep ? nest(last, p ++ ".a.b") : last, b));
+    };
+    let mixed = call(nest(same ++ ".a", p ++ ".b"));
+    (
+      pre,
+      call(p),
+      mixed,
+      rebuild(same, "c", "d"),
+      rebuild(p, "d", "c"),
+      rebuild(q, "c", "d"),
+    );
+  };
+
+  /* Replacing a tuple or its parts by all their projections preserves the type. */
+  let same_projections = ((pre, p, mixed, full, _, _)) => {
+    let uses =
+      fmt("let _:%s.T=%s.x in let _:%s.T=%s.x in 0", p, mixed, full, p);
+    ignore(clean(pre ++ uses));
+  };
+
+  /* Swapping two fields of one type or taking one from another tuple changes the type. */
+  let different_projections = ((pre, p, _, _, swapped, changed)) =>
+    List.iter([swapped, changed], ~f=other =>
+      read_mismatch(p ++ ".T", pre ++ fmt("let _:%s.T=%s.x in 0", other, p))
+    );
+
+  /* Any name or spelling of a tuple of units supplies its only value. */
+  let only_argument = e => {
+    let unit = e.d.shadow ? "(k=())" : "((),())";
+    let pre =
+      fmt(
+        "type U=%s in type P=(a=U,b=%s) in fun (f:(P,Int) -> {type T;let x:T},p:P,q:P,x:Int,y:Int) -> ",
+        unit,
+        e.d.int_ ? "U" : "()",
+      );
+    let arg = fmt("(a=%s,b=%s)", unit, e.d.int_ ? "q.b" : "()");
+    ignore(
+      clean(
+        pre
+        ++ fmt(
+             "let _:f(p,x).T=f(q,x).x in let _:f(q,x).T=f(%s,x).x in 0",
+             arg,
+           ),
+      ),
+    );
+    read_mismatch("f(p,x).T", pre ++ "let _:f(q,y).T=f(p,x).x in 0");
+  };
+
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
@@ -4596,6 +4677,30 @@ module Abstract = {
           different_arguments(calls);
         },
       )
+    );
+  let tuple_law =
+    law(
+      ~count=24,
+      ~aims=[
+        ("three levels", e => fst(e.table)),
+        ("recursive tuples", e => e.d.other_first),
+        ("one field", e => !e.d.other_first && !snd(e.table)),
+        ("empty tuples", e => !e.d.other_first && snd(e.table)),
+        ("unlabeled pairs", e => e.d.int_),
+        ("omitted labels", e => !e.d.shadow),
+      ],
+      "all projections in order give the same argument at every depth",
+      e => {
+        let calls = projections(e);
+        same_projections(calls);
+        different_projections(calls);
+      },
+    );
+  let only_tuple_law =
+    law(
+      ~count=24,
+      "tuples made only of empty tuples have one value",
+      only_argument,
     );
   let nested_law =
     law(
@@ -5181,6 +5286,8 @@ let tests = {
       @ [
         calls,
         parameter_groups,
+        tuple_law,
+        only_tuple_law,
         nested_law,
         constant_law,
         short_visible_law,
