@@ -523,8 +523,10 @@ single short stroke could hit the wall clock limit early in a build.
 Log the starting event, phase number and time since the previous phase.
 That separates one slow stroke from exhaustion of the whole build budget.
 A retry is safe only before publication and only if every tentative write
-can be undone. The Three driver opts in for `Build` alone. The JIT can
-retry a small timed-out phase once, at most three times across the build,
+can be undone. The Three driver opts in for `Build` and `Sync`. A live
+edit can also hit the limit when it lays out the diagram. Input and
+animation ticks get no retry. The JIT can retry a small timed-out phase
+once, at most three times across the chain,
 within the original chain deadline. A fuel failure or a failure delivering
 effects propagates immediately.
 
@@ -1159,3 +1161,34 @@ definition lookup, the compiled call, and the surrounding editor update
 separately. A cache hit can still compare a large definition. See the
 [Part 6 performance note](https://github.com/hazelgrove/hazel/pull/3444#issuecomment-8261225227)
 for the workload and the limits of that comparison.
+
+### Measure the editor as well as the renderer
+
+Use the [Tree benchmark](../scripts/tree-perf.cjs) with Playwright and
+a running preview. For example, run the following against a local build.
+
+```sh
+node scripts/tree-perf.cjs http://127.0.0.1:8945/part9b.html firefox 3 5
+```
+
+Each fresh browser context reports milliseconds from navigation to the
+panel, diagram and first RPM result. The benchmark pauses the orbit and
+alternates Faster and Slower. Each click reports elapsed milliseconds
+until the handler returns, the control label changes, the result changes
+and a frame after the label update. The last measurement bounds a paint
+opportunity. It cannot tell when pixels reached the screen. The benchmark
+fails if the canvas is replaced. Use `tree-smoke.cjs` for visible geometry,
+picking and live edits.
+
+When the handler is fast but the next frame is late, profile the main
+thread between those events. For Tree, even clearing a nonexistent
+completion could invalidate syntax. Matching probe selectors against the
+whole editor also cost time on frames without probes. Reuse a layout only
+while source identities, whitespace, measured shapes and probe rows agree.
+A changed binding must still invalidate the closed term used by the JIT.
+
+Measure worker traffic in both directions. A small `foreign_query` result
+can ride alongside megabytes of incremental evaluation state. A store
+write invalidates the previous query answer. For a cheap store refresh,
+omitting its new replay cache saves transfer time at the cost of starting
+the next source edit cold. Preserve observations and test that edit too.

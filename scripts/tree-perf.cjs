@@ -1,0 +1,109 @@
+// Run with Playwright against a built preview. Each iteration gets a fresh context.
+// Keep the raw observations so slow clicks, page errors and timeouts stay visible.
+const { chromium, firefox } = require("playwright");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+
+const [url, engine = "firefox", runs = "3", clicks = "5"] = process.argv.slice(2);
+assert(url && [chromium.name(), firefox.name()].includes(engine),
+  "node scripts/tree-perf.cjs <part9b.html URL> [firefox|chromium] [runs] [clicks]");
+for (const n of [runs, clicks]) assert(Number.isSafeInteger(+n) && +n > 0);
+
+async function measure(browser) {
+  const page = await browser.newPage({viewport: {width: 1600, height: 950}});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", msg => {
+    if (msg.type() === "error") console.error(msg.text().slice(0, 250));
+  });
+  page.setDefaultTimeout(180000);
+  try {
+    await page.addInitScript(() => {
+      const times = window.treeTimings = {};
+      // Observe the editor while it loads. No whole-page queries during clicks.
+      const observer = new MutationObserver(() => {
+        if (!times.panel && document.querySelector(".tree-study")) times.panel = performance.now();
+        if (!times.diagram && document.querySelector('hazel-tree [data-id="base"][aria-pressed=true]'))
+          times.diagram = performance.now();
+        if (!times.result && /rpm\s*=\s*2\b/.test(document.querySelector(".cell-result")?.textContent)) times.result = performance.now();
+        if (times.diagram && times.result && times.panel) observer.disconnect();
+      });
+      observer.observe(document, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-pressed"]});
+    });
+    await page.goto(url);
+    await page.locator(".tree-study canvas").first().waitFor();
+    await page.waitForFunction(() => (window.treeTimings.diagram && window.treeTimings.result)
+      || document.querySelector("hazel-tree[data-surface-error]"));
+    assert(await page.evaluate(() => !!window.treeTimings.diagram), "Diagram failed to mount");
+    const measurements = await page.evaluate(async n => {
+      const panel = document.querySelector(".tree-study");
+      const canvas = panel.querySelector("canvas");
+      const result = document.querySelector(".cell-result");
+      const label = panel.querySelector(".tree-controls span");
+      const button = name => [...panel.querySelectorAll("button")].find(b => b.textContent === name);
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const until = async predicate => {
+        const end = performance.now() + 15000;
+        while (!predicate()) {
+          if (performance.now() > end) throw Error("Tree control or result failed to update");
+          await frame();
+        }
+      };
+      button("Pause orbit").click();
+      await until(() => /moving\s*=\s*false/.test(result.textContent));
+      const rows = [];
+      for (let i = 0; i < n; i++) {
+        await wait(250);
+        await frame();
+        const next = i % 2 ? 2 : 3;
+        const matches = new RegExp("rpm\\s*=\\s*" + next + "\\b");
+        const target = button(i % 2 ? "Slower" : "Faster");
+        const row = {};
+        const observe = new MutationObserver(() => {
+          if (row.label == null && label.textContent === next + " rpm") row.label = elapsed();
+          if (row.result == null && matches.test(result.textContent)) row.result = elapsed();
+        });
+        const opts = {childList: true, subtree: true, characterData: true};
+        observe.observe(panel, opts);
+        observe.observe(result, opts);
+        const start = performance.now();
+        const elapsed = () => Math.round(performance.now() - start);
+        target.click();
+        row.handler = elapsed();
+        // The first frame observes the updated label. The following frame
+        // bounds the next opportunity to paint it, even with a busy main thread.
+        await frame();
+        await until(() => row.label != null);
+        await frame();
+        row.paintBound = elapsed();
+        await until(() => row.result != null);
+        observe.disconnect();
+        if (canvas !== panel.querySelector("canvas")) throw Error("Canvas replaced");
+        rows.push(row);
+      }
+      return {startup: window.treeTimings, clicks: rows, jit: window.hazelJit?.counts};
+    }, +clicks);
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({url, engine, version: browser.version(), load: os.loadavg(), ...measurements}));
+  } catch (error) {
+    console.error(url, errors, await page.evaluate(() => ({
+      times: window.treeTimings,
+      surface: document.querySelector("hazel-tree")?.dataset.surfaceError,
+      result: document.querySelector(".cell-result")?.textContent.slice(0, 250)
+    })).catch(() => null));
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = engine === "firefox" ? await firefox.launch()
+    : await chromium.launch({args: ["--enable-unsafe-swiftshader"]});
+  try {
+    for (let i = 0; i < +runs; i++) await measure(browser);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {console.error(error); process.exitCode = 1;});
