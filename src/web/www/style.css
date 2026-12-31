@@ -611,6 +611,7 @@ ninja-keys {
 .tree-study .tree-controls button:first-child { background: #205640; color: white; }
 .tree-study .tree-controls button:hover { filter: brightness(0.92); }
 .tree-study .tree-controls button:disabled { opacity: 0.45; cursor: default; }
+.tree-study .tree-path,
 .tree-study .tree-fs {
   position: absolute;
   top: 12px;
@@ -638,3 +639,9 @@ ninja-keys {
 .tree-study .tree-focus { display: none; }
 .tree-study .tree-levels { border-left: 1px solid #cad4c6; }
 .tree-study .tree-levels button:not(:first-child) { min-width: 28px; }
+.tree-study .tree-path {
+  right: calc(50% + 12px);
+  color: #574379;
+  border-color: #bdb0d4;
+}
+.tree-study .tree-path:hover { background: #eee9f7; }

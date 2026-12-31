@@ -13,12 +13,24 @@ empty space keeps the cursor where it is. The picker uses the nearest
 surface and a small tolerance around thin tips.
 
 The right panel is a local diagram. Click a circle (node), diamond or line
-(branch) to center it and highlight the same object in orange in 3D.
+(branch) to center it and highlight the same object in bright blue in 3D.
+Hover over either view to preview the route in purple in 3D. Move away
+to clear the preview. The muted teal trace follows the path back to the trunk base. Use
+**Hide path** or **Show path** to toggle it independently. Each node
+shows its ID and distance in branches from the base. Signs indicate
+the crown (+) and roots (−), with 0 at the base.
 Green ovals are leaves, solid brown dots are root tips. The dashed line
 marks ground level at the trunk base. Click **Trunk base** to return.
-Navigation does not change the structure.
+The diagram animates position and scale as the cursor moves. It respects
+the reduced motion preference. Navigation leaves the structure unchanged.
 
-Up and Down independently show one to four branch levels, initially two.
+Click in the tree panel to use the arrow keys. Up and Down each move
+one step, alternating nodes and branches. Add Left or Right to take
+the outermost neighbor on that side. Either key can go down first.
+Use the mouse to choose any intermediate branch in a wide fan.
+Click back in the editor to resume normal cursor movement.
+
+The Up and Down controls independently show one to four branch levels, initially two.
 With a branch selected, count from its two endpoints. Moving toward the
 edge compresses distances and glyph sizes. The layout divides available
 width among visible subtrees independently above and below the cursor.
@@ -57,7 +69,7 @@ the renderer. Run `node --test src/web/three/plant.test.mjs` to check geometry.
 
 The launcher passes the source to Scratch via its share URL. The Hazel
 model is a single `ForeignRef`. Its store entry holds the orbit switch,
-speed, reset and fullscreen counters, cursor ID and two depth limits. A control changes
+speed, reset and fullscreen counters, cursor ID, path visibility and two depth limits. A control changes
 the entry and returns the same ref. The projector refreshes locally,
 leaving the source and its undo history alone. The view emits a `hazel-tree` element.
 Only mounting this element imports the bundled Three.js renderer. Camera

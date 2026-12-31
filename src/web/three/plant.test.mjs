@@ -76,3 +76,16 @@ test("batched triangle IDs resolve to the correct graph objects", () => {
   assert.equal(wood.userData.targets.at(-1), "B48");
   assert.equal(foliage.userData.targets[0], "N42");
 });
+
+test("path to the base alternates branches and joints at signed depths", () => {
+  const { graph } = sample(14);
+  const path = id => {
+    const ids = [];
+    for (let item = graph.get(id); item; item = item.towardBase) ids.push(item.id);
+    return ids;
+  };
+  assert.deepEqual(path("N42"), ["N42","B32","N2","B2","N1","B1","base"]);
+  assert.deepEqual(path("B48"), ["B48","base"]);
+  assert.deepEqual(path("N51"), ["N51","B48","base"]);
+  assert.deepEqual(["N42","N2","N1","base","N51"].map(id => graph.get(id).depth), [3,2,1,0,-1]);
+});

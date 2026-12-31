@@ -3,7 +3,7 @@ const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
 async function smoke(browser) {
-  const page = await browser.newPage();
+  const page = await browser.newPage({viewport: {width: 1600, height: 950}});
   page.setDefaultTimeout(90000);
   const base = process.argv[2] || "http://127.0.0.1:8919/";
   await page.goto(new URL("part9b.html", base).href);
@@ -17,8 +17,14 @@ async function smoke(browser) {
     assert.ok(await original.evaluate(node => node.isConnected), "camera remounted");
   };
   const frame = async () => {
+    await page.mouse.move(0, 0);
     await page.waitForTimeout(350);
-    return canvas.screenshot();
+    return snapshot();
+  };
+  const snapshot = async () => {
+    // Exclude the path button and its focus ring from WebGL comparisons.
+    const {x,y,width,height} = await canvas.boundingBox();
+    return page.screenshot({clip:{x,y:y + 45,width:width-4,height:height - 45}});
   };
 
   await click("FS");
@@ -35,6 +41,11 @@ async function smoke(browser) {
   };
   // In the reset pose these targets are many hops apart. Each takes one click.
   await pick(0.495, 0.112, "N693");
+  const traced = await frame();
+  await click("Hide path");
+  assert.ok(!traced.equals(await frame()), "path remained visible");
+  await click("Show path");
+  assert.ok(traced.equals(await frame()), "path did not return");
   await pick(0.50, 0.54, "B1");
   await pick(0.55, 0.74, "N3210");
   await pick(0.02, 0.03, "N3210");
@@ -45,6 +56,56 @@ async function smoke(browser) {
     await panel.locator('[data-id="' + id + '"]').click();
     await panel.locator('[data-id="' + id + '"][aria-pressed="true"]').waitFor({timeout: 6000});
   };
+  const settled = () => panel.locator('svg[aria-label="Tree navigation"]:not([data-moving])').waitFor();
+  await settled();
+  for (const hover of [
+    () => canvas.hover({position:{x:width * .495, y:height * .112}}),
+    () => panel.locator('[data-id="N1"]').hover()
+  ]) {
+    await hover();
+    await page.waitForTimeout(250);
+    assert.ok(!(await snapshot()).equals(before), "hover preview missing");
+    assert.equal(await panel.locator('[aria-pressed=true]').getAttribute("data-id"), "base");
+    assert.ok(before.equals(await frame()), "hover changed selection or camera");
+  }
+  await focus("base");
+  const arrows = async (keys, expected) => {
+    await page.keyboard.press(keys);
+    await panel.locator('[data-id="' + expected + '"][aria-pressed=true]').waitFor({timeout: 6000});
+  };
+  await panel.locator('[data-id="B1"]').evaluate(el => {
+    const root = el.getRootNode();
+    window.samples = [];
+    const sample = () => {
+      const g = root.querySelector('[data-id="B1"]');
+      if (!g) return;
+      const {a,f} = g.getCTM();
+      window.samples.push([a,f]);
+      if (g.getAttribute("aria-pressed") !== "true" || g.closest("[data-moving]")) requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  await arrows("ArrowUp", "B1");
+  await settled();
+  const samples = await page.evaluate(() => window.samples);
+  assert.ok(samples.some(([scale,y]) => scale < samples[0][0] && y > samples[0][1] && y < samples.at(-1)[1]),
+    "branch did not move and zoom continuously");
+
+  await arrows("ArrowUp", "N1");
+  await arrows("ArrowLeft+ArrowUp", "B32");
+  await arrows("ArrowDown", "N1");
+  await arrows("ArrowUp+ArrowRight", "B2");
+  await arrows("ArrowDown", "N1");
+  await arrows("ArrowDown", "B1");
+  await arrows("ArrowDown", "base");
+  await arrows("ArrowDown+ArrowLeft", "B48");
+  await arrows("ArrowUp", "base");
+  await arrows("ArrowRight+ArrowDown", "B59");
+  await arrows("ArrowUp", "base");
+  for (const [id, depth] of [["base", "0"], ["N1", "+1"], ["N48", "-1"]]) {
+    const label = await panel.locator('[data-id="' + id + '"] text').allTextContents();
+    assert.equal(label.join(" "), id + " " + depth);
+  }
   await focus("B1");
   assert.ok(!before.equals(await frame()), "branch highlight missing");
   await focus("N1");
@@ -57,6 +118,7 @@ async function smoke(browser) {
   await focus("B48");
   await focus("N48");
   await click("Trunk base");
+  await settled();
   assert.ok(before.equals(await frame()), "diagram navigation changed the camera");
   for (const gesture of ["left", "right", "wheel"]) {
     await canvas.hover();

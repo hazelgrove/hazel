@@ -7,7 +7,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry } from "./plant.mjs";
 
 import { pick, onPick } from "./pick.mjs";
-import { diagram } from "./diagram.mjs";
+import { diagram, navigation } from "./diagram.mjs";
 
 export function mount(root) {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
@@ -36,12 +36,50 @@ export function mount(root) {
     field.value = id;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
-  const showDiagram = diagram(root, select);
-  onPick(canvas, (...coords) => {
-    if (drawing) select(pick(camera, drawing.meshes, drawing.graph, ...coords));
+  const showDiagram = diagram(root, select, preview);
+  const stopNavigation = navigation(root, select);
+  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ...coords);
+  onPick(canvas, targetAt, select);
+  const ink = new MeshBasicMaterial({ color: 0x0055ff, depthTest: false, depthWrite: false });
+  const trail = new MeshBasicMaterial({ color: 0x70989c, depthTest: false, depthWrite: false });
+  const purple = new MeshBasicMaterial({ color: 0xb329ff, depthTest: false, depthWrite: false });
+  const markers = [], previews = [];
+  let selected, levels, drawing, hovered, pointer;
+  function clearMarkers(list = markers) {
+    for (const marker of list) {
+      scene.remove(marker);
+      marker.geometry.dispose();
+    }
+    list.length = 0;
+  }
+  function mark(object, paint, current = false) {
+    const shape = object.points
+      ? new TubeGeometry(new CatmullRomCurve3(object.points), 32, current ? 0.066 : 0.038, 8, false)
+      : new SphereGeometry(current ? 0.135 : 0.078, 16, 12);
+    const mesh = new Mesh(shape, paint);
+    if (object.point) mesh.position.copy(object.point);
+    mesh.renderOrder = paint === ink ? 14 : (paint === purple ? 12 : 10) + Number(!!object.point);
+    (paint === purple ? previews : markers).push(mesh);
+    scene.add(mesh);
+  }
+  function preview(id) {
+    const target = drawing?.graph.get(id);
+    if (target === hovered) return;
+    hovered = target;
+    clearMarkers(previews);
+    for (let item = target; item; item = item.towardBase) mark(item, purple, item === target);
+    requestDraw();
+  }
+  function leave() {
+    pointer = null;
+    preview();
+  }
+  for (const event of ["pointerleave", "pointerdown", "pointercancel"]) canvas.addEventListener(event, leave);
+  canvas.addEventListener("pointermove", e => {
+    if (e.buttons || e.pointerType === "touch") return;
+    pointer = e;
+    requestDraw();
   });
-  const ink = new MeshBasicMaterial({ color: 0xff711f, depthTest: false, depthWrite: false });
-  let highlight, selected, levels, drawing;
   function focusOn(id, up, down) {
     if (!drawing) return;
     const focus = drawing.graph.get(id) ?? drawing.graph.get("base");
@@ -52,17 +90,9 @@ export function mount(root) {
     levels = extent.join();
     if (focus === selected) return;
     selected = focus;
-    if (highlight) {
-      scene.remove(highlight);
-      highlight.geometry.dispose();
-    }
-    const shape = focus.points
-      ? new TubeGeometry(new CatmullRomCurve3(focus.points), 32, 0.063, 8, false)
-      : new SphereGeometry(0.125, 16, 12);
-    highlight = new Mesh(shape, ink);
-    if (focus.point) highlight.position.copy(focus.point);
-    highlight.renderOrder = 10;
-    scene.add(highlight);
+    clearMarkers();
+    mark(focus, ink, true);
+    for (let item = focus.towardBase; item; item = item.towardBase) mark(item, trail);
   }
   const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.9 });
 
@@ -83,6 +113,7 @@ export function mount(root) {
   const label = document.createElement("span");
   label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:#425747;pointer-events:none";
   function clearDrawing() {
+    leave();
     for (const mesh of drawing?.meshes ?? []) {
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -123,6 +154,12 @@ export function mount(root) {
     const dt = Math.min(0.5, (now - (previous ?? now)) / 1000);
     previous = now;
     controls.update(dt);
+    if (pointer && drawing) {
+      const rect = canvas.getBoundingClientRect();
+      camera.updateMatrixWorld();
+      preview(targetAt(
+        pointer.clientX - rect.left, pointer.clientY - rect.top, rect.width, rect.height));
+    }
     renderer.render(scene, camera);
     frame = undefined;
     if (controls.autoRotate) requestDraw();
@@ -145,9 +182,10 @@ export function mount(root) {
   });
   observer.observe(root.host);
   return {
-    update(rpm, reset, source, focus, up, down) {
+    update(rpm, reset, source, focus, up, down, trace) {
       redraw(source);
       focusOn(focus, up, down);
+      trail.visible = trace;
       if (home !== undefined && reset !== home) controls.reset();
       home = reset;
       controls.autoRotate = rpm > 0;
@@ -160,9 +198,12 @@ export function mount(root) {
       cancelAnimationFrame(frame);
       resize.disconnect();
       observer.disconnect();
+      stopNavigation();
       controls.dispose();
       clearDrawing();
-      highlight?.geometry.dispose();
+      clearMarkers();
+      purple.dispose();
+      trail.dispose();
       ink.dispose();
       material.dispose();
       ring.geometry.dispose();

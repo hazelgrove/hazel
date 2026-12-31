@@ -37,20 +37,22 @@ export function pick(camera, meshes, graph, x, y, width, height) {
   return nearest;
 }
 
-export function onPick(canvas, choose) {
-  let press;
+export function onPick(canvas, targetAt, choose) {
+  let press, target;
   canvas.addEventListener("pointerdown", e => {
     press = e.isPrimary && e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey ? e : null;
+    // Orbit may move the tree under the pointer before release.
+    if (press) {
+      const rect = canvas.getBoundingClientRect();
+      target = targetAt(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+    }
   });
   const moved = e => !press || e.pointerId !== press.pointerId ||
     Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 4;
   canvas.addEventListener("pointermove", e => { if (moved(e)) press = null; });
   canvas.addEventListener("pointercancel", () => { press = null; });
   canvas.addEventListener("pointerup", e => {
-    if (!moved(e)) {
-      const rect = canvas.getBoundingClientRect();
-      choose(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
-    }
+    if (!moved(e)) choose(target);
     press = null;
   });
 }

@@ -205,5 +205,21 @@ export function draw(source) {
     for (let j = last + 1; j <= i; j++) stem[j] = stemEdges.get(i);
     last = i;
   }
+  // Signed distance belongs to the rooted graph, independently of focus
+  // and of the vertical coordinates used to draw the mesh.
+  const base = graph.get("base");
+  base.depth = 0;
+  const queue = [base];
+  for (const joint of queue) {
+    for (const edge of [...joint.up, ...joint.down]) {
+      const other = edge.up[0] === joint ? edge.down[0] : edge.up[0];
+      if (other.depth !== undefined) continue;
+      const sign = Math.sign(joint.depth) || (edge.up[0] === joint ? -1 : 1);
+      edge.towardBase = joint;
+      other.towardBase = edge;
+      other.depth = joint.depth + sign;
+      queue.push(other);
+    }
+  }
   return { graph, wood: wood.finish(stem), foliage: foliage.finish(), leaves, tips, camera, ring };
 }
