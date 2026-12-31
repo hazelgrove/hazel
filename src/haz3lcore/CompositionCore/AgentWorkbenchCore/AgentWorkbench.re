@@ -541,24 +541,27 @@ module Update = {
           ...active_task,
           active_subtask: subtask_name,
         };
-        let updated_task =
-          switch (TaskUtils.active_subtask(updated_task)) {
-          | None => updated_task
-          | Some(active_subtask) =>
-            let updated_subtask = {
-              ...active_subtask,
-              metadata: {
-                ...active_subtask.metadata,
-                began_at: JsUtil.timestamp(),
-              },
-            };
-            TaskUtils.write_subtask(
-              ~task=updated_task,
-              ~subtask=updated_subtask,
-            );
+        switch (subtask_name, TaskUtils.active_subtask(updated_task)) {
+        | (None, _) => write_task(~model, ~task=updated_task)
+        | (Some(title), None) => Failure("Unknown subtask: " ++ title)
+        | (Some(_), Some(active_subtask)) =>
+          let updated_subtask = {
+            ...active_subtask,
+            metadata: {
+              ...active_subtask.metadata,
+              began_at: JsUtil.timestamp(),
+            },
           };
-        write_task(~model, ~task=updated_task);
-      | None => Failure("No active task to unset active subtask from")
+          write_task(
+            ~model,
+            ~task=
+              TaskUtils.write_subtask(
+                ~task=updated_task,
+                ~subtask=updated_subtask,
+              ),
+          );
+        };
+      | None => Failure("No active task to select or clear a subtask in")
       };
     };
   };
@@ -696,6 +699,9 @@ module Update = {
           ...model,
           active_task: None,
         })
+      | SetActiveTask(task_title)
+          when !Maps.StringMap.mem(model.task_dict, task_title) =>
+        Failure("Unknown task: " ++ task_title)
       | SetActiveTask(task_title) =>
         /*
            - Sets the active task in the model to the given task title
