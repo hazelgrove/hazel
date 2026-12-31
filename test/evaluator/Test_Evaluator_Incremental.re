@@ -2781,7 +2781,16 @@ let qcheck_remembering_equality_agrees = {
         QCheck.Test.fail_report(
           "the ascribed expression did not supply a required edit",
         )
-      | _ => None
+      | `Copy
+      | `Plus
+      | `Pat
+      | `TPat
+      | `Rul
+      | `Mod
+      | `Sig
+      | `MPat
+      | `Hyp
+      | `Label => None
       };
     };
   };
