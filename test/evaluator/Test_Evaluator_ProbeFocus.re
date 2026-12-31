@@ -77,12 +77,16 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~info_map,
       ~dyn_map=Id.Map.empty,
     );
+  let hidden = List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows);
   let z =
     z
-    |> Haz3lcore.ProbePerform.add_suppression(
-         List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows),
-       )
+    |> Haz3lcore.ProbePerform.add_suppression(hidden)
     |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+  List.iter(hidden, ~f=id =>
+    if (Id.Map.mem(z.refractors.multis.ephemerals, id)) {
+      fail("a suppressed probe returned on recalculation");
+    }
+  );
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, info_map)),
@@ -159,7 +163,7 @@ clamp(92)|};
 type step =
   /* The projector's pointerdown sends Focus; then a click on a type probe's
      arrow sends its new model, and one on a value the sample. */
-  | Click(int)
+  | Click(int, int)
   /* Pin the selected call, or unpin it. */
   | Pin
   /* Turn a value probe into a type probe, or the reverse. */
@@ -174,6 +178,25 @@ type probed = {
   kinds: list((int, Haz3lcore.ProjectorCore.Kind.t)),
   auto: bool,
   steps: list(step),
+};
+
+let later = QuickAndSlow.aim(~minimum=15, "clicks beyond the first sample");
+
+/* The focus records the exact invocation clicked, even for equal values. */
+let clicked_sample = (sample: Sample.t, focus: Sample.Focus.t) => {
+  switch (focus.anchor) {
+  | Some({ probe_id, stack, opened })
+      when
+        Id.equal(probe_id, sample.syntax_id)
+        && CallStack.equal(stack, sample.call_stack)
+        && Poly.equal(opened, Some(sample.step_start))
+        && Poly.equal(
+             focus.step_range,
+             Some((sample.step_start, sample.step_end)),
+           ) =>
+    ()
+  | _ => fail("clicked_sample: the focus lost the clicked invocation")
+  };
 };
 
 /* Take the steps, and check after each that only value probes choose the
@@ -225,7 +248,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         zipper: f(m.state.zipper),
       },
     });
-  let click = (m: Editor.Model.t, id, kind: ProjectorCore.Kind.t) => {
+  let click = (m: Editor.Model.t, id, k, kind: ProjectorCore.Kind.t) => {
     let idx =
       ProjectorPerform.refractor_list(m.state.zipper)
       |> List.findi(~f=(_, id') => Id.equal(id, id'))
@@ -241,30 +264,37 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       };
       m;
     | (_, []) => m
-    | (_, [first, ..._]) =>
+    | (_, samples) =>
+      let sample = List.nth_exn(samples, k);
       switch (focus_of(m).anchor) {
       /* Among autoprobe's probes, Focus alone may take one around this. */
       | Some({ probe_id, _ }) when auto || Id.equal(probe_id, id) => ()
       | _ => fail("a click on a value probe selected no call of it")
       };
-      act(
-        m,
-        Project(
-          SampleFocus(
-            Capture(Sample.capture_of_sample(first), ap_id_of(ed, id)),
+      let m =
+        act(
+          m,
+          Project(
+            SampleFocus(
+              Capture(Sample.capture_of_sample(sample), ap_id_of(ed, id)),
+            ),
           ),
-        ),
-      );
+        );
+      if (k > 0) {
+        QuickAndSlow.reach(later);
+      };
+      clicked_sample(sample, focus_of(m));
+      m;
     };
   };
   let take = (m: Editor.Model.t, step) => {
     let toggle = (toggle, id) =>
       with_zipper(m, toggle(~syntax=m.syntax, id, ed.info_map));
     switch (step) {
-    | Click(row) =>
+    | Click(row, k) =>
       let id = probe_on_row(ed, row);
       switch (kind_at(m, id)) {
-      | Some(kind) => click(m, id, kind)
+      | Some(kind) => click(m, id, k, kind)
       | None => m
       };
     | Pin =>
@@ -382,8 +412,14 @@ let loaded = code =>
 let arb_probed = {
   open QCheck.Gen;
   let gen = {
-    let* (code, (rows, _)) = oneof_list(Lazy.force(law_programs));
+    let* (code, (rows, ed)) = oneof_list(Lazy.force(law_programs));
     let row = oneof_list(rows);
+    let click = {
+      let* r = row;
+      let n = List.length(samples_of(ed, probe_on_row(ed, r)));
+      let+ k = int_bound(max(0, n - 1));
+      Click(r, k);
+    };
     let* kinds =
       List.map(rows, ~f=row =>
         oneof_weighted([
@@ -399,7 +435,7 @@ let arb_probed = {
       list_size(
         int_range(1, 8),
         oneof_weighted([
-          (5, map(r => Click(r), row)),
+          (5, click),
           (1, return(Pin)),
           (2, map(r => Switch(r), row)),
           (1, return(Type_space)),
@@ -428,6 +464,7 @@ let only_value_probes_select_law =
   QuickAndSlow.law(
     ~quick=40,
     ~count=400,
+    ~aims=[later],
     "only value probes choose the selected call",
     arb_probed,
     probed => {
@@ -477,16 +514,16 @@ let tests = (
             auto: false,
             steps: [
               /* nothing selected, then a call, then a pinned one */
-              Click(2),
-              Click(2),
-              Click(4),
-              Click(2),
+              Click(2, 0),
+              Click(2, 0),
+              Click(4, 0),
+              Click(2, 0),
               Pin,
-              Click(2),
+              Click(2, 0),
               /* type probes only */
               Switch(4),
               Type_space,
-              Click(4),
+              Click(4, 0),
             ],
           },
           {
@@ -496,7 +533,7 @@ let tests = (
             code: clamp,
             kinds: [(2, Probe), (4, Probe)],
             auto: false,
-            steps: [Click(2), Switch(2), Click(2)],
+            steps: [Click(2, 0), Switch(2), Click(2, 0)],
           },
         ],
         ~f=probed =>
