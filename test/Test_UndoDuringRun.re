@@ -105,6 +105,37 @@ let cells_that_go = {
 let tests = (
   "Undo during a run",
   [
+    test_case("Revert after a final reply on the error screen", `Quick, () =>
+      with_page((page, ~run, ~finish) => {
+        type_(page, "1 + 1");
+        refresh(page);
+        run();
+        /* Keep the error screen up while the worker finishes. PlayedWorker
+           normally clears the exception immediately to report a crash. */
+        let update = action =>
+          page.model =
+            CrashHandling.Update.update(
+              ~import_log=_ => (),
+              ~get_log_and=_ => (),
+              ~schedule_action=Queue.enqueue(page.scheduled),
+              action,
+              page.model,
+            ).
+              model;
+        update(Globals(FinishImportAll(Some("("))));
+        check(
+          bool,
+          "error screen",
+          true,
+          Option.is_some(CrashHandling.current_exception^),
+        );
+        complete(page);
+        update(Queue.dequeue_exn(page.scheduled));
+        act(page, Globals(ClearException));
+        finish();
+        check_shown("recovered", ("1 + 1", "2"), page);
+      })
+    ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {

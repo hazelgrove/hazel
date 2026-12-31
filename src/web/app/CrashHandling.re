@@ -81,6 +81,9 @@ module Update = {
       : Updated.t(Model.t) =>
     switch (action) {
     | Globals(ClearException) =>
+      /* While the error screen was up, a final answer could have been
+         discarded below. Let pending cells ask again on recovery. */
+      WorkerClient.cancel();
       clear_last_exception();
       clear_current_exception();
       Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
