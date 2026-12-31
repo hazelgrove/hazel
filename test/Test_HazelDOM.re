@@ -1236,9 +1236,9 @@ let math_tests = [
    starts at (10, 20), so the pointer at (35, 40) is at (25, 20) on it:
    unequal, so a swap or a dropped y shows. The modifiers differ too. */
 let event_fields = [
-  ("clientX", Js.Unsafe.inject(35.)),
-  ("clientY", Js.Unsafe.inject(40.)),
-  ("button", Js.Unsafe.inject(2.)),
+  ("clientX", Js.Unsafe.inject(Js.float(35.))),
+  ("clientY", Js.Unsafe.inject(Js.float(40.))),
+  ("button", Js.Unsafe.inject(Js.float(2.))),
   ("ctrlKey", Js.Unsafe.inject(Js._true)),
   ("shiftKey", Js.Unsafe.inject(Js._false)),
   ("altKey", Js.Unsafe.inject(Js._true)),
@@ -1255,8 +1255,8 @@ let event_fields = [
           Js.Unsafe.inject(
             Js.wrap_callback(() =>
               Js.Unsafe.obj([|
-                ("left", Js.Unsafe.inject(10.)),
-                ("top", Js.Unsafe.inject(20.)),
+                ("left", Js.Unsafe.inject(Js.float(10.))),
+                ("top", Js.Unsafe.inject(Js.float(20.))),
               |])
             ),
           ),
@@ -1286,9 +1286,9 @@ let touch = (id, x, y) =>
   Js.Unsafe.inject(
     Js.array([|
       Js.Unsafe.obj([|
-        ("identifier", Js.Unsafe.inject(id)),
-        ("clientX", Js.Unsafe.inject(x)),
-        ("clientY", Js.Unsafe.inject(y)),
+        ("identifier", Js.Unsafe.inject(Js.float(id))),
+        ("clientX", Js.Unsafe.inject(Js.float(x))),
+        ("clientY", Js.Unsafe.inject(Js.float(y))),
       |]),
     |]),
   );
@@ -1303,25 +1303,25 @@ let sample = (~checked=true, ~key="a", ()) =>
           ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
           ("value", Js.Unsafe.inject(Js.string("on"))),
           ("checked", Js.Unsafe.inject(Js.bool(checked))),
-          ("scrollLeft", Js.Unsafe.inject(12.5)),
-          ("scrollTop", Js.Unsafe.inject(34.)),
+          ("scrollLeft", Js.Unsafe.inject(Js.float(12.5))),
+          ("scrollTop", Js.Unsafe.inject(Js.float(34.))),
         |]),
       ),
     ),
     ("key", Js.Unsafe.inject(Js.string(key))),
-    ("deltaX", Js.Unsafe.inject(2.5)),
-    ("deltaY", Js.Unsafe.inject(-7.)),
-    ("deltaZ", Js.Unsafe.inject(0.25)),
-    ("deltaMode", Js.Unsafe.inject(1.)),
-    ("pointerId", Js.Unsafe.inject(32.)),
+    ("deltaX", Js.Unsafe.inject(Js.float(2.5))),
+    ("deltaY", Js.Unsafe.inject(Js.float(-7.))),
+    ("deltaZ", Js.Unsafe.inject(Js.float(0.25))),
+    ("deltaMode", Js.Unsafe.inject(Js.float(1.))),
+    ("pointerId", Js.Unsafe.inject(Js.float(32.))),
     ("pointerType", Js.Unsafe.inject(Js.string("pen"))),
-    ("buttons", Js.Unsafe.inject(5.)),
-    ("pressure", Js.Unsafe.inject(0.5)),
+    ("buttons", Js.Unsafe.inject(Js.float(5.))),
+    ("pressure", Js.Unsafe.inject(Js.float(0.5))),
     ("isPrimary", Js.Unsafe.inject(Js._true)),
-    ("width", Js.Unsafe.inject(3.)),
-    ("height", Js.Unsafe.inject(6.)),
-    ("tiltX", Js.Unsafe.inject(20.)),
-    ("tiltY", Js.Unsafe.inject(-30.)),
+    ("width", Js.Unsafe.inject(Js.float(3.))),
+    ("height", Js.Unsafe.inject(Js.float(6.))),
+    ("tiltX", Js.Unsafe.inject(Js.float(20.))),
+    ("tiltY", Js.Unsafe.inject(Js.float(-30.))),
     ("touches", touch(1., 10., 11.)),
     ("targetTouches", touch(2., 20., 21.)),
     ("changedTouches", touch(3., 30., 31.)),
@@ -1547,7 +1547,7 @@ let payload_tests =
             "ping",
             [
               ("detail", Js.Unsafe.inject(Js.string("hi"))),
-              ("n", Js.Unsafe.inject(2.5)),
+              ("n", Js.Unsafe.inject(Js.float(2.5))),
               ("ok", Js.Unsafe.inject(Js._true)),
               ("nested", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
             ],
@@ -1871,8 +1871,8 @@ let offset_tests = [
               extra
               @ [
                 ("currentTarget", Js.Unsafe.inject(Js.undefined)),
-                ("offsetX", Js.Unsafe.inject(2.6)),
-                ("offsetY", Js.Unsafe.inject(7.1)),
+                ("offsetX", Js.Unsafe.inject(Js.float(2.6))),
+                ("offsetY", Js.Unsafe.inject(Js.float(7.1))),
               ],
           )
         );
@@ -4224,7 +4224,7 @@ let other_event_tests = [
           dispatch(
             html,
             "ping",
-            [("currentTarget", target), (name, Js.Unsafe.inject(35.))],
+            [("currentTarget", target), (name, Js.Unsafe.inject(Js.float(35.)))],
           );
         check(
           list(Test_Evaluator_Prelude.dhexp_typ),
@@ -4256,10 +4256,10 @@ let other_event_tests = [
           [
             ("target", unavailable),
             ("currentTarget", unavailable),
-            ("clientX", Js.Unsafe.inject(2.)),
+            ("clientX", Js.Unsafe.inject(Js.float(2.))),
             ("clipboardData", unavailable),
             ("touches", Js.Unsafe.pure_js_expr("({length: 50})")),
-            ("deltaY", Js.Unsafe.inject(Float.nan)),
+            ("deltaY", Js.Unsafe.inject(Js.float(Float.nan))),
           ],
         );
       check(

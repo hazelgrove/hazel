@@ -1104,7 +1104,7 @@ let zoom = () => {
     window,
     [
       ("matchMedia", Js.Unsafe.get(media, "match")),
-      ("devicePixelRatio", Js.Unsafe.inject(1.)),
+      ("devicePixelRatio", Js.Unsafe.inject(Js.float(1.))),
     ],
     () => {
       let specimen = Js.Unsafe.obj([||]);
