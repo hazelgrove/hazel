@@ -485,19 +485,18 @@ let test_undefined = ((program, name)) =>
     )
   );
 
-/* [e] with its parts at these places a hole each, from the first again after the last,
-   and those parts. */
-let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
-  let next = ref(0);
-  let gone = ref([]);
+/* Number the parts once. Each edit starts a fresh walk and returns
+   both the changed expression and what the holes replaced. */
+let edits = (e: Exp.t) => {
   let holed = places => {
-    next := 0;
+    let next = ref(0);
+    let gone = ref([]);
     let is_next = () => {
       let it = List.mem(places, next^, ~equal=Int.equal);
       incr(next);
       it;
     };
-    Exp.map_term(
+    let result = Exp.map_term(
       ~f_exp=
         (continue, e) =>
           switch (e.term) {
@@ -526,10 +525,10 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
           },
       e,
     );
+    (next^, (result, gone^));
   };
-  let _: Exp.t = holed([]);
-  let holed = holed(List.map(places, ~f=n => n % next^));
-  (holed, gone^);
+  let (n, _) = holed([]);
+  (n, places => snd(holed(places)));
 };
 
 /* A name whose binder became a hole does not count, by its reason:
@@ -605,6 +604,94 @@ let is_of_what_went = (infos, gone: list(Any.t)) => {
     && !List.is_empty(variables);
 };
 
+/* Erasing parts of an accepted program adds no error except a lost binding. */
+let no_added_error = (holed, gone, infos) => {
+  let found = Haz3lcore.ErrorPrint.all(infos);
+  let added = List.filter(found, ~f=e => !is_of_what_went(infos, gone, e));
+  if (!List.is_empty(added)) {
+    Alcotest.fail(String.concat(~sep="\n", ["a hole adds no error", QCheck_Util.show_core_exp(holed), ...added]));
+  };
+  List.is_empty(found);
+};
+
+/* A result blocked on a hole is final. Running out of steps is not. */
+let evaluation_ends = (e, elab) => {
+  switch (Evaluator.evaluate_and_limit(
+    ~env=Builtins.env_init,
+    ~step_limit=100000,
+    elab,
+  )) {
+  | LimitedCompleted((value, _)) => value
+  | StepLimitExceeded =>
+    Alcotest.fail("evaluation ends\n" ++ QCheck_Util.show_core_exp(e));
+  };
+};
+
+/* Every base has its stated verdict, including the result when specified. */
+let base_verdict = (program, e, verdict: ModulePrograms.verdict) => {
+  let (infos, elab) = StandaloneProgram.statics_and_elab(e);
+  let found = Haz3lcore.ErrorPrint.all(infos);
+  switch (verdict) {
+  | Right | Gives(_) =>
+    Alcotest.(check(list(string)))(program, [], found);
+    let value = evaluation_ends(e, elab);
+    switch (verdict) {
+    | Gives(expected) =>
+      Alcotest.(check(string))(program, expected,
+        Test_Evaluator_Prelude.printed_with_ascriptions(value)
+        |> Test_ModuleDesign.on_one_line);
+    | _ => ()
+    };
+    true;
+  | Refused =>
+    Alcotest.(check(bool))(program, true, !List.is_empty(found));
+    false;
+  | Says(message) =>
+    Alcotest.(check(list(string)))(program, [message],
+      List.map(found, ~f=s => snd(Test_ModuleDesign.split_error(s))));
+    false;
+  };
+};
+
+/* Pruning a parent removes its descendants from the walk. Redraw if a
+   place was repeated or the shorter walk did not reach it. */
+let several_holes = (n, edit, size, rand) => {
+  let rec draw = attempts => {
+    if (attempts == 0) {
+      Alcotest.fail(fmt("could not place %d holes among %d parts", size, n));
+    };
+    let places = Gen.list_size(Gen.return(size), Gen.int_bound(n - 1), rand);
+    let (_, gone) as edited = edit(places);
+    List.length(gone) == size ? edited : draw(attempts - 1);
+  };
+  draw(100);
+};
+
+let check_edit = ((holed, gone)) => {
+  let (infos, elab) = StandaloneProgram.statics_and_elab(holed);
+  ignore(no_added_error(holed, gone, infos));
+  ignore(evaluation_ends(holed, elab));
+};
+
+let program_case = ((name, verdict, program)) =>
+  Alcotest.test_case(name, `Quick, () => {
+    /* A diagnostic may be about syntax that only the editor accepts. */
+    let e = switch (verdict: ModulePrograms.verdict) {
+    | Says(_) => AtOnce.exp(program)
+    | _ => read(program)
+    };
+    if (base_verdict(program, e, verdict)) {
+      let (n, edit) = edits(e);
+      let rand = Stdlib.Random.State.make([|QuickAndSlow.seed, String.hash(name)|]);
+      List.init(n, ~f=Fn.id)
+      |> QuickAndSlow.share(~quick=2, ~key=name)
+      |> List.iter(~f=i => check_edit(edit([i])));
+      List.iter([2, 3], ~f=size => check_edit(several_holes(n, edit, size, rand)));
+    };
+  });
+
+let programs = ("Module programs", List.map(ModulePrograms.rows, ~f=program_case));
+
 /* Two holes side by side can be filled differently, so a third of the programs have
    more than one. */
 let gen: Gen.t((string, list(int))) = {
@@ -617,6 +704,12 @@ let gen: Gen.t((string, list(int))) = {
         | Errors(_) => None
         }
       )
+    )
+    @ List.filter_map(ModulePrograms.rows, ~f=((_, verdict, program)) =>
+      switch (verdict) {
+      | Right | Gives(_) => Some(program)
+      | Refused | Says(_) => None
+      }
     )
     @ List.map(Test_ModuleDesign.programs, ~f=((_, program, _)) => program)
     @ List.concat_map(Test_ModuleCallsDesign.programs, ~f=((_, rows)) =>
@@ -666,25 +759,13 @@ let law = {
     ((program, places)) => {
       let e = read(program);
       if (List.is_empty(errors(e))) {
-        let (holed, gone) = with_holes(places, e);
-        let infos = Test_Statics_Prelude.statics(holed);
-        switch (Haz3lcore.ErrorPrint.all(infos)) {
-        | [] =>
+        let (n, edit) = edits(e);
+        let (holed, gone) = edit(List.map(places, ~f=i => i % n));
+        if (no_added_error(holed, gone, Test_Statics_Prelude.statics(holed))) {
           QuickAndSlow.reach(holds);
-          if (List.length(places) > 1) {
+          if (List.length(gone) > 1) {
             QuickAndSlow.reach(several);
           };
-        | found =>
-          switch (
-            List.filter(found, ~f=e => !is_of_what_went(infos, gone, e))
-          ) {
-          | [] => ()
-          | new_ =>
-            let program =
-              Haz3lcore.ExpToSegment.read_exp_to_segment(holed)
-              |> Haz3lcore.Printer.of_segment(~holes="?");
-            Alcotest.fail(String.concat(~sep="\n", [program, ...new_]));
-          }
         };
       };
       true;

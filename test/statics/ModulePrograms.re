@@ -82,9 +82,9 @@ case P.ret(3) | P.Ok(n, _) => n | P.Fail => 0 end|}),
     "((1, [(true, [(2, [])])]) : S(Int, Bool)..F)"),
   ("wrong second entry", Refused, alternating ++
     "((1, [(2, [])]) : S(Int, Bool)..F)"),
-  ("a tree of pairs below an integer", Gives("Node(Node(Leaf, (1, 2)), 3)"),
-    {|type Tree(a) = { type T = + Leaf + Node(Tree((a, a))..T, a) } in
-(Node(Node(Leaf, (1, 2)), 3) : Tree(Int)..T)|}),
+  ("a tree of pairs below an integer", Gives("Fork(Fork(Tip, (1, 2)), 3)"),
+    {|type Tree(a) = { type T = + Tip + Fork(Tree((a, a))..T, a) } in
+(Fork(Fork(Tip, (1, 2)), 3) : Tree(Int)..T)|}),
   ("a recursive signature rebuilt by a module function", Right,
     {|type Q = { module M : { module N : Q; let x : Int } } in
 module F(X : Q) : Q = { module M = X.M } in fun (q : Q) -> F(q).M.N.M.x|}),
