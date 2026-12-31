@@ -6909,33 +6909,36 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
    the FIRST occurrence's id so sample→source linking and marks still work.
 
    Two things may share an id. A logical tile can be split across pieces with
-   distinct shard indices: only a repeated (id, shard) is a repeat. And a
+   distinct shard indices, all of the same form. And a
    function's fold has the id of the `fun` that it hides (fold_fun_if): the two
    are renewed together, so that the one still leads to the other. */
 let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
   /* Only tiles have shards.
      Most tiles are complete. Hash the id just once for all their shards. */
   let seen = Hashtbl.create((module Id.Key));
-  let renew = (~is_folded=false, ~shards, id) =>
-    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+  let renew = (~is_folded=false, ~tile=?, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=tile)) {
     | `Ok => id
     | `Duplicate =>
-      let previous = Hashtbl.find_exn(seen, id);
-      let is_apart =
-        switch (previous, shards) {
-        | ([], _) => is_folded
-        | (_, []) => false
-        | ([_, ..._], [_, ..._]) =>
-          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
-        };
-      if (is_apart) {
-        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+      switch (Hashtbl.find_exn(seen, id), tile) {
+      | (None, _) when is_folded =>
+        Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
-      } else {
+      | (Some((form, previous)), Some((current, shards)))
+          when
+            Form.equal(form, current)
+            && !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal)) =>
+        Hashtbl.set(
+          seen,
+          ~key=id,
+          ~data=Some((form, List.append(shards, previous))),
+        );
+        id;
+      | _ =>
         let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
-        Hashtbl.set(seen, ~key=id, ~data=shards);
+        Hashtbl.set(seen, ~key=id, ~data=tile);
         id;
-      };
+      }
     };
   /* ~fold: the id of the projector around the piece, before and now */
   let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
@@ -6951,11 +6954,11 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
         };
       Tile({
         ...t,
-        id: renew(~is_folded, ~shards=t.shards, id),
+        id: renew(~is_folded, ~tile=(t.form, t.shards), id),
         children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
-      let id = renew(~shards=[], pr.id);
+      let id = renew(pr.id);
       Projector({
         ...pr,
         id,
@@ -6970,12 +6973,12 @@ let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
     | Grout(g) =>
       Grout({
         ...g,
-        id: renew(~shards=[], g.id),
+        id: renew(g.id),
       })
     | Secondary(w) =>
       Secondary({
         ...w,
-        id: renew(~shards=[], w.id),
+        id: renew(w.id),
       })
     };
   go_seg(~fold=None, seg);
