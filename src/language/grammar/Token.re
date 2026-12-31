@@ -54,15 +54,26 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     let (body, missing) = QuotedText.after_hash(Lexing.from_string(rest));
     if (!String.equal(rest, body)) {
       None;
-    } else if (! QuotedText.two_comments^
-               && !String.is_suffix(body, ~suffix=comment_delim)) {
-      None;
-    } else if (missing == 0) {
+    } else if (missing == 0
+               && (
+                 QuotedText.two_comments^
+                 || String.is_suffix(body, ~suffix=comment_delim)
+               )) {
       Some(Comment(t));
     } else {
       Some(UnclosedComment(t));
     };
   };
+let is_block = t => String.is_prefix(t, ~prefix="#(");
+let comment_close = t => {
+  let (_, missing) =
+    QuotedText.after_hash(Lexing.from_string(String.drop_prefix(t, 1)));
+  QuotedText.two_comments^
+    ? String.concat(List.init(missing, ~f=_ => ")#")) : comment_delim;
+};
+let is_comment_close = t =>
+  QuotedText.two_comments^
+    ? String.is_prefix(t, ~prefix=")#") : is_comment_delim(t);
 let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
@@ -132,11 +143,6 @@ let closing_quote = (char, t: t): bool =>
 
 /* Asked of every token when code is read again, and nearly none is one: the
    first character settles it. */
-let closing_stringlit_or_comment = (char, t) =>
-  closing_quote(char, t)
-  || ! QuotedText.two_comments^
-  && is_comment_delim(char)
-  && is_comment(t);
 let is_string_or_comment = t =>
   !String.is_empty(t)
   && (

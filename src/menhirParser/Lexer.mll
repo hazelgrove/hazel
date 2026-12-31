@@ -220,8 +220,6 @@ rule raw_token =
     | invalid_face as s { INVALID s }
     | whitespace { raw_token lexbuf }
     | '#' { let text, _ = Language.QuotedText.after_hash lexbuf in
-            if not !Language.QuotedText.two_comments && not (String.is_suffix text ~suffix:"#")
-            then raise (Failure "unfinished comment");
             advance_lines lexbuf text; raw_token lexbuf }
     | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }

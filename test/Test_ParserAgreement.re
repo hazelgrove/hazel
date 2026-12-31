@@ -185,13 +185,11 @@ let folded_entry_or_label = (text: string): bool => {
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
    the editor closes a quote as it is typed. */
 let quote_left_open = (text: string): bool =>
-  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
-    switch (quote) {
-    | Some(q) => String.equal(q, c) ? None : quote
-    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
-    }
-  )
-  |> Option.is_some;
+  Language.QuotedText.split(text)
+  |> List.exists(~f=part =>
+       Token.is_quote_delim(String.prefix(part, 1))
+       && !Token.is_quoted(part)
+     );
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
@@ -502,6 +500,10 @@ let arb_text = (~fuel=?, ()) => {
     let+ gaps = list_size(pure(List.length(tokens)), gap);
     close_brackets(List.zip_exn(tokens, gaps));
   };
+  /* Give the five reader checks the same comment programs that
+     require a fast parse and an independently chosen term. */
+  let comments = map(((text, _)) => [(text, "")], CommentExamples.paired);
+  let gen = oneof_weighted([(9, gen), (1, comments)]);
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
 

@@ -128,6 +128,15 @@ let text_reproducer_cases = [
   text_fixed_point_case(~name="empty input", ""),
   text_fixed_point_case(~name="only whitespace", "  \n  "),
   text_fixed_point_case(~name="only comment", "# hello #"),
+  text_fixed_point_case(~name="only an opening hash", "#"),
+  text_fixed_point_case(
+    ~name="a missing operand and an unfinished comment",
+    "1 + # note",
+  ),
+  text_fixed_point_case(
+    ~name="an unfinished comment inside a tuple",
+    "(1, # note\n)",
+  ),
   text_fixed_point_case(~name="comment then hole", "# leading comment #\n¿"),
   text_fixed_point_case(~name="hole in pattern position", "let ¿ = 1 in 2"),
   text_fixed_point_case(~name="hole in type position", "let x : ¿ = 1 in x"),
@@ -811,6 +820,30 @@ let slow_parse_note_cases = [
 let tests = [
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
+  (
+    "TextRoundtrip.Comments",
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=100,
+      "Read, print and read with exactly the hashes in the source",
+      CommentExamples.paired_arb,
+      ((text, _)) => {
+        let z = parse_or_fail(text);
+        let loaded =
+          PersistentZipper.from_backup_text(text ++ "\n", ~root=Exp);
+        let saved = PersistentZipper.persist(loaded);
+        String.equal(text, MarkerParse.to_text(z))
+        && String.equal(text, roundtripped_text(z))
+        && String.equal(saved.backup_text, text ++ "\n")
+        || QCheck.Test.fail_reportf(
+             "printed %S, then %S; saved %S",
+             MarkerParse.to_text(z),
+             roundtripped_text(z),
+             saved.backup_text,
+           );
+      },
+    ),
+  ),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.FoldedHoles", folded_holes @ folded_roundtrip),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),

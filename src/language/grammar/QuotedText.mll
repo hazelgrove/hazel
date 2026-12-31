@@ -1,6 +1,7 @@
 {
 open Lexing
 let two_comments = ref false
+let block_bytes = ref 0
 }
 
 (* Only raw pairs count inside a block. Remember the depth at the first
@@ -24,6 +25,7 @@ and body = parse
          an unmatched opener never consumes the next line. *)
       let probe = {lexbuf with lex_curr_pos = lexbuf.lex_curr_pos} in
       let missing = block 1 0 probe in
+      block_bytes := !block_bytes + probe.lex_curr_pos - lexbuf.lex_curr_pos;
       if missing = 0 then begin
         lexbuf.lex_curr_pos <- probe.lex_curr_pos;
         lexbuf.lex_curr_p <- probe.lex_curr_p;

@@ -51,19 +51,19 @@ let fragments_with = layout => {
   let+ parts =
     list_size(
       int_range(1, 6),
-      oneof_list([
-        "#",
-        "#(",
-        ")#",
-        "##",
-        "a",
-        "3",
-        "#(x)#",
-        "#123",
-        ...layout,
-      ]),
+      oneof_list(
+        Language.QuotedText.two_comments^
+          ? ["#", "#(", ")#", "##", "a", "3", "#(x)#", "#123", ...layout]
+          : ["#", "##", "a", "3", "#x#", "#123", ...layout],
+      ),
     );
   "#" ++ String.concat(parts);
 };
 
 let fragments = fragments_with([" ", "\n"]);
+
+/* The suites still exercising the previous syntax need a matching gap. */
+let paired =
+  QCheck.Gen.map(((_, code)) => ("#gap#\n" ++ code, code), programs);
+let paired_arb =
+  QCheck.make(~print=QCheck.Print.(pair(string, string)), paired);

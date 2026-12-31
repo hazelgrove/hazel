@@ -41,6 +41,10 @@ let init =
     )
     : option(syntax) => {
   let (module P) = ProjectorInit.to_module(kind);
+  /* In the text a projector is an invocation, and an unfinished comment could
+     take in its end: at once, or when a later hash closes it. */
+  let* () =
+    Segment.exists_deep(~f=Piece.is_unclosed_comment, seg) ? None : Some();
   let orig_piece = Segment.parenthesize(seg);
   let any = MakeTerm.for_projection(seg);
 

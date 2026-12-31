@@ -131,6 +131,29 @@ let is_linebreak: t => bool =
 
 let is_whitespace = (p: t): bool => is_space(p) || is_linebreak(p);
 
+let is_multiline_comment: t => bool =
+  fun
+  | Secondary({ content: Comment(text), _ }) => String.contains(text, '\n')
+  | Secondary({ content: UnclosedComment(_) | Whitespace(_), _ })
+  | Grout(_)
+  | Tile(_)
+  | Projector(_) => false;
+
+let is_unclosed_comment: t => bool =
+  fun
+  | Secondary({ content: UnclosedComment(_), _ }) => true
+  | Secondary({ content: Comment(_) | Whitespace(_), _ })
+  | Grout(_)
+  | Tile(_)
+  | Projector(_) => false;
+
+/* A note and a recovered opener both extend up to a hard line break. */
+let ends_line: t => bool =
+  fun
+  | Secondary({ content: Comment(text), _ }) =>
+    Language.QuotedText.two_comments^ && !Token.is_block(text)
+  | p => is_unclosed_comment(p);
+
 let is_grout: t => bool =
   fun
   | Grout(_) => true
