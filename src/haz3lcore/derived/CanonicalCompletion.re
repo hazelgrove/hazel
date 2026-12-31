@@ -1258,9 +1258,15 @@ let partition_segment =
     | [Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, after_spaces) = Segment.split_space_run(rest);
       switch (incomplete_indent) {
-      /* Enter can leave suggested indentation between breaks. */
+      /* A blank line can end a partition. While indenting an open body,
+         let the next line with content decide where the body ends. */
       | Some(indent)
-          when Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak) =>
+          when
+            Option.exists(List.hd(after_spaces), ~f=Piece.is_linebreak)
+            && !(
+                 absorb_empty_lines
+                 && List.exists(incomplete_acc, ~f=open_body)
+               ) =>
         switch (across_blank(~indent, incomplete_acc, rest)) {
         | Some((whitespace, level, next)) =>
           go(
@@ -2167,7 +2173,8 @@ let needs_level = (~sort, seg) =>
 /* Complete an unfinished member before the next line's declaration.
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
-let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
+let before_declarations =
+    (~for_indent=false, ~end_member, ~sort, ~read, seg: Segment.t) => {
   let finish = (parts, left, tail) =>
     read(~after_gap=!List.is_empty(parts), List.rev_append(left, tail));
   let rec go = (parts, before: Segment.t, unfinished, rest) =>
@@ -2207,8 +2214,22 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
           let expression = body || !separated;
           again(expression || !Tile.is_complete(h));
         } else {
+          /* Only the break immediately before the declaration starts
+             its line. Enter after e.g. fun x -> still wants the indentation
+             of the body, until a written semicolon ends it. */
+          let (trim, tail) =
+            if (for_indent && Option.is_none(written)) {
+              let (head, breaks) =
+                List.split_while(trim, ~f=p => !Piece.is_linebreak(p));
+              switch (breaks) {
+              | [lb, ...rest] => (head @ [lb], List.rev(rest))
+              | [] => (trim, [])
+              };
+            } else {
+              (trim, []);
+            };
           let part =
-            finish(parts, Option.is_some(written) ? earlier : left, []);
+            finish(parts, Option.is_some(written) ? earlier : left, tail);
           let part = end_member(t.id, part, written);
           go(
             [part, ...parts],
@@ -2228,6 +2249,7 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
    member, so the separator itself needs no indentation. */
 let member_lines = (~sort, seg) =>
   before_declarations(
+    ~for_indent=true,
     ~sort,
     ~read=
       (~after_gap, line) =>

@@ -305,7 +305,13 @@ and go_part =
               | (_, Some(next)) when Piece.is_case_rule(next) => base
               /* Enter makes room for another member. Formatting a
                  closing brace itself still brings it back to base. */
-              | (_, None) when members && not_top && new_member => base + 2
+              | _
+                  when
+                    members
+                    && not_top
+                    && (new_member || Option.is_some(next))
+                    && Option.is_none(effective_next) =>
+                base + 2
               | (_, None) => base
               /* If next is linebreak but eff_next is None, effectively at end */
               | _ when Option.is_none(effective_next) => base
@@ -371,7 +377,9 @@ and go_part =
             (level, map);
           };
         },
-      ~init=(base, into),
+      /* Even when written beside the opening brace, the first member
+         has the same level as a member starting on the next line. */
+      ~init=(members && not_top ? base + 2 : base, into),
       complete_trimmed_seg,
       context,
     );
@@ -553,7 +561,7 @@ let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
    Also strips trailing spaces before linebreaks. */
 let fix_indentation_in_segment =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
-  seg |> strip_trailing_whitespace |> fix_leading_indentation(indent_map);
+  seg |> fix_leading_indentation(indent_map) |> strip_trailing_whitespace;
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the

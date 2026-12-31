@@ -461,7 +461,9 @@ let newline = (root, text, expected) =>
 let editor_text = z => Order.print(MakeTerm.semantic_source(z));
 
 /* Enter stays inside an open delimiter even when the module is closed. */
-let enter_inside = (~width=4, left) =>
+/* The first member owns the same column on the brace line and on
+   a line of its own. Enter in its child goes one step deeper. */
+let enter_inside = left =>
   Alcotest.test_case(
     "Enter in " ++ String.escaped(left),
     `Quick,
@@ -470,7 +472,7 @@ let enter_inside = (~width=4, left) =>
       let result = key(z, Insert("\n"));
       Alcotest.(check(string))(
         "indent",
-        left ++ "\n" ++ String.make(width, ' ') ++ "\n}",
+        left ++ "\n    \n}",
         editor_text(result),
       );
     },
@@ -654,7 +656,7 @@ let module_select_tests = [
 let tests = (
   "MemberCompletion",
   [
-    enter_inside(~width=2, "{let a=("),
+    enter_inside("{let a=("),
     enter_inside("{\n  let a = ("),
     enter_inside("1:{\n  let a : ("),
     enter_inside("{\n  let a = ["),
