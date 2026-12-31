@@ -44,20 +44,27 @@ let count = (~why="", what: string): unit =>
 
 /* (^report(51), the cost of compiling) Each compilation the page makes, timed in its two parts: hazel-jit writing the JS
    source from the elaborated term (to_js_ms), and the browser making it a function and running the definition's
-   module (js_ms); with the source's size and the term's nodes. Kept, the last 400, in globalThis.hazelJit.compiles for
+   module (js_ms), with source size. Opt in to counting nodes with globalThis.hazelJitMeasureNodes = true
+   before compilation. A full Exp.map_term just to count nodes can cost more than compiling the term. Kept, the first 400, in globalThis.hazelJit.compiles for
    a check in a browser to read; nothing else reads it. */
 let compile_note: Lazy.t(Js_of_ocaml.Js.Unsafe.any) =
   lazy(
     Js_of_ocaml.Js.Unsafe.eval_string(
-      {|(function (what, to_js_ms, js_ms, chars, nodes) {
+      {|(function (what, to_js_ms, js_ms, chars, countNodes) {
   var s = globalThis.hazelJit || (globalThis.hazelJit = { counts: {}, why: {} });
   var c = s.compiles || (s.compiles = []);
-  if (c.length < 400) c.push({ what: what, to_js_ms: to_js_ms, js_ms: js_ms, chars: chars, nodes: nodes });
+  if (c.length < 400) c.push({ what: what, to_js_ms: to_js_ms, js_ms: js_ms, chars: chars, nodes: globalThis.hazelJitMeasureNodes === true ? countNodes() : null });
 })|},
     )
   );
 let note_compile =
-    (~what: string, ~to_js_ms: float, ~js_ms: float, ~chars: int, ~nodes: int)
+    (
+      ~what: string,
+      ~to_js_ms: float,
+      ~js_ms: float,
+      ~chars: int,
+      ~nodes: unit => int,
+    )
     : unit =>
   Js_of_ocaml.Js.Unsafe.fun_call(
     Lazy.force(compile_note),
@@ -67,7 +74,7 @@ let note_compile =
         inject(Js_of_ocaml.Js.number_of_float(to_js_ms)),
         inject(Js_of_ocaml.Js.number_of_float(js_ms)),
         inject(Js_of_ocaml.Js.number_of_float(float_of_int(chars))),
-        inject(Js_of_ocaml.Js.number_of_float(float_of_int(nodes))),
+        inject(Js_of_ocaml.Js.wrap_callback(nodes)),
       |]
     ),
   );
@@ -710,7 +717,8 @@ let compile_view =
         ~to_js_ms=t1 -. t0,
         ~js_ms,
         ~chars=String.length(c.src),
-        ~nodes=nodes_of(def),
+        ~nodes=() =>
+        nodes_of(def)
       );
       let fn = get(m, "view");
       if (typeof(fn) != "function") {
