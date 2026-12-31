@@ -260,7 +260,62 @@ let toggle_focused_sum = () => {
     );
   let (id, _) = List.hd_exn(z.refractors.manuals);
   let z = Option.value_exn(Move.jump_to_tile(z, id));
-  let z = Test_Editing.perform(z, [Probe(ToggleFocused(id))]);
+  module C = Web.CodeEditable;
+  let actions = ref([]);
+  let inject = (update: C.Update.t) =>
+    Ui_effect.of_sync_fun(
+      () =>
+        switch (update) {
+        | Perform(a) => actions := [a, ...actions^]
+        | TAB
+        | ContextMenu(_)
+        | DebugConsole(_) => fail("expected a probe action")
+        },
+      (),
+    );
+  let cursor =
+    C.Selection.get_cursor_info(
+      ~inject,
+      ~selection=(),
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp)),
+    );
+  let command =
+    List.find_exn(cursor.contextual_actions, ~f=(a: Web.ContextualAction.t) =>
+      Poly.equal(a.id, A.Probe)
+    ).
+      update_action
+    |> Option.value_exn;
+  /* Focus moves after the palette has received its actions. */
+  let run = active => {
+    actions := [];
+    FakePage.with_props(FakePage.document(), [("activeElement", active)], () =>
+      Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn(command)
+    );
+    List.rev(actions^);
+  };
+  check(
+    list(string),
+    "editor uses the caret",
+    [Action.show(Probe(ToggleManual))],
+    List.map(run(Js.Unsafe.inject(Js.null)), ~f=Action.show),
+  );
+  let sample =
+    Js.Unsafe.fun_call(
+      Js.Unsafe.eval_string(
+        {|(id => ({closest: selector => selector === ".live-offside[tabindex]"
+          ? {getAttribute: name => name === "data-probe-id" ? id : null}
+          : null}))|},
+      ),
+      [|Js.Unsafe.inject(Js.string(Id.to_string(id)))|],
+    );
+  let issued = run(sample);
+  check(
+    list(string),
+    "sample uses the focused probe",
+    [Action.show(Probe(ToggleFocused(id)))],
+    List.map(issued, ~f=Action.show),
+  );
+  let z = Test_Editing.perform(z, issued);
   check(
     int,
     "no probe left on either term",
