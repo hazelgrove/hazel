@@ -824,11 +824,20 @@ let gen = (~original, st): case => {
      mutually recursive functions. Only Programs ensures calls terminate. */
   let labeled = !original && (quick || Programs.percent(10, st));
   let src =
-    labeled
-      ? Test_Statics_Let.gen_labeled(quick ? 1 : 2, st)
-      : quick
-          ? Programs.gen_typed(options, st).alone
-          : Programs.gen(~one_result=!wide, options, st);
+    labeled && Programs.percent(25, st)
+      ? {
+        let (_, cast, pending) =
+          Test_Evaluator_Casts.mixed_tuple(
+            ~in_list=Programs.percent(50, st),
+            st,
+          );
+        Programs.pick([cast, pending], st);
+      }
+      : labeled
+          ? Test_Statics_Let.gen_labeled(quick ? 1 : 2, st)
+          : quick
+              ? Programs.gen_typed(options, st).alone
+              : Programs.gen(~one_result=!wide, options, st);
   {
     exp: Programs.parse(src),
     edits: List.init(original && !quick ? 20 : 1, ~f=edit),

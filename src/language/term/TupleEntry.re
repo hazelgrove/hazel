@@ -554,16 +554,28 @@ let in_order_of_names =
     )
     : option(list('e)) => {
   open Util.OptUtil.Syntax;
-  let named = (claim, xs) =>
-    Util.OptUtil.traverse(
-      x => claimed_name(claim(x)) |> Option.map(~f=name => (name, x)),
+  /* A positional entry is identified by its index on both sides.
+     Neither a hole nor an open claim fixes a position. */
+  let keyed = (claim, xs) =>
+    List.mapi(
       xs,
-    );
-  let* places = named(place, places);
-  let* entries = named(entry, entries);
+      ~f=(i, x) => {
+        let c = claim(x);
+        switch (freedom(c)) {
+        | OneName =>
+          Option.map(claimed_name(c), ~f=name => (`Name(name), x))
+        | NoName => Some((`Position(i), x))
+        | AnyLabel
+        | AnyLabelYet => None
+        };
+      },
+    )
+    |> Option.all;
+  let* places = keyed(place, places);
+  let* entries = keyed(entry, entries);
   switch (
-    String.Map.of_alist(entries),
-    String.Set.of_list(List.map(places, ~f=fst)),
+    Map.Poly.of_alist(entries),
+    Set.Poly.of_list(List.map(places, ~f=fst)),
   ) {
   | (`Ok(by_name), names)
       when

@@ -246,6 +246,7 @@ let evidence_agrees = (a, b) => {
       let has_evidence = collect(key, arg);
       Hashtbl.add_multi(payloads, ~key, ~data=(has_evidence, arg));
       true;
+    | Asc(_)
     | Constructor(_) => true
     | _ => false
     };

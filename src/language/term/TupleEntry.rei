@@ -119,11 +119,10 @@ let line_up_all:
 let arrange:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) => list('e);
 
-/* The entries in the order of the places' names, where the names alone decide
-   it: every place and every entry has a known one, no name is there twice,
-   and both have the same. None otherwise. What arrange does beyond this is
-   for a tuple that is written out: with a hole or an entry without a label, a
-   more precise type may put a value's entries in another order. */
+/* Put named entries in the order of their places, leaving positional
+   entries at their indices. Both sides must have the same distinct names
+   and fixed positional slots. An open slot or label hole leaves the order
+   undecided. Unlike arrange, this never infers a label. */
 let in_order_of_names:
   (~place: 'p => claim, ~entry: 'e => claim, list('p), list('e)) =>
   option(list('e));

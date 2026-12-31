@@ -694,21 +694,96 @@ let program = (rs): option(program) => {
      );
 };
 
+/* Swap two named fields among fixed positional entries. Leave one of
+   the destination labels open in the third program. */
+let mixed_tuple = (~in_list, rs) => {
+  let x: (label, typ) = (Name("x"), Int);
+  let y: (label, typ) = (Name("y"), Bool);
+  let positions =
+    List.init(1 + below(3, rs), ~f=_ =>
+      (
+        pick([Unwritten, Explicit_none], rs),
+        pick([Int, Bool]: list(typ), rs),
+      )
+    );
+  let fields = QCheck.Gen.shuffle_list([x, y, ...positions], rs);
+  let v = value_of(~defs=[], Tuple(fields), rs) |> Option.value_exn;
+  let target =
+    List.map(fields, ~f=e =>
+      Poly.equal(e, x) ? y : Poly.equal(e, y) ? x : e
+    );
+  let wrap = s => in_list ? "[" ++ s ++ "]" : s;
+  let src = wrap(print_value(v));
+  let ty = wrap(print(Tuple(target)));
+  let through = ty => Printf.sprintf("((%s : ?) : %s)", src, ty);
+  let missing =
+    List.map(target, ~f=e => Poly.equal(e, x) ? (Label_hole, snd(x)) : e);
+  (
+    Printf.sprintf("(%s : %s)", src, ty),
+    through(ty),
+    through(wrap(print(Tuple(missing)))),
+  );
+};
+
+/* A cast through ? produces the direct value, including stored list types. */
+let same_as_direct = (direct, through) => {
+  switch (outcome_of(direct)) {
+  | Some(Value(_)) => Exp.fast_equal(direct, through)
+  | _ => false
+  };
+};
+
+/* A missing destination label must keep the cast waiting. */
+let waits_for_label = pending =>
+  Poly.equal(outcome_of(pending), Some(Failed));
+
+let mixed_cast_law = (~in_list, name) => {
+  let checked = src => {
+    let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+    if (!List.is_empty(Test_Statics_Prelude.errors(info))) {
+      QCheck.Test.fail_reportf("static errors: %s", src);
+    };
+    Test_Evaluator_Prelude.evaluate(elab);
+  };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=60,
+    name,
+    QCheck.make(
+      ~print=((a, b, c)) => String.concat(~sep="\n", [a, b, c]),
+      mixed_tuple(~in_list),
+    ),
+    ((a, b, c)) =>
+    (
+      same_as_direct(checked(a), checked(b))
+      || QCheck.Test.fail_report("same_as_direct")
+    )
+    && (
+      waits_for_label(checked(c))
+      || QCheck.Test.fail_report("waits_for_label")
+    )
+  );
+};
+
 let tests = (
   "Evaluator.Casts",
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=3000,
-    "a value cast from type to type",
-    QCheck.make(
-      program,
-      ~print=
-        fun
-        | None => "no program"
-        | Some(p) => print_program(p),
+  mixed_cast_law(
+    ~in_list=false,
+    "A mixed tuple cast through ? agrees with its annotation and waits for a missing label",
+  )
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=3000,
+      "a value cast from type to type",
+      QCheck.make(
+        program,
+        ~print=
+          fun
+          | None => "no program"
+          | Some(p) => print_program(p),
+      ),
+      fun
+      | None => QCheck.assume_fail()
+      | Some(p) => holds(p),
     ),
-    fun
-    | None => QCheck.assume_fail()
-    | Some(p) => holds(p),
-  ),
 );

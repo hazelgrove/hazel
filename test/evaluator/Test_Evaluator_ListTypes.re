@@ -1034,18 +1034,22 @@ let cast_result = ((expected, src)) =>
 
 let tests = (
   "Evaluator.List: random lists keep their types",
-  List.map(
-    ~f=cast_result,
-    [
-      ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
-      ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
-      ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
-      (
-        "[(b=true,a=1)] : [(b=Int,a=Int)]",
-        "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
-      ),
-    ],
+  Test_Evaluator_Casts.mixed_cast_law(
+    ~in_list=true,
+    "A list of mixed tuples cast through ? agrees with its annotation and waits for a missing label",
   )
+  @ List.map(
+      ~f=cast_result,
+      [
+        ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
+        ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+        ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
+        (
+          "[(b=true,a=1)] : [(b=Int,a=Int)]",
+          "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
+        ),
+      ],
+    )
   @ [
     Alcotest.test_case(
       "List casts keep evidence through holes",
