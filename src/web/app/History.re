@@ -83,7 +83,9 @@ module Update = {
           | Drv(_) => false
           }
         )
-      | _ => false
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => false
       };
     let scratchpads =
       ListUtil.map_keep(
