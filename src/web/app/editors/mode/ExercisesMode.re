@@ -55,18 +55,17 @@ module Model = {
     | Theorem(s) => s.id
     };
 
-  let unpersist_exercise =
+  let restore_exercise =
       (
         ~settings,
         ~instructor_mode,
+        ~on_mismatch,
         spec: exercise_spec,
         persistent: persistent_exercise,
       )
       : exercise =>
     switch (spec, persistent) {
     | (Code(s), PCode(p)) => Code(CodeExerciseMode.Model.unpersist(s, p))
-    | (Code(s), _) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
     | (Derivation(s), PDerivation(p)) =>
       Derivation(
         DerivationExerciseMode.Model.unpersist(
@@ -76,14 +75,35 @@ module Model = {
           s,
         ),
       )
-    | (Derivation(s), _) =>
+    | (Theorem(s), PTheorem(p)) =>
+      Theorem(TheoremExerciseMode.Model.unpersist(~settings, s, p))
+    | (Code(_), PDerivation(_) | PTheorem(_))
+    | (Derivation(_), PCode(_) | PTheorem(_))
+    | (Theorem(_), PCode(_) | PDerivation(_)) => on_mismatch()
+    };
+
+  let exercise_of_spec =
+      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
+    switch (spec) {
+    | Code(s) =>
+      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
+    | Derivation(s) =>
       Derivation(
         DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
       )
-    | (Theorem(s), PTheorem(p)) =>
-      Theorem(TheoremExerciseMode.Model.unpersist(~settings, s, p))
-    | (Theorem(s), _) => Theorem(TheoremExerciseMode.Model.of_spec(s))
+    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
     };
+
+  /* Browser state can be discarded when an exercise changes kind. A
+     submission must be refused before it overwrites any saved work. */
+  let unpersist_exercise = (~settings, ~instructor_mode, spec, saved) =>
+    restore_exercise(
+      ~settings,
+      ~instructor_mode,
+      ~on_mismatch=() => exercise_of_spec(~settings, ~instructor_mode, spec),
+      spec,
+      saved,
+    );
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
     let exercises =
@@ -102,18 +122,6 @@ module Model = {
       exercises,
     };
   };
-
-  let exercise_of_spec =
-      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
-    switch (spec) {
-    | Code(s) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
-    | Derivation(s) =>
-      Derivation(
-        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
-      )
-    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
-    };
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
@@ -272,7 +280,8 @@ module Store = {
         (spec: Model.exercise_spec, saved: Model.persistent_exercise)
         : Model.persistent_exercise =>
       switch (spec, saved) {
-      | _ when instructor_mode => saved
+      | (Code(_), PCode(_))
+      | (Derivation(_), PDerivation(_)) when instructor_mode => saved
       | (Code(spec), PCode(saved)) =>
         PCode(CodeExercise.students_part(~spec, saved))
       | (Derivation(spec), PDerivation(saved)) =>
@@ -315,7 +324,13 @@ module Store = {
       ~id=Model.id_of_spec,
       ~prepare=
         (spec, value) =>
-          Model.unpersist_exercise(~settings, ~instructor_mode, spec, value)
+          Model.restore_exercise(
+            ~settings,
+            ~instructor_mode,
+            ~on_mismatch=() => raise(ExportFormat.Refused),
+            spec,
+            value,
+          )
           |> prepare_exercise,
       ~save_selection=StoreExerciseKey.save,
       exercise_export.cur_exercise,

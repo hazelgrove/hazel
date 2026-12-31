@@ -822,6 +822,45 @@ let before_import = (file, log) =>
   | _ => QCheck.Test.fail_report("before_import: missing import log entry")
   };
 
+/* Exchange the IDs of a code exercise and a derivation, keeping both
+   IDs valid and every saved program readable. */
+let wrong_kind = (all: Export.all) => {
+  open ExercisesMode.Store;
+  let data = all.exercise |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
+  let (code, _) =
+    List.find_exn(
+      data.exercise_data,
+      ~f=
+        fun
+        | (_, PCode(_)) => true
+        | (_, PDerivation(_) | PTheorem(_)) => false,
+    );
+  let (drv, _) =
+    List.find_exn(
+      data.exercise_data,
+      ~f=
+        fun
+        | (_, PDerivation(_)) => true
+        | (_, PCode(_) | PTheorem(_)) => false,
+    );
+  let exercise_data =
+    List.map(data.exercise_data, ~f=((id, answer)) =>
+      (Id.equal(id, code) ? drv : Id.equal(id, drv) ? code : id, answer)
+    );
+  let exercise =
+    {
+      ...data,
+      exercise_data,
+    }
+    |> sexp_of_exercise_export
+    |> Sexplib.Sexp.to_string;
+  Export.to_json({
+    ...all,
+    exercise,
+  })
+  |> Yojson.Safe.to_string;
+};
+
 /* Import over another store restores every included field. */
 let store_round_trip = ((source, destination)) =>
   in_browser(() => {
@@ -836,7 +875,13 @@ let store_round_trip = ((source, destination)) =>
     );
     let file = Export.to_json(all) |> Yojson.Safe.to_string;
     set_store(destination);
-    let _ = apply(reload(), Globals(FinishImportAll(Some(file))));
+    let model = reload();
+    refuses(
+      model,
+      "wrong exercise kind",
+      Globals(FinishImportAll(Some(wrong_kind(all)))),
+    );
+    let _ = apply(model, Globals(FinishImportAll(Some(file))));
     check(string, "store_round_trip: accepted", "", ask_browser("alert"));
     let saved = export_store();
     let restored = {
