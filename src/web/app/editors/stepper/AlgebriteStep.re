@@ -94,8 +94,7 @@ module F =
         let.calc exp = exp
         and.calc ctx = ctx;
         let* e = ProofHacks.nth_exp(at_exp, at_idx, exp);
-        /* Checked here, and not only when the step is added, since the goal
-           can change under a step, and a saved step may be from before. */
+        /* A saved step can predate this check or outlive its goal. */
         switch (
           RewriteChecker.check_rewrite(
             ~ctx,
@@ -112,9 +111,14 @@ module F =
     /* None here is a checked refusal. Returning None from calculate
        instead would discard this step and the rest of the proof. */
     let next = Calc.to_option(next_exp);
-    let validity = Option.is_some(next) ? Calc.OldValue(Some(true)) : Calc.NewValue(None);
+    let validity =
+      Option.is_some(next)
+        ? Calc.OldValue(Some(true)) : Calc.NewValue(None);
     Some((
-      {...model, next_exp: Calc.save(next_exp)},
+      {
+        ...model,
+        next_exp: Calc.save(next_exp),
+      },
       hidden |> Calc.set(false),
       next,
       validity,

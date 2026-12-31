@@ -1,7 +1,6 @@
 open Util;
 open Language;
 
-
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type refusal =
   | UnknownType
@@ -17,38 +16,52 @@ type result =
 
 let refusal_message =
   fun
-  | UnknownType => "An operand has no known type (add a type annotation, e.g. : Int)"
+  | UnknownType => "Add a type annotation such as : Int to the untyped operand"
   | Float => "Algebra does not support Float (floating-point arithmetic rounds)"
   | HasHole => "Algebra cannot rewrite expressions with holes"
   | TooLarge => "Expression is too large for algebra to expand"
   | NotEqual => "Algebra can't show that these are equal";
 
-
 /* Statics visits the whole operand, including the patterns, annotations
    and module members inside opaque terms. Holes need not be errors. */
 let is_hole = (info: Info.t) =>
- switch (Info.cls_of(info)) {
- | Exp(EmptyHole | Invalid | MultiHole)
- | Pat(EmptyHole | Invalid | MultiHole)
- | Typ(EmptyHole | Invalid | MultiHole)
- | TPat(EmptyHole | Invalid | MultiHole)
- | MPat(EmptyHole | Invalid | MultiHole)
- | Mod(EmptyHole | Invalid | MultiHole)
- | Sig(EmptyHole | Invalid | MultiHole)
- | Label(EmptyHole | Invalid | MultiHole)
- | Hyp(EmptyHole | Invalid | MultiHole)
- => true
- | Exp(DynamicErrorHole | Deferral | Undefined | Atom(_) | DrvQuote | ListLit | Constructor | Fun | TypFun | LabelLit | TupleExtension | Tuple | Dot | ModuleProjection | TupleProjection | ModuleMember | Var | Let | Theorem | Forall | FixF | TyAlias | Use | Ap | TypAp | DeferredAp | If | Seq | Test | HintedTest | Filter | Closure | Parens | Projector | Cons | UnOp(_) | BinOp(_) | BuiltinFun | Match | Asc | LivelitName | LivelitAp | ListConcat | Module | ModuleExp)
- | Pat(Wild | Atom(_) | ListLit | Constructor | Cons | Var | LabelLit | Tuple | Parens | Projector | ApFunc | ApCons | Asc)
- | Typ(Atom(_) | DrvQuoteTy | SynSwitch | Internal | Arrow | Prod | Label | Sum | List | Var | Constructor | Deferral | ModuleRef | ModuleProjection | ModuleMember | Parens | Projector | Rec | Poly | TypAbs | TypParamAp | TypTuple | ProdProjection | ProdExtension | Sig | TypeMember)
- | TPat(Var | Param | Tuple | Parens)
- | MPat(Var | Asc)
- | Mod(ModLet | ModType | ModExp | ModuleMod | ModVal)
- | Sig(SigLet | SigTypeAbstract | SigType | SigModule)
- | Label(Label | ExplicitNonlabel)
- | Hyp(Var)
- | Rul(_) | Drv(_) | Secondary(_) => false
- };
+  switch (Info.cls_of(info)) {
+  | Exp(EmptyHole | Invalid | MultiHole)
+  | Pat(EmptyHole | Invalid | MultiHole)
+  | Typ(EmptyHole | Invalid | MultiHole)
+  | TPat(EmptyHole | Invalid | MultiHole)
+  | MPat(EmptyHole | Invalid | MultiHole)
+  | Mod(EmptyHole | Invalid | MultiHole)
+  | Sig(EmptyHole | Invalid | MultiHole)
+  | Label(EmptyHole | Invalid | MultiHole)
+  | Hyp(EmptyHole | Invalid | MultiHole) => true
+  | Exp(DynamicErrorHole | Deferral | Undefined | Atom(_))
+  | Exp(DrvQuote | ListLit | Constructor | Fun | TypFun)
+  | Exp(LabelLit | TupleExtension | Tuple | Dot)
+  | Exp(ModuleProjection | TupleProjection | ModuleMember | Var)
+  | Exp(Let | Theorem | Forall | FixF | TyAlias | Use | Ap)
+  | Exp(TypAp | DeferredAp | If | Seq | Test | HintedTest)
+  | Exp(Filter | Closure | Parens | Projector | Cons | UnOp(_))
+  | Exp(BinOp(_) | BuiltinFun | Match | Asc | LivelitName)
+  | Exp(LivelitAp | ListConcat | Module | ModuleExp)
+  | Pat(Wild | Atom(_) | ListLit | Constructor | Cons | Var)
+  | Pat(LabelLit | Tuple | Parens | Projector | ApFunc | ApCons)
+  | Pat(Asc)
+  | Typ(Atom(_) | DrvQuoteTy | SynSwitch | Internal | Arrow)
+  | Typ(Prod | Label | Sum | List | Var | Constructor | Deferral)
+  | Typ(ModuleRef | ModuleProjection | ModuleMember | Parens)
+  | Typ(Projector | Rec | Poly | TypAbs | TypParamAp | TypTuple)
+  | Typ(ProdProjection | ProdExtension | Sig | TypeMember)
+  | TPat(Var | Param | Tuple | Parens)
+  | MPat(Var | Asc)
+  | Mod(ModLet | ModType | ModExp | ModuleMod | ModVal)
+  | Sig(SigLet | SigTypeAbstract | SigType | SigModule)
+  | Label(Label | ExplicitNonlabel)
+  | Hyp(Var)
+  | Rul(_)
+  | Drv(_)
+  | Secondary(_) => false
+  };
 
 /* Numbers the operands, so that equal ones get the same number. */
 let numbering = (): (Exp.t => int) => {
@@ -69,7 +82,6 @@ type side = {
      they cancel out: `0 * f(x)` has a value only if `f(x)` has one. */
   partial: Int.Set.t,
 };
-
 
 let ( let* ) = (r, f) => Result.bind(r, ~f);
 let (let+) = (r, f) => Result.map(r, ~f);
@@ -95,8 +107,8 @@ let number_type = (info_map, e) =>
 let is_value = (goal_ctx, scope, x) => {
   let binder = ctx =>
     Ctx.lookup_var(ctx, x) |> Option.map(~f=(v: Ctx.var_entry) => v.id);
-  Option.is_some(binder(scope))
-  && Option.equal(Id.equal, binder(scope), binder(goal_ctx));
+  let here = binder(scope);
+  Option.is_some(here) && Option.equal(Id.equal, here, binder(goal_ctx));
 };
 
 let read_side = (~scope, ~goal_ctx, ~number, e) => {
@@ -104,9 +116,13 @@ let read_side = (~scope, ~goal_ctx, ~number, e) => {
   let e = Exp.replace_all_ids(e);
   let (info_map, _) = Statics.mk(CoreSettings.on, scope, e);
   let* () =
-    if (Id.Map.exists(info_map, ~f=is_hole)) { Error(HasHole) }
-    else if (Id.Map.exists(info_map, ~f=Info.is_error)) { Error(NotEqual) }
-    else { Ok() };
+    if (Id.Map.exists(info_map, ~f=is_hole)) {
+      Error(HasHole);
+    } else if (Id.Map.exists(info_map, ~f=Info.is_error)) {
+      Error(NotEqual);
+    } else {
+      Ok();
+    };
   let* cls = number_type(info_map, e);
   let partial = ref(Int.Set.empty);
   let opaque = e => {
@@ -120,9 +136,10 @@ let read_side = (~scope, ~goal_ctx, ~number, e) => {
     switch (Exp.term_of(e)) {
     | Atom(Int(n) | Nat(n)) => Ok(Polynomial.const(n))
     | Atom(SInt(n)) => Ok(Polynomial.const(Bigint.of_int(n)))
-    | Var(x) when is_value(goal_ctx, scope, x) => Ok(Polynomial.unknown(number(e)))
+    | Var(x) when is_value(goal_ctx, scope, x) =>
+      Ok(Polynomial.unknown(number(e)))
     | Parens(e)
-    | Projector(_, e) => read(e)
+    | Projector(_, e)
     | Asc(e, _) => read(e)
     | UnOp(Int(Minus) | SInt(Minus), e) =>
       let+ p = read(e);
@@ -143,8 +160,7 @@ let read_side = (~scope, ~goal_ctx, ~number, e) => {
       let* p = read(a);
       let* q = read(b);
       switch (Polynomial.to_const(q)) {
-      | Some(n) when Bigint.(n >= zero) =>
-        bounded(Polynomial.pow(p, n))
+      | Some(n) when Bigint.(n >= zero) => bounded(Polynomial.pow(p, n))
       /* Not a polynomial, or always a failure. */
       | Some(_)
       | None => opaque(e)
@@ -156,7 +172,13 @@ let read_side = (~scope, ~goal_ctx, ~number, e) => {
   };
 
   let+ polynomial = read(e);
-  (cls, {polynomial, partial: partial^});
+  (
+    cls,
+    {
+      polynomial,
+      partial: partial^,
+    },
+  );
 };
 
 let check_rewrite =
@@ -165,11 +187,15 @@ let check_rewrite =
   let goal_ctx = Ctx.set_use_mode(SemanticCtx.get_ctx(ctx), None);
   let (info_map, _) = Statics.mk(CoreSettings.on, goal_ctx, goal);
   let check = {
-    let* scope = Result.of_option(Statics.Map.ctx_of(Exp.rep_id(from_), info_map), ~error=NotEqual);
+    let* scope =
+      Result.of_option(
+        Statics.Map.ctx_of(Exp.rep_id(from_), info_map),
+        ~error=NotEqual,
+      );
     let read = read_side(~scope, ~goal_ctx, ~number=numbering());
     let* (l, a) = read(from_);
     let+ (r, b) = read(to_);
-    Atom.equal_cls(l,r)
+    Atom.equal_cls(l, r)
     && Polynomial.equal(a.polynomial, b.polynomial)
     && Set.equal(a.partial, b.partial);
   };

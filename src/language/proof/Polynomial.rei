@@ -2,7 +2,7 @@
    normal form: two are `equal` exactly when they are the same polynomial, and
    then they have the same value in every commutative ring, whatever the
    unknowns stand for. Int is such a ring, and so is SInt, whose arithmetic
-   wraps around; the naturals are part of one. */
+   wraps around. The naturals are part of one. */
 type t;
 
 let const: Util.Bigint.t => t;

@@ -619,8 +619,12 @@ and Stepper: {
   let refused = (kind: step_kind_model) =>
     switch (kind) {
     | AlgebriteStep({ next_exp: Calculated(None), _ }) => true
-    | AlgebriteStep(_) | SingleStep(_) | AxiomStep(_) | MissingStep(_)
-    | InductionStep(_) | ForallStep(_) => false
+    | AlgebriteStep(_)
+    | SingleStep(_)
+    | AxiomStep(_)
+    | MissingStep(_)
+    | InductionStep(_)
+    | ForallStep(_) => false
     };
 
   let active_next = (step: step_model) =>
@@ -1055,25 +1059,32 @@ and Stepper: {
           );
         let justification =
           if (refused(model.step_kind)) {
-            WebUtil.div_c("stepper-controls", [
-              WebUtil.Node.text("Algebra cannot verify this step"),
-              Widgets.button(Icons.trash, _ => inject(RemoveStep), ~tooltip="Remove step"),
-            ]);
+            WebUtil.div_c(
+              "stepper-controls",
+              [
+                WebUtil.Node.text("Algebra cannot verify this step"),
+                Widgets.button(
+                  Icons.trash,
+                  _ => inject(RemoveStep),
+                  ~tooltip="Remove step",
+                ),
+              ],
+            );
           } else {
-          StepKind.view_justification(
-            ~globals: Globals.t,
-            ~take_focus=f => take_focus(StepKindFocus(f)),
-            ~hide_stepper,
-            ~inject=a => inject(StepKindAction(a)),
-            ~is_toplevel,
-            ~focus=
-              switch (focus) {
-              | Some(StepKindFocus(sk)) => Some(sk)
-              | _ => None
-              },
-            ~undo,
-            model.step_kind,
-          );
+            StepKind.view_justification(
+              ~globals: Globals.t,
+              ~take_focus=f => take_focus(StepKindFocus(f)),
+              ~hide_stepper,
+              ~inject=a => inject(StepKindAction(a)),
+              ~is_toplevel,
+              ~focus=
+                switch (focus) {
+                | Some(StepKindFocus(sk)) => Some(sk)
+                | _ => None
+                },
+              ~undo,
+              model.step_kind,
+            );
           };
         let step_content =
           StepKind.view_content(

@@ -531,7 +531,10 @@ module View = {
                   let ctx = Calc.get_saved_exc(model.cached_ctx);
                   let goal = Calc.get_saved_exc(model.full_exp);
                   let replacement = () =>
-                    Substitution.in_exp(SemanticCtx.get_env(ctx), Calc.get_saved_exc(cached_exp));
+                    Substitution.in_exp(
+                      SemanticCtx.get_env(ctx),
+                      Calc.get_saved_exc(cached_exp),
+                    );
                   let selected_exp =
                     Calc.get_saved_exc(
                       ~print="selected exp not calculated",
@@ -605,7 +608,10 @@ module View = {
                                      _ =>
                                      signal(
                                        AddAlgebriteStep(
-                                         ProofHacks.exp_idx(selected_exp, goal),
+                                         ProofHacks.exp_idx(
+                                           selected_exp,
+                                           goal,
+                                         ),
                                          selected_exp,
                                          replacement(),
                                        ),
@@ -614,7 +620,11 @@ module View = {
                                  ]
                                },
                           ]
-                        | Some(Refused(reason)) => [Node.text(RewriteChecker.refusal_message(reason))]
+                        | Some(Refused(reason)) => [
+                            Node.text(
+                              RewriteChecker.refusal_message(reason),
+                            ),
+                          ]
                         | None => [
                             Widgets.button(
                               ~clss=["proof-button"],
@@ -623,7 +633,10 @@ module View = {
                                 inject(
                                   UpdateResult(
                                     RewriteChecker.check_rewrite(
-                                      ~ctx, ~goal, ~from_=unboxed_selected_exp, ~to_=replacement(),
+                                      ~ctx,
+                                      ~goal,
+                                      ~from_=unboxed_selected_exp,
+                                      ~to_=replacement(),
                                     ),
                                   ),
                                 ),

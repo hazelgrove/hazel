@@ -1,9 +1,7 @@
-/* What an algebra step of the prover accepts (RewriteChecker): only rewrites
-   that hold in Hazel's own numbers, whatever the variables stand for. */
+/* Every accepted algebra step preserves evaluation at every assignment. */
 
 open Alcotest;
 open Language;
-
 open Util;
 module StepperBase = Web.StepperBase;
 
@@ -12,40 +10,27 @@ type theorem = {
   goal: Exp.t,
 };
 
-/* The first theorem of a program, as the prover starts on it: see
-   Theorems.re. */
+/* Test_TheoremExercise.enter_goal also requires an error-free program.
+   Here we need to open even a goal with a misspelled type. */
 let theorem_of = (program: string): theorem => {
-  let (info_map, elaborated) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Int)),
-      AtOnce.exp(program),
-    );
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elaborated);
-  switch (EvaluatorState.get_theorems(state)) {
-  | [] => failf("no theorem in: %s", program)
-  | [(id, _, env, statement), ..._] =>
-    let rule =
-      ProofRule.exp_to_rule(
-        Substitution.in_exp(Environment.empty, statement),
-      );
-    let ctx =
-      Statics.Map.ctx_of(id, info_map)
-      |> Option.value_exn
-      |> List.fold_left(~f=Ctx.extend, ~init=_, List.rev(rule.bindings));
-    {
-      ctx: SemanticCtx.of_ctx_and_env(ctx, env),
-      goal:
-        ProofRule.conclusion_exp(rule)
-        |> Substitution.in_exp(Builtins.env_init)
-        |> Exp.replace_all_ids,
-    };
+  let (info, elab) = Test_TheoremExercise.statics(AtOnce.exp(program));
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let (_, ctx, goal) =
+    Test_TheoremExercise.goal_in((info, state), ~is_goal=(_, _) => true);
+  {
+    ctx,
+    goal:
+      goal |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids,
   };
 };
 
 /* What the prover makes of a replacement typed into its editor. */
 let typed_in = (ctx: SemanticCtx.t, source: string): Exp.t =>
-  Statics.mk(CoreSettings.on, SemanticCtx.ctx_for_new_term(ctx), AtOnce.exp(source))
+  Statics.mk(
+    CoreSettings.on,
+    SemanticCtx.ctx_for_new_term(ctx),
+    AtOnce.exp(source),
+  )
   |> snd
   |> Substitution.in_exp(SemanticCtx.get_env(ctx));
 
@@ -79,11 +64,11 @@ let check_sides =
   );
 };
 
-let accepts = (~defs="", ~binders, ~eq="==", lhs, rhs): bool =>
-  switch (check_sides(~defs, ~binders, ~eq, lhs, rhs)) {
-  | Valid => true
-  | Refused(_) => false
-  };
+let result_typ =
+  testable(
+    Fmt.of_to_string(Web.RewriteChecker.show_result),
+    Web.RewriteChecker.equal_result,
+  );
 
 let ints = "forall a : Int -> forall b : Int -> forall i : Int -> ";
 
@@ -91,18 +76,13 @@ let case = (~defs=?, ~binders=ints, ~eq=?, name, expected, rewrites) =>
   test_case(name, `Quick, () =>
     List.iter(rewrites, ~f=((lhs, rhs)) =>
       check(
-        bool,
+        result_typ,
         lhs ++ " to " ++ rhs,
         expected,
-        accepts(~defs?, ~binders, ~eq?, lhs, rhs),
+        check_sides(~defs?, ~binders, ~eq?, lhs, rhs),
       )
     )
   );
-
-let result_typ = testable(
-  Fmt.of_to_string(Web.RewriteChecker.show_result),
-  Web.RewriteChecker.equal_result,
-);
 
 let calculate = (~exp, ~ctx, step) =>
   StepperBase.Stepper.calculate(
@@ -114,12 +94,12 @@ let calculate = (~exp, ~ctx, step) =>
   );
 
 let update = (action, step) =>
-  StepperBase.Stepper.update(~settings=Web.Settings.Model.init, action, step).model;
+  StepperBase.Stepper.update(~settings=Web.Settings.Model.init, action, step).
+    model;
 
 let result_of = (step: StepperBase.step_model) =>
   switch (step.step_kind) {
-  | MissingStep({ open_box: RewritesOpen({ cached_result, _ }), _ }) =>
-    cached_result
+  | MissingStep({ open_box: RewritesOpen({ cached_result, _ }), _ }) => cached_result
   /* Every other state means the rewrite box is closed. */
   | _ => fail("expected an open rewrite box")
   };
@@ -129,85 +109,160 @@ let selection_changes = () => {
     theorem_of("theorem t = forall n : Int -> n + n == 2 * n in t");
   let (lhs, rhs) = sides(goal);
   let (start, _, _) =
-    calculate(~exp=NewValue(goal), ~ctx=NewValue(ctx), StepperBase.init_step);
+    calculate(
+      ~exp=NewValue(goal),
+      ~ctx=NewValue(ctx),
+      StepperBase.init_step,
+    );
   let act = (action, step) => {
     let (step, _, _) =
-      calculate(~exp=OldValue(goal), ~ctx=OldValue(ctx), update(action, step));
+      calculate(
+        ~exp=OldValue(goal),
+        ~ctx=OldValue(ctx),
+        update(action, step),
+      );
     step;
   };
-  let select = e => act(EditorAction(Select(Term(Id(Exp.rep_id(e), Left)))));
+  let select = e =>
+    act(EditorAction(Select(Term(Id(Exp.rep_id(e), Left)))));
   let checked =
     start
     |> select(lhs)
     |> act(StepKindAction(MissingStep(ProposeRewrite)))
     |> act(StepKindAction(MissingStep(UpdateResult(Valid))));
-  check(option(result_typ), "same selection", Some(Valid), result_of(checked));
-  check(option(result_typ), "other side", None, result_of(select(rhs, checked)));
+  check(
+    option(result_typ),
+    "same selection",
+    Some(Valid),
+    result_of(checked),
+  );
+  check(
+    option(result_typ),
+    "other side",
+    None,
+    result_of(select(rhs, checked)),
+  );
   let (changed, _, _) =
     calculate(~exp=OldValue(goal), ~ctx=NewValue(ctx), checked);
   check(option(result_typ), "new scope", None, result_of(changed));
 };
 
-let defs = "let f = fun x : Int -> 10 / x in let loop : Int -> Int = fun x -> loop(x) in ";
 let algebra = (ctx, at, replacement, next_step): StepperBase.step_model => {
   ...StepperBase.init_step,
-  step_kind: AlgebriteStep({
-    at_idx: 0,
-    at_exp: typed_in(ctx, at),
-    with_exp: typed_in(ctx, replacement),
-    next_exp: Calc.Pending,
-  }),
+  step_kind:
+    AlgebriteStep({
+      at_idx: 0,
+      at_exp: typed_in(ctx, at),
+      with_exp: typed_in(ctx, replacement),
+      next_exp: Calc.Pending,
+    }),
   next_step,
 };
 
-let replay = ({ctx, goal}, step) =>
+let replay = ({ ctx, goal }, step) =>
   calculate(~exp=NewValue(goal), ~ctx=NewValue(ctx), step);
 
 let step_case = (name, program, ~at, ~with_, expected) =>
-  test_case(name, `Quick, () => {
-    let theorem = theorem_of(program);
-    let step = algebra(theorem.ctx, at, with_, None);
-    check(bool, "selection present in " ++ QCheck_Util.show_core_exp(theorem.goal), true,
-      Option.is_some(ProofHacks.nth_exp(typed_in(theorem.ctx, at), 0, theorem.goal)));
-    let (_, last, _) = replay(theorem, step);
-    let last = Calc.get_value(last);
-    switch (expected) {
-    | None => check(bool, "unchanged goal", true, Exp.fast_equal(theorem.goal, last))
-    | Some(text) => check(string, name, text, QCheck_Util.show_core_exp(DHExp.strip_ascriptions(last)))
-    };
-  });
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let theorem = theorem_of(program);
+      let step = algebra(theorem.ctx, at, with_, None);
+      check(
+        bool,
+        "selection present in " ++ QCheck_Util.show_core_exp(theorem.goal),
+        true,
+        Option.is_some(
+          ProofHacks.nth_exp(typed_in(theorem.ctx, at), 0, theorem.goal),
+        ),
+      );
+      let (_, last, _) = replay(theorem, step);
+      let last = Calc.get_value(last);
+      switch (expected) {
+      | None =>
+        check(
+          bool,
+          "unchanged goal",
+          true,
+          Exp.fast_equal(theorem.goal, last),
+        )
+      | Some(text) =>
+        check(
+          string,
+          name,
+          text,
+          QCheck_Util.show_core_exp(DHExp.strip_ascriptions(last)),
+        )
+      };
+    },
+  );
 
 let proof = ctx => {
   let refl: StepperBase.step_model = {
     ...StepperBase.init_step,
-    step_kind: Test_StepperBase.StepKindHelpers.mk_axiom_step(typed_in(ctx, "2 * n == 2 * n")),
+    step_kind:
+      Test_StepperBase.StepKindHelpers.mk_axiom_step(
+        typed_in(ctx, "2 * n == 2 * n"),
+      ),
   };
-  algebra(ctx, "n + n + 0", "n + n", Some(algebra(ctx, "n + n", "2 * n", Some(refl))));
+  algebra(
+    ctx,
+    "n + n + 0",
+    "n + n",
+    Some(algebra(ctx, "n + n", "2 * n", Some(refl))),
+  );
 };
 
 let recovery = () => {
   let theorem = typ =>
-    theorem_of("theorem t = forall n : " ++ typ ++ " -> n + n + 0 == 2 * n in t");
+    theorem_of(
+      "theorem t = forall n : " ++ typ ++ " -> n + n + 0 == 2 * n in t",
+    );
   let good = theorem("Int");
   let broken = theorem("In");
   let proven = ((step, _, verdict)) => {
-    check(option(bool), "complete proof", Some(true), Calc.get_value(verdict));
+    check(
+      option(bool),
+      "complete proof",
+      Some(true),
+      Calc.get_value(verdict),
+    );
     step;
   };
   let incomplete = ((step, last, verdict)) => {
     check(option(bool), "incomplete", None, Calc.get_value(verdict));
-    check(bool, "unchanged goal", true, Exp.fast_equal(good.goal, Calc.get_value(last)));
+    check(
+      bool,
+      "unchanged goal",
+      true,
+      Exp.fast_equal(good.goal, Calc.get_value(last)),
+    );
     step;
   };
   let done_ = proof(good.ctx) |> replay(good) |> proven;
-  let paused = done_ |> calculate(~exp=OldValue(good.goal), ~ctx=NewValue(broken.ctx)) |> incomplete;
-  let still = paused |> calculate(~exp=OldValue(good.goal), ~ctx=OldValue(broken.ctx)) |> incomplete;
+  let paused =
+    done_
+    |> calculate(~exp=OldValue(good.goal), ~ctx=NewValue(broken.ctx))
+    |> incomplete;
+  let still =
+    paused
+    |> calculate(~exp=OldValue(good.goal), ~ctx=OldValue(broken.ctx))
+    |> incomplete;
   ignore(still |> replay(good) |> proven);
   let saved = StepperBase.Stepper.persist(paused);
-  let opened = StepperBase.Stepper.unpersist(saved) |> replay(broken) |> incomplete;
+  let opened =
+    StepperBase.Stepper.unpersist(saved) |> replay(broken) |> incomplete;
   ignore(opened |> replay(good) |> proven);
-  check(bool, "remove discards tail", true, Option.is_none(update(RemoveStep, opened).next_step));
+  check(
+    bool,
+    "remove discards tail",
+    true,
+    Option.is_none(update(RemoveStep, opened).next_step),
+  );
 };
+
+let defs = "let f = fun x : Int -> 10 / x in let loop : Int -> Int = fun x -> loop(x) in ";
 
 /* Arithmetic for the property tests, with operands that fail for some values
    of the variables (division, `f`) and one that never has a value (`loop`). */
@@ -253,19 +308,24 @@ module Arith = {
       leaf;
     } else {
       let sub = gen(~nat, size / 2);
-      let signed = nat ? [] : [
-        (1, map(e => Neg(e), sub)),
-        (2, map2((l, r) => Sub(l, r), sub, sub)),
-      ];
-      oneof_weighted(signed @ [
-        (3, map2((l, r) => Add(l, r), sub, sub)),
-
-        (3, map2((l, r) => Mul(l, r), sub, sub)),
-        (1, map(e => Square(e), sub)),
-        (2, map2((l, r) => Div(l, r), sub, sub)),
-        (1, map(e => F(e), sub)),
-        (1, map(e => Loop(e), leaf)),
-      ]);
+      let signed =
+        nat
+          ? []
+          : [
+            (1, map(e => Neg(e), sub)),
+            (2, map2((l, r) => Sub(l, r), sub, sub)),
+          ];
+      oneof_weighted(
+        signed
+        @ [
+          (3, map2((l, r) => Add(l, r), sub, sub)),
+          (3, map2((l, r) => Mul(l, r), sub, sub)),
+          (1, map(e => Square(e), sub)),
+          (2, map2((l, r) => Div(l, r), sub, sub)),
+          (1, map(e => F(e), sub)),
+          (1, map(e => Loop(e), leaf)),
+        ],
+      );
     };
 
   /* The laws of a commutative ring that keep every operand, so that they
@@ -300,8 +360,7 @@ module Arith = {
       }
     );
 
-  /* Laws of the real or complex numbers, or that forget an operand. Some of
-     what they give is right all the same. */
+  /* Tempting rewrites can round, lose an operand or change the answer. */
   let tempting = (e: arith): list(arith) =>
     [
       Add(e, Sub(F(e), F(e))),
@@ -351,15 +410,15 @@ module Arith = {
     };
   };
 
-
-  /* Try cancellation itself often, including across a small divisor and
-     across a product by zero. Random trees rarely line up this closely. */
-
+  /* Random trees rarely repeat the same divisor or multiply by zero. */
   let candidate = e => {
     let x = Var("a");
     let y = Var("b");
     oneof_weighted([
-      (5, map(r => (e, r), rewrite(~laws=p => sound(p) @ tempting(p), e))),
+      (
+        5,
+        map(r => (e, r), rewrite(~laws=p => sound(p) @ tempting(p), e)),
+      ),
       (2, map(r => (e, r), rewrite(~laws=sound, e))),
       (1, return((Mul(Div(x, y), y), x))),
       (1, return((x, Add(x, Mul(Lit(0), Div(Lit(1), y)))))),
@@ -413,18 +472,19 @@ let check_arith = (ctx, (lhs, rhs)) => {
   (is_accepted, from_, to_);
 };
 
-
-[@deriving show({with_path:false})]
+[@deriving show({ with_path: false })]
 type outcome =
   | Number(Atom.t)
   | Stuck
   | StepLimit;
 
-let equal_outcome = (l,r) => switch (l,r) {
-| (Number(x), Number(y)) => Atom.equal(x,y)
-| (Stuck, Stuck) | (StepLimit, StepLimit) => true
-| (Number(_) | Stuck | StepLimit, _) => false
-};
+let equal_outcome = (l, r) =>
+  switch (l, r) {
+  | (Number(x), Number(y)) => Atom.equal(x, y)
+  | (Stuck, Stuck)
+  | (StepLimit, StepLimit) => true
+  | (Number(_) | Stuck | StepLimit, _) => false
+  };
 
 /* The evaluator used by hazel run. A loop reaching the limit is distinct
    from a completed expression with no number (for example, 1 / 0). */
@@ -441,45 +501,92 @@ let outcome = (env, e) =>
 
 let assignments = {
   open QCheck.Gen;
-  let number = oneof_weighted([
-    (4, int_range(-3, 3)),
-    (1, oneof_list([Int.min_value, Int.max_value, 46341])),
-    (1, int),
-  ]);
-  QCheck.make(~print=QCheck.Print.(list(list(int))), list_size(return(9),
-    list_size(return(List.length(Arith.vars)), number)));
+  let number =
+    oneof_weighted([
+      (4, int_range(-3, 3)),
+      (1, oneof_list([Int.min_value, Int.max_value, 46341])),
+      (1, int),
+    ]);
+  QCheck.make(
+    ~print=QCheck.Print.(list(list(int))),
+    list_size(
+      return(9),
+      list_size(return(List.length(Arith.vars)), number),
+    ),
+  );
 };
 
 let environments = (atom, samples) =>
-  [[3,2,0], [-3,0,-1], [Int.max_value,-2,Int.min_value], ...samples]
+  [
+    [3, 2, 0],
+    [(-3), 0, (-1)],
+    [Int.max_value, (-2), Int.min_value],
+    ...samples,
+  ]
   |> List.map(~f=ns =>
-       Environment.add_bindings(Builtins.env_init,
-         List.map2_exn(Arith.vars, ns, ~f=(x, n) => (x, Exp.fresh(Atom(atom(n))))))
+       Environment.add_bindings(
+         Builtins.env_init,
+         List.map2_exn(Arith.vars, ns, ~f=(x, n) =>
+           (x, Exp.fresh(Atom(atom(n))))
+         ),
+       )
      );
 
 /* An accepted rewrite has the same numeric result, or fails alike, for
    every assignment to its free variables. */
-let accepted_is_equal = (accepted, l, r, envs) =>
-  !accepted || List.for_all(envs, ~f=env => {
-    let a = outcome(env, l);
-    let b = outcome(env, r);
-    equal_outcome(a,b) || QCheck.Test.fail_reportf("accepted_is_equal: %s vs %s", show_outcome(a), show_outcome(b));
-  });
+let accepted_is_equal = (accepted, results) =>
+  !accepted
+  || !List.is_empty(results)
+  && List.for_all(results, ~f=((a, b)) => {
+       equal_outcome(a, b)
+       || QCheck.Test.fail_reportf(
+            "accepted_is_equal: %s vs %s",
+            show_outcome(a),
+            show_outcome(b),
+          )
+     });
+
+let produces_number = results =>
+  List.exists(
+    results,
+    ~f=
+      fun
+      | (Number(_), _) => true
+      | (Stuck | StepLimit, _) => false,
+  );
 
 let soundness = (mode, atom: int => Atom.t) => {
   let ctx = arith_ctx(mode);
   let accepted = QuickAndSlow.aim(~minimum=30, "accepted");
   let changed = QuickAndSlow.aim(~minimum=5, "accepted changes");
+  let numeric = QuickAndSlow.aim(~minimum=10, "produced numbers");
   let refused = QuickAndSlow.aim(~minimum=30, "refused");
   QuickAndSlow.law(
-    ~quick=8, ~count=150, ~parts=2, ~aims=[accepted, changed, refused],
+    ~quick=6,
+    ~count=150,
+    ~parts=2,
+    ~aims=[accepted, changed, refused, numeric],
     mode ++ " algebra preserves evaluation",
-    QCheck.pair(Arith.pairs(~nat=String.equal(mode,"Nat"), Arith.candidate), assignments),
+    QCheck.pair(
+      Arith.pairs(~nat=String.equal(mode, "Nat"), Arith.candidate),
+      assignments,
+    ),
     ((pair, samples)) => {
       let (ok, l, r) = check_arith(ctx, pair);
       QuickAndSlow.reach(ok ? accepted : refused);
-      if (ok && !Exp.fast_equal(l,r)) {QuickAndSlow.reach(changed)};
-      accepted_is_equal(ok, l, r, environments(atom, samples));
+      if (ok && !Exp.fast_equal(l, r)) {
+        QuickAndSlow.reach(changed);
+      };
+      let results =
+        ok
+          ? List.map(environments(atom, samples), ~f=env =>
+              (outcome(env, l), outcome(env, r))
+            )
+          : [];
+      if (produces_number(results)) {
+        QuickAndSlow.reach(numeric);
+      };
+      accepted_is_equal(ok, results);
     },
   );
 };
@@ -490,13 +597,17 @@ let rearranged_is_accepted = (ctx, pair) => {
   accepted;
 };
 
-let rearrangements = QuickAndSlow.law(
-  ~quick=5, ~parts=3,
-  ~count=150,
-  "Int algebra accepts rearranged polynomials",
-  Arith.pairs(~nat=false, e => QCheck.Gen.map(r => (e,r), Arith.rewrite(~laws=Arith.sound, e))),
-  rearranged_is_accepted(arith_ctx("Int")),
-);
+let rearrangements =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~parts=3,
+    ~count=150,
+    "Int algebra accepts rearranged polynomials",
+    Arith.pairs(~nat=false, e =>
+      QCheck.Gen.map(r => (e, r), Arith.rewrite(~laws=Arith.sound, e))
+    ),
+    rearranged_is_accepted(arith_ctx("Int")),
+  );
 
 let laws =
   rearrangements
@@ -507,7 +618,11 @@ let laws =
 let tests = (
   "AlgebraCheck",
   [
-    test_case("a verdict belongs to its selection and scope", `Quick, selection_changes),
+    test_case(
+      "a verdict belongs to its selection and scope",
+      `Quick,
+      selection_changes,
+    ),
     step_case(
       "an algebra step replaces one side by the other",
       "theorem t = forall n : Int -> n + n == 2 * n in t",
@@ -530,16 +645,36 @@ let tests = (
       ~with_="0",
       None,
     ),
-    test_case("a function parameter hides a goal variable", `Quick, () => {
-      let { ctx, _ } = theorem_of("theorem t = forall x : Int -> x == x in t");
-      /* Substitution normally renames the inner x. Supply a goal with
-         both names still present to test the binder lookup itself. */
-      let (_,goal) = Statics.mk(CoreSettings.on, SemanticCtx.get_ctx(ctx),
-        AtOnce.exp("(fun x : Int -> 0 * x)(1 / x) == 0"));
-      let from_ = ProofHacks.nth_exp(typed_in(ctx, "0 * x"), 0, goal) |> Option.value_exn;
-      check(result_typ, "the local x can fail", Refused(NotEqual),
-        Web.RewriteChecker.check_rewrite(~ctx, ~goal, ~from_, ~to_=typed_in(ctx,"0")));
-    }),
+    test_case(
+      "a function parameter hides a goal variable",
+      `Quick,
+      () => {
+        let { ctx, _ } =
+          theorem_of("theorem t = forall x : Int -> x == x in t");
+        /* Substitution normally renames the inner x. Supply a goal with
+           both names still present to test the binder lookup itself. */
+        let (_, goal) =
+          Statics.mk(
+            CoreSettings.on,
+            SemanticCtx.get_ctx(ctx),
+            AtOnce.exp("(fun x : Int -> 0 * x)(1 / x) == 0"),
+          );
+        let from_ =
+          ProofHacks.nth_exp(typed_in(ctx, "0 * x"), 0, goal)
+          |> Option.value_exn;
+        check(
+          result_typ,
+          "the local x can fail",
+          Refused(NotEqual),
+          Web.RewriteChecker.check_rewrite(
+            ~ctx,
+            ~goal,
+            ~from_,
+            ~to_=typed_in(ctx, "0"),
+          ),
+        );
+      },
+    ),
     step_case(
       "algebra under a function",
       "theorem t = (fun x : Int -> x + x)(1) == 2 in t",
@@ -547,32 +682,37 @@ let tests = (
       ~with_="2 * x",
       Some("(fun x:Int -> 2 * x)(1) == 2"),
     ),
-    test_case("a refused step and its tail recover after a type edit", `Quick, recovery),
+    test_case(
+      "a refused step and its tail recover after a type edit",
+      `Quick,
+      recovery,
+    ),
     step_case(
       "a saved step cannot reassociate floats",
       "theorem t = forall x : Float -> forall y : Float -> forall z : Float -> (x +. y) +. z ==. x +. (y +. z) in t",
-      ~at="(x +. y) +. z", ~with_="x +. (y +. z)",
+      ~at="(x +. y) +. z",
+      ~with_="x +. (y +. z)",
       None,
     ),
     case(
       "Int division is not exact",
-      false,
+      Refused(NotEqual),
       [("a / 2 * 2", "a"), ("a / a", "1")],
     ),
     case(
       "division is opaque, also where it is exact",
-      false,
+      Refused(NotEqual),
       [("a * 2 / 2", "a")],
     ),
     case(
       "i and e are variables like any other",
-      false,
+      Refused(NotEqual),
       ~binders="forall i : Int -> forall e : Int -> ",
       [("i * i", "-1"), ("i ** 2", "0 - 1"), ("e", "2")],
     ),
     case(
       "polynomials",
-      true,
+      Valid,
       [
         ("(a + b) ** 2", "a * a + 2 * a * b + b ** 2"),
         ("(a - b) * (a + b)", "a ** 2 - b ** 2"),
@@ -586,12 +726,12 @@ let tests = (
     ),
     case(
       "wrong polynomials",
-      false,
+      Refused(NotEqual),
       [("a + a", "3 * a"), ("a * b", "a + b"), ("a ** 2", "a")],
     ),
     case(
       "an opaque operand is equal to itself",
-      true,
+      Valid,
       ~defs="let f = fun x : Int -> 10 / x in let p = (1, a=2) in",
       [
         ("f(a) + f(a)", "2 * f(a)"),
@@ -603,14 +743,14 @@ let tests = (
     ),
     case(
       "an opaque operand is not equal to another",
-      false,
+      Refused(NotEqual),
       ~defs="let f = fun x : Int -> 10 / x in",
       [("f(a)", "f(b)"), ("a / b", "b / a"), ("a ** b", "b ** a")],
     ),
     case(
       "an operand that may have no value does not go away or appear",
-      false,
-      ~defs=defs,
+      Refused(NotEqual),
+      ~defs,
       [
         ("f(a) - f(a)", "0"),
         ("0 * (1 / a)", "0"),
@@ -619,10 +759,14 @@ let tests = (
         ("a", "a + 0 * f(b)"),
       ],
     ),
-    case("a power that always fails", false, [("a ** (-1) * a", "1")]),
+    case(
+      "a power that always fails",
+      Refused(NotEqual),
+      [("a ** (-1) * a", "1")],
+    ),
     case(
       "a variable of unknown type may not be a number",
-      false,
+      Refused(UnknownType),
       ~binders="forall x -> ",
       [("x + 0", "x"), ("x - x", "0")],
     ),
@@ -643,7 +787,10 @@ let tests = (
               bool,
               typ ++ ": " ++ lhs ++ " to " ++ rhs,
               false,
-              accepts(~binders, lhs, rhs),
+              Web.RewriteChecker.equal_result(
+                Valid,
+                check_sides(~binders, lhs, rhs),
+              ),
             )
           );
         },
@@ -651,93 +798,59 @@ let tests = (
     ),
     case(
       "two holes may be filled differently",
-      false,
+      Refused(HasHole),
       ~defs="let f = fun x : Int -> 10 / x in",
-      [("a + f(?)", "f(?) + a"), ("f((a : ?)) + 1", "1 + f((a : ?))")],
+      [
+        ("a + 0", "?"),
+        ("a + f(?)", "f(?) + a"),
+        ("f((a : ?)) + 1", "1 + f((a : ?))"),
+      ],
     ),
     case(
       "Float arithmetic rounds",
-      false,
+      Refused(Float),
       ~binders="forall x : Float -> ",
       ~eq="==.",
-      [("x", "x")],
+      [("x", "x"), ("x +. 0.0", "x")],
     ),
     case(
-      "a module type defined as Int",
-      true,
+      "a module member defined as Int",
+      Valid,
       ~defs="module M = { type T = Int } in",
       ~binders="forall n : M.T -> ",
       [("n + n", "2 * n")],
     ),
     case(
       "Nat polynomials",
-      true,
+      Valid,
       ~defs="use Nat in",
       ~binders="forall a : Nat -> forall b : Nat -> ",
       [("(a + b) ** 2", "a * a + 2 * a * b + b ** 2"), ("0 * a", "0")],
     ),
     case(
       "Nat division is not exact",
-      false,
+      Refused(NotEqual),
       ~defs="use Nat in",
       ~binders="forall a : Nat -> ",
       [("a / 2 * 2", "a"), ("monus(a, 1) + 1", "a")],
     ),
     case(
       "a definition stands for its value",
-      true,
+      Valid,
       ~defs="let n = 3 in",
       [("n + n", "6"), ("a * 3", "n * a")],
     ),
     case(
       "a definition that fails has no value",
-      false,
+      Refused(NotEqual),
       ~defs="let bad : Int = 1 / 0 in",
       [("0 * bad", "0")],
     ),
     case(
       "a polynomial too large to multiply out is refused",
-      false,
+      Refused(TooLarge),
       [("(a + b + i + 1) ** 900", "(1 + a + b + i) ** 900")],
     ),
-    test_case(
-      "refusals report their reason",
-      `Quick,
-      () => {
-        let check_reason = (~defs=?, ~binders=ints, ~eq=?, lhs, rhs, expected) =>
-          check(
-            result_typ,
-            lhs ++ " to " ++ rhs,
-            expected,
-            check_sides(~defs?, ~binders, ~eq?, lhs, rhs),
-          );
-        check_reason(
-          ~binders="forall n -> ",
-          "n + 0",
-          "n",
-          Refused(UnknownType),
-        );
-        check_reason(
-          ~binders="forall x : Float -> ",
-          ~eq="==.",
-          "x +. 0.0",
-          "x",
-          Refused(Float),
-        );
-        check_reason(
-          ~defs="let f = fun x : Int -> 10 / x in",
-          "a + f(?)",
-          "f(?) + a",
-          Refused(HasHole),
-        );
-        check_reason("a + 0", "?", Refused(HasHole));
-        check_reason(
-          "(a + b + i + 1) ** 900",
-          "(1 + a + b + i) ** 900",
-          Refused(TooLarge),
-        );
-        check_reason("a + a", "3 * a", Refused(NotEqual));
-      },
-    ),
-  ] @ laws,
+  ]
+  @ laws,
 );
