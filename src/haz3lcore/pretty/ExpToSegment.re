@@ -3305,6 +3305,111 @@ let project_table_if = (should_project, pieces) =>
     [pieces];
   };
 
+/* The tile of a parenthesized operand, as the postfix `(…)` that follows an
+   operand with no grout between (`A(Int)`), at the same sort. */
+let postfix_parens = (t: Tile.t): Tile.t =>
+  Form.remold_candidates(Tile.label(t), t.sort)
+  |> List.map(~f=((form, sort)) =>
+       {
+         ...t,
+         form,
+         sort,
+       }
+     )
+  |> List.find(~f=t =>
+       switch (fst(Tile.shapes(t))) {
+       | Concave(_) => true
+       | Convex => false
+       }
+     )
+  /* a sort with no postfix parens */
+  |> Option.value(~default=t);
+
+/* A hole's pieces with grout between them, except before the parens
+   MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
+   those follow their head with nothing between, as typed (`1(?`), and
+   print as the paren tile they came from, under its id. */
+let join_hole_pieces =
+    (
+      ~secondary,
+      term_ids: list(Id.t),
+      pieces: list(Any.t),
+      segs: list(Segment.t),
+    )
+    : Segment.t => {
+  /* One grout id between each pair of pieces, from the hole's own ids. */
+  let ids = PadIds.pad_ids(max(0, List.length(segs) - 1), term_ids);
+  let spaced = concat_segment(~secondary);
+  switch (pieces, segs) {
+  | ([_, ...pieces], [first, ...segs]) =>
+    /* Each suffix determines how its left neighbour joins it. Build
+       from the right so spacing and append only walk that neighbour,
+       even for a long flat chain of pieces. */
+    let (join, suffix) =
+      List.fold_right(
+        List.zip_exn(ids, List.zip_exn(pieces, segs)),
+        ~init=(List.append, []),
+        ~f=((id, (piece, seg)), (join, suffix)) =>
+        if (is_postfix_piece(piece)) {
+          let parens_id = Any.rep_id(piece);
+          let seg =
+            List.map(seg, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) when Id.equal(t.id, parens_id) =>
+                Piece.Tile({
+                  ...postfix_parens(t),
+                  id,
+                })
+              /* any other piece is not those parens */
+              | _ => p
+              }
+            );
+          (List.append, join(seg, suffix));
+        } else {
+          (spaced, [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)]);
+        }
+      );
+    join(first, suffix);
+  /* no pieces: there is a segment for each */
+  | _ => []
+  };
+};
+
+/* A hole's printed pieces, whatever its sort: around the operator the hole
+   is made of when it has one (MakeTerm.lone_op: a stranded prefix
+   operator, or an infix one no form reads there), else side by side. */
+let hole_pieces =
+    (
+      ~secondary,
+      sort: Sort.t,
+      rep_id: Id.t,
+      ann: IdTagged.IdTag.t,
+      pieces: list(Any.t),
+      segs: list(Segment.t),
+    )
+    : Segment.t => {
+  let (@) = concat_segment(~secondary);
+  switch (op_lexeme(ann), segs) {
+  | (Some(op), [x]) =>
+    concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
+  /* the operator between each two pieces: `x, y, z` */
+  | (Some(op), [first, ...rest]) =>
+    first
+    @ List.fold_right(
+        List.zip_exn(PadIds.pad_ids(List.length(rest), ann.ids), rest),
+        ~init=[],
+        ~f=((id, piece), after) =>
+        [op_tile(id, sort, op)] @ piece @ after
+      )
+  | (None, _)
+  | (Some(_), []) =>
+    /* In a derivation the grout itself separates the pieces. Adding
+       heuristic spacing as well would print two spaces in [1/x] x. */
+    let secondary = Sort.is_drv(sort) ? Settings.PreserveExact : secondary;
+    join_hole_pieces(~secondary, ann.ids, pieces, segs);
+  };
+};
+
 /* A second tile (the name in L(e), or fst after a dot) keeps
    its parsed id. For a term with just one id, derive the second
    so that a fresh print still gives it the same one. */
@@ -3362,7 +3467,10 @@ let rec drv_exp_to_pretty =
   | InjR(e) => inj("R", e)
   | Roll(e) => inj("roll", e)
   | Unroll(e) => inj("unroll", e)
-  | Hole(h) => wrap_outer(drv_type_hole_to_pretty(~settings, ~id, h))
+  | Hole(h) =>
+    wrap_outer(
+      drv_type_hole_to_pretty(~settings, Drv(Exp), id, syntax.annotation, h),
+    )
   | Quote(e) => wrap_outer(text_to_pretty(id, Sort.Drv(sort), e))
   | Parens(e) =>
     let+ e = go(e, ~sort);
@@ -3584,7 +3692,8 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
   };
   let content =
     switch (syntax |> Drv.Pat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
+    | Hole(h) =>
+      drv_type_hole_to_pretty(~settings, Drv(Pat), id, syntax.annotation, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Pat), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3623,7 +3732,8 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let id = syntax |> Drv.Typ.rep_id;
   let content =
     switch (syntax |> Drv.Typ.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
+    | Hole(h) =>
+      drv_type_hole_to_pretty(~settings, Drv(Typ), id, syntax.annotation, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3656,14 +3766,22 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let id = syntax |> Drv.TPat.rep_id;
   let content =
     switch (syntax |> Drv.TPat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
+    | Hole(h) =>
+      drv_type_hole_to_pretty(~settings, Drv(TPat), id, syntax.annotation, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
 and drv_type_hole_to_pretty =
-    (~settings: Settings.t, ~id: Id.t, syntax: DrvTermBase.type_hole): pretty => {
+    (
+      ~settings: Settings.t,
+      sort: Sort.t,
+      id,
+      ann: IdTagged.IdTag.t,
+      syntax: DrvTermBase.type_hole,
+    )
+    : pretty => {
   switch (syntax) {
   | AbbrNotVar =>
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not a variable")
@@ -3672,22 +3790,24 @@ and drv_type_hole_to_pretty =
   | AbbrNotDrvTerm =>
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not a drv term")
   | Invalid(s) => text_to_pretty(id, Sort.Drv(Typ), "Error: " ++ s)
-  | EmptyHole => p_just([Grout(Grout.mk(~id, Convex))])
-  | MultiHole(tm) =>
-    let+ tm =
-      tm |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp)) |> all;
-    let ids = PadIds.pad_ids(max(0, List.length(tm) - 1), [id]);
-    /* Not (@), which puts a blank between: the kids have their own. */
-    switch (tm) {
-    | [] => []
-    | [first, ...rest] =>
-      List.concat([
-        first,
-        ...List.map2_exn(ids, rest, ~f=(id, e) =>
-             [Piece.Grout(Grout.mk(~id, Concave)), ...e]
-           ),
-      ])
-    };
+  | EmptyHole =>
+    switch (ann.lexeme) {
+    | Some(token) => text_to_pretty(id, sort, token)
+    | None => p_just([Grout(Grout.mk(~id, Convex))])
+    }
+  | MultiHole(pieces) =>
+    let+ segs =
+      pieces
+      |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp))
+      |> all;
+    hole_pieces(
+      ~secondary=settings.secondary,
+      sort,
+      id,
+      ann,
+      List.map(pieces, ~f=d => Grammar.Drv(d)),
+      segs,
+    );
   };
 }
 and drv_to_pretty = (~settings: Settings.t, drv: Drv.Any.t, ~sort): pretty => {
@@ -3819,76 +3939,6 @@ let item_hole_to_pretty =
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
 
-/* The tile of a parenthesized operand, as the postfix `(…)` that follows an
-   operand with no grout between (`A(Int)`), at the same sort. */
-let postfix_parens = (t: Tile.t): Tile.t =>
-  Form.remold_candidates(Tile.label(t), t.sort)
-  |> List.map(~f=((form, sort)) =>
-       {
-         ...t,
-         form,
-         sort,
-       }
-     )
-  |> List.find(~f=t =>
-       switch (fst(Tile.shapes(t))) {
-       | Concave(_) => true
-       | Convex => false
-       }
-     )
-  /* a sort with no postfix parens */
-  |> Option.value(~default=t);
-
-/* A hole's pieces with grout between them, except before the parens
-   MakeTerm keeps for a postfix `(…)` (MakeTerm.hole_parens_annotation):
-   those follow their head with nothing between, as typed (`1(?`), and
-   print as the paren tile they came from, under its id. */
-let join_hole_pieces =
-    (
-      ~secondary,
-      term_ids: list(Id.t),
-      pieces: list(Any.t),
-      segs: list(Segment.t),
-    )
-    : Segment.t => {
-  /* One grout id between each pair of pieces, from the hole's own ids. */
-  let ids = PadIds.pad_ids(max(0, List.length(segs) - 1), term_ids);
-  let spaced = concat_segment(~secondary);
-  switch (pieces, segs) {
-  | ([_, ...pieces], [first, ...segs]) =>
-    /* Each suffix determines how its left neighbour joins it. Build
-       from the right so spacing and append only walk that neighbour,
-       even for a long flat chain of pieces. */
-    let (join, suffix) =
-      List.fold_right(
-        List.zip_exn(ids, List.zip_exn(pieces, segs)),
-        ~init=(List.append, []),
-        ~f=((id, (piece, seg)), (join, suffix)) =>
-        if (is_postfix_piece(piece)) {
-          let parens_id = Any.rep_id(piece);
-          let seg =
-            List.map(seg, ~f=(p: Piece.t) =>
-              switch (p) {
-              | Tile(t) when Id.equal(t.id, parens_id) =>
-                Piece.Tile({
-                  ...postfix_parens(t),
-                  id,
-                })
-              /* any other piece is not those parens */
-              | _ => p
-              }
-            );
-          (List.append, join(seg, suffix));
-        } else {
-          (spaced, [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)]);
-        }
-      );
-    join(first, suffix);
-  /* no pieces: there is a segment for each */
-  | _ => []
-  };
-};
-
 /* A negative literal in a pattern, as the minus and the literal it was read
    from (MakeTerm.adopt_literal), each with its own id. None for any other
    atom. */
@@ -3959,37 +4009,6 @@ let negative_pat =
     );
   | (Int(_) | SInt(_) | Float(_), None)
   | (Bool(_) | String(_) | Nat(_), _) => None
-  };
-};
-
-/* A hole's printed pieces, whatever its sort: around the operator the hole
-   is made of when it has one (MakeTerm.lone_op: a stranded prefix
-   operator, or an infix one no form reads there), else side by side. */
-let hole_pieces =
-    (
-      ~secondary,
-      sort: Sort.t,
-      rep_id: Id.t,
-      ann: IdTagged.IdTag.t,
-      pieces: list(Any.t),
-      segs: list(Segment.t),
-    )
-    : Segment.t => {
-  let (@) = concat_segment(~secondary);
-  switch (op_lexeme(ann), segs) {
-  | (Some(op), [x]) =>
-    concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
-  /* the operator between each two pieces: `x, y, z` */
-  | (Some(op), [first, ...rest]) =>
-    first
-    @ List.fold_right(
-        List.zip_exn(PadIds.pad_ids(List.length(rest), ann.ids), rest),
-        ~init=[],
-        ~f=((id, piece), after) =>
-        [op_tile(id, sort, op)] @ piece @ after
-      )
-  | (None, _)
-  | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };
 

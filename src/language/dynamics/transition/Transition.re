@@ -481,6 +481,15 @@ module Transition = (EV: EV_MODE) => {
      (2) context [cons]/[concat] operations. Everything else is left as-is. */
 
   let drv_transition = (env, d: t): t => {
+    /* Strip grouping only around a term. A hole needs its own annotation
+       (including the operator), as well as every pair of enclosing parens. */
+    let keep_grouping = (d: Drv.Any.t) =>
+      switch (d) {
+      | Exp({ term: Parens(_), _ })
+      | Typ({ term: Parens(_), _ })
+      | Pat({ term: Parens(_), _ }) => true
+      | _ => Drv.Any.is_hole(d)
+      };
     let rec go_exp = exp => {
       let (term, rewrap) = Drv.Exp.unwrap(exp);
       let term: Drv.Exp.term =
@@ -488,7 +497,10 @@ module Transition = (EV: EV_MODE) => {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
         | Quote(_) => Hole(AbbrNotFound)
-        | Parens(e) => Drv.Exp.term_of(go_exp(e))
+        | Parens(e) =>
+          let inner = go_exp(e);
+          keep_grouping(Exp(inner))
+            ? Parens(inner) : Drv.Exp.term_of(inner);
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
         | Entail(ctx, p) => Entail(go_exp(ctx), go_exp(p))
@@ -559,7 +571,10 @@ module Transition = (EV: EV_MODE) => {
         | Sum(t1, t2) => Sum(go_typ(t1), go_typ(t2))
         | Var(x) => Var(x)
         | Rec(x, t) => Rec(x, go_typ(t))
-        | Parens(t) => Drv.Typ.term_of(go_typ(t))
+        | Parens(t) =>
+          let inner = go_typ(t);
+          keep_grouping(Typ(inner))
+            ? Parens(inner) : Drv.Typ.term_of(inner);
         | TypHole => TypHole
         };
       term |> rewrap;
@@ -575,7 +590,10 @@ module Transition = (EV: EV_MODE) => {
         | InjL(p) => InjL(go_pat(p))
         | InjR(p) => InjR(go_pat(p))
         | Pair(p1, p2) => Pair(go_pat(p1), go_pat(p2))
-        | Parens(p) => Drv.Pat.term_of(go_pat(p))
+        | Parens(p) =>
+          let inner = go_pat(p);
+          keep_grouping(Pat(inner))
+            ? Parens(inner) : Drv.Pat.term_of(inner);
         };
       term |> rewrap;
     }

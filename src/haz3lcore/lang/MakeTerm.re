@@ -889,8 +889,8 @@ let adopt_literal = (~minus_id: Id.t, literal: Pat.t): list(Id.t) => {
    of such a form records the operator as its lexeme, whatever the operands'
    sorts, so the hole prints the operator back (`x === y`, `? === rec`, a
    stranded `:: x`): in an expression, a pattern, a type or a type pattern, and
-   among a module's or a signature's items (item_op). A derivation's holes
-   don't keep it. The elaborator reads the lexeme as a stuck application, so
+   in a derivation or among module or signature items (item_op). The
+   elaborator reads the lexeme as a stuck application, so
    juxtaposition must not carry one: grout, whose pseudo-token is " ", has none
    (see op_lexeme). */
 let lone_op: unsorted => option(Token.t) =
@@ -928,6 +928,16 @@ let hole_kids = (tm: unsorted): list(Any.t) =>
   | None =>
     Option.iter(~f=set_lexeme, lone_op(tm));
     kids_of_unsorted(tm);
+  };
+
+/* A token with no derivation form (e.g. a float) is all the text
+   of its hole. A missing operand has no token. */
+let drv_hole = tm =>
+  switch (tm) {
+  | Op(([(_, (F(f), []))], [])) =>
+    Option.iter(~f=set_lexeme, op_lexeme(f));
+    DrvGrammar.EmptyHole;
+  | _ => Any.drv_hole(hole_kids(tm))
   };
 
 /* The operator a hole among a signature's items is made of. Such a hole stays
@@ -1334,7 +1344,13 @@ let rec go_s =
 and drv_exp = unsorted => {
   let (term, inner_ids, secondary) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return_with_secondary(e => Drv(Exp(e)), ~secondary?, ids, term);
+  return_with_secondary(
+    e => Drv(Exp(e)),
+    ~lexeme=take_lexeme(),
+    ~secondary?,
+    ids,
+    term,
+  );
 }
 and drv_exp_term:
   unsorted =>
@@ -1342,7 +1358,7 @@ and drv_exp_term:
   let ret = (tm: Drv.Exp.term) => (tm, [], None);
   let absorbed = (tm: Drv.Exp.term, inner_ids) => (tm, inner_ids, None);
   let hole: unsorted => DrvTermBase.exp_term = unsorted =>
-    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+    Hole(drv_hole(unsorted));
   fun
   | Op(([(_id, t)], [])) as tm =>
     switch (t) {
@@ -1498,14 +1514,20 @@ and drv_exp_term:
 and drv_pat = unsorted => {
   let (term, inner_ids, secondary) = drv_pat_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return_with_secondary(p => Drv(Pat(p)), ~secondary?, ids, term);
+  return_with_secondary(
+    p => Drv(Pat(p)),
+    ~lexeme=take_lexeme(),
+    ~secondary?,
+    ids,
+    term,
+  );
 }
 and drv_pat_term:
   unsorted =>
   (Drv.Pat.term, list(Id.t), option(IdTagged.IdTag.secondary_runs)) = {
   let ret = (tm: Drv.Pat.term) => (tm, [], None);
   let hole: unsorted => DrvTermBase.pat_term = unsorted =>
-    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+    Hole(drv_hole(unsorted));
   fun
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
@@ -1560,12 +1582,12 @@ and drv_pat_term:
 and drv_typ = unsorted => {
   let (term, inner_ids) = drv_typ_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return(ty => Drv(Typ(ty)), ids, term);
+  return(ty => Drv(Typ(ty)), ~lexeme=take_lexeme(), ids, term);
 }
 and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
   let ret = (tm: Drv.Typ.term) => (tm, []);
   let hole: unsorted => DrvTermBase.typ_term = unsorted =>
-    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+    Hole(drv_hole(unsorted));
   fun
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
@@ -1604,12 +1626,12 @@ and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
 and drv_tpat = unsorted => {
   let (term, inner_ids) = drv_tpat_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return(tpat => Drv(TPat(tpat)), ids, term);
+  return(tpat => Drv(TPat(tpat)), ~lexeme=take_lexeme(), ids, term);
 }
 and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
   let ret = (tm: Drv.TPat.term) => (tm, []);
   let hole: unsorted => DrvTermBase.tpat_term = unsorted =>
-    Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
+    Hole(drv_hole(unsorted));
   fun
   | Op(([(_id, (F(Tok(t)), []))], []))
       when
@@ -2887,6 +2909,15 @@ and unsorted =
       | Tile(t) when Tile.is_tuple_label_eq(t) => Sort.Sig
       | _ => s
       }
+    /* A stray operator can borrow ordinary Hazel nibs (division in
+       [1/x]). Any.drv_hole keeps only derivation terms, so read each
+       operand at its own derivation sort or that of the surrounding
+       quotation. A derivation nib already gives the intended sort. */
+    | (_, _) when Sort.is_drv(sort) && !Sort.is_drv(s) =>
+      switch (sort_of(operand, level)) {
+      | Drv(_) as own => own
+      | _ => sort
+      }
     /* In a derivation, an operator that stands in for the rest of a delimiter
        (the `-` of `->`) makes no term, only parts. A part without a form at its
        sort, as the `1` of `fun x - 1 -> x`, is the expression that it was molded
@@ -2929,8 +2960,10 @@ and unsorted =
   };
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(~holes, r_sort, r, level))
-  | Post(l, _) => Post(go_s(~holes, l_sort, l, level), tiles)
+  | Pre(_, r) =>
+    Pre(tiles, go_s(~holes, operand_sort(r_sort, r), r, level))
+  | Post(l, _) =>
+    Post(go_s(~holes, operand_sort(l_sort, l), l, level), tiles)
   | Bin(l, _, r) =>
     Bin(
       go_s(~holes, operand_sort(l_sort, l), l, level),

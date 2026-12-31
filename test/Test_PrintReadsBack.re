@@ -204,7 +204,37 @@ module OfForms = {
     and+ rest = list_size(int_range(1, 3), next);
     [Written.Form(["of_prop", "end"], [start @ List.concat(rest)])];
   };
-  let gen = run(Exp, 0);
+  /* A stray sign, including the notation used only in rule explanations.
+     Leave out abbreviations, whose expansion would change the result. */
+  let misplaced = {
+    let* (sort, keyword, before, sign, after) =
+      oneof_list([
+        (Sort.Drv(Exp), "of_alfa_exp", "[", "/", "] x"),
+        (Drv(Exp), "of_alfa_exp", "(", "===", ")"),
+        (Drv(Exp), "of_alfa_exp", "(", "/", ")"),
+        (Drv(Typ), "of_alfa_typ", "glb(", ",", ")"),
+        (Drv(Typ), "of_alfa_typ", "(", ",", ")"),
+        (Drv(Typ), "of_alfa_typ", "((", "/", "))"),
+        (Drv(Pat), "of_alfa_pat", "(", "/", ")"),
+        (Drv(TPat), "of_alfa_tpat", "", "/", ""),
+      ]);
+    let words =
+      Sort.equal(sort, Drv(Exp))
+        ? Array.append(
+            atoms(sort),
+            Array.filter(Written.atoms(Exp), ~f=Token.is_float),
+          )
+        : atoms(sort);
+    let word =
+      words
+      |> Array.filter(~f=s => !String.is_prefix(s, ~prefix="$"))
+      |> oneof_array;
+    let+ words = list_size(int_range(2, 3), word);
+    let body = String.concat(~sep=sign, words);
+    keyword ++ " " ++ before ++ body ++ after ++ " end";
+  };
+  let gen =
+    oneof_weighted([(19, run(Exp, 0)), (1, map(token, misplaced))]);
 };
 
 /* A program as it was drawn: a term, or the text that somebody writes. */
@@ -287,6 +317,48 @@ let law = {
     }
   );
 };
+
+/* A malformed quotation remains marked and prints exactly as typed. */
+let marked_and_kept = (seg, e: Exp.t) =>
+  switch (e.term) {
+  | DrvQuote(drv, _) =>
+    Drv.Any.contains_hole(drv)
+    && Test_RoundtripFuzz.Promise.exact_print_is_the_text(
+         seg,
+         Test_ExpToSegment.exp_to_segment_roundtrip(e),
+       )
+  | _ => false
+  };
+
+/* Evaluation preserves every non-space character of these quotations. */
+let result_keeps_text = (src, e) => {
+  let (_, elab) = StandaloneProgram.statics_and_elab(e);
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  let letters = String.filter(~f=c => !Char.is_whitespace(c));
+  String.equal(letters(src), letters(ReadBack.defensive_print(result)));
+};
+
+let misplaced_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=120,
+    "a stray operator in a quotation keeps its operands, sign and grouping",
+    QCheck.make(~print=Fn.id, OfForms.misplaced),
+    src => {
+      let seg = Test_RoundtripFuzz.typed(src);
+      let e = Test_RoundtripFuzz.program_of(seg);
+      if (!marked_and_kept(seg, e)) {
+        QCheck.Test.fail_reportf(
+          "marked_and_kept: %s",
+          Test_RoundtripFuzz.print_g(
+            Test_ExpToSegment.exp_to_segment_roundtrip(e),
+          ),
+        );
+      };
+      result_keeps_text(src, e)
+      || QCheck.Test.fail_report("result_keeps_text");
+    },
+  );
 
 let read_exn = text => Option.value_exn(ReadBack.Typed.read(text));
 
@@ -582,6 +654,7 @@ let tests = (
         };
       },
     )
+  @ misplaced_law
   @ place_tests
   @ [refuted_test, repaired, ...kept]
   @ [shown_unfinished, ...shown_law],
