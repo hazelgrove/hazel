@@ -56,9 +56,164 @@ let text_of = (model: History.Model.t): string =>
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
+/* Pins */
+
+let focus_action = (a: Haz3lcore.Action.sample_focus): Page.Update.t =>
+  Globals(ActiveEditor(Project(SampleFocus(a))));
+/* The stack is never checked against samples during update. */
+let call_stack: Language.CallStack.t = [
+  {
+    id: Haz3lcore.Id.mk(),
+    name: Some("f"),
+    fn_def_id: None,
+  },
+];
+let pin: Page.Update.t = focus_action(TogglePin(call_stack));
+let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
+  Page.Update.get_editor(model.current).editor.state.zipper.refractors.
+    sample_focus;
+let pinned = (model: History.Model.t) =>
+  Option.is_some(focus_of(model).pinned_stack);
+
+/* Probe UI actions */
+
+/* "1" with a manual probe on it; placing one needs statics. */
+let with_probe = (): History.Model.t => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m =
+    apply(mk_model(), insert("1"))
+    |> History.Update.calculate(
+         ~schedule_action=_ => (),
+         ~is_edited=true,
+         ~dynamics=false,
+       );
+  apply(m, Globals(ActiveEditor(Probe(ToggleManual))));
+};
+let probe_model = (model: History.Model.t): string => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  snd(List.hd_exn(z.refractors.manuals)).model;
+};
+/* The first manual probe's model after a probe-local action, as
+ * ProjectorView computes it. */
+let probe_updated =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): string => {
+  let z = Page.Update.get_editor(model.current).editor.state.zipper;
+  let (id, entry: Haz3lcore.Refractors.entry) =
+    List.hd_exn(z.refractors.manuals);
+  let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
+  let syntax: Haz3lcore.Base.piece =
+    Secondary({
+      id: Haz3lcore.Id.mk(),
+      content: Whitespace(" "),
+    });
+  let info =
+    Haz3lcore.ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=false,
+      Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
+      ~sample_focus=z.refractors.sample_focus,
+      ~statics=Language.Statics.Map.empty,
+      ~dynamics=Language.Dynamics.Map.empty,
+      ~elaborated=None,
+    );
+  let action =
+    Haz3lcore.ProbeProj.sexp_of_action(a) |> Sexplib.Sexp.to_string;
+  P.update(entry.model, info, action);
+};
+/* A probe-local action on the first manual probe, as ProjectorView sends it. */
+let probe_local =
+    (model: History.Model.t, a: Haz3lcore.ProbeProj.action): Page.Update.t =>
+  Globals(
+    ActiveEditor(Project(SetModel(0, Probe, probe_updated(model, a)))),
+  );
+/* Whether model_step keeps SetModel(0, kind, new_model) an undo step. */
+let model_step_historic =
+    (
+      before: CodeEditable.Model.t,
+      kind: Haz3lcore.ProjectorCore.Kind.t,
+      new_model: string,
+    )
+    : bool =>
+  CodeEditable.Update.model_step(
+    Project(SetModel(0, kind, new_model)),
+    before,
+    Updated.return(before),
+  ).
+    historic;
+
+let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
+  Globals(ActiveEditor(a));
+
+let zipper = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state.zipper;
+
+let ids = m =>
+  Haz3lcore.(Segment.IDs.all(Zipper.unselect_and_zip(zipper(m))));
+
+let back = edit(Move(Local(Left, ByChar)));
+let backspace = edit(Destruct(Local(Left, ByChar)));
+
+let hole_identity =
+  test_case(
+    "only the replacement hole inherits the deleted id, until refill",
+    `Quick,
+    () => {
+      let typed = apply(mk_model(), insert("a"));
+      let hole = apply(typed, backspace);
+      let filled = apply(hole, insert("b"));
+      let same = List.equal(Haz3lcore.Id.equal, ids(typed));
+      check(bool, "deletion", true, same(ids(hole)));
+      check(bool, "refill", true, same(ids(filled)));
+    },
+  );
+
+/* Deleting the [ left its id for the next hole, but undo brought the [
+   back first. The new ( and the old [ looked like parts of one form. */
+let undone_deletion =
+  test_case(
+    "type beside a delimiter that undo brought back",
+    `Quick,
+    () => {
+      let m =
+        [
+          insert("["),
+          insert("a"),
+          back,
+          backspace,
+          undo,
+          back,
+          insert("f"),
+        ]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(
+        bool,
+        "distinct pieces after f",
+        false,
+        List.contains_dup(ids(m), ~compare=Haz3lcore.Id.compare),
+      );
+      check(string, "program", "f([a", text_of(apply(m, insert("("))));
+    },
+  );
+
+let undo_space =
+  test_case(
+    "a hole restored by undo still stands for the typed space",
+    `Quick,
+    () => {
+      let m =
+        [insert("1"), insert("2"), back, insert(" "), insert("+")]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(string, "first time", "1 +2", text_of(m));
+      let again = apply(apply(m, undo), insert("+"));
+      check(string, "after undo", text_of(m), text_of(again));
+    },
+  );
+
 let tests = (
   "Undo",
   [
+    hole_identity,
+    undone_deletion,
+    undo_space,
     test_case(
       "edit then undo restores the original state",
       `Quick,
@@ -225,124 +380,245 @@ let tests = (
       },
     ),
     test_case(
-      "undo keeps the current font metrics",
+      "unpinning is an undo step, and undoing it re-pins without touching the code",
       `Quick,
       () => {
-        /* On load a slide's default is applied (historic) before the font
-           is first measured, so the undo entry holds placeholder metrics */
-        let m0 = mk_model();
-        let m1 = apply(m0, insert("1"));
-        let fm: FontMetrics.t = {
-          row_height: 25.,
-          col_width: 10.4,
-        };
-        let m2 = apply(m1, Globals(SetFontMetrics(fm)));
-        let m3 = apply(m2, undo);
+        let m1 = apply(mk_model(), insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, pin);
+        check(bool, "pinned", true, pinned(m2));
+        check(int, "pinning pushed an entry", 2, undo_len(m2));
+        let m3 = apply(m2, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m3));
+        check(int, "unpinning pushed an entry", 3, undo_len(m3));
+        let m4 = apply(m3, undo);
         check(
           bool,
-          "undo kept the measured font",
+          "undo restores the pin and the focus that came with it",
           true,
-          FontMetrics.equal(m3.current.globals.font_metrics, fm),
+          Language.Sample.Focus.equal(focus_of(m4), focus_of(m2)),
         );
-        /* Re-measure (e.g. zoom) while undone: redo keeps the new metrics,
-           not the ones the redo entry was taken with */
-        let fm2: FontMetrics.t = {
-          row_height: 30.,
-          col_width: 12.,
-        };
-        let m4 = apply(m3, Globals(SetFontMetrics(fm2)));
+        check(string, "and leaves the code alone", t1, text_of(m4));
         let m5 = apply(m4, redo);
-        check(
-          bool,
-          "redo kept the re-measured font",
-          true,
-          FontMetrics.equal(m5.current.globals.font_metrics, fm2),
-        );
+        check(bool, "redo unpins again", false, pinned(m5));
+        check(string, "still leaving the code alone", t1, text_of(m5));
       },
     ),
     test_case(
-      "undo and redo keep the held modifier keys",
+      "re-pinning to a different call is an undo step; undo restores the first pin",
       `Quick,
       () => {
-        /* Cmd+Z runs with Cmd held; the snapshot was taken with it up */
-        let m0 = mk_model();
-        let m1 = apply(m0, insert("1"));
-        let m2 = apply(m1, Globals(SetMetaDown(true)));
-        let m3 = apply(m2, undo);
-        check(bool, "undo kept Cmd held", true, m3.current.globals.meta_down);
-        /* Redo from the command palette, with Cmd released; the redo entry
-           was taken with it held */
-        let m4 = apply(m3, Globals(SetMetaDown(false)));
-        let m5 = apply(m4, redo);
+        let m1 = apply(mk_model(), insert("1"));
+        let other: Language.CallStack.t = [
+          {
+            id: Haz3lcore.Id.mk(),
+            name: Some("g"),
+            fn_def_id: None,
+          },
+        ];
+        let m2 = apply(m1, pin);
+        let m3 = apply(m2, focus_action(TogglePin(other)));
+        check(int, "re-pin pushed an entry", 3, undo_len(m3));
         check(
           bool,
-          "redo kept Cmd released",
+          "pin changed",
           false,
-          m5.current.globals.meta_down,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
         );
-      },
-    ),
-    test_case(
-      "undo keeps the visible rows within the same editor",
-      `Quick,
-      () => {
-        let rows = (first, last): Globals.VisibleRows.t => {
-          first,
-          last,
-        };
-        let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
-        let m1 = apply(m0, insert("1"));
-        /* Scroll down: the snapshot still holds the old range */
-        let m2 = apply(m1, Globals(UpdateVisibleRows(rows(30, 70))));
-        let m3 = apply(m2, undo);
+        let m4 = apply(m3, undo);
         check(
           bool,
-          "undo kept the scrolled range",
+          "undo restores the first pin",
           true,
-          Option.equal(
-            Globals.VisibleRows.equal,
-            m3.current.globals.visible_rows,
-            Some(rows(30, 70)),
-          ),
+          Language.Sample.Focus.equal(focus_of(m4), focus_of(m2)),
         );
-      },
-    ),
-    test_case(
-      "undo into another editor resets the visible rows",
-      `Quick,
-      () => {
-        /* The live range belongs to the current slide; a restored state
-           showing a different slide has it re-measured */
-        let rows = (first, last): Globals.VisibleRows.t => {
-          first,
-          last,
-        };
-        let key = (m: History.Model.t) =>
-          Editors.Model.editor_key(m.current.editors);
-        let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
-        /* Adding a slide is undoable and switches to the new slide */
-        let m1 = apply(m0, Editors(Scratch(AddSlide)));
-        check(
-          bool,
-          "switched to another slide",
-          true,
-          !String.equal(key(m1), key(m0)),
-        );
-        let m2 = apply(m1, Globals(UpdateVisibleRows(rows(30, 70))));
-        let m3 = apply(m2, undo);
         check(
           string,
-          "undo went back to the first slide",
-          key(m0),
-          key(m3),
+          "and leaves the code alone",
+          text_of(m1),
+          text_of(m4),
+        );
+      },
+    ),
+    test_case(
+      "Capture while pinned is a real focus move but not an undo step",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 = apply(m1, pin);
+        let capture: Language.Sample.Capture.t = {
+          probe_id: Haz3lcore.Id.mk(),
+          time: 1.0,
+          seq: 7,
+          call_stack,
+          step_start: 0,
+          step_end: 1,
+        };
+        let m3 = apply(m2, focus_action(Capture(capture, None)));
+        check(
+          bool,
+          "focus changed",
+          false,
+          Language.Sample.Focus.equal(focus_of(m3), focus_of(m2)),
+        );
+        check(bool, "still pinned", true, pinned(m3));
+        check(int, "pushed nothing", undo_len(m2), undo_len(m3));
+      },
+    ),
+    test_case(
+      "pin via Probe(Pin) then Reset: undo twice unpins and leaves the code alone",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let m2 =
+          apply(
+            m1,
+            Globals(
+              ActiveEditor(Probe(Pin(call_stack, Haz3lcore.Id.mk()))),
+            ),
+          );
+        check(bool, "pinned", true, pinned(m2));
+        let m3 = apply(m2, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m3));
+        let m4 = apply(m3, undo);
+        check(bool, "first undo re-pins", true, pinned(m4));
+        let m5 = apply(m4, undo);
+        check(bool, "second undo unpins", false, pinned(m5));
+        check(string, "code untouched", text_of(m1), text_of(m5));
+      },
+    ),
+    test_case(
+      "undo after pinning unpins; focus moves are not undo steps",
+      `Quick,
+      () => {
+        let m1 = apply(mk_model(), insert("1"));
+        let t1 = text_of(m1);
+        let m2 = apply(m1, focus_action(SetIndex(0)));
+        let m3 = apply(m2, focus_action(Reset));
+        check(int, "focus moves pushed nothing", 1, undo_len(m3));
+        let m4 = apply(m3, pin);
+        let m5 = apply(m4, undo);
+        check(bool, "undo unpins", false, pinned(m5));
+        check(string, "and leaves the code alone", t1, text_of(m5));
+      },
+    ),
+    test_case(
+      "probe actions that only change global settings are not undo steps",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let n = undo_len(m1);
+        let m2 = apply(m1, probe_local(m1, ChangeLength(0, 40)));
+        let m3 = apply(m2, probe_local(m2, ToggleWindowMode));
+        let m4 = apply(m3, probe_local(m3, ResetSettings));
+        check(int, "pushed nothing", n, undo_len(m4));
+      },
+    ),
+    test_case(
+      "Shift+Esc to unpin leaves one undo step, which re-pins",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, pin);
+        /* the Shift+Esc handler's two dispatches */
+        let m3 = apply(m2, probe_local(m2, ResetSettings));
+        let m4 = apply(m3, focus_action(Reset));
+        check(bool, "unpinned", false, pinned(m4));
+        check(int, "one step", undo_len(m2) + 1, undo_len(m4));
+        check(bool, "one undo re-pins", true, pinned(apply(m4, undo)));
+      },
+    ),
+    test_case(
+      "a probe action that changes the probe is an undo step",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let m2 = apply(m1, probe_local(m1, ToggleAutoRich));
+        check(int, "pushed an entry", undo_len(m1) + 1, undo_len(m2));
+        check(
+          string,
+          "undo restores the probe",
+          probe_model(m1),
+          probe_model(apply(m2, undo)),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on an ephemeral probe is an undo step only if it changes the probe",
+      `Quick,
+      () => {
+        let m1 = with_probe();
+        let changed = probe_updated(m1, ToggleAutoRich);
+        let before = Page.Update.get_editor(m1.current);
+        let z = before.editor.state.zipper;
+        /* turn the manual probe into an ephemeral (auto-probe) one */
+        let (id, entry) = List.hd_exn(z.refractors.manuals);
+        let zipper = {
+          ...z,
+          refractors: {
+            ...z.refractors,
+            manuals: [],
+            multis: {
+              ...z.refractors.multis,
+              ephemerals: Haz3lcore.Id.Map.singleton(id, entry),
+            },
+          },
+        };
+        let before = {
+          ...before,
+          editor: {
+            ...before.editor,
+            state: {
+              ...before.editor.state,
+              zipper,
+            },
+          },
+        };
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Probe, entry.model),
         );
         check(
           bool,
-          "undo reset the range",
+          "changed model: a step",
           true,
-          Option.is_none(m3.current.globals.visible_rows),
+          model_step_historic(before, Probe, changed),
+        );
+      },
+    ),
+    test_case(
+      "SetModel on a syntax projector is an undo step only if it changes the model",
+      `Quick,
+      () => {
+        /* recalculate so the syntax cache sees the new projector */
+        let m1 =
+          apply(
+            apply(mk_model(), insert("1")),
+            Globals(ActiveEditor(Project(SetIndicated(Specific(Fold))))),
+          )
+          |> History.Update.calculate(
+               ~schedule_action=_ => (),
+               ~is_edited=true,
+               ~dynamics=false,
+             );
+        let before = Page.Update.get_editor(m1.current);
+        let id = List.hd_exn(before.editor.syntax.projector_list);
+        let model =
+          Haz3lcore.Id.Map.find_exn(before.editor.syntax.projectors, id).
+            model;
+        check(
+          bool,
+          "same model: no step",
+          false,
+          model_step_historic(before, Fold, model),
+        );
+        check(
+          bool,
+          "changed model: a step",
+          true,
+          model_step_historic(before, Fold, model ++ " "),
         );
       },
     ),

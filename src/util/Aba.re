@@ -1,7 +1,7 @@
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 // invariant: List.length(as) == List.length(bs) + 1
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a, 'b) = (list('a), list('b));
 
 let mk = (as_: list('a), bs: list('b)): t('a, 'b) => {
@@ -15,7 +15,7 @@ let first_a = ((as_, _): t('a, _)): 'a => {
 };
 let last_a = ((as_, _): t('a, _)): 'a => {
   assert(!List.is_empty(as_));
-  ListUtil.last(as_);
+  List.last_exn(as_);
 };
 
 let rev = (rev_a, rev_b, (as_, bs): t('a, 'b)): t('a, 'b) => (
@@ -32,14 +32,16 @@ let get_bs: t(_, 'b) => list('b) = snd;
 
 let hd = ((as_, _): t('a, 'b)): 'a => List.hd_exn(as_);
 
-let rec aba_triples = (aba: t('a, 'b)): list(('a, 'b, 'a)) =>
-  switch (aba) {
-  | ([a1, a2, ...as_], [b, ...bs]) => [
-      (a1, b, a2),
-      ...aba_triples(([a2, ...as_], bs)),
-    ]
-  | _ => []
-  };
+/* Stack-safe (see split): a long juxtaposition or list is one long aba. */
+let aba_triples = (aba: t('a, 'b)): list(('a, 'b, 'a)) => {
+  let rec go = (acc, aba) =>
+    switch (aba) {
+    | ([a1, a2, ...as_], [b, ...bs]) =>
+      go([(a1, b, a2), ...acc], ([a2, ...as_], bs))
+    | _ => List.rev(acc)
+    };
+  go([], aba);
+};
 let map_a = (f_a: 'a => 'c, (as_, bs): t('a, 'b)): t('c, 'b) => (
   List.map(~f=f_a, as_),
   bs,

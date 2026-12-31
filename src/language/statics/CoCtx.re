@@ -27,7 +27,7 @@ open Util;
 
    */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   id: Id.t,
   expected_ty: Typ.t,
@@ -35,7 +35,7 @@ type entry = {
 
 /* Each co-context entry is a list of the uses of a variable
    within some scope, including their type demands */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = VarMap.t_(list(entry));
 
 let empty: t = VarMap.empty;
@@ -43,36 +43,79 @@ let empty: t = VarMap.empty;
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t => {
   let added_bindings = Ctx.added_bindings(ctx_after, ctx_before);
   VarMap.filter(
-    ((name, _)) =>
-      switch (Ctx.lookup_var(added_bindings, name)) {
-      | None => true
-      | Some(_) => false
-      },
+    ((name, _)) => Option.is_none(Ctx.lookup_var(added_bindings, name)),
     co_ctx,
   );
 };
 
-/* Merge co-contexts, combining entry lists for the same variable name. */
-let union: list(t) => t =
-  co_ctxs => {
-    List.fold_left(
-      ~f=
-        (acc, co_ctx) =>
-          List.fold_left(
-            ~f=
-              (acc, (name, entries)) =>
-                if (VarMap.contains(acc, name)) {
-                  VarMap.update(acc, name, existing => existing @ entries);
-                } else {
-                  VarMap.extend(acc, (name, entries));
-                },
-            ~init=acc,
-            co_ctx,
-          ),
-      ~init=VarMap.empty,
-      co_ctxs,
+/* Use union when the caller needs all the use sites of each name.
+   Names in reverse order of first use, each name's uses in source order.
+   Index the groups for this union only. Looking up each name in the list
+   would take quadratic work at every let around a module's exports. */
+let union = (co_ctxs: list(t)): t =>
+  switch (List.concat(co_ctxs)) {
+  | ([] | [_]) as ctx => ctx
+  | [_, _, ..._] as bindings =>
+    module Index = Stdlib.Hashtbl;
+    let groups = Index.create(List.length(bindings));
+    let names = ref([]);
+    List.iter(bindings, ~f=((name, entries)) =>
+      switch (Index.find_opt(groups, name)) {
+      | Some(uses) => uses := [entries, ...uses^]
+      | None =>
+        let uses = ref([entries]);
+        Index.add(groups, name, uses);
+        names := [(name, uses), ...names^];
+      }
+    );
+    List.map(names^, ~f=((name, uses)) =>
+      switch (uses^) {
+      | [entries] => (name, entries)
+      | ([] | [_, _, ..._]) as many => (name, List.concat(List.rev(many)))
+      }
     );
   };
+
+/* For Info.program, collect just the names with empty use lists, sharing
+   the very same list tail across successive calls so IncrEval.project
+   can recognize it by physical equality. */
+let program_names = (extra: t) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(16);
+  let names: ref(t) = ref([]);
+  let item = ref(0);
+  (local: t) => {
+    incr(item);
+    let missing = ref(Index.length(seen));
+    let visit = ((name, _)) =>
+      switch (Index.find_opt(seen, name)) {
+      | None =>
+        Index.add(seen, name, ref(item^));
+        names := [(name, []), ...names^];
+      | Some(last) =>
+        if (last^ != item^) {
+          last := item^;
+          decr(missing);
+        }
+      };
+    List.iter(extra, ~f=visit);
+    List.iter(local, ~f=visit);
+    if (missing^ != 0) {
+      names :=
+        List.filter(
+          names^,
+          ~f=((name, _)) => {
+            let keep = (Index.find(seen, name))^ == item^;
+            if (!keep) {
+              Index.remove(seen, name);
+            };
+            keep;
+          },
+        );
+    };
+    names^;
+  };
+};
 
 let singleton = (name, id, expected_ty): t => [
   (
@@ -86,16 +129,15 @@ let singleton = (name, id, expected_ty): t => [
   ),
 ];
 
-let meet: (Ctx.t, list(entry)) => Typ.t =
-  (ctx, entries) => {
-    let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
-    switch (
-      Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
-    ) {
-    | None => Unknown(Internal) |> Typ.fresh
-    | Some(ty) => ty
-    };
+let meet: (Ctx.t, list(entry)) => Typ.t = (ctx, entries) => {
+  let expected_tys = List.map(~f=entry => entry.expected_ty, entries);
+  switch (
+    Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, expected_tys)
+  ) {
+  | None => Unknown(Internal) |> Typ.fresh
+  | Some(ty) => ty
   };
+};
 
 let contains_hole = (co_ctx: t): bool =>
   Option.is_some(VarMap.lookup(co_ctx, "$hole"));

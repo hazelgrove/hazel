@@ -3,7 +3,7 @@ open Haz3lcore;
 open Ppx_yojson_conv_lib.Yojson_conv;
 open AgentModel;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | ChatSystemAction(ChatSystem.Update.Action.t)
   | /** Phase 1 of a send: append the message so it paints immediately;

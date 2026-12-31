@@ -1,10 +1,7 @@
 open Alcotest;
 open Web;
 
-let lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let lesson = OneLessonPage.lesson;
 
 let panel = title =>
   switch (TutorialReferencePanel.of_lesson(lesson(title))) {

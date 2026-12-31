@@ -1,15 +1,15 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
   | MultiHole
   | SigLet
-  | SigType;
+  | SigType
+  | SigModule;
 
 include TermBase.Sig;
 
 let fast_equal = Equality.syntactic.sig_;
-let equal = fast_equal;
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.sig_;
 
 let fresh: term => t = IdTagged.fresh;
@@ -28,7 +28,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
-  | SigType(_, _) => SigType;
+  | SigType(_, _) => SigType
+  | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
   fun
@@ -36,10 +37,10 @@ let show_cls: cls => string =
   | MultiHole => "Broken signature"
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
-  | SigType => "Type declaration";
+  | SigType => "Type declaration"
+  | SigModule => "Module declaration";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
