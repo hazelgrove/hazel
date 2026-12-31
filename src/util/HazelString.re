@@ -197,10 +197,10 @@ let search = (src: string, s: string, start: int): option(int) => {
   if (start > Array.length(clusters)) {
     (-1);
   } else {
-  re##.lastIndex := utf16_offset(clusters, start);
-  switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
-  | None => (-1)
-  | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
-  };
+    re##.lastIndex := utf16_offset(clusters, start);
+    switch (Js.Opt.to_option(re##exec(Js.string(s)))) {
+    | None => (-1)
+    | Some(handle) => grapheme_of_utf16(s, Js.match_result(handle)##.index)
+    };
   };
 };

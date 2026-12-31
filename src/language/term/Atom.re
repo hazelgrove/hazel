@@ -192,9 +192,12 @@ let sint_of_bigint = n =>
    digits and separators to the parser. */
 let bigint_of_string = s => {
   let n = String.length(s);
-  let first = n > 0 && (Char.equal(s.[0], '+') || Char.equal(s.[0], '-')) ? 1 : 0;
+  let first =
+    n > 0 && (Char.equal(s.[0], '+') || Char.equal(s.[0], '-')) ? 1 : 0;
   let prefixed =
-    n >= first + 2 && Char.equal(s.[first], '0')
+    n >= first
+    + 2
+    && Char.equal(s.[first], '0')
     && String.contains("xXbBoO", s.[first + 1]);
   let digit = prefixed ? first + 2 : first;
   if (digit >= n || !Char.is_hex_digit(s.[digit])) {
@@ -232,8 +235,7 @@ let convert =
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) =>
-    Result.bind(bigint_of_float(v), ~f=sint_of_bigint)
+  | (Float, SInt) => Result.bind(bigint_of_float(v), ~f=sint_of_bigint)
   | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
     Float.(v < 0.0)

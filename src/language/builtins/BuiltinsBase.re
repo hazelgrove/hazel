@@ -224,7 +224,9 @@ let numeric_fns: list(BuiltinsUtil.fn) = [
         } else {
           /* Euclidean residue is independent of the divisor's sign.
              Bigint.% requires a positive divisor. */
-          Some(big_int(Bigint.(%)(m, Bigint.abs(n))));
+          Some(
+            big_int(Bigint.(%)(m, Bigint.abs(n))),
+          );
         };
       }),
     custom_statics: None,
