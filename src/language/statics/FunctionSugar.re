@@ -30,6 +30,7 @@ let add_binder_infos =
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
       syn_ty: f_info.ana,
+      warnings: [],
     };
     /* A probe can be placed on a whole written header or any prefix.
        Record it in the same walk as the missing pattern info, from the

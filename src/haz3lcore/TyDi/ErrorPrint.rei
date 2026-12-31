@@ -2,6 +2,24 @@ let only_itself: string => string;
 let comparison_stopped: string;
 /* Whether the comparison of two of these types was stopped. */
 let is_stopped: (Language.Ctx.t, list(Language.Typ.t)) => bool;
+/* What is said of elements that have no common type, as the branches of an `if`
+   (Mark.NoMeet). */
+type no_meet =
+  /* Their types, which do not agree. */
+  | Elements(list(Language.Typ.t))
+  /* Nothing that such elements make is what is expected: a list of this type is
+     written, whatever its elements are, and it is no list that is wanted. */
+  | Whole(Language.Typ.t)
+  /* Neither was found: comparison_stopped. */
+  | Stopped;
+let no_meet:
+  (
+    Language.Ctx.t,
+    ~ana: Language.Typ.t,
+    Language.Mark.meet_type,
+    list(Language.Typ.source)
+  ) =>
+  no_meet;
 let want_path: string;
 let constructor_path: string;
 type part = Language.Message.part;
