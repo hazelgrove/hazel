@@ -174,8 +174,7 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let has_share = () =>
-    Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let has_share = () => JsUtil.QueryParams.has_param("share");
   let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
   let load = (~settings, ~instructor_mode) => {
@@ -189,7 +188,9 @@ module Store = {
       )
     | None =>
       if (has_share()) {
+        open Js_of_ocaml;
         clear_share();
+        Dom_html.window##alert(Js.string("This share link is incomplete."));
       };
       let mode = StoreMode.load();
       switch (mode) {

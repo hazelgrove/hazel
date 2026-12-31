@@ -408,15 +408,14 @@ let with_query = (query, f) => {
   );
 };
 
+let share_query = pad =>
+  ScratchMode.Update.share_params(pad)
+  |> List.filter_map(~f=((k, v)) => Option.map(v, ~f=value => (k, value)))
+  |> Js_of_ocaml.Url.encode_arguments;
+
 let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
-  let query =
-    ScratchMode.Update.share_params(pad)
-    |> List.filter_map(~f=((k, v)) =>
-         Option.map(v, ~f=value => (k, value))
-       )
-    |> Js_of_ocaml.Url.encode_arguments;
   with_query(
-    query,
+    share_query(pad),
     () => {
       let (name, text) = ScratchMode.read_share() |> Option.value_exn;
       ScratchMode.add_shared(~settings, ~name, ~text, model);
@@ -437,57 +436,110 @@ let pad_text = (pad: ScratchMode.Scratchpad.t) =>
   | Drv(_) => fail("expected code")
   };
 
+let share_cases =
+  QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3));
+let generated_pad = (((text, choices), lines)) => {
+  open Haz3lcore;
+  let text =
+    QCheck_Util.fuzz_whitespace(choices, text) ++ String.make(lines, '\n');
+  FastParse.of_text(~root=Exp, text)
+  |> Option.value_or_thunk(~default=() => QCheck.assume_fail())
+  |> code_pad("Mine");
+};
+
+/* Sharing preserves all the text and finds an existing identical pad. */
+let reopens_text = input => {
+  let pad = generated_pad(input);
+  let empty: ScratchMode.Model.t = {
+    current: 0,
+    scratchpads: [],
+  };
+  let opened = follow_share(pad, empty);
+  check(
+    string,
+    "shared text",
+    pad_text(pad),
+    pad_text(List.nth_exn(opened.scratchpads, opened.current)),
+  );
+  let own =
+    follow_share(
+      pad,
+      {
+        ...empty,
+        scratchpads: [pad],
+      },
+    );
+  check(
+    list(string),
+    "no copy",
+    ["Mine"],
+    ScratchMode.Model.scratchpad_names(own),
+  );
+  true;
+};
+
+/* Removing a nonempty suffix of the share value never opens a program. */
+let rejects_cut = ((input, cut)) => {
+  let query = share_query(generated_pad(input));
+  let key = "share=";
+  let start =
+    String.substr_index_exn(query, ~pattern=key) + String.length(key);
+  let size = String.length(query) - start;
+  check(bool, "share has a value to cut", true, size > 0);
+  let prefix = String.prefix(query, start + cut mod size);
+  with_query(prefix, () => Option.is_none(ScratchMode.read_share()));
+};
+
 let share_roundtrip =
   QuickAndSlow.law(
     ~quick=10,
     ~count=200,
     "a share link keeps all the text and reopens its scratchpad",
-    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
-    (((text, choices), lines)) => {
-      open Haz3lcore;
-      let text =
-        QCheck_Util.fuzz_whitespace(choices, text)
-        ++ String.make(lines, '\n');
-      let seg =
-        FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
-      let pad = code_pad("Mine", seg);
-      let empty: ScratchMode.Model.t = {
-        current: 0,
-        scratchpads: [],
-      };
-      let opened = follow_share(pad, empty);
+    share_cases,
+    reopens_text,
+  )
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=200,
+      "a truncated share link never opens a program",
+      QCheck.pair(share_cases, QCheck.int_bound(65535)),
+      rejects_cut,
+    );
+
+let complete_share = () =>
+  List.iter(
+    [("0%3A", ""), ("2%3A%25CE%25BB", "λ"), ("3%3A1%253A2", "1:2")],
+    ~f=((value, text)) =>
+    with_query("share=" ++ value, () =>
       check(
-        string,
-        "shared text",
-        pad_text(pad),
-        pad_text(List.nth_exn(opened.scratchpads, opened.current)),
-      );
-      let own =
-        follow_share(
-          pad,
-          {
-            ...empty,
-            scratchpads: [pad],
-          },
-        );
-      check(
-        list(string),
-        "no copy",
-        ["Mine"],
-        ScratchMode.Model.scratchpad_names(own),
-      );
-      true;
-    },
+        option(pair(string, string)),
+        value,
+        Some(("Unknown Share", text)),
+        ScratchMode.read_share(),
+      )
+    )
   );
 
 let truncated_share = () =>
-  with_query("name=Bad&share=100%25", () =>
-    check(
-      option(pair(string, string)),
-      "invalid escape",
-      None,
-      ScratchMode.read_share(),
+  List.iter(
+    [
+      "1%20%2B%20",
+      "5%3A1%20%2B%20",
+      "2%3A999",
+      "4%3A100%25",
+      "",
+      "0",
+      "-1%3A",
+      "01%3Ax",
+    ],
+    ~f=value =>
+    with_query("name=Bad&share=" ++ value, () =>
+      check(
+        option(pair(string, string)),
+        value,
+        None,
+        ScratchMode.read_share(),
+      )
     )
   );
 
@@ -504,11 +556,13 @@ let save_text = (m: ScratchMode.Model.t, text) => {
   );
 };
 
-let with_link = (query, f) => {
+let with_link = (~warnings=[], query, f) => {
   open Js_of_ocaml;
   let location = Js.Unsafe.get(FakePage.window, "location");
   let replace = (_, _, url: Js.t(Js.js_string)) =>
     Js.Unsafe.set(location, "href", url);
+  let seen = ref([]);
+  let alert = msg => seen := [Js.to_string(msg), ...seen^];
   let history =
     Js.Unsafe.obj([|
       ("replaceState", Js.Unsafe.inject(Js.wrap_callback(replace))),
@@ -519,8 +573,16 @@ let with_link = (query, f) => {
     ~f=() => {
       save_text(Editors.Store.load_scratch(~settings), "42");
       with_query(query, () =>
-        FakePage.with_props(FakePage.window, [("history", history)], () =>
-          f(() => Js.to_string(Js.Unsafe.get(location, "href")))
+        FakePage.with_props(
+          FakePage.window,
+          [
+            ("history", history),
+            ("alert", Js.Unsafe.inject(Js.wrap_callback(alert))),
+          ],
+          () => {
+            f(() => Js.to_string(Js.Unsafe.get(location, "href")));
+            check(list(string), "warnings", warnings, List.rev(seen^));
+          },
         )
       );
     },
@@ -540,7 +602,7 @@ let check_current = (name, text, m: ScratchMode.Model.t) => {
 };
 
 let reload_share = () =>
-  with_link("name=Scratchpad%201&share=999", address => {
+  with_link("name=Scratchpad%201&share=3%3A999", address => {
     let mine = "Scratchpad 1";
     let shared = mine ++ " (shared)";
     let opened = load_pad();
@@ -548,7 +610,7 @@ let reload_share = () =>
     check(
       string,
       "before startup finishes",
-      "https://hazel.org/?name=Scratchpad%201&share=999",
+      "https://hazel.org/?name=Scratchpad%201&share=3%3A999",
       address(),
     );
     Editors.Store.link_followed(Scratch(opened));
@@ -572,22 +634,29 @@ let reload_share = () =>
   });
 
 let malformed_share = () =>
-  with_link("x&name=bad&share=%E0%A4%A&y=%20+#frag", address => {
-    let loaded = load_pad();
-    check_current("Scratchpad 1", "42", loaded);
-    check(
-      list(string),
-      "no new pad",
-      ["Scratchpad 1"],
-      ScratchMode.Model.scratchpad_names(loaded),
-    );
-    check(
-      string,
-      "only link removed",
-      "https://hazel.org/?x&y=%20+#frag",
-      address(),
-    );
-  });
+  List.iter(["share=5%3A1%20%2B%20", "share", "share=%E0%A4%A"], ~f=param =>
+    with_link(
+      ~warnings=["This share link is incomplete."],
+      "x&name=bad&" ++ param ++ "&y=%20+#frag",
+      address => {
+        let loaded = load_pad();
+        check_current("Scratchpad 1", "42", loaded);
+        check(
+          list(string),
+          "no new pad",
+          ["Scratchpad 1"],
+          ScratchMode.Model.scratchpad_names(loaded),
+        );
+        check(
+          string,
+          "only link removed",
+          "https://hazel.org/?x&y=%20+#frag",
+          address(),
+        );
+        check_current("Scratchpad 1", "42", load_pad());
+      },
+    )
+  );
 
 let tests = (
   "ExportAll",
@@ -600,7 +669,12 @@ let tests = (
     ),
     test_case("an unreadable link is removed", `Quick, malformed_share),
     test_case(
-      "a share link with invalid URL encoding is ignored",
+      "complete empty and non-ASCII links open",
+      `Quick,
+      complete_share,
+    ),
+    test_case(
+      "missing lengths, mismatches and invalid escapes are rejected",
       `Quick,
       truncated_share,
     ),
