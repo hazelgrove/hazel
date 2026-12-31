@@ -9,7 +9,7 @@
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
-   - Filling: with the labels in fixpoint binders held fixed, if a program
+   - Filling: if a program
      with a label hole gives a finished value, every valid fill gives the
      same value, up to the filled label.
    - Precision: if a program gives a finished value, it has no errors with some
@@ -63,11 +63,6 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
-   - Filling: a fixpoint's pattern and its annotation supply the expected
-     type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -483,7 +478,7 @@ let result = (src: string): option(Exp.t) => {
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
 let compared_with =
-    (~holes, ~except=_ => false, v: Exp.t, src: string, src': string): verdict =>
+    (~holes, v: Exp.t, src: string, src': string): verdict =>
   switch (result(src')) {
   | None => SaysNothing
   | Some(v') =>
@@ -493,7 +488,6 @@ let compared_with =
         "lost the finished value of " ++ src ++ " when comparing with " ++ src',
       )
     | Some(true) => Holds
-    | Some(false) when except(v') => SaysNothing
     | Some(false) =>
       Fails(
         Printf.sprintf(
@@ -515,10 +509,10 @@ let finished_result = (~holes, src: string): option(Exp.t) =>
 /* If the first program gives a finished value, so does the second, and the
    same one. */
 let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+    (~holes=false, src: string, src': string): verdict =>
   switch (finished_result(~holes, src)) {
   | None => SaysNothing
-  | Some(v) => compared_with(~holes, ~except, v, src, src')
+  | Some(v) => compared_with(~holes, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -644,30 +638,6 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
-let filling_fault = (name, src) =>
-  Test_Evaluator_Prelude.known_fault(
-    name,
-    () => {
-      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
-      switch (gives_the_same(~holes=true, src, filled)) {
-      | Fails(_) => false
-      | Holds => true
-      | SaysNothing => fail("expected a well-typed pair and a finished value")
-      };
-    },
-  );
-
 /* Every way to fill the label holes of a program, or, if they are [~one_hole], to
    fill that. A fill that repeats a label leaves a mark, so what is said of it is
    nothing. */
@@ -691,7 +661,6 @@ let filling = (~one_hole=false, src: string): verdict => {
         ~f=
           compared_with(
             ~holes=true,
-            ~except=known_filling_fault(src),
             v,
             src,
           ),
@@ -893,7 +862,7 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
+let open_program = entries: Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -933,7 +902,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
     Printf.sprintf(
       "let x : %s = fix %s -> $ in %s",
       ty,
-      fix_binder(p),
+      p,
       body,
     );
   let* program =
@@ -2981,11 +2950,7 @@ let program_with_hole: Gen.t(string) = {
     List.length(
       String.substr_index_all(src, ~may_overlap=false, ~pattern="?="),
     );
-  /* Keep the binder fixed only for filling. For example, filling the
-     binder of `fix (?=x) -> (_=true)` with `a` wraps the body in another
-     tuple. Still draw holes in the body and in uses of the fixpoint. */
-  let fix_binder = String.substr_replace_all(~pattern="?=", ~with_="_=");
-  let draw = put_tuple(open_program(~fix_binder, entries));
+  let draw = put_tuple(open_program(entries));
   let rec go = tries => {
     let* (raw, _) = draw;
     let src = with_unknowns(raw);
@@ -4356,11 +4321,14 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    filling_fault(
+    holds("Filling a label on a fixpoint preserves both fields", () =>
+      filling("fix (?=x, y) -> (1, 2)")
+    ),
+    waits(
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
+    waits(
       "equality with a constructor whose argument gains a label",
       "type O(t) = + N + Got(t) in let x : O((?=Int, ?, ?)) = Got((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == Got((1, 2, true)))",
     ),
