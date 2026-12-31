@@ -162,29 +162,16 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  /* Load a slide blob. Tries the new schema first; on parse failure,
-     falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    switch (HazelDB.kv_get(slide_key(prefix, name))) {
-    | None => None
-    | Some(data) =>
-      let sexp = Sexplib.Sexp.of_string(data);
-      switch (Scratchpad.kind_persistent_of_sexp(sexp)) {
-      | k => Some(k)
-      | exception _ =>
-        switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-        | e =>
-          Some(
-            Scratchpad.CodePersist({
-              editor: Some(e),
-              agent: None,
-            }),
-          )
-        | exception _ => None
-        }
-      };
-    };
+    Option.bind(HazelDB.kv_get(slide_key(prefix, name)), ~f=data =>
+      switch (
+        data |> Sexplib.Sexp.of_string |> Scratchpad.kind_persistent_of_sexp
+      ) {
+      | kind => Some(kind)
+      | exception _ => None
+      }
+    );
 
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {

@@ -813,6 +813,17 @@ let tests = (
         },
       );
     }),
+    browser("an unreadable slide is dropped", () => {
+      HazelDB.kv_save("scratch:broken", "(");
+      check(
+        bool,
+        "no stored slide",
+        true,
+        Option.is_none(
+          ScratchMode.Persist.load_slide_kind("scratch", "broken"),
+        ),
+      );
+    }),
     browser("the first start drops assistant data once", () => {
       Test_HazelDB.fake_storage();
       Settings.Store.save({
