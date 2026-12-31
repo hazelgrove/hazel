@@ -3339,14 +3339,18 @@ let rec drv_exp_to_pretty =
     @ [mk_form(Dot, id, [])]
     @ wrap(syntax, text_to_pretty(name_id, Sort.Drv(Exp), name));
   };
+  let ap_suffix = (arg: Drv.Exp.t): pretty =>
+    switch (arg.term) {
+    | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      p_just([mk_form(ApEmpty, id, [])])
+    | _ =>
+      let+ arg = go(arg, ~sort=Exp);
+      [mk_form(Ap, id, [arg])];
+    };
   let inj = (name, e) => {
-    let+ e = go(e, ~sort=Exp);
+    let+ e = ap_suffix(e);
     let head_id = drv_part_id(syntax, "name");
-    wrap(
-      syntax,
-      text_to_pretty(head_id, Sort.Drv(Exp), name)
-      @ [mk_form(Ap, id, [e])],
-    );
+    wrap(syntax, text_to_pretty(head_id, Sort.Drv(Exp), name) @ e);
   };
   let with_commas = (ids, es) => {
     let ids =
@@ -3505,8 +3509,8 @@ let rec drv_exp_to_pretty =
     wrap_outer([mk_form(Fun, id, [p])] @ e);
   | Ap(l, r) =>
     let+ l = go(l, ~sort=Exp)
-    and+ r = go(r, ~sort=Exp);
-    wrap_outer(l @ [mk_form(Ap, id, [r])]);
+    and+ r = ap_suffix(r);
+    wrap_outer(l @ r);
   | Pair(l, r) =>
     let+ l = go(l, ~sort=Exp)
     and+ r = go(r, ~sort=Exp);

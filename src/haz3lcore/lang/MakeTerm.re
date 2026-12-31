@@ -674,8 +674,43 @@ let closed_later =
   },
 };
 
-let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
-  fun
+/* Constructor names and applications become variant annotations. Keep
+   the visible ids and spacing, and inspect only the projected syntax.
+   Parentheses remain significant, unlike Typ.strip_wrappers. */
+let rec projected_type = (t: Typ.t): Typ.t =>
+  switch (t.term) {
+  | Projector(_, inner) => {
+      ...t,
+      term: projected_type(inner).term,
+    }
+  | _ => t
+  };
+
+let rec parse_sum_term = (entry: Typ.t): ConstructorMap.variant(Typ.t) => {
+  let t: Typ.t =
+    switch (entry.term) {
+    | TypParamAp(head, arg) => {
+        ...entry,
+        term: TypParamAp(projected_type(head), arg),
+      }
+    | _ => entry
+    };
+  switch (t) {
+  /* Keep the visible id first and the application ids for incomplete
+     delimiter masks. A malformed entry retains its projector. */
+  | { term: Projector(_, inner), annotation: { ids, secondary, _ } } =>
+    switch (parse_sum_term(inner)) {
+    | Variant(name, ann, payload) =>
+      Variant(
+        name,
+        {
+          ids: ids @ ann.ids,
+          secondary: to_variant_secondary(secondary),
+        },
+        payload,
+      )
+    | BadEntry(_) => BadEntry(entry)
+    }
   | { term: Var(ctr), annotation: { ids, secondary, _ } } =>
     Variant(
       TyVar.written(ctr),
@@ -696,57 +731,56 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         ),
       annotation:
         { ids: ids_ap, secondary: (_, outer_after), incomplete, _ },
-    } => {
-      /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
-         a tuple payload, not a type-level multi-argument application. The
-         outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
-         comma-list looked like a multi-arg apply syntactically; here we
-         unwrap the TypTuple back to a `Prod` so the payload is a regular
-         tuple type, with its labeled entries. A payload defers nothing, so
-         a `_` in it is an invalid type again. */
-      let rec undefer_slot = (slot: Typ.t): Typ.t =>
-        switch (slot.term) {
-        | Deferral =>
-          let slot: Typ.t = {
-            ...slot,
-            term: Unknown(Hole(Invalid(Token.wild))),
-          };
-          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-          slot;
-        | Projector(pr, inner) =>
-          let inner = undefer_slot(inner);
-          let slot: Typ.t = {
-            ...slot,
-            term: Projector(pr, inner),
-          };
-          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-          slot;
-        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
-        | _ => slot
+    } =>
+    /* `Cons(a, b)` in a sum-type position is a *constructor variant* with
+       a tuple payload, not a type-level multi-argument application. The
+       outer parser produces `TypParamAp(Cons, TypTuple([a, b]))` because the
+       comma-list looked like a multi-arg apply syntactically; here we
+       unwrap the TypTuple back to a `Prod` so the payload is a regular
+       tuple type, with its labeled entries. A payload defers nothing, so
+       a `_` in it is an invalid type again. */
+    let rec undefer_slot = (slot: Typ.t): Typ.t =>
+      switch (slot.term) {
+      | Deferral =>
+        let slot: Typ.t = {
+          ...slot,
+          term: Unknown(Hole(Invalid(Token.wild))),
         };
-      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
-      let payload: Typ.t =
-        switch (TypDeferral.group(u)) {
-        | Some(ts) =>
-          let entries = List.map(~f=Typ.entry_of_arg, ts);
-          let payload: Typ.t = {
-            term: Prod(entries),
-            annotation: u.annotation,
-          };
-          map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
-          own_eq_tiles(entries, Typ(payload));
-          payload;
-        | None => u
+        map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+        slot;
+      | Projector(pr, inner) =>
+        let inner = undefer_slot(inner);
+        let slot: Typ.t = {
+          ...slot,
+          term: Projector(pr, inner),
         };
-      Variant(
-        TyVar.written(ctr),
-        {
-          ids: ids_ctr @ ids_ap,
-          secondary: (inner_before, outer_after),
-        },
-        Some(closed_later(payload, incomplete)),
-      );
-    }
+        map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+        slot;
+      /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+      | _ => slot
+      };
+    let u = TypDeferral.map_slots(u, ~f=undefer_slot);
+    let payload: Typ.t =
+      switch (TypDeferral.group(u)) {
+      | Some(ts) =>
+        let entries = List.map(~f=Typ.entry_of_arg, ts);
+        let payload: Typ.t = {
+          term: Prod(entries),
+          annotation: u.annotation,
+        };
+        map := TermMap.set_all(IdTagged.ids(payload), Typ(payload), map^);
+        own_eq_tiles(entries, Typ(payload));
+        payload;
+      | None => u
+      };
+    Variant(
+      TyVar.written(ctr),
+      {
+        ids: ids_ctr @ ids_ap,
+        secondary: (inner_before, outer_after),
+      },
+      Some(closed_later(payload, incomplete)),
+    );
   /* Constructor applications in sum type definitions are implemented as having type sort;
      until they are reimplemented as their own sort, we must prevent these from being parsed
      into types, where they can go on to mess with statics. So typ_term reads one as a hole
@@ -786,7 +820,9 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
     )
   /* Only a name or its application declares a constructor. Keep any
      other entry intact for the diagnostic and for printing. */
-  | t => BadEntry(t);
+  | _ => BadEntry(entry)
+  };
+};
 
 /* Normalize the tpat kid of a `poly` / `abs` / `typfun` binder: a
    comma-separated binder list `a, b, …` arrives as a
@@ -1307,9 +1343,13 @@ let rec go_s =
        label: `x + y` left of a lone `=` stays an Exp and is not shown as
        misplaced. An unresolved root defaults to Exp, as below. */
     let root =
-      switch (sort_of(skel, level)) {
-      | Any => Sort.Exp
-      | sort => sort
+      switch (level.pieces[Aba.first_a(Skel.root(skel))]) {
+      | Projector(_) => Sort.Label
+      | _ =>
+        switch (sort_of(skel, level)) {
+        | Any => Sort.Exp
+        | sort => sort
+        }
       };
     Label(label(root, unsorted(root, skel, level)));
   | Hyp => Hyp(hyp(unsorted(Hyp, skel, level)))
@@ -1344,6 +1384,7 @@ and drv_exp_term:
   let hole: unsorted => DrvTermBase.exp_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
+  | Op(([(_, (ProjWrap, [Drv(Exp(body))]))], [])) => ret(body.term)
   | Op(([(_id, t)], [])) as tm =>
     switch (t) {
     /* "()" must mean Triv under both its storages; this is the
@@ -1474,24 +1515,32 @@ and drv_exp_term:
     | F(Compound(MatchedSum)) => ret(MatchedSum(l, r))
     | _ => ret(hole(tm))
     }
-  | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm =>
-    switch (t) {
-    | (F(Compound(Ap)), [Drv(Exp(r))]) =>
-      /* Combine the absorbed head's leading secondary with the Ap tile's
-         trailing secondary, mirroring constructor variants. */
-      let head_ap = (term: Drv.Exp.term) => (
-        term,
-        IdTagged.ids(l),
-        Some((fst(l.annotation.secondary), snd(get_secondary(ids(tm))))),
-      );
-      switch (l.term) {
-      | Var("L") => head_ap(InjL(r))
-      | Var("R") => head_ap(InjR(r))
-      | Var("roll") => head_ap(Roll(r))
-      | Var("unroll") => head_ap(Unroll(r))
-      | _ => ret(Ap(l, r))
+  | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm => {
+      let ap = r => {
+        /* Combine the absorbed head's leading secondary with the Ap tile's
+           trailing secondary, mirroring constructor variants. */
+        let head_ap = (term: Drv.Exp.term) => (
+          term,
+          IdTagged.ids(l),
+          Some((
+            fst(l.annotation.secondary),
+            snd(get_secondary(ids(tm))),
+          )),
+        );
+        switch (l.term) {
+        | Var("L") => head_ap(InjL(r))
+        | Var("R") => head_ap(InjR(r))
+        | Var("roll") => head_ap(Roll(r))
+        | Var("unroll") => head_ap(Unroll(r))
+        | _ => ret(Ap(l, r))
+        };
       };
-    | _ => ret(hole(tm))
+      switch (t) {
+      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(r)
+      | (F(f), []) when is_empty_tuple_form(f) =>
+        ap(IdTagged.mk_internal([Id.nullary_ap_flag], Triv: Drv.Exp.term))
+      | _ => ret(hole(tm))
+      };
     }
   | _ as tm => ret(hole(tm));
 }
@@ -1507,6 +1556,7 @@ and drv_pat_term:
   let hole: unsorted => DrvTermBase.pat_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
+  | Op(([(_, (ProjWrap, [Drv(Pat(body))]))], [])) => ret(body.term)
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
     | _
@@ -1567,6 +1617,7 @@ and drv_typ_term: unsorted => (Drv.Typ.term, list(Id.t)) = {
   let hole: unsorted => DrvTermBase.typ_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
+  | Op(([(_, (ProjWrap, [Drv(Typ(body))]))], [])) => ret(body.term)
   | Op(([(_id, (F(Tok(t)), []))], [])) as tm =>
     switch (t) {
     | "Num" => ret(Num)
@@ -1611,6 +1662,7 @@ and drv_tpat_term: unsorted => (Drv.TPat.term, list(Id.t)) = {
   let hole: unsorted => DrvTermBase.tpat_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
+  | Op(([(_, (ProjWrap, [Drv(TPat(body))]))], [])) => ret(body.term)
   | Op(([(_id, (F(Tok(t)), []))], []))
       when
         Token.is_var(t)
@@ -2153,6 +2205,21 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
          stranded prefix operator does (see lone_op): the pattern grammar
          has no form for the minus to be, and the other literals have no
          negation. */
+      /* Preserve the visible operand's ids and spacing for adopt_literal,
+         but check the spelling inside the fold, including a prior minus. */
+      let rec literal = (p: Pat.t): Pat.t =>
+        switch (p.term) {
+        | Projector(_, inner) => literal(inner)
+        | _ => p
+        };
+      let inner = literal(r);
+      let r: Pat.t = {
+        ...inner,
+        annotation: {
+          ...r.annotation,
+          lexeme: inner.annotation.lexeme,
+        },
+      };
       switch (r.term) {
       /* A literal has one minus: `- - 1` is a minus before `-1`. */
       | Atom(Int(_) | Float(_))
@@ -2187,7 +2254,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | TypeParams(_)
       | Ap(_)
       | Asc(_) => ret(hole(tm))
-      }
+      };
     | _ => ret(hole(tm))
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
@@ -2539,6 +2606,7 @@ and mod_term: unsorted => TermBase.Mod.term = {
   let leftover = (tm: unsorted): TermBase.Mod.term =>
     is_guest(~guest=Mod, ~host=Exp, tm) ? hole(tm) : as_mod_exp(tm);
   fun
+  | Op(([(_, (ProjWrap, [Mod(body)]))], [])) => ret(body.term)
   | Pre(_) as tm =>
     switch (module_definition(tm)) {
     | Some(item) => item
@@ -2594,6 +2662,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
       Sig.hole(kids_of_unsorted(tm));
     };
   fun
+  | Op(([(_, (ProjWrap, [Sig(body)]))], [])) => ret(body.term)
   /* A unit or an empty call after a declaration is an expression, before and
      after the print writes a `;` between the two. */
   | (
@@ -2650,6 +2719,7 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
+  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => ret(body.term)
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2684,6 +2754,7 @@ and hyp = unsorted => {
      including a pair of parens around an otherwise valid name. */
   let (term, name_ids): (Hyp.term, list(Id.t)) =
     switch (unsorted) {
+    | Op(([(_, (ProjWrap, [Hyp(h)]))], [])) => (h.term, ids(unsorted))
     | Op(([(_, (F(Tok(t)), []))], [])) when Token.is_var(t) => (
         Var(t),
         ids(unsorted),
@@ -2751,6 +2822,9 @@ and label_term: unsorted => TermBase.Label.term = {
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
+    | ([(_, (ProjWrap, [Label(l)]))], []) =>
+      Option.iter(l.annotation.lexeme, ~f=set_lexeme);
+      ret(l.term);
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_label_name(t) =>
       ret(Label(t))
     | ([(_id, (F(Tok(t)), []))], []) when Token.is_quoted_label(t) =>
@@ -2797,7 +2871,9 @@ and unsorted =
     | Grout(_) => []
     | Projector({ id, kind, model, syntax, _ } as pr) =>
       let _ = log_projector(pr);
-      let sort = Piece.sort(syntax) |> fst;
+      /* A folded label can still carry the sort it had before the
+         projection. Read its spelling with the ordinary label parser. */
+      let sort = sort == Label ? Sort.Label : fst(Piece.sort(syntax));
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
@@ -3002,6 +3078,21 @@ let reset = (~masks=Id.Map.empty, ()) => {
   shard_masks := masks;
   gaps := Id.Set.empty;
   pending_lexeme := None;
+};
+
+let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) => {
+  reset();
+  Fun.protect(
+    ~finally=() => reset(),
+    () => {
+      secondary_map :=
+        Segment.SecondaryCollection.collect(~levels=levels^, seg);
+      let level = level_of(seg);
+      let holes = lazy(sorts_of_holes(sort, seg));
+      let any = go_s(~holes, sort, skel_of(~sort, level), level);
+      (any, map^);
+    },
+  );
 };
 
 /* Unmemoized parse. ~masks carries shard provenance from canonical
