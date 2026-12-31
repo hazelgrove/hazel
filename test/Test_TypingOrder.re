@@ -4666,6 +4666,68 @@ let edited_probe_is_live = (z: Zipper.t) =>
   | _ => false
   };
 
+/* Correct an opener while one or more later delimiters carry a probe.
+   Draw the delimiters from the same forms as the typing generator. */
+let probed_delimiters = {
+  open QCheck.Gen;
+  let* keyword = oneof_list(["let", "module", "type", "fun", "if"]);
+  let (label, _) = Form.Expansion.get(Exp, keyword);
+  let* sep = oneof_list([" a ", " "]);
+  let* which =
+    oneof_list([
+      List.tl_exn(label),
+      [List.last_exn(label)],
+      [List.nth_exn(label, 1)],
+    ]);
+  let+ side = oneof_list(Util.Direction.[Left, Right]);
+  let mark = word =>
+    List.mem(which, word, ~equal=String.equal)
+      ? "^^probe(" ++ word ++ ")" : word;
+  let text =
+    "x"
+    ++ String.concat(~sep, List.map(label, ~f=mark))
+    ++ (String.equal(sep, " ") ? "" : " a");
+  (text, label, which, side);
+};
+
+/* All probed delimiters of one joined form give it one live probe. */
+let probe_follows_join = ((text, label, which, side)) => {
+  let z = Option.value_exn(MarkerParse.of_text(~root=Exp, text));
+  let probed =
+    EditingPrelude.find_tiles(
+      t => Zipper.has_manual(z, t.id),
+      Zipper.zip(z),
+    );
+  let pinned = List.concat_map(probed, ~f=Tile.effective_label);
+  let z = move_to(~side, Poly.equal(side, Left) ? 1 : 0, z);
+  let after = perform(z, Destruct(Local(side, ByChar)));
+  let joined =
+    EditingPrelude.find_tiles(
+      t => Tile.is_complete(t) && Poly.equal(Tile.label(t), label),
+      Zipper.zip(after),
+    );
+  List.equal(String.equal, pinned, which)
+  && List.length(z.refractors.manuals) == List.length(which)
+  && edited_probe_is_live(after)
+  && List.exists(joined, ~f=t => Zipper.has_manual(after, t.id))
+  || QCheck.Test.fail_reportf(
+       "probe_follows_join: %s became %s",
+       text,
+       MarkerParse.to_text(after),
+     );
+};
+
+let delimiter_probes =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=80,
+    "probes on surviving delimiters follow the joined form",
+    QCheck.make(probed_delimiters, ~print=((text, _, _, side)) =>
+      text ++ " " ++ key_name(side)
+    ),
+    probe_follows_join,
+  );
+
 /* The probe is on all that stands where the operand was, or still on the
    operand itself, if what was typed stands beside it. */
 let probe_is_on_operand = (prefix, target, z) => {
@@ -5069,6 +5131,7 @@ let tests = [
   (
     "Typing Order: Probe Edits",
     probe_edits
+    @ delimiter_probes
     @ [
       Alcotest.test_case(
         "a stray let stays a keyword in a signature", `Quick, () =>

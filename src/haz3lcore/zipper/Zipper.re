@@ -172,12 +172,40 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
   keep_inside(z);
 };
 
+/* A loose delimiter acquires its form's id. Move its manual only if
+   the old id disappeared and the new id survived the chosen reading.
+   Several probes on one form coalesce, with the opener's taking priority. */
+let joining_probes = (z: t) => {
+  let moves = ref([]);
+  let joined = (old: Tile.t, form: Tile.t) =>
+    if (old.id != form.id && has_manual(z, old.id)) {
+      moves := [(old.id, form.id), ...moves^];
+    };
+  let restore = (z: t) =>
+    if (List.is_empty(moves^)) {
+      z;
+    } else {
+      let live = Id.Set.of_list(Segment.ids(zip(z)));
+      List.fold(moves^, ~init=z, ~f=(z, (id, target)) =>
+        switch (List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)) {
+        | Some(entry) when !Id.Set.mem(live, id) && Id.Set.mem(live, target) =>
+          let z =
+            update_manuals(List.Assoc.remove(_, id, ~equal=Id.equal), z);
+          has_manual(z, target)
+            ? z : add_manual(~model=entry.model, target, entry.kind, z);
+        | _ => z
+        }
+      );
+    };
+  (joined, restore);
+};
+
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
  * ID, then absorbs them into the parent via reassemble_parent-style
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
  * fresh IDs that don't match their ancestor tile. */
-let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
+let rescan_parent_shards = (~joined, relatives: Relatives.t): Relatives.t => {
   /* Convert the monotiles of `sibs`, which stand inside `target`, that match
    * the shards it is missing there, by the same rules as beside the caret:
    * Segment.rescan, between the delimiters of `target`. Then absorb them into
@@ -194,7 +222,8 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
         |> List.map(~f=Tile.to_piece);
       let (l, r) = sibs;
       let rescanned =
-        Segment.rescan(
+        Segment.rescan_recording(
+          ~joined,
           delimiter(List.last_exn(fst(target.shards)))
           @ l
           @ r
@@ -302,12 +331,13 @@ let reopen_pair = (z: t): Relatives.t => {
  * that form (the `->` that a `fun` lacks), and put together what belongs
  * together. Only after an edit, not as the caret moves. */
 let rescan = (z: t): t => {
+  let (joined, restore) = joining_probes(z);
   let z = {
     ...z,
     relatives: reopen_pair(z),
   };
   let siblings =
-    Siblings.rescan(z.relatives.siblings)
+    Siblings.rescan(~joined, z.relatives.siblings)
     |> Option.value(~default=z.relatives.siblings);
   {
     ...z,
@@ -316,8 +346,9 @@ let rescan = (z: t): t => {
         ...z.relatives,
         siblings,
       })
-      |> rescan_parent_shards,
-  };
+      |> rescan_parent_shards(~joined),
+  }
+  |> restore;
 };
 
 /* What it shows is not in the code. */
