@@ -201,6 +201,12 @@ let module_exports = (n: int): string => {
   );
 };
 
+/* The shared subtrees here are named products, before the one call. */
+let shared_tuple_argument = (n: int): string =>
+  "let p0 = 1000 in\n"
+  ++ repeat(n, i => Printf.sprintf("let p%d = (p%d, p%d) in\n", i + 1, i, i))
+  ++ Printf.sprintf("fun (f : ? -> Int) -> f(p%d)", n);
+
 /* Both arguments name the previous call. Its path occurs twice but is one object. */
 let module_call_chain = (n: int): string =>
   "type N = { type T; let x : T } in\n"
@@ -937,6 +943,14 @@ let editor_families: list(t) = [
     text: module_exports,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "shared tuple argument",
+    text: shared_tuple_argument,
+    edit_after: _ => lit(0),
+    largest: 16,
     by_typing: false,
     probed: false,
   },
