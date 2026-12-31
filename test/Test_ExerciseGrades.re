@@ -486,7 +486,8 @@ let removed_cursor =
       | Exercises(m) =>
         switch (ExercisesMode.Model.get_current(m)) {
         | Code(e) => List.length(e.editors.hidden_bugs)
-        | _ => fail("expected code")
+        | Derivation(_)
+        | Theorem(_) => fail("expected code")
         }
       | _ => fail("expected exercises")
       };
