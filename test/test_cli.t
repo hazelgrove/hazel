@@ -25,7 +25,7 @@ Verbose output quotes the passing test too. A failure makes the command fail.
   $ printf 'test true end;\ntest false end' | hazel test -v >results
   hazel: Tests failed
   [124]
-  $ sed '/^$/d;s/ $//' results
+  $ sed '/^$/d;/^Test Results:/s/ $//' results
   Test Results: Out of 2 tests, one is failing
   PASS [line 1]: test true end
   FAIL [line 2]: test false end
@@ -41,7 +41,7 @@ KNOWN FAILURE #3953 (probe excerpt). The failing test is "test false end".
   $ printf '^^probe(test false end)' | hazel test >results
   hazel: Tests failed
   [124]
-  $ sed '/^$/d;s/ $//' results
+  $ sed '/^$/d;/^Test Results:/s/ $//' results
   Test Results: All tests failing
   FAIL [line 1]: ^^probe(test f
 
@@ -51,7 +51,8 @@ Only the fresh ids in the two warnings may change.
   $ printf '^^fold(test false end)' | hazel test >results
   hazel: Tests failed
   [124]
-  $ sed '/^$/d;s/ $//;s/id [0-9a-f-][0-9a-f-]* not found/id ID not found/g' results
+  $ uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+  $ sed -E '/^$/d;/^Test Results:/s/ $//'";s/id $uuid not found/id ID not found/g" results
   Test Results: All tests failing
   Measured.WARNING: id ID not foundMeasured.WARNING: id ID not foundFAIL [unknown location]: <source unavailable>
 

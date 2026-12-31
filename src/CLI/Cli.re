@@ -35,7 +35,8 @@ let run_hazel = path => {
 /* Code indentation is recomputed by the pretty printer; a multiline
    comment's continuation rows keep their place relative to its `#`. */
 let format_hazel = (implicit_hole: string, width, path) => {
-  let program = read_input(path) |> Haz3lcore.Token.trim_leading_code_whitespace;
+  let program =
+    read_input(path) |> Haz3lcore.Token.trim_leading_code_whitespace;
   /* Parse to a zipper (not just a segment) so we recover manual refractors
      produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
      The refractors are then passed to Printer.of_segment so they round-trip
