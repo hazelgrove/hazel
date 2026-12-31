@@ -400,9 +400,49 @@ let reuse_index_through_mk =
     },
   );
 
+/* Every edit of a large program makes a new one, and what is kept of each is
+   large, so those of long ago are let go. Asked by whether the result is the
+   very same object. */
+let few_large_ones_kept =
+  test_case(
+    "A few large programs are remembered, beside many small ones",
+    `Quick,
+    () => {
+      let program = size =>
+        IdTagged.FreshGrammar.Exp.(tuple(List.init(size, ~f=n => int(n))));
+      let run = e => fst(Statics.mk(CoreSettings.on, ctx_init(), e));
+      let is_kept = (e, before) => phys_equal(run(e), before);
+      let large = program(600);
+      let of_large = run(large);
+      for (_ in 1 to 15) {
+        ignore(run(program(600)));
+      };
+      for (_ in 1 to 100) {
+        ignore(run(program(2)));
+      };
+      check(bool, "after 15 others", true, is_kept(large, of_large));
+      let small = program(2);
+      let of_small = run(small);
+      for (_ in 1 to 16) {
+        ignore(run(program(600)));
+      };
+      check(bool, "after 16 others", false, is_kept(large, of_large));
+      check(bool, "a small one, after them", true, is_kept(small, of_small));
+      for (_ in 1 to 63) {
+        ignore(run(program(2)));
+      };
+      check(bool, "after 63 small ones", true, is_kept(small, of_small));
+      for (_ in 1 to 64) {
+        ignore(run(program(2)));
+      };
+      check(bool, "after 64 small ones", false, is_kept(small, of_small));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    few_large_ones_kept,
     closure_chain_linear(20),
     closure_chain_linear(2000),
     closure_chain_signed_zero,
