@@ -98,8 +98,8 @@ def processes(events):
 
 
 def read_trace(events, root):
-    """({step: seconds}, seconds of the test processes or None, whether they
-    passed, seconds of the other tests that test-quick runs: those of scripts).
+    """({step: seconds}, seconds of the main test process or None, whether both
+    test processes ran and passed, seconds of the other tests (scripts)).
     The last field is the separate small-stack test process's seconds or None.
     A step is a build action, named by its main output below `root`."""
     steps, run, small, passed, scripts = {}, None, None, True, 0
@@ -120,7 +120,8 @@ def read_trace(events, root):
             steps[main] = steps.get(main, 0) + seconds
         elif not {"-modules", "-config", "--version", "--build-config"} & set(args):
             scripts += seconds
-    return steps, run, passed and run is not None, scripts, small
+    # A cached process contributes no time here. Only compare complete runs.
+    return steps, run, passed and run is not None and small is not None, scripts, small
 
 
 def cached_seconds(entry, own_rate):

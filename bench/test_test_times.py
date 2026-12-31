@@ -46,7 +46,7 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual({n: round(s, 3) for n, s in steps.items()},
                          {"test/A.cmo": 2, "test/A.cmo.js": 3})
         self.assertAlmostEqual(run, 200)
-        self.assertTrue(passed)
+        self.assertFalse(passed)  # No small-stack process in this trace.
         self.assertAlmostEqual(scripts, 4)
 
     def test_a_run_that_failed_or_was_not_reached(self):
@@ -55,7 +55,7 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual(tt.read_trace([], "/r")[1:3], (None, False))
         # with its report as a target it is still the run, and no build step
         event = finish(["./run_node.sh", "-q"], 9, ["/r/test/junit_tests_quick.xml"])
-        self.assertEqual(tt.read_trace([event], "/r"), ({}, 9, True, 0, None))
+        self.assertEqual(tt.read_trace([event], "/r"), ({}, 9, False, 0, None))
 
     def test_cached_steps_keep_the_time_of_the_run_that_did_them(self):
         with tempfile.TemporaryDirectory() as root:
@@ -162,8 +162,11 @@ class ReadTimes(unittest.TestCase):
             self.assertEqual(both["run"]["tests"], {"S › quick": 1, "S › small_quick": 1})
             self.assertEqual((both["run"]["secs"], both["build"]["secs"]), (9, 0))
             self.assertEqual(tt.rate(both["run"]), 100)
-            self.assertEqual(measure(main)["run"]["tests"], {"S › quick": 1})
-            self.assertEqual(measure(small)["run"]["tests"], {"S › small_quick": 1})
+            self.assertTrue(both["run"]["passed"])
+            for event, case in ((main, "quick"), (small, "small_quick")):
+                partial = measure(event)["run"]
+                self.assertEqual(partial["tests"], {f"S › {case}": 1})
+                self.assertFalse(partial["passed"])
 
     def test_measure_when_dune_had_the_result(self):
         with tempfile.TemporaryDirectory() as root:
