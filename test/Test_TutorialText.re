@@ -424,6 +424,7 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 let lessons_of = (page: Page.Model.t) =>
   switch (page.editors) {
   | Tutorial(lessons) => lessons
+  /* Only Tutorial carries the lesson collection this fixture needs. */
   | _ => fail("expected a lesson")
   };
 
