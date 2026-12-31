@@ -1206,7 +1206,8 @@ let sample_call_display =
         ]
       }
     };
-  | _ => []
+  | (None, _)
+  | (Some(_), None) => []
   };
 
 let sample_environment = (ctx: probe_ctx, view_seg, sample: Sample.t) => {
