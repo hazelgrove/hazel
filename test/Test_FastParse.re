@@ -226,8 +226,18 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

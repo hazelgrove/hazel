@@ -1186,6 +1186,38 @@ let wider_tests = [
       abbreviate_and_render(~available=15, "(name=42, f1=100000)"),
     )
   ),
+  test_case(
+    "a cut tuple spends unused room like a cut list",
+    `Quick,
+    () => {
+      let list_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=[1, 2, 3, 4, 5, 6, 7, 8], b=1)",
+        );
+      let tuple_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+        );
+      check(
+        int,
+        "same width as cut list: " ++ tuple_shown ++ " vs " ++ list_shown,
+        display_width(list_shown),
+        display_width(tuple_shown),
+      );
+      check(
+        string,
+        "tuple fills 29 of 30 columns",
+        "(a=(1, 2, 3, 4, 5, …+3), b=1)",
+        tuple_shown,
+      );
+      check_monotonicity(
+        "cut tuple retry",
+        "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+      );
+    },
+  ),
   test_case("each type parameter left out has a mark", `Quick, () =>
     check(
       string,
@@ -2397,6 +2429,7 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
     let (x, w) = abbreviate_typ(~available, t);
     (Typ(x), w);
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)
@@ -2498,6 +2531,7 @@ let read_as = (kept: Any.t, text: string): Any.t =>
     | _ => fail(text)
     }
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Rul(_)
   | Drv(_)
@@ -2538,6 +2572,34 @@ let item_tests = [
 ];
 
 let annotation_tests = [
+  test_case(
+    "a short type trial does not name the entire signature",
+    `Quick,
+    () => {
+      let load = (size, closed) => {
+        let members =
+          List.init(size, ~f=i =>
+            Sig.val_item("v" ++ string_of_int(i), Typ.fresh(Atom(Int)))
+          );
+        let s: TermBase.signature =
+          closed ? Closed(ClosedSig.of_items(members)) : Open(members);
+        let t = Typ.fresh(Sig(s));
+        let before = IdTagged.built^;
+        let (_, width) = abbreviate_typ(~available=12, t);
+        let cost = IdTagged.built^ - before;
+        check(bool, "fits", true, width <= 12);
+        cost;
+      };
+      List.iter([false, true], ~f=closed =>
+        check(
+          int,
+          "no rebuilding past the trial budget",
+          load(64, closed),
+          load(1024, closed),
+        )
+      );
+    },
+  ),
   test_case(
     "the type guard counts places without copying a shared arrow",
     `Quick,

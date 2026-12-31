@@ -182,8 +182,9 @@ module Var = {
   let gen = gen_name(~first="x", ~second="y", gen_ident);
 };
 
+/* B names a prelude HTML element. A and C can meet local declarations. */
 module Constructor = {
-  let gen = gen_name(~first="A", ~second="B", gen_constructor_ident);
+  let gen = gen_name(~first="A", ~second="C", gen_constructor_ident);
 };
 
 /* Names that only backticks make a label: with a space, a keyword, a number, an
@@ -430,6 +431,10 @@ type typ =
     )
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  /* These occur inside paths, never as standalone types. */
+  | [@weight 0] PathLiteral([@gen not_generated] Language.Atom.t)
+  | [@weight 0] PathInst([@gen not_generated] typ, [@gen not_generated] typ)
+  | [@weight 0] PathAsc([@gen not_generated] typ, [@gen not_generated] typ)
   /* An argument can be deferred, `T(String, _)`. */
   | TypParamAp(
       typ,
@@ -454,11 +459,6 @@ type typ =
   | PolyType([@gen gen_ppx_binders] tpat, typ)
   | TypAbsType([@gen gen_ppx_binders] tpat, typ)
   | RecType(tpat, typ)
-  /* Not generated: a `proof_of` type quoting a term exposes term-level
-     differences no other type can (an inserted cast re-read as an
-     ascription turns `0` into `0.0` inside it).
-     TODO: generate once proofs are separate from expressions (#2753). */
-  | [@weight 0] ProofOfType([@gen not_generated] exp)
   /* Also injected as tuple fields via TupleType above. */
   | LabelType([@gen Label.gen] string)
   | ExplicitNonlabelType
@@ -512,7 +512,12 @@ and pat =
     )
   | ConsPat(pat, pat)
   | ListPat([@gen gen_ppx_list(gen_pat_sized(n / 2))] list(pat))
+  | [@weight 0] QualifiedPat(
+      [@gen not_generated] exp,
+      [@gen not_generated] pat,
+    )
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, [@gen gen_ppx_binders] tpat)
   | InvalidPat([@gen gen_invalid_token] string)
   /* Also injected as tuple fields via TuplePat above. */
   | TupLabelPat(
@@ -558,8 +563,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  /* Not generated, for the same reason as `ProofOfType`. */
-  | [@weight 0] ProofObject([@gen not_generated] exp)
   /* No name, as in a program a user types: `fun` has no syntax for one, and
      elaboration names a function after its `let` binder. */
   | Fun(pat, exp, [@gen QCheck.Gen.pure(None)] option(string))
@@ -636,12 +639,15 @@ and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, [@gen gen_ppx_binders] tpat)
   | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
@@ -773,6 +779,37 @@ let gen_exp_rare_forms =
  * without resetting it. AST.rei hides them: use arb_exp_full and
  * arb_typ_full. */
 
+let gen_module_path = {
+  open QCheck.Gen;
+  let* head = oneof_list(["make", "M", "Make"]);
+  let* ty =
+    oneof_list([
+      IntType,
+      BoolType,
+      UnknownType(EmptyHole),
+      ArrayType(IntType),
+    ]);
+  let* n = int_bound(10);
+  let* arg =
+    oneof_list([
+      PathLiteral(Int(Bigint.of_int(n))),
+      PathLiteral(Bool(n > 4)),
+      PathLiteral(String("abc")),
+      PathLiteral(Float(1.5)),
+      TypVar("A"),
+      PathAsc(TypVar("N"), TypVar("Ord")),
+    ]);
+  let f = PathInst(TypVar(head), ty);
+  let+ p =
+    oneof_list([
+      f,
+      ModuleProjection(f, LabelType("Inner")),
+      TypParamAp(f, arg),
+      TypParamAp(TypVar(head), arg),
+    ]);
+  ModuleProjection(p, LabelType("T"));
+};
+
 /* Shrinks a string by dropping whole grapheme clusters, so a shrink never
    splits what a user sees as one character (an emoji ZWJ sequence, say). */
 let shrink_string_literal: QCheck.Shrink.t(string) = s =>
@@ -794,12 +831,15 @@ let pat_typ_opt = (p: pat): option(typ) =>
 
 /* Unwrap forms that cannot stand alone as a surface type (a labeled tuple
    entry or a multi-argument type-application group) when shrinking drops
-   their enclosing tuple or application. A deferred argument slot `_` has
-   no standalone form at all. */
+   their enclosing tuple or application. A deferred argument slot `_` and
+   path fragments such as M@<Int> cannot be types on their own. */
 let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
   | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
+  | PathLiteral(_)
+  | PathAsc(_) => []
+  | PathInst(_)
   | ExplicitNonlabelType => []
   | ParenTyp(_)
   | IntType
@@ -821,7 +861,6 @@ let rec standalone_typs = (t: typ): list(typ) =>
   | PolyType(_)
   | TypAbsType(_)
   | RecType(_)
-  | ProofOfType(_)
   | LabelType(_)
   | IndicationTyp(_)
   | ModuleProjection(_)
@@ -976,9 +1015,6 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(Theorem(shrunk, e1, e2));
           }
-        | ProofObject(t) =>
-          let* shrunk = shrink_exp(t);
-          return(ProofObject(shrunk));
         | ForallExp(pat, e) =>
           return(e)
           <+> (
@@ -1355,6 +1391,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | VarPat(x) =>
           return(WildPat)
           <+> (shrink_ident(x) >|= ((x: string) => VarPat(x)))
+        | QualifiedPat(_)
         | ConstructorPat(_) => return(WildPat) // Constructor ident format is preserved; only allow collapse to wild
         | ListPat(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_pat);
@@ -1372,6 +1409,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
             let* shrunk = shrink_typ(t);
             return(AscPat(p, shrunk));
           }
+        | TypeParamsPat(p, _) => Iter.return(p)
         | ApPat(p1, p2) =>
           {
             of_list([p1, p2]);
@@ -1439,6 +1477,8 @@ and shrink_mpat: QCheck.Shrink.t(mpat) =
       Iter.(
         switch (mp) {
         | VarMPat(x) => shrink_ident(x) >|= ((x: string) => VarMPat(x))
+        | ArgumentsMPat(mp, _)
+        | TypeParamsMPat(mp, _) => Iter.return(mp)
         | AscMPat(mp, t) =>
           return(mp)
           <+> {
@@ -1460,9 +1500,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
       Iter.(
         switch (typ) {
         | ParenTyp(t) =>
-          return(t) <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
+          of_list(standalone_typs(t))
+          <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
         | IndicationTyp(t) =>
-          return(t) <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
+          of_list(standalone_typs(t))
+          <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
         | SumTyp(l) =>
           let payloads =
             List.filter_map(
@@ -1530,8 +1572,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
+        | PathLiteral(_)
+        | PathAsc(_)
+        | PathInst(_) => Iter.empty
         | TypParamAp(t1, t2) =>
-          of_list([t1, ...standalone_typs(t2)])
+          of_list(standalone_typs(t1) @ standalone_typs(t2))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(TypParamAp(shrunk1, t2));
@@ -1567,9 +1612,6 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(RecType(tpat, shrunk));
           }
         | ExplicitNonlabelType => Iter.empty
-        | ProofOfType(e) =>
-          let* shrunk = shrink_exp(e);
-          return(ProofOfType(shrunk));
         | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)
@@ -1582,7 +1624,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(TupLabelType(t1, shrunk2));
           }
         | ModuleProjection(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ModuleProjection(shrunk1, t2));
@@ -1592,7 +1634,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ModuleProjection(t1, shrunk2));
           }
         | ProdProjection(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ProdProjection(shrunk1, t2));
@@ -1602,7 +1644,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ProdProjection(t1, shrunk2));
           }
         | ProdExtension(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ProdExtension(shrunk1, t2));
@@ -1634,6 +1676,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         switch (item) {
         | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemTypeAbstract(_) => Iter.empty
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         | SigItemModule(mp) =>

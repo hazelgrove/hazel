@@ -432,8 +432,9 @@ let weave =
              to fresh annotations); the source spells f() — land the POSTFIX
              empty-ap tile (operand-molded unit would read as juxtaposition) */
           let (gap, _) = expect("()");
-          let sort =
-            Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
+          /* A module binder also takes a pattern here. The sort is
+             that of the application, not that of its argument. */
+          let sort = Tile.mold(ap_tile).out;
           let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
           loop([ap, ...List.rev_append(gap_pieces(gap), acc)], rest);
         | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
@@ -524,6 +525,14 @@ let weave =
                     (child, expect(label_tok));
                   },
                 );
+              /* Menhir has already grouped the next line into the
+                 current member. A missing semicolon restarts the sort,
+                 and can even split a form such as rec t -> t. Only
+                 the editor has read those tokens at their new sort. */
+              if (t.form == Compound(ModBody) && Segment.has_item_gap(child)) {
+                note("line break at a missing item separator");
+                raise(Mismatch);
+              };
               (
                 children_acc @ [child @ gap_pieces(gap)],
                 [tok, ...label_acc],

@@ -36,14 +36,7 @@ let mod_view:
   Virtual_dom.Vdom.Node.t;
 
 let sig_view:
-  (
-    ~globals: Globals.t,
-    ~ctx: Language.Ctx.t,
-    Language.Cls.t,
-    ~marks: list(Language.Mark.t),
-    ~member: option(Language.Sig.member)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
+  (~globals: Globals.t, Language.Info.sig_) => Virtual_dom.Vdom.Node.t;
 
 let tpat_view:
   (
@@ -56,11 +49,7 @@ let tpat_view:
   Virtual_dom.Vdom.Node.t;
 
 let warning_view:
-  (
-    ~globals: Globals.t,
-    ~in_sidebar: bool,
-    list(Language.Warning.list_item)
-  ) =>
+  (~in_sidebar: bool, list(Language.Warning.list_item)) =>
   Virtual_dom.Vdom.Node.t;
 
 let label_info_view:

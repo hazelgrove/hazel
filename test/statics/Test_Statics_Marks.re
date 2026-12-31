@@ -355,6 +355,7 @@ let invalid = (any: Any.t) =>
   | Pat(_)
   | Typ(_)
   | TPat(_)
+  | Hyp(_)
   | MPat(_)
   | Mod(_)
   | Sig(_)
@@ -540,10 +541,12 @@ let no_name_case = {
     | Wild
     | Atom(_)
     | ListLit(_)
+    | Qualified(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Parens(_)
     | Projector(_)
@@ -578,7 +581,35 @@ let signature_name_marks = {
   );
 };
 
+/* Any pattern but a bare variable is no name of a theorem. The error stands on
+   the whole of it, whatever errors its parts have. */
+let theorem_name_marks = {
+  let theorem = ((p: Pat.t, t)) => {
+    let p = G.Pat.asc(p, t);
+    let name: Hyp.t = {
+      term: MultiHole([Pat(p)]),
+      annotation: p.annotation,
+    };
+    (name, Exp.fresh(Theorem(name, G.Exp.bool(true), G.Exp.int(0))));
+  };
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1500,
+    "a_theorem_name_that_is_none_has_its_error",
+    QCheck.make(
+      ~print=case => QCheck_Util.show_core_exp(snd(theorem(case))),
+      no_name_case,
+    ),
+    case => {
+      let (name, e) = theorem(case);
+      Id.Map.find(statics_unchecked(e), Hyp.rep_id(name))
+      |> Option.value_map(~default=[], ~f=Info.marks_of)
+      |> List.equal(equal_mark, [ExpectedTheoremName]);
+    },
+  );
+};
+
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks,
+  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
 );

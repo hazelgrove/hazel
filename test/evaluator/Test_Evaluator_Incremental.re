@@ -2063,6 +2063,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -2530,6 +2550,82 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* Filter the whole scope independently, so even a mistake shared by
+   fresh and extended projections has to agree with the definition. */
+let matches_scope = (names, scope, projected) => {
+  open IncrEval;
+  module M = Util.Maps.StringMap;
+  let used =
+    M.filter_keys(scope, ~f=name =>
+      List.Assoc.mem(names, name, ~equal=String.equal)
+    );
+  let dirty =
+    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
+  let expected =
+    M.map(used, ~f=(p: provenance) =>
+      {
+        ...p,
+        flag: Clean,
+      }
+    );
+  Bool.equal(dirty, is_dirty(projected))
+  && M.equal(Poly.equal, expected, bindings(projected));
+};
+
+let qcheck_dependencies = {
+  open IncrEval;
+  let vars =
+    QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
+      Util.Maps.StringMap.set(
+        map,
+        ~key=Int.to_string(n),
+        ~data={
+          source: Id.mk(),
+          path: [],
+          flag: dirty ? Dirty : Clean,
+        },
+      )
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A parent projection does not change the dependencies",
+    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
+    ((a, b, keys)) => {
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
+      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let check = matches_scope(names);
+      /* A name missing through one extension may be bound at the next. */
+      List.for_all(
+        [0, 1, 2],
+        ~f=n => {
+          let tail = project(~parent=None, before, List.drop(names, n));
+          let extended = project(~parent=Some(tail), before, names);
+          check(before, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 check(now, fresh)
+                 && check(now, after(tail))
+                 && check(now, after(extended));
+               },
+             );
+        },
+      );
+    },
+  );
+};
+
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
    which lists all annotations instead of comparing each at its term, whatever it
    was asked before. The programs are versions of one, so that expressions in
@@ -2542,11 +2638,30 @@ let test_malformed_type_pattern_edit = () => {
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
-    let note = (found, continue, t) => {
-      found := [t, ...found^];
+    let f_typ = (continue, t) => {
+      typs := [t, ...typs^];
       continue(t);
     };
-    let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
+    /* As in EvalInfo, a module can be compared again starting at
+       any binding, including after the item where a comparison failed. */
+    let rec suffixes = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        if (Option.is_some(Mod.suffix_id(item))) {
+          exps := [Mod.suffix(items), ...exps^];
+        };
+        suffixes(rest);
+      };
+    let f_exp = (continue, e: Exp.t) => {
+      exps := [e, ...exps^];
+      switch (e.term) {
+      | Module([_, ...rest]) => suffixes(rest)
+      | _ => ()
+      };
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, ~f_typ, e);
     (List.rev(exps^), List.rev(typs^));
   };
   let respelled = (t: IdTagged.t(_)) => {
@@ -2600,6 +2715,7 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
@@ -2624,6 +2740,7 @@ let qcheck_remembering_equality_agrees = {
             `Mod,
             `Sig,
             `MPat,
+            `Hyp,
             `Label,
           ],
           ~f=kind =>
@@ -3585,12 +3702,60 @@ let test_same_value = () => {
   expect("closures within closures", true, nested(60), nested(60));
 };
 
-/* A module's id is on the tuple of its members, whose names are bound inside
- * the module, so what is at that id reads names that the module does not. */
+/* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
     parse_exp("module M = { let a = 1; let b = a + 2 } in (M.a, M.b)");
   check_edit(~expected="(5, 7)", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* The later A does not replace what B names. After the last use of B
+   the suffix can be taken from the cache, even after a whole-module hit. */
+let test_module_suffix = () => {
+  let exp =
+    parse_exp(
+      "{ module A = { type T = Int; let x = 1 }; module B = A; module A = { let x = 7 }; let both = ((B.x : B.T), A.x); let last = 42 }",
+    );
+  let (both, last) =
+    switch (exp.term) {
+    | Module([_, _, _, both, last]) => (Mod.rep_id(both), Mod.rep_id(last))
+    | _ => fail("expected five members")
+    };
+  let (_, _, prev) = eval_incr(exp);
+  let prev = rerun(~prev, exp);
+  check(
+    bool,
+    "the unchanged module was reused",
+    true,
+    directly_reused(Exp.rep_id(exp), prev),
+  );
+  let edited = replace_int_lit(~from=1, ~to_=5, exp);
+  let (value, _, cache) = eval_incr(~prev, edited);
+  let (fresh, _, _) = eval_incr(edited);
+  check(dhexp_typ, "both names have their current values", fresh, value);
+  check(bool, "B was read again", false, directly_reused(both, cache));
+  check(
+    bool,
+    "the suffix after the last read was reused",
+    true,
+    directly_reused(last, cache),
+  );
+  let frozen = IncrEval.frozen_ids(cache);
+  let marked = id => List.mem(frozen, id, ~equal=Id.equal);
+  check(bool, "the changed item is not frozen", false, marked(both));
+  check(bool, "the reused item is frozen", true, marked(last));
+  List.iter(
+    [
+      "module A = { let x = 1 } in module B = A in { let n = 0; module C = B; let y = C.x }",
+      "module M = { module A = { let x = 1 }; let (b,z) = (A,0); module C = b; let y = C.x } in M.y",
+      "module M = { module A = { let x = 1 }; module B = A; 0; let p = theorem t = B.x == 2 in B.x } in M",
+      "let a = 1 in { let x = a; let (y,z) = ?; let w = x }",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      check_shown_edit(exp, replace_int_lit(~from=1, ~to_=5, exp));
+    },
+  );
 };
 
 /* The meta-variables of a filter's pattern are not in the environment. */
@@ -3847,8 +4012,8 @@ let test_quoted_variables_are_free = () => {
 
 /* An explicit probe captures bindings listed in its `refs_in` (from `co_ctx`),
  * which may include names absent from the elaborated expression's own free
- * variables (module type projections like `M.T`, or outer names discarded
- * inside a module whose id sits on its lowered export tuple). Editing such a
+ * variables (for example, a module type projection such as `M.T` that
+ * elaboration has resolved to Int). Editing such a
  * binding must invalidate the probe's entry so its captured environment stays
  * fresh, while probe-only refs absent from the environment (like an unshadowed
  * recursive binder name) must not block reuse. */
@@ -3895,6 +4060,12 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     fun
     | Asc(_) => true
     /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "module M = { let x = 1; type T = Int } in module N = M in { let a = 0; let b = (2 : N.T) }",
+    fun
+    | Asc(_) => true
     | _ => false,
   );
   check_probed_edit(
@@ -4028,10 +4199,9 @@ let test_rename_invalidates_reuse = () =>
     ~f=check_renamed,
   );
 
-/* A proof object records its theorem with the values of the variables that it
- * reads. */
+/* A theorem records the values of the variables its statement reads. */
 let test_theorem_after_edit = () => {
-  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let exp = parse_exp("let y = 1 in theorem t = y == 3 in ()");
   let edited = replace_int_lit(~from=1, ~to_=2, exp);
   let goals = state =>
     EvaluatorState.get_theorems(state)
@@ -4171,7 +4341,7 @@ let without_items =
                   List.filter(items, ~f=item =>
                     switch (Sig.member_of_item(item)) {
                     | Some(Val(name, _)) => is_kept(name)
-                    | Some(TypeManifest(_))
+                    | Some(TypeManifest(_) | TypeAbstract(_))
                     | None => true
                     }
                   ),
@@ -4380,6 +4550,21 @@ let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
   @ [
+    test_case(
+      "only the same environment shares its clean bindings",
+      `Quick,
+      () => {
+        let clean = IncrEval.clean_reuse_map_of_env;
+        let base = Builtins.env_init;
+        let original = clean(base);
+        let more = Environment.extend(base, ("local", parse_exp("1")));
+        let has_local = env => Util.Maps.StringMap.mem(clean(env), "local");
+        check(bool, "extended", true, has_local(more));
+        check(bool, "original", false, has_local(base));
+        check(bool, "empty", false, has_local(Environment.empty));
+        check(bool, "shared", true, phys_equal(original, clean(base)));
+      },
+    ),
     test_case(
       "Editing a type application preserves specialization",
       `Quick,
@@ -4787,6 +4972,11 @@ let tests = (
       test_cast_has_the_entry_of_its_term,
     ),
     test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
+    ),
+    test_case(
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
@@ -4837,26 +5027,14 @@ let tests = (
       test_reuse_keeps_type_function_env,
     ),
     test_case(
-      "A proof in a signature and in its module sees an edited binding",
-      `Quick,
-      () => {
-        let exp =
-          parse_exp(
-            {|let x = 77 in
-let m = { type T = proof_of x == 0 end; let a = 1 } in
-(m : { type T = proof_of x == 0 end; let a : Int }).a|},
-          );
-        check_edit(
-          ~expected="1",
-          exp,
-          replace_int_lit(~from=77, ~to_=88, exp),
-        );
-      },
-    ),
-    test_case(
       "an edited member of a module changes the module",
       `Quick,
       test_module_member_edit,
+    ),
+    test_case(
+      "A module suffix after the last read of an alias",
+      `Quick,
+      test_module_suffix,
     ),
     test_case(
       "a program with a filter is reused",
@@ -4945,5 +5123,6 @@ let m = { type T = proof_of x == 0 end; let a = 1 } in
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
+  @ qcheck_dependencies
   @ Waiting.law,
 );

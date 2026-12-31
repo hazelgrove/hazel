@@ -300,6 +300,7 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -353,6 +354,11 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A mark that joins the character before it, also a space, as a combining
+ * accent does. So it begins no token: after a space the text would be another.
+ * Within a name it is a character like any other. */
+let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\u0EB3])|};
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
@@ -362,7 +368,9 @@ let non_name_chars = operator_chars ++ excluded_chars;
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
-      "^([^"
+      "^"
+      ++ begins_token
+      ++ "([^"
       ++ non_name_chars
       ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
@@ -422,7 +430,8 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
  * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
-let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
+let name_start_class =
+  begins_token ++ "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
@@ -482,6 +491,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -501,8 +511,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",

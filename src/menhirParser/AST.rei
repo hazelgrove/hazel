@@ -113,6 +113,9 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | PathLiteral(Language.Atom.t)
+  | PathInst(typ, typ)
+  | PathAsc(typ, typ)
   | TypParamAp(typ, typ)
   | TypTuple(list(typ))
   | BinHoleTyp(typ, typ)
@@ -121,7 +124,6 @@ type typ =
   | PolyType(tpat, typ)
   | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
-  | ProofOfType(exp)
   | LabelType(string)
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
@@ -146,7 +148,9 @@ and pat =
   | TuplePat(list(pat))
   | ConsPat(pat, pat)
   | ListPat(list(pat))
+  | QualifiedPat(exp, pat)
   | ApPat(pat, pat)
+  | TypeParamsPat(pat, tpat)
   | InvalidPat(string)
   | TupLabelPat(pat, pat)
   | LabelPat(string)
@@ -164,7 +168,6 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  | ProofObject(exp)
   | Fun(pat, exp, option(string))
   | ForallExp(pat, exp)
   | CaseExp(exp, list((pat, exp)))
@@ -207,12 +210,15 @@ and mpat =
   | InvalidMPat(string)
   | EmptyHoleMPat
   | VarMPat(string)
+  | ArgumentsMPat(mpat, pat)
+  | TypeParamsMPat(mpat, tpat)
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
@@ -222,6 +228,7 @@ let gen_constructor_ident: QCheck.Gen.t(string);
 let gen_ident: QCheck.Gen.t(string);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
+let gen_module_path: QCheck.Gen.t(typ);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);

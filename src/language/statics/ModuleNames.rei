@@ -1,24 +1,16 @@
-/* Which module a name is another name for. `module B = A` and `let b = A` make
-   no new module: a type `B.T` is `A.T`. A binding notes it on the ctx entry of
-   each variable it binds (Ctx.var_entry's stands_for), read off the definition:
-   a module's name or path, also in parentheses, at the end of a block, and in
-   the parts of a tuple. An annotation makes a module of its own, as does the
-   signature of a module for those of its members it declares, and so does
-   what computes one: a call, an `if`, a `case`, an element of a list. */
+/* Which module a name is another name for. `module B = A` and `let b = A` make no
+   new module: a type `B.T` is `A.T`. A binding notes what is known of its
+   definition (Known) on the ctx entry of each variable it binds
+   (Ctx.var_entry's known). Path has the rules. */
 
-type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
+let empty: Ctx.TyVarMap.t(Known.t);
+/* Only attach what is known at the point where the pattern binds that name. */
+let at_binder: (Ctx.TyVarMap.t(Known.t), TyVar.t, Ctx.t) => Ctx.t;
 
-let empty: bindings;
-/* Only attach a path at the point where the pattern binds that name. */
-let at_binder: (bindings, TyVar.t, Ctx.t) => Ctx.t;
-
-/* What each variable of [pat] stands for in [scope], where [pat] is
-   bound to [def]. Each comes with the infos of its parts, which say which entry of a
-   tuple statics matched with which. [def] was analyzed in [ctx], and [pat]
-   against the type of [def]. The first name for a module that is gone
-   (`let (b, c) = (module A = e in (A, A))`) is that of a module of its own, the
-   others stand for it; of `(A.I, A)`, the name for `A` is the first. [declared]:
-   the variables that a signature around the binding gives a type
+/* What is known of each variable of [pat] in [scope], where [pat] is bound to a
+   definition of which this is known in [ctx]. The pattern comes with the infos of
+      its parts, which say which entry of a tuple statics matched with which.
+   [declared]: the variables that a signature around the binding gives a type
    (ModuleHelpers.pat_expectation). */
 let note:
   (
@@ -26,11 +18,13 @@ let note:
     ~scope: Ctx.t,
     ~declared: list(Var.t)=?,
     (Pat.t, StaticsBase.Map.t),
-    (Exp.t, StaticsBase.Map.t)
+    Known.t
   ) =>
-  bindings;
+  Ctx.TyVarMap.t(Known.t);
 
-/* The identities exported under each module label, before leaving the body. */
-let exported:
-  (Ctx.t, list((string, Ctx.var_entry))) =>
-  list((string, Typ.t, Ctx.module_aliases));
+let result_of: Exp.t => Exp.t;
+/* Bind the equations that still need an owner on the elaborated
+   items. Recover such an equation when rechecking a step. */
+let checked_exports:
+  (~ctx: Ctx.t, ~known: Known.t, Typ.t, list(Mod.t)) =>
+  (list(Mod.t), list(Sig.t));
