@@ -267,10 +267,8 @@ let same_beside_hole = (with_hole: Exp.t, other: Exp.t) => {
     ~excused_exp=e => Exp.is_module(e) && has_hole(e),
     ~excused_typ=
       t =>
-        switch (t.term) {
-        | Sig(_) => has_hole(Exp.fresh(Asc(Exp.fresh(Tuple([])), t)))
-        | _ => false
-        },
+        Typ.is_sig(t)
+        && has_hole(Exp.fresh(Asc(Exp.fresh(Tuple([])), t))),
     with_hole,
     other,
   );
