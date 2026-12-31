@@ -4829,6 +4829,7 @@ let closure_edits = {
                 ...e,
                 term: BinOp(op, a, IdTagged.FreshGrammar.Exp.parens(b)),
               }
+            /* Only a binary operation with parentheses on the left can move them to the right. */
             | _ => continue(e)
             },
         exp,
