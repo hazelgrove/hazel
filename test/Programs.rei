@@ -185,6 +185,7 @@ let has: (Exp.term => bool, Exp.t) => bool;
 let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
 let has_theorem: Exp.t => bool;
+let test_sites: Exp.t => list(Exp.t);
 let has_test: Exp.t => bool;
 let has_module: Exp.t => bool;
 

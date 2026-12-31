@@ -137,7 +137,7 @@ let reference = (spec: CodeExercise.spec) => {
     );
   let report = grade_editors(~limit=1000000, eds);
   let expected =
-    SlideChecks.sites(
+    Programs.test_sites(
       Haz3lcore.MakeTerm.from_zip_for_sem(spec.hidden_tests.tests, ~root=Exp).
         term,
     );

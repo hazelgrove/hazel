@@ -3082,14 +3082,23 @@ let has_theorem =
     /* Only a theorem names a fact. */
     | _ => false,
   );
-let has_test =
-  has(
-    fun
+let test_sites = term => {
+  let tests = ref([]);
+  let visit = (cont, e: Exp.t) => {
+    switch (e.term) {
     | Test(_)
-    | HintedTest(_) => true
-    /* No other form is a test. */
-    | _ => false,
-  );
+    | HintedTest(_) => tests := [e, ...tests^]
+    /* Only these two surface forms denote written test assertions.
+       Every other node is still traversed for assertions inside it. */
+    | _ => ()
+    };
+    cont(e);
+  };
+  ignore(Exp.map_term(~f_exp=visit, term));
+  tests^;
+};
+
+let has_test = term => !List.is_empty(test_sites(term));
 
 let has_module =
   has(
