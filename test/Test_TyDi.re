@@ -339,35 +339,50 @@ let variable_tests = (
 
 /* Replace a written type by a fresh chain of aliases in a partial program. */
 let alias_programs = {
-  let program = ((depth, list, width)) => {
+  let program = ((depth, list, width, (poly, flag))) => {
+    let (atom, definition, prefix, suffix) =
+      flag
+        ? ("Bool", "let myflag = true in ", "myf", "lag")
+        : ("Int", "let myint = 1 in ", "myi", "nt");
+    let binder = poly ? "poly a -> " : "";
     let rec chain = (n, ty) =>
       if (n == 0) {
-        "let myint = 1 in let result : " ++ ty ++ " = myi¦";
+        definition ++ "let result : " ++ binder ++ ty ++ " = " ++ prefix ++ "¦";
       } else {
         let name = "Alias" ++ Int.to_string(n);
         "type " ++ name ++ " = " ++ ty ++ " in " ++ chain(n - 1, name);
       };
     let ty =
       list
-        ? "[Int]"
+        ? "[" ++ atom ++ "]"
         : "("
-          ++ String.concat(~sep=", ", List.init(width, ~f=_ => "Int"))
+          ++ String.concat(~sep=", ", List.init(width, ~f=_ => atom))
           ++ ")";
-    (chain(0, ty), chain(depth, ty));
+    let expected =
+      suffix
+      ++ (
+        list
+          ? "::" : List.nth_exn([",", ", ,", ", , ,", ", , , ,"], width - 2)
+      );
+    (chain(0, ty), "type Alias1 = Bool in " ++ chain(depth, ty), expected);
   };
   QCheck.make(
-    ~print=snd,
+    ~print=((_, named, _)) => named,
     QCheck.Gen.(
-      map(program, triple(int_range(1, 5), bool, int_range(2, 5)))
+      map(
+        program,
+        quad(int_range(1, 5), bool, int_range(2, 5), pair(bool, bool)),
+      )
     ),
   );
 };
 
 /* Naming the expected list or tuple must preserve the nonempty offer. */
-let alias_preserves_offer = ((direct, named)) => {
+let alias_preserves_offer = ((direct, named, expected)) => {
   let suggest = tydi_suggest(~with_ci=loaded_with_ci);
   let offer = suggest(direct);
-  Option.is_some(offer) && Option.equal(String.equal, offer, suggest(named));
+  Option.equal(String.equal, Some(expected), offer)
+  && Option.equal(String.equal, offer, suggest(named));
 };
 
 /* Function and list types reached through a type alias are still function
