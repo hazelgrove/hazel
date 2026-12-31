@@ -310,6 +310,8 @@ let rec same_words = (parsed, edited) =>
     || (
       switch (ys) {
       | ["+", ...ys] => same_words(xs, ys)
+      /* Only the leading plus may belong to the hole. Any other
+         token must match in the ordinary comparison above. */
       | _ => false
       }
     )
