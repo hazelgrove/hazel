@@ -556,7 +556,8 @@ let tests = (
         fun
         | Code(s) =>
           Some(test_case(s.title ++ " reference", `Slow, () => reference(s)))
-        | _ => None,
+        | Derivation(_)
+        | Theorem(_) => None,
     )
   @ QuickAndSlow.law(
       ~quick=5,
