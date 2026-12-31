@@ -1,0 +1,1 @@
+fun () -> let n = ? in ((n : Option(Int)), (n : Option(Bool)))

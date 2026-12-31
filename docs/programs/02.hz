@@ -1,0 +1,1 @@
+case None | Some(x) => (x ++ "a", x + 1) | None => ("", 0) end
