@@ -433,34 +433,37 @@ let few_large_ones_kept =
     "A few large programs are remembered, beside many small ones",
     `Quick,
     () => {
+      /* Just over the 500 that Statics.by_key takes for large. */
+      let large = 510;
       let program = size =>
         IdTagged.FreshGrammar.Exp.(tuple(List.init(size, ~f=n => int(n))));
       let run = e => fst(Statics.mk(CoreSettings.on, ctx_init(), e));
-      let is_kept = (e, before) => phys_equal(run(e), before);
-      let large = program(600);
-      let of_large = run(large);
-      for (_ in 1 to 15) {
-        ignore(run(program(600)));
+      let kept = e => {
+        let result = run(e);
+        () => phys_equal(run(e), result);
       };
+      let first = kept(program(large));
       for (_ in 1 to 100) {
         ignore(run(program(2)));
       };
-      check(bool, "after 15 others", true, is_kept(large, of_large));
-      let small = program(2);
-      let of_small = run(small);
-      for (_ in 1 to 16) {
-        ignore(run(program(600)));
+      let small = kept(program(2));
+      let second = kept(program(large));
+      for (_ in 1 to 14) {
+        ignore(run(program(large)));
       };
-      check(bool, "after 16 others", false, is_kept(large, of_large));
-      check(bool, "a small one, after them", true, is_kept(small, of_small));
+      check(bool, "after 15 others", true, first());
+      /* After the second came these 14, the first again, and now one more. */
+      ignore(run(program(large)));
+      check(bool, "after 16 others", false, second());
+      check(bool, "a small one, after them", true, small());
       for (_ in 1 to 63) {
         ignore(run(program(2)));
       };
-      check(bool, "after 63 small ones", true, is_kept(small, of_small));
+      check(bool, "after 63 small ones", true, small());
       for (_ in 1 to 64) {
         ignore(run(program(2)));
       };
-      check(bool, "after 64 small ones", false, is_kept(small, of_small));
+      check(bool, "after 64 small ones", false, small());
     },
   );
 

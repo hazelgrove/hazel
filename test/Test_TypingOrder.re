@@ -2472,6 +2472,13 @@ let check_no_fault = (text, edit) =>
     Option.map(fault_after(text, edit), ~f=show_fault),
   );
 
+/* A dot typed between the two texts, and taken out again. */
+let dot_settles = ((left, right)) => {
+  let i = String.length(left);
+  check_no_fault(left ++ right, Type(i, "."));
+  check_no_fault(left ++ "." ++ right, Key(i, Right));
+};
+
 let no_fault_case = (~speed=`Slow, text, edit) =>
   Alcotest.test_case(show_edit((text, edit)), speed, () =>
     check_no_fault(text, edit)
@@ -5267,16 +5274,8 @@ let tests = [
               ("let (x)", ""),
               ("let (a=undefined ", ""),
               ("let m(x)", "C(v)=A in v"),
-              ("fun ((M)", "C(y)) -> y"),
-              ("case x | make(A)", "C(i) => i end"),
-              ("case x | M.A", "C(y) => y end"),
-              ("case x | m", "N.C(y) => y end"),
             ],
-            ~f=((left, right)) => {
-              let i = String.length(left);
-              check_no_fault(left ++ right, Type(i, "."));
-              check_no_fault(left ++ "." ++ right, Key(i, Right));
-            },
+            ~f=dot_settles,
           );
           check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
           check_no_fault(
@@ -5916,7 +5915,23 @@ let tests = [
       ),
       wrapped_blank,
     ]
-    @ digit_edits,
+    @ digit_edits
+    @ [
+      Alcotest.test_case(
+        "a dot in the pattern of a rule or function settles its receiver",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("fun ((M)", "C(y)) -> y"),
+            ("case x | make(A)", "C(i) => i end"),
+            ("case x | M.A", "C(y) => y end"),
+            ("case x | m", "N.C(y) => y end"),
+          ],
+          ~f=dot_settles,
+        )
+      ),
+    ],
   ),
   (
     "Typing Order: Changed Words",

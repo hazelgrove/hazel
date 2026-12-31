@@ -739,9 +739,11 @@ let examples = [
     List.iter(
       [
         ("module M : {type T}", "M.T"),
-        ("module M : {type T = Int}", "M.T"),
-        ("module M : Int -> {type T}", "M(0).T"),
-        ("module M : poly a -> Int -> {type T}", "M@<Bool>(0).T"),
+        ...QuickAndSlow.in_full_run([
+             ("module M : {type T = Int}", "M.T"),
+             ("module M : Int -> {type T}", "M(0).T"),
+             ("module M : poly a -> Int -> {type T}", "M@<Bool>(0).T"),
+           ]),
       ],
       ~f=((member, t)) =>
       check_result(

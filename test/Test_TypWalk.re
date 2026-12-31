@@ -928,7 +928,10 @@ let programs = [
   ),
   /* Each of two independent chains doubles the previous argument.
      Comparing their results needs each pair of owners only once. */
-  program(~n=16, "shared arguments of calls that make modules", n =>
+  program(
+    ~n=QuickAndSlow.is_quick_run ? 8 : 16,
+    "shared arguments of calls that make modules",
+    n =>
     "type S={type T;let x:T;let read:T -> Int} in "
     ++ "let g:Int -> S=fun i -> {type T=Int;let x=i;let read=fun k->k} in "
     ++ "let f=fun (x:Int) -> fun (y:Int) -> x in let a0=1 in let b0=1 in "
@@ -1289,17 +1292,26 @@ let tests = (
           List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
         )
       )
-      @ List.map(of_two, ~f=((name, f)) =>
-          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
-            List.iter(
-              leaves,
-              ~f=((_, leaf)) => {
-                f(make(n, leaf()), make(n, leaf()));
-                f(make(n, leaf()), make(n, t(Unknown(Internal))));
-                f(make(n, leaf()), make(n, t(Atom(Bool))));
-              },
-            )
-          )
+      @ List.map(
+          of_two,
+          ~f=((name, f)) => {
+            /* The message is made of both types, written out: a quick run
+               has it of smaller ones. */
+            let n =
+              QuickAndSlow.is_quick_run
+              && String.equal(name, "a label that a message does not show")
+                ? 4 : 10;
+            at_once(~count=looks, ~n, name ++ ", " ++ shape, n =>
+              List.iter(
+                leaves,
+                ~f=((_, leaf)) => {
+                  f(make(n, leaf()), make(n, leaf()));
+                  f(make(n, leaf()), make(n, t(Unknown(Internal))));
+                  f(make(n, leaf()), make(n, t(Atom(Bool))));
+                },
+              )
+            );
+          },
         )
     ),
 );

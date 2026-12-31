@@ -175,8 +175,9 @@ let unseen_tests = [
   test("The meet of two parts has their own names, and not of equal ones", () => {
     /* One question twice, of types with other names, in a type so large that
        questions are remembered. */
+    let many = 150;
     let parts = last_two =>
-      List.init(400, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
+      List.init(many, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
     let ty = last_two =>
       written_out(
         sprintf(
@@ -195,12 +196,12 @@ let unseen_tests = [
       Alcotest.(check(list(string)))(
         "of the first",
         ["Size", "Age"],
-        names_in(TupleEntry.value(List.nth_exn(tys, 400))),
+        names_in(TupleEntry.value(List.nth_exn(tys, many))),
       );
       Alcotest.(check(list(string)))(
         "of the second",
         ["Age", "Size"],
-        names_in(TupleEntry.value(List.nth_exn(tys, 401))),
+        names_in(TupleEntry.value(List.nth_exn(tys, many + 1))),
       );
     | _ => Alcotest.fail("no meet")
     };
@@ -2001,7 +2002,8 @@ let read_back = {
   let seen = Hash_set.create((module String));
   let laws =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=4,
+      ~parts=3,
       ~count=120,
       "a type in a message, read where the error is, is that type",
       QCheck.make(~print=Fn.id, gen_errors),

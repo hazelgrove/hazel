@@ -377,7 +377,7 @@ let through_entries = {
 };
 
 /* A long way down a type is no error, wherever it is gone. */
-let long_chains = {
+let (long_chains, shorter_chains) = {
   let chain = (name, last, n) =>
     Printf.sprintf(
       "type %s = (%s, s%d=([%s], %s..s0)) in ",
@@ -412,7 +412,7 @@ let long_chains = {
       a,
       c,
     );
-  [
+  let long = [
     Alcotest.test_case(
       "an argument that is used nowhere in 24 calls", `Slow, () =>
       Alcotest.(check(list(string)))(
@@ -429,26 +429,52 @@ let long_chains = {
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "two types that differ after 50 entries",
       both(50) ++ "fun (x : A..s0) -> (x : B..s0)",
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "two types that differ after 95 entries",
       both(95) ++ "fun (x : A..s0) -> (x : B..s0)",
       "inconsistent",
     ),
     row(
+      ~speed=`Slow,
       "a function after 100 entries",
       chain("A", "Int -> Int", 100) ++ "fun (x : A..s0) -> x == x",
       "has no equality",
     ),
     row(
+      ~speed=`Slow,
       "a function after 200 entries",
       chain("A", "Int -> Int", 200) ++ "fun (x : A..s0) -> x == x",
       "has no equality",
     ),
   ];
+  /* The same at a size for the quick run. */
+  let shorter = [
+    /* Its message says where they differ, which takes as long again. */
+    Alcotest.test_case("two types that differ after 5 entries", `Quick, () =>
+      Alcotest.(check(int))(
+        "errors",
+        1,
+        both(5)
+        ++ "fun (x : A..s0) -> (x : B..s0)"
+        |> parse_menhir_exp
+        |> statics
+        |> Test_Statics_Prelude.errors
+        |> List.length,
+      )
+    ),
+    row(
+      "a function after 30 entries",
+      chain("A", "Int -> Int", 30) ++ "fun (x : A..s0) -> x == x",
+      "has no equality",
+    ),
+  ];
+  (long, shorter);
 };
 
 let tests = (
@@ -684,5 +710,6 @@ let x : mk(1).T = mk(1).cur in x|},
       ),
     ])
   @ through_entries
-  @ long_chains,
+  @ long_chains
+  @ shorter_chains,
 );

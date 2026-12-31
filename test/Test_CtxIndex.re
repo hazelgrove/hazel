@@ -6,80 +6,68 @@ open Language;
    answer exactly as a scan of the entries does: the same entry, not merely an
    equal one. */
 
-let scan_tvar = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
+/* The entries of a ctx in their order, those of each kind with the names they
+   are scanned for: a name is written out once, not at each question. */
+type entries = {
+  tvars: list(Ctx.tvar_entry),
+  written_tvars: list((string, Ctx.tvar_entry)),
+  vars: list((string, Ctx.var_entry)),
+  ctrs: list((string, Ctx.var_entry)),
+  livelits: list((string, LivelitCtx.raw_livelit)),
+  values: list((string, Ctx.value)),
+};
+let entries_of = (ctx: Ctx.t): entries => {
+  let of_kind = f => List.filter_map(ctx.entries, ~f);
+  let tvars =
+    of_kind(
       fun
-      | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_var = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_ctr = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry(v)
-          when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
-      | _ => None,
-    ctx.entries,
-  );
-
-let scan_ctrs = (ctx: Ctx.t, name) =>
-  List.filter_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry(v)
-          when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
-      /* Only a constructor entry declares a constructor. */
-      | _ => None,
-    ctx.entries,
-  );
-
-/* The first type variable for which [f] holds. */
-let scan_tvar_entry = (ctx: Ctx.t, f): option(Ctx.tvar_entry) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.TVarEntry(v) when f(v) => Some(v)
+      | TVarEntry(v) => Some(v)
       /* Only this entry is of a type variable. */
       | _ => None,
-    ctx.entries,
-  );
+    );
+  {
+    tvars,
+    written_tvars: List.map(tvars, ~f=v => (TyVar.written(v.name), v)),
+    vars:
+      of_kind(
+        fun
+        | VarEntry(v) => Some((TyVar.written(v.name), v))
+        /* Only this entry is of a variable. */
+        | _ => None,
+      ),
+    ctrs:
+      of_kind(
+        fun
+        | ConstructorEntry(v) => Some((TyVar.written(v.name), v))
+        /* Only a constructor entry declares a constructor. */
+        | _ => None,
+      ),
+    livelits:
+      of_kind(
+        fun
+        | LivelitEntry(v) => Some((v.name, v))
+        /* Only this entry is of a livelit. */
+        | _ => None,
+      ),
+    values:
+      of_kind(
+        fun
+        | VarEntry(v) => Some((TyVar.written(v.name), Ctx.Variable(v)))
+        | ConstructorEntry(c) =>
+          Some((TyVar.written(c.name), Constructor(c)))
+        /* Any other entry is not of a term. */
+        | _ => None,
+      ),
+  };
+};
 
-let scan_livelit = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.LivelitEntry(v) when String.equal(v.name, name) => Some(v)
-      /* Only this entry is of a livelit. */
-      | _ => None,
-    ctx.entries,
+let scan = (named, name) =>
+  List.find_map(named, ~f=((x, v)) =>
+    String.equal(x, name) ? Some(v) : None
   );
-
-let scan_value = (ctx: Ctx.t, name): option(Ctx.value) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(Ctx.Variable(v))
-      | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
-        Some(Constructor(c))
-      /* Any other entry has another name, or is not of a term. */
-      | _ => None,
-    ctx.entries,
+let scan_all = (named, name) =>
+  List.filter_map(named, ~f=((x, v)) =>
+    String.equal(x, name) ? Some(v) : None
   );
 
 let same = (a, b) =>
@@ -130,10 +118,10 @@ let same_value = (a: option(Ctx.value), b: option(Ctx.value)) =>
   | (Some(Variable(_) | Constructor(_)) | None, _) => false
   };
 
-let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
-  let named = scan_tvar_entry(ctx, v => TyVar.equal(v.name, x));
-  let called = scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
-  same(Ctx.lookup_tvar(ctx, x), scan_tvar(ctx, x))
+let agree_on_tvar = (ctx: Ctx.t, entries, x: TyVar.t): bool => {
+  let named = List.find(entries.tvars, ~f=v => TyVar.equal(v.name, x));
+  let called = List.find(entries.tvars, ~f=v => TyVar.equal(v.in_term, x));
+  same(Ctx.lookup_tvar(ctx, x), Option.map(named, ~f=v => v.kind))
   && Option.equal(
        Id.equal,
        Ctx.lookup_tvar_id(ctx, x),
@@ -152,32 +140,36 @@ let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
 };
 
 /* The two lookups are independent, even at identical spellings. */
-let agree_on_root = (ctx: Ctx.t, x: TyVar.t): bool => {
-  let written = TyVar.written(x);
+let agree_on_root = (ctx: Ctx.t, entries, written: string): bool =>
   Option.equal(
     TyVar.equal,
     Ctx.lookup_tvar_as_written(ctx, written),
-    scan_tvar_entry(ctx, v => String.equal(TyVar.written(v.name), written))
+    scan(entries.written_tvars, written)
     |> Option.map(~f=(v: Ctx.tvar_entry) => v.name),
   )
   && Option.equal(
        TyVar.equal,
        Ctx.lookup_module_root(ctx, written)
        |> Option.map(~f=(v: Ctx.var_entry) => v.name),
-       scan_var(ctx, written) |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+       scan(entries.vars, written)
+       |> Option.map(~f=(v: Ctx.var_entry) => v.name),
      );
-};
 
-let agree_on_name = (ctx: Ctx.t, name: string): bool =>
-  List.equal(phys_equal, Ctx.lookup_ctrs(ctx, name), scan_ctrs(ctx, name))
-  && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
-  && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name))
-  && same(Ctx.lookup_livelit(ctx, name), scan_livelit(ctx, name))
-  && same_value(Ctx.lookup_value(ctx, name), scan_value(ctx, name));
+let agree_on_name = (ctx: Ctx.t, entries, name: string): bool =>
+  List.equal(
+    phys_equal,
+    Ctx.lookup_ctrs(ctx, name),
+    scan_all(entries.ctrs, name),
+  )
+  && same(Ctx.lookup_var(ctx, name), scan(entries.vars, name))
+  && same(Ctx.lookup_ctr(ctx, name), scan(entries.ctrs, name))
+  && same(Ctx.lookup_livelit(ctx, name), scan(entries.livelits, name))
+  && same_value(Ctx.lookup_value(ctx, name), scan(entries.values, name));
 
 /* The names, and type variables, for which a lookup in ctx is not the scan:
    every one in the ctx is asked about, and some in no ctx. */
 let disagreements = (ctx: Ctx.t): list(string) => {
+  let entries = entries_of(ctx);
   let names =
     ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
     @ List.map(ctx.entries, ~f=entry_name)
@@ -205,12 +197,16 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
       ? [] : ["(type_scope)"]
   )
-  @ List.filter(names, ~f=name => !agree_on_name(ctx, name))
+  @ List.filter(names, ~f=name => !agree_on_name(ctx, entries, name))
   @ (
-    List.filter(tvars, ~f=x =>
-      !agree_on_tvar(ctx, x) || !agree_on_root(ctx, x)
-    )
+    List.filter(tvars, ~f=x => !agree_on_tvar(ctx, entries, x))
     |> List.map(~f=TyVar.show)
+  )
+  /* Once for each spelling, which many type variables can share. */
+  @ (
+    List.map(tvars, ~f=TyVar.written)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.filter(~f=written => !agree_on_root(ctx, entries, written))
   );
 };
 
@@ -672,7 +668,7 @@ let tests = (
             bool,
             "matches a scan of the context",
             true,
-            agree_on_tvar(ctx, x),
+            agree_on_tvar(ctx, entries_of(ctx), x),
           )
         );
       },

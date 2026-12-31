@@ -144,7 +144,7 @@ module SignaturePrograms: {
 
 /* A law over complete clients using a hidden type through two names. */
 let hidden_law:
-  (~quick: int, ~count: int, string, string => bool) =>
+  (~quick: int, ~count: int, ~parts: int=?, string, string => bool) =>
   list(Alcotest.test_case(unit));
 
 /* Read, printed over several lines, and shrunk */

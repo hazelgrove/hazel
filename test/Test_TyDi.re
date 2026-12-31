@@ -16,9 +16,16 @@ let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
   (z, ci_at_caret(z));
 };
 
-let tydi_suggest = (code: string): option(string) => {
+/* A long program that is typed key by key takes most of a second. This one is
+   there at once, with the caret where typing leaves it. */
+let loaded_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+  let z = Test_Editing.parse_zipper(code);
+  (z, ci_at_caret(z));
+};
+
+let tydi_suggest = (~with_ci=typed_with_ci, code: string): option(string) => {
   open Util.OptUtil.Syntax;
-  let (z, ci) = typed_with_ci(code);
+  let (z, ci) = with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
@@ -41,11 +48,19 @@ let tydi_test = (~name, ~code, ~expect) =>
   test_case(name, `Quick, () =>
     check(option(string), name, expect, tydi_suggest(code))
   );
+let tydi_loaded_test = (~name, ~code, ~expect) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(string),
+      name,
+      expect,
+      tydi_suggest(~with_ci=loaded_with_ci, code),
+    )
+  );
 
 /* What xyz means by T is Bool, though T is redefined before the caret. */
 let shadowed_alias_tests = {
-  /* Typed in, each of these would take most of a second. */
-  let ci_when_loaded = code => ci_at_caret(Test_Editing.parse_zipper(code));
+  let ci_when_loaded = code => snd(loaded_with_ci(code));
   let test = (name, ~of_t, ~then_="let z : Int = xy¦", expect) =>
     test_case(
       name,
@@ -264,7 +279,12 @@ let variable_tests = (
         ],
         ~f=((short, long, tail)) =>
         List.iter([short, long], ~f=code =>
-          check(option(string), code, Some(tail), tydi_suggest(code))
+          check(
+            option(string),
+            code,
+            Some(tail),
+            tydi_suggest(~with_ci=loaded_with_ci, code),
+          )
         )
       )
     ),
@@ -761,7 +781,7 @@ let type_tests = (
       ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
       ~expect=Some("cket"),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A type in a submodule of an instantiated module",
       ~code=
         "let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
@@ -1136,19 +1156,19 @@ let qualified_tests = (
       ~code="module Mm = {let val = 1} in let n : Int = Mm¦",
       ~expect=Some(".val"),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="An abstract field belongs to the suggested module",
       ~code=
         "module Mm : { type T; let value : T } = { type T = Int; let value = 1 } in let x : Mm.T = Mm¦",
       ~expect=Some(".value"),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="An abstract result belongs to the module even by a second name",
       ~code=
         "type S={type T; let make:Int -> T} in module Mm:S={type T=Int;let make=fun n -> n} in module Nn=Mm in let x:Mm.T=Nn¦",
       ~expect=Some(".make("),
     ),
-    tydi_test(
+    tydi_loaded_test(
       ~name="A new seal cannot supply a field of the old abstract type",
       ~code=
         "type S={type T; let value:T} in module Mm:S={type T=Int;let value=1} in module Nn:S=Mm in let x:Mm.T=Nn¦",

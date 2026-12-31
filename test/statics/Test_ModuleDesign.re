@@ -3904,7 +3904,11 @@ let second_names =
       let expected =
         value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
-        List.cartesian_product([0, 1, 2], [0, 1, 2]),
+        QuickAndSlow.share(
+          ~quick=4,
+          ~key=by_names(drawn, ~at=0, ~value=0),
+          List.cartesian_product([0, 1, 2], [0, 1, 2]),
+        ),
         ~f=((at, value)) => {
           let program = by_names(drawn, ~at, ~value);
           let found = value_and_errors(~by_term=false, program);

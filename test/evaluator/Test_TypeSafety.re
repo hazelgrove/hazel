@@ -1055,21 +1055,21 @@ let recursive_let = () => {
   count("complete programs", 1);
 };
 
-let check_example = (info, exp, elab) =>
-  switch (
-    fst(run(~prev=IncrEval.empty, ~max_steps=step_limit, info, exp, elab))
-  ) {
+/* With fewer [max_steps] than [step_limit] only the first steps are asked about. */
+let check_example = (~max_steps=step_limit, info, exp, elab) =>
+  switch (fst(run(~prev=IncrEval.empty, ~max_steps, info, exp, elab))) {
   | Safe({ evaluated: false, _ }) =>
     Alcotest.fail("the example exceeded the evaluation limit")
   | Safe({ endpoint: Finished, complete, _ }) => complete
+  | Safe({ endpoint: Step_limit, complete, _ }) when max_steps < step_limit => complete
   | Safe(_) => Alcotest.fail("the example exceeded a stepper limit")
   | Breaks(why) => Alcotest.fail(why)
   };
 
-let check_client = src => {
+let check_client = (~max_steps=?, src) => {
   let exp = Programs.parse(src);
   let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-  check_example(info, exp, elab)
+  check_example(~max_steps?, info, exp, elab)
   || QCheck.Test.fail_report(
        src
        ++ "\nexpected a complete client\n"
@@ -1127,14 +1127,14 @@ let near_a_literal = {
   );
 };
 
-let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
+let holds_of = (~speed=`Slow, ~max_steps=?, ~require_complete=false, src) =>
   Alcotest.test_case(
     src,
     speed,
     () => {
       let exp = Test_Evaluator_Prelude.parse_exp(src);
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
-      let complete = check_example(info, exp, elab);
+      let complete = check_example(~max_steps?, info, exp, elab);
       if (require_complete && !complete) {
         Alcotest.fail("expected a complete program");
       };
@@ -2161,7 +2161,6 @@ let r = (module B = A in mk@<B.T>(1)) in r.read(mk@<A.T>(1).v)|},
       {|let r = { type N = Int; module A = mk@<N>(1); module B = mk@<Int>(1) } in r.A.read(r.B.v)|},
     ),
     calls_of(
-      ~speed=`Quick,
       {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module P=f(B);module A=mk@<f(B).T>(1) }) in r.A.read(mk@<r.P.T>(1).v)|},
     ),
@@ -2180,7 +2179,6 @@ module D = f(f(f(B))) in type V=D.T in { module A=mk@<V>(1);module P=f(f(f(B))) 
     /* One step leaves the whole maker and its client to be
        rechecked with the temporary ids of elaborated arguments. */
     calls_of(
-      ~speed=`Quick,
       ~before="let _ = 0 in ",
       {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
@@ -2690,23 +2688,20 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),
     holds_of("type T = + C(?) in test case C(2) | C(1) => true end end"),
     holds_of("case ((a=1):?) | (b=x) => x | (a=y) => y end"),
+    /* Those of each kind that take long have a smaller quick one at the end. */
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(R(H));let x:M.N.N.T}={module M={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(R(H))={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]} in let f:{module N:{module N:{type T=A.N.N.T;let x:A.N.N.T};let xs:[R(H)]};let xs:[R(R(H))]} -> Int=fun _ -> 3 in f(A)|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(R(R(H)));let x:M.N.N.N.T}={module M={module N={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(R(R(H)))={module N={module N={module N={type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]} in let f:{module N:{module N:{module N:{type T=A.N.N.N.T;let x:A.N.N.N.T};let xs:[R(H)]};let xs:[R(R(H))]};let xs:[R(R(R(H)))]} -> Int=fun _ -> 3 in f(A)|},
     ),
@@ -2721,7 +2716,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       {|type Wrap(a)={type U=Bool;module J:a} in type S={type U;module M:Wrap(Wrap({type T=U;let x:T}));let g:U -> Int} in module A:S={type U=Int;module M={type U=Bool;module J={type U=Bool;module J={type T=Int;let x=3}}};let g(x)=x+1} in A.g(A.M.J.J.x)|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(H(U)));let x:M.N.N.T}={type U=Bool;module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
@@ -2730,7 +2724,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(H(U)));let x:M.N.N.T}={module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R({type V=U;type T;let x:T}));let x:M.N.N.T}={type U=Bool;module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
@@ -2739,7 +2732,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R({type V=U;type T;let x:T}));let x:M.N.N.T}={module M={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R(H(U))));let x:M.N.N.N.T}={type U=Bool;module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
@@ -2748,7 +2740,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R(H(U))));let x:M.N.N.N.T}={module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R({type V=U;type T;let x:T})));let x:M.N.N.N.T}={type U=Bool;module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};let x=1} in 0|},
     ),
@@ -2757,7 +2748,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       {|type H(a)={type V=a; type T; let x:T} in type R(a)={module N:a; let xs:[R(a)]} in module A:{type U;module M:R(R(R({type V=U;type T;let x:T})));let x:M.N.N.N.T}={module M={module N={module N={module N={type V=Bool;type T=Int;let x=1}; let xs=[]}; let xs=[]}; let xs=[]};type U=Bool;let x=1} in 0|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type R(a) = { type Slot = { module J : a; let back : [R(a)..Slot] } } in
 type B = { module K : { type U; type S = { type W = U; type T } }; module I : R(K.S)..Slot } in
@@ -2767,7 +2757,6 @@ module A : B = {
 } in 1|},
     ),
     holds_of(
-      ~speed=`Quick,
       ~require_complete=true,
       {|type R = { type Slot(a) = { module J : a; let back : [R..Slot(a)] } } in
 type B = { module K : { type U; type S = { type W = U; type T } }; type F(a) = a; module I : R..Slot(F(K.S)) } in
@@ -2787,10 +2776,13 @@ module A : B = {
          law(~original=false),
          near_a_literal,
          Programs.hidden_law(
-           ~quick=2,
+           ~quick=1,
+           ~parts=8,
            ~count=80,
            "Progress and preservation for complete clients of hidden types",
-           check_client,
+           check_client(
+             ~max_steps=QuickAndSlow.is_quick_run ? 2 : step_limit,
+           ),
          ),
          Programs.SignaturePrograms.law(
            "Each step of a computed signature client preserves its type",
@@ -2810,6 +2802,59 @@ module A : B = {
              ~require_complete=true,
              {|module A : { type U; type P = (x=U); let y : P..x } =
           { type U = Bool; type P = (x=U); let y = true } in 1|},
+           ),
+         ],
+         /* Smaller ones of the kinds that only the slow run has in full. What is wrong
+            with one of these shows in its first steps, and each step takes long. */
+         [
+           /* A module in a type that contains itself, one level down. */
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H={type T} in type R(a)={module N:a;let xs:[R(a)]} in module B:{module M:R(H);type P=M.N.T}={module M={module N={type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H={type T;let x:T} in type R(a)={module N:a;let xs:[R(a)]} in module A:R(H)={module N={type T=Int;let x=1};let xs=[]} in let b:{module N:{type T=A.N.T;let x:A.N.T}}=A in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type H(a)={type V=a;type T} in type R(a)={module N:a;let xs:[R(a)]} in module A:{type U;module M:R(H(U));type P=M.N.T}={type U=Bool;module M={module N={type V=Bool;type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R(a)={module N:a;let xs:[R(a)]} in module A:{type U;module M:R({type V=U;type T});type P=M.N.T}={type U=Bool;module M={module N={type V=Bool;type T=Int};let xs=[]};type P=M.N.T} in 0|},
+           ),
+           /* The argument of an entry that contains itself is another member. */
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R(a)={type Slot={module J:a;let back:[R(a)..Slot]}} in module A:{type U;type S={type W=U};module I:R(S)..Slot}={type U=Bool;type S={type W=U};module I={module J={type W=Bool};let back=[]}} in 1|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~max_steps=2,
+             ~require_complete=true,
+             {|type R={type Slot(a)={module J:a;let back:[R..Slot(a)]}} in module A:{type U;type S={type W=U};type F(a)=a;module I:R..Slot(F(S))}={type U=Bool;type S={type W=U};type F(a)=a;module I={module J={type W=Bool};let back=[]}} in 1|},
+           ),
+           /* A call's type argument is of a module that goes out of scope. */
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|type C={type T;let v:T} in let mk=typfun a -> fun (x:Int) -> ({type T=Int;let v=x}:C) in let f:C->C=fun x -> x in let r=(module B:C={type T=Bool;let v=true} in {module P=f(B);module A=mk@<f(B).T>(1)}) in (mk@<r.P.T>(1).v:r.A.T)|},
+           ),
+           holds_of(
+             ~speed=`Quick,
+             ~require_complete=true,
+             {|let _=0 in type C={type T;let v:T} in let mk=typfun a -> fun (x:Int) -> ({type T=Int;let v=x}:C) in (module B:C={type T=Bool;let v=true} in {module H=B;let y=mk@<B.T>(1).v})|},
            ),
          ],
        ]),
