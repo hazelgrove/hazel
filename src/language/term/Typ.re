@@ -6641,11 +6641,12 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
 
 /* Prefer the call to the declaring family. An alias S(x) = T(Int) can
    equal T as a type function when T ignores its argument, but the call
-   in S(Bool) still supplies Int. A family known only by another name
-   can still be found by its definition. */
+   in S(Bool) still supplies Int. If the constructor was bound again by
+   U = T, neither call names U. Look from the sum back out so the call
+   that supplies its arguments wins over an equivalent alias. */
 let called_by_family = (ctx, ~owner, ty): option(list(t)) => {
   let calls = calls(ctx, ty);
-  let find = matches =>
+  let find = (calls, matches) =>
     List.find_map(
       calls,
       ~f=call => {
@@ -6653,9 +6654,9 @@ let called_by_family = (ctx, ~owner, ty): option(list(t)) => {
         Option.some_if(matches(fn, owner), args);
       },
     );
-  switch (find(equal)) {
+  switch (find(calls, equal)) {
   | Some(_) as args => args
-  | None => find(equal_up_to_aliases(ctx))
+  | None => find(List.rev(calls), equal_up_to_aliases(ctx))
   };
 };
 let unfold_sum = (ctx, ty) => {

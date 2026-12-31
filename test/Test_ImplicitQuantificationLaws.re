@@ -2071,6 +2071,34 @@ let same_arguments = (~recursive, p) => {
 let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
+    [
+      test_case(
+        "naming a family again keeps its arguments",
+        `Quick,
+        () => {
+          let check_name = declarations => {
+            let at = value =>
+              declarations ++ " in (" ++ value ++ " : S(Bool))";
+            check(
+              bool,
+              declarations,
+              true,
+              same_arguments(
+                ~recursive=false,
+                {
+                  implicit: at("N"),
+                  explicit: at("N@<Int>"),
+                },
+              ),
+            );
+          };
+          check_name("type T(a) = + N in type U = T in type S(x) = T(Int)");
+          check_name(
+            "module M = { type T(a) = + N } in type T = M.T in type S(x) = M.T(Int)",
+          );
+        },
+      ),
+    ],
     QuickAndSlow.law(
       ~quick=3,
       ~count=150,
