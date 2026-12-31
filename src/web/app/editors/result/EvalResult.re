@@ -380,7 +380,7 @@ module Update = {
           cached_settings,
           elab,
           cached_targets,
-          result,
+          result: previous,
           dynamics,
           incr_eval,
           streaming_outbox,
@@ -431,7 +431,7 @@ module Update = {
         )
       );
     let result =
-      result
+      previous
       |> {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
@@ -697,7 +697,16 @@ module Update = {
           ProbeSteps.calculate(
             ~settings,
             ~info_map=Calc.get_value(statics).info_map,
-            ~dynamics=probes,
+            ~finished=
+              switch (Calc.get_value(result), previous, elab) {
+              /* Show steps requests full capture. While that request
+                 starts, a completed answer for this same elaboration
+                 can already supply every binding the trace needs. */
+              | (ResultPending(_), OldValue(ResultOk(_)), OldValue(_))
+              | (ResultOk(_), _, _) => Some(probes)
+              | (ResultPending(_), _, _) => None
+              | (ResultFail(_), _, _) => Some(Sample.Map.empty)
+              },
             ~stepping,
             probe_steps,
           ),

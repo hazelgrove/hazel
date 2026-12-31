@@ -96,7 +96,7 @@ let calculate =
     (
       ~settings: Calc.t(CoreSettings.t),
       ~info_map: Statics.Map.t,
-      ~dynamics: Dynamics.Map.t,
+      ~finished: option(Dynamics.Map.t),
       ~stepping: option(Sample.span_ref),
       prev: option(t),
     )
@@ -111,8 +111,13 @@ let calculate =
             phys_equal(ps.span, span) || Sample.equal_span_ref(ps.span, span) => ps
       | _ => init(span)
       };
-    /* Keep the previous expression through gaps in a streaming run. */
-    let source = source(~info_map, ~dynamics, span);
+    /* A pending run may display samples from an earlier program.
+       Keep an open trace, but only start one from a finished run. */
+    let source =
+      switch (finished) {
+      | None => ps.source
+      | Some(dynamics) => source(~info_map, ~dynamics, span)
+      };
     let same_source =
       Option.equal(
         ((e, env), (old, values)) =>
@@ -120,15 +125,7 @@ let calculate =
         source,
         ps.source,
       );
-    let exp =
-      same_source
-        ? ps.exp
-        : (
-          switch (Option.bind(source, ~f=close)) {
-          | Some(_) as exp => exp
-          | None => ps.exp
-          }
-        );
+    let exp = same_source ? ps.exp : Option.bind(source, ~f=close);
     let same_exp =
       switch (exp, ps.exp) {
       | (Some(a), Some(b)) => phys_equal(a, b) || Exp.fast_equal(a, b)
@@ -151,9 +148,8 @@ let calculate =
       switch (exp, ps.exp) {
       | (None, _) =>
         Some({
-          ...ps,
+          ...init(span),
           source,
-          dirty: false,
         })
       | (Some(e), old) =>
         let e =

@@ -23,6 +23,7 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t)
     | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
+  let with_source: (Haz3lcore.Editor.t, Model.t) => Model.t;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (

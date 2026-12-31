@@ -23,11 +23,13 @@ let closed_exp:
   option(Language.Exp.t);
 /* The builtins, which steppers of a program run in. */
 let ctx: Language.SemanticCtx.t;
+/* Finished samples for this elaboration, an empty map on failure,
+   or None while waiting for a matching run. */
 let calculate:
   (
     ~settings: Util.Calc.t(Language.CoreSettings.t),
     ~info_map: Language.Statics.Map.t,
-    ~dynamics: Language.Dynamics.Map.t,
+    ~finished: option(Language.Dynamics.Map.t),
     ~stepping: option(Language.Sample.span_ref),
     option(t)
   ) =>

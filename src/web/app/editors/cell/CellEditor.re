@@ -78,6 +78,20 @@ module Update = {
         },
       };
   };
+  /* Stitched programs share source editors, but each cell owns its
+     drawer and measurements. Restore both the rows and the layout. */
+  let with_source = (editor, cell: Model.t): Model.t => {
+    ...cell,
+    editor:
+      place(
+        {
+          ...cell.editor,
+          editor,
+        },
+        cell.editor.editor.syntax.drawers,
+      ),
+  };
+
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | DrawerRows(key, n) =>
@@ -239,7 +253,8 @@ module Update = {
         result.probe_steps,
       ) {
       | (Some(span), Some({ exp: Some(_), _ } as ps))
-          when Language.Sample.equal_span_ref(span, ps.span) => [
+          when
+            settings.dynamics && Language.Sample.equal_span_ref(span, ps.span) => [
           (CachedSyntax.Steps(span), ProbeSteps.rows(~settings, ps)),
           ...proofs,
         ]

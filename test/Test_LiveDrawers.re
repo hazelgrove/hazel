@@ -129,15 +129,23 @@ module Drawn = {
   module C = Web.CellEditor;
   module H = Virtual_dom_test_helpers.Node_helpers;
   let settings = Web.Settings.Model.init;
-  let calc = (~mode=AutoProbe.Off, ~edited=true, ~tail_probe=false, ce) =>
+  let calc =
+      (
+        ~mode=AutoProbe.Off,
+        ~edited=true,
+        ~tail_probe=false,
+        ~settings=Language.CoreSettings.on,
+        ~queue_worker=None,
+        ce,
+      ) =>
     C.Update.calculate(
-      ~settings=Language.CoreSettings.on,
+      ~settings,
       ~drawers=true,
       ~tail_probe,
       ~autoprobe_mode=mode,
       ~is_edited=edited,
       ~statics_mode=Force,
-      ~queue_worker=None,
+      ~queue_worker,
       ~stitch=Fn.id,
       ce,
     );
@@ -512,6 +520,156 @@ module Drawn = {
       Language.Sample.equal_span_ref(d.content, span),
     );
     d.measured_rows;
+  };
+
+  let tail = (ce: C.Model.t) =>
+    Option.value_exn(ce.editor.editor.state.zipper.refractors.tail_target);
+  let has_steps = (ce: C.Model.t) =>
+    Option.is_some(ce.editor.editor.syntax.drawers.steps);
+
+  /* An edit can preserve the probe id. Its retained value must never
+     supply the bindings for the edited expression. */
+  let retained_steps = () => {
+    let run = calc(~tail_probe=true);
+    let initial =
+      run(
+        C.Model.mk(
+          Editor.Model.mk(
+            Test_TailProbe.zipper("let x = 2 in x + 1") |> Move.to_end,
+            ~root=Exp,
+          ),
+        ),
+      );
+    let span = Option.value_exn(sample(initial, tail(initial)));
+    let waiting =
+      run(
+        ~queue_worker=Some(_ => ()),
+        update(MainEditor(Perform(Insert("0"))), initial),
+      );
+    require(
+      "the expression changed",
+      !String.equal(C.Model.to_string(initial), C.Model.to_string(waiting)),
+    );
+    require(
+      "the edit retained the tail id",
+      Id.equal(span.probe_id, tail(waiting)),
+    );
+    require(
+      "still showing the old value",
+      Poly.equal(sample(waiting, tail(waiting)), Some(span)),
+    );
+    let opened =
+      run(
+        ~edited=false,
+        ~queue_worker=Some(_ => ()),
+        update(MainEditor(Perform(Probe(ShowSteps(span)))), waiting),
+      );
+    require(
+      "waiting for the edited program",
+      Web.EvalResult.Model.eval_is_pending(opened.result),
+    );
+    require(
+      "steps still requested",
+      Option.is_some(opened.editor.editor.state.zipper.refractors.stepping),
+    );
+    require("no steps from retained bindings", !has_steps(opened));
+  };
+
+  /* A pending rerun may keep open steps. A timeout must replace them. */
+  let stopped_steps = () => {
+    let run = calc(~tail_probe=true, ~edited=false);
+    let initial =
+      run(
+        C.Model.mk(
+          Editor.Model.mk(Test_TailProbe.zipper("1 + 2"), ~root=Exp),
+        ),
+      );
+    let span = Option.value_exn(sample(initial, tail(initial)));
+    let open_ =
+      run(update(MainEditor(Perform(Probe(ShowSteps(span)))), initial));
+    require("open steps", has_steps(open_));
+    let waiting = run(update(ResultAction(StartStreamingEval), open_));
+    require(
+      "a pending run keeps steps",
+      Web.EvalResult.Model.eval_is_pending(waiting.result)
+      && has_steps(waiting),
+    );
+    let failed =
+      run(
+        update(ResultAction(UpdateResult(ResultFail(Timeout))), waiting),
+      );
+    require(
+      "the timeout replaces the steps",
+      List.length(
+        H.select(
+          view(failed),
+          ~selector=".program-value .value-stopped-error",
+        ),
+      )
+      == 1
+      && !has_steps(failed),
+    );
+    let (_, (result, state)) =
+      Test_TailProbe.run(Test_TailProbe.zipper("1 + 2"));
+    let absent =
+      run(
+        update(
+          ResultAction(
+            UpdateResult(
+              ResultOk({
+                result,
+                state,
+              }),
+            ),
+          ),
+          waiting,
+        ),
+      );
+    require(
+      "no steps after a successful run without the call",
+      !has_steps(absent),
+    );
+  };
+
+  /* Turning off evaluation hides the trace but preserves the chosen call. */
+  let pause_steps = () => {
+    let z = Test_TailProbe.zipper("^^probe(1 + 2)");
+    let ce = start(z);
+    let span = Option.value_exn(sample(ce, Test_ProbeSteps.probe_id(z)));
+    let opened = show(span, ce);
+    require("manual steps open", has_steps(opened));
+    let taken =
+      calc(
+        ~edited=false,
+        update(ResultAction(ProbeStepperAction(StepForward(0))), opened),
+      );
+    let off =
+      calc(
+        ~edited=false,
+        ~settings={
+          ...Language.CoreSettings.on,
+          dynamics: false,
+        },
+        taken,
+      );
+    require("no steps while off", !has_steps(off));
+    let back = calc(~edited=false, off);
+    require(
+      "same call after resuming",
+      has_steps(back)
+      && Language.Sample.equal_span_ref(
+           Option.value_exn(back.editor.editor.syntax.drawers.steps).content,
+           span,
+         ),
+    );
+    require(
+      "step history survives",
+      Option.is_some(
+        Web.StepperView.Update.undo(
+          Option.value_exn(back.result.probe_steps).stepper,
+        ),
+      ),
+    );
   };
 
   /* A delayed measurement belongs only to the call whose steps were measured. */
@@ -2104,6 +2262,134 @@ let sticky = () => {
   );
 };
 
+/* An exercise owns the measured drawer in its cell, independently of
+   the source editor it uses to stitch the program on each pass. */
+module Stitched = {
+  open Web;
+  let settings = Language.CoreSettings.on;
+  let schedule_action = _ => ();
+  let retains = rebuild => {
+    let (ce, span) = Drawn.call(("1", 1, 0));
+    let opened = Drawn.show(span, ce);
+    let measured = Drawn.update(Drawn.report(opened, 7), opened);
+    let next =
+      Exn.protect(
+        ~f=() => rebuild(opened.editor.editor.state.zipper, measured),
+        ~finally=WorkerClient.cancel,
+      );
+    require("same measured height", Drawn.height(next, span) == 7);
+    let resized = Drawn.update(Drawn.report(opened, 9), next);
+    require("same drawer owner", Drawn.height(resized, span) == 9);
+  };
+
+  let tutorial = () =>
+    retains((your_impl, user_impl) => {
+      let spec = OneLessonPage.lesson("Basics / Holes");
+      let m =
+        TutorialMode.Model.of_spec(
+          ~settings,
+          ~instructor_mode=false,
+          {
+            ...spec,
+            your_impl,
+          },
+        );
+      let moved =
+        TutorialMode.Update.update(
+          ~settings=Drawn.settings,
+          ~schedule_action,
+          Editor(YourImpl, MainEditor(Perform(Move(End)))),
+          {
+            ...m,
+            cells: {
+              ...m.cells,
+              user_impl,
+            },
+          },
+        ).
+          model;
+      let next =
+        TutorialMode.Update.calculate(
+          ~settings,
+          ~autoprobe_mode=Off,
+          ~is_edited=false,
+          ~schedule_action,
+          moved,
+        );
+      next.cells.user_impl;
+    });
+
+  let code = () =>
+    retains((your_impl, user_impl) => {
+      let spec =
+        CodeExercise.blank_spec(
+          ~title="t",
+          ~module_name="M",
+          ~point_distribution={
+            test_validation: 10,
+            mutation_testing: 40,
+            impl_grading: 50,
+          },
+          ~required_tests=0,
+          ~provided_tests=0,
+          ~num_wrong_impls=0,
+        );
+      let m =
+        CodeExerciseMode.Model.of_spec(
+          ~settings,
+          ~instructor_mode=false,
+          {
+            ...spec,
+            your_impl,
+          },
+        );
+      let next =
+        CodeExerciseMode.Update.calculate(
+          ~settings,
+          ~autoprobe_mode=Off,
+          ~is_edited=false,
+          ~schedule_action,
+          {
+            ...m,
+            cells: {
+              ...m.cells,
+              user_impl,
+            },
+          },
+        );
+      next.cells.user_impl;
+    });
+
+  let derivation = () =>
+    retains((setup, cell) => {
+      let spec = DerivationExercise.blank_spec(~title="t", ~module_name="M");
+      let m =
+        DerivationExerciseMode.Model.of_spec(
+          ~settings,
+          ~instructor_mode=false,
+          {
+            ...spec,
+            setup,
+          },
+        );
+      let next =
+        DerivationExerciseMode.Update.calculate(
+          ~settings,
+          ~autoprobe_mode=Off,
+          ~is_edited=false,
+          ~schedule_action,
+          {
+            ...m,
+            cells: {
+              ...m.cells,
+              setup: cell,
+            },
+          },
+        );
+      next.cells.setup;
+    });
+};
+
 /* A measurement made before close cannot size a subsequent opening. */
 let reopened_call = () => {
   let (ce, span) = Drawn.call(("1", 1, 0));
@@ -2161,6 +2447,36 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "Tutorial keeps the measured steps",
+      `Quick,
+      Stitched.tutorial,
+    ),
+    Alcotest.test_case(
+      "Code exercise keeps the measured steps",
+      `Quick,
+      Stitched.code,
+    ),
+    Alcotest.test_case(
+      "Derivation keeps the measured steps",
+      `Quick,
+      Stitched.derivation,
+    ),
+    Alcotest.test_case(
+      "wait before stepping a retained sample",
+      `Quick,
+      Drawn.retained_steps,
+    ),
+    Alcotest.test_case(
+      "replace steps on timeout",
+      `Quick,
+      Drawn.stopped_steps,
+    ),
+    Alcotest.test_case(
+      "pause and resume manual steps",
+      `Quick,
+      Drawn.pause_steps,
+    ),
     Alcotest.test_case(
       "focus the x of f(1) while the paste still awaits checking",
       `Quick,

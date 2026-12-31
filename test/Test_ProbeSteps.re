@@ -252,7 +252,7 @@ let stepper = (~settings=Util.Calc.NewValue(CoreSettings.on), z: Zipper.t) => {
       Web.ProbeSteps.calculate(
         ~settings,
         ~info_map,
-        ~dynamics,
+        ~finished=Some(dynamics),
         ~stepping=Some(span(z)),
         prev,
       )
@@ -553,7 +553,7 @@ let reaches = (statics: CachedStatics.t, original: EvaluatorState.t, id) => {
            Web.ProbeSteps.calculate(
              ~settings=Util.Calc.OldValue(CoreSettings.on),
              ~info_map=statics.info_map,
-             ~dynamics,
+             ~finished=Some(dynamics),
              ~stepping=Some(Sample.ref_of_sample(sample)),
              prev,
            )
