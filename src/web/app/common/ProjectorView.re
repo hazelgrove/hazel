@@ -9,10 +9,20 @@ open Poly;
 
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
 
+/* What a projector's view does to the page. */
+module Actions = {
+  type t = {
+    inject: Action.t => Ui_effect.t(unit),
+    make_active: Ui_effect.t(unit),
+    inject_global: Globals.Action.t => Ui_effect.t(unit),
+  };
+};
+
 /* Cache projector view results to avoid expensive P.view() calls
  * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
+ * It holds only the views of the last two frames. A view reaches the page only
+ * through `actions`, which each frame renews: the page's own callbacks hold the
+ * whole model they were made for, and that would stay as long as the view. */
 module ViewCache = {
   type entry = {
     statics_map: Language.Statics.Map.t,
@@ -26,77 +36,72 @@ module ViewCache = {
     open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
+    actions: ref(Actions.t),
     view: View.t,
   };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
+  /* Several cells of an exercise can draw one projector. */
+  type frame = Hashtbl.t(Id.t, list(entry));
+  let mk_frame = (): frame => Hashtbl.create(~size=64, (module Id.Key));
 
-  let lookup =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~settings: Settings.Model.t,
-        ~status,
-        ~model,
-      )
-      : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
-    | Some(e)
-        when
-          phys_equal(e.statics_map, statics_map)
-          && phys_equal(e.dynamics_map, dynamics_map)
-          && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-          && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, settings.core)
-          && e.secondary_icons == settings.secondary_icons
-          && e.settings_version == ProbeProj.Settings.version^
-          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && Poly.equal(e.status, status)
-          && String.equal(e.model, model) =>
-      Some(e.view)
-    | _ => None
-    };
-
-  let store =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~settings: Settings.Model.t,
-        ~status,
-        ~model,
-        ~view,
-      ) =>
-    Hashtbl.set(
-      cache,
-      ~key=id,
-      ~data={
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        core_settings: settings.core,
-        secondary_icons: settings.secondary_icons,
-        settings_version: ProbeProj.Settings.version^,
-        open_menu: OpenMenu.of_probe(id),
-        status,
-        model,
-        view,
-      },
-    );
-
-  let clear = () => Hashtbl.clear(cache);
+  let last: ref(frame) = ref(mk_frame());
+  let current: ref(frame) = ref(mk_frame());
 
   let hits = ref(0);
   let misses = ref(0);
-  let log_frame = () => {
+
+  let new_frame = () => {
+    last := current^;
+    current := mk_frame();
     hits := 0;
     misses := 0;
+  };
+
+  let clear = () => {
+    last := mk_frame();
+    current := mk_frame();
+  };
+
+  let store = (id, entry) =>
+    Hashtbl.update(current^, id, ~f=entries =>
+      Option.value(entries, ~default=[]) @ [entry]
+    );
+
+  /* The view that the last frame drew for the same inputs. It is taken out:
+   * a second cell in this frame needs a view with its own actions. */
+  let reuse =
+      (
+        id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~settings: Settings.Model.t,
+        ~status,
+        ~model,
+        ~actions: Actions.t,
+      )
+      : option(View.t) => {
+    let same = e =>
+      phys_equal(e.statics_map, statics_map)
+      && phys_equal(e.dynamics_map, dynamics_map)
+      && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
+      && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
+      && Poly.equal(e.core_settings, settings.core)
+      && e.secondary_icons == settings.secondary_icons
+      && e.settings_version == ProbeProj.Settings.version^
+      && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+      && Poly.equal(e.status, status)
+      && String.equal(e.model, model);
+    switch (
+      List.split_while(Hashtbl.find_multi(last^, id), ~f=e => !same(e))
+    ) {
+    | (_, []) => None
+    | (before, [e, ...after]) =>
+      Hashtbl.set(last^, ~key=id, ~data=before @ after);
+      e.actions := actions;
+      store(id, e);
+      Some(e.view);
+    };
   };
 };
 
@@ -460,42 +465,107 @@ let flex_code =
       );
 };
 
-/* Route top-level metadata to the projector view function. */
+/* Route top-level metadata to the projector view function. The view is cached,
+ * so nothing here may hold the page's callbacks: it gets `actions` instead. */
+let draw =
+    (
+      ~actions: ref(Actions.t),
+      ~settings: Settings.Model.t,
+      ~live: Globals.Live.t,
+      ~color_highlights,
+      { p, info, status, _ }: Model.projector_data,
+      projector_list: list(Id.t),
+    )
+    : View.t => {
+  let inject = a => actions^.inject(a);
+  let core_settings = settings.core;
+  let font_metrics = live.font_metrics;
+  let globals: Globals.t = {
+    ...Globals.Model.init(~settings, ()),
+    live,
+    color_highlights,
+    /* The only global action of a projector is to follow a link out of it. */
+    inject_global: a =>
+      Effect.Many([actions^.make_active, actions^.inject_global(a)]),
+  };
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let index = id =>
+    List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+    |> Option.map(~f=fst);
+  let idx = Option.value_exn(index(p.id));
+  P.view({
+    model: p.model,
+    info,
+    local: a => {
+      let new_model = P.update(p.model, info, a);
+      inject(Project(SetModel(idx, p.kind, new_model)));
+    },
+    parent: a =>
+      switch (a) {
+      | FocusById(id) =>
+        switch (index(id)) {
+        | Some(target_idx) =>
+          Effect.Many([
+            actions^.make_active,
+            inject(Project(Focus(target_idx, Probe, None))),
+          ])
+        | None => Effect.Ignore
+        }
+      | a => inject(handle(idx, p.kind, a))
+      },
+    view_typ:
+      CodeViewable.view_linked_typ(
+        ~globals,
+        ~settings=CodeViewable.code_view_settings,
+      ),
+    view_seg:
+      (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
+      flex_code(
+        ~core_settings,
+        ~font_metrics,
+        ~background?,
+        ~classes?,
+        ~text_only?,
+        ~bare?,
+        sort,
+        segment,
+      ),
+    status,
+    core_settings,
+  });
+};
+
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      ~globals: Globals.t,
-      {
-        p,
-        info,
-        status,
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        _,
-      }: Model.projector_data,
+      ~globals as
+        { settings, live, color_highlights, inject_global, _ }: Globals.t,
+      { p, status, statics_map, dynamics_map, sample_focus, elaborated, _ } as data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t => {
-  let core_settings = globals.settings.core;
-  let font_metrics = globals.live.font_metrics;
+  let actions: Actions.t = {
+    inject,
+    make_active,
+    inject_global,
+  };
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
   let cached: option(View.t) =
     switch (p.kind) {
     | Checkbox => None
     | _ =>
-      ViewCache.lookup(
+      ViewCache.reuse(
         p.id,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~settings=globals.settings,
+        ~settings,
         ~status,
         ~model=p.model,
+        ~actions,
       )
     };
   switch (cached) {
@@ -504,66 +574,32 @@ let mk_view =
     view;
   | None =>
     ViewCache.misses := ViewCache.misses^ + 1;
-    let (module P) = ProjectorInit.to_module(p.kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let actions = ref(actions);
     let view =
-      P.view({
-        model: p.model,
-        info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
-        },
-        parent: a =>
-          switch (a) {
-          | FocusById(id) =>
-            let target_idx =
-              List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-              |> Option.map(~f=fst);
-            switch (target_idx) {
-            | Some(target_idx) =>
-              Effect.Many([
-                make_active,
-                inject(Project(Focus(target_idx, Probe, None))),
-              ])
-            | None => Effect.Ignore
-            };
-          | a => inject(handle(idx, p.kind, a))
-          },
-        view_typ:
-          CodeViewable.view_linked_typ(
-            ~globals,
-            ~settings=CodeViewable.code_view_settings,
-            ~before_jump=make_active,
-          ),
-        view_seg:
-          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
-          flex_code(
-            ~core_settings,
-            ~font_metrics,
-            ~background?,
-            ~classes?,
-            ~text_only?,
-            ~bare?,
-            sort,
-            segment,
-          ),
-        status,
-        core_settings,
-      });
+      draw(
+        ~actions,
+        ~settings,
+        ~live,
+        ~color_highlights,
+        data,
+        projector_list,
+      );
     ViewCache.store(
       p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~settings=globals.settings,
-      ~status,
-      ~model=p.model,
-      ~view,
+      {
+        statics_map,
+        dynamics_map,
+        sample_focus,
+        elaborated,
+        core_settings: settings.core,
+        secondary_icons: settings.secondary_icons,
+        settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(p.id),
+        status,
+        model: p.model,
+        actions,
+        view,
+      },
     );
     view;
   };

@@ -196,8 +196,7 @@ let payloads = (src, m) =>
       switch (MatchedTyp.arrow(ctx, syn_ty)) {
       | Some((payload, _)) =>
         let typ = Typ.normalize(ctx, payload);
-        if (Typ.has_unknown(typ)
-            || Typ.has_unknown(Typ.weak_head_normalize(ctx, payload))) {
+        if (Typ.has_unknown(typ) || Typ.has_unknown(Typ.head(ctx, payload))) {
           QCheck.Test.fail_reportf(
             "unknown payload at %s\n%s",
             Typ.pretty_print(payload),
@@ -300,7 +299,7 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
    another list at every edge makes unrolling until it repeats impossible.
    A second record leaves out the extra field and renames both binders. */
 let arguments_program = ((graph: E.t, index)) => {
-  let at = arg => "A(" ++ arg ++ ")." ++ E.label(index);
+  let at = arg => "A(" ++ arg ++ ").." ++ E.label(index);
   let shorter = {
     ...graph,
     entries: List.drop_last_exn(graph.entries),
@@ -349,7 +348,7 @@ let uses_argument = ((graph: E.t, index) as case) => {
   QuickAndSlow.reach(matters ? used : unused);
   let (ctx, ty) =
     Test_Statics_TypeLoops.annotation(arguments_program(case));
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  switch (Typ.head(ctx, ty).term) {
   | Prod([Unlabeled(a), Unlabeled(b), Unlabeled(h), Unlabeled(other)]) =>
     Typ.equal_up_to_aliases(ctx, a, other)
     && Typ.equal_up_to_aliases(ctx, other, a)
