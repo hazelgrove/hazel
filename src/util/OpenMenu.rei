@@ -14,13 +14,16 @@ type owner = {
 /* None: closed. */
 let state: owner => Menu.t;
 let is_open: owner => bool;
-/* The element and state of the open menu, if it is this probe's: what its
-   view depends on. */
-let of_probe: Id.t => option((string, Menu.state));
+/* Local (x, y) offset within the menu's anchor element, if opened at a
+   pointer position. */
+let anchor: owner => option((float, float));
+/* The element, state, and pointer anchor of the open menu, if it is this
+   probe's: what its view depends on. */
+let of_probe: Id.t => option((string, Menu.state, option((float, float))));
 
 /* Open this menu, in place of any other; or close it, if it is open, or was
    until the press that this is part of. */
-let toggle: owner => Effect.t(unit);
+let toggle: (~anchor: (float, float)=?, owner) => Effect.t(unit);
 /* These do nothing if another menu is open when they run. */
 let update: (owner, Menu.action) => Effect.t(unit);
 let close: owner => Effect.t(unit);
