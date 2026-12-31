@@ -12,15 +12,10 @@ type external_action =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
-  term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
-  typ_to_seg_with_diff_ids:
-    (
-      ~inline: bool,
-      ~ctx: Language.Ctx.t,
-      ~against: Language.Typ.t,
-      Language.Typ.t
-    ) =>
-    (Base.segment, Language.Id.Set.t),
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
+  exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   seg_to_string: Base.segment => string,
   lift_syntax:
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
@@ -60,6 +55,9 @@ module View: {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
+    /* Is the parent editor the selected one? Exercises may draw a program,
+       and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,
@@ -71,10 +69,26 @@ module View: {
       ~background: bool=?,
       ~classes: Language.Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Language.Sort.t,
       list(syntax)
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* Name a type among those compared [together]. For a sample, colour
+     what the static type [against] does not account for. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t)=?,
+      ~of_constructor: bool=?,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -82,6 +96,7 @@ module View: {
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
+    view_typ: typ,
     status,
     core_settings: Language.CoreSettings.t,
   };

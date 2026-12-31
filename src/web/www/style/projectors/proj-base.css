@@ -30,6 +30,13 @@
   z-index: 11;
 }
 
+/* What a menu hangs from: above the line numbers, which it may open over. In
+ * sticky mode the focus alone shows a menu (proj-probe.css). */
+.refractors .projector.probe.has-open-menu,
+.refractors .projector.probe:focus-within:has(.live-offside.sticky:focus) {
+  z-index: var(--context-menu-z);
+}
+
 .projector > svg {
   z-index: var(--projector-underlay-z);
 }
