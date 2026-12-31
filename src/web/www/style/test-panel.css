@@ -79,6 +79,16 @@
   color: var(--test-indet);
 }
 
+.test-result.Timeout:after {
+  content: "⏱";
+  color: var(--test-indet);
+}
+
+.test-instance.Timeout:before {
+  content: "Timed out";
+  color: var(--test-indet);
+}
+
 .test-instance:before {
   position: relative;
   margin-top: 0.2em;
@@ -180,10 +190,12 @@
   background-color: var(--test-fail-active);
 }
 
+.test-bar .segment.Timeout,
 .test-bar .segment.Indet {
   background-color: var(--test-indet);
 }
 
+.test-bar .segment.Timeout:hover,
 .test-bar .segment.Indet:hover {
   background-color: var(--test-indet-active);
 }

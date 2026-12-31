@@ -8,6 +8,7 @@ type t = {
   passing: int,
   failing: int,
   unfinished: int,
+  timed_out: int,
 };
 let mk_results: (~descriptions: list(string)=?, TestMap.t) => t;
 let result_summary_str:
@@ -22,4 +23,4 @@ let result_summary_str:
     ~r_str: string
   ) =>
   string;
-let test_summary_str: t => string;
+let test_summary_str: (~passing: string=?, t) => string;

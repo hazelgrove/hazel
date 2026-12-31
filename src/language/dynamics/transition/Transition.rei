@@ -112,6 +112,7 @@ module Transition:
           | `Substitution
         ],
         ~targets: Sample.targets=?,
+        ~on_test: (EV.result, unit => EV.result) => EV.result=?,
         ~in_closure: unit => unit=?,
         Environment.t(Exp.t),
         DHExp.t

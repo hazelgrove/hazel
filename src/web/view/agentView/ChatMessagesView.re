@@ -172,12 +172,14 @@ module ViewComponents = {
                       switch (status) {
                       | Pass => "agent-context-test-pass"
                       | Fail => "agent-context-test-fail"
+                      | Timeout
                       | Indet => "agent-context-test-indet"
                       };
                     let icon =
                       switch (status) {
                       | Pass => Icons.confirm
                       | Fail => Icons.cancel
+                      | Timeout
                       | Indet => Icons.circle_with_no_check
                       };
                     div(

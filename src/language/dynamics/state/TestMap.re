@@ -27,11 +27,6 @@ let hints: list(report) => list(option(string)) = reports =>
 let lookup = (id, reports: list(report)) =>
   List.Assoc.find(reports, id, ~equal=Id.equal);
 
-let count_status = (status, reports: list(report)) =>
-  List.count(reports, ~f=((_, instances)) =>
-    Poly.equal(status, joint_status(instances))
-  );
-
 /* Every report, in order, each with its test. The evaluator joins two of these
    at every level of a program, so joining has to cost what the smaller one
    holds: hence neither a list nor grouped by test, which `to_list` does once at

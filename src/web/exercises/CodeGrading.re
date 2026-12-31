@@ -96,18 +96,8 @@ module TestValidationReport = {
     };
   };
 
-  let test_summary_str = (test_results: TestResults.t) => {
-    TestResults.result_summary_str(
-      ~n=test_results.total,
-      ~p=test_results.failing,
-      ~q=test_results.unfinished,
-      ~n_str="test",
-      ~ns_str="tests",
-      ~p_str="failing",
-      ~q_str="indeterminate",
-      ~r_str="valid",
-    );
-  };
+  let test_summary_str = tests =>
+    TestResults.test_summary_str(~passing="valid", tests);
 
   let textual_summary = (report: t) => {
     switch (report.test_results) {
@@ -274,6 +264,7 @@ module MutationTestingReport = {
              let status = TestMap.joint_status(instance_reports);
              switch (status) {
              | TestStatus.Pass
+             | TestStatus.Timeout
              | TestStatus.Indet => false
              | TestStatus.Fail =>
                let validation_test_reports =
@@ -285,6 +276,7 @@ module MutationTestingReport = {
                  switch (status) {
                  | TestStatus.Pass => true
                  | TestStatus.Fail
+                 | TestStatus.Timeout
                  | TestStatus.Indet => false
                  };
                };
@@ -882,18 +874,8 @@ module ImplGradingReport = {
     *. (float_of_int(num_passed(report)) /. float_of_int(total(report)));
   };
 
-  let test_summary_str = (test_results: TestResults.t) => {
-    TestResults.result_summary_str(
-      ~n=test_results.total,
-      ~p=test_results.failing,
-      ~q=test_results.unfinished,
-      ~n_str="test",
-      ~ns_str="tests",
-      ~p_str="failing",
-      ~q_str="indeterminate",
-      ~r_str="valid",
-    );
-  };
+  let test_summary_str = tests =>
+    TestResults.test_summary_str(~passing="valid", tests);
 
   let textual_summary = (report: t) => {
     switch (report.test_results) {

@@ -233,6 +233,7 @@ let format_test_result =
       switch (status) {
       | Pass => "PASS"
       | Fail => "FAIL"
+      | Timeout => "TIMEOUT"
       | Indet => "INDET"
       };
 
@@ -315,7 +316,7 @@ let test_hazel =
     List.iter(~f=line => print_endline(line), formatted_tests);
 
     /* Return appropriate exit code */
-    if (test_results.failing > 0) {
+    if (test_results.failing > 0 || test_results.timed_out > 0) {
       `Error((false, "Tests failed"));
     } else {
       `Ok();

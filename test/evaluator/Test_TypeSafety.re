@@ -465,7 +465,7 @@ let test_results = (~complete, info, state) => {
     | (Atom(Bool(b)), Pass) => b
     | (Atom(Bool(b)), Fail) => !b
     | (Atom(Bool(_)), Indet)
-    | (_, Pass | Fail) => false
+    | (_, Pass | Fail | Timeout) => false
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
@@ -496,9 +496,14 @@ let test_results = (~complete, info, state) => {
         [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._],
       ) =>
       let returns = probes(state, body);
+      /* A timed-out test returned (), but its body did not return. */
+      let completed =
+        List.filter(instances, ~f=(r: TestMap.instance_report) =>
+          !Poly.equal(r.status, TestStatus.Timeout)
+        );
       n == List.length(instances)
-      && n == List.length(returns)
-      && List.for_all2_exn(returns, instances, ~f=agrees)
+      && List.length(completed) == List.length(returns)
+      && List.for_all2_exn(returns, completed, ~f=agrees)
         ? None : Some(body);
     | (_, [r, ..._]) => Some(r.exp)
     | (_, []) => None

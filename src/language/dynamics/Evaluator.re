@@ -123,6 +123,7 @@ let rec evaluate =
              of it: kept in the state of each expression, the entries would be
              merged into those of the one around it at every level. */
           ~cache: ref(EvaluatorState.incr_eval),
+          ~timeouts: ref(int),
           ~eval_info: EvalInfo.t,
           // Call Stack
           ~in_closure=?,
@@ -151,7 +152,15 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~prev,
+      ~track_reuse,
+      ~cache,
+      ~timeouts,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -234,6 +243,22 @@ let rec evaluate =
         ),
       ~mode=`Environment,
       ~targets=eval_info.targets,
+      ~on_test=
+        (body, timeout) => {
+          /* Inside a call, subexpressions share this state. Roll back
+             unfinished probe spans and partial results with the stack. */
+          let before = state^;
+          let entries = cache^;
+          Trampoline.Scope(
+            body,
+            () => {
+              state := before;
+              cache := entries;
+              incr(timeouts);
+              timeout();
+            },
+          );
+        },
       ~in_closure?,
       env,
       exp,
@@ -473,6 +498,7 @@ let rec evaluate =
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch
+        let previous_timeouts = timeouts^;
         let.trampoline final_value =
           eval_3_record_probe_sample(
             ~call_stack,
@@ -508,7 +534,11 @@ let rec evaluate =
             outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
           | None => ()
           };
-          cache := IncrEval.add_entry(expr_id, entry, cache^);
+          /* Stream every report, but retry a test that ran out of steps.
+             No enclosing expression may replay its timeout either. */
+          if (timeouts^ == previous_timeouts) {
+            cache := IncrEval.add_entry(expr_id, entry, cache^);
+          };
           Trampoline.return(final_value);
         };
       };
@@ -605,6 +635,7 @@ let prepare_evaluation =
       ~reuse_map,
       ~parent=None,
       ~cache,
+      ~timeouts=ref(0),
       ~parent_state=state,
       ~outbox,
       ~current_top_id=None,
@@ -613,6 +644,16 @@ let prepare_evaluation =
     );
   (() => completed(~cache=cache^, state^), result);
 };
+
+/* A tenth of the grader's million steps. For smaller whole-run limits,
+   a single test can spend at most a quarter. Worker slices do not reset
+   the allowance. */
+let test_step_limit = 100_000;
+let start = (~step_limit, t) =>
+  Trampoline.Yielding.start(
+    ~scope_limit=Int.min(test_step_limit, step_limit / 4),
+    t,
+  );
 
 let evaluate_and_limit =
     (
@@ -630,7 +671,7 @@ let evaluate_and_limit =
   switch (
     Trampoline.Yielding.run_slice(
       ~step_budget=step_limit,
-      result |> Trampoline.Yielding.start,
+      start(~step_limit, result),
     )
   ) {
   | SliceDone(x, _) => LimitedCompleted((finish(~env, x), final_state()))
@@ -651,6 +692,7 @@ type yielding_result =
 
 let start_yielding_evaluation =
     (
+      ~test_step_limit=test_step_limit,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -672,7 +714,8 @@ let start_yielding_evaluation =
     env,
     final_state,
     outbox,
-    continuation: Trampoline.Yielding.start(result),
+    continuation:
+      Trampoline.Yielding.start(~scope_limit=test_step_limit, result),
   };
 };
 
@@ -700,11 +743,8 @@ let run_yielding_slice =
     })
   };
 
-let yielding_step_count = (evaluation: yielding_evaluation): int => {
-  let Trampoline.Yielding.Continuation(_, _, step_counter) =
-    evaluation.continuation;
-  step_counter;
-};
+let yielding_step_count = (evaluation: yielding_evaluation): int =>
+  Trampoline.Yielding.step_count(evaluation.continuation);
 
 /* evaluate, also returning the work it did: the steps its trampoline
    actually took. A reused result costs the one step that fetches it. That
@@ -734,7 +774,7 @@ let evaluate_counting_work_limited =
   switch (
     Trampoline.Yielding.run_slice(
       ~step_budget=step_limit,
-      Trampoline.Yielding.start(result),
+      start(~step_limit, result),
     )
   ) {
   | SliceDone(x, steps) => Some(((finish(~env, x), final_state()), steps))
@@ -783,6 +823,7 @@ let evaluate =
     );
   /* Must be sequenced before asking for the state: running the trampoline is what
      populates it, and tuple components are evaluated right-to-left. */
-  let value = finish(~env, Trampoline.run(result));
+  let value =
+    finish(~env, Trampoline.run(~scope_limit=test_step_limit, result));
   (value, final_state());
 };

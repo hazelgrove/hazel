@@ -12,8 +12,6 @@ type report = (Util.Id.t, list(instance_report));
 
 let hints: list(report) => list(option(string));
 let lookup: (Util.Id.t, list(report)) => option(list(instance_report));
-let count_status: (TestStatus.t, list(report)) => int;
-
 /* The tests an evaluation has run, in the order in which each was last
    evaluated. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

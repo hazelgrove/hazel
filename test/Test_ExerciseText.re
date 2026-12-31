@@ -65,6 +65,61 @@ let model_submission = (s: CodeExercise.spec): CodeExercise.spec => {
   },
 };
 
+/* Ordinary passes on either side of a timeout still earn their points. */
+let partial_credit = () => {
+  let source = {|@title
+Partial
+@flags
+id=3335e34d-d211-4332-91e2-815e9e183885
+@points
+test_validation=0 mutation_testing=0 impl_grading=3
+@prelude
+¿
+@code
+let f = fun x -> if x == 1 then f(x) else x in ¿
+@your-tests
+test f(0) == 0 end
+@solution
+let f = fun x -> x in ¿
+@bug loops
+let f = fun x -> f(x) in ¿
+@bug wrong
+let f = fun x -> 1 in ¿
+@test
+test true end; test f(1) == 1 end; test true end
+|};
+  let spec =
+    switch (ExerciseText.of_text(~rel="partial.hzt", source)) {
+    | Code(s) => s
+    | _ => fail("expected a code exercise")
+    };
+  let report =
+    CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec)
+    |> GradeExercise.grade_code;
+  let (points, max) = CodeGrading.GradingReport.overall_score(report);
+  check(float(0.), "available points", 3., max);
+  check(float(0.), "earned points", 2., points);
+  check(
+    list(string),
+    "only the completed failure exposes a mutant",
+    ["Fail", "Pass"],
+    List.map(report.mutation_testing_report.results, ~f=((status, _)) =>
+      TestStatus.to_string(status)
+    ),
+  );
+  let results = Option.value_exn(report.impl_grading_report.test_results);
+  check(int, "timeouts", 1, results.timed_out);
+  check(
+    bool,
+    "student sees the timeout",
+    true,
+    String.is_substring(
+      CodeGrading.ImplGradingReport.test_summary_str(results),
+      ~substring="timed out",
+    ),
+  );
+};
+
 /* The mutation report already compares the submitted tests against each
    bug. Check it independently of how many points mutation testing earns. */
 let grading_tests =
@@ -1157,5 +1212,11 @@ let tests = [
   ("ExerciseText.law", laws @ edited_law @ projector_law),
   ("ExerciseText.reject", rejection_tests),
   ("ExerciseText.bundled", loading_tests),
-  ("ExerciseText.grading", grading_tests),
+  (
+    "ExerciseText.grading",
+    [
+      test_case("points around a timeout", `Quick, partial_credit),
+      ...grading_tests,
+    ],
+  ),
 ];
