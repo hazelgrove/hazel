@@ -147,7 +147,7 @@ let position_tests =
   );
 
 /* A failed lookup identifies the library call that exhausted its list. */
-let reports_failure = (source, name, reason) => {
+let reports_failure = (~index=`One, source, name, reason) => {
   Language.(
     switch (DHExp.strip_ascriptions(parse_and_evaluate(source)).term) {
     | DynamicErrorHole(
@@ -160,12 +160,15 @@ let reports_failure = (source, name, reason) => {
         switch (name, arg.term) {
         | (
             "nth",
-            Tuple([
-              Unlabeled({ term: ListLit(([], _)), _ }),
-              Unlabeled({ term: Atom(Int(n)), _ }),
-            ]),
+            Tuple([Unlabeled({ term: ListLit(([], _)), _ }), Unlabeled(i)]),
           ) =>
-          Bigint.equal(n, Bigint.one)
+          switch (index, i.term) {
+          | (`One, Atom(Int(n))) => Bigint.equal(n, Bigint.one)
+          | (`Hole, EmptyHole)
+          | (`Error, DynamicErrorHole(_, DivideByZero)) => true
+          /* The remaining index itself must survive the lookup. */
+          | _ => false
+          }
         /* Only nth has a remaining index. No other argument shape can
            witness its expected empty list and index. */
         | ("nth", _) => false
@@ -184,8 +187,8 @@ let failed_lookups =
     ~quick=2,
     ~count=40,
     "Missing list elements leave a marked call with a reason",
-    lists,
-    xs => {
+    QCheck.pair(lists, QCheck.bool),
+    ((xs, hole)) => {
       let text = literal(xs);
       let index = Int.to_string(List.length(xs) + 1);
       let pairs =
@@ -200,6 +203,12 @@ let failed_lookups =
         "nth",
         ListIndexOutOfBounds,
       )
+      && reports_failure(
+           ~index=hole ? `Hole : `Error,
+           hole ? "nth([], ?)" : "nth([], 1 / 0)",
+           "nth",
+           ListIndexOutOfBounds,
+         )
       && reports_failure(
            "find(" ++ text ++ ",fun x -> false)",
            "find",
