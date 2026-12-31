@@ -49,7 +49,7 @@ let fake_storage = () =>
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
 let fresh = () => {
   fake_storage();
-  HazelDB.status := Ready;
+  HazelDB.reset_status_for_tests();
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -584,7 +584,7 @@ let open_failed = () => {
           bool,
           "warning",
           true,
-          Poly.equal(HazelDB.status^, LoadFailed),
+          Poly.equal(HazelDB.status(), LoadFailed),
         );
         check(int, "mounted once", 1, calls^);
         check(
@@ -612,8 +612,64 @@ let open_failed = () => {
   );
 };
 
+/* A rejected put leaves the transaction free to complete with no writes. */
+let rejected_put = () => {
+  open Js_of_ocaml;
+  let db = Js.Unsafe.eval_string("({result: {}})");
+  let tx =
+    Js.Unsafe.eval_string(
+      {|({objectStore() {
+    return {transaction: this, put() {return this.transaction.request = {}}};
+  }})|},
+    );
+  Js.Unsafe.set(
+    Js.Unsafe.get(db, "result"),
+    "transaction",
+    Js.wrap_callback(_ => tx),
+  );
+  let fire = (obj, event): unit =>
+    Js.Unsafe.meth_call(obj, event, [|Js.Unsafe.inject(Js.null)|]);
+  fresh();
+  Exn.protect(~finally=fresh, ~f=() =>
+    FakePage.with_props(
+      Js.Unsafe.eval_string("indexedDB"),
+      [("open", Js.Unsafe.inject(Js.wrap_callback(_ => db)))],
+      () => {
+        HazelDB.kv_save("k", "work");
+        fire(db, "onsuccess");
+        fire(Js.Unsafe.get(tx, "request"), "onerror");
+        fire(tx, "oncomplete");
+        check(
+          bool,
+          "warning",
+          true,
+          Poly.equal(HazelDB.status(), WriteFailed),
+        );
+        check(
+          option(string),
+          "not committed",
+          None,
+          Util.Maps.StringMap.find(HazelDB.committed^, "k"),
+        );
+        check(
+          option(string),
+          "journal kept",
+          Some(HazelDB.journal_entry(~base=None, "work")),
+          get_item(HazelDB.journal_prefix ++ "k"),
+        );
+      },
+    )
+  );
+};
+
 let tests = [
-  ("HazelDB.open", [test_case("opening fails", `Quick, open_failed)]),
+  (
+    "HazelDB.open",
+    [
+      test_case("rejected put", `Quick, rejected_put),
+      test_case("opening fails", `Quick, open_failed),
+    ],
+  ),
   ("HazelDB.db_name_for_branch", name_tests),
   ("HazelDB.journal", journal_tests),
 ];

@@ -322,8 +322,9 @@ type status =
   | Ready
   | LoadFailed
   | WriteFailed;
-let status: ref(status);
-let on_failure: ref(unit => unit);
+let status: unit => status;
+let on_failure: (unit => unit) => unit;
+let reset_status_for_tests: unit => unit;
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
 let kv_get: string => option(string);

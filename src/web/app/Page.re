@@ -345,6 +345,8 @@ module Update = {
         };
       };
     | InitImportAll(file) =>
+      /* The File is already captured. A retry with the same file must fire change. */
+      JsUtil.reset_file_input("import-submission");
       if (JsUtil.confirm(
             "Import this submission? It replaces saved answers, settings and scratchpads included in the file and clears undo and redo. "
             ++ "To keep a copy of your current work, cancel and choose File → Export Submission first.",
@@ -1069,12 +1071,11 @@ module View = {
             ),
           ],
         ),
-        switch (HazelDB.status^) {
+        switch (HazelDB.status()) {
         | Ready => build_info_view
-        | LoadFailed
-        | WriteFailed =>
+        | (LoadFailed | WriteFailed) as failure =>
           let reason =
-            HazelDB.status^ == LoadFailed
+            failure == LoadFailed
               ? "Hazel could not load saved work."
               : "Hazel could not save all changes.";
           div(

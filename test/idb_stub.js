@@ -47,6 +47,8 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// File.fileReader captures the constructor at startup. SaveLeft supplies readAsText.
+globalThis.FileReader ??= class FileReader {};
 // js_of_ocaml captures this one too. It never answers: a test reads what was
 // asked from WorkerClient.latest_request.
 globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };

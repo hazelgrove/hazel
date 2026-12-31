@@ -48,12 +48,15 @@ type status =
   | Ready
   | LoadFailed
   | WriteFailed;
-let status = ref(Ready);
-let on_failure = ref(() => ());
+let current_status = ref(Ready);
+let status = () => current_status^;
+let reset_status_for_tests = () => current_status := Ready;
+let notify_failure = ref(() => ());
+let on_failure = callback => notify_failure := callback;
 let warn = reason =>
-  if (Poly.equal(status^, Ready)) {
-    status := reason;
-    on_failure^();
+  if (Poly.equal(status(), Ready)) {
+    current_status := reason;
+    notify_failure^();
   };
 
 let with_store = (~failed=() => warn(WriteFailed), store, f): unit => {
@@ -74,7 +77,7 @@ let with_store = (~failed=() => warn(WriteFailed), store, f): unit => {
     | exception _ => failed()
     | st => f(st)
     };
-  if (Poly.equal(status^, LoadFailed)) {
+  if (Poly.equal(status(), LoadFailed)) {
     failed();
   } else {
     try(openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, opened)) {
@@ -260,7 +263,7 @@ let save_offline = (key, value) => {
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
-  } else if (Poly.equal(status^, LoadFailed)) {
+  } else if (Poly.equal(status(), LoadFailed)) {
     save_offline(key, value);
   } else if (journaling^) {
     let same = m =>
@@ -350,7 +353,7 @@ let recover_journal = (): unit =>
          Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
            switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
            | Some((entry_base, value)) when String.equal(entry_base, base) =>
-             if (Poly.equal(status^, LoadFailed)) {
+             if (Poly.equal(status(), LoadFailed)) {
                cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
                journaled :=
                  Util.Maps.StringMap.set(journaled^, ~key, ~data=value);
@@ -359,7 +362,7 @@ let recover_journal = (): unit =>
                /* Kept, with the same base, until the write commits */
                journal_set(key, value);
              }
-           | Some(_) when Poly.equal(status^, LoadFailed) => ()
+           | Some(_) when Poly.equal(status(), LoadFailed) => ()
            | Some(_)
            | None => ls##removeItem(jk)
            }
