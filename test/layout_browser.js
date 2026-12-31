@@ -531,6 +531,28 @@ async function undoDrawer({page, check}) {
   }
 }
 
+// The editor opens the fixed menu at the bottom corner of the clicked caret.
+async function menuAtPointer(page) {
+  await page.setViewportSize({width: 1050, height: 720});
+  await scratch(page, "42", "42");
+  // Older browsers also apply layout containment to size query containers.
+  await page.locator("#main").evaluate(pane => {
+    if (getComputedStyle(pane).containerType.includes("size")) pane.style.contain = "layout";
+  });
+  const caret = await page.locator(".code-editor.selected #caret").boundingBox();
+  const x = Math.round(caret.x);
+  const y = Math.floor(caret.y + caret.height);
+  await page.mouse.click(x, y, {button: "right"});
+  const menu = page.locator("#main #editor-context-menu");
+  await menu.waitFor();
+  await settle(page);
+  const box = await menu.boundingBox();
+  near(box.x, x, "menu at pointer horizontally");
+  near(box.y, y, "menu at pointer vertically");
+  await page.keyboard.press("Escape");
+  await settle(page);
+}
+
 // Results stay flush with the code and supply any space they already occupy.
 async function resultSpace(page, main) {
   const result = main.locator(".cell-result").first();
@@ -631,6 +653,7 @@ async function run(url, check) {
       await sampleMenu(h.page);
       await firstFit(h, true);
       await pageEnd(h.page);
+      await menuAtPointer(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {

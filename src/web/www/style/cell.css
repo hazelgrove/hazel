@@ -125,7 +125,7 @@
  * below the caret. The negative margin lets results use the same space. */
 #main > :nth-last-child(1 of .cell.unlocked:has(> .code-scroll)) {
   &::after {
-    --space: max(0px, 50cqh - var(--cell-padding) - var(--row-height-px, 0px) / 2);
+    --space: max(0px, var(--pane-height, 0px) / 2 - var(--cell-padding) - var(--row-height-px, 0px) / 2);
     content: "";
     flex: 0 0 var(--space);
     margin-bottom: calc(-1 * var(--space));

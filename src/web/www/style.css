@@ -143,7 +143,6 @@ textarea {
 }
 
 #main {
-  container-type: size;
   grid-row: 3 / span 1;
   grid-column: 1 / span 1;
   overflow: auto;
