@@ -762,7 +762,8 @@ let recursive_equality_checks =
    builtins' constructors, and variables such as modules. Returns the names of
    the constructors that are neither declared nor marked. */
 let unmarked_undeclared =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+    (~parameter, ~checked, info_map: Statics.Map.t, exp: Language.Exp.t)
+    : list(string) => {
   let declared = ref(String.Set.empty);
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
@@ -783,23 +784,34 @@ let unmarked_undeclared =
   let unmarked = ref([]);
   let look = (~may_be_variable, name, id) =>
     switch (Statics.Map.lookup(id, info_map)) {
-    | None => ()
+    | None => Alcotest.failf("missing information for %s", name)
     | Some(info) =>
-      let ctx = Info.ctx_of(info);
-      /* Under an inserted label, the marks are on what the label is put on. */
-      let marks = Info.marks_of(Info.pre_labeled_info(info));
-      let is_declared =
-        Set.mem(declared^, name)
-        || Option.is_some(Ctx.lookup_ctr(ctx, name))
-        || may_be_variable
-        && Option.is_some(Ctx.lookup_var(ctx, name));
-      let is_marked =
-        List.exists(
-          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
-          List.mem(marks, mark, ~equal=equal_mark)
-        );
-      if (!is_declared && !is_marked) {
-        unmarked := [name, ...unmarked^];
+      /* Under an inserted label, inspect the original occurrence. */
+      let info = Info.pre_labeled_info(info);
+      switch (info) {
+      /* In module M(C), MPat.parameter makes C a variable binding.
+         Inside a pattern such as Some(C), C remains a constructor. */
+      | InfoPat({ user_term: { term: Var(_), _ }, _ }) => parameter()
+      /* All other occurrences need either a declaration or a mark. */
+      | _ =>
+        let ctx = Info.ctx_of(info);
+        let marks = Info.marks_of(info);
+        let is_declared =
+          Set.mem(declared^, name)
+          || Option.is_some(Ctx.lookup_ctr(ctx, name))
+          || may_be_variable
+          && Option.is_some(Ctx.lookup_var(ctx, name));
+        let is_marked =
+          List.exists(
+            [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+            List.mem(marks, mark, ~equal=equal_mark)
+          );
+        if (!is_declared) {
+          checked();
+          if (!is_marked) {
+            unmarked := [name, ...unmarked^];
+          };
+        };
       };
     };
   let f_exp = (continue, e: Language.Exp.t) => {
@@ -825,9 +837,9 @@ let unmarked_undeclared =
 };
 
 /* Every undeclared constructor carries its error at its own site. */
-let undeclared_constructors_are_marked = exp => {
+let undeclared_constructors_are_marked = (~parameter, ~checked, exp) => {
   check_no_violations(
-    ~violations=unmarked_undeclared,
+    ~violations=unmarked_undeclared(~parameter, ~checked),
     ~show=Fn.id,
     ~msg="no undeclared constructor is without a mark",
     exp,
@@ -836,21 +848,38 @@ let undeclared_constructors_are_marked = exp => {
 };
 
 let statics_laws = {
-  let law = (name, holds) =>
+  let parameter = QuickAndSlow.aim("capitalized module parameters");
+  let checked =
+    QuickAndSlow.aim(~minimum=1, "undeclared constructors checked");
+  let law = (~quick, ~aims=[], name, holds) =>
     QuickAndSlow.law(
-      ~quick=10,
+      ~aims,
+      ~quick,
+      /* Deep modules cost more than shallow terms, even when very
+         few of the latter contain a constructor worth checking. */
+      ~parts=20,
       ~count=1000,
       ~slow_cases=QCheck_Util.arb_exp_full(),
       name,
       QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       holds,
     );
-  law("Statics does not crash and covers the root", statics_covers_root)
+  law(
+    ~quick=10,
+    "Statics does not crash and covers the root",
+    statics_covers_root,
+  )
   @ law(
+      ~quick=100,
+      ~aims=[parameter, checked],
       "Every constructor that nothing declares is marked where it stands",
-      undeclared_constructors_are_marked,
+      undeclared_constructors_are_marked(
+        ~parameter=() => QuickAndSlow.reach(parameter),
+        ~checked=() => QuickAndSlow.reach(checked),
+      ),
     )
   @ law(
+      ~quick=10,
       "Statics leaves no open signature where a type is well formed",
       signatures_are_closed,
     );

@@ -1446,6 +1446,7 @@ let tests = (
         switch (evaluated_and_stepped(~max_steps=20, exp)) {
         | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
           check_same_result(stepped, evaluated)
+        /* Both machines must finish the single binding and error. */
         | _ => fail("did not finish")
         };
       },

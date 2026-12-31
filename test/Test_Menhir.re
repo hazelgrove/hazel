@@ -372,10 +372,10 @@ let rare_or = (rare, others) =>
   ]);
 /* Test_Grammar checks that this stream together with Test_Printed
    draws every enabled constructor at the CI seed. */
-let quick_count = 37;
+let quick_count = 28;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=12, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=97, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 

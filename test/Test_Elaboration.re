@@ -2341,7 +2341,11 @@ module RuntimeSafeElaboration = {
         None,
       ),
     ]
-    @ no_alias_in_any_elaboration
+    /* The concrete alias examples run in the quick suite. Even shallow
+       random operands here require a whole program of aliases and casts. */
+    @ List.map(no_alias_in_any_elaboration, ~f=((name, _, run)) =>
+        (name, `Slow, run)
+      )
     @ alias_tests;
 };
 
