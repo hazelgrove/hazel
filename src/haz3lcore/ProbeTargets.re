@@ -324,11 +324,21 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
   let* body_id = Option.first_some(static_id, fn_def_id);
   let* info = Statics.Map.lookup(body_id, info_map);
   let param_anchors = function_sugar_param_anchors(info_map, body_id);
-  let body_target =
+  /* A wrapper around a literal is not its parameter. For a sugared
+     binding the written parameters belong to the outer definition. */
+  let (body_id, body_target) =
     switch (info) {
-    | InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ }) =>
-      Pat.rep_id(pat)
-    | _ => body_id
+    | InfoExp({ user_term, _ }) =>
+      let def =
+        List.is_empty(param_anchors)
+          ? Exp.strip_wrappers(user_term) : user_term;
+      switch (def.term) {
+      | Fun(pat, _, _, _) => (Exp.rep_id(def), Pat.rep_id(pat))
+      /* Only a function literal supplies its own parameter pattern. */
+      | _ => (body_id, body_id)
+      };
+    /* Non-expression entries have no defining expression to unwrap. */
+    | _ => (body_id, body_id)
     };
   let jump_target =
     Option.value(List.hd(param_anchors), ~default=body_target);

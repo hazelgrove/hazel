@@ -469,7 +469,8 @@ let check_step =
 /* Regression: sugar defs resolved to "<no body>" because Pat.bindings
    dropped the function name. */
 let step_into_resolution =
-    (~recorded, ~reachable, ~fn: string, program: string): (string, string) => {
+    (~destination, ~recorded, ~reachable, ~fn: string, program: string)
+    : (string, string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -527,10 +528,19 @@ let step_into_resolution =
   | Some(body_id) =>
     let params = ProbeTargets.function_sugar_param_anchors(info_map, body_id);
     let button =
-      switch (Id.Map.find(info_map, body_id)) {
-      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
-        Pat.rep_id(pat)
-      | _ => body_id
+      switch (destination) {
+      | Some(source) =>
+        Id.Map.keys(info_map)
+        |> List.find_exn(~f=id =>
+             Option.is_some(Statics.Map.lookup_pat(id, info_map))
+             && String.equal(render(id), source)
+           )
+      | None =>
+        switch (Id.Map.find(info_map, body_id)) {
+        | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
+          Pat.rep_id(pat)
+        | _ => body_id
+        }
       };
     let jump = Option.value(List.hd(params), ~default=button);
     check_step(
@@ -551,18 +561,53 @@ let step_into_resolution =
 };
 
 let step_into =
-    (~recorded=None, ~reachable=true, ~name, ~fn, ~program, ~body, ~param, ()) =>
+    (
+      ~destination=None,
+      ~recorded=None,
+      ~reachable=true,
+      ~name,
+      ~fn,
+      ~program,
+      ~body,
+      ~param,
+      (),
+    ) =>
   test_case(
     name,
     `Quick,
     () => {
-      let (b, p) = step_into_resolution(~recorded, ~reachable, ~fn, program);
+      let (b, p) =
+        step_into_resolution(
+          ~destination,
+          ~recorded,
+          ~reachable,
+          ~fn,
+          program,
+        );
       check(testable(Fmt.string, String.equal), "body", body, b);
       check(testable(Fmt.string, String.equal), "param", param, p);
     },
   );
 
 let step_into_tests = [
+  step_into(
+    ~name="a parenthesized definition",
+    ~fn="f",
+    ~program="module M = { let f = (fun x -> x + 1) } in M.f(1)",
+    ~body="(fun x -> x + 1)",
+    ~destination=Some("x"),
+    ~param="<none>",
+    (),
+  ),
+  step_into(
+    ~name="a folded function literal",
+    ~fn="f",
+    ~program="module M = { let f = ^^fold(fun x -> x + 1) } in M.f(1)",
+    ~reachable=false,
+    ~body="^^fold(fun x -> x + 1)",
+    ~param="<none>",
+    (),
+  ),
   step_into(
     ~name="the definition is hidden inside a folded module",
     ~fn="f",
