@@ -126,8 +126,9 @@ let memo_parse =
  italics: *word*
  fenced code: ```hazel ... ``` (also hazelnoeval, hazelnostatics)
  */
-let mk_translation_doc =
-    (~globals, ~inject, omd: Omd.doc): (list(Node.t), ColorSteps.t) => {
+let translate =
+    (~globals, ~inject, ~initial, omd: Omd.doc)
+    : (list(Node.t), ColorSteps.t) => {
   let rec translate_inline =
           (inline: Omd.inline(_), msg, mapping: ColorSteps.t, ~inject)
           : (list(Node.t), ColorSteps.t) => {
@@ -296,8 +297,11 @@ let mk_translation_doc =
     );
   };
 
-  translate_block(omd, ColorSteps.empty);
+  translate_block(omd, initial);
 };
+
+let mk_translation_doc = (~globals, ~inject, omd) =>
+  translate(~globals, ~inject, ~initial=ColorSteps.empty, omd);
 
 let mk_translation =
     (~globals, ~inject, text: string): (list(Node.t), ColorSteps.t) =>
@@ -429,20 +433,22 @@ let expander_deco =
   };
 };
 
-/* Example messages are markdown, like explanations, so code spans and
-   emphasis render rather than showing their raw syntax. */
-let example_message_view = (~globals, ~inject, message: string): Node.t =>
-  div_c(
-    "explanation-contents",
-    fst(mk_translation(~globals, ~inject, message)),
-  );
-
-/* The explanation beside an example: the markdown message, then the optional
-   feedback widget. */
-let example_explanation_view = (~globals, ~inject, ~feedback, message) =>
-  div_c(
-    "explanation",
-    [example_message_view(~globals, ~inject, message)] @ feedback,
+/* Allocate link colors in reading order, continuing the explanation's map.
+   The sidebar and the editor both use this pass. */
+let translate_examples = (~globals, ~inject, initial, examples) =>
+  List.fold_map(
+    examples,
+    ~init=initial,
+    ~f=(colors, ex: ExplainThisForm.example) => {
+      let (nodes, colors) =
+        translate(
+          ~globals,
+          ~inject,
+          ~initial=colors,
+          Omd.of_string(ex.message),
+        );
+      (colors, (ex, nodes));
+    },
   );
 
 let example_view =
@@ -451,7 +457,7 @@ let example_view =
       ~inject,
       ~group_id,
       ~form_id,
-      ~examples: list(ExplainThisForm.example),
+      ~examples,
       ~model: ExplainThisModel.t,
     ) => {
   List.is_empty(examples)
@@ -459,9 +465,9 @@ let example_view =
     : [
       div(
         ~attrs=[Attr.id("examples")],
-        List.mapi(
+        List.map(
           ~f=
-            (_, { term, message, sub_id, _ }: ExplainThisForm.example) => {
+            (({ term, sub_id, _ }: ExplainThisForm.example, nodes)) => {
               let feedback =
                 globals.settings.explainThis.show_feedback
                   ? [
@@ -498,11 +504,9 @@ let example_view =
                          );
                     },
                   ),
-                  example_explanation_view(
-                    ~globals,
-                    ~inject,
-                    ~feedback,
-                    message,
+                  div_c(
+                    "explanation",
+                    [div_c("explanation-contents", nodes), ...feedback],
                   ),
                 ],
               );
@@ -560,8 +564,8 @@ type doc = {
   explanation: string,
   colorings: list((Id.t, Id.t)),
   /* DeferredAp alone hand-builds its color map instead of deriving it from the
-     explanation's links; every other branch leaves this None. The view ignores
-     it — only the code highlighter reads it. */
+     explanation's links; every other branch leaves this None. The captions continue
+     from this map when present. */
   color_map: option(ColorSteps.t),
 };
 
@@ -1453,7 +1457,7 @@ let decide =
           };
           /* Unlike every other branch, this one hand-builds its color map rather
              than deriving it from the explanation's links, so it rides along on
-             the decision. Only the code highlighter reads it; the sidebar renders
+             the decision. Caption links continue from that map. The sidebar renders
              this doc exactly like any other. */
           let color_map = {
             let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
@@ -1991,9 +1995,16 @@ let view_doc =
       ),
       [],
     )
-  | Doc({ group, form, options, explanation, colorings, _ }) =>
+  | Doc({ group, form, options, explanation, colorings, color_map: override }) =>
     let (explanation, color_map) =
       mk_explanation(~globals, ~inject, group.id, form.id, explanation, docs);
+    let (color_map, examples) =
+      translate_examples(
+        ~globals,
+        ~inject,
+        Option.value(override, ~default=color_map),
+        form.examples,
+      );
     let root =
       switch (info) {
       | None => Sort.Any
@@ -2042,7 +2053,7 @@ let view_doc =
         ~inject,
         ~group_id=group.id,
         ~form_id=form.id,
-        ~examples=form.examples,
+        ~examples,
         ~model=docs,
       );
     ([syntactic_form_view], ([explanation], color_map), example_view);
@@ -2057,9 +2068,13 @@ let color_map_of = (~globals: Globals.t, decision: decision): ColorSteps.t =>
   | Prose(_)
   | DrvSyntax(_) => ColorSteps.empty
   | Markdown(msg) => snd(mk_translation(~globals, ~inject=_ => (), msg))
-  | Doc({ color_map: Some(color_map), _ }) => color_map
-  | Doc({ explanation, _ }) =>
-    snd(mk_translation(~globals, ~inject=_ => (), explanation))
+  | Doc({ form, explanation, color_map, _ }) =>
+    let inject = _ => ();
+    let initial =
+      Option.value_or_thunk(color_map, ~default=() =>
+        snd(mk_translation(~globals, ~inject, explanation))
+      );
+    fst(translate_examples(~globals, ~inject, initial, form.examples));
   };
 
 let section = (~section_clss: string, ~title: string, contents: list(Node.t)) =>

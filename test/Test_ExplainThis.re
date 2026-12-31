@@ -1225,11 +1225,16 @@ let form_integrity_cases = [
   ),
 ];
 
-/* A label in either role displays as one label tile, even for an operator. */
+/* A label in either role keeps its quoted spelling on one label tile. */
 let label_tile = name => {
   let displays = (g: Web.ExplainThisForm.group) =>
     switch (List.hd_exn(g.forms).syntactic_form) {
-    | [Tile(t)] => Sort.equal(Tile.mold(t).out, Label)
+    | [Tile(t)] =>
+      Sort.equal(Tile.mold(t).out, Label)
+      && String.equal(
+           Printer.of_segment(~holes="?", [Tile(t)]),
+           Token.quote_label_when_necessary(Web.Example.abbreviate(name)),
+         )
     | _ => false
     };
   displays(Web.LabelTerm.labels(name))
@@ -1327,7 +1332,7 @@ let find_info = (src: string, pred: Info.t => bool): Info.t => {
 let parameterized_types_vdom_case =
   Alcotest.test_case(
     "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
-    `Quick,
+    `Slow,
     () => {
       let typfun_text =
         render_info(
@@ -1704,13 +1709,10 @@ let capitalized_reference_case =
    gain line breaks mid-sentence. */
 
 let rendered_message = (message: string) =>
-  H.unsafe_convert_exn(
-    ET.example_message_view(
-      ~globals,
-      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-      message,
-    ),
-  );
+  ET.mk_translation(~globals, ~inject=_ => Ui_effect.Ignore, message)
+  |> fst
+  |> Util.WebUtil.div_c("explanation-contents", _)
+  |> H.unsafe_convert_exn;
 
 let malformed_caption = (ex: Web.ExplainThisForm.example): option(string) => {
   let contents = rendered_message(ex.message);
@@ -1747,10 +1749,14 @@ let code_outside_spans = (ex: Web.ExplainThisForm.example): option(string) => {
     | _ => true
     | exception Stdlib.Not_found => false
     };
-  ex.message
-  |> String.split(~on='`')
-  |> List.filteri(~f=(i, _) => i % 2 == 0)
-  |> List.exists(~f=has_code)
+  let rec exposed = (node: H.t) =>
+    switch (node) {
+    | Text(text) => has_code(text)
+    | Element({ children, _ }) =>
+      !H.has_class(node, ~cls="code") && List.exists(children, ~f=exposed)
+    | Widget => false
+    };
+  exposed(rendered_message(ex.message))
     ? Some(
         Web.ExplainThisForm.show_example_id(ex.sub_id) ++ ": " ++ ex.message,
       )
@@ -2058,62 +2064,135 @@ let ids_not_reached = () => {
   |> List.map(~f=Web.ExplainThisForm.show_example_id);
 };
 
-/* `example_explanation_view` (the part of `example_view` beside the example
-   editor, which needs a DOM) puts the feedback widget after the markdown
-   contents. */
-let explanation_shape = (~feedback) => {
-  let contents =
-    H.unsafe_convert_exn(
-      ET.example_explanation_view(
+let extension_info = () =>
+  find_info(
+    "(x=1) ... (y=2)",
+    fun
+    | InfoExp({ user_term: { term: TupleExtension(_), _ }, _ }) => true
+    | _ => false,
+  );
+
+let extension_panel = show_feedback => {
+  let settings = globals.settings;
+  let explainThis = {
+    ...settings.explainThis,
+    show_feedback,
+  };
+  ET.view(
+    ~globals={
+      ...globals,
+      settings: {
+        ...settings,
+        explainThis,
+      },
+    },
+    ~inject=_ => Ui_effect.Ignore,
+    ~explainThisModel=docs,
+    {
+      cursor: Some(extension_info()),
+      indicated: None,
+      deduction: None,
+    },
+  )
+  |> H.unsafe_convert_exn;
+};
+
+let caption_nodes = panel =>
+  H.select(
+    panel,
+    ~selector=".example > .explanation > .explanation-contents:first-child",
+  );
+
+let check_feedback = () => {
+  let off = extension_panel(false);
+  let on = extension_panel(true);
+  let captions = panel =>
+    List.map(caption_nodes(panel), ~f=n => H.to_string_html(n));
+  Alcotest.(check(int))(
+    "tuple captions",
+    3,
+    List.length(caption_nodes(off)),
+  );
+  Alcotest.(check(list(string)))(
+    "unchanged captions",
+    captions(off),
+    captions(on),
+  );
+  Alcotest.(check(int))(
+    "disabled",
+    0,
+    List.length(H.select(off, ~selector=".example .feedback")),
+  );
+  Alcotest.(check(int))(
+    "one final widget per caption",
+    3,
+    List.length(
+      H.select(
+        on,
+        ~selector=".example .explanation-contents + .feedback:last-child",
+      ),
+    ),
+  );
+  let second = List.nth_exn(caption_nodes(on), 1);
+  Alcotest.(check(list(string)))(
+    "tuple update",
+    ["(x=1, y=2)", "(x=3, z=4)", "x", "3", "z", "4"],
+    List.map(H.select(second, ~selector=".code"), ~f=H.inner_text),
+  );
+};
+
+let caption_links = () => {
+  let d = Option.value_exn(doc_of(~docs, extension_info()));
+  let extra = Id.mk();
+  let ex = List.hd_exn(d.form.examples);
+  let message =
+    "Apply `f` to *each* [element](" ++ Id.to_string(extra) ++ ")";
+  let example = {
+    ...ex,
+    message,
+  };
+  let form = {
+    ...d.form,
+    examples: [example],
+  };
+  let original = ET.color_map_of(~globals, Doc(d));
+  let colors =
+    fst(
+      ET.color_map_of(
         ~globals,
-        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
-        ~feedback,
-        "Applies `f` to each element.",
+        Doc({
+          ...d,
+          form,
+        }),
       ),
     );
-  (
-    List.length(
-      H.select(
-        contents,
-        ~selector=".explanation > .explanation-contents .code",
-      ),
-    ),
-    /* Pins the order: the feedback widget must be the last child, right after
-       the markdown contents. */
-    List.length(
-      H.select(
-        contents,
-        ~selector=
-          ".explanation > .explanation-contents:first-child + .feedback:last-child",
-      ),
-    ),
+  Alcotest.(check(bool))("extra link", true, Id.Map.mem(colors, extra));
+  Alcotest.(check(option(string)))(
+    "valid markup",
+    None,
+    code_outside_spans(example),
+  );
+  Alcotest.(check(string))(
+    "continues explanation colors",
+    fst(Web.ColorSteps.get_color(extra, original)),
+    Id.Map.find_exn(colors, extra),
+  );
+  Id.Map.iteri(fst(original), ~f=(~key, ~data) =>
+    Alcotest.(check(string))(
+      "same color",
+      data,
+      Id.Map.find_exn(colors, key),
+    )
   );
 };
 
 let example_markdown_cases = [
   Alcotest.test_case(
-    "example explanation renders message then optional feedback",
-    `Quick,
-    () => {
-      let feedback_widget =
-        Virtual_dom.Vdom.Node.div(
-          ~attrs=[Util.WebUtil.clss(["feedback"])],
-          [],
-        );
-      Alcotest.check(
-        Alcotest.(pair(int, int)),
-        "no feedback",
-        (1, 0),
-        explanation_shape(~feedback=[]),
-      );
-      Alcotest.check(
-        Alcotest.(pair(int, int)),
-        "feedback",
-        (1, 1),
-        explanation_shape(~feedback=[feedback_widget]),
-      );
-    },
+    "tuple captions and optional feedback",
+    `Slow,
+    check_feedback,
   ),
+  Alcotest.test_case("caption markup and term links", `Quick, caption_links),
   Alcotest.test_case("example messages render as markdown", `Slow, () =>
     Alcotest.check(
       Alcotest.list(Alcotest.string),
