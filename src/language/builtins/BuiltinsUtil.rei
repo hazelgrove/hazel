@@ -12,13 +12,20 @@ type fn = {
   imp: DHExp.t => option(DHExp.t),
   custom_statics: option(Ctx.custom_statics),
 };
+/* `fix self -> body`. Every builtin written in Hazel is one, even if it does
+   not call itself, as a fixpoint carries the environment it is closed over. */
+[@deriving (show({ with_path: false }), sexp)]
+type fixpoint = {
+  self: Var.t,
+  body: Exp.t,
+};
 [@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
   ret: Typ.term,
   str: string,
-  imp: Exp.t,
+  imp: fixpoint,
 };
 [@deriving (show({ with_path: false }), sexp)]
 type builtin =
@@ -28,7 +35,15 @@ type builtin =
 module Fresh = IdTagged.FreshGrammar;
 let const_builtin: const => builtin;
 let hazel_fn_builtin: hazel_fn => builtin;
+let fixpoint: (Var.t, Exp.t) => fixpoint;
 let ctx_entry_of_builtin: builtin => Ctx.entry;
+/* The library term named `name` with ids that depend only on the name and
+   node order, so every process (UI, evaluator workers) gives it the same
+   ones. */
+let with_stable_ids: (string, Exp.t) => Exp.t;
+/* The fixpoint, with stable ids, closed over `closure` if there is one. */
+let hazel_fn_term:
+  (~closure: option(Environment.t(Exp.t)), hazel_fn) => Exp.t;
 let imp_of_builtin: builtin => (string, TermBase.exp_t);
 let name_of_builtin: builtin => string;
 exception BuiltinAlreadyDefined(Var.t);
@@ -47,3 +62,6 @@ let of_atom_builtin: Atom.builtin => fn;
 /* The mod builtin for one class. Its DivideByZero hole holds the whole
    call. */
 let mod_fn: Atom.num_cls => fn;
+
+/* A constructor's type at this instance of its sum, if declared. */
+let constructor_type: (Typ.t, string) => option(Typ.t);

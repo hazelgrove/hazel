@@ -95,7 +95,7 @@ let mix = (c1: C.t, c2: C.t, t: float): C.t => {
 /* --- builtin wrappers --- */
 
 let color_unary = (f): BuiltinsUtil.fn => {
-  arg: Prod([C.typ, float()]),
+  arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
   ret: ty,
   imp:
     binary((d1, d2) => {
@@ -123,7 +123,7 @@ let color_fn: BuiltinFun.color_fn => BuiltinsUtil.fn =
   | WithLightness =>
     color_unary((c, l') => map_oklch(((_, ch, h)) => (l', ch, h), c))
   | Fade => {
-      arg: Prod([C.typ, float()]),
+      arg: Prod([Unlabeled(C.typ), Unlabeled(float())]),
       ret: ty,
       imp:
         binary((d1, d2) => {
@@ -144,7 +144,7 @@ let color_fn: BuiltinFun.color_fn => BuiltinsUtil.fn =
       custom_statics: None,
     }
   | Mix => {
-      arg: Prod([C.typ, C.typ, float()]),
+      arg: Prod([Unlabeled(C.typ), Unlabeled(C.typ), Unlabeled(float())]),
       ret: ty,
       imp:
         ternary((d1, d2, d3) => {

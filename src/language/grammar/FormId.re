@@ -32,11 +32,11 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr
   | MPatName
+  | LabelName
   | Type
   | InfixDelimiterPrefix;
 
@@ -95,12 +95,11 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -141,7 +140,8 @@ type family =
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -165,7 +165,7 @@ type t =
  * delimiter spelling (editor-side definition rows join their labels
  * from this table). Bracket labels reference the Token constants to
  * keep the open/close pairing single-homed there. */
-let label_of_family: family => Label.t =
+let label_of_family: family => FormLabel.t =
   fun
   | TypeArrow => ["->"]
   | CellJoin => [";"]
@@ -212,12 +212,11 @@ let label_of_family: family => Label.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
   | TypFun => ["typfun", "->"]
+  | TypAbs => ["abs", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
   | Rec => ["rec", "->"]
@@ -258,9 +257,10 @@ let label_of_family: family => Label.t =
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
-  | SigLet => ["let"];
+  | SigLet => ["let"]
+  | SigModule => ["module"];
 
-let label_of: t => Label.t =
+let label_of: t => FormLabel.t =
   fun
   | Compound(fam) => label_of_family(fam)
   | Tok(t)
@@ -271,7 +271,7 @@ let label_of: t => Label.t =
  * ["(",")"] is both Parens and Ap), and Tok ids can spell the same
  * tokens as a registered form. */
 let has_label_of = (f: t, fam: family): bool =>
-  Label.equal(label_of(f), label_of_family(fam));
+  FormLabel.equal(label_of(f), label_of_family(fam));
 
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =

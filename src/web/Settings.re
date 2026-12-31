@@ -54,6 +54,7 @@ module Model = {
       indentation_ux: true,
       flip_animations: true,
       display_warnings: true,
+      show_implicit_quantifiers: false,
       selection_chunkiness: false,
       evaluation: {
         show_case_clauses: true,
@@ -202,6 +203,7 @@ module Update = {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -303,6 +305,14 @@ module Update = {
           core: {
             ...settings.core,
             display_warnings: !settings.core.display_warnings,
+          },
+        }
+      | ShowImplicitQuantifiers => {
+          ...settings,
+          core: {
+            ...settings.core,
+            show_implicit_quantifiers:
+              !settings.core.show_implicit_quantifiers,
           },
         }
       | Evaluation(u) =>

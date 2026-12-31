@@ -3,17 +3,15 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
-  | RecordTheorem
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(BuiltinFun.t)
@@ -26,18 +24,21 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});
 let provenance_of_kind: step_kind => provenance;
+let stays_in_place: step_kind => bool;
+let pushed_ascription: (step_kind, DHExp.t) => option(Typ.t);
 type rule =
   | Step({
       expr: DHExp.t,
@@ -104,4 +105,12 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-let stepper_justification: step_kind => string;
+/* A step's label, the names it binds, to be shown after it, whether they fit in
+   the line, and what stands above them if they do not. */
+type justification = {
+  label: string,
+  names: list(string),
+  names_fit: bool,
+  heading: string,
+};
+let stepper_justification: step_kind => justification;

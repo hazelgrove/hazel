@@ -46,6 +46,7 @@ let tests = (
           (Fst, "fst"),
           (Snd, "snd"),
           (InvertOrd, "invert_ord"),
+          (Num(AbsInt), "abs_int"),
           (Num(AbsFloat), "abs_float"),
           (Num(Log10), "log10"),
           (Num(FloatClamp), "float_clamp"),
@@ -53,6 +54,10 @@ let tests = (
           (Labels(GroupByLabel), "group_by_label"),
           (Labels(OmitAllLabels), "omit_all_labels"),
           (Color(WithLightness), "color_with_lightness"),
+          (Html(AttrMap), "attr_map"),
+          (Html(HtmlMap), "html_map"),
+          (MapReply(MapMessage), "$mapMessage"),
+          (MapReply(MapResponse), "$mapResponse"),
         ],
         ~f=((f, name)) =>
         check(string, name, name, BuiltinFun.to_string(f))
@@ -80,6 +85,9 @@ let tests = (
           "bool_compare",
           "bool_mod",
           "string_mod",
+          /* bound in the initial context, but no builtin function */
+          "length",
+          "pi",
         ],
         ~f=s =>
         check(option(builtin_fun), s, None, BuiltinFun.of_string(s))

@@ -1,14 +1,14 @@
 /* The builtin functions a BuiltinFun term can name. Programs refer to a
-   builtin by its string name (to_string), which is how it is bound in the
-   initial context; everything after elaboration refers to it by this type.
-   Builtins.fn_of maps each to its implementation. */
+   builtin by its string name (to_string), which is how those in_scope are
+   bound in the initial context; everything after elaboration refers to it by
+   this type. Builtins.fn_of maps each to its implementation. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type num_fn =
   | IsFinite
   | IsInfinite
   | IsNan
-  | Abs
+  | AbsInt
   | AbsFloat
   | Ceil
   | Floor
@@ -67,6 +67,19 @@ type color_fn =
   | Lightness
   | Mix;
 
+/* Map the messages of a view or of a single attribute. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type html_fn =
+  | AttrMap
+  | HtmlMap;
+
+/* What html_fn puts in an event handler, to map its reply: a message, or a
+   custom event's whole response. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+type map_reply_fn =
+  | MapMessage
+  | MapResponse;
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Print
@@ -77,6 +90,9 @@ type t =
   | String(string_fn)
   | Labels(labels_fn)
   | Color(color_fn)
+  | Html(html_fn)
+  /* Evaluator-only: see in_scope. */
+  | MapReply(map_reply_fn)
   /* A binary operator as a function, e.g. int_plus. */
   | Op(Operators.op_bin_atom)
   /* A conversion, e.g. Convert(IntOfFloat) is int_of_float. */
@@ -97,7 +113,7 @@ let to_string: t => string =
     | IsFinite => "is_finite"
     | IsInfinite => "is_infinite"
     | IsNan => "is_nan"
-    | Abs => "abs"
+    | AbsInt => "abs_int"
     | AbsFloat => "abs_float"
     | Ceil => "ceil"
     | Floor => "floor"
@@ -155,6 +171,16 @@ let to_string: t => string =
     | Lightness => "color_lightness"
     | Mix => "color_mix"
     }
+  | Html(f) =>
+    switch (f) {
+    | AttrMap => "attr_map"
+    | HtmlMap => "html_map"
+    }
+  | MapReply(f) =>
+    switch (f) {
+    | MapMessage => "$mapMessage"
+    | MapResponse => "$mapResponse"
+    }
   | Op(op) => Operators.op_name(op)
   | Convert(c) =>
     switch (c) {
@@ -210,3 +236,20 @@ let of_string: string => option(t) = {
     String.Map.of_alist_exn(List.map(all, ~f=f => (to_string(f), f)));
   Map.find(by_name);
 };
+
+let in_scope: t => bool =
+  fun
+  | MapReply(_) => false
+  | Print
+  | Fst
+  | Snd
+  | InvertOrd
+  | Num(_)
+  | String(_)
+  | Labels(_)
+  | Color(_)
+  | Html(_)
+  | Op(_)
+  | Convert(_)
+  | Compare(_)
+  | Mod(_) => true;

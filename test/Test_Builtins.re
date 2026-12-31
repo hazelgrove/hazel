@@ -1,6 +1,8 @@
 open Alcotest;
 open Language;
 
+let in_scope = List.filter(BuiltinFun.all, ~f=BuiltinFun.in_scope);
+
 let tests = (
   "Builtins",
   [
@@ -14,8 +16,9 @@ let tests = (
         )
       )
     ),
-    test_case("ctx_init binds every builtin under its name", `Quick, () =>
-      List.iter(BuiltinFun.all, ~f=f =>
+    test_case(
+      "ctx_init binds every builtin in scope under its name", `Quick, () =>
+      List.iter(in_scope, ~f=f =>
         check(
           bool,
           BuiltinFun.to_string(f),
@@ -27,6 +30,23 @@ let tests = (
             ),
           ),
         )
+      )
+    ),
+    test_case("ctx_init binds no evaluator-only builtin", `Quick, () =>
+      List.iter(BuiltinFun.all, ~f=f =>
+        if (!BuiltinFun.in_scope(f)) {
+          check(
+            bool,
+            BuiltinFun.to_string(f),
+            false,
+            Option.is_some(
+              Ctx.lookup_var(
+                Builtins.ctx_init(None),
+                BuiltinFun.to_string(f),
+              ),
+            ),
+          );
+        }
       )
     ),
     test_case("env_init binds exactly the names ctx_init types", `Quick, () =>
@@ -46,7 +66,7 @@ let tests = (
     /* The converse of the binding test above: env_init holds no builtin
        function but those, each under its own name. */
     test_case(
-      "env_init's builtin functions are exactly BuiltinFun.all",
+      "env_init's builtin functions are exactly those in scope",
       `Quick,
       () => {
         let bound =
@@ -56,7 +76,7 @@ let tests = (
         check(
           list(string),
           "names",
-          List.map(BuiltinFun.all, ~f=BuiltinFun.to_string)
+          List.map(in_scope, ~f=BuiltinFun.to_string)
           |> List.sort(~compare=String.compare),
           List.map(bound, ~f=fst) |> List.sort(~compare=String.compare),
         );

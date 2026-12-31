@@ -1,7 +1,8 @@
 Use the same post-PPX binary syntax trees as Dune, named as Dune names them.
 
   $ re () { refmt --print binary > "$1.tmp" && ./show_ppx.exe -dump-ast --impl "$1.tmp" -o "$1.pp.ml"; }
-  $ check () { ocamldep -modules "$@" > deps && ./check_test_linkage.exe < deps; }
+  $ check_from () { runners="$1"; shift; ocamldep -modules "$@" > deps && ./check_test_linkage.exe $runners < deps; }
+  $ check () { check_from haz3ltest "$@"; }
 
 A helper can reach a test in a subdirectory.
 
@@ -46,6 +47,21 @@ Ignore references in comments and strings, but keep the code after them.
   Test modules unreachable from haz3ltest.re (compiled but never run):
     Orphan.re
   Reference each from haz3ltest.re or a reachable suite (e.g. Test_Foo.tests), or delete it.
+  [1]
+
+A module has to be reachable from one of the runners, not from each, and every
+runner has to exist.
+
+  $ echo 'Helper.tests;' | re haz3ltest.re
+  $ echo 'Orphan.tests;' | re perf_budgets.re
+  $ check_from "haz3ltest perf_budgets" haz3ltest.re.pp.ml perf_budgets.re.pp.ml helper.re.pp.ml sub/Test_A.re.pp.ml Orphan.re.pp.ml
+  $ check_from "haz3ltest perf_budgets" haz3ltest.re.pp.ml perf_budgets.re.pp.ml helper.re.pp.ml sub/Test_A.re.pp.ml Orphan.re.pp.ml Test_Orphan_Probe.re.pp.ml
+  Test modules unreachable from haz3ltest.re or perf_budgets.re (compiled but never run):
+    Test_Orphan_Probe.re
+  Reference each from haz3ltest.re or perf_budgets.re or a reachable suite (e.g. Test_Foo.tests), or delete it.
+  [1]
+  $ check_from "haz3ltest perf_budgets" haz3ltest.re.pp.ml helper.re.pp.ml sub/Test_A.re.pp.ml
+  Missing test runner perf_budgets.re
   [1]
 
 Duplicate basenames are ambiguous under include_subdirs unqualified.
