@@ -1824,7 +1824,6 @@ let needs = (s, v: value): list(need) => {
    end. It has no kind, and [on_endless] is told. [on_look]: is told each look. */
 let at_new =
     (
-      ~through_holes=false,
       ~on_endless=() => (),
       ~on_look=(_: seen) => (),
       s,
@@ -1844,14 +1843,11 @@ let at_new =
     | []
     | [_, ..._] =>
       switch (head) {
-      /* A parameter hole stops arity inference. For contractiveness we
-         still look under its binder, which introduces no names. */
-      | Abs(None, _, _) when !through_holes => (n, head)
-      | Abs(_, { id, _ }, _) when List.mem(opened, id, ~equal=Int.equal) =>
+      | Abs(Some(_), { id, _ }, _)
+          when List.mem(opened, id, ~equal=Int.equal) =>
         on_endless();
         (n, unknown);
-      | Abs(arity, body, env) =>
-        let k = Option.value(arity, ~default=0);
+      | Abs(Some(k), body, env) =>
         let args = Array.init(k, ~f=i => Unknown_type(New(n + i)));
         go(
           ~opened=[body.id, ...opened],
@@ -1859,7 +1855,18 @@ let at_new =
           then_,
           look(s, value(s, body, [Args(args), ...env])),
         );
-      /* Only a type abstraction introduces further parameters. */
+      /* A hole for the parameters: how many come here is not known, so none that
+         comes later is counted, but it can come to itself as any other. */
+      | Abs(None, body, env) =>
+        if (!List.mem(opened, body.id, ~equal=Int.equal)) {
+          let under = look(s, value(s, body, [Args([||]), ...env]));
+          ignore(
+            go(~opened=[body.id, ...opened], n, [], under): (int, head),
+          );
+        } else {
+          on_endless();
+        };
+        (n, head);
       | _ => (n, head)
       }
     };
@@ -1945,13 +1952,10 @@ let is_contractive = (ctx, ty: Typ.t): bool =>
       | None => ()
       };
     ignore(
-      at_new(
-        ~through_holes=true,
-        ~on_endless=not_,
-        ~on_look,
-        s,
-        value(s, part, []),
-      ): (int, head),
+      at_new(~on_endless=not_, ~on_look, s, value(s, part, [])): (
+                                                                   int,
+                                                                   head,
+                                                                 ),
     );
     is_contractive^;
   /* Only a definition comes back to itself. */
