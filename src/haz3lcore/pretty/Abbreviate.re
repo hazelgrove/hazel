@@ -1198,3 +1198,6 @@ let whole_value = (~show_implicit_quantifiers, ~limit, e) => {
   whole(~cleanup=Syntax, limit, Exp(e))
   |> Option.map(~f=t => DHExp.strip_ascriptions(as_exp(t)));
 };
+
+let small_type = (~limit, ty) =>
+  Option.is_some(whole(~cleanup=Syntax, limit, Typ(ty)));

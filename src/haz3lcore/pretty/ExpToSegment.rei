@@ -73,6 +73,13 @@ let parenthesize_pat:
     Language.Pat.t
   ) =>
   Language.Pat.t;
+type operand =
+  | Argument
+  | Result
+  | Entry;
+let group_operand:
+  (~parenthesization: Settings.parenthesization, operand, Language.Typ.t) =>
+  Language.Typ.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,

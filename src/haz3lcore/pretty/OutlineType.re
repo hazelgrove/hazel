@@ -1,0 +1,171 @@
+/* Folds for a type named by Naming in the scope of the whole. Ask the
+   printer for the labels, declaration heads, one-line and atomic forms.
+   A row break goes beside a separator, never through a token. */
+open Language;
+open ValueOutline;
+
+let text = Printer.of_segment(~holes="?");
+let slot = Typ.temp(Var(TyVar.of_written("…")));
+let prefix = (~settings, item) => {
+  let named = Sig.map_typ(_ => slot, item);
+  TypToSegment.named_to_segment(~settings, Typ.fresh(Sig(Open([named]))))
+  |> text
+  |> String.chop_prefix_if_exists(~prefix="{")
+  |> String.chop_suffix_if_exists(~suffix="}")
+  |> String.strip
+  |> String.chop_suffix_if_exists(~suffix="…");
+};
+
+/* Ask the parenthesizer about just the exposed operator. A shared
+   argument can be far larger than the visible rows. Tuples already have
+   their own delimiters. */
+let operand = (~settings: ExpToSegment.Settings.t, place, t: Typ.t) => {
+  let outer =
+    switch (t.term) {
+    | Prod(_)
+    | Parens(_) => slot
+    | _ when Abbreviate.small_type(~limit=16, t) => t
+    | Arrow(_)
+    | ProdExtension(_)
+    | Poly(_)
+    | Rec(_)
+    | TypAbs(_) => TypWalk.map_parts(_ => slot, t)
+    | Sum([_, ..._]) => Typ.temp(Sum([BadEntry(slot)]))
+    | _ => slot
+    };
+  let grouped =
+    ExpToSegment.group_operand(
+      ~parenthesization=settings.parenthesization,
+      place,
+      outer,
+    );
+  phys_equal(grouped, outer) ? t : Typ.fresh(Parens(t));
+};
+
+let fragment = seg =>
+  leaf(
+    ~inline=_ => Some(text(Lazy.force(seg))),
+    width => Lazy.force(seg) |> PrettySegment.prettify(~width),
+  );
+
+let rec make = (~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
+  let print = t =>
+    TypToSegment.named_to_segment(~already_paren, ~settings, t);
+  let child = (~already_paren=false, t) =>
+    make(~already_paren, ~settings, ~ctx, t);
+  let inline = limit =>
+    Abbreviate.small_type(~limit, ty) ? Some(text(print(ty))) : None;
+  let atom = () =>
+    leaf(~inline, width => print(ty) |> PrettySegment.prettify(~width));
+  let parts = (~opener, ~closer, ~separator="", ~child, xs) =>
+    group(~inline, ~opener, ~closer, ~separator, ~child, xs);
+  let one = t => ("", child(t));
+  let enclosed = t => ("", child(~already_paren=true, t));
+  let entry = (item: Sig.t) =>
+    switch (Sig.typ_of_item(item)) {
+    | Some(t) when !Sig.has_unknown_type(item) => (
+        prefix(~settings, item),
+        child(t),
+      )
+    | _ => (
+        "",
+        fragment(
+          lazy(ExpToSegment.any_to_segment(~settings, ~ctx, Sig(item))),
+        ),
+      )
+    };
+  let component = (~single, it: TupleEntry.t(Typ.t)) => {
+    let label =
+      switch (it) {
+      | Unlabeled(_) => single ? "_ = " : ""
+      | Labeled(_, l, _) =>
+        text(ExpToSegment.any_to_segment(~settings, ~ctx, Label(l)))
+        ++ " = "
+      };
+    (label, child(operand(~settings, Entry, TupleEntry.value(it))));
+  };
+  let variant = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | BadEntry(t) => one(t)
+    | Variant(name, _, None) => (
+        "",
+        fragment(lazy(print(Typ.temp(Var(TyVar.of_written(name)))))),
+      )
+    | Variant(name, _, Some(t)) =>
+      let inline = limit =>
+        Abbreviate.small_type(~limit, t)
+          ? Some(
+              text(print(Typ.fresh(Sum([v]))))
+              |> String.chop_prefix_if_exists(~prefix="+")
+              |> String.strip,
+            )
+          : None;
+      (
+        "",
+        group(
+          ~inline,
+          ~opener=name ++ "(",
+          ~closer=")",
+          ~separator="",
+          ~child=enclosed,
+          [t],
+        ),
+      );
+    };
+  switch (ty.term) {
+  | Sig(s) when !List.is_empty(Sig.items(s)) =>
+    parts(
+      ~opener="{",
+      ~closer="}",
+      ~separator=";",
+      ~child=entry,
+      Sig.items(s),
+    )
+  | Prod([_, ...rest] as xs) =>
+    parts(
+      ~opener=already_paren ? "" : "(",
+      ~closer=already_paren ? "" : ")",
+      ~separator=",",
+      ~child=component(~single=List.is_empty(rest)),
+      xs,
+    )
+  | Sum([_, ...rest] as xs) =>
+    let plus =
+      List.is_empty(rest)
+      || ConstructorMap.has_leading_plus(~ids=IdTagged.ids(ty), xs);
+    parts(
+      ~opener=plus ? "+" : "",
+      ~closer="",
+      ~separator=" +",
+      ~child=variant,
+      xs,
+    );
+  | Arrow(arg, result) =>
+    let side = ((place, t)) => one(operand(~settings, place, t));
+    parts(
+      ~opener="",
+      ~closer="",
+      ~separator=" ->",
+      ~child=side,
+      [(ExpToSegment.Argument, arg), (Result, result)],
+    );
+  | List(t) => parts(~opener="[", ~closer="]", ~child=one, [t])
+  | Parens(t) => parts(~opener="(", ~closer=")", ~child=enclosed, [t])
+  | _ =>
+    switch (Naming.definition(ctx, ty)) {
+    | None => atom()
+    | Some(def) =>
+      let name = text(print(ty));
+      group(
+        ~inline,
+        ~reference=name,
+        ~opener=name ++ " =",
+        ~closer="",
+        ~separator="",
+        ~child=t => ("", child(Naming.called_applied(ctx, t))),
+        [def],
+      );
+    }
+  };
+};
+let make = (~settings, ~ctx, ty) => make(~settings, ~ctx, ty);

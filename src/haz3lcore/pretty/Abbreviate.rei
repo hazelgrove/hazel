@@ -35,3 +35,6 @@ let flat_ellipses: string;
 /* The drawer value with casts stripped and functions intact, if bounded. */
 let whole_value:
   (~show_implicit_quantifiers: bool, ~limit: int, Exp.t) => option(Exp.t);
+
+/* Whether to try one line of a type. Count occurrences up to the budget. */
+let small_type: (~limit: int, Typ.t) => bool;
