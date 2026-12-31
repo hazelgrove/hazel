@@ -146,6 +146,24 @@ let kinds_of_tag = List.map(~f=text_without_tag_ids);
 let tests = (
   "ContextInspector",
   [
+    test_case("built-in recursive aliases display as declarations", `Quick, () =>
+      List.iter(
+        [
+          ("JSON", "JSON"),
+          ("ColorValue", "ColorValue"),
+          ("Html", "Html(m)"),
+        ],
+        ~f=((name, head)) => {
+          let shown = render(TVarEntry(alias_entry("1", name)));
+          check(
+            bool,
+            shown,
+            true,
+            String.is_prefix(shown, ~prefix="type " ++ head ++ " = + "),
+          );
+        },
+      )
+    ),
     test_case(
       "a multi-binder recursive alias shows its head and its self-reference",
       `Quick,
