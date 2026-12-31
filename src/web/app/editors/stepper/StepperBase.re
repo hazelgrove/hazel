@@ -785,12 +785,28 @@ and Stepper: {
       | (Calculated(_), NewValue(_))
       | (Pending, OldValue(_) | NewValue(_)) => expr
       };
+    /* A new scope can change how the same expression is printed. Carry
+       the selection that anchors an open box through that change. */
+    let preserve =
+      switch (editor, expr) {
+      | (Calculated(old), OldValue(_)) when StepKind.has_open_box(step_kind) =>
+        Some(old.editor.state.zipper)
+      | _ => None
+      };
     let editor =
       editor
       |> {
         let.calc settings = settings
-        and.calc expr = expr;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        and.calc expr = expr
+        and.calc scope = ctx
+        and.calc _ana = ana;
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(
+             ~ctx=SemanticCtx.get_ctx(scope),
+             ~preserve?,
+             ~settings,
+             ~root=Exp,
+           );
       };
     let info_map =
       info_map
@@ -967,10 +983,10 @@ and Stepper: {
             |> List.map(~f=step => step |> EvaluatorStep.get_step_id)
           | _ => []
           };
-        let selected_exp =
+        let selected_id =
           switch (model.step_kind) {
           | MissingStep(m) =>
-            m.selected_exp |> Calc.get_saved_opt |> Option.join
+            m.selected_id |> Calc.get_saved_opt |> Option.join
           | _ => None
           };
         let refls =
@@ -1015,7 +1031,7 @@ and Stepper: {
               | Some(Here(_)) => true
               | _ => false
               },
-            ~selected_id=selected_exp |> Option.map(~f=Exp.rep_id),
+            ~selected_id,
             ~overlays=
               switch (model.step_kind) {
               | MissingStep(m)

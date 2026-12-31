@@ -214,7 +214,6 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -264,6 +263,8 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | Qualified(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => continue(rewrap(p.term))
     };
@@ -339,7 +340,7 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) => {
+    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
         ...t,
         term: Unknown(Hole(EmptyHole)),
       }
@@ -366,9 +367,10 @@ let form = (any: Any.t): Any.t => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => continue(rewrap(t.term))
     };
   };
@@ -396,6 +398,18 @@ let form = (any: Any.t): Any.t => {
         annotation: without_token(tp.annotation),
       })
     };
+
+  let hyp = (continue, h: Hyp.t): Hyp.t => {
+    let formed: Hyp.t = continue(h);
+    switch (h.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
 
   let mpat = (continue, mp: MPat.t): MPat.t => {
     let formed: MPat.t = continue(mp);
@@ -453,6 +467,7 @@ let form = (any: Any.t): Any.t => {
        ~f_typ=typ,
        ~f_tpat=tpat,
        ~f_mpat=mpat,
+       ~f_hyp=hyp,
        ~f_mod=mod_,
        ~f_sig=sig_,
        ~f_rul=rul,
@@ -476,8 +491,14 @@ let equal: Equality.equality = {
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)
     );
+  /* A nullary call and a call with the unit argument both carry
+     an empty tuple. Its flag is the spelling the printer keeps. */
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b));
+    Option.equal(String.equal, hole_token(a), hole_token(b))
+    && Bool.equal(
+         Id.is_nullary_ap_flag(a.ids),
+         Id.is_nullary_ap_flag(b.ids),
+       );
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

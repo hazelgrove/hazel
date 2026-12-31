@@ -2,8 +2,8 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* A builtin applied to labeled arguments, which statics rejects, stays
-   unapplied */
+/* A call with the wrong input shape remains unapplied, including
+   when the argument went through ?. */
 let stays_unapplied = (builtin, src) =>
   test_case(src, `Quick, () =>
     switch (parse_and_evaluate(src).term) {
@@ -72,6 +72,18 @@ module DeclaredTypes = {
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    stays_unapplied(
+      "project_labels",
+      {|let m : ? = {let a = 1; let b = 2} in project_labels(m, `a`)|},
+    ),
+    stays_unapplied(
+      "select_labels",
+      {|let m : ? = {let a = 1; let b = 2} in select_labels(m, `a`, `b`)|},
+    ),
+    stays_unapplied(
+      "omit_labels",
+      {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, `b`)|},
+    ),
     stays_unapplied(
       "group_by_label",
       {|group_by_label(table=[(a="x", b=1)], key=`a`)|},

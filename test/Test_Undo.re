@@ -396,7 +396,6 @@ let caches_dropped = (m: StepperView.Model.t): bool => {
       && pending(s.selected_id)
       && pending(s.selected_exp)
       && pending(s.full_exp)
-      && pending(s.assumptions)
       && pending(s.cached_env)
     | AxiomStep(s) => pending(s.next_exp)
     | AlgebriteStep(s) => pending(s.next_exp)

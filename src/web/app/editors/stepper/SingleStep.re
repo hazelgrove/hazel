@@ -27,10 +27,10 @@ type action'('step) =
 type focus'('step) =
   |;
 
-/* A step's label. The names it replaces are code. If they are too long for the
+/* A step's label. The names it binds are code. If they are too long for the
    line, they pop up over the steps below, on hover or keyboard focus. */
 let justification_view = (kind: Transition.step_kind) => {
-  let Transition.{ label, names, names_fit } =
+  let Transition.{ label, names, names_fit, heading } =
     Transition.stepper_justification(kind);
   let text = WebUtil.Node.text;
   switch (names) {
@@ -51,7 +51,7 @@ let justification_view = (kind: Transition.step_kind) => {
           div_c(
             "substitutions-popup",
             [
-              div_c("substitutions-label", [text("substituted")]),
+              div_c("substitutions-label", [text(heading)]),
               ...List.map(
                    ~f=x => div_c("substituted-var", [text(x)]),
                    names,

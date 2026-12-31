@@ -41,19 +41,27 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~preserve=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       )
       |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
-    seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
+    let zipper =
+      switch (preserve) {
+      | None => Zipper.unzip(seg)
+      | Some(before) => CaretPreserving.transform(before, _ => seg)
+      };
+    zipper |> Editor.Model.mk(~root) |> mk;
   };
 
   /* What an editor whose syntax was dropped holds until calculate rebuilds

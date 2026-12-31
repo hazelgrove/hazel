@@ -18,8 +18,10 @@ module Model: {
     t;
   let mk_from_exp:
     (
+      ~ctx: Language.Ctx.t,
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
+      ~preserve: Haz3lcore.Zipper.t=?,
       ~root: Haz3lcore.Sort.t,
       Language.Exp.t
     ) =>

@@ -268,15 +268,6 @@ let run_of = (result: Exp.t, tests: TestResults.t): SameResults.run => {
       )
     ),
 };
-let ids_of = (program: Exp.t): Id.Set.t => {
-  let ids = ref(Id.Set.empty);
-  let note = (continue, t: IdTagged.t(_)) => {
-    ids := List.fold(IdTagged.ids(t), ~init=ids^, ~f=Id.Set.add);
-    continue(t);
-  };
-  ignore(Exp.map_term(~f_exp=note, ~f_pat=note, program));
-  ids^;
-};
 let outcome_of = (c: CellEditor.Model.t): outcome => {
   value:
     switch (
@@ -295,7 +286,10 @@ let outcome_of = (c: CellEditor.Model.t): outcome => {
     EvalResult.Model.probe_results(c.result)
     |> Option.value(~default=Sample.Map.empty)
     |> Id.Map.filter_keys(
-         ~f=Id.Set.mem(ids_of(c.editor.statics.elaborated)),
+         ~f=
+           Id.Set.mem(
+             Test_Evaluator_Prelude.written_ids(c.editor.statics.elaborated),
+           ),
        ),
 };
 let same_samples = (program: Exp.t, a: Sample.Map.t, b: Sample.Map.t): bool =>
@@ -367,10 +361,20 @@ let zip_with = (what, f, a, b) =>
   | Unequal_lengths => ["other " ++ what]
   };
 
-/* But for the completion suggested at the caret, which calculate suggests anew
-   after what it takes for an edit, as an undo is. */
+/* Undo restores the text Tab would accept, including its absence after dismissal. */
+let same_offer = (kept, now) =>
+  Option.equal(
+    String.equal,
+    TyDi.get_unparsed_buffer(kept),
+    TyDi.get_unparsed_buffer(now),
+  );
+
 let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
-  let (kept, now) = (Buffer.buffer_clear(kept), Buffer.buffer_clear(now));
+  let offer = same_offer(kept, now);
+  let (kept, now) = (
+    Zipper.clear_unparsed_buffer(kept),
+    Zipper.clear_unparsed_buffer(now),
+  );
   let text = z =>
     Printer.of_segment(
       ~holes="?",
@@ -383,14 +387,15 @@ let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
     same
       ? []
       : [Printf.sprintf("%s: `%s`, not `%s`", what, show(now), show(kept))];
-  differs(
-    "selection",
-    /* An empty one has a direction, which clearing a suggestion resets. */
-    Selection.is_empty(kept.selection)
-    && Selection.is_empty(now.selection)
-    || Selection.equal(kept.selection, now.selection),
-    selected,
-  )
+  (offer ? [] : ["different inline suggestion"])
+  @ differs(
+      "selection",
+      /* An empty one has a direction, which clearing a suggestion resets. */
+      Selection.is_empty(kept.selection)
+      && Selection.is_empty(now.selection)
+      || Selection.equal(kept.selection, now.selection),
+      selected,
+    )
   @ differs(
       "program or the place in it",
       Relatives.equal(kept.relatives, now.relatives),
