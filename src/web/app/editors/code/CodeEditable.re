@@ -985,7 +985,8 @@ module View = {
             selected ? inject(Perform(Insert(text))) : Effect.Ignore
           ),
         ]
-      | _ => []
+      | ReadOnly
+      | Editable(_) => []
       };
     let overlays =
       incr_eval_deco
