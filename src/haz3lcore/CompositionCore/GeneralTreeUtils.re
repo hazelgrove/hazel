@@ -18,69 +18,15 @@ let subtree_of =
   let no_binding = () =>
     raise(
       Failure(
-        "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
+        "UNIMPLEMENTED_NODE_TYPE: Only let, theorem, type alias, and module expressions are currently supported as nodes",
       ),
     );
   let (pat, def, body) =
     switch (info) {
     | InfoExp({ user_term, _ }) =>
-      switch (Exp.term_of(user_term)) {
-      | Let(pat, def, body) => (
-          Pat.rep_id(pat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | TyAlias(tpat, def, body) => (
-          TPat.rep_id(tpat),
-          Typ.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | ModuleExp(mpat, def, body) => (
-          MPat.rep_id(mpat),
-          Exp.rep_id(def),
-          Exp.rep_id(body),
-        )
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | Theorem(_)
-      | Forall(_)
-      | FixF(_)
-      | Use(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Seq(_)
-      | Test(_)
-      | HintedTest(_)
-      | Filter(_)
-      | Closure(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Parens(_)
-      | Projector(_)
-      | Module(_) => no_binding()
+      switch (DefForm.binding_ids(user_term)) {
+      | Some(ids) => ids
+      | None => no_binding()
       }
     | InfoMod({ user_term: item, _ }) =>
       /* A module item has no body. An item is checked as part of its module. */
@@ -108,16 +54,24 @@ let subtree_of =
 /* Match names in the order they occur on the two sides of a pattern
    edit. A function definition also binds its arguments in the definition. */
 let pattern_bindings = (curr: Info.t): Binding.s => {
-  let p =
-    switch (curr) {
-    | InfoPat({ user_term: p, _ }) => p
-    | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
-    | _ => raise(Failure("Expected a value or module pattern"))
+  switch (curr) {
+  /* A theorem names a fact. It binds no value references to rewrite. */
+  | InfoHyp(_) => []
+  | _ =>
+    let p =
+      switch (curr) {
+      | InfoPat({ user_term: p, _ }) => p
+      | InfoMPat({ user_term: mp, _ }) => MPat.to_pat(mp)
+      | _ => raise(Failure("Expected a value or module pattern"))
+      };
+    switch (SugaredLet.detect(p)) {
+    | Some((f, args, _)) =>
+      List.concat_map(
+        [f, ...SugaredLet.value_params(args)],
+        ~f=Pat.bindings,
+      )
+    | None => Pat.bindings(p)
     };
-  switch (SugaredLet.detect(p)) {
-  | Some((f, args, _)) =>
-    List.concat_map([f, ...SugaredLet.value_params(args)], ~f=Pat.bindings)
-  | None => Pat.bindings(p)
   };
 };
 
