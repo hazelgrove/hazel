@@ -179,7 +179,10 @@ let folded_entry_or_label = (text: string): bool => {
     };
   let rec go = (before, tokens) =>
     switch (tokens) {
-    | [token, ...rest] when Token.is_projector_invoke(token) =>
+    | [token, ...rest]
+        when
+          Token.is_projector_invoke(token)
+          && !Triggers.is_refractor_trigger(token) =>
       List.mem([".", "+", "⧖"], before, ~equal=String.equal)
       || (
         switch (after(0, rest)) {
@@ -1262,6 +1265,7 @@ let probe_neighbours =
           local_disagreement(text, term, editor),
         );
       };
+      changed("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
       changed("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
       changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
     },
