@@ -87,23 +87,24 @@ module Model = {
         )
       | None => (id, [])
       };
-    let show = info => {
-      let (site, marks) = error_at(Info.id_of(info));
-      let hidden =
-        List.filter(
-          folded,
-          ~f=id => {
-            let (other, other_marks) = error_at(id);
-            !Id.equal(site, other)
-            || !List.equal(Poly.equal, marks, other_marks);
-          },
-        );
-      (Some(info), hidden);
+    let same_error = (id, other) => {
+      let (site, marks) = error_at(id);
+      let (other, other_marks) = error_at(other);
+      Id.equal(site, other) && List.equal(Poly.equal, marks, other_marks);
     };
+    let folded =
+      List.fold(folded, ~init=[], ~f=(kept, id) =>
+        List.exists(kept, ~f=same_error(id)) ? kept : [id, ...kept]
+      )
+      |> List.rev;
+    let show = info => (
+      Some(info),
+      List.filter(folded, ~f=id => !same_error(Info.id_of(info), id)),
+    );
     let show_error = id =>
       switch (Id.Map.find(info_map, id)) {
       | Some(info)
-          when Info.is_error(info) && List.mem(folded, id, ~equal=Id.equal) =>
+          when Info.is_error(info) && List.exists(folded, ~f=same_error(id)) =>
         show(info)
       | Some(_)
       | None => (inspected, folded)

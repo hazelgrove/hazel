@@ -893,6 +893,12 @@ let tests = (
         ["Expected a variable name in a signature"],
       )
     ),
+    test_case("a hidden error and its copy are one", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold(((Nope), Int)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
     test_case("two uses of the same unknown type are two errors", `Quick, () =>
       check_fold(
         {|let a : ¦^^fold((Nope, Nope)) = ? in a|},
