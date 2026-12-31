@@ -7012,17 +7012,23 @@ let negative_numbers = {
       ),
       QCheck_Util.arb_exp_full(~fuel, ~size, ()),
     );
+  let no_place = QuickAndSlow.aim("programs without a position for a number");
   QuickAndSlow.law(
+    ~aims=[no_place],
     ~quick=12,
     ~count=600,
     ~slow_cases=cases(~fuel=5, ~size=10),
     "a negative number keeps its minus wherever it stands",
     cases(~fuel=2, ~size=5),
     ((n, (place, use), program)) => {
+      let program = QCheck_Util.for_printing(program);
       open IdTagged.FreshGrammar;
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
-      QCheck.assume(places > 0);
+      /* The root alone may be a deferral. It must keep its argument slot. */
+      if (places == 0) {
+        QuickAndSlow.discard(no_place);
+      };
       let at = place mod places;
       List.for_all(written, ~f=((name, print)) =>
         negative_number_keeps_its_minus(print, program, ~at, ~use, n)
@@ -7075,7 +7081,8 @@ let arb_projected: QCheck.arbitrary(Exp.t) =
   QCheck.oneof([
     QCheck_Util.arb_exp_full(~fuel=0, ~size=0, ()),
     QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
-  ]);
+  ])
+  |> QCheck.map(QCheck_Util.for_printing);
 
 /* The names that the text binds with `module`. */
 let module_names = (text: string): list(string) =>

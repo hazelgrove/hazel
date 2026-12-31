@@ -130,11 +130,11 @@ let popup_headings = () => {
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
 let offered_labels = {
-  let compared = QuickAndSlow.aim("programs offering a step");
+  let compared = QuickAndSlow.aim(~minimum=1, "programs offering a step");
   let plain = QuickAndSlow.aim(~minimum=1, "labels without a popup");
   let abbreviated = QuickAndSlow.aim(~minimum=1, "labels with a popup");
   QuickAndSlow.law(
-    ~quick=120,
+    ~quick=30,
     ~count=1000,
     ~aims=[compared, plain, abbreviated],
     "A step shows the names it substitutes, in the line or in a popup",

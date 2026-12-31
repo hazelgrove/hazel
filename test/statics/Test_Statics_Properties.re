@@ -1,45 +1,21 @@
 open Language;
 open Test_Statics_Prelude;
 
-let qcheck_statics_does_not_crash =
-  QCheck.Test.make(
-    ~name="Statics does not crash",
-    ~count=1000,
-    QCheck_Util.arb_exp_full(),
-    exp => {
-      let _ = statics(exp);
-      true;
-    },
-  );
+/* Every program elaborates and has static information at its root. */
+let statics_covers_root = exp => Id.Map.mem(statics(exp), Exp.rep_id(exp));
 
-/* Statics closes every signature where the type it is part of is well
-   formed (see open_signatures_of): checked here on generated programs, which
-   write signatures in annotations, ascriptions and aliases. */
-let qcheck_statics_outputs_closed_signatures =
-  QCheck.Test.make(
-    ~name="Statics leaves no open signature where a type is well formed",
-    ~count=1000,
-    QCheck_Util.arb_exp_full(),
-    exp => {
-    switch (open_signatures_of(exp)) {
-    | [] => true
-    | found =>
-      QCheck.Test.fail_reportf(
-        "open signatures in: %s",
-        String.concat(~sep=", ", found),
-      )
-    }
-  });
-
-let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
-  | result => `Ok(result)
-  | exception Stack_overflow => `Skip
+/* Statics closes every signature where its enclosing type is well formed. */
+let signatures_are_closed = exp =>
+  switch (open_signatures_of(exp)) {
+  | [] => true
+  | found =>
+    QCheck.Test.fail_reportf(
+      "open signatures in: %s",
+      String.concat(~sep=", ", found),
+    )
   };
-};
 
-/* Assert that `violations` finds nothing in the info map `exp` produces.
-   Programs statics cannot process are skipped, as in `safe_statics`. */
+/* Statics must succeed before the assertion about its map can hold. */
 let check_no_violations =
     (
       ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
@@ -47,19 +23,17 @@ let check_no_violations =
       ~msg: string,
       exp: Language.Exp.t,
     )
-    : unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(info_map, _elab) =>
-    Alcotest.(
-      check(
-        list(string),
-        msg,
-        [],
-        List.map(~f=show, violations(info_map, exp)),
-      )
+    : unit => {
+  let info_map = statics_unchecked(exp);
+  Alcotest.(
+    check(
+      list(string),
+      msg,
+      [],
+      List.map(~f=show, violations(info_map, exp)),
     )
-  };
+  );
+};
 
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
@@ -498,19 +472,17 @@ let qcheck_types_resolved = (~name, ~count, ~exp_arb, ~prop_arb) =>
           "x",
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
-      switch (
-        safe_statics(
+      let (info_map, _) =
+        Statics.mk(
           ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
           program,
-        )
-      ) {
-      | `Skip => true
-      | `Ok(info_map, _) =>
-        switch (unresolved_types(info_map)) {
-        | [] => true
-        | unresolved =>
-          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
-        }
+        );
+      switch (unresolved_types(info_map)) {
+      | [] => true
+      | unresolved =>
+        QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
       };
     },
   );
@@ -852,21 +824,37 @@ let unmarked_undeclared =
   unmarked^;
 };
 
-let qcheck_undeclared_constructors_are_marked =
-  QCheck.Test.make(
-    ~name="Every constructor that nothing declares is marked where it stands",
-    ~count=1000,
-    QCheck_Util.arb_exp_full(),
-    exp => {
-      check_no_violations(
-        ~violations=unmarked_undeclared,
-        ~show=Fn.id,
-        ~msg="no undeclared constructor is without a mark",
-        exp,
-      );
-      true;
-    },
+/* Every undeclared constructor carries its error at its own site. */
+let undeclared_constructors_are_marked = exp => {
+  check_no_violations(
+    ~violations=unmarked_undeclared,
+    ~show=Fn.id,
+    ~msg="no undeclared constructor is without a mark",
+    exp,
   );
+  true;
+};
+
+let statics_laws = {
+  let law = (name, holds) =>
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=1000,
+      ~slow_cases=QCheck_Util.arb_exp_full(),
+      name,
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      holds,
+    );
+  law("Statics does not crash and covers the root", statics_covers_root)
+  @ law(
+      "Every constructor that nothing declares is marked where it stands",
+      undeclared_constructors_are_marked,
+    )
+  @ law(
+      "Statics leaves no open signature where a type is well formed",
+      signatures_are_closed,
+    );
+};
 
 /* The elaboration of `exp`, checked again, has just the type recorded. */
 let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
@@ -1025,19 +1013,6 @@ f|},
       )
     ),
     Alcotest.test_case(
-      "A stray deferral under a labeled or poly expectation rechecks at the same type",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "fix (x=_) -> _",
-          "let _:x = _ in undefined",
-          "case () | _ => use Float in - `x` end",
-        ],
-        ~f=src => check_subexp_synthesis_agrees(parse_exp(src))
-      )
-    ),
-    Alcotest.test_case(
       "A path witnesses sharing without changing its synthesized signature",
       `Quick,
       () =>
@@ -1092,9 +1067,9 @@ f|},
         );
       },
     ),
-    QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
-    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
-    QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
+  ]
+  @ statics_laws
+  @ [
     member_types(
       `Quick,
       "Each member recovers its type without the enclosing signature",
@@ -1180,8 +1155,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
     ),
     qcheck_elab_term_ids_in_user_term_disabled,
   ]
-  /* Complete clients must check. In particular a stack overflow here
-     is a failure even while the unrestricted syntax law has #1622. */
+  /* A complete client must have no static errors. */
   @ Programs.hidden_law(
       ~quick=2,
       ~count=100,

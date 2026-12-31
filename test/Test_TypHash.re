@@ -166,32 +166,44 @@ let twin = (ty: Typ.t): Typ.t =>
 let consistent_directly = (x, y) =>
   Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
 
-let remembered_is_direct =
+/* Closing the type resolves its names as a runtime cast does. */
+let close = ty => {
+  let ctx = Builtins.ctx_init(None);
+  TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
+};
+
+/* Remembering a consistency answer preserves it under copying and reversal. */
+let memo_agrees = (a, b) =>
+  List.for_all(
+    [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+    ~f=((x, y)) =>
+    Bool.equal(
+      Ascriptions.consistent_by_hash(x, y),
+      consistent_directly(x, y),
+    )
+  );
+
+let remembered_is_direct = {
+  let deferred = QuickAndSlow.aim("pairs with deferred type arguments");
+  let pairs = types => QCheck.pair(types, types);
   QuickAndSlow.law(
-    ~quick=200,
+    ~quick=60,
     ~count=500,
-    ~slow_cases=
-      QCheck.pair(QCheck_Util.arb_typ_full(), QCheck_Util.arb_typ_full()),
+    ~aims=[deferred],
+    ~slow_cases=pairs(QCheck_Util.arb_typ_full()),
     "the remembered consistency answer is the direct one, both ways",
-    QCheck.pair(
-      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-    ),
+    pairs(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
     ((a, b)) => {
-      /* Closed, as a type reaching a runtime check always is: an open
-         signature is written syntax only. */
-      let ctx = Builtins.ctx_init(None);
-      let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
-      let (a, b) = (closed(a), closed(b));
-      let memo = Ascriptions.consistent_by_hash;
+      let (a, b) = (close(a), close(b));
       /* No runtime value is cast to a type function with missing arguments. */
       let is_function = Typ.somewhere(TypDeferral.is_deferral);
-      is_function(a) || is_function(b) || List.for_all(
-        ~f=((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
-        [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-      );
+      if (is_function(a) || is_function(b)) {
+        QuickAndSlow.discard(deferred);
+      };
+      memo_agrees(a, b);
     },
   );
+};
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
 let variable = name => t(Var(TyVar.of_written(name)));

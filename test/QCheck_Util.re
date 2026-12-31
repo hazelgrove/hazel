@@ -31,6 +31,19 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
+/* Two readings of one text, up to parentheses and projectors. Nothing was
+   printed in between, so this is stricter than `same_term`, which takes any
+   two type holes, constructor types or function names to be equal. */
+let same_reading: (Exp.t, Exp.t) => bool =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  ).
+    exp;
+
 /* Strip forms that Menhir intentionally leaves to the editor's parser
    (Invalid tokens in any sort, and `test`/`hint` inside a `hint`), replacing
    them with empty holes. Shared by Test_Menhir and Test_MenhirFuzz. */
@@ -106,9 +119,61 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
   );
 };
 
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          /* A head with no outer annotation can take the parameter here. */
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        /* A bare or ascribed name already has its parameters in order. */
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
+    ~f_label=
+      (continue, l) =>
+        switch (l.term) {
+        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
+          let field =
+            Conversion.Exp.of_core(
+              Grammar.map_exp_annotation(_ => false, field),
+            );
+          let dot =
+            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
+            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+          switch (dot.term) {
+          | Dot(_, l) => l
+          /* Keep the original label if conversion did not make a dot. */
+          | _ => l
+          };
+        /* Keep the rest of the label syntax, including its holes. */
+        | _ => continue(l)
+        },
+    e,
+  );
+
 let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> for_printing
   |> Exp.map_term(~f_exp=strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
@@ -214,6 +279,14 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* The sized draws for binding laws can force repeated identifiers. */
+let sized = (~minimal_idents, arb: arbitrary('a)) =>
+  minimal_idents ? set_gen(AST.with_minimal_names(arb.gen), arb) : arb;
+let arb_exp = (~minimal_idents, size) =>
+  sized(~minimal_idents, arb_exp_full(~size, ~fuel=2, ()));
+let arb_typ = (~minimal_idents, size) =>
+  sized(~minimal_idents, arb_typ_full(~size, ~fuel=2, ()));
 
 /* The core grammar also has terms that cannot be printed or parsed. For
    structural laws, extend the full generators with these and with roots of

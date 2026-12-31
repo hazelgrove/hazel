@@ -228,6 +228,8 @@ let gen_constructor_ident: QCheck.Gen.t(string);
 let gen_ident: QCheck.Gen.t(string);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
+/* Use just the two common names per sort for this draw. */
+let with_minimal_names: QCheck.Gen.t('a) => QCheck.Gen.t('a);
 let gen_module_path: QCheck.Gen.t(typ);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);

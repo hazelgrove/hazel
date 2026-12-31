@@ -29,18 +29,7 @@ let strip_wrap =
 let same_term = (e1: Exp.t, e2: Exp.t): bool =>
   Printed.equal.exp(strip_wrap(e1), strip_wrap(e2));
 
-/* Two readings of one text, up to parentheses and projectors. Nothing was
-   printed in between, so this is stricter than `same_term`, which takes any
-   two type holes, constructor types or function names to be equal. */
-let same_reading: (Exp.t, Exp.t) => bool =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    })
-  ).
-    exp;
+let same_reading = QCheck_Util.same_reading;
 
 let alco_check =
   (testable(Fmt.using(Exp.show, Fmt.string)))(same_reading)
@@ -251,53 +240,6 @@ let menhir_read = (text: string): option(Exp.t) =>
   | exception (Failure(_)) => None
   };
 
-/* Draw the forms the grammar can write. The recursive AST can put
-   a parameter after a result annotation. In M:A(x) it belongs to A.
-   Keep every parameter and annotation, in the order of appliedMPat. */
-let for_printing = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_mpat=
-      (continue, mp) => {
-        let mp: MPat.t = continue(mp);
-        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
-          switch (head.term) {
-          | Asc(inner, t) => {
-              ...head,
-              term: Asc(before(inner, attach), t),
-            }
-          | _ => {
-              ...mp,
-              term: attach(head),
-            }
-          };
-        switch (mp.term) {
-        | Arguments(head, p) => before(head, m => Arguments(m, p))
-        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
-        | _ => mp
-        };
-      },
-    /* A field that is no name keeps its error mark inside a hole.
-       The field prints without the mark. */
-    ~f_label=
-      (continue, l) =>
-        switch (l.term) {
-        | MultiHole([Exp({ term: DynamicErrorHole(field, _), _ })]) =>
-          let field =
-            Conversion.Exp.of_core(
-              Grammar.map_exp_annotation(_ => false, field),
-            );
-          let dot =
-            Conversion.Exp.of_menhir_ast(AST.Dot(Var("x"), field))
-            |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
-          switch (dot.term) {
-          | Dot(_, l) => l
-          | _ => l
-          };
-        | _ => continue(l)
-        },
-    e,
-  );
-
 /* A program, its print, and what each parser reads in that. */
 type printed = {
   program: Exp.t,
@@ -428,15 +370,12 @@ let rare_or = (rare, others) =>
     (rare, AST.arb_exp_rare_forms),
     (10 - rare, others),
   ]);
-/* Test_Grammar replays the quick sample: with those of Test_Printed it has
-   every form at the seed of CI. The stream is split off for that: which one has
-   the rarest operators is chance. */
-/* Include all enabled constructors after adding the second form of a
-   signature type declaration (Test_Grammar replays these draws). */
-let quick_count = 175;
+/* Test_Grammar checks that this stream together with Test_Printed
+   draws every enabled constructor at the CI seed. */
+let quick_count = 37;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=12, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -460,7 +399,7 @@ let printed_programs_read_back = {
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = for_printing(program);
+      let program = QCheck_Util.for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);

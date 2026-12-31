@@ -21,28 +21,28 @@ let statics = term =>
     ),
   );
 
+/* Every node with static information has an explanation that renders. */
+let explains_every_node = exp => {
+  let map = statics(exp);
+  Id.Map.iter(map, ~f=(info: Info.t) =>
+    ignore(
+      ET.color_map_of(
+        ~globals,
+        ET.decide(~docs, ~indicated=None, Some(info)),
+      ),
+    )
+  );
+  Id.Map.mem(map, Exp.rep_id(exp));
+};
+
 let qcheck_explainthis_does_not_crash =
-  QCheck.Test.make(
-    ~name="ExplainThis.decide does not crash",
+  QuickAndSlow.law(
+    ~quick=10,
     ~count=1000,
-    QCheck_Util.arb_exp_full(),
-    exp => {
-      /* ExplainThis must not raise for any sub-term it is asked to document.
-         The color map is harvested too, since that is where the explanation's
-         markdown is parsed. */
-      Id.Map.iter(
-        statics(exp),
-        ~f=(info: Info.t) => {
-          let _ =
-            ET.color_map_of(
-              ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
-            );
-          ();
-        },
-      );
-      true;
-    },
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "ExplainThis.decide does not crash",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+    explains_every_node,
   );
 
 /* The ExplainThis section title and the cursor inspector label both come
@@ -2016,7 +2016,9 @@ let tests = (
         )
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+  ]
+  @ qcheck_explainthis_does_not_crash
+  @ [
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
       `Quick,

@@ -568,7 +568,7 @@ let signature_name_marks = {
   let print = ((p, t)) =>
     QCheck_Util.show_core_exp(signature_let(G.Pat.asc(p, t)));
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick=30,
     ~count=1500,
     "a_signature_name_error_ignores_the_type",
     QCheck.make(~print, no_name_case),

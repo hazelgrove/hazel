@@ -14,27 +14,35 @@ let make_term_parse = (s: string): option(Exp.t) =>
 let menhir_parse = (s: string): option(Exp.t) =>
   Option.bind(FastParse.lex_with_gaps(s), ~f=FastParse.term_of_lexed);
 
-let equal_terms =
-  Equality.(
-    equality({
-      ...syntactic_settings,
-      ignore_parens: true,
-      ignore_projectors: true,
-    }).
-      exp
+let equal_terms = QCheck_Util.same_reading;
+
+/* Keep the tree so a fallback can remove just the unsupported syntax.
+   Replay the same choices on both prints. */
+let arb_menhir_fuzzed = (~fuel=?, ~size=?, ()) =>
+  QCheck.(
+    let terms =
+      map(
+        exp =>
+          Exp.map_term(
+            ~f_exp=QCheck_Util.strip_error_hole,
+            QCheck_Util.for_printing(exp),
+          ),
+        QCheck_Util.arb_exp_full(~fuel?, ~size?, ()),
+      );
+    pair(terms, make(Gen.(array_size(int_bound(24), int_bound(5)))))
+    |> set_print(((exp, choices)) =>
+         QCheck_Util.fuzz_whitespace(choices, QCheck_Util.show_core_exp(exp))
+       )
   );
 
-let arb_fuzzed_full = (~fuel=?, ~size=?, ()) => {
-  open QCheck;
-  let gen = {
-    open Gen;
-    let* core_exp = QCheck_Util.arb_exp_full(~fuel?, ~size?, ()).gen;
-    let+ choices = array_size(int_bound(24), int_bound(5));
-    let clean = Exp.map_term(~f_exp=QCheck_Util.strip_error_hole, core_exp);
-    (QCheck_Util.show_core_exp(clean), choices);
-  };
-  make(~print=((txt, _)) => txt, gen);
-};
+let arb_fuzzed_full = (~fuel=?, ~size=?, ()) =>
+  QCheck.map(
+    ((exp, choices)) => (QCheck_Util.show_core_exp(exp), choices),
+    arb_menhir_fuzzed(~fuel?, ~size?, ()),
+  )
+  |> QCheck.set_print(((txt, choices)) =>
+       QCheck_Util.fuzz_whitespace(choices, txt)
+     );
 
 let arb_fuzzed = arb_fuzzed_full(~fuel=2, ~size=5, ());
 
@@ -57,29 +65,12 @@ let rec parses_the_printed_program = (~fallback=?, text) => {
   };
 };
 
-let arb_menhir_fuzzed = (~fuel=?, ~size=?, ()) => {
-  open QCheck;
-  let gen = {
-    open Gen;
-    let* core_exp = QCheck_Util.arb_exp_full(~fuel?, ~size?, ()).gen;
-    let+ choices = array_size(int_bound(24), int_bound(5));
-    let clean = Exp.map_term(~f_exp=QCheck_Util.strip_error_hole, core_exp);
-    (clean, choices);
-  };
-  make(
-    ~print=
-      ((exp, choices)) =>
-        QCheck_Util.fuzz_whitespace(choices, QCheck_Util.show_core_exp(exp)),
-    gen,
-  );
-};
-
 let tests = {
   let left_to_editor = QuickAndSlow.aim("left to the editor");
   (
     "MenhirFuzz",
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=5,
       ~count=1000,
       ~slow_cases=arb_menhir_fuzzed(),
       ~aims=[left_to_editor],

@@ -42,20 +42,24 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (~on_limit=?, ~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
+    ~on_limit?,
     ~on_compared?,
     runs,
   );
 
 let edit_law =
     (~quick, ~count, ~slow_programs=?, ~require_comparison, programs, name) => {
-  let compared = QuickAndSlow.aim("compared at least one edit or replay");
+  let limited = QuickAndSlow.aim("runs stopped at the step limit");
+  let compared =
+    QuickAndSlow.aim(~minimum=1, "compared at least one edit or replay");
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -98,7 +102,17 @@ let edit_law =
     ~quick,
     ~count,
     ~slow_cases=?Option.map(slow_programs, ~f=cases),
-    ~aims=[compared, changed, reused, left_out, no_rules, tested, hinted, repeated],
+    ~aims=[
+      limited,
+      compared,
+      changed,
+      reused,
+      left_out,
+      no_rules,
+      tested,
+      hinted,
+      repeated,
+    ],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     cases(programs),
@@ -122,6 +136,7 @@ let edit_law =
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
+        ~on_limit=() => QuickAndSlow.reach(limited),
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,

@@ -5,8 +5,10 @@ open Poly;
 
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
-let qcheck_evaluator_does_not_crash_test =
+let qcheck_evaluator_does_not_crash_test = {
+  let limited = QuickAndSlow.aim("evaluations reaching the step limit");
   QuickAndSlow.law(
+    ~aims=[limited],
     ~quick=30,
     ~count=1000,
     ~slow_cases=QCheck_Util.arb_exp_full(),
@@ -22,11 +24,15 @@ let qcheck_evaluator_does_not_crash_test =
           elab,
         )
       ) {
-      | LimitedCompleted(_)
-      | StepLimitExceeded => true
+      | LimitedCompleted(_) => true
+      /* Arbitrary expressions can diverge. A clean stop is a result. */
+      | StepLimitExceeded =>
+        QuickAndSlow.reach(limited);
+        true;
       };
     },
   );
+};
 
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
@@ -465,7 +471,8 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
    forms run out of steps there is nothing to compare, which
    `require_comparison` makes a failure too. */
 let check_pattern_equivalence =
-    (~require_comparison: bool, e: Exp.t, typ: Typ.t): unit => {
+    (~on_limit=() => (), ~require_comparison: bool, e: Exp.t, typ: Typ.t)
+    : unit => {
   let { ascription, let_form, ascription_result, let_result } =
     evaluate_pattern_equivalence(e, typ);
   let inputs =
@@ -486,9 +493,10 @@ let check_pattern_equivalence =
       let_value,
     )
   | (StepLimitExceeded, StepLimitExceeded) =>
+    on_limit();
     if (require_comparison) {
       failf("%s both exceeded the step limit: nothing was compared", inputs);
-    }
+    };
   | (LimitedCompleted(_), StepLimitExceeded) =>
     failf(
       "%s: the let form exceeded the step limit the ascription completed within",
@@ -517,9 +525,13 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
   | Definition(_) => false
   };
 
-let qcheck_pattern_equivalence_test =
+let qcheck_pattern_equivalence_test = {
+  let quantified = QuickAndSlow.aim("annotations generalized only by let");
+  let limited = QuickAndSlow.aim("both evaluations reached their limit");
   QuickAndSlow.law(
+    ~quick=10,
     ~count=1000,
+    ~aims=[quantified, limited],
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(), QCheck_Util.arb_typ_full()),
     "Pattern equivalence",
@@ -528,12 +540,20 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ),
     ((e, typ)) => {
-      if (!is_quantified_by_let(typ)) {
-        check_pattern_equivalence(~require_comparison=false, e, typ);
+      /* Generalization changes the meaning of the annotation. */
+      if (is_quantified_by_let(typ)) {
+        QuickAndSlow.discard(quantified);
       };
+      check_pattern_equivalence(
+        ~on_limit=() => QuickAndSlow.discard(limited),
+        ~require_comparison=false,
+        e,
+        typ,
+      );
       true;
     },
   );
+};
 
 /* #3339: the definition is function-shaped and mentions `x`, so a let binding
    `x` itself would capture it and loop. */
@@ -907,53 +927,40 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
+      ~on_limit=() => (),
       /* Adjacent programs, the elaboration and state actually compared. */
       ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
     )
     : unit => {
   let no_comparison = no_comparison(~require_comparison);
-  /* Only swallow known-benign static/dynamic failures so real
-   * incremental-eval disagreements surface as clean failures. */
-  let try_eval = (~prev=?, eval_info, elab) =>
-    try(Some(eval_limited(~prev?, ~eval_info, ~step_limit, elab))) {
-    | Failure(msg)
-        when
-          List.exists(
-            ~f=(==)(msg),
-            ["type application in dynamics", "Type meet of ap"],
-          ) =>
-      None
-    };
-  /* Not around the check of the entries, whose failure is one. */
-  let try_statics = (probes, exp) =>
-    switch (statics_with_probes(~check_entries=false, probes, exp)) {
-    | exception _ => None
-    | (info_map, elab) =>
-      ProgramEntries.check_in_full_run(exp);
-      Some((eval_info_with_probes(probes, exp, info_map), elab));
-    };
   /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
     | [(probes, exp), ...rest] =>
-      switch (try_statics(probes, exp), prev) {
-      | (None, _) => no_comparison("the program did not pass statics")
-      | (Some((eval_info, elab)), None) =>
-        switch (try_eval(eval_info, elab)) {
-        | Some(StepLimitExceeded) when may_diverge => QCheck.assume_fail()
-        | None
-        | Some(StepLimitExceeded) =>
+      let (info_map, elab) =
+        statics_with_probes(~check_entries=false, probes, exp);
+      ProgramEntries.check_in_full_run(exp);
+      let eval_info = eval_info_with_probes(probes, exp, info_map);
+      let evaluate = (~prev=?, ()) =>
+        eval_limited(~prev?, ~eval_info, ~step_limit, elab);
+      switch (prev) {
+      | None =>
+        switch (evaluate()) {
+        | StepLimitExceeded when may_diverge =>
+          on_limit();
+          QCheck.assume_fail();
+        | StepLimitExceeded =>
           no_comparison("the unedited program did not evaluate to a result")
-        | Some(LimitedCompleted((_, state))) =>
+        | LimitedCompleted((_, state)) =>
           go(~prev=Some((exp, state.incr_eval)), rest)
         }
-      | (Some((eval_info, elab)), Some((before, prev))) =>
-        switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
+      | Some((before, prev)) =>
+        switch (evaluate(), evaluate(~prev, ())) {
         | (
-            Some(LimitedCompleted((_, state_fresh) as fresh)),
-            Some(LimitedCompleted((_, state_incr) as incremental)),
+            LimitedCompleted((_, state_fresh) as fresh),
+            LimitedCompleted((_, state_incr) as incremental),
           ) =>
           Option.iter(compared, ~f=incr);
           let ids = written_ids(exp);
@@ -975,16 +982,15 @@ let check_incremental_runs =
           );
           on_compared(before, exp, elab, state_incr);
           go(~prev=Some((exp, state_incr.incr_eval)), rest);
-        | (Some(StepLimitExceeded), Some(StepLimitExceeded))
-            when may_diverge =>
-          ()
-        | (None | Some(StepLimitExceeded), _)
-        | (_, None | Some(StepLimitExceeded)) =>
-          no_comparison(
-            "the edited program did not evaluate to a result both ways",
-          )
+        | (StepLimitExceeded, StepLimitExceeded) when may_diverge =>
+          on_limit()
+        | (StepLimitExceeded, StepLimitExceeded) =>
+          no_comparison("neither evaluation finished after the edit")
+        | (StepLimitExceeded, LimitedCompleted(_))
+        | (LimitedCompleted(_), StepLimitExceeded) =>
+          failf("%s: only one evaluation finished after the edit", msg)
         }
-      }
+      };
     };
   go(~prev=None, runs);
 };

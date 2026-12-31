@@ -173,10 +173,17 @@ let gen_float_literal: QCheck.Gen.t(float) =
 /* Names for the derived generators. At least half are one name and a sixth
  * a second (a fresh name can also be one of them), so binders and their uses
  * often meet; the rest are fresh. */
-let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) =>
-  QCheck.Gen.(
-    oneof_weighted([(3, pure(first)), (1, pure(second)), (2, fresh)])
-  );
+let minimal_names = ref(false);
+let with_minimal_names = (draw, st) =>
+  Core.Ref.set_temporarily(minimal_names, true, ~f=() => draw(st));
+
+let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) => {
+  open QCheck.Gen;
+  let names =
+    oneof_weighted([(3, pure(first)), (1, pure(second)), (2, fresh)]);
+  let short = oneof_list([first, second]);
+  st => minimal_names^ ? short(st) : names(st);
+};
 
 module Var = {
   let gen = gen_name(~first="x", ~second="y", gen_ident);
@@ -663,7 +670,47 @@ let gen_full =
   (~size=default_ppx_size, ~fuel=full_fuel, ()) =>
     with_ppx_size(size, st => tree(fuel, st));
 };
-let gen_typ_full = gen_full(gen_typ_sized);
+let gen_module_path = {
+  open QCheck.Gen;
+  let* head = oneof_list(["make", "M", "Make"]);
+  let* ty =
+    oneof_list([
+      IntType,
+      BoolType,
+      UnknownType(EmptyHole),
+      ArrayType(IntType),
+    ]);
+  let* n = int_bound(10);
+  let* arg =
+    oneof_list([
+      PathLiteral(Int(Bigint.of_int(n))),
+      PathLiteral(Bool(n > 4)),
+      PathLiteral(String("abc")),
+      PathLiteral(Float(1.5)),
+      TypVar("A"),
+      PathAsc(TypVar("N"), TypVar("Ord")),
+    ]);
+  let f = PathInst(TypVar(head), ty);
+  let+ p =
+    oneof_list([
+      f,
+      ModuleProjection(f, LabelType("Inner")),
+      TypParamAp(f, arg),
+      TypParamAp(TypVar(head), arg),
+    ]);
+  ModuleProjection(p, LabelType("T"));
+};
+
+/* A path's literals, instantiations and ascriptions only make sense
+   inside a projection. Draw the whole path in one go. */
+let gen_typ_full = {
+  let general = gen_full(gen_typ_sized);
+  (~size=?, ~fuel=full_fuel, ()) => {
+    let typ = general(~size?, ~fuel, ());
+    fuel < 2
+      ? typ : QCheck.Gen.oneof_weighted([(15, typ), (1, gen_module_path)]);
+  };
+};
 let gen_pat_full = gen_full(gen_pat_sized);
 /* Exercise both sorts of item without spending the first level of
    fuel reaching the enclosing module or signature. */
@@ -710,6 +757,7 @@ let gen_exp_mixed = after_angle => {
       (10, all(~size?, ~fuel?, ())),
       (1, after_angle(Var.gen, Label.gen)),
       (2, signature),
+      (1, QCheck.Gen.map(path => Asc(Var("x"), path), gen_module_path)),
       (2, gen_module_member(~size=2, ~fuel=2, ())),
     ]);
 };
@@ -778,37 +826,6 @@ let gen_exp_rare_forms =
  * gen_<t>_sized and arb_<t>_sized, which draw from the shared size budget
  * without resetting it. AST.rei hides them: use arb_exp_full and
  * arb_typ_full. */
-
-let gen_module_path = {
-  open QCheck.Gen;
-  let* head = oneof_list(["make", "M", "Make"]);
-  let* ty =
-    oneof_list([
-      IntType,
-      BoolType,
-      UnknownType(EmptyHole),
-      ArrayType(IntType),
-    ]);
-  let* n = int_bound(10);
-  let* arg =
-    oneof_list([
-      PathLiteral(Int(Bigint.of_int(n))),
-      PathLiteral(Bool(n > 4)),
-      PathLiteral(String("abc")),
-      PathLiteral(Float(1.5)),
-      TypVar("A"),
-      PathAsc(TypVar("N"), TypVar("Ord")),
-    ]);
-  let f = PathInst(TypVar(head), ty);
-  let+ p =
-    oneof_list([
-      f,
-      ModuleProjection(f, LabelType("Inner")),
-      TypParamAp(f, arg),
-      TypParamAp(TypVar(head), arg),
-    ]);
-  ModuleProjection(p, LabelType("T"));
-};
 
 /* Shrinks a string by dropping whole grapheme clusters, so a shrink never
    splits what a user sees as one character (an emoji ZWJ sequence, say). */

@@ -699,7 +699,9 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | DrvQuote(_)
   | Forall(_) => Around
   /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
-  | EmptyHole => Around
+  | EmptyHole
+  /* Outside an application a deferral elaborates to an empty hole. */
+  | Deferral(OutsideAp) => Around
   /* A constructor that is not applied has a `poly` type, its schema, and gets a
      `typfun` only where that is not the expected one: `None` is a
      `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
@@ -750,11 +752,9 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* A test is never a `poly`, but under a `typfun` it would not be run. */
   | Test(_)
   | HintedTest(_) => Inside([Exp(e)])
-  /* no terms of their own, but parts of a tuple or an application; a deferral
-     outside an application elaborates to a hole and is wrapped like one */
+  /* no terms of their own, but parts of a tuple or an application */
   | LabelLit(_)
   | Deferral(InAp | InApNth(_)) => Inside([])
-  | Deferral(OutsideAp) => Around
   };
 
 /* An implicit `typfun` around [e]. [depth] counts the implicit `typfun`s
