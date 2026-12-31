@@ -89,8 +89,7 @@ let ident_or_keyword = function
    takes it for: `Ćtr` is a constructor, and a word with U+00A0 no name. *)
 let name ~ascii word =
   let open Language.Token in
-  if String.equal word Language.BaseAtom.dynamic_token then DYNAMIC_TYPE
-  else if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
+  if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
   else if is_livelit word then LIVELIT_IDENT word
   else if is_unqualified_var word then IDENT word
   else if is_ctr word then CONSTRUCTOR_IDENT word
@@ -333,7 +332,10 @@ rule raw_token =
     | "poly" {POLY}
     | "rec" {REC}
     | identifier as i { name i ~ascii:ident_or_keyword }
-    | constructor_ident as i { name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i) }
+    | constructor_ident as i {
+        if String.equal i Language.BaseAtom.dynamic_token then DYNAMIC_TYPE
+        else name i ~ascii:(fun i -> CONSTRUCTOR_IDENT i)
+      }
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 
