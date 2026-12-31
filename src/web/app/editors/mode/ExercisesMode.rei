@@ -81,8 +81,11 @@ module Store: {
   /* Saves what went off screen or changed there when `from` became the
      given model. */
   let save_left: (~from: Model.t, Model.t) => unit;
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type exercise_export = Model.persistent;
+  /* Read the keys before decoding answers so both import and grading can
+     identify an unreadable exercise. */
+  [@deriving sexp]
+  type exercise_export = Model.entries(Sexplib.Sexp.t);
+  let decode_exercise: Sexplib.Sexp.t => option(Model.persistent_exercise);
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
   let import:

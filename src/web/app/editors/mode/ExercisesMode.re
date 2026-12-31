@@ -241,8 +241,10 @@ module Store = {
     )
     |> List.iter(~f=save_exercise);
 
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type exercise_export = Model.persistent;
+  /* Read the keys before decoding answers so both import and grading can
+     identify an unreadable exercise. */
+  [@deriving sexp]
+  type exercise_export = Model.entries(Sexplib.Sexp.t);
 
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreExerciseKey.load();
@@ -296,21 +298,21 @@ module Store = {
           ExerciseSettings.exercises,
         ),
     }
-    |> sexp_of_exercise_export
+    |> Model.sexp_of_persistent
     |> Sexplib.Sexp.to_string;
   };
 
+  /* A nested decoder such as Id.t_of_sexp can raise its own exception. */
+  let decode_exercise = sexp =>
+    Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
+    |> Result.ok;
+
   let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
-    /* A nested decoder such as Id.t_of_sexp can raise its own exception.
-       Limit recovery to decoding one value so other entries still load. */
-    let decode = sexp =>
-      Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
-      |> Result.ok;
     let exercise_export =
-      data |> Sexplib.Sexp.of_string |> Model.entries_of_sexp(decode);
+      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
     StoreExerciseKey.save(exercise_export.cur_exercise);
     List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
-      switch (value) {
+      switch (decode_exercise(value)) {
       | None =>
         print_endline(
           "Could not import exercise " ++ Id.to_string(key) ++ ".",

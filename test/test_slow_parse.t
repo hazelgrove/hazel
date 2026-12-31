@@ -35,5 +35,24 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
   $ node -p 'require("./grades.json")[0].report.overall.join("/")'
   0/4
+Neither grader may issue a partial grade when a later exercise is unreadable.
+The first answer would warn on evaluation, so only the refusal should appear.
+
+  $ node -e 'const file = require("./submission.json");
+  > const data = file.data || file;
+  > const bad = "(2f0137e3-672e-47f8-8493-5a593e1959c3 (PDerivation ()))";
+  > data.exercise = data.exercise.trimEnd().slice(0, -3) + bad + ")))";
+  > require("fs").writeFileSync("mixed.json", JSON.stringify(file))'
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json mixed.json >partial
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ test ! -s partial
+  $ echo unchanged > result
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-report mixed.json --output result
+  Could not read exercise Evaluation Derivation.
+  [1]
+  $ cat result
+  unchanged
+
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.

@@ -155,51 +155,46 @@ let grade_theorem_exercise =
 
 /* ---- Dispatch ---- */
 
-let find_spec = (id: Id.t) =>
-  List.findi(specs, ~f=(_, spec) => Id.equal(Web.Exercise.id_of(spec), id));
+let refuse = what => {
+  eprintf("Could not read %s.\n%!", what);
+  exit(1);
+};
 
-let grade_one =
-    (id: Uuidm.t, persistent: Model.persistent_exercise): option(section) => {
-  switch (find_spec(id)) {
-  | None => failwith("Invalid spec")
-  | Some((_, spec)) =>
-    let (name, report) =
-      switch (spec, persistent) {
-      | (Web.Exercise.Code(code_spec), Model.PCode(ps)) => (
-          code_spec.title,
-          grade_code_exercise(code_spec, ps),
-        )
-      | (Web.Exercise.Derivation(drv_spec), Model.PDerivation(ps)) => (
-          drv_spec.title,
-          grade_derivation_exercise(drv_spec, ps),
-        )
-      | (Web.Exercise.Theorem(thm_spec), Model.PTheorem(ps)) => (
-          thm_spec.title,
-          grade_theorem_exercise(thm_spec, ps),
-        )
-      /* Spec kind and persistent kind don't match; skip. */
-      | _ => (
-          "<mismatched persistent/spec>",
-          {
-            summary: "",
-            overall: (0., 0.),
-          },
-        )
-      };
-    Some({
-      name,
-      report,
-    });
+/* Prepare every section before grading any of them. Browser import can
+   skip an answer, but that would change the denominator of a grade. */
+let prepare_grade = ((id, raw)) => {
+  let spec =
+    switch (List.find(specs, ~f=s => Id.equal(Web.Exercise.id_of(s), id))) {
+    | None => refuse("exercise " ++ Id.to_string(id))
+    | Some(spec) => spec
+    };
+  let name = Web.Exercise.title_of(spec);
+  let grade =
+    switch (spec, Store.decode_exercise(raw)) {
+    | (Web.Exercise.Code(s), Some(Model.PCode(p))) => (
+        () => grade_code_exercise(s, p)
+      )
+    | (Web.Exercise.Derivation(s), Some(Model.PDerivation(p))) => (
+        () => grade_derivation_exercise(s, p)
+      )
+    | (Web.Exercise.Theorem(s), Some(Model.PTheorem(p))) => (
+        () => grade_theorem_exercise(s, p)
+      )
+    | _ => refuse("exercise " ++ name)
+    };
+  () => {
+    name,
+    report: grade(),
   };
 };
 
-/* Grade a submission file and return the list of per-exercise sections. */
 let grade_submission = (submission_path: string): chapter => {
-  let hw = name_to_exercise_export(submission_path);
-  hw.exercise_data
-  |> List.filter_map(~f=((key, persistent_exercise)) =>
-       grade_one(key, persistent_exercise)
-     );
+  let hw =
+    switch (Result.try_with(() => name_to_exercise_export(submission_path))) {
+    | Ok(hw) => hw
+    | Error(_) => refuse("the submission")
+    };
+  hw.exercise_data |> List.map(~f=prepare_grade) |> List.map(~f=run => run());
 };
 
 /* ---- Output: JSON ---- */
