@@ -2971,35 +2971,37 @@ let sums_with_hole: Gen.t(string) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
     pick([
-      ("(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
-      ("(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
-      ("(?=Int)", "(?=Int)", "1", "(a=1)"),
+      ("", "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
+      ("", "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
+      ("", "(?=Int)", "(?=Int)", "1", "(a=1)"),
+      ("type H = (?=Int) in ", "H", "H", "1", "(a=1)"),
     ]);
   let beside_a_hole = {
     let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
     let* e = entry;
     let* e' = entry;
     let* last = pick(["Bool", "?"]);
-    let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
+    /* Also share one written hole site while varying the neighbor entries. */
+    let* shared = pick([true, true, false]);
+    let (alias, with_entry) =
+      if (shared) {
+        (
+          "type H = (?=Int) in ",
+          e => Printf.sprintf("(H ... (%s, %s))", e, last),
+        );
+      } else {
+        ("", e => Printf.sprintf("(?=Int, %s, %s)", e, last));
+      };
     Gen.return((
+      alias,
       with_entry(e),
       with_entry(e'),
       "(1, 2, true)",
       "(a=1, 2, true)",
     ));
   };
-  let* (from, to_, payload, labeled) =
+  let* (alias, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
-  /* Also draw two uses of one written site, so some comparisons
-     can already answer and must keep their answer on every fill. */
-  let* shared = pick([true, true, false]);
-  let (alias, from, to_) =
-    if (shared) {
-      let hole = holes(from) > 0 ? from : to_;
-      ("type H = " ++ hole ++ " in ", "H", "H");
-    } else {
-      ("", from, to_);
-    };
   let s = "Got(" ++ payload ++ ")";
   let sum = {
     let* (type_, values, first) =
