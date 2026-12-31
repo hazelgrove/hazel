@@ -1126,14 +1126,17 @@ let warnings_switched_off = () => {
 /* Only a failed lookup can be a reference to the module being defined. */
 let module_self_reference = () => {
   let cases = [
-    ("M", "module M = { let f = fun n -> M.f(n) } in 1"),
-    ("m", "let m = ({ let f = fun n -> m.f(n) }) in m"),
-    ("N", "{ module N = { module X = { let x = N } } }"),
-    ("A", "module A : { let x : Int } = { let x = A.x } in A"),
+    ("M", true, "module M = { let f = fun n -> M.f(n) } in 1"),
+    ("m", true, "let m = ({ let f = fun n -> m.f(n) }) in m"),
+    ("N", false, "{ module N = { module X = { let x = N } } }"),
+    ("A", false, "module A : { let x : Int } = { let x = A.x } in A"),
   ];
   List.iter(
     cases,
-    ~f=((name, code)) => {
+    ~f=((name, call, code)) => {
+      let expected =
+        [name, "own definition"]
+        @ (call ? ["For example", "f(n)", name ++ ".f(n)"] : []);
       let marked = find(infos(code), ~f=Info.is_error);
       let text =
         Haz3lcore.ErrorPrint.string_of_marks(marked, Info.marks_of(marked));
@@ -1144,7 +1147,7 @@ let module_self_reference = () => {
           bool,
           code ++ " — " ++ message,
           true,
-          in_order([name, "own definition", "f(n)"], message),
+          in_order(expected, message),
         )
       );
     },

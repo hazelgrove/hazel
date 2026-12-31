@@ -645,7 +645,7 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
 
 let module_self_reference = name =>
   prn(
-    "Module %s is out of scope in its own definition. To call a local function recursively, write f(n) instead of %s.f(n)",
+    "Module %s is out of scope in its own definition. For example, to call a local function recursively, write f(n) instead of %s.f(n)",
     name,
     name,
   );
