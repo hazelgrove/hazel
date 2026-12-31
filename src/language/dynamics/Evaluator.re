@@ -689,6 +689,7 @@ let evaluate_counting_work_limited =
   };
 };
 
+[@for_tests]
 let evaluate_counting_work =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,

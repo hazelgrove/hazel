@@ -5817,6 +5817,7 @@ let shard_masks_and_pieces =
   (acc^, count^ > 1);
 };
 
+[@for_tests]
 let collect_shard_masks =
     (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
   fst(shard_masks_and_pieces(any));
@@ -7279,6 +7280,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
      )
   |> Any.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
 };
+[@for_tests]
 let displayed = (~ctx=in_scope_everywhere, ~settings, any) =>
   displayed_by(~ctx, ~settings, any);
 let segment_of_any =

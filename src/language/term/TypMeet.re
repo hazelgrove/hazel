@@ -1035,20 +1035,9 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | TypeMember(_) => None
   };
 
-let arg_of_entry = (entry: TupleEntry.t(t)): t =>
-  switch (entry) {
-  | Labeled(eq, _, _) =>
-    Grammar.typ({
-      term: Prod([entry]),
-      annotation: eq,
-    })
-  | Unlabeled(ty) => ty
-  };
-
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   switch (Grammar.written(ty)) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
   | _ => Unlabeled(ty)
   };

@@ -88,6 +88,7 @@ let all_ids_temp = {
     );
 };
 
+[@for_tests]
 let replace_temp = {
   let f
       :
@@ -786,6 +787,7 @@ let contains_unknown = include_dynamic =>
   );
 
 let has_unknown = contains_unknown(true);
+[@for_tests]
 let has_hole = contains_unknown(false);
 
 let has_hole_item =

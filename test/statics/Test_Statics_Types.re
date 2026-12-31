@@ -589,17 +589,6 @@ let derive_typ_tests = [
 ];
 
 let only_itself = name => Some(Marks([TypOnlyItself(name)]));
-let mismatch = (ana, syn) =>
-  Some(
-    Marks([
-      ExpectationMismatch({
-        ana,
-        syn,
-        written_size: None,
-        is_undecided: false,
-      }),
-    ]),
-  );
 
 /* The Info of every use of the variable [var] in [map]. */
 let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {

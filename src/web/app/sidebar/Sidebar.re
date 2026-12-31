@@ -388,6 +388,7 @@ let resolve_panel =
 /* The panel to render, or None when the sidebar is closed or the selected
    panel is unavailable (disabled, or a lesson without a reference panel).
    Never falls back to LanguageDocumentation. */
+[@for_tests]
 let active_panel =
     (
       ~mode: EditorMode.t,

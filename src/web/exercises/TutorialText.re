@@ -254,6 +254,7 @@ let zipper_of =
   };
 
 /* Whether a lesson's source has a solution, without parsing its programs. */
+[@for_tests]
 let has_solution = (source: string): bool =>
   Option.is_some(parse_sections(source).solution);
 

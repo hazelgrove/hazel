@@ -859,13 +859,13 @@ let left_out_names =
 /* The inspector is one line, whatever the size of a module. */
 let many_members =
   test_case(
-    "a module of 200 members shows some of them, and how many there are more",
+    "the inspector lists five of eight members and counts the other three",
     `Quick,
     () => {
       let items = form =>
         String.concat(
           ~sep="; ",
-          List.init(200, ~f=i =>
+          List.init(8, ~f=i =>
             String.substr_replace_all(
               form,
               ~pattern="#",
@@ -907,7 +907,7 @@ let many_members =
             "the fifth and the number of others, and not the sixth: " ++ shown,
             (true, false),
             (
-              in_order(["5", "and 195 more"], shown),
+              in_order(["5", "and 3 more"], shown),
               String.is_substring(shown, ~substring="6"),
             ),
           );
@@ -1224,6 +1224,7 @@ let tests = (
         },
       )
     ),
+    many_members,
     module_path_links,
     module_member_views,
     binding_spellings,

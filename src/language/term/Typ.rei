@@ -978,10 +978,7 @@ let pretty_print_short: t => string;
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
 /* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
-   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
-   the entry back, for the places that list entries. The same goes for `_=Int`,
-   which is the tuple of one entry that `(_=Int)` is. */
-let arg_of_entry: TupleEntry.t(t) => t;
+   it is in `T(a=Int)`. Recover the entry for places that list entries. */
 let entry_of_arg: t => TupleEntry.t(t);
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has

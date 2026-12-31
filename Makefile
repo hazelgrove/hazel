@@ -1,7 +1,7 @@
 HTML_DIR="$(shell pwd)/_build/default/src/web/www"
 SERVER="http://localhost:8000/"
 
-.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults dead-code dead-code-json dead-code-summary clean install-hooks
+.PHONY: all deps change-deps setup-instructor setup-student dev dev-helper dev-student fmt rei watch watch-release release release-student echo-html-dir serve serve2 hot repl test test-quick test-perf watch-test coverage generate-coverage-html coverage-web coverage-web-report coverage-web-diff ci ci-quick ci-test-quick ci-test-perf ci-coverage ci-check ci-extended lint-css update-css-defaults check-dead-code dead-code dead-code-json dead-code-summary clean install-hooks
 
 all: dev
 
@@ -122,20 +122,18 @@ update-css-defaults:
 
 # Report unused values (including exports) and values used only by tests.
 # See scripts/find_dead_code.py for the predicate and its limits.
-# Analyses whichever ExerciseSettings/TutorialSettings variant is currently in
-# place; deliberately does not run setup-instructor, which would flip a student
-# checkout. Do not point this at a bisect_ppx-instrumented build.
+# Do not point these at a bisect_ppx-instrumented build.
+check-dead-code:
+	python3 scripts/find_dead_code.py --check
+
 dead-code:
-	dune build @ocaml-index --profile dev
-	python3 scripts/find_dead_code.py --no-build
+	python3 scripts/find_dead_code.py
 
 dead-code-json:
-	dune build @ocaml-index --profile dev
-	python3 scripts/find_dead_code.py --no-build --format=json
+	python3 scripts/find_dead_code.py --format=json
 
 dead-code-summary:
-	dune build @ocaml-index --profile dev
-	python3 scripts/find_dead_code.py --no-build --format=markdown
+	python3 scripts/find_dead_code.py --format=markdown
 
 # Put before a dune command, makes the tests run although dune has their result
 # (test/dune).
@@ -179,7 +177,8 @@ ci-coverage:
 # the tests but breaks deep self tail calls under js_of_ocaml.
 ci-check:
 	scripts/check_ppx_fuse_fun.sh
-	dune build @check --profile release
+	dune build @check @ocaml-index scripts/dead_code_marks.exe --profile release
+	python3 scripts/find_dead_code.py --no-build --check
 
 # The nightly extended run (.github/workflows/extended-tests.yml). QCHECK_LONG
 # puts qcheck-core in long mode, where it multiplies every ~count, max_gen and

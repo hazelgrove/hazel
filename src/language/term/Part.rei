@@ -136,7 +136,7 @@ and named =
   | A_definition(definition);
 
 /* The type that [ty] is, its names resolved and its signatures closed. In a
-   program ask [TypeDecl.part], which does that first. One object for one, for
+   program call [TypeDecl.read] first. One object for one, for
    good, so what is found of a part can be kept with it.
 
    What is no type, as a `_` or a module, is `?`. A signature that is not closed
