@@ -77,4 +77,25 @@ ImplicitQuantification.Laws tried 1,000 programs **per row**, none assumed away.
 
 Tags identify an outside binder and are absent in plain text. Skipping tagged types is justified for parsing that text but hides unrelated changes in the same type. The inspector can still be checked by following each tagged use, as the name law does. Copying a type without enough information to recover the binding remains a design question.
 
-I selected ten mistakes before running these groups, following the specific limit in the reading instructions. Results follow in the next revision.
+I selected ten mistakes before running these groups, following the specific limit in the reading instructions. Two survived the three filtered seeds and the quick suite, numbers 1 and 7 below.
+
+Statics.TypeLoops compared 500 pairs each for symmetry and agreement with normalization and 500 for a reduced head. The test for at most one base type tried 1,828 to get 500. It discards 1,328 (73%) with any error. An unguarded cycle can mean unknown and so agree with several base types. Excluding that is justified. Excluding every error is too broad as a way of selecting cycles. It could discard a new error on a valid projection too. A generator with a known guard in every cycle would let the test require no errors on those cases.
+
+## Mistakes tried
+
+I built one copy with ten switches. One environment value at a time selected a mistake. Seed 42 first. The first column of evidence below gives the first detector I saw. I used Alcotest `-e` as requested. It printed errors and carried on, so some groups ran beyond the first failure. I interrupted the remaining run after seeing the failures and replayed the suspected loop alone under a limit. I undid the switches with the saved reverse patch.
+
+| Change | What happened before adding tests |
+|---|---|
+| 1. Substitute under rec without freshening | Passed the selected groups |
+| 2. Do the same under abs | DeferredTypAp, expanding a deferral avoids capture |
+| 3. Substitute type arguments one by one in the evaluator | TypForms, simultaneous type substitution captures nothing |
+| 4. Ignore shadowing by a tuple in a typfun | Passed the selection, then DHExp caught the second slot in the quick suite. Evaluator.Stepper also caught an unrolled function. |
+| 5. Build deferred binders in reverse order | DeferredTypAp, several deferred slots |
+| 6. Sort implicit parameters alphabetically | ImplicitQuantification, variables quantified in each form, also the paired program law |
+| 7. Supply unknown for the third and subsequent constructor arguments | Passed the selected groups |
+| 8. Accept a common tag with a payload on just one side | TypForms, a form with one part changed |
+| 9. Recognize only a direct return of a growing parameter | Statics.Settling 219, refinement of two growing recursive applications, timed out in isolation. Its control finished. This is a missing termination guard in the mutant, not proof of divergence. |
+| 10. Substitute into the operator only | Typ.type_functions, a written type function is applied for display |
+
+For 1, 2 and 10 I selected Typ.Subst, TypForms, Typ.type_functions, Typ.normalize, DeferredTypAp, TypeFunctions and ParameterizedTypes. For 3 and 4 I used TypForms, Evaluator.ImplicitQuantification, StepSubstitution and ParameterizedTypes. For 5 I used DeferredTypAp, Typ.type_functions and TypeFunctions. For 6 I used the implicit quantification statics, evaluator and law groups. For 7 I used ParameterizedTypes, TypeFunctions, DeferredTypAp, AliasConstructors and TypForms. For 8 I used quick Typ.meet, TypForms and TypeEquality. For 9 I used quick FamilyMeet, TypeLoops and Statics.Settling. I repeated the selections for 1, 4 and 7 at 1729 and 104729. All six passed. I also ran the quick suite once per survivor, in two shards each.
