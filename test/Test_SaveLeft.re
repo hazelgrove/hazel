@@ -354,9 +354,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (spec_of(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -1450,36 +1448,53 @@ module Corrections = {
   let cases = {
     open QCheck.Gen;
     QCheck.make(~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.bool),
-      pair(Programs.gen({...Programs.running, size: 1, stuck: true}), bool));
+      pair(map(QCheck_Util.show_core_exp, QCheck_Util.arb_exp(~minimal_idents=false, 4).gen), bool));
   };
 
   let text = PersistentZipper.to_string;
   let editor = Editor.Model.mk(~root=Exp);
-  let saved = ExercisesMode.Model.persist_exercise;
+  let saved = exercise =>
+    ExercisesMode.Model.(persist_exercise(exercise)
+      |> sexp_of_persistent_exercise
+      |> Sexplib.Sexp.to_string
+      |> Sexplib.Sexp.of_string
+      |> persistent_exercise_of_sexp);
   let reopen = (spec, work) =>
     ExercisesMode.Model.unpersist_exercise(~settings=Language.CoreSettings.on,
       ~instructor_mode=false, spec, work);
 
-  /* Students edit one cell and restore the other to its starting text. */
-  let code = (answer, impl) => {
-    open CodeExercise;
-    let spec = switch (spec_of(`Code)) {
+  let code_spec = () => {
+    switch (spec_of(`Code)) {
     | Code(s) => s
     | Derivation(_) | Theorem(_) => fail("expected code")
     };
-    let edited = impl ? YourImpl : YourTestsValidation;
-    let restored = impl ? YourTestsValidation : YourImpl;
+  };
+  let corrected_code = (spec: CodeExercise.spec) => {
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    {...spec, your_impl: exp("111"), your_tests: {...spec.your_tests, tests: exp("222")},
+      hidden_tests: {...spec.hidden_tests, tests: exp("333")},
+      point_distribution: {...spec.point_distribution, impl_grading: 99}};
+  };
+
+  let edit_code = (spec, edited, restored, answer) => {
+    open CodeExercise;
     let start = CodeExerciseMode.Model.of_spec(~settings=Language.CoreSettings.on, ~instructor_mode=false, spec);
-    let original = main_editor_of_state(~selection=restored, spec);
+    let original = main_editor_of_state(~selection=restored, start.editors);
     let editors = start.editors
       |> put_main_editor(~selection=edited, _, editor(answer))
       |> put_main_editor(~selection=restored, _, editor(answer))
-      |> put_main_editor(~selection=restored, _, editor(original));
-    let work = saved(Code({...start, editors}));
-    let exp = DerivationExercise.zipper_of_code(~root=Exp);
-    let corrected = {...spec, your_impl: exp("111"), your_tests: {...spec.your_tests, tests: exp("222")},
-      hidden_tests: {...spec.hidden_tests, tests: exp("333")},
-      point_distribution: {...spec.point_distribution, impl_grading: 99}};
+      |> put_main_editor(~selection=restored, _, Editor.Model.refresh_ids(original));
+    saved(Code({...start, editors}));
+  };
+
+  /* Students edit one cell and restore the other to its starting text. */
+  let code = (answer, impl) => {
+    open CodeExercise;
+    let spec = code_spec();
+    let edited = impl ? YourImpl : YourTestsValidation;
+    let restored = impl ? YourTestsValidation : YourImpl;
+    let work = edit_code(spec, edited, restored, answer);
+    let corrected = corrected_code(spec);
     switch (reopen(Code(corrected), work)) {
     | Code(m) =>
       let expected = put_main_editor(~selection=edited, corrected, answer);
@@ -1516,7 +1531,7 @@ module Corrections = {
   };
 
   let holds = ((source, edit)) => {
-    let answer = PersistentZipper.from_backup_text(source, ~root=Exp);
+    let answer = PersistentZipper.parse_text(~source="student answer", "let answer = (" ++ source ++ ") in answer", ~root=Exp) |> Option.value_exn;
     code(answer, edit);
     derivation(answer, edit);
     theorem(answer, edit);
@@ -1531,7 +1546,7 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
-    quick("corrections", corrections_are_seen),
+    quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

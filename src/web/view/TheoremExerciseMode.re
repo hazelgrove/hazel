@@ -47,7 +47,7 @@ module Model = {
   };
 
   let persist = (model: t): persistent => {
-    lemmas: PersistentZipper.persist_changed(~original=model.original_lemmas,
+    lemmas: PersistentZipper.persist_answer(~original=model.original_lemmas,
       model.cells.lemmas.editor.editor.state.zipper),
     lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
     theorem: model.cells.theorem.result |> EvalResult.Model.persist,

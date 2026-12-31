@@ -660,7 +660,10 @@ let persist = (eds: eds, ~spec: spec): Saved.t => {
     let zipper = editor.state.zipper;
     switch (own_cell(spec, ~trees=eds.trees, pos)) {
     | None => Some(PersistentZipper.persist(zipper))
-    | Some(original) => PersistentZipper.persist_changed(~original, zipper)
+    | Some(original) =>
+      let save = is_editable(~instructor_mode=false, ~trees=eds.trees, pos)
+        ? PersistentZipper.persist_answer : PersistentZipper.persist_changed;
+      save(~original, zipper)
     };
   };
   {

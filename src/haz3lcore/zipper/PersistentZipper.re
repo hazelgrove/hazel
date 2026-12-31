@@ -82,6 +82,13 @@ let same_content = (original, zipper) => {
 let persist_changed = (~original, zipper) =>
   if_changed(~equal=same_content, ~original, zipper) |> Option.map(~f=persist);
 
+/* A student answer follows corrections whenever the written text matches,
+   including after editing it back. Display state alone is not an answer. */
+let persist_answer = (~original, zipper) => {
+  let same_text = (a, b) => String.equal(to_string(a), to_string(b));
+  if_changed(~equal=same_text, ~original, zipper) |> Option.map(~f=persist);
+};
+
 /* A text-backed slide: the program text (a committed .hz file) is the
    only source. The empty zipper string marks the text path as
    intentional, so unpersist takes it without the stale-serialization

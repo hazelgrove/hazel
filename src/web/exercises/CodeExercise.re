@@ -724,8 +724,9 @@ let persist = (state: state, ~spec: spec) => {
           | YourTestsTesting
           | HiddenBugs(_) => None
           | Prelude | CorrectImpl | HiddenTests | YourTestsValidation | YourImpl =>
-            PersistentZipper.persist_changed(
-              ~original=main_editor_of_state(~selection=pos, spec), zipper)
+            let save = is_editable(pos, ~instructor_mode=false)
+              ? PersistentZipper.persist_answer : PersistentZipper.persist_changed;
+            save(~original=main_editor_of_state(~selection=pos, spec), zipper)
           })
          |> Option.map(~f=persisted => (pos, persisted));
        });
