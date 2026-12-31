@@ -1303,7 +1303,7 @@ let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
    tile. Its sort, argument context, whitespace and completion masks
    can come from elsewhere. Keep its position in this level outside
    the saved writes: a row can move while its contents stay put. */
-type reading = {
+type reading('a) = {
   sort: Sort.t,
   inside: [
     | `Other
@@ -1312,10 +1312,13 @@ type reading = {
   ],
   secondary: IdTagged.IdTag.secondary_runs,
   masks: IdTagged.IdTag.incomplete_tiles,
-  value: Any.t,
+  value: 'a,
   replay: unit => unit,
 };
-let memo = PhysMemo.create();
+let operands: PhysMemo.t(Tile.t, ref(option(reading(Any.t)))) =
+  PhysMemo.create();
+let child_reads: PhysMemo.t(Tile.t, ref(option(reading(list(Any.t))))) =
+  PhysMemo.create();
 let reusing = ref(false);
 
 /* Walking the caret through a row can take it apart and put it back
@@ -1351,14 +1354,15 @@ and same_piece = (a: Piece.t, b: Piece.t) =>
     }
   );
 
-let saved = t => PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
+let saved = (memo, t) =>
+  PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
 
-let operand = (~inside, sort, t: Tile.t, read) => {
+let cached = (~inside, memo, sort, t: Tile.t, read) => {
   let slot =
     PhysMemo.find_or_add(memo, t, ~compute=() =>
       switch (TermData.root_tile(t.id, fst(previous^))) {
       | Some(old) when !phys_equal(t, old) && same_tile(t, old) =>
-        ref((saved(old))^)
+        ref((saved(memo, old))^)
       | _ => ref(None)
       }
     );
@@ -1371,8 +1375,8 @@ let operand = (~inside, sort, t: Tile.t, read) => {
       when
         Sort.equal(sort, old.sort)
         && inside == old.inside
-        && Poly.equal(secondary, old.secondary)
-        && Poly.equal(masks, old.masks) =>
+        && IdTagged.IdTag.equal_secondary_runs(secondary, old.secondary)
+        && IdTagged.IdTag.equal_incomplete_tiles(masks, old.masks) =>
     Writes.put(old.replay);
     old.value;
   | _ =>
@@ -1424,7 +1428,7 @@ let rec go_s =
     switch (level.pieces[i]) {
     | Tile(t) =>
       record_term_data(s, level, skel);
-      operand(~inside, s, t, () => read(false));
+      cached(~inside, operands, s, t, () => read(false));
     | _ => read(true)
     }
   | _ => read(true)
@@ -3013,23 +3017,30 @@ and unsorted =
         };
       [wrapped];
     | Tile({ shards, children, _ } as t) =>
-      Aba.aba_triples(Aba.mk(shards, children))
-      |> List.map(~f=((l, kid, r)) => {
-           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           let level = enter(kid);
-           let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
-           /* A grouping pair cannot by itself turn a literal into
-              a call argument. The unfinished postfix can still be
-              molded as Parens. */
-           let inside =
-             switch (t.form, skel) {
-             | (Compound(Ap | Parens), Post(_)) => `Argument
-             | (Compound(Parens), _) when inside == `Argument => `Argument
-             | (Compound(Parens), _) => `Parens
-             | _ => `Other
-             };
-           go_s(~holes, ~inside, s, skel_of(~sort=s, level), level);
-         })
+      /* A grouping pair cannot by itself turn a literal into
+         a call argument. The unfinished postfix can still be
+         molded as Parens. */
+      let inside =
+        switch (t.form, skel) {
+        | (Compound(Ap | Parens), Post(_)) => `Argument
+        | (Compound(Parens), _) when inside == `Argument => `Argument
+        | (Compound(Parens), _) => `Parens
+        | _ => `Other
+        };
+      let read = () =>
+        Aba.aba_triples(Aba.mk(shards, children))
+        |> List.map(~f=((l, kid, r)) => {
+             let s =
+               l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
+             let level = enter(kid);
+             let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
+             go_s(~holes, ~inside, s, skel_of(~sort=s, level), level);
+           });
+      /* In a chain of lets the expressions between delimiters belong
+         to the prefix. Its body belongs to this level. Cache just the
+         former with the argument context seen by the child reader. */
+      reusing^ && record && !List.is_empty(children)
+        ? cached(~inside, child_reads, t.sort, t, read) : read();
     };
 
   let (skel, between_lines) = item_body(sort, skel, level);

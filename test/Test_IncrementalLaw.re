@@ -35,6 +35,23 @@ let moved_row = () => {
   Alcotest.(check(bool))("kept row", true, phys_equal(term(a), term(b)));
 };
 
+/* Editing the body of a let keeps the expression between = and in. */
+let definition = () => {
+  let z = loaded(~root=Exp, "let x=1+2 in 3");
+  let plus =
+    Test_Editing.find_tiles_by_label(["+"], MakeTerm.semantic_source(z))
+    |> List.hd_exn;
+  let before = checked(z);
+  let at = perform(~root=Exp, z, Move(Point(before_token(z, "3"), None)));
+  let after = checked(perform(~root=Exp, at, Insert("2")));
+  let rhs = (p: MakeTerm.t) => Id.Map.find_exn(p.terms, plus.id);
+  require("the body changed", !Poly.equal(before.term, after.term));
+  require(
+    "the definition was reused",
+    phys_equal(rhs(before), rhs(after)),
+  );
+};
+
 /* The very same completed parentheses may next be written.
    The child must then lose the annotation for its missing closer. */
 let written = () => {
@@ -241,6 +258,11 @@ let tests = (
       "a moved tuple keeps its term and takes its new position",
       `Quick,
       moved_row,
+    ),
+    Alcotest.test_case(
+      "an edited body keeps its let definition",
+      `Quick,
+      definition,
     ),
     Alcotest.test_case(
       "a written bracket loses the missing shard mask",
