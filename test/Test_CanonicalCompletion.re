@@ -2260,6 +2260,22 @@ let placement_after_edit = (name, change, expected) =>
 
 let continuation_guards = [
   edit_case(
+    ~name="qualified constructor before an annotated binder",
+    ~acts=
+      Test_Editing.mk("case ? | (M.C,x:(¦Int,Int)->Int) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (M.C,x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
+    ~name="qualified constructor inside a labeled field",
+    ~acts=
+      Test_Editing.mk(
+        "case ? | (a=M.C,b=x:(¦Int,Int)->Int) => 1 | _ => 0 end",
+      )
+      @ [destruct_l],
+    ~expected="case ? | (a=M.C,b=x:(Int,Int)->Int) => 1 | _ => 0 end",
+  ),
+  edit_case(
     ~name="labeled pattern keeps the arrow inside its annotation",
     ~acts=
       Test_Editing.mk("case ? | (a=x:(¦Int,Int)->Int,b=y) => 1 | _ => 0 end")

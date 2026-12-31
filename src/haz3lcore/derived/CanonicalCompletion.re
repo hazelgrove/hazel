@@ -829,6 +829,11 @@ let opener_schedule =
           } else {
             switch (start_sort(j)) {
             | Some(s) when j == first || !operand_to_left(pieces, j) =>
+              /* In a pattern the receiver of a qualified constructor
+                 is an expression. The brackets enclose the whole
+                 pattern, so its continuation must still fit Pat. */
+              let s =
+                Sort.equal(sort, Pat) && Sort.equal(s, Exp) ? Sort.Pat : s;
               let pattern_tail =
                 Sort.equal(s, Typ)
                 && List.mem(rejected, Sort.Pat, ~equal=Sort.equal);
