@@ -671,17 +671,17 @@ module Update = {
       }
     | BackendAction(a) =>
       switch (a) {
+      | CreateNewTask(new_task)
+          when Maps.StringMap.mem(model.task_dict, new_task.title) =>
+        Failure(
+          "A task with the title \"" ++ new_task.title ++ "\" already exists",
+        )
       | CreateNewTask(new_task) =>
         /*
            - Writes the new task to the model's task dictionary
            - Sets it as the active task
          */
         let new_task = TaskUtils.set_first_subtask_as_active(new_task);
-        let model =
-          switch (UpdateUtils.write_task(~model, ~task=new_task)) {
-          | Success(updated_model) => updated_model
-          | Failure(_) => model
-          };
         let model = {
           ...model,
           active_task: Some(new_task.title),
