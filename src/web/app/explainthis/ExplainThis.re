@@ -1677,16 +1677,19 @@ let decide =
       /* Already stripped. */
       NoDoc
     };
-  | Some(
-      InfoTyp({
-        user_term: { term: Projector({ kind: Fold, _ }, _), _ },
-        _,
-      }),
-    ) =>
-    Prose("This fold hides a type. Remove the fold to see and edit it.")
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = Typ.strip_wrappers(term);
+    let rec strip_to_fold = (t: Typ.t) =>
+      switch (t.term) {
+      | Parens(inner) => strip_to_fold(inner)
+      | Projector({ kind: Fold, _ }, _) => t
+      | Projector(_, inner) => strip_to_fold(inner)
+      /* Any other form is not a transparent wrapper. */
+      | _ => t
+      };
+    let typ = strip_to_fold(term);
     switch (typ.term) {
+    | Projector({ kind: Fold, _ }, _) =>
+      Prose("This fold hides a type. Remove the fold to see and edit it.")
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
     | Unknown(Erased(_) | Internal)

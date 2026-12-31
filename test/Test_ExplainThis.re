@@ -2246,6 +2246,26 @@ let tests = (
       "a folded type has its own explanation",
       `Quick,
       () => {
+        let check_fold = (label, info) => {
+          let decision = ET.decide(~docs, ~indicated=None, Some(info));
+          Alcotest.(check(bool))(
+            label ++ " describes the fold",
+            true,
+            switch (decision) {
+            | Prose(msg) =>
+              String.is_substring(msg, ~substring="fold hides a type")
+            | NoDoc
+            | Markdown(_)
+            | DrvSyntax(_)
+            | Doc(_) => false
+            },
+          );
+          Alcotest.(check(int))(
+            label ++ " links no hidden sub-terms",
+            0,
+            Id.Map.length(fst(ET.color_map_of(~globals, decision))),
+          );
+        };
         let folded =
           statics(AtOnce.exp("0 : ^^fold(Int)"))
           |> Id.Map.data
@@ -2253,20 +2273,29 @@ let tests = (
                switch (info) {
                | Info.InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
                  true
+               /* Only folded type infos are sought. */
                | _ => false
                }
              );
         Alcotest.(check(int))("one folded type", 1, List.length(folded));
-        let decision = ET.decide(~docs, ~indicated=None, List.hd(folded));
-        Alcotest.(check(bool))(
-          "the explanation describes the fold",
-          true,
-          switch (decision) {
-          | Prose(msg) =>
-            String.is_substring(msg, ~substring="fold hides a type")
-          | _ => false
-          },
+        check_fold("fold", List.hd_exn(folded));
+        let wrapped =
+          statics(AtOnce.exp("0 : (^^fold(Int -> Bool))"))
+          |> Id.Map.data
+          |> List.filter(~f=info =>
+               switch (info) {
+               | Info.InfoTyp({ user_term: { term: Parens(_), _ }, _ }) =>
+                 true
+               /* Only the enclosing parens around the fold are sought. */
+               | _ => false
+               }
+             );
+        Alcotest.(check(int))(
+          "one parenthesized folded type",
+          1,
+          List.length(wrapped),
         );
+        check_fold("parenthesized fold", List.hd_exn(wrapped));
       },
     ),
     Alcotest.test_case(
