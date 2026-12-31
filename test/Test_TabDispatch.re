@@ -107,21 +107,9 @@ let show_action = (a: Action.t) =>
    - GLOBAL (~strict): the completed program is unchanged, i.e. the
      engine's plan is reachable by accepting THIS chip first.
 
-   GLOBAL does not hold in general and is NOT a display/Tab defect —
-   the quiver is a forecast of a heuristic completion and Tab is an
-   edit, so the rest of the forecast may re-derive. Left as a KNOWN
-   HOLE (andrew, 2026-09-03). What a 60-state × every-caret sweep
-   found (17 strict violations), two separate causes:
-   - stranded-closer pairing (9): with two or more stranded closers,
-     completing one changes which span another closer's opener wraps
-     (`?) x ⏎ a) ?` -> `(?) x ⏎ (a) ?`, but after the first opener
-     lands the second hoists: `((?) x ⏎ a) ?`). Genuine order
-     sensitivity in opener placement.
-   - hole-only differences (8): the engine synthesizes a hole inside
-     an empty pair (`[?]`) where typing the closer yields the empty
-     literal (`[]`). Cosmetic.
-   The first pin below tracks stranded closers. The re-indent pin
-   now requires the flush sibling to stay outside the unfinished paren. */
+   The sequence law checks the running term in addition to the text.
+   In particular, an empty pair is a literal even when one of its
+   brackets is still an offer. */
 let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   switch (CompletionQuery.tab_action(z)) {
   | None => None
@@ -300,7 +288,9 @@ let stack =
   lazy(
     type_string(
       Zipper.init(),
-      "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
+      QuickAndSlow.is_quick_run
+        ? "let f=\ncase x\n| y =>\nif y\nthen 4"
+        : "let foo(bar: Int, baz: Bool) =\ncase baz\n| true =>\nif bar < 1000\nthen 4",
     )
   );
 let stack_enter = lazy(apply(Lazy.force(stack), Insert("\n")));
@@ -405,16 +395,10 @@ let curated = [
       );
     },
   ),
-  /* The stranded-closer example still changes the plan. */
-  test_case("KNOWN HOLE: stranded-closer pairing re-plans", `Quick, () =>
-    check(
-      bool,
-      "strict sweep still finds it",
-      true,
-      type_string(Zipper.init(), "?) x\na) ?")
-      |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
-    )
+  test_case("Completing one line keeps the next opener on its line", `Quick, () =>
+    check(list(string), "stable preview", [],
+      type_string(Zipper.init(), "?) x\na) ?") |> positions
+      |> List.filter_map(~f=z => unfaithful(~strict=true,z)))
   ),
   test_case(
     "closing the list keeps the flush sibling outside the paren",

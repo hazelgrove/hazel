@@ -593,6 +593,8 @@ let projector =
             Option.is_some(Test_TypingOrder.fold_of(z)),
           )
         );
+      close([Edit(Paste("^^fold(1 + 2"))]);
+      if (!QuickAndSlow.is_quick_run) {
       close(type_keys("^^fold(1 + 2"));
       close(type_keys("^^fold(+"));
       close([Edit(Paste("^^fold(1 +"))]);
@@ -605,6 +607,7 @@ let projector =
         ~folded=false,
         call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
       );
+      };
     },
   );
 
@@ -644,6 +647,8 @@ let probe =
             List.length(after.refractors.manuals),
           )
         );
+      close([Edit(Paste("^^probe(1 + 2"))]);
+      if (!QuickAndSlow.is_quick_run) {
       close(type_keys("^^probe(1 + 2"));
       close(call_before(~paste=false, "case x | ", "^^probe(1", "=> 1 end"));
       close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
@@ -662,6 +667,7 @@ let probe =
         Edit(Move(Vertical(Down, ByChar))),
         PasteClipboard,
       ]);
+      };
     },
   );
 
@@ -1087,16 +1093,20 @@ module Judge = Test_TypingJudge;
 
 let planned = z => CanonicalCompletion.for_editor(segment(z));
 
+let offer_count = z =>
+  List.sum((module Int),planned(z).insertions,~f=(ins:CanonicalCompletion.insertion) => List.length(ins.delimiters));
+
 /* Accepting one delimiter leaves the running term and the rest of the preview intact. */
 let same_preview = (before, after) => {
+  Alcotest.(check(int))("one fewer offer",offer_count(before)-1,offer_count(after));
   Alcotest.(check(list(string)))("planned tokens", words(planned(before).completed_seg), words(planned(after).completed_seg));
   Alcotest.(check(bool))("running term", true, Test_MenhirCorpus.equal_terms(Judge.running(before), Judge.running(after)));
 };
 
-/* These single-line inputs have no spaces inside their tokens. */
+/* These inputs have no spaces inside their tokens. */
 let insert_word = (before, word) => {
   let field = read(before);
-  let width = text => String.length(text) - String.count(text,~f=Char.equal(' '));
+  let width = text => String.length(text) - String.count(text,~f=Char.is_whitespace);
   let rec insert = (n, tokens) => switch (tokens) {
   | _ when n == 0 => [word,...tokens]
   | [t,...ts] => [t,...insert(n-width(t),ts)]
@@ -1128,22 +1138,29 @@ let first_offer = z => {
   }
 };
 
+/* For a known gap or filled pair the next letter belongs at this token boundary. */
+let forward_operand = (after,letter,index) => {
+  let (l,r) = List.split_n(words(segment(after)),index);
+  Alcotest.(check(list(string)))("first forward operand",l @ [letter,...r], insert_word(after,letter));
+};
+
 /* Discharge the preview one Tab at a time, trying a letter on a copy after each. */
-let all_offers = ((left,right,letter)) => {
-  let rec accept = z => {
-    let preview = planned(z);
-    if (!List.is_empty(preview.insertions)) {
+let all_offers = ((left,right,expected,letter)) => {
+  let rec accept = (expected,z) => {
+    if (offer_count(z) > 0) {
       let before = first_offer(z);
       let after = Order.perform(before,ApplyCompletion(Next));
       inserts_offer(before,after);
       same_preview(before,after);
       separate_letter(after,letter);
-      accept(after);
+      Option.iter(expected,~f=forward_operand(after,letter));
+      accept(None,after);
     };
   };
   let initial = Order.move_to(String.length(left), Order.enter(Typed,Zipper.init(),left++right));
-  Alcotest.(check(bool))("initial offer",true,!List.is_empty(planned(initial).insertions));
-  accept(initial);
+  Alcotest.(check(bool))("initial offer",true,offer_count(initial)>0);
+  Option.iter(expected,~f=_=>Alcotest.(check(bool))("offer at requested focus",true,Option.is_some(CompletionQuery.tab_action(initial))));
+  accept(expected,initial);
   true;
 };
 
@@ -1151,20 +1168,26 @@ let unfinished = {
   open QCheck.Gen;
   let* name = oneof_list(["t","x","y"]);
   let* gap = int_range(1,3);
-  let* (left,right) = oneof_list([
-    ("let " ++ name ++ String.make(gap,' '),"in"),
-    ("if(","then"),
-    ("type","{type"),
-    ("type " ++ name,"{type==a=}in"),
-    ("type " ++ name,"{type " ++ name ++ "==a=1}in"),
-    ("module:a","{let " ++ name ++ " == b = 1}"),
-    ("(" ++ name,""),
-    ("if " ++ name ++ " ",""),
+  let* word = operand;
+  let* (left,right,expected) = oneof_list([
+    ("let " ++ name ++ String.make(gap,' '),"in",Some(3)),
+    ("if(","then",Some(2)),
+    ("type","{type",None),
+    ("type " ++ name,"{type==a=}in",None),
+    ("type " ++ name,"{type " ++ name ++ "==a=1}in",None),
+    ("module:a","{let " ++ name ++ " == b = 1}",None),
+    ("",name ++ ")",Some(3)),
+    ("if " ++ word ++ " ","",None),
+    ("let x = case(" ++ name ++ ")","in x",Some(8)),
+    ("",") )",None),
+    ("","?) x\na) ?",None),
+    ("let x = (","",Some(4)),
+    ("type","{let",None),
   ]);
   let+ letter = oneof_list(["q","z"]);
-  (left,right,letter);
+  (left,right,expected,letter);
 };
-let sequence_law = QuickAndSlow.law(~quick=3,~count=48,"Each Tab preserves the preview and leaves room for a letter", QCheck.make(~print=((l,r,c))=>l++"¦"++r++" Tab "++c,unfinished),all_offers);
+let sequence_law = QuickAndSlow.law(~quick=3,~count=48,"Each Tab preserves the preview and leaves room for a letter", QCheck.make(~print=((l,r,_,c))=>l++"¦"++r++" Tab "++c,unfinished),all_offers);
 let tests = (
   "Completion Law",
   [

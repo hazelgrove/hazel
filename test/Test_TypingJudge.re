@@ -1771,10 +1771,10 @@ let separate_lines =
           holds(term_of(Order.read_whole(expected)), z),
         );
       };
-      /* A quick run types every other text, and pastes the rest. */
+      /* A quick run pastes the setup for one example of each edit. */
       let in_turn = (entry, i, _) =>
         !QuickAndSlow.is_quick_run
-        || Bool.equal(Poly.(entry == Order.Typed), i % 2 == 0);
+        || Poly.(entry == Order.Pasted) && i == 0;
       List.iter(
         [Order.Typed, Pasted],
         ~f=entry => {

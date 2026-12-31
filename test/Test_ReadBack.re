@@ -1402,6 +1402,10 @@ let invalid_input_tests = (
         [
           /* The next line stays apart from an unfinished item. */
           "x : w {type\n(?) Void",
+          "1 * if x ) then 1 else 2",
+          "1 : { let x == b = 1 }",
+          "x:{type t; let x : Int}",
+        ] @ QuickAndSlow.in_full_run([
           "x : w {let\n(?) Void",
           "x : w {module\n(?) Void",
           "() w : {module\nx : ()",
@@ -1409,7 +1413,6 @@ let invalid_input_tests = (
           "x \"a\nb\"",
           "1 * let x = 2 ) in 3",
           "1 * let ) = 2",
-          "1 * if x ) then 1 else 2",
           "1 * fun ) -> 1",
           "1 * let x = 2 )\nz",
           "1 * module M = 2 )\nz",
@@ -1433,7 +1436,6 @@ let invalid_input_tests = (
           "type y = (rec a () () in 1",
           /* The items of a signature keep their pieces. */
           {|x:{module x:"s"(x)}|},
-          "x:{type t; let x : Int}",
           "x:{module M y x : Int}",
           "x:{module === x : ?}",
           "x:{poly a -> a; let y : Int}",
@@ -1449,11 +1451,10 @@ let invalid_input_tests = (
           "x:{module M rec a -> b}",
           "x:{module x !}",
           "x:{let x !}",
-          "1 : { let x == b = 1 }",
           "1 : { let x == b = 1; let y : Int }",
           "x:{type t=x !}",
           {|let x : { let a : Int  1 * "a" } = {} in x|},
-        ],
+        ]),
         ~f=keeps_its_grouping,
       )
     ),

@@ -1365,6 +1365,18 @@ let line_has_content = (rest: Segment.t): bool => {
 let partition_segment =
     (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
     : list((Segment.t, list(Tile.t))) => {
+  /* A completed pair on a previous line can be the result of
+     accepting an opener. Keep that line boundary for later stranded
+     closers, or the next opener in `?) x
+a) ?` moves to the start. */
+  let stranded = lazy(List.exists(seg,~f=fun
+    | Piece.Tile(t) => !Tile.has_end(Left,t) && Token.is_opening_bracket(Tile.token(t,0))
+    | _ => false));
+  let pair = (t: Tile.t) => {
+    let tok = Tile.token(t,0);
+    Token.is_opening_bracket(tok) || Token.is_empty_tuple(tok)
+    || Token.is_empty_list(tok) || Token.is_empty_module(tok);
+  };
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
   let rec go =
@@ -1472,6 +1484,8 @@ let partition_segment =
         new_incomplete_indent,
       );
 
+    | [Tile(t) as p, ...rest] when Option.is_none(incomplete_indent) && pair(t) && Lazy.force(stranded) =>
+      go(parts,rest,[p,...acc],incomplete_acc,line_indent,true,Some(line_indent))
     | [p, ...rest] =>
       go(
         parts,
