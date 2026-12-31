@@ -711,6 +711,43 @@ let callers = d => {
   Poly.equal(definition("()"), definition("f(1)"));
 };
 
+/* A call cannot tell the function what its captured parameter was. */
+let captured_callers = d => {
+  let source = "fun x -> let f = fun () -> x in ";
+  let answer = body => {
+    let (m, _, _) = observe(source ++ body);
+    (answers(m), ordinary(m));
+  };
+  let (before, uncalled) = answer("()");
+  let (after, called) = answer(uses("f()", d.types));
+  String.equal(before, "p=?")
+  && String.equal(before, after)
+  && String.is_empty(uncalled)
+  && String.is_empty(called);
+};
+
+/* A use later in the enclosing function gives the same evidence
+   inside the definition as writing the captured parameter's type. */
+let captured_argument = d => {
+  let ty = List.hd_exn(d.types);
+  let check = body => {
+    let src =
+      "let pick : a -> a = fun z -> z in " ++ body ++ " in (x : " ++ ty ++ ")";
+    let (m, _, _) = observe(src);
+    (at_use(m), ordinary(m));
+  };
+  let known = "fun (x : " ++ ty ++ ") -> let f = fun () -> pick(x)";
+  let later = "fun x -> let bridge = fun y -> let f = fun () -> pick(y) in [x,y]";
+  switch (check(known), check(later)) {
+  | (([a], ""), ([b], "")) =>
+    !Typ.is_unknown(Written.ctx, a.ty)
+    && Option.is_none(a.conflict)
+    && same_answer(a, b)
+  /* Both bodies need one application and no errors. */
+  | _ => false
+  };
+};
+
 /* Replacing a polymorphic definition by an expression hole adds no error. */
 let replacement = d => {
   let source = def => {
@@ -1165,6 +1202,55 @@ let extra = [
     "fn",
   ),
   (
+    "captured parameter",
+    "fun x -> let f = fun (y : ?) -> [x,y] in (f(true),x+1)",
+    "p=Int t=Int",
+    "true",
+    "fn",
+  ),
+  (
+    "captured argument",
+    "let id : a -> a = fun z -> z in fun x -> let f = fun () -> id(x) in (f() ++ \"\",x+1)",
+    "a=Int p=Int",
+    "f()",
+    "fn",
+  ),
+  (
+    "through a named function",
+    "fun x -> let f = fun () -> x in let y : ? = f() in (y, x+1)",
+    "p=Int t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "two captured parameters",
+    "fun (x : ?, z : ?) -> let f = fun (y : ?) -> ([x,y],[z,y]) in x+1",
+    "t=Int t=Int t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "named functions at two depths",
+    "fun (x : ?) -> let f = fun (y : ?) -> let g = fun (z : ?) -> [y,z] in ([x,y],g) in x+1",
+    "t=Int t=Int t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "local member",
+    "fun () -> module M = {let x : ? = ?} in M.x + 1",
+    "e=Int t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "local member instances",
+    "fun () -> module M = {let x = ?} in ((M.x : Option(Int)),(M.x : Option(Bool)))",
+    "e=Option(?)",
+    "",
+    "fn",
+  ),
+  (
     "captured",
     "fun x -> let f = fun y -> (x,y) in (f(1),x+1)",
     "p=? p=Int",
@@ -1529,6 +1615,8 @@ let tests = (
   @ law("a missing member preserves evidence", sibling_evidence)
   @ law("permutation", permutation)
   @ law("callers", callers)
+  @ law("captured callers", captured_callers)
+  @ law("captured argument", captured_argument)
   @ law("replacement", replacement)
   @ law(
       ~quick=1,

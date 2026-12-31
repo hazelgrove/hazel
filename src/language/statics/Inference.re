@@ -10,6 +10,10 @@ type unit_ = {
   mutable facts: list(Solver.comparison),
 };
 type book = {
+  /* Answers of enclosing functions, read only across a boundary.
+     A caller never gets a reference it can use to revise them. */
+  lexical: Id.Map.t(Solver.answer),
+  mutable captured: list(unit_),
   mutable neighbors: Id.Map.t(Typ.t),
   mutable labels: Id.Map.t(TupleEntry.slot),
   mutable answers: Id.Map.t(Solver.answer),
@@ -37,9 +41,11 @@ let empty = () => {
   literals: Id.Set.empty,
   facts: [],
 };
-let create = () => {
+let create = (~lexical=Id.Map.empty, ()) => {
   book: {
     answers: Id.Map.empty,
+    lexical,
+    captured: [],
     neighbors: Id.Map.empty,
     labels: Id.Map.empty,
     replay: false,
@@ -77,6 +83,7 @@ let checkpoint = t => {
   let named_holes = t.book.named_holes;
   let binders = t.book.binders;
   let uses = t.book.uses;
+  let captured = t.book.captured;
   let neighbors = t.book.neighbors;
   let labels = t.book.labels;
   () => {
@@ -89,15 +96,18 @@ let checkpoint = t => {
     t.book.named_holes = named_holes;
     t.book.binders = binders;
     t.book.uses = uses;
+    t.book.captured = captured;
     t.book.neighbors = neighbors;
     t.book.labels = labels;
   };
 };
 
 let active = t => t.book.active;
-let definition = (t, ~member, ~named, p, def) => {
+let definition = (t, ~named, p, def) => {
   let e = Exp.strip_wrappers(def);
-  let own = member || !t.inside || named;
+  /* A member of a local module belongs to the same enclosing
+     function as a let at that position. */
+  let own = !t.inside || named;
   let instances =
     switch (Pat.strip_wrappers(p).term, e.term) {
     | (Var(_), EmptyHole) => true
@@ -486,25 +496,62 @@ let with_instances = (uses, roots) =>
         }
       );
 
+/* At an inner solve, use the lexical type of a captured variable.
+   Leave every variable owned here, including fresh instances, open
+   for the usual comparison. The same facts in the other direction
+   still carry the inner function's demands to the enclosing one. */
+let lexical_facts = (lexical, roots, facts) =>
+  if (Id.Map.is_empty(lexical) || Id.Map.is_empty(roots)) {
+    List.rev(facts);
+  } else {
+    let outer =
+      Id.Map.fold(roots, ~init=lexical, ~f=(~key, ~data as _, m) =>
+        Id.Map.remove(m, key)
+      );
+    List.rev_map(facts, ~f=({ ctx, left, right, _ } as c: Solver.comparison) =>
+      {
+        ...c,
+        left: Solver.fill(ctx, outer, left),
+        right: Solver.fill(ctx, outer, right),
+      }
+    );
+  };
+
+let solve = (book, lexical, u) => {
+  let roots = with_instances(book.uses, u.roots);
+  Solver.solve(
+    ~at_binder=at_binder(book.binders),
+    ~lifts=u.lifts,
+    ~literals=u.literals,
+    roots,
+    lexical_facts(lexical, roots, u.facts),
+  );
+};
+
+let install = (prior, answers) =>
+  Id.Map.merge_skewed(prior, answers, ~combine=(~key as _, _, fresh) =>
+    fresh
+  );
+
+/* Units close inside out. Store the ones that still need information
+   in the reverse order, so an intervening definition can first learn
+   the type of its own captured variables and pass it to its children. */
+let capture = ({ book, unit_, _ }) =>
+  if (!book.replay
+      && Id.Map.is_empty(book.lexical)
+      && !Option.exists(List.hd(book.captured), ~f=phys_equal(unit_))) {
+    book.captured = [unit_, ...book.captured];
+  };
+
 /* A root can belong to a parent unit. After closing this unit only the
    comparisons that still have a parent variable need to travel up. */
 let close = (parent, t) => {
   let u = t.unit_;
   if (!phys_equal(parent.unit_, u)
       && (!Id.Map.is_empty(u.roots) || !List.is_empty(u.facts))) {
-    let answers =
-      Solver.solve(
-        ~at_binder=at_binder(t.book.binders),
-        ~lifts=u.lifts,
-        ~literals=u.literals,
-        with_instances(t.book.uses, u.roots),
-        List.rev(u.facts),
-      );
-    t.book.answers =
-      Id.Map.merge_skewed(
-        t.book.answers, answers, ~combine=(~key as _, _, fresh) =>
-        fresh
-      );
+    let answers = solve(t.book, t.inside ? t.book.lexical : Id.Map.empty, u);
+    t.book.answers = install(t.book.answers, answers);
+    let before = parent.unit_.facts;
     List.iter(u.facts, ~f=({ at, ctx, left, right }) =>
       fits(
         parent,
@@ -514,13 +561,29 @@ let close = (parent, t) => {
         Solver.fill(ctx, answers, right),
       )
     );
+    if (t.inside
+        && !Id.Map.is_empty(u.roots)
+        && !phys_equal(before, parent.unit_.facts)) {
+      capture(t);
+    };
   };
 };
 /* OPEN G. This is where a definition would quantify its remaining free
    variables (#3733). Keep existing polymorphic definitions as they are. */
 let export_type = (parent, t, ctx, ty) =>
-  phys_equal(parent.unit_, t.unit_) || Id.Map.is_empty(t.unit_.roots)
-    ? ty : Solver.fill(ctx, t.book.answers, ty);
+  if (phys_equal(parent.unit_, t.unit_)) {
+    ty;
+  } else {
+    let ty =
+      Id.Map.is_empty(t.unit_.roots)
+        ? ty : Solver.fill(ctx, t.book.answers, ty);
+    if (t.inside && t.book.active && Typ.is_open(ty)) {
+      capture(t);
+      Solver.runtime(Solver.fill(ctx, t.book.lexical, ty));
+    } else {
+      ty;
+    };
+  };
 
 /* For a fresh implicit instance, keep exactly the prefix of binders
    needed for its expected type. This is the head rule of #3804. */
@@ -579,7 +642,8 @@ let implicit = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
    annotation and a hole under an application are shared as usual. */
 let instance = (t, ctx, e: Exp.t, ty) =>
   switch (e.term) {
-  | Var(_) when t.book.active || t.book.replay =>
+  | Var(_)
+  | Dot(_) when t.book.active || t.book.replay =>
     let site = Exp.rep_id(e);
     switch (Id.Map.find(t.book.answers, site)) {
     | Some({ place: Expression, ty, _ }) => Some(Solver.runtime(ty))
@@ -598,7 +662,7 @@ let instance = (t, ctx, e: Exp.t, ty) =>
       | _ => None
       }
     };
-  /* Only variable occurrences instantiate missing definitions. */
+  /* Only a named variable or selected member can use such a definition. */
   | _ => None
   };
 let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
@@ -731,6 +795,15 @@ let publish = (m: StaticsBase.Map.t, ~key, ~data as answer: Solver.answer) =>
       };
     };
 
+/* Fill lexical inputs outside in, using the collected comparisons.
+   An enclosing solve can settle x in time for the next one to infer
+   y in [x,y], and that solution can reach a still deeper function. */
+let lexical_context = book =>
+  List.fold(book.captured, ~init=book.answers, ~f=(lexical, u) =>
+    Id.Map.is_empty(u.roots)
+      ? lexical : install(lexical, solve(book, lexical, u))
+  );
+
 /* A solved result can expose another polymorphic head, e.g. id(id)(1).
    All definitions share the same pass. Revisit only when new sites have
    appeared, with a single bound for the whole nest. At the bound a
@@ -739,9 +812,8 @@ let run = (parent, walk) =>
   switch (parent) {
   | Some(t) => walk(t)
   | None =>
-    let t = create();
-    let book = t.book;
-    let rec pass = remaining => {
+    let rec pass = (t, remaining) => {
+      let book = t.book;
       book.last = remaining == 0;
       book.active = false;
       let neighbors = book.neighbors;
@@ -755,13 +827,21 @@ let run = (parent, walk) =>
       if (book.last
           || phys_equal(before, book.answers)
           && phys_equal(neighbors, book.neighbors)) {
-        result;
+        (book, result);
+      } else if (!List.is_empty(book.captured)) {
+        /* The first collection closed a named function before its
+           lexical inputs were available. Its clients may now learn a
+           different type, so collect once with those inputs in place. */
+        pass(
+          create(~lexical=lexical_context(book), ()),
+          remaining - 1,
+        );
       } else {
         book.replay = true;
-        pass(remaining - 1);
+        pass(t, remaining - 1);
       };
     };
-    let (info: Info.exp, elab, m) = pass(8);
+    let (book, (info: Info.exp, elab, m)) = pass(create(), 8);
     if (Id.Map.is_empty(book.answers)) {
       (info, elab, m);
     } else {

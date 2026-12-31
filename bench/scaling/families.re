@@ -1148,6 +1148,24 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* The last use of p settles a parameter in each inner definition.
+       Each level passes its parameter to the next under the name p. */
+    name: "nested captured parameters",
+    text: n =>
+      "let call = fun (p : ?) -> ("
+      ++ nested_called(
+           ~param="(x : ?)",
+           ~innermost="0",
+           ~body=(_, inner) => "let _ = [x,p] in let p = x in " ++ inner,
+           n,
+         )
+      ++ ") + p in call(1)",
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "nested annotated functions",
     text: nested_annotated_functions,
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),

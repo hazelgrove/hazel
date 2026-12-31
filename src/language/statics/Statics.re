@@ -1688,7 +1688,6 @@ and uexp_to_info_map_core =
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (
-        ~member=false,
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~expectation: option(ModuleHelpers.pat_expectation)=None,
@@ -1704,13 +1703,7 @@ and uexp_to_info_map_core =
     let parent = inference;
     let functions = Exp.get_num_of_functions(def);
     let inference =
-      Inference.definition(
-        parent,
-        ~member,
-        ~named=Option.is_some(functions),
-        p,
-        def,
-      );
+      Inference.definition(parent, ~named=Option.is_some(functions), p, def);
     let (ana_pat, declared) =
       switch (expectation) {
       | Some({ ty, names }) => (Some(ty), names)
@@ -5309,7 +5302,6 @@ and uexp_to_info_map_core =
           Option.value_map(expectation, ~default=[], ~f=e => e.names);
         let bind = (~settling=settling, bindings) =>
           let_binding(
-            ~member=true,
             ~ctx,
             ~ancestors,
             ~settling,

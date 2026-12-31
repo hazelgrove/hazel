@@ -52,7 +52,22 @@ Inside a function, local definitions stay open through its body. In
 `Int` and `Int -> ?`. A nested anonymous function also contributes
 evidence. A nested named function closes its own holes before its
 callers are checked. A use of a variable captured from outside can
-constrain its enclosing function.
+constrain its enclosing function. A member of a module written inside
+the body follows the same rule as a local definition there.
+
+In `fun x -> let f = fun () -> x in f() + 1`, the call cannot give
+`x` its type through the result of `f`. In
+`fun x -> let f = fun y -> [x,y] in (f(true), x+1)`, the addition
+gives `x` the type `Int`. Inside `f` the list then gives `y` the same
+type. Checking the call marks `true`.
+
+The solver first closes each named function with the information
+available at its definition. It records which functions capture an
+open variable. After the enclosing solve it uses the same comparisons
+from outer to inner to fill in their lexical contexts. Only in this
+case does it collect again with those contexts, so that clients can
+see a more precise result. This extra collection counts towards the
+global bound, regardless of how many functions are nested.
 
 An unannotated parameter with no expectation is a hole. Both
 `fun x -> x + 1` and `fun (x : ?) -> x + 1` take an integer.
