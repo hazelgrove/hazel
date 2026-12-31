@@ -207,47 +207,56 @@ let quote_case = (name, text, expected) =>
   test_case(name, `Quick, () => check(string, name, expected, loaded(text)));
 
 let quote_cases = [
-  quote_case(
-    "unclosed string",
-    "let s = \"abc\nin s",
-    "let s = \"abc\"\nin s",
-  ),
   quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
-  quote_case(
-    "empty string before newline",
-    "let s = \"\nin s",
-    "let s = \"\"\nin s",
-  ),
-  quote_case("multiline string", "\"a\nb\"", "\"a\nb\""),
   quote_case("unclosed comment keeps the next line", "1 #a\n1", "1 #a\n1#"),
   quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
-  quote_case("multiline label", "`a\nb`", "`a\nb`"),
 ];
 
-/* Deleting the sole closing quote before a newline leaves the next
-   line intact when the file is read back. */
-let restores_line_end_quote = ((quote, body, n)) => {
+/* An unmatched quote ends on its opening line, before the following code. */
+let restores_line_end_quote = (quote, body, rest) => {
   let start = "let s = " ++ quote ++ body;
-  let rest = "\nin " ++ Int.to_string(n);
   String.equal(loaded(start ++ rest), start ++ quote ++ rest);
 };
 
-let quote_law =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=60,
-    "restores_line_end_quote",
-    QCheck.(
+/* A real closing quote on a later line takes precedence over recovery. */
+let preserves_multiline_quote = (quote, body, rest) => {
+  let text = quote ++ body ++ rest ++ quote;
+  String.equal(loaded(text), text);
+};
+
+let quoted_lines =
+  QCheck.make(
+    ~print=QCheck.Print.(triple(string, string, string)),
+    QCheck.Gen.(
       triple(
         oneof_list(["\"", Token.label_delim]),
         oneof([
-          string_size_of(Gen.int_range(0, 12), Gen.char_range('a', 'z')),
-          oneof_list(["é👍", "¿", "⧖", "á"]),
+          MenhirParser.AST.gen_string_literal,
+          oneof_list(["", "abc", "é👍", "¿", "⧖", "á"]),
         ]),
-        int_range(0, 100),
+        oneof([
+          oneof_list(["\nin s", "\nin 1", "\n\nin s"]),
+          map(n => "\nin " ++ Int.to_string(n), nat_small),
+        ]),
       )
     ),
-    restores_line_end_quote,
+  );
+
+let quote_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=80,
+    "restore only missing line-end quotes",
+    quoted_lines,
+    ((quote, body, rest)) =>
+    (
+      restores_line_end_quote(quote, body, rest)
+      || QCheck.Test.fail_report("restores_line_end_quote")
+    )
+    && (
+      preserves_multiline_quote(quote, body, rest)
+      || QCheck.Test.fail_report("preserves_multiline_quote")
+    )
   );
 
 /* A literal marker prints exactly like a hole. Check the shape and the
