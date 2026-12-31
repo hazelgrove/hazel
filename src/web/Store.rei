@@ -14,7 +14,7 @@ let key_to_string: key => string;
 let decode: (string, string => 'a, string) => Result.t('a, string);
 let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
 let report: string => unit;
-let read: (~legacy: bool=?, string, Sexplib.Sexp.t => 'a) => option('a);
+let read: (~legacy: bool=?, ~label: string=?, string, Sexplib.Sexp.t => 'a) => option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);
 let accept: Result.t('a, string) => option('a);
@@ -25,8 +25,7 @@ let prepare_exercises: (
   ~specs: list('a),
   ~id_of: 'a => Haz3lcore.Id.t,
   ~save_current: Haz3lcore.Id.t => unit,
-  ~restore: ('a, 'b) => 'c,
-  ~save: 'c => unit,
+  ~save: (Haz3lcore.Id.t, 'b) => unit,
   Haz3lcore.Id.t,
   list((Haz3lcore.Id.t, 'b))
 ) => unit => unit;
@@ -56,6 +55,7 @@ module F:
     let serialize: t => string;
     let save: t => unit;
     let reset: unit => t;
+    let load_named: string => t;
     let load: unit => t;
     let export: unit => string;
     let import: string => unit;

@@ -48,12 +48,7 @@ module Model = {
     | Theorem(e: TheoremExerciseMode.Model.t) => e.id
     };
 
-  let id_of_spec = (spec: exercise_spec): Haz3lcore.Id.t =>
-    switch (spec) {
-    | Code(s) => s.id
-    | Derivation(s) => s.id
-    | Theorem(s) => s.id
-    };
+  let id_of_spec = Exercise.id_of;
 
   let unpersist_exercise =
       (
@@ -190,9 +185,9 @@ module StoreExerciseKey =
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise) => {
-    let key = Model.get_exercise_id(exercise);
-    let value = Model.persist_exercise(exercise);
+  /* The export already holds the same persistent values as the store.
+     Importing them need not build live editors for the entire course. */
+  let save_work = (key, value) => {
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -201,6 +196,12 @@ module Store = {
         let key = Store.Exercise(key);
       });
     S.save(value);
+  };
+
+  let save_exercise = (exercise: Model.exercise) => {
+    let key = Model.get_exercise_id(exercise);
+    let value = Model.persist_exercise(exercise);
+    save_work(key, value);
   };
 
   let init_exercise = (~settings, spec, ~instructor_mode) => {
@@ -223,7 +224,7 @@ module Store = {
           |> Model.persist_exercise;
         let key = Store.Exercise(key);
       });
-    S.load();
+    S.load_named("exercise " ++ Exercise.title_of(spec));
   };
 
   let save = (model: Model.t) => {
@@ -300,7 +301,7 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let prepare_import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
+  let prepare_import = (data, ~exercise_specs) =>
     Store.sexp("exercise",
       sexp => {
         let data = exercise_export_of_sexp(sexp);
@@ -309,16 +310,14 @@ module Store = {
           ~specs=exercise_specs,
           ~id_of=Model.id_of_spec,
           ~save_current=StoreExerciseKey.save,
-          ~restore=Model.unpersist_exercise(~settings, ~instructor_mode),
-          ~save=save_exercise,
+          ~save=save_work,
           data.cur_exercise,
           data.exercise_data,
         );
       }, data);
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
-    prepare_import(~settings, data, ~exercise_specs, ~instructor_mode)
-    |> Store.commit;
+  let import = (data, ~exercise_specs, ~settings as _, ~instructor_mode as _) =>
+    prepare_import(data, ~exercise_specs) |> Store.commit;
 
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();

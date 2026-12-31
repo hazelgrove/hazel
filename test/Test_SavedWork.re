@@ -19,11 +19,22 @@ let import = (~import_log=_ => (), file) =>
     ~tutorial_lessons=TutorialSettings.lessons,
   );
 
+let reported = (substring, f) => {
+  open Js_of_ocaml;
+  let messages = ref([]);
+  let alert = msg => messages := [Js.to_string(msg), ...messages^];
+  let value = FakePage.with_props(FakePage.window,
+    [("alert", Js.Unsafe.inject(Js.wrap_callback(alert)))], f);
+  check(bool, "named " ++ substring, true,
+    List.exists(messages^, ~f=String.is_substring(~substring)));
+  value;
+};
+
 let damaged_import = () => {
   let file = Test_LivePage.small_export(Off);
   save("scratch", 0, [("A", "1")]);
   let before = HazelDB.cache^;
-  import(~import_log=_ => fail("imported log"), {...file, tutorial: "("});
+  reported("tutorial", () => import(~import_log=_ => fail("imported log"), {...file, tutorial: "("}));
   check(bool, "no writes", true, phys_equal(before, HazelDB.cache^));
 };
 
@@ -64,7 +75,7 @@ let bad_index = () => {
 };
 
 let empty_config = () => {
-  ConfigurationMode.StoreConfig.save((0, []));
+  HazelDB.kv_save(ConfigurationMode.StoreConfig.key_string, "(0 ())");
   let deck = Editors.Store.load_config(~settings);
   check(int, "first", 0, deck.current);
   check(int, "built-ins", List.length(ConfigurationMode.Model.all_of_config_type), List.length(deck.configs));
@@ -76,76 +87,235 @@ let retired_lesson = () => {
   let data = TutorialsMode.Model.{cur_exercise: id, exercise_data: [(id, [])]}
     |> TutorialsMode.Store.sexp_of_exercise_export
     |> Sexplib.Sexp.to_string;
-  TutorialsMode.Store.import(~settings, data, ~tutorial_lessons=TutorialSettings.lessons, ~instructor_mode=false);
+  reported(Util.Id.to_string(id), () =>
+    TutorialsMode.Store.import(~settings, data, ~tutorial_lessons=TutorialSettings.lessons, ~instructor_mode=false)
+  );
+  check(bool, "no retired id saved", true, Option.is_none(HazelDB.kv_get(Store.key_to_string(CurrentTutorial))));
   check(bool, "known lesson", true,
     List.exists(TutorialSettings.lessons, ~f=l =>
       Util.Id.equal(l.id, TutorialsMode.StoreTutorialKey.load())));
 };
 
+let invalid_file = () => {
+  save("scratch", 0, [("A", "1")]);
+  let page = Test_SaveLeft.open_in(Scratch);
+  let edited = Test_SaveLeft.run(page, Test_SaveLeft.paste);
+  check(int, "setup", 1, Test_Undo.undo_len(edited));
+  let before = HazelDB.cache^;
+  let after = reported("export file", () =>
+    Test_SaveLeft.run(edited, Globals(FinishImportAll(Some("{")))));
+  check(bool, "same history and page", true, phys_equal(edited, after));
+  check(bool, "same store", true, phys_equal(before, HazelDB.cache^));
+  let after = reported("scratchpad file", () =>
+    Test_SaveLeft.run(edited, Editors(Scratch(FinishImportScratchpad(Some("("))))));
+  check(int, "no undo entry", 1, Test_Undo.undo_len(after));
+  check(bool, "editor untouched", true, phys_equal(Test_SaveLeft.scratchpads(after), Test_SaveLeft.scratchpads(edited)));
+};
+
+let kept_originals = () => {
+  let key = P.slide_key("scratch","A");
+  truncated();
+  let edit = () => {
+    let page = reported(key, () => Test_SaveLeft.open_in(Scratch));
+    let edited = Test_SaveLeft.run(page, Test_SaveLeft.paste);
+    Page.Store.save(~autosave=true, edited.current);
+    check(bool, "editable replacement", true, Test_SaveLeft.marked(read("scratch", "A")));
+  };
+  edit();
+  HazelDB.kv_save(key, "((cut");
+  edit();
+  List.iter(["(", "((cut"], ~f=text =>
+    check(bool, "original " ++ text, true,
+      Util.Maps.StringMap.exists(HazelDB.cache^, ~f=String.equal(text)))
+  );
+};
+
+let chat_selection = () => {
+  let p = Agent.Persistent.persist(Agent.Utils.init());
+  let current = Util.Id.mk_str("absent");
+  let restored = reported("chat", () => Agent.Persistent.unpersist({
+    ...p, chat_system: {...p.chat_system, current},
+  }));
+  check(bool, "existing chat", true,
+    Util.Id.equal(p.chat_system.current, restored.chat_system.current));
+};
+
 module Law = {
   let slides = [("scratch", "A", "1"), ("scratch", "B", "2"), ("doc", "C", "3")];
-  let keys = List.map(slides, ~f=((p,n,_)) => P.slide_key(p,n))
-    @ [P.meta_key("scratch"), P.meta_key("doc"), Settings.Store.key_string];
-  let cases = {
-    open QCheck.Gen;
-    QCheck.make(~print=QCheck.Print.list(QCheck.Print.int),
-      list_size(return(List.length(keys)), int_range(0, 4)));
+  let chat = P.agent_key("scratch", "A");
+  let config = ConfigurationMode.StoreConfig.key_string;
+  let theorem = lazy(Test_SaveLeft.index_of_kind(`Theorem));
+  let lesson = 1;
+  let keys = () =>
+    List.map(slides, ~f=((p,n,_)) => P.slide_key(p,n))
+    @ [P.meta_key("scratch"), P.meta_key("doc"), chat,
+       Settings.Store.key_string, ExplainThisModel.Store.key_string, config,
+       Seen.key(Lesson(lesson)), Seen.key(Exercise(Lazy.force(theorem))),
+       Store.key_to_string(CurrentTutorial), Store.key_to_string(CurrentExercise),
+       Editors.StoreMode.key_string];
+
+  /* Avoid rebuilding the large built-in lessons for each draw. */
+  let edited_config = lazy(Test_ExportAll.edited_config());
+  let save_theorem = () => {
+    let spec = List.nth_exn(ExerciseSettings.exercises, Lazy.force(theorem));
+    let model = ExercisesMode.Model.exercise_of_spec(~settings, ~instructor_mode=false, spec);
+    switch (model) {
+    | Theorem(m) =>
+      let lemmas = CellEditor.Model.from_persistent_zipper(~root=Exp,
+        Haz3lcore.PersistentZipper.of_slide_text(Test_SaveLeft.mark))
+        |> CellEditor.Model.unpersist(~settings);
+      ExercisesMode.Store.save_exercise(Theorem({...m, cells: {...m.cells, lemmas}}));
+      ExercisesMode.StoreExerciseKey.save(m.id);
+    | Code(_) | Derivation(_) => fail("expected a theorem")
+    };
   };
-  let damage = (key, code) =>
-    switch (code) {
-    | 1 => HazelDB.kv_save(key, "")
-    | 2 => HazelDB.kv_save(key, HazelDB.kv_get(key) |> Option.value_exn |> String.drop_suffix(_, 1))
-    | 3 when String.is_suffix(key, ~suffix=":_meta") =>
+
+  let seed = () => {
+    HazelDB.kv_clear();
+    Test_ExportAll.leave_out_lessons();
+    save("scratch", 1, [("A","1"),("B","2")]);
+    save("doc", 0, [("C","3")]);
+    let agent = Agent.Persistent.persist(Agent.Utils.init());
+    P.save_agent("scratch", "A", {...agent, prompting: {...agent.prompting, dev_notes: "4"}});
+    Settings.Store.save({...Settings.Model.init, autoprobe_mode: All});
+    ExplainThisModel.Store.save({...ExplainThisModel.init, specificity_open: true});
+    ConfigurationMode.StoreConfig.save(Lazy.force(edited_config));
+    let id = List.nth_exn(TutorialSettings.lessons, lesson).id;
+    TutorialsMode.StoreTutorialKey.save(id);
+    HazelDB.kv_save(Seen.key(Lesson(lesson)),
+      TutorialMode.Model.sexp_of_persistent([(YourImpl, Haz3lcore.PersistentZipper.of_text("5"))])
+      |> Sexplib.Sexp.to_string);
+    save_theorem();
+    Editors.StoreMode.save(Documentation);
+  };
+
+  [@deriving show({with_path:false})]
+  type fault = Keep | Cut | Empty | Wrong(int);
+  /* Without doc metadata the export includes every built-in slide.
+     Leave that larger recovery to the full run. */
+  let cases = (~whole) => {
+    open QCheck.Gen;
+    let gen = oneof_list([Keep, Keep, Cut, Empty, Wrong(-1), Wrong(99)]);
+    let draw = key =>
+      if (!whole && String.equal(key, P.meta_key("doc"))) {
+        return((key, Keep));
+      } else {
+        map(f => (key, f), gen);
+      };
+    QCheck.make(~print=QCheck.Print.list(QCheck.Print.pair(QCheck.Print.string,show_fault)),
+      bind(return(()), () => List.map(keys(), ~f=draw) |> flatten_list));
+  };
+  let damage = ((key, fault)) =>
+    switch (fault) {
+    | Empty => HazelDB.kv_save(key, "")
+    | Cut => HazelDB.kv_save(key, HazelDB.kv_get(key) |> Option.value_exn |> String.drop_suffix(_, 1))
+    | Wrong(current) when String.is_suffix(key, ~suffix=":_meta") =>
       let prefix = String.drop_suffix(key, 6);
-      P.save_meta(prefix, {...P.load_meta(prefix) |> Option.value_exn, current: -1});
-    /* The other draws leave the key alone. */
-    | _ => ()
+      P.save_meta(prefix, {...P.load_meta(prefix) |> Option.value_exn, current});
+    | Wrong(current) when String.equal(key, config) =>
+      HazelDB.kv_save(config, ConfigurationMode.Model.sexp_of_persistent((current, snd(Lazy.force(edited_config)))) |> Sexplib.Sexp.to_string)
+    /* Other keys have no integer selection. */
+    | Wrong(_) | Keep => ()
+    };
+  let fault = (faults, key) => List.Assoc.find_exn(faults,key,~equal=String.equal);
+  let intact = (faults, key) =>
+    switch (fault(faults,key)) {
+    | Empty | Cut => false
+    | Wrong(_) | Keep => true
     };
 
-  /* Every undamaged slide is still listed and opens with its own text. */
-  let readable = damaged =>
-    List.iter(slides, ~f=((prefix, name, text)) =>
-      if (!damaged(P.slide_key(prefix, name))) {
-        let deck = String.equal(prefix,"doc")
-          ? Editors.Store.load_documentation(~settings)
-          : Editors.Store.load_scratch(~settings);
-        let names = ScratchMode.Model.scratchpad_names(deck);
-        check(bool, name, true, List.mem(names,name,~equal=String.equal));
+  /* Every listed slide can be opened, with its own text if that survived. */
+  let readable = faults =>
+    List.iter(slides, ~f=((prefix, name, text)) => {
+      let deck = String.equal(prefix,"doc")
+        ? Editors.Store.load_documentation(~settings)
+        : Editors.Store.load_scratch(~settings);
+      let names = ScratchMode.Model.scratchpad_names(deck);
+      check(bool, name, true, List.mem(names,name,~equal=String.equal));
+      ignore(List.nth_exn(names,deck.current));
+      if (String.equal(prefix,"scratch") && intact(faults,P.meta_key(prefix))) {
+        let expected = switch (fault(faults, P.meta_key(prefix))) {
+        | Keep => 1
+        | Wrong(_) => 0
+        | Empty | Cut => fail("damaged roster")
+        };
+        check(int, "selected slide", expected, deck.current);
+      };
+      if (intact(faults, P.slide_key(prefix, name))) {
         check(string, name, text, read(prefix, name));
-      }
-    );
+      };
+    });
+
+  /* Other keys retain their independent edits, even beside damaged slides. */
+  let edits = faults => {
+    let good = intact(faults);
+    if (good(chat)) {
+      check(string, "chat", "4", (P.load_agent("scratch", "A") |> Option.value_exn).prompting.dev_notes);
+    };
+    if (good(Settings.Store.key_string)) {
+      check(bool, "setting", true, Poly.equal(Settings.Store.load().autoprobe_mode, Haz3lcore.AutoProbe.All));
+    };
+    if (good(ExplainThisModel.Store.key_string)) {
+      check(bool, "feedback", true, ExplainThisModel.Store.load().specificity_open);
+    };
+    if (good(config)) {
+      let (_, slides) = ConfigurationMode.StoreConfig.load();
+      let serialize = slides => ConfigurationMode.StoreConfig.serialize((0, slides));
+      check(string, "configuration", serialize(snd(Lazy.force(edited_config))), serialize(slides));
+    };
+    if (good(Seen.key(Lesson(lesson)))) {
+      check(string, "lesson", "5", Seen.load(Lesson(lesson)));
+    };
+    let exercise = Seen.Exercise(Lazy.force(theorem));
+    if (good(Seen.key(exercise))) {
+      check(bool, "theorem", true, Test_SaveLeft.marked(Seen.load(exercise)));
+    };
+  };
+
+  /* A damaged selection falls back to a real item. Other selections stay put. */
+  let selections = faults => {
+    let known = (key, ids, expected, current) => {
+      check(bool, Store.key_to_string(key), true, List.mem(ids, current, ~equal=Util.Id.equal));
+      if (intact(faults, Store.key_to_string(key))) {
+        check(bool, "kept selection", true, Util.Id.equal(expected, current));
+      };
+    };
+    let lessons = List.map(TutorialSettings.lessons, ~f=l => l.id);
+    let exercises = List.map(ExerciseSettings.exercises, ~f=Exercise.id_of);
+    known(Store.CurrentTutorial, lessons, List.nth_exn(lessons, lesson), TutorialsMode.StoreTutorialKey.load());
+    known(Store.CurrentExercise, exercises, List.nth_exn(exercises, Lazy.force(theorem)), ExercisesMode.StoreExerciseKey.load());
+  };
 
   /* A fresh browser importing the export sees the same surviving work. */
-  let round_trip = (file: Export.all, damaged) => {
-    let file = {...file, scratch: export("scratch"), documentation: export("doc"), settings: Settings.Store.export()};
+  let round_trip = faults => {
+    let file = Test_ExportAll.export();
+    let (index, configs) = file.configuration |> Sexplib.Sexp.of_string |> ConfigurationMode.Model.persistent_of_sexp;
+    ignore(List.nth_exn(configs, index));
     HazelDB.kv_clear();
-    let done_ = ref(false);
-    import(~import_log=_ => done_ := true, file);
-    check(bool, "import completed", true, done_^);
-    readable(damaged);
-    if (!damaged(Settings.Store.key_string)) {
-      check(bool, "setting", true, Settings.Store.load().instructor_mode);
-    };
+    import(file);
+    check(bool, "import completed", true, Option.is_some(P.load_meta("scratch")));
+    readable(faults);
+    edits(faults);
+    selections(faults);
   };
 
-  let holds = codes => {
-    let file = Test_LivePage.small_export(Off);
-    save("scratch", 0, [("A","1"),("B","2")]);
-    save("doc", 0, [("C","3")]);
-    Settings.Store.save({...Settings.Model.init, instructor_mode: true});
-    List.iter2_exn(keys,codes,~f=damage);
-    let damaged = key => {
-      let code = List.Assoc.find_exn(List.zip_exn(keys,codes),key,~equal=String.equal);
-      code == 1 || code == 2;
+  let holds = faults => {
+    seed();
+    List.iter(faults, ~f=damage);
+    let page = Page.Store.load();
+    if (intact(faults, Editors.StoreMode.key_string)) {
+      check(bool, "mode", true, Poly.equal(Editors.Model.mode_of(page.editors), Editors.Model.Documentation));
     };
-    readable(damaged);
-    round_trip(file, damaged);
+    readable(faults);
+    edits(faults);
+    selections(faults);
+    round_trip(faults);
     HazelDB.kv_clear();
     true;
   };
 
-  let tests = QuickAndSlow.law(~quick=4, ~count=80,
-    "damaging any subset preserves readable work through export and import", cases, holds);
+  let tests = QuickAndSlow.law(~quick=1, ~count=32, ~slow_cases=cases(~whole=true),
+    "damaging any subset preserves readable work through export and import", cases(~whole=false), holds);
 };
 
 let row = (~speed=`Quick, name, f) =>
@@ -157,4 +327,7 @@ let tests = ("Saved work", [
   row("#3937 recover current slide", bad_index),
   row(~speed=`Slow, "#3938 empty configuration", empty_config),
   row("#3940 retired lesson", retired_lesson),
+  row("rejected files preserve live edits and history", invalid_file),
+  row("autosave preserves each damaged original", kept_originals),
+  row("the assistant opens an available chat", chat_selection),
 ] @ Law.tests);

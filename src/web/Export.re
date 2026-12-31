@@ -71,19 +71,17 @@ let prepare_import =
       Store.sexp("configuration", ConfigurationMode.StoreConfig.t_of_sexp, all.configuration)
       |> Result.map(~f=Option.some);
     };
-  let instructor_mode = settings.instructor_mode;
-  let* exercises = ExercisesMode.Store.prepare_import(
-    ~settings, all.exercise, ~exercise_specs, ~instructor_mode,
-  );
-  let+ lessons = TutorialsMode.Store.prepare_import(
-    ~settings=settings.core, all.tutorial, ~tutorial_lessons, ~instructor_mode,
-  );
+  let* exercises = ExercisesMode.Store.prepare_import(all.exercise, ~exercise_specs);
+  let+ lessons = TutorialsMode.Store.prepare_import(all.tutorial, ~tutorial_lessons);
   () => {
     Settings.Store.save(settings);
     ExplainThisModel.Store.save(explain);
     scratch();
     doc();
-    Option.iter(config, ~f=ConfigurationMode.StoreConfig.save);
+    switch (config) {
+    | None => Store.report("The file has no configuration. Kept the existing configuration.")
+    | Some(value) => ConfigurationMode.StoreConfig.save(value)
+    };
     exercises();
     lessons();
     import_log(all.log);

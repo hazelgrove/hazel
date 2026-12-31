@@ -80,14 +80,14 @@ let preserve = (key, data, reason) => {
   keep(1);
 };
 
-let read = (~legacy=false, key, of_sexp) => {
+let read = (~legacy=false, ~label=?, key, of_sexp) => {
   let stored =
     switch (HazelDB.kv_get(key)) {
     | None when legacy => legacy_get(key)
     | value => value
     };
   Option.bind(stored, ~f=data =>
-    switch (sexp(key, of_sexp, data)) {
+    switch (sexp(Option.value(label, ~default=key), of_sexp, data)) {
     | Ok(value) => Some(value)
     | Error(reason) =>
       preserve(key, data, reason);
@@ -131,16 +131,16 @@ let known_id = (specs, id_of, id) =>
   };
 
 let prepare_exercises =
-    (~name, ~specs, ~id_of, ~save_current, ~restore, ~save, current, rows) => {
+    (~name, ~specs, ~id_of, ~save_current, ~save, current, rows) => {
   let (missing, restored) =
     List.partition_map(rows, ~f=((id, value)) =>
       switch (lookup(specs, id_of, id)) {
       | None => Either.First(id)
-      | Some(spec) => Either.Second(restore(spec, value))
+      | Some(_) => Either.Second((id, value))
       }
     );
   () => {
-    List.iter(restored, ~f=save);
+    List.iter(restored, ~f=((id, value)) => save(id, value));
     let missing =
       switch (lookup(specs, id_of, current)) {
       | Some(_) =>
@@ -196,10 +196,11 @@ module F =
     default();
   };
 
-  let load = () =>
-    read(~legacy=true, key_string, t_of_sexp)
+  let load_named = label =>
+    read(~legacy=true, ~label, key_string, t_of_sexp)
     |> Option.value_or_thunk(~default);
 
+  let load = () => load_named(key_string);
   let export = () => serialize(load());
 
   let import = data =>

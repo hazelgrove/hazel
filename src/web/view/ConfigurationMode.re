@@ -124,10 +124,28 @@ module Model = {
     ),
   );
 
-  let unpersist = (~settings, (current, slides): persistent): t => {
-    let current =
-      Store.selected(Store.key_to_string(Configuration), current, slides)
-      |> Option.bind(~f=((_, (name, _))) => type_of_persistence_key(name));
+    /* Every slide untouched, i.e. None, the same shape `persist`
+       gives an unedited config. Storing the built-in source as Some(..)
+       here would read as an edit wherever this is saved (`reset`, or Export
+       All of a never-visited Configuration followed by Import All), pinning
+       that copy of the default so later changes to it never arrive. */
+  let default = () => (
+      0,
+      List.map(
+        ~f=c => (persistence_key(c), None),
+        all_of_config_type,
+      ),
+    );
+
+  let checked = ((current, slides) as saved: persistent) =>
+    switch (Store.selected(Store.key_to_string(Configuration), current, slides)) {
+    | Some(_) => saved
+    | None => List.is_empty(slides) ? default() : (0, slides)
+    };
+
+  let unpersist = (~settings, persistent): t => {
+    let (current, slides) = checked(persistent);
+    let current = type_of_persistence_key(fst(List.nth_exn(slides, current)));
     let configs =
       List.map(all_of_config_type, ~f=kind => {
         let editor =
@@ -149,18 +167,10 @@ module StoreConfig =
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
-    /* Every slide untouched, i.e. None, the same shape `Model.persist`
-       gives an unedited config. Storing the built-in source as Some(..)
-       here would read as an edit wherever this is saved (`reset`, or Export
-       All of a never-visited Configuration followed by Import All), pinning
-       that copy of the default so later changes to it never arrive. */
-    let default = () => (
-      0,
-      List.map(
-        ~f=c => (Model.persistence_key(c), None),
-        Model.all_of_config_type,
-      ),
-    );
+    let default = Model.default;
+    /* Also normalize the stored index on the way out. Export All can run
+       without the user ever having opened Configuration. */
+    let sexp_of_t = value => sexp_of_t(Model.checked(value));
   });
 
 /* ── The color theme, applied at startup ───────────────────────────────
