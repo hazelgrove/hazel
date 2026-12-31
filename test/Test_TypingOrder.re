@@ -4699,6 +4699,8 @@ let paste_keeps_operand = (prefix, target, i, actions, id, z) =>
          target,
          now.text,
        );
+  /* Only one paste before the operand with a final separating bracket
+     guarantees its identity. Other actions can change the operand itself. */
   | _ => true
   };
 
