@@ -487,24 +487,26 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
-    QuickAndSlow.law(
-      ~count,
-      ~parts?,
-      name,
-      exps,
-      exp => {
-        let _ = dhexp_of_uexp(exp);
-        true;
-      },
-    );
-
   /* Elaborates without raising. */
   let elaborates = (message: string, expression: string) =>
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
+  /* Outside an application, a deferral needs the same implicit type
+     abstraction as the empty hole it becomes. */
+  let stray_deferral_is_a_hole = prefix => {
+    let elaborate = token =>
+      parse_exp(prefix ++ token ++ " in undefined") |> dhexp_of_uexp;
+    check(dhexp_typ, prefix, elaborate("?"), elaborate("_"));
+  };
+
   let examples = [
+    test_case("Implicit type abstraction around a stray deferral", `Quick, () =>
+      List.iter(
+        ["let _:x = ", "let f : poly a -> a = "],
+        ~f=stray_deferral_is_a_hole,
+      )
+    ),
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -1257,22 +1259,7 @@ in 1|},
     ),
   ];
 
-  /* Both generators: the full one has every form, and arb_exp makes much
-     larger terms, with labels that meet the variables and one another. */
-  let tests =
-    examples
-    @ does_not_crash(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-      )
-    @ does_not_crash(
-        ~name="Elaboration does not crash on any form",
-        ~count=1000,
-        /* Building this generator takes longer than drawing the cases. */
-        ~parts=1,
-        QCheck_Util.arb_exp_full(),
-      );
+  let tests = examples;
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -1872,72 +1859,229 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* The same of any program. A random one hardly ever uses a name it
-     declares, so in each one the number and truth value types are written by
-     an alias, and the constructors are those of an alias's sum. */
+  /* Every type in an elaboration is closed under the binders around it. */
+  let elaboration_has_no_unresolved_type_names = elab =>
+    switch (unresolved_type_names(elab)) {
+    | [] => ()
+    | names =>
+      QCheck.Test.fail_reportf(
+        "[elaboration_has_no_unresolved_type_names] unresolved names {%s} in:\n%s",
+        String.concat(~sep=", ", names),
+        QCheck_Util.show_core_exp(elab),
+      )
+    };
+
+  /* A functor cast can have a guard between it and its source operand.
+     Look for the cast of that operand, wherever it occurs in the result. */
+  let has_branch_cast = (operand, elab) =>
+    Option.is_some(
+      Exp.find_subterm(elab, ~f=e =>
+        switch (e.term) {
+        | Asc(_) => IdTagged.is_elab_ascription(e, operand)
+        /* Only expression ascriptions are casts. */
+        | _ => false
+        }
+      ),
+    );
+
+  /* Replace names throughout the drawn term and also use one in a branch
+     opposite an unknown value. Even a draw with no type in it needs a cast. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
-    let with_aliases =
+    module P = IdTagged.FreshGrammar.Pat;
+    module M = IdTagged.FreshGrammar.Mod;
+    module MP = IdTagged.FreshGrammar.MPat;
+    let alias_path = t => Test_Statics_Prelude.parse_typ("AliasMod." ++ t);
+    let option_of = ty => T.typ_param_ap(T.var("Option"), ty);
+    let either = () =>
+      T.typ_param_ap(
+        T.var("Either"),
+        T.typ_tuple([T.var("Number"), T.var("Choice")]),
+      );
+    let signature = () =>
+      Test_Statics_Prelude.parse_typ(
+        "{ type U; let x : U; let opt : Option(U); let j : JSON }",
+      );
+    let functor_type = () => T.arrow(signature(), signature());
+    let named = (variant, ty: Typ.t, continue) =>
+      switch (variant, ty.term) {
+      | (`Builtin, Atom(Int)) => T.var("Ord")
+      | (`Recursive, Atom(Int)) => T.var("Rec")
+      | (`Module, Atom(Int)) => alias_path("T")
+      | (`Abstract, Atom(Int)) => signature()
+      | (`Functor, Atom(Int)) => functor_type()
+      | (`User, Atom(Int)) => T.var("Number")
+      | (`Builtin, Atom(Bool)) => option_of(T.var("Number"))
+      | (`Module, Atom(Bool)) => alias_path("Opt")
+      /* All remaining families share Choice and Either for these atoms. */
+      | (_, Atom(Bool)) => T.var("Choice")
+      | (`Builtin, Atom(String)) => T.var("JSON")
+      | (`Module, Atom(String)) => alias_path("J")
+      /* Either combines the two local names in each remaining family. */
+      | (_, Atom(String)) => either()
+      /* Other forms can contain these atoms at any depth. */
+      | _ => continue(ty)
+      };
+    let with_aliases = (variant, e: Exp.t) => {
+      let ctr_name =
+        switch (variant) {
+        | `Builtin => "Some"
+        | `Recursive => "RecNil"
+        | `Module
+        | `User
+        | `Abstract
+        | `Functor => "Yes"
+        };
       Exp.map_term(
         ~f_exp=
           (continue, e) =>
             switch (e.term) {
-            | Constructor(_) => E.constructor("Yes", None)
-            /* any other expression is kept */
+            | Constructor(_) => E.constructor(ctr_name, None)
+            /* Recurse to constructors under any other expression. */
             | _ => continue(e)
             },
         ~f_pat=
           (continue, p) =>
             switch (p.term) {
-            | Constructor(_) =>
-              IdTagged.FreshGrammar.Pat.constructor("Yes", None)
-            /* any other pattern is kept */
+            | Constructor(_) => P.constructor(ctr_name, None)
+            /* Recurse to constructors under any other pattern. */
             | _ => continue(p)
             },
-        ~f_typ=
-          (continue, ty) =>
-            switch (ty.term) {
-            | Atom(Int) => T.var("Number")
-            | Atom(Bool) => T.var("Choice")
-            /* any other type is kept, with those in it named */
-            | _ => continue(ty)
-            },
+        ~f_typ=(continue, ty) => named(variant, ty, continue),
+        e,
       );
-    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
-    let names_none = e => {
-      let program =
-        E.ty_alias(
-          TP.var("Number"),
-          T.int(),
-          E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
-        );
-      switch (unresolved_type_names(dhexp_of_uexp(program))) {
-      | [] => true
-      | names =>
-        QCheck.Test.fail_reportf("names %s", String.concat(~sep=", ", names))
-      };
     };
-    let law = (~speed_level, ~count, name, programs) =>
-      QCheck_alcotest.to_alcotest(
-        ~speed_level,
-        QCheck.Test.make(~name, ~count, programs, names_none),
+    let branch = (variant, operand) => {
+      let other =
+        switch (variant) {
+        | `Builtin => E.constructor("None", None)
+        | `User => E.asc(E.empty_hole(), T.var("Choice"))
+        | `Recursive => E.asc(E.empty_hole(), T.var("Rec"))
+        | `Module => E.asc(E.empty_hole(), alias_path("Opt"))
+        | `Abstract => E.asc(E.empty_hole(), signature())
+        | `Functor => E.asc(E.empty_hole(), functor_type())
+        };
+      E.if_(E.bool(true), operand, other);
+    };
+    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
+    let rec_def =
+      Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
+    let declared = e =>
+      E.ty_alias(
+        TP.var("Number"),
+        T.int(),
+        E.ty_alias(TP.var("Choice"), choice, e),
       );
-    /* The generator of every form takes a second to build. */
-    [
-      law(
-        ~speed_level=`Quick,
-        ~count=50,
-        "No type in an elaborated term names an alias",
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
-      ),
-      law(
-        ~speed_level=`Slow,
-        ~count=500,
-        "No type in an elaborated term names an alias, of every form",
-        QCheck_Util.arb_exp_full(),
-      ),
+    let wrap_program = body =>
+      declared(
+        E.ty_alias(
+          TP.var("Rec"),
+          rec_def,
+          E.module_exp(
+            MP.var("AliasMod"),
+            E.module_([
+              M.mod_type(TP.var("T"), T.var("Number")),
+              M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
+              M.mod_type(TP.var("J"), T.var("JSON")),
+            ]),
+            body,
+          ),
+        ),
+      );
+    let slow_exp_arb = () => {
+      let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+      let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
+      let progs =
+        Programs.arb({
+          ...Programs.running,
+          shadows: true,
+          size: 2,
+        });
+      QCheck.make(
+        ~print=QCheck_Util.show_core_exp,
+        QCheck.Gen.oneof_weighted([
+          (2, full.gen),
+          (2, sized.gen),
+          (1, progs.gen),
+        ]),
+      );
+    };
+    let aim = name => QuickAndSlow.aim(~minimum=40, "branches with " ++ name);
+    let inserted =
+      QuickAndSlow.aim(~minimum=500, "branches with an inserted cast");
+    let variants = [
+      (`Builtin, aim("Option")),
+      (`User, aim("a user alias")),
+      (`Recursive, aim("a recursive alias")),
+      (`Module, aim("a module type path")),
+      (`Abstract, aim("an abstract type")),
+      (`Functor, aim("a functor type")),
     ];
+    let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
+      QCheck.make(
+        ~print=((_, _, e)) => QCheck_Util.show_core_exp(e),
+        QCheck.Gen.(
+          pair(oneof_list(variants), exp_arb.gen)
+          |> map((((variant, aim), e)) => {
+               let operand = E.asc(with_aliases(variant, e), T.empty_hole());
+               (aim, operand, wrap_program(branch(variant, operand)));
+             })
+        ),
+      );
+    let quick_cases =
+      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let slow_cases =
+      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+    /* Check the draw itself, then its aliases with and without an outer ascription. */
+    let names_none = e => {
+      let named = with_aliases(`User, e);
+      let ascribed = Exp.fresh(Asc(named, T.var("Number")));
+      List.iter([e, declared(named), declared(ascribed)], ~f=program =>
+        elaboration_has_no_unresolved_type_names(dhexp_of_uexp(program))
+      );
+      true;
+    };
+    [
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="No type in an elaborated term names an alias",
+          ~count=50,
+          QCheck_Util.arb_exp(~minimal_idents=true, 20),
+          names_none,
+        ),
+      ),
+      ...QuickAndSlow.law(
+           ~quick=15,
+           ~count=2000,
+           ~slow_cases=QCheck_Util.arb_exp_full(),
+           "No type in an elaborated term names an alias, of every form",
+           QCheck_Util.arb_exp_full(~fuel=2, ()),
+           names_none,
+         ),
+    ]
+    @ List.map(
+        QuickAndSlow.law(
+          ~quick=25,
+          ~count=500,
+          ~slow_cases,
+          ~aims=[inserted, ...List.map(variants, ~f=snd)],
+          "Types in elaborated terms have no free alias names",
+          quick_cases,
+          ((aim, operand, program)) => {
+            let elab = dhexp_of_uexp(program);
+            elaboration_has_no_unresolved_type_names(elab);
+            if (has_branch_cast(operand, elab)) {
+              QuickAndSlow.reach(inserted);
+            };
+            QuickAndSlow.reach(aim);
+            true;
+          },
+        ),
+        ~f=((name, _, run)) =>
+        (name, `Slow, run)
+      );
   };
 
   /* As [names_no_alias], of a program with an error of its own. */
@@ -2032,6 +2176,56 @@ module RuntimeSafeElaboration = {
       ~elaborates_to_itself=false,
       "a fixpoint",
       "type T = Int in fix x : T -> (1 : ?)",
+    ),
+    /* The type in a branch, a list or a type application reaches runtime. */
+    names_no_alias(
+      "a list with builtin Option alias",
+      "let v : ? = Some(3) in [v, None]",
+    ),
+    names_no_alias(
+      "an if branch with builtin Option alias",
+      "let v : ? = Some(3) in if true then v else None",
+    ),
+    names_no_alias(
+      "a case branch with builtin Option alias",
+      "let v : ? = Some(3) in case 1 | 1 => v | _ => None end",
+    ),
+    names_no_alias(
+      "a cons onto a tail with builtin Option alias",
+      "let v : ? = Some(3) in None :: [v]",
+    ),
+    names_no_alias(
+      "a parameter and type application with builtin Option alias",
+      "let v : ? = Some(3) in ((fun (o : Option(Int)) -> o)(v), (typfun X -> fun (x : X) -> x)@<Option(Int)>(v))",
+    ),
+    names_no_alias(
+      "written ascriptions with builtin Ord and JSON aliases",
+      "let v : ? = Lt in (v : (Option(Int), [Ord], JSON))",
+    ),
+    names_no_alias(
+      "a recursive alias in list, pattern ascription, and constructor",
+      "type R = + N + C(Int, R) in let v : ? = N in let (r : R) = v in ([v, C(1, N)], case r | C(_, N) => 1 | _ => 2 end)",
+    ),
+    names_no_alias(
+      "a module type alias wrapping builtin Option and JSON",
+      "module M = { type T = Option(Int); type J = JSON; let x : T = (Some(1) : ?) } in let y : ? = Null in (M.x, (y : M.J))",
+    ),
+    names_no_alias(
+      "a module with builtin aliases cast through ?",
+      "let m : { let o : Option(Int); let j : JSON; let r : Ord } = ({ let o = Some(1); let j = Null; let r = Lt } : ?) in (m.o, m.j, m.r)",
+    ),
+    names_no_alias(
+      "a signature with a hidden type inside Option",
+      "type S = { type U; let opt : Option(U) } in fun (m : S) -> m",
+    ),
+    names_no_alias(
+      "a functor over a signature with a hidden type",
+      "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
+    ),
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 

@@ -719,7 +719,7 @@ and gen_intro = (scope, t, fuel, st): string => {
     let x = name(scope, t1, st);
     let annotated = x ++ " : " ++ written(scope, t1, st);
     let binder =
-      if (percent(scope.options.unknowns ? 50 : 5, st)) {
+      if (percent(scope.options.unknowns ? 50 : 0, st)) {
         x;
       } else if (String.mem(annotated, '=')) {
         /* FastParse does not know labels there without the parentheses. */
@@ -744,7 +744,7 @@ and gen_intro = (scope, t, fuel, st): string => {
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
    where no type is to be left unknown */
 and gen_untold = (scope, written, t, st): string =>
-  scope.options.unknowns || percent(8, st)
+  scope.options.unknowns
     ? written : Printf.sprintf("(%s : %s)", written, named(scope, t, st))
 /* A function of two arguments that is given one of them, by its place or by its
    label. With labels what is left to give has one too. */
@@ -861,7 +861,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       number(st),
     );
   switch (t) {
-  | _ when percent(10, st) =>
+  | _ when scope.options.unknowns && percent(10, st) =>
     let t1 = gen_ty(scope, 0, st);
     let bound = gen_operation(scope, option_of(t1), fuel, st);
     let x = name(scope, t1, st);
@@ -930,7 +930,7 @@ and gen_operation = (scope, t, fuel, st): string => {
       gen_exp(scope, t, fuel - 1, st),
     )
   | List(_) => operation(["@"], t)
-  | Sum(_) when Option.is_some(of_option(t)) =>
+  | Sum(_) when scope.options.unknowns && Option.is_some(of_option(t)) =>
     let t1 = gen_ty(scope, 0, st);
     Printf.sprintf(
       "option_bind(%s, %s)",
@@ -1485,7 +1485,7 @@ and gen_tested = (scope, st): string =>
       gen_test(condition, st),
       digit(st),
     );
-  } else if (percent(50, st)) {
+  } else if (!scope.options.unknowns || percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1821,6 +1821,16 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
 /* Exercise a member read as the result of the program. A suspended
    match can otherwise be hidden behind an unused binding. */
 let gen_member_read = st => {
@@ -2041,7 +2051,7 @@ let entries = [
   (AppliedEntry, "applied recursive entry"),
 ];
 let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
-let gen_route = {
+let routes = (~finite) => {
   open QCheck.Gen;
   let all =
     List.filter_map(box_paths, ~f=((step, _)) =>
@@ -2066,7 +2076,7 @@ let gen_route = {
     });
   };
   let shifts = map(n => Shifts(n), int_range(1, 3));
-  let family = oneof_weighted([(4, wraps), (1, shifts)]);
+  let family = finite ? wraps : oneof_weighted([(4, wraps), (1, shifts)]);
   let+ steps =
     oneof_weighted([
       (1, pure([Direct])),
@@ -2078,6 +2088,9 @@ let gen_route = {
     family,
   };
 };
+
+let gen_route = routes(~finite=false);
+let gen_finite_route = routes(~finite=true);
 
 /* Shrink the derivation, preserving its declarations and owner paths. */
 let shrink_route = ({ steps, family }, yield) => {
@@ -2436,15 +2449,11 @@ let box = (~argument, ~body, path) => {
   );
 };
 
-let route_aims = (~minimum) => {
+let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-      is_shifting,
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
+    @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
   List.map(paths @ others, ~f=what =>
@@ -2884,7 +2893,7 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
   let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
-  let routes = route_aims(~minimum=0);
+  let routes = route_aims(~finite=false, ~minimum=0);
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =

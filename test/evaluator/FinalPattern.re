@@ -292,30 +292,26 @@ let rec observe =
     }
   | ListLit(ps) =>
     on_list(check => {
-      let rec length = (n, v: Exp.t) =>
-        switch (v.term) {
-        | Cons(_, tail, _) => n == 0 ? Next : length(n - 1, tail)
-        | ListLit((vs, _)) => List.length(vs) == n ? Select : Next
-        /* An indeterminate tail need not have a known length. */
+      let rec literal = (ps, v: Exp.t) =>
+        switch (ps, v.term) {
+        | ([], Cons(_)) => Next
+        | ([p, ...ps], Cons(x, tail, _)) =>
+          together(check(p, x), literal(ps, tail))
+        | (_, ListLit((vs, _))) =>
+          List.length(ps) == List.length(vs)
+            ? List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
+                together(a, check(p, v))
+              )
+            : Next
+        /* An unobserved tail can still have the required length. */
         | _ => Blocked
         };
-      switch (v.term) {
-      | ListLit((vs, _)) when List.length(vs) == List.length(ps) =>
-        List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
-          together(a, check(p, v))
-        )
-      /* Even an indeterminate cons can rule out a shorter pattern. */
-      | _ => length(List.length(ps), v)
-      };
+      literal(ps, v);
     })
   | Cons(h, t) =>
     on_list(check => {
       let cons = (x, xs) =>
-        switch (check(h, x)) {
-        | Select => observe(~annotations, t, xs)
-        | Next => Next
-        | Blocked => Blocked
-        };
+        together(check(h, x), observe(~annotations, t, xs));
       switch (v.term) {
       | ListLit(([], _)) => Next
       | ListLit(([x, ...xs], ty)) => cons(x, Exp.temp(ListLit((xs, ty))))

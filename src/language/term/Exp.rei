@@ -87,8 +87,13 @@ let deferral_number: t => option(int);
    order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
+/* Some(n) when the pattern binds n variables and the definition is as many
+   functions. Only such a binding can be recursive when it is read. */
+let functions_bound: (Pat.t, t) => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
+/* Give each pattern a new occurrence, keeping binding sites and types. */
+let freshen_pattern: Pat.t => Pat.t;
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
@@ -105,10 +110,6 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
-/* Also report the fixed labels above each written module path in a
-   signature, with the root when it is free. */
-let free_vars_with_paths:
-  (~path: (list(Var.t), option(Var.t)) => unit, t) => list(Var.t);
 
 /* The types stored on constructors, which map_term leaves out. */
 let map_constructor_typ: (Typ.t => Typ.t, t) => t;

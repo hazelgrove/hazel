@@ -1548,17 +1548,7 @@ and uexp_to_info_map_core =
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
     let binder_info = binder_info(~ctx, ~ancestors);
-    /* Some(n) when the definition is function-shaped: n functions for
-       the n variables the pattern binds. Only then can it be recursive. */
-    let fn_vars =
-      switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-      | (Some(num_vars), Some(num_fns))
-          when num_vars != 0 && num_vars == num_fns =>
-        Some(num_vars)
-      | (Some(_), Some(_))
-      | (None, _)
-      | (_, None) => None
-      };
+    let fn_vars = Exp.functions_bound(p, def);
     let fn_shaped = Option.is_some(fn_vars);
     let is_recursive = (syn: Typ.t) =>
       switch (fn_vars) {
@@ -4617,8 +4607,7 @@ and uexp_to_info_map_core =
               let p = List.nth_exn(ps, row);
               switch (Id.Map.find_exn(m, IdTagged.rep_id(p))) {
               | Info.InfoPat(info) =>
-                let info =
-                  prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
+                let info = prepend_pat_mark(info, Mark.Redundant);
                 add_info(Pat.info_ids(p), InfoPat(info), m);
               | _ => failwith("Invalid sort for pattern.")
               };
@@ -6361,6 +6350,7 @@ and upat_to_info_map =
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
+        ~warn_unused=warn_unused,
         ~refine_lists=refine_lists,
         upat: Pat.t,
         m: Map.t,
@@ -6478,14 +6468,16 @@ and upat_to_info_map =
     };
     let (entry, entry_elab, m) =
       go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+    /* The cursor is on the pattern as written, whose marks and warnings are
+       those of the entry. They are recorded there, below, and not also on
+       the synthetic entry. */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
@@ -6497,6 +6489,7 @@ and upat_to_info_map =
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,
@@ -6557,7 +6550,6 @@ and upat_to_info_map =
               written_size: Some(List.length(entries)),
               is_undecided: false,
             }),
-            (),
           );
     (info, elab, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
@@ -7279,11 +7271,13 @@ and upat_to_info_map =
           let ty = Arrow(syn, ana) |> Typ.temp;
           (ty, ty);
         };
-      /* The head binds nothing, so a variable there repeats none. */
+      /* The head binds nothing, so a variable there repeats none and is not
+         unused. */
       let (fn', fn_elab, m) =
         go(
           ~ctx,
           ~duplicate_bindings=[],
+          ~warn_unused=false,
           ~ana=fn_ana,
           ~ap_head=Direct(lookup),
           ~not_a_name,
@@ -7295,7 +7289,7 @@ and upat_to_info_map =
         | Some(_) => m
         | None when not_a_name => m
         | None =>
-          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor, ());
+          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor);
           add_info(Pat.info_ids(fn), InfoPat(info), m);
         };
       };
@@ -8352,20 +8346,32 @@ and resolved_utyp_to_info_map_once =
         m,
       );
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
-    | (ProjectionExpected, Ok((in_path, e, invalid_dot))) =>
+    | (ProjectionExpected, Ok({ ctx: in_path, exp, no_paths, unstable })) =>
       let (info, _, m) =
         uexp_to_info_map(
           ~only_type,
           ~ctx=in_path,
           ~ancestors=ancestors_inclusive,
-          e,
+          exp,
           m,
         );
-      let (ty, m) =
-        switch (invalid_dot(m)) {
-        | None => (TypeDecl.close(ctx, utyp), m)
-        | Some(t) => (Typ.temp(Unknown(Internal)), snd(invalid(t, m)))
-        };
+      /* A part that is no path has the errors of its own parts, and then,
+         where it stands, that it is none. */
+      let (m, co_ctxs) =
+        List.fold_map(
+          no_paths,
+          ~init=m,
+          ~f=(m, t) => {
+            let (info, m) = go(t, m);
+            (m, info.co_ctx);
+          },
+        );
+      let wrong = no_paths @ unstable(m);
+      let m = List.fold(wrong, ~init=m, ~f=(m, t) => snd(invalid(t, m)));
+      let co_ctx = CoCtx.union([info.co_ctx, ...co_ctxs]);
+      let ty =
+        List.is_empty(wrong)
+          ? TypeDecl.close(ctx, utyp) : Typ.temp(Unknown(Internal));
       let signature = info.syn_ty;
       let marks =
         switch (MatchedTyp.head(ctx, signature).term) {
@@ -8379,30 +8385,27 @@ and resolved_utyp_to_info_map_once =
           ]
         | _ => info.marks
         };
-      add_with_status(
-        ~co_ctx=info.co_ctx,
-        ~ty,
-        ~marks,
-        ~message=
-          Some(
-            TypOk(
-              ModulePath({
-                path: ty,
-                signature,
-              }),
+      if (List.mem(wrong, utyp, ~equal=phys_equal)) {
+        /* The whole of it is a view that hides members. */
+        invalid(utyp, m);
+      } else {
+        add_with_status(
+          ~co_ctx,
+          ~ty,
+          ~marks,
+          ~message=
+            Some(
+              TypOk(
+                ModulePath({
+                  path: ty,
+                  signature,
+                }),
+              ),
             ),
-          ),
-        m,
-      );
-    | (ProjectionExpected, Error(bad)) when !phys_equal(bad, utyp) =>
-      let (_, m) = invalid(bad, m);
-      add_with_status(
-        ~co_ctx=CoCtx.empty,
-        ~ty=Typ.temp(Unknown(Internal)),
-        ~marks=[],
-        ~message=None,
-        m,
-      );
+          m,
+        );
+      };
+    /* A module path alone does not denote a type. */
     | _ => invalid(utyp, m)
     };
   };

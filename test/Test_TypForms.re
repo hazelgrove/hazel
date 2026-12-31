@@ -1067,8 +1067,9 @@ let qcheck_room_enough =
   QuickAndSlow.law(
     ~quick=80,
     ~count=1000,
+    ~slow_cases=QCheck_Util.arb_typ_full(),
     "With room enough, a type is kept as it is",
-    QCheck_Util.arb_typ(~minimal_idents=true, 12),
+    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ty =>
     String.equal(
       show_typ(ty),

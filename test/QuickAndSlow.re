@@ -54,6 +54,12 @@ let aim = (~minimum=0, ~maximum=?, what) => {
 };
 let reach = aim => aim.reached = aim.reached + 1;
 
+/* A rejected draw still counts towards the law's reported total. */
+let discard = reason => {
+  reach(reason);
+  QCheck.assume_fail();
+};
+
 /* Two laws can count the same aim. Each keeps its own totals. */
 [@deriving yojson_of]
 type totals = {
