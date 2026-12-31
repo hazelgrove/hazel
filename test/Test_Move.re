@@ -128,3 +128,54 @@ let tests = (
     ),
   ],
 );
+
+let clicks = {
+  open QCheck.Gen;
+  let lists =
+    map(
+      n => EditorWork.items("let xs = [", "] in\nxs", n),
+      int_range(1, 16),
+    );
+  let* text = Test_EditSequence.source(~slide=lists, ());
+  let* first = Test_EditSequence.point(text);
+  let+ second = Test_EditSequence.point(text);
+  (text, first, second);
+};
+
+/* Each click leaves exactly the zipper reached by walking character by character. */
+let clicks_agree = ((text, first, second)) => {
+  let z = Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
+  let measured =
+    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let agrees = (z, goal) => {
+    let walked =
+      Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)
+      |> Option.value(~default=z);
+    let clicked = Move.to_point(~measured, ~goal, z) |> Option.value_exn;
+    if (!Poly.equal(walked, clicked)) {
+      failf("click at %s differs from the walk", Util.Point.show(goal));
+    };
+    clicked;
+  };
+  ignore(agrees(agrees(z, first), second));
+  true;
+};
+
+let show_clicks = ((text, first, second)) =>
+  sprintf(
+    "%S at %s then %s",
+    text,
+    Util.Point.show(first),
+    Util.Point.show(second),
+  );
+
+let point_tests = (
+  "Move.ToPoint",
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=300,
+    "clicks agree with the character walk",
+    QCheck.make(~print=show_clicks, clicks),
+    clicks_agree,
+  ),
+);
