@@ -1253,6 +1253,8 @@ let without_variant_spaces = (e, seg) => {
           first,
           ...close(after),
         ]
+      /* Without the recorded application tile, even a gap after
+         a constructor name belongs to the exact print. */
       | _ => [first, ...close(rest)]
       };
     | [first, ...rest] => [first, ...close(rest)]
