@@ -3632,15 +3632,16 @@ let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 /* Looking up all the labels of one product, even missing ones, should
    take one pass. VALID for the lifetime of the immutable list. */
 let lookup_entry:
-  (list(TupleEntry.t(t)), string) => (option(TupleEntry.t(t)), bool) = {
+  (list(TupleEntry.t(t)), string) =>
+  (option((int, TupleEntry.t(t))), bool) = {
   let products = ObjectTable.create();
   let index = entries => {
     let by_name = Hashtbl.create((module String));
     let opened =
-      List.fold(entries, ~init=false, ~f=(opened, entry) =>
+      List.foldi(entries, ~init=false, ~f=(i, opened, entry) =>
         switch (TupleEntry.known_label_name(entry)) {
         | Some(name) =>
-          ignore(Hashtbl.add(by_name, ~key=name, ~data=entry));
+          ignore(Hashtbl.add(by_name, ~key=name, ~data=(i, entry)));
           opened;
         | None => opened || is_open_entry(entry)
         }
@@ -3651,7 +3652,8 @@ let lookup_entry:
     switch (entries) {
     | [] => (None, false)
     | [entry] => (
-        LabeledTuple.find_label(TupleEntry.get_label, entries, label),
+        LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+        |> Option.map(~f=e => (0, e)),
         is_open_entry(entry),
       )
     | [_, _, ..._] =>
@@ -3661,7 +3663,8 @@ let lookup_entry:
     };
 };
 
-let project_entry = (entries, label) => fst(lookup_entry(entries, label));
+let project_entry = (entries, label) =>
+  Option.map(fst(lookup_entry(entries, label)), ~f=snd);
 
 /* One product is the head of each type that names it. VALID as above. */
 let without_repeated_labels = {
@@ -3676,12 +3679,15 @@ let without_repeated_labels = {
     };
 };
 
-let project_type = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
+let project_type_at = (tys, label) =>
   switch (lookup_entry(tys, label)) {
-  | (Some(entry), _) => Some(TupleEntry.value(entry))
-  | (None, true) => Some(Unknown(Internal) |> temp)
+  | (Some((i, entry)), _) => Some((Some(i), TupleEntry.value(entry)))
+  | (None, true) => Some((None, Unknown(Internal) |> temp))
   | (None, false) => None
   };
+
+let project_type = (tys, label) =>
+  Option.map(project_type_at(tys, label), ~f=snd);
 
 /* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
 let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
