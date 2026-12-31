@@ -150,7 +150,16 @@ let uses_equality = (info: Info.t) =>
     Option.is_none(Info.get_binding_site(info))
     && Set.mem(Lazy.force(comparing_builtins), name)
   | InfoExp({ user_term, _ }) => compares_modules(user_term)
-  | _ => false
+  | InfoPat(_)
+  | InfoMPat(_)
+  | InfoTPat(_)
+  | InfoTyp(_)
+  | InfoLabel(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoHyp(_)
+  | InfoDrv(_)
+  | Secondary(_) => false
   };
 
 /* Mod.type_name is for evaluated items. A written member can
