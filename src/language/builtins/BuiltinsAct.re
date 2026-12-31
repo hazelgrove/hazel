@@ -93,14 +93,17 @@ let replays: Replays.t(scope) = Replays.create(4);
 type store = {
   arrays: Stdlib.Hashtbl.t(int, (kind, array(float))),
   objects: Stdlib.Hashtbl.t(int, array((string, DHExp.t))),
-  scopes: Stdlib.Hashtbl.t(int, scope),
+  /* A linear evaluator retires its previous version on the next write
+     or return. A stepper can abandon any continuation, so its token
+     alone owns the version through replays. */
+  scopes: option(Stdlib.Hashtbl.t(int, scope)),
   replays: Replays.t(scope),
 };
 let current_store =
   ref({
     arrays,
     objects,
-    scopes,
+    scopes: Some(scopes),
     replays,
   });
 module Steppers =
@@ -119,7 +122,7 @@ let with_stepper_store = (root, f) => {
       let store = {
         arrays: Stdlib.Hashtbl.create(4),
         objects: Stdlib.Hashtbl.create(4),
-        scopes: Stdlib.Hashtbl.create(4),
+        scopes: None,
         replays: Replays.create(4),
       };
       Steppers.replace(steppers, root, store);
@@ -129,7 +132,12 @@ let with_stepper_store = (root, f) => {
   Stdlib.Fun.protect(~finally=() => current_store := previous, f);
 };
 
-let suspended_scopes = () => Stdlib.Hashtbl.length(current_store^.scopes);
+let suspended_scopes = () =>
+  Option.value_map(
+    current_store^.scopes,
+    ~default=0,
+    ~f=Stdlib.Hashtbl.length,
+  );
 
 /* The store, as an evaluation sees it.
 
@@ -228,7 +236,7 @@ let dry_run = (f: unit => 'a): 'a => {
 let reset = (): unit => {
   Stdlib.Hashtbl.reset(current_store^.arrays);
   Stdlib.Hashtbl.reset(current_store^.objects);
-  Stdlib.Hashtbl.reset(current_store^.scopes);
+  Option.iter(current_store^.scopes, ~f=Stdlib.Hashtbl.reset);
   Replays.clear(current_store^.replays);
   incr(touches);
 };
@@ -678,12 +686,14 @@ let scoped_step = d =>
       int_of(saved),
       ~f=id => {
         incr(touches);
-        let current = Stdlib.Hashtbl.find_opt(current_store^.scopes, id);
+        let { scopes, replays, _ } = current_store^;
+        let current =
+          Option.bind(scopes, ~f=table => Stdlib.Hashtbl.find_opt(table, id));
         let token = DHExp.term_of(saved);
         let prior =
           switch (current) {
           | Some(_) => current
-          | None => Replays.find_opt(current_store^.replays, token)
+          | None => Replays.find_opt(replays, token)
           };
         let before = Option.value(prior, ~default=empty_scope);
         let scope = ref(before);
@@ -695,23 +705,33 @@ let scoped_step = d =>
           } else {
             let new_id = next^;
             incr(next);
-            let active = current_store^.scopes;
-            Stdlib.Hashtbl.replace(active, new_id, scope^);
-            on_undo(() => Stdlib.Hashtbl.remove(active, new_id));
-            scoped(Fresh.Exp.int(new_id), next_action);
+            let state = Fresh.Exp.int(new_id);
+            switch (scopes) {
+            | Some(active) =>
+              Stdlib.Hashtbl.replace(active, new_id, scope^);
+              on_undo(() => Stdlib.Hashtbl.remove(active, new_id));
+            | None =>
+              let key = DHExp.term_of(state);
+              Replays.replace(replays, key, scope^);
+              on_undo(() => Replays.remove(replays, key));
+            };
+            scoped(state, next_action);
           };
         };
         let result = run_step(~run, ~scope=Some(scope), m);
-        if (Option.is_some(current)
-            && Option.is_some(result)
-            && (! continuing^ || !phys_equal(before, scope^))) {
-          let { scopes, replays, _ } = current_store^;
-          Stdlib.Hashtbl.remove(scopes, id);
-          Replays.replace(replays, token, before);
-          on_undo(() => {
-            Replays.remove(replays, token);
-            Stdlib.Hashtbl.replace(scopes, id, before);
-          });
+        switch (scopes, current) {
+        | (Some(active), Some(_)) =>
+          if (Option.is_some(result)
+              && (! continuing^ || !phys_equal(before, scope^))) {
+            Stdlib.Hashtbl.remove(active, id);
+            Replays.replace(replays, token, before);
+            on_undo(() => {
+              Replays.remove(replays, token);
+              Stdlib.Hashtbl.replace(active, id, before);
+            });
+          }
+        | (None, None | Some(_))
+        | (Some(_), None) => ()
         };
         result;
       },

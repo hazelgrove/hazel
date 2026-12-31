@@ -315,6 +315,40 @@ let scoped = [
       let field = call("field", pair(obj, F.string("x")));
       replay(field, initial, 3);
       replay(field, write(initial, field, 8), 8);
+      let root = F.int(0);
+      let (c, kept, branch) =
+        BuiltinsAct.with_stepper_store(
+          root,
+          () => {
+            let (_, a) = BuiltinsAct.adopt(I32, [|0.|]);
+            let c = call("cell", pair(a, F.int(0)));
+            let start = continuation_state(call("run_in", F.int(0)));
+            /* Back up across a write, discard its continuation and repeat it.
+               Keep two different versions for the next stepper click. */
+            ignore(write(start, c, 7));
+            let kept = write(start, c, 7) |> Exp.replace_all_ids;
+            let branch = write(kept, c, 9);
+            (c, kept, branch);
+          },
+        );
+      BuiltinsAct.with_stepper_store(
+        root,
+        () => {
+          check(
+            dhexp_typ,
+            "later write",
+            F.int(9),
+            step(pair(get(c), branch)),
+          );
+          check(
+            dhexp_typ,
+            "saved write",
+            F.int(7),
+            step(pair(get(c), kept)),
+          );
+          check(int, "no abandoned scope", 0, BuiltinsAct.suspended_scopes());
+        },
+      );
       let saved =
         List.foldi(cells, ~init=initial, ~f=(i, state, c) =>
           write(state, c, i + 1)
