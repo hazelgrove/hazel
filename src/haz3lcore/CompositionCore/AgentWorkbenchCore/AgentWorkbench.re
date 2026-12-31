@@ -537,30 +537,36 @@ module Update = {
         (~model: t, ~subtask_name: option(string)): Action.result => {
       switch (MainUtils.active_task(model)) {
       | Some(active_task) =>
-        let updated_task = {
-          ...active_task,
-          active_subtask: subtask_name,
-        };
-        switch (subtask_name, TaskUtils.active_subtask(updated_task)) {
-        | (None, _) => write_task(~model, ~task=updated_task)
-        | (Some(title), None) => Failure("Unknown subtask: " ++ title)
-        | (Some(_), Some(active_subtask)) =>
-          let updated_subtask = {
-            ...active_subtask,
-            metadata: {
-              ...active_subtask.metadata,
-              began_at: JsUtil.timestamp(),
-            },
-          };
+        switch (subtask_name) {
+        | None =>
           write_task(
             ~model,
-            ~task=
-              TaskUtils.write_subtask(
-                ~task=updated_task,
-                ~subtask=updated_subtask,
-              ),
-          );
-        };
+            ~task={
+              ...active_task,
+              active_subtask: None,
+            },
+          )
+        | Some(title) =>
+          switch (SubtaskUtils.find_subtask(active_task, title)) {
+          | None => Failure("Unknown subtask: " ++ title)
+          | Some(step) =>
+            let subtask = {
+              ...step,
+              metadata: {
+                ...step.metadata,
+                began_at: JsUtil.timestamp(),
+              },
+            };
+            let task = TaskUtils.write_subtask(~task=active_task, ~subtask);
+            write_task(
+              ~model,
+              ~task={
+                ...task,
+                active_subtask: Some(title),
+              },
+            );
+          }
+        }
       | None => Failure("No active task to select or clear a subtask in")
       };
     };
