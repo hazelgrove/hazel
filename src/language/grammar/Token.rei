@@ -61,6 +61,7 @@ let realign_offset: (~before: t, ~after: t, int) => int;
 let trim_leading_code_whitespace: t => t;
 let true_: string;
 let false_: string;
+let bools: list(string);
 let is_bool: string => bool;
 let undefined: string;
 let is_undefined: string => bool;

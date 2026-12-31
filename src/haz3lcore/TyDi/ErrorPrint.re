@@ -265,6 +265,69 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
+/* Prefer a change of case to a single edit. Never break a tie by
+   context order, or run a quadratic comparison on unbounded input. */
+let closest = (name, candidates) => {
+  let lower = String.lowercase(name);
+  let length = Token.length(name);
+  let letters = lazy(Token.to_list(name));
+  let score = candidate =>
+    if (String.equal(String.lowercase(candidate), lower)) {
+      Some(0);
+    } else if (length >= 2
+               && length <= 64
+               && Int.abs(Token.length(candidate) - length) <= 1
+               && Util.StringUtil.levenshtein_list_distance(
+                    Lazy.force(letters),
+                    Token.to_list(candidate),
+                  )
+               == 1) {
+      Some(1);
+    } else {
+      None;
+    };
+  let (_, best) =
+    List.fold(
+      candidates, ~init=(2, None), ~f=((distance, _) as best, candidate) =>
+      switch (score(candidate)) {
+      | Some(d) when d < distance => (d, Some(candidate))
+      | Some(d) when d == distance => (d, None)
+      | _ => best
+      }
+    );
+  Option.filter(best, ~f=candidate => !String.equal(name, candidate));
+};
+
+/* The spelling must be usable in the same sort. A pattern cannot
+   refer to a variable, and a called type variable has another name. */
+let spellings = (cls: Cls.t, ctx) =>
+  List.filter_map(Ctx.filter_shadowed(ctx).entries, ~f=entry =>
+    switch (cls, entry) {
+    | (Typ(_), Ctx.TVarEntry({ kind: Abstract | Singleton(_), name, _ }))
+        when Token.is_typ_var(TyVar.written(name)) =>
+      Some(TyVar.written(name))
+    | (Exp(_), VarEntry({ name, _ })) => Some(TyVar.written(name))
+    | (Exp(_) | Pat(_), ConstructorEntry({ name, _ }))
+        when Token.is_ctr(TyVar.written(name)) =>
+      Some(TyVar.written(name))
+    | _ => None
+    }
+  );
+
+let correction = (~ctx, cls: Cls.t, name): list(part) => {
+  let literals =
+    switch (cls) {
+    | Typ(_) => Token.base_typs
+    | Exp(_)
+    | Pat(_) => Token.bools
+    | _ => []
+    };
+  switch (closest(name, literals @ spellings(cls, ctx))) {
+  | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
+  | None => []
+  };
+};
+
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
   Text("Module "),
@@ -547,7 +610,9 @@ let core_mark_string =
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(c) => string_of_parts(ctx, compare_fun_parts(c))
-  | FreeConstructor(_name) => prn("Constructor is not defined")
+  | FreeConstructor(name) =>
+    "Constructor is not defined"
+    ++ string_of_parts(ctx, correction(~ctx, cls, name))
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
@@ -648,7 +713,11 @@ let exp_mark_to_string =
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
-  | Free(name) => "Variable " ++ name ++ " is not bound"
+  | Free(name) =>
+    "Variable "
+    ++ name
+    ++ " is not bound"
+    ++ string_of_parts(ctx, correction(~ctx, cls, name))
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
@@ -802,7 +871,9 @@ let typ_mark_string =
   | TypFreeTypeVariable(name) =>
     switch (free_type_parts(~ctx, name)) {
     | Some(parts) => string_of_parts(ctx, parts)
-    | None => prn("Type variable %s is not bound", name)
+    | None =>
+      prn("Type variable %s is not bound", name)
+      ++ string_of_parts(ctx, correction(~ctx, Typ(Var), name))
     }
   | TypVariableCalled({ name, called }) =>
     prn("Type variable %s is called %s in this definition", name, called)

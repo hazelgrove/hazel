@@ -89,6 +89,18 @@ let parts_view =
      );
 };
 
+/* Keep the punctuation in the same span as the message. */
+let not_found = (~view_type, ~ctx, cls, name, token) => [
+  token,
+  ...parts_view(
+       ~view_type,
+       [
+         Text("not found"),
+         ...Haz3lcore.ErrorPrint.correction(~ctx, cls, name),
+       ],
+     ),
+];
+
 let invalid_label_view =
     (name: string, expected: list(string)): list(Node.t) =>
   switch (expected) {
@@ -340,7 +352,8 @@ let core_mark_err_view =
       | Other => [text(sprintf("\"%s\" isn't a valid token", token))]
       }
     | BadLabel(label) => [text("Malformed label: "), view_any(label)]
-    | FreeConstructor(name) => [code(name), text("not found")]
+    | FreeConstructor(name) =>
+      not_found(~view_type, ~ctx, cls, name, code(name))
     | CtrPatMissingArg(name) => [
         code(name),
         text("needs an argument in a pattern"),
@@ -751,7 +764,14 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     | Some(parts) => parts_view(~view_type, parts)
     /* Here the name means no variable: view_type would prime it, to tell it
        from the one that a `typfun` calls otherwise or leaves out. */
-    | None => [view_typ_name(~globals, name), text("not found")]
+    | None =>
+      not_found(
+        ~view_type,
+        ~ctx,
+        info.cls,
+        name,
+        view_typ_name(~globals, name),
+      )
     }
   /* [called] is the variable of the `typfun` that calls [name] so. Of those
      bound since, that is the first: another can have its name further in. */
@@ -954,7 +974,8 @@ let exp_mark_err_view =
       text("not found; for integer absolute value, use"),
       code("abs_int"),
     ])
-  | Free(name) => div_err([code(name), text("not found")])
+  | Free(name) =>
+    div_err(not_found(~view_type, ~ctx, cls, name, code(name)))
   | InexhaustiveMatch(inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =

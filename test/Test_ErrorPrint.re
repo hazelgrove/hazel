@@ -414,13 +414,90 @@ let repeated_error_tests = (
   ),
 );
 
+/* Dropping one letter from a fresh binding suggests precisely that binding. */
+let a_missing_letter_finds_the_binding = ((stem, pos)) => {
+  let name = "student_" ++ stem;
+  let misspelled =
+    String.prefix(name, pos) ++ String.drop_prefix(name, pos + 1);
+  let messages = errors_of("let " ++ name ++ " = 1 in " ++ misspelled);
+  switch (messages) {
+  | [message] => contains("Did you mean " ++ name ++ "?", message)
+  | _ => false
+  };
+};
+
+/* Remove an ASCII letter from the common prefix, never part of a grapheme. */
+let omitted_letter =
+  QCheck.make(
+    ~print=((x, i)) => x ++ " at " ++ Int.to_string(i),
+    QCheck.Gen.pair(
+      MenhirParser.AST.gen_ident(~minimal_idents=false),
+      QCheck.Gen.int_range(0, 6),
+    ),
+  );
+
+let missing_letter_law =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=60,
+    "a_missing_letter_finds_the_binding",
+    omitted_letter,
+    a_missing_letter_finds_the_binding,
+  );
+
 let tests = [
   unknown_entry_tests,
   hint_tests,
   repeated_error_tests,
   (
     "ErrorPrint.TypeNames",
-    [
+    missing_letter_law
+    @ [
+      test_case(
+        "an unbound name suggests only a unique nearby spelling in scope",
+        `Quick,
+        () => {
+          check_has("let foo = 1 in fo", "Did you mean foo?");
+          check_has("true && True", "Did you mean true?");
+          check(
+            int,
+            "both type names",
+            2,
+            List.count(
+              errors_of("let f : int -> int = ? in f"),
+              ~f=contains("Did you mean Int?"),
+            ),
+          );
+          check_has("let foo = 1 in let foo = 2 in fo", "Did you mean foo?");
+          check_has("type S = + Trus in True", "Did you mean true?");
+          check_has("let learnt = 1 in learλt", "Did you mean learnt?");
+          check_has(
+            "type Color = + Red + Green in Gren",
+            "Did you mean Green?",
+          );
+          check_has(
+            "type Color = + Red + Green in case Red | Gren => 1 end",
+            "Did you mean Green?",
+          );
+          check_has(
+            "type Resultant = Int in let x : Resultnt = ? in x",
+            "Did you mean Resultant?",
+          );
+          check_has("string_lengh", "Did you mean string_length?");
+          says(
+            "let foo = 1 in let fog = 2 in fo",
+            "Variable fo is not bound",
+          );
+          says("(let foo = 1 in foo), fo", "Variable fo is not bound");
+          says("let foo = 1 in distant", "Variable distant is not bound");
+          check(
+            list(string),
+            "valid label",
+            [],
+            errors_of("let x = 1 in x = 1"),
+          );
+        },
+      ),
       test_case(
         "the reported term keeps its type annotation",
         `Quick,

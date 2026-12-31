@@ -1593,6 +1593,24 @@ let tests = (
         )
       )
     ),
+    test_case("visible names in spelling suggestions", `Quick, () =>
+      List.iter(
+        [
+          ("let foo = 1 in ¦fo", "foo"),
+          ("true && ¦True", "true"),
+          ("let f : ¦int -> int = ? in f", "Int"),
+        ],
+        ~f=((code, name)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            shown,
+            true,
+            in_order(["not found", "Did you mean", name, "?"], shown),
+          );
+        },
+      )
+    ),
     test_case("an unknown entry that takes no label shows as `?`", `Quick, () =>
       List.iter(unknown_entries, ~f=((code, term, shown)) =>
         check(string, code, shown, shown_on(code, term))
