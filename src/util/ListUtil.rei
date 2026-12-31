@@ -68,5 +68,8 @@ let assoc_opt_by: (('a, 'b) => bool, 'a, list(('b, 'c))) => option('c);
     the binding. */
 let assoc_update:
   ('a, option('b) => option('b), list(('a, 'b))) => list(('a, 'b));
+/** Like `List.map`, but gives the list itself back when `f` gives every element
+    back as the same object. */
+let map_keep: ('a => 'a, list('a)) => list('a);
 /** The comparison names which argument is greater. */
 let max: (('a, 'a) => Direction.t, list('a)) => option('a);

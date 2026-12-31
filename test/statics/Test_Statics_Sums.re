@@ -325,6 +325,23 @@ end
     case (A : T) | (B : Int -> T) => 1 | A => 2 end
     |},
     ),
+    /* A parameterized type's constructor has a `poly` schema, instantiated
+       before the missing-argument check. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized sum scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    let x : T(Int) = A in
+    case x | B => 1 | _ => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized, unknown scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    case ? | B => 1 | _ => 2 end
+    |},
+    ),
     fully_consistent_typecheck(
       "applied and nullary constructor patterns on sum and arrow scrutinees",
       {|
@@ -554,11 +571,11 @@ end
       {|let x : (a=(+A+B)) = A in 1|},
       Some(int()),
     ),
-    /* A module's name is written as a constructor is, and a module may be the
-       tuple itself */
+    /* A module's name is written as a constructor is, and a module is an entry
+       like any other value */
     fully_consistent_typecheck(
-      "module that is the singleton labeled tuple is not lifted",
-      {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
+      "module that is the entry of a singleton labeled tuple is lifted",
+      {|module M = { let a = 1 } in let y : (m={ let a : Int }) = M in y.m.a|},
       Some(int()),
     ),
     /* Lifting nested constructor applications or patterns under singleton
