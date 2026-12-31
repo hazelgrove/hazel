@@ -106,6 +106,7 @@ type running = {
   evaluation: Language.Evaluator.yielding_evaluation,
   progress: ServerMessage.stream_update => ServerMessage.stream_update,
   store_refresh: bool,
+  reads_at_start: int,
   last_progress: Core.Time_ns.t,
 };
 type runtime =
@@ -114,6 +115,7 @@ type runtime =
   | Running(running);
 type model = {
   latest_request: option(Request.t),
+  refresh_cache: Language.EvaluatorState.incr_eval,
   runtime,
   slice_already_scheduled: bool,
 };

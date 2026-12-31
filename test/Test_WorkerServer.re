@@ -557,6 +557,91 @@ let test_store_progress = () =>
     },
   );
 
+let test_refresh_reuse = () =>
+  test_case(
+    "Refresh replays pure work and reruns indirect foreign reads and their dependents",
+    `Quick,
+    () => {
+      let saved = ForeignStore.snapshot();
+      let (_, req) =
+        request(
+          parse(
+            {|let scale = 2 + 3 in
+          test scale == 5 end;
+          let read = fun () -> foreign_query(ForeignRef(("rpm", 1)), fun x : Int -> x + 1, 0.) in
+          let rpm = read(()) in
+          let scaled = rpm * scale in
+          test scaled == 10 end;
+          scaled + 1|},
+          ),
+        );
+      let run = (prev, foreign, expected) => {
+        ForeignStore.replace_all(foreign);
+        let evaluation =
+          Evaluator.start_yielding_evaluation(
+            ~retain_descendants=false,
+            ~eval_info=req.eval_info_map,
+            ~prev,
+            ~env=Builtins.env_init,
+            req.expr,
+          );
+        let rec finish = evaluation =>
+          switch (Evaluator.run_yielding_slice(~step_budget=7, evaluation)) {
+          | EvaluationYielded(next) => finish(next)
+          | EvaluationCompleted((answer, state)) =>
+            check(
+              bool,
+              "live result",
+              true,
+              Exp.fast_equal(
+                answer,
+                IdTagged.FreshGrammar.Exp.int(expected),
+              ),
+            );
+            check(
+              int,
+              "replayed and current tests",
+              2,
+              List.length(TestMap.to_list(state.tests)),
+            );
+            check(
+              int,
+              "dependent test changes on write and recovers on removal",
+              expected == 11 ? 0 : 1,
+              TestMap.count_status(Fail, TestMap.to_list(state.tests)),
+            );
+            if (!IncrEval.is_empty(prev)) {
+              check(
+                bool,
+                "also reused pure work",
+                false,
+                Id.Map.is_empty(state.incr_eval.reused),
+              );
+            };
+            state.incr_eval;
+          };
+        finish(evaluation);
+      };
+      Exn.protect(
+        ~finally=() => ForeignStore.replace_all(saved),
+        ~f=
+          () => {
+            let rpm = n => [("rpm", IdTagged.FreshGrammar.Exp.int(n))];
+            let first = run(IncrEval.empty, [], 11);
+            check(
+              bool,
+              "recorded pure work",
+              false,
+              IncrEval.is_empty(first),
+            );
+            let second = run(first, rpm(3), 21);
+            let third = run(second, rpm(4), 26);
+            ignore(run(third, [], 11));
+          },
+      );
+    },
+  );
+
 let test_decoded_refresh = () =>
   test_case(
     "A worker receives only changed stores until a restart or edit",
@@ -842,6 +927,7 @@ let tests = [
     [
       test_foreign_refresh(),
       test_decoded_refresh(),
+      test_refresh_reuse(),
       test_store_progress(),
       test_marshal_depth_proof(),
       test_eval_time_round_trips(),

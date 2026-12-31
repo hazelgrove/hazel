@@ -104,6 +104,7 @@ let rec evaluate =
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
           ~track_reuse: bool,
+          ~retain_descendants: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
              merged into those of the one around it at every level. */
@@ -135,7 +136,15 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~prev,
+      ~track_reuse,
+      ~retain_descendants,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -461,21 +470,28 @@ let rec evaluate =
         };
         state := EvaluatorState.append(state^, entry.state);
         update_outbox_current(state^);
-        // Add the entry to the next incremental evaluation cache, with those
-        // for every sub-id of the reused subtree from prev
+        /* When only the store changed, the next refresh can hit this
+           same root. Walking a large untouched function body looking for
+           more entries costs more than evaluating its definition. */
+        let reused = IncrEval.add_reused(expr_id, entry, cache^);
         cache :=
-          IncrEval.add_reused(expr_id, entry, cache^)
-          |> IncrEval.copy_descendant_entries(
-               ~root_id=expr_id,
-               ~root=entry.prev_program_term,
-               ~prev,
-             );
+          retain_descendants
+            ? IncrEval.copy_descendant_entries(
+                ~root_id=expr_id,
+                ~root=entry.prev_program_term,
+                ~prev,
+                reused,
+              )
+            : reused;
         Trampoline.return(entry.value);
       | None =>
         /* Evaluation cache miss: evaluate the expression from scratch.
            the table of arrays used in evaluating it (BuiltinsAct.touches): no
            entry is kept, so the next evaluation makes its arrays and runs its actions again, rather than reuse a handle
            to an array this one wrote */
+        /* A foreign read also prevents reuse of the enclosing expression,
+           even through calls. Dependent bindings become dirty as usual. */
+        let reads = ForeignStore.read_count();
         let touches = BuiltinsAct.touches^;
         let.trampoline final_value =
           eval_3_record_probe_sample(
@@ -522,7 +538,11 @@ let rec evaluate =
             outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
           | None => ()
           };
-          cache := IncrEval.add_entry(expr_id, entry, cache^);
+          /* Observations above are valid for this stream. Only the
+             persistent replay cache must exclude store-dependent work. */
+          if (ForeignStore.read_count() == reads) {
+            cache := IncrEval.add_entry(expr_id, entry, cache^);
+          };
           Trampoline.return(final_value);
         };
       };
@@ -583,6 +603,7 @@ let finish = (~env, e: DHExp.t): Exp.t =>
  * trampoline, and its final state, to be asked for once that has run. */
 let prepare_evaluation =
     (
+      ~retain_descendants=true,
       ~prev,
       ~eval_info: EvalInfo.t,
       ~env,
@@ -612,6 +633,7 @@ let prepare_evaluation =
       ~same=Equality.syntactic_with_annotations_remembering(),
       ~prev,
       ~track_reuse,
+      ~retain_descendants,
       ~eval_info,
       ~call_stack=CallStack.empty,
       ~in_place=true,
@@ -670,6 +692,7 @@ type yielding_result =
 
 let start_yielding_evaluation =
     (
+      ~retain_descendants=true,
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
       ~eval_info: EvalInfo.t=EvalInfo.empty,
       ~env,
@@ -684,6 +707,7 @@ let start_yielding_evaluation =
       ~eval_info,
       ~env,
       ~reuse_map,
+      ~retain_descendants,
       ~outbox=Some(outbox),
       d,
     );

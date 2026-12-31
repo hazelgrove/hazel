@@ -65,6 +65,7 @@ let evaluate_and_limit:
 
 let start_yielding_evaluation:
   (
+    ~retain_descendants: bool=?,
     ~prev: EvaluatorState.incr_eval=?,
     ~eval_info: EvalInfo.t=?,
     ~env: Environment.t(Exp.t),

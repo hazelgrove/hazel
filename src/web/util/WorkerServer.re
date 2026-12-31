@@ -313,6 +313,7 @@ type running = {
   evaluation: Language.Evaluator.yielding_evaluation,
   progress: ServerMessage.stream_update => ServerMessage.stream_update,
   store_refresh: bool,
+  reads_at_start: int,
   last_progress: Core.Time_ns.t,
 };
 
@@ -323,6 +324,7 @@ type runtime =
 
 type model = {
   latest_request: option(Request.t),
+  refresh_cache: Language.EvaluatorState.incr_eval,
   runtime,
   slice_already_scheduled: bool,
 };
@@ -343,6 +345,7 @@ let slice_step_budget = 5000;
 let total_step_limit = 100_000_000;
 let initial_model = {
   latest_request: None,
+  refresh_cache: Language.IncrEval.empty,
   runtime: Idle,
   slice_already_scheduled: false,
 };
@@ -388,6 +391,8 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
   Language.BuiltinsAct.reset();
   switch (
     Language.Evaluator.start_yielding_evaluation(
+      ~retain_descendants=
+        !req_value.store_refresh || prev.steps >= incremental_min_prev_steps,
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
@@ -447,7 +452,7 @@ let post_stream_update =
   };
 
 /* An unchanged program has no pending source decorations and a foreign
-   write starts without cache reuse. Publish the current observations at
+   write starts without a cache from the editor. Publish the current observations at
    the root: the same StreamCollector runs here instead of in the editor,
    without transferring closures and reuse metadata after each slice.
    Keep test and probe observations in the final result too. */
@@ -526,7 +531,7 @@ let schedule_async = {
     );
 };
 
-/* Every foreign write invalidates reuse. A cheap rerun can build a
+/* A foreign write invalidates query answers. A cheap rerun can build a
    megabyte-scale cache of closures even when the displayed result is tiny.
    On a store-only rerun, let the next source edit start cold for such
    programs. Keep the cache for expensive evaluations and source edits. */
@@ -552,7 +557,17 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
-    switch (timed_eval(() => start_evaluation(req_value))) {
+    /* Only a compact request can inherit a completed cache. Keep the
+       original request for progress and result serialization below. */
+    let input: Request.value =
+      Language.IncrEval.is_empty(model.refresh_cache)
+        ? req_value
+        : {
+          ...req_value,
+          prev: model.refresh_cache,
+        };
+    let reads_at_start = Language.ForeignStore.read_count();
+    switch (timed_eval(() => start_evaluation(input))) {
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
         model,
@@ -574,11 +589,12 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             store_refresh:
               req_value.store_refresh
               && Language.IncrEval.is_empty(req_value.prev),
+            reads_at_start,
             last_progress: Core.Time_ns.now(),
           }),
       };
       model;
-    }
+    };
   }
 and begin_latest_batch = model =>
   switch (model.latest_request) {
@@ -623,6 +639,19 @@ and run_scheduled_slice = model => {
          if other items still have to run before we can post Result. */
       if (!List.is_empty(running.remaining)) {
         flush_stream_update(model, running, running.evaluation);
+      };
+      /* Retain at most one completed cache, only for a single cell
+         that actually queried the store. Never keep a partial run. */
+      let refresh_cache =
+        switch (running.remaining, running.completed) {
+        | ([], [])
+            when running.reads_at_start != Language.ForeignStore.read_count() =>
+          state.incr_eval
+        | _ => Language.IncrEval.empty
+        };
+      let model = {
+        ...model,
+        refresh_cache,
       };
       finish_current_item(
         model,
@@ -706,6 +735,13 @@ let install_message_handler = () => {
     commit({
       ...model^,
       latest_request: Some(request),
+      /* Store was checked against the last request ID by decode_request.
+         A source edit or batch always breaks the chain, even mid-slice. */
+      refresh_cache:
+        switch (req) {
+        | Store(_) => model^.refresh_cache
+        | Full(_) => Language.IncrEval.empty
+        },
       runtime: Starting,
     });
   };
