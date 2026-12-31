@@ -891,6 +891,31 @@ let log_storage_order = () => {
   check_actions(actions, restored);
 };
 
+let rejected_position = () => {
+  let file = Test_LivePage.small_export(Off);
+  let (_, slides) =
+    file.scratch
+    |> Sexplib.Sexp.of_string
+    |> ScratchMode.Model.persistent_of_sexp;
+  let scratch =
+    ScratchMode.Model.sexp_of_persistent((1, slides))
+    |> Sexplib.Sexp.to_string;
+  let ((), said) =
+    with_alerts(() =>
+      import({
+        ...file,
+        scratch,
+        tutorial: "(",
+      })
+    );
+  check(
+    list(string),
+    "just the rejection",
+    ["Could not read tutorial. Nothing imported."],
+    said,
+  );
+};
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
@@ -901,6 +926,7 @@ let tests = (
       "log keys preserve file order even when timestamps repeat",
       log_storage_order,
     ),
+    row("a rejected file makes no selection announcement", rejected_position),
     row("#3935 damaged tutorial leaves every key alone", damaged_import),
     row("#3936 open B beside a truncated A", () => {
       truncated();

@@ -156,13 +156,16 @@ module Persist = {
     HazelDB.kv_save(key, serialized);
   };
 
-  let checked_meta = (prefix, { current, names }: slide_meta): slide_meta => {
+  let check_names = (prefix, names) => {
     if (List.is_empty(names)) {
       failwith("Empty slide list");
     };
     if (List.contains_dup(deck_keys(prefix, names), ~compare=String.compare)) {
       failwith("Conflicting slide keys");
     };
+  };
+
+  let select = (prefix, { current, names }: slide_meta): slide_meta => {
     let current =
       Store.selected(meta_key(prefix), current, names)
       |> Option.value_map(~default=0, ~f=fst);
@@ -173,8 +176,14 @@ module Persist = {
   };
 
   let load_meta = prefix =>
-    Store.read(~contents=Work, meta_key(prefix), sexp =>
-      checked_meta(prefix, slide_meta_of_sexp(sexp))
+    Store.read(
+      ~contents=Work,
+      meta_key(prefix),
+      sexp => {
+        let meta = slide_meta_of_sexp(sexp);
+        check_names(prefix, meta.names);
+        select(prefix, meta);
+      },
     );
 
   /* A lost roster needn't orphan slides. A chat may be the only saved
@@ -476,16 +485,18 @@ module Persist = {
       sexp => {
         let (current, slides) = Model.persistent_of_sexp(sexp);
         let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
-        let meta =
-          checked_meta(
-            prefix,
-            {
-              current,
-              names,
-            },
-          );
+        check_names(prefix, names);
         () => {
-          save_meta(prefix, meta);
+          save_meta(
+            prefix,
+            select(
+              prefix,
+              {
+                current,
+                names,
+              },
+            ),
+          );
           List.iter(slides, ~f=import_slide(prefix));
         };
       },
