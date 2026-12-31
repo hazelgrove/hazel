@@ -757,6 +757,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
           ...copied,
           term: ModType(at_place(Fn.id, binder), def),
         }
+      /* Refreshing annotations preserves the outer constructor, so a
+         copy of a ModType cannot be any other kind of item. */
       | _ => assert(false)
       };
     | _ => f(continue, item)
