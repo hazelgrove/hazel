@@ -44,6 +44,9 @@ let bad_pattern = src => {
   rejected("u") && rejected("");
 };
 
+/* Whether the builtin has no result for this argument, which excuses a call
+   that is stuck. The wildcards give no excuse, so Final.check fails on a
+   builtin that gets stuck and is not listed here, a new one too. */
 let outside_domain = (f: BuiltinFun.t, arg: Exp.t) =>
   switch (f, arg.term) {
   | (String(Unescaped), Atom(String(s))) =>
@@ -98,14 +101,17 @@ let outside_domain = (f: BuiltinFun.t, arg: Exp.t) =>
     | Op(Int(Power)) => undefined(Int(Power))
     | Op(Nat(Power)) => undefined(Nat(Power))
     | Op(SInt(Power)) => undefined(SInt(Power))
-    /* Other binary calls have no such domain restriction. */
+    /* No excuse: see above. */
     | _ => false
     };
-  /* An argument of the wrong shape is an unboxing failure instead. */
+  /* No excuse: see above. An argument of the wrong shape is an unboxing
+     failure instead. */
   | _ => false
   };
 
-/* The call and its arguments must explain this particular error. */
+/* The call and its arguments must explain this particular error. The
+   wildcards say that they do not, so Final.check fails on an error hole
+   around any call not listed here, one of a new builtin too. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
   switch (op.term, err) {
   | (BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }), _) =>
@@ -130,7 +136,7 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
     | (Mod(Nat), Nat(_), Nat(n)) => Bigint.equal(n, Bigint.zero)
     | (Mod(SInt), SInt(_), SInt(0)) => true
     | (Mod(Float), Float(_), Float(n)) => Float.equal(n, 0.)
-    /* Only modulus by zero makes such a hole around a call. */
+    /* Unexplained: see above. */
     | _ => false
     }
   | (
@@ -151,7 +157,7 @@ let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
     ) =>
     let size = Bigint.of_int(Util.HazelString.length(s));
     Bigint.(start < zero || len < zero || start + len > size);
-  /* No other primitive creates a dynamic error hole. */
+  /* Unexplained: see above. */
   | _ => false
   };
 
