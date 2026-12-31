@@ -348,6 +348,8 @@ let deferred_call = (label, expected, code) =>
         | Some(id) =>
           switch (Statics.Map.lookup(id, info_map)) {
           | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) => ()
+          /* These examples all step into a function literal. No other
+             lookup result can identify that destination. */
           | _ => failf("sample %d does not resolve to a function literal", i)
           }
         }
