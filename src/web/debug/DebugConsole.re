@@ -90,7 +90,11 @@ let printer =
           |> List.map(~f=(sample: Language.Sample.t) =>
                sample.Language.Sample.value
                |> ExpToSegment.exp_to_segment(
-                    ~ctx=ExpToSegment.context_at(sample.syntax_id, statics.info_map),
+                    ~ctx=
+                      ExpToSegment.context_at(
+                        sample.syntax_id,
+                        statics.info_map,
+                      ),
                     ~settings=
                       ExpToSegment.Settings.of_core(
                         ~inline=true,

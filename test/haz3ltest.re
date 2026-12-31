@@ -122,6 +122,7 @@ let suites =
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
     @ [Test_ArrowEscape.tests]
+    @ [Test_KeyChords.tests]
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests

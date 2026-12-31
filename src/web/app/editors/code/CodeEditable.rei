@@ -156,7 +156,7 @@ module View: {
       ~lines: bool,
       ~gutter: bool=?,
       ~cull: bool=?,
-      ~accept_action: (Update.t => bool)=?,
+      ~accept_action: Update.t => bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: Language.EvalWorklist.t=?,

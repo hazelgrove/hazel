@@ -402,7 +402,8 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    | Some(([Meta] | [Meta, Shift], "/")) => Some(Update.Perform(ToggleLineComment))
+    | Some(([Meta] | [Meta, Shift], "/")) =>
+      Some(Update.Perform(ToggleLineComment))
     /* VS Code's keys for Quick Fix and for the context menu */
     | Some(([Meta] | [Meta, Shift], ".") | ([Shift], "F10")) =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
@@ -1144,9 +1145,10 @@ module View = {
             ])
           /* Check before touching the clipboard or cancelling the event.
              In particular Tab must leave a selection-only editor. */
-          | Cut | Paste when read_only => Effect.Ignore
-          | Action(action) when Option.exists(accept_action, ~f=accept => !accept(action)) =>
-            Effect.Ignore
+          | Cut
+          | Paste when read_only => Effect.Ignore
+          | Action(action)
+              when Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore
           | Cut =>
             Effect.Many([
               copy_selection(),

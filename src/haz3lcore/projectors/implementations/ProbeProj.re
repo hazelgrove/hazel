@@ -1781,11 +1781,14 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([] | [Meta], "ArrowRight")) =>
+  /* Keep PC Alt+Left/Right in the probe so that browser history cannot
+     take the user away from Hazel. */
+  | Some(([] | [Meta] | [Alt], "ArrowRight"))
+      when key.alt == Up || key.sys == PC =>
     /* Prevent_default stops aggressive horizontal scroll, and on a Mac keeps
        Cmd+Right, which leads into a probe, from then leaving the page. */
     Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])
-  | Some(([], "ArrowLeft")) =>
+  | Some(([] | [Alt], "ArrowLeft")) when key.alt == Up || key.sys == PC =>
     Many([move_cursor(ctx, 1), Stop_propagation, Prevent_default])
   | Some(([Meta], "ArrowDown")) =>
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
