@@ -329,6 +329,8 @@ let implementation_result = () => {
   let number = (result: option(Language.Exp.t)) =>
     switch (result) {
     | Some({ term: Atom(Int(n)), _ }) => Util.Bigint.to_int_exn(n)
+    /* Only an integer can satisfy the numeric assertion. Show the actual
+       expression for every other result, including future forms. */
     | Some(other) => fail(Language.Exp.show(other))
     | None => fail("no result")
     };
