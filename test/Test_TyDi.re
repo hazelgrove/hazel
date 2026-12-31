@@ -2036,45 +2036,32 @@ let fast_typing_tests = {
         },
       ),
       test_case(
-        "does not come back after Escape before late statics arrive",
+        "Clear and Escape dismiss both pending and visible completions",
         `Quick,
         () => {
-          let m =
-            mk_cws()
-            |> type_fast("let geo = 1 in geo + ge")
-            |> step(~statics_mode=Normal, Perform(Unselect))
-            |> refresh_statics;
-          check(
-            option(string),
-            "Escape suppresses late completion",
-            None,
-            buffer_of(m),
-          );
-        },
-      ),
-      test_case(
-        "does not come back after Escape followed by another statics refresh",
-        `Quick,
-        () => {
-          let m =
-            mk_cws()
-            |> type_fast("let geo = 1 in geo + ge")
-            |> refresh_statics;
-          check(
-            option(string),
-            "offered initially",
-            Some("o"),
-            buffer_of(m),
-          );
-          let m =
-            m
-            |> step(~statics_mode=Normal, Perform(Unselect))
-            |> refresh_statics;
-          check(
-            option(string),
-            "stays dismissed on later refresh",
-            None,
-            buffer_of(m),
+          let pending = type_fast("tr", mk_cws());
+          let visible = refresh_statics(pending);
+          let check = check(option(string));
+          check("before refresh", None, buffer_of(pending));
+          check("after refresh", Some("ue"), buffer_of(visible));
+          List.iter(
+            [Action.Buffer(Clear), Unselect],
+            ~f=action => {
+              let dismiss = step(~statics_mode=Defer, Perform(action));
+              let name = Action.show(action);
+              check(
+                name ++ " cancels the retry",
+                None,
+                buffer_of(refresh_statics(dismiss(pending))),
+              );
+              let cleared = dismiss(visible);
+              check(name ++ " clears the offer", None, buffer_of(cleared));
+              check(
+                name ++ " keeps it dismissed",
+                None,
+                buffer_of(refresh_statics(cleared)),
+              );
+            },
           );
         },
       ),

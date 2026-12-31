@@ -198,7 +198,10 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit: Action.is_edit(a) ? `Edited : `Idle,
+      /* Clear is an edit for recalculation, but dismisses even an offer
+         that is still waiting for statics. */
+      pending_edit:
+        Action.is_edit(a) && a != Buffer(Clear) ? `Edited : `Idle,
     };
   };
 
