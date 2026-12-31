@@ -279,6 +279,13 @@ module Map = {
                 _,
               }) =>
               Some(Info.id_of(ci))
+            | InfoLabel({ user_term: { term: Label(_), _ }, _ }) =>
+              /* The label of a product entry declares the name selected by .. */
+              switch (parent_ci_of(m, Info.id_of(ci))) {
+              | Some(InfoTyp({ user_term: { term: Prod(_), _ }, _ })) =>
+                Some(Info.id_of(ci))
+              | _ => None
+              }
             | InfoDrv(_)
             | InfoExp(_)
             | InfoPat(_)

@@ -493,6 +493,22 @@ let independent = () => {
   );
 };
 
+/* The label in the tuple type and its projection highlight each other. */
+let labels = () => {
+  let page = load("1:(a=Int)..a¦");
+  let s = Q.of_cache(page.statics);
+  let highlighted =
+    List.filter(ids(page), ~f=id =>
+      switch (Q.optional(Q.lookup(id, s))) {
+      | Some(InfoLabel(_)) =>
+        !List.is_empty(current(page.statics.requested, Q.sites(s, id)))
+      | _ => false
+      }
+    );
+  Alcotest.(check(int, "both labels", 2, List.length(highlighted)));
+  agreement(page);
+};
+
 /* While the table waits, show the written rows without an error banner. */
 let waiting_view = (projected: Code.Model.t, waiting: Code.Model.t) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
@@ -638,6 +654,7 @@ let tests = (
       missed_timer,
     ),
     Alcotest.test_case("Independent check", `Quick, independent),
+    Alcotest.test_case("Project a label from a tuple type", `Quick, labels),
     Alcotest.test_case("Table awaiting column names", `Quick, waiting_table),
     ...histories,
   ],

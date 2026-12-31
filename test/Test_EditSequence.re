@@ -364,6 +364,7 @@ let shift = move => Edit(Select(Resize(move)));
 let click = p => Edit(Move(Point(p, None)));
 
 let starts = [
+  "1:(a=Int)..a",
   "if true then else 1",
   "let x = 1 in f((?)",
   "[a",
