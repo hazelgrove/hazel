@@ -257,35 +257,82 @@ let tests = (
       permuted(~every=1, ["a", "b"]) @ permuted(~every=97, ["a", "b", "c"])
     )
   @ [
-    /* There are 5,040 orders of seven, so only the limit ends this. */
+    /* The meet has to be made for each order, beside every other: 6 of them with
+       four parameters, 266 with five. There are 5,040 orders of seven, so only the
+       limit ends that. */
     test_case(
-      "calls that permute seven parameters",
-      `Slow,
+      "calls that permute three to seven parameters",
+      `Quick,
       () => {
-        let params = ["a", "b", "c", "d", "e", "f", "g"];
-        let define = (beside, order) =>
-          at(
-            Rec(
-              "F",
-              Abs(
-                params,
-                Prod(
-                  beside
-                  @ [
-                    at(Var("F"), ["b", "c", "d", "e", "f", "g", "a"]),
-                    at(Var("F"), order @ ["d", "e", "f", "g"]),
-                  ],
+        let pair = params => {
+          let define = (beside, order) =>
+            at(
+              Rec(
+                "F",
+                Abs(
+                  params,
+                  Prod(
+                    beside
+                    @ [
+                      at(Var("F"), List.tl_exn(params) @ ["a"]),
+                      at(Var("F"), order @ List.drop(params, 3)),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            params,
-          );
-        check_all([
+              params,
+            );
           (
             Poly(params, define([Var("a"), Hole], ["b", "a", "c"])),
             Poly(params, define([Hole, Var("a")], ["a", "c", "b"])),
-          ),
-        ]);
+          );
+        };
+        let pairs = n =>
+          pair(List.take(["a", "b", "c", "d", "e", "f", "g"], n));
+        check_all([pairs(3), pairs(4), pairs(7)]);
+        List.iter(
+          [
+            (3, "yes"),
+            (4, "yes"),
+            (5, "stopped"),
+            (6, "stopped"),
+            (7, "stopped"),
+          ],
+          ~f=((n, answer)) => {
+            let (a, b) = pairs(n);
+            let before = TypWalk.work^;
+            check(
+              string,
+              Printf.sprintf("%d parameters", n),
+              answer,
+              switch (Typ.compare(Ctx.empty, to_typ(a), to_typ(b))) {
+              | Yes(_) => "yes"
+              | No => "no"
+              | Stopped => "stopped"
+              },
+            );
+            check(
+              Alcotest.bool,
+              "work",
+              true,
+              TypWalk.work^ - before <= most_work,
+            );
+          },
+        );
+      },
+    ),
+    /* The meet of the two `G` in `F` calls the meet of the two `F` around it. Beside
+       these it is asked again, where nothing has that name. */
+    test_case(
+      "a meet inside another, and beside it",
+      `Quick,
+      () => {
+        let both = (x, y) => {
+          let g = f => Rec("G", List(Prod([x, y, f])));
+          let f = Rec("F", Prod([y, x, g(Var("F"))]));
+          Prod([f, g(f), f]);
+        };
+        check_all([(both(Hole, int), both(int, Hole))]);
       },
     ),
     /* Three functions defined by each other, of arguments that swap. The limit

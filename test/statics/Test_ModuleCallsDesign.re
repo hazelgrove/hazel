@@ -470,7 +470,7 @@ f@<{ type T; ? }>(1).v + 1|},
           "a member more at each step inside",
           "type E = { let x : Int; let y : Int; module Next : E } in\ntype S = { let x : Int; module Next : S } in\nfun (m : E) -> (m : S)",
           Errors([
-            "m: These two types may be equal. Hazel stopped comparing them after 1,000 steps. Use one definition for both.",
+            "m: These two types may be equal. Hazel stopped comparing them. Use one definition for both.",
           ]),
         ),
         row(

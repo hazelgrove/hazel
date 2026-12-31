@@ -225,15 +225,23 @@ let qualified = (ctx, ~self, label, def, name) => {
   };
 };
 
+/* What a signature offers by name. [declared_by]: the label of the type that declares a
+   constructor. */
+type offer = {
+  /* Its values, and the constructors that no value has the name of. */
+  all: list(string),
+  declared: list(string),
+  with_payloads: list(string),
+  declared_by: string => option(string),
+};
+
 /* The signature alone determines the offered names. Index the
    declaring label, never a representation or a schema at another path.
    As in the body, the later type supplies a repeated constructor. */
-let exports = {
+let offer: (Ctx.t, TermBase.signature) => offer = {
   module Index = Stdlib.Hashtbl;
-  let cache = ObjectTable.create();
   let build = (ctx, s) => {
     let members = Typ.sig_members(~ctx, s);
-    let values = Sig.value_names(members);
     let owners = Index.create(8);
     let names = ref([]);
     List.iter(members, ~f=(m: Sig.member) =>
@@ -261,41 +269,68 @@ let exports = {
       | TypeAbstract(_) => ()
       }
     );
-    let constructors = List.rev(names^);
-    let offered =
-      List.filter(constructors, ~f=x =>
-        Option.is_none(Sig.find_value(members, x))
-      );
+    let declared = List.rev(names^);
     {
-      labels: List.is_empty(offered) ? values : values @ offered,
-      constructors,
-      with_payload:
-        List.filter(constructors, ~f=x => snd(Index.find(owners, x))),
-      select: (~self=?, ~before_dot, x) => {
-        let root: Grammar.member_root =
-          switch (Index.find_opt(owners, x)) {
-          | Some((label, _))
-              when !before_dot || Option.is_none(Sig.find_value(members, x)) =>
-            TypeRoot(label)
-          | _ => ValueRoot(x)
-          };
-        switch (root, Typ.sig_member(~ctx, ~self?, s, root), self) {
-        | (TypeRoot(label), Manifest(def), Some(self)) =>
-          Option.value_map(
-            qualified(ctx, ~self, label, def, x), ~default=Missing, ~f=q =>
-            Variant(q)
-          )
-        | (TypeRoot(_), Manifest(_), None) => NeedsPath
-        | (ValueRoot(_), Manifest(ty), _) => Field(ty)
-        | _ => Missing
-        };
-      },
+      all:
+        Sig.value_names(members)
+        @ List.filter(declared, ~f=x =>
+            Option.is_none(Sig.find_value(members, x))
+          ),
+      declared,
+      with_payloads:
+        List.filter(declared, ~f=x => snd(Index.find(owners, x))),
+      declared_by: x => Option.map(Index.find_opt(owners, x), ~f=fst),
     };
   };
+  /* VALID for as long as the names in the signature mean the same, so what a module
+     offers is found once, and not again below each line after it. */
+  let found = ObjectTable.create();
   (ctx, s) => {
-    let by_context =
-      ObjectTable.find_or_add(cache, Sig.closed(s), ObjectTable.create);
-    ObjectTable.find_or_add(by_context, ctx, () => build(ctx, s));
+    let (names, without_names, by_scope) =
+      ObjectTable.find_or_add(found, Sig.closed(s), () =>
+        (
+          TypWalk.free_vars(Typ.temp(Sig(s))),
+          ref(None),
+          ObjectTable.create(),
+        )
+      );
+    switch (Ctx.scope_of(ctx, names), without_names^) {
+    | ([], Some(offer)) => offer
+    | ([], None) =>
+      let offer = build(ctx, s);
+      without_names := Some(offer);
+      offer;
+    | ([_, ..._] as scope, _) =>
+      ObjectTable.find_or_add(by_scope, scope, () => build(ctx, s))
+    };
+  };
+};
+
+let exports = (ctx, s): exports => {
+  let { all, declared, with_payloads, declared_by } = offer(ctx, s);
+  let is_value = x =>
+    Option.is_some(Sig.find_value(Sig.members(Sig.items(s)), x));
+  {
+    labels: all,
+    constructors: declared,
+    with_payload: with_payloads,
+    select: (~self=?, ~before_dot, x) => {
+      let root: Grammar.member_root =
+        switch (declared_by(x)) {
+        | Some(label) when !before_dot || !is_value(x) => TypeRoot(label)
+        | _ => ValueRoot(x)
+        };
+      switch (root, Typ.sig_member(~ctx, ~self?, s, root), self) {
+      | (TypeRoot(label), Manifest(def), Some(self)) =>
+        Option.value_map(
+          qualified(ctx, ~self, label, def, x), ~default=Missing, ~f=q =>
+          Variant(q)
+        )
+      | (TypeRoot(_), Manifest(_), None) => NeedsPath
+      | (ValueRoot(_), Manifest(ty), _) => Field(ty)
+      | _ => Missing
+      };
+    },
   };
 };
 

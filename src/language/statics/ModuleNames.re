@@ -59,11 +59,14 @@ let rec known_of_vars =
       Option.bind(info, ~f=({ label_inference, _ }: Info.pat) =>
         label_inference
       );
+    let entry =
+      switch (info) {
+      | Some({ ctx, ty, _ }) => Path.entry(ctx, ty, known)
+      | None => Known.entry(known)
+      };
     as_matched(label_inference, entries)
     |> Option.value(~default=[])
-    |> List.concat_mapi(~f=(i, p) =>
-         known_of_vars(m, p, Known.entry(known, i))
-       );
+    |> List.concat_mapi(~f=(i, p) => known_of_vars(m, p, entry(i)));
   | ListLit(ps) =>
     List.concat_map(ps, ~f=p => known_of_vars(m, p, Known.element_of(known)))
   | Cons(p, rest) =>

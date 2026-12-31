@@ -1267,6 +1267,7 @@ let followed_between = (d, ty) => {
     use,
   );
 };
+let is_clean = source => List.is_empty(check(source).errors);
 
 /* Following the recursive member preserves its ground type and rejects its opposite. */
 let leads_back_between = d => {
@@ -1276,6 +1277,27 @@ let leads_back_between = d => {
     followed_between(d, opposite(d)),
   );
 };
+let entry_of_a_parameter =
+  Alcotest.test_case(
+    "An entry of a parameter is an error, and is of any type",
+    `Quick,
+    () => {
+      /* For each error, whether it is that two types differ. */
+      let errors = argument =>
+        check(
+          fmt(
+            "type S(a)={type J=a; type F=(Int,[S(%s)..J..F])} in type Q={type F=S(Q)..F} in fun (q:Q..F) -> (q:(Int,[(Bool,?)]))",
+            argument,
+          ),
+        ).
+          errors
+        |> List.map(~f=word(_, "inconsistent"));
+      Alcotest.(check(list(bool), "J is a", [false], errors("a")));
+      Alcotest.(
+        check(list(bool), "J is a signature", [true], errors("S(a)"))
+      );
+    },
+  );
 
 /* What is found of a type is kept, and a program checked again has the errors that it
    had. */
@@ -1313,7 +1335,6 @@ let refused = source => {
     }
   );
 };
-let is_clean = source => List.is_empty(check(source).errors);
 
 /* Each place where a module [m] is given to a signature [s]. */
 let given_to = (s, m) => [
@@ -4555,7 +4576,10 @@ module Computed = {
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
       | InfoTyp({
-          message: Some(TypOk(WHNormalizedTo({ whnormalized, _ }))),
+          message:
+            Some(
+              TypOk(WHNormalizedTo({ whnormalized: lazy(whnormalized), _ })),
+            ),
           ctx,
           _,
         }) =>
@@ -4828,6 +4852,82 @@ let projected_sibling =
     )
   );
 
+/* What a type under a module hides depends on the arguments of its signature, and on
+   whether the path to it is open, and not on what was asked of another module of the
+   same signature. */
+let siblings_in_two_modules =
+  Alcotest.test_case(
+    "Hiding through a sibling in each of two modules", `Quick, () =>
+    List.iter(
+      [
+        ("p.T", false, false),
+        ("q.T", true, true),
+        ("(p.T, p.T)", false, false),
+        ("(p.T, q.T)", true, true),
+        ("(q.T, p.T)", true, true),
+        ("c.T", false, false),
+        ("f@<?>.T", false, true),
+        ("(c.T, f@<?>.T)", false, true),
+        ("(f@<?>.T, c.T)", false, true),
+      ],
+      ~f=((it, hides, by_a_hole)) => {
+        let source =
+          "type B(a) = {module K : {type S = a}; type T = {let x : K.S}} in "
+          ++ "type C = {module K : {type S}; type T = {let x : K.S}} in "
+          ++ "fun (p : B(Int)) -> fun (q : B({type U})) -> "
+          ++ "fun (c : C) -> fun (f : poly a -> C) -> let g = fun (it : "
+          ++ it
+          ++ ") -> it in 1";
+        let (ctx, ty) = at_it(clean(source));
+        Alcotest.(check(bool, source, hides, Typ.hides_members(ctx, ty)));
+        Alcotest.(
+          check(
+            bool,
+            source ++ ", once its holes are filled",
+            by_a_hole,
+            Typ.hides_members(~by_a_hole=true, ctx, ty),
+          )
+        );
+      },
+    )
+  );
+
+/* `module m = { A = …; N = { B = m.A } }`: a member is written from the module, at
+   any depth, so that it is right for whoever has the module by another name. */
+let members_of_a_name =
+  Alcotest.test_case(
+    "A module's members are known from it",
+    `Quick,
+    () => {
+      let m = TyVar.at("m", Binder(Id.mk()));
+      let entry: Ctx.var_entry = {
+        name: m,
+        id: Id.invalid,
+        typ: Typ.temp(Unknown(Internal)),
+        custom_statics: None,
+        known: Known.nothing,
+      };
+      let scope = Ctx.extend(Ctx.empty, VarEntry(entry));
+      let a = root => Typ.project(~last=ModuleStep, Typ.temp(root), ["A"]);
+      let known = path =>
+        Known.members([
+          ("A", Known.nothing),
+          ("N", Known.members([("B", Known.at(path))])),
+        ]);
+      let paths = k => List.map(Known.paths(k), ~f=Typ.show);
+      let found = Path.bind(~ctx=scope, ~scope, [(m, known(a(Var(m))))]);
+      Alcotest.(
+        check(
+          list(string),
+          "from the module",
+          paths(known(a(Path(This)))),
+          Ctx.TyVarMap.find(found, m)
+          |> Option.value_map(~default=[], ~f=paths),
+        )
+      );
+    },
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -4844,7 +4944,12 @@ let tests = {
         short_calls,
         computed_signatures,
         signature_clients,
-        [projected_sibling],
+        [
+          projected_sibling,
+          siblings_in_two_modules,
+          members_of_a_name,
+          entry_of_a_parameter,
+        ],
       ],
     ),
   );
