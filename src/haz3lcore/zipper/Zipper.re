@@ -43,10 +43,14 @@ let leading_whitespace_context = (z: t): option((int, Id.t)) =>
     let rec count_spaces = (sibs, n) =>
       switch (sibs) {
       | [] => None /* Start of segment is not a line start */
-      | [p, ...rest] when Piece.is_space(p) => count_spaces(rest, n + 1)
-      | [Piece.Secondary(w), ..._] when Piece.is_linebreak(Secondary(w)) =>
+      | [Piece.Secondary(w), ...rest] when Secondary.is_space(w) =>
+        count_spaces(rest, n + 1)
+      | [Piece.Secondary(w), ..._] when Secondary.is_linebreak(w) =>
         Some((n, w.id))
-      | _ => None
+      | [Piece.Secondary({ content: Whitespace(_) | Comment(_), _ }), ..._]
+      | [Piece.Tile(_), ..._]
+      | [Piece.Grout(_), ..._]
+      | [Piece.Projector(_), ..._] => None
       };
     count_spaces(List.rev(left_sibs), 0);
   };
