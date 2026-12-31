@@ -8995,6 +8995,12 @@ let word_deletion_tests = {
       ~expected="⟦12⟧ + 45",
     ),
     probe_survives(
+      "Transpose across an operator preserves the shortened number",
+      ~start="123¦+4",
+      ~edit=[Transpose],
+      ~expected="⟦12⟧+34",
+    ),
+    probe_survives(
       "Transpose preserves a two-digit probe",
       ~start="12¦",
       ~edit=mv_l(1) @ [Transpose],

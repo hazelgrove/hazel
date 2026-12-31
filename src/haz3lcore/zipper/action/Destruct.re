@@ -328,7 +328,9 @@ let transpose_across = (z, ~root) => {
   let* right_c = char_on(Right, z);
   let* (z1, _) = destruct(Left, z, ~root);
   let* (z2, _) = destruct(Right, z1, ~root);
-  Settle.type_text(~auto_indent=false, ~was=z, [right_c, left_c], z2, ~root);
+  /* Settling the temporary gap would merge the neighbors and discard
+     their IDs before the swapped characters separate them again. */
+  Settle.type_text(~auto_indent=false, [right_c, left_c], z2, ~root);
 };
 
 let transpose = (z: t, ~root): option(t) =>
