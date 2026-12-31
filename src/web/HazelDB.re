@@ -242,7 +242,8 @@ let discard_assistant = (key, data) => {
       switch (of_string(data)) {
       | List([tag, List(fields)]) =>
         Some(to_string(List([tag, omit(["agent"], fields)])))
-      | _
+      | Atom(_)
+      | List(_)
       | exception _ => None
       };
     } else if (String.is_suffix(key, ~suffix=":agent")
