@@ -4093,6 +4093,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     switch (e.term) {
     | Parens(body) when Option.is_some(Grammar.program_body(body)) =>
       Some(body)
+    /* Only Parens can wrap a line without a printed operator.
+       All other forms keep the body chosen by the grammar. */
     | _ => Grammar.program_body(e)
     };
   Grammar.map_program(~body_of, exp_to_pretty_node(~settings), exp);
