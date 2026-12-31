@@ -931,7 +931,11 @@ let disassemble_all = (seg: Segment.t): Segment.t => {
     | [[], ...rest] => go(rest, acc)
     | [[Piece.Tile(t), ...tl], ...rest] when List.length(t.shards) > 1 =>
       go([Tile.disassemble(t), tl, ...rest], acc)
-    | [[p, ...tl], ...rest] => go([tl, ...rest], [p, ...acc])
+    | [
+        [(Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...tl],
+        ...rest,
+      ] =>
+      go([tl, ...rest], [p, ...acc])
     };
   go([seg], []);
 };
