@@ -971,30 +971,33 @@ let color =
   | None => []
   };
 
-let colors =
-    (
-      ~font_metrics: FontMetrics.t,
-      ~syntax: CachedSyntax.t,
-      ~path_attrs: Id.t => list(Attr.t)=_ => [],
-      color_highlights: option(ColorSteps.colorMap),
-    ) =>
+let colors_with_attrs = (~font_metrics, ~syntax, ~style, pieces) =>
   div_c(
     "color-highlights",
     List.concat_map(
-      ~f=
-        ((id, c)) =>
-          color(
-            ~syntax,
-            ~font_metrics,
-            ~path_attrs=path_attrs(id),
-            ["highlight-code-" ++ c],
-            id,
-          ),
-      switch (color_highlights) {
-      | Some(colorMap) => ColorSteps.to_list(colorMap)
-      | _ => []
+      pieces,
+      ~f=((id, piece)) => {
+        let (c, path_attrs) = style(piece);
+        color(
+          ~syntax,
+          ~font_metrics,
+          ~path_attrs,
+          ["highlight-code-" ++ c],
+          id,
+        );
       },
     ),
+  );
+
+let colors = (~font_metrics, ~syntax, color_highlights) =>
+  colors_with_attrs(
+    ~font_metrics,
+    ~syntax,
+    ~style=c => (c, []),
+    switch (color_highlights) {
+    | Some(map) => ColorSteps.to_list(map)
+    | None => []
+    },
   );
 
 let range_eq = ((o1, l1), (o2, l2)) =>

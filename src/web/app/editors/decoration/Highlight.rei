@@ -29,7 +29,6 @@ type bbox = {
   min_row: int,
   max_row: int,
 };
-/* path_attrs applies to each painted path, excluding empty space in its box. */
 let of_segment:
   (
     ~measured: Haz3lcore.Measured.t,
@@ -68,7 +67,6 @@ let indicated_refractor:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
-/* path_attrs applies to each painted path, excluding empty space in its box. */
 let color:
   (
     ~syntax: Haz3lcore.CachedSyntax.t,
@@ -79,12 +77,19 @@ let color:
     Haz3lcore.Id.t
   ) =>
   list(Util.WebUtil.Node.t);
-/* path_attrs applies to each painted path, excluding empty space in its box. */
+/* The style supplies a color and attributes for the painted path only. */
+let colors_with_attrs:
+  (
+    ~font_metrics: FontMetrics.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    ~style: 'a => (string, list(Virtual_dom.Vdom.Attr.t)),
+    list((Haz3lcore.Id.t, 'a))
+  ) =>
+  Util.WebUtil.Node.t;
 let colors:
   (
     ~font_metrics: FontMetrics.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
-    ~path_attrs: Haz3lcore.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
     option(ColorSteps.colorMap)
   ) =>
   Util.WebUtil.Node.t;

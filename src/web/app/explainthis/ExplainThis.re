@@ -1988,14 +1988,6 @@ let view_doc =
       | None => Sort.Any
       | Some(ci) => Info.sort_of(ci)
       };
-    let highlights =
-      colorings
-      |> List.map(~f=((syntactic_form_id: Id.t, code_id: Id.t)) => {
-           let (color, _) = ColorSteps.get_color(code_id, color_map);
-           (syntactic_form_id, color);
-         })
-      |> Id.Map.of_list
-      |> Option.some;
     let editor = Editor.Model.mk(form.syntactic_form |> Zipper.unzip, ~root);
     let expander_deco =
       expander_deco(
@@ -2008,20 +2000,22 @@ let view_doc =
         editor,
       );
     let highlight_deco = [
-      Highlight.colors(
+      Highlight.colors_with_attrs(
         ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
-        ~path_attrs=
-          form_id =>
-            switch (List.Assoc.find(colorings, ~equal=Id.equal, form_id)) {
-            | None => []
-            | Some(id) => [
+        ~style=
+          code_id => {
+            let (color, _) = ColorSteps.get_color(code_id, color_map);
+            (
+              color,
+              [
                 clss(["clickable"]),
                 Attr.create("pointer-events", "visiblePainted"),
-                ...link_attrs(~globals, id),
-              ]
-            },
-        highlights,
+                ...link_attrs(~globals, code_id),
+              ],
+            );
+          },
+        colorings |> Id.Map.of_list |> Id.Map.to_alist,
       ),
     ];
     let syntactic_form_view =

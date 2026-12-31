@@ -1,5 +1,6 @@
 // Run with playwright-core and a Chromium executable. Serve the two release
 // builds separately, then run node test/layout_browser.js URL [DEV_URL].
+// Run just the sidebar hit test with node test/layout_browser.js URL --diagram.
 // Each browser counts its own layouts. Read positions only after the count.
 "use strict";
 const assert = require("node:assert/strict");
@@ -563,10 +564,48 @@ async function tinyPane({page, scrolls}) {
   }
 }
 
+// Exercise the actual stacking order, including the text and expander.
+async function diagramLinks(page) {
+  await scratch(page, "let x = 1 in x", "let");
+  await focus(page, "let");
+  if (!await page.locator("#explain-this").count())
+    await page.locator(".explain-this-button").first().click();
+  const form = page.locator("#explain-this .syntactic-form");
+  const highlights = page.locator(".code-editor.selected .color-highlights svg");
+  for (const color of ["a", "b", "c"]) {
+    const svg = form.locator("svg.highlight-code-" + color);
+    const center = await svg.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return {x, y, path: document.elementFromPoint(x, y) === el.querySelector("path"),
+        events: getComputedStyle(el).pointerEvents};
+    });
+    assert(center.path, "painted center receives pointer for " + color);
+    assert.equal(center.events, "none", "empty corners pass through");
+    await page.mouse.move(center.x, center.y);
+    await settle(page);
+    assert.equal(await highlights.count(), 1);
+    await page.mouse.move(0, 0);
+    await settle(page);
+    assert.equal(await highlights.count(), 0);
+  }
+  await form.locator(".highlight-a").first().hover();
+  await settle(page);
+  assert.equal(await highlights.count(), 1);
+  await form.locator(".arrow").click();
+  await settle(page);
+  await form.locator(".specificity-options-menu .selected").click();
+  await settle(page);
+  await form.locator("svg.highlight-code-a path").click();
+  await settle(page);
+  assert.doesNotMatch(await form.innerText(), /^LET EXPRESSION/i);
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
     const h = await harness(browser, url, check);
+    if (process.argv[3] === "--diagram") return await diagramLinks(h.page);
     await editing(h);
     await fontAndScroll(h);
     await samples(h);
@@ -608,6 +647,7 @@ async function run(url, check) {
 async function main() {
   const [url, dev] = process.argv.slice(2);
   assert(url, "node test/layout_browser.js URL [DEV_URL]");
+  if (dev === "--diagram") return run(url, true);
   const [branch, base] = await Promise.all([run(url, true), dev && run(dev, false)]);
   if (!dev) return;
   for (const [name, keys] of Object.entries(branch.counts)) {
