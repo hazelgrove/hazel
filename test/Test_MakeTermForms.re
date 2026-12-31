@@ -730,6 +730,32 @@ let projected_syntax = [
     },
   ),
   no_static_errors("folded hypothesis", "theorem ^^fold(t) = true in 1"),
+  preserves_grouping("module ^^fold(M(x)) = { let y = x } in M(2).y", e =>
+    check(
+      bool,
+      "module argument binds",
+      true,
+      List.is_empty(
+        Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e)),
+      ),
+    )
+  ),
+  test_case("folded module binder keeps its ascription", `Quick, () =>
+    check(
+      string,
+      "ascription",
+      "module M : S = {} in 1",
+      reprint("module ^^fold(M : S) = {} in 1"),
+    )
+  ),
+  test_case("folded module binder keeps its operator", `Quick, () =>
+    check(
+      string,
+      "operator",
+      "module M + N = {} in 1",
+      reprint("module ^^fold(M + N) = {} in 1"),
+    )
+  ),
   no_static_errors("folded module name", "module ^^fold(M) = {} in M"),
   no_static_errors(
     "nested folded constructor",

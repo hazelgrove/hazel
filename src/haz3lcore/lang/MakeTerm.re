@@ -2725,7 +2725,10 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = tm => MPat.hole(guest_or_kids(~host=Sort.MPat, tm));
   fun
-  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => ret(body.term)
+  | Op(([(_, (ProjWrap, [MPat(body)]))], [])) => {
+      Option.iter(body.annotation.lexeme, ~f=set_lexeme);
+      ret(body.term);
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
@@ -2886,6 +2889,9 @@ and unsorted =
         | (_, [Projector(_)]) => sort
         | _ => fst(Piece.sort(syntax))
         };
+      /* A textual fold is an expression call. Its binder's applications
+         and ascriptions need pattern and type children. */
+      let seg = sort == MPat ? Segment.remold_deep(seg, MPat) : seg;
       /* Derivation terms have no projector node. Keep the grouping
          parentheses around a compound operand in its place. */
       let seg =
