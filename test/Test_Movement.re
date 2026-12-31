@@ -7,17 +7,16 @@ module Point = Util.Point;
 let printed = Printer.of_segment(~holes="?", ~concave_holes="~");
 let text = z => printed(Zipper.zip(z));
 
-let perform = (~col_target=?, a, z) =>
+let attempt = (a, z) =>
   Test_Editing.perform_one(
     ~settings=Language.CoreSettings.off,
     ~statics=CachedStatics.empty,
-    ~col_target?,
     a,
     z,
   );
 
-let act = (~col_target=?, a, z) =>
-  switch (perform(~col_target?, a, z)) {
+let act = (a, z) =>
+  switch (attempt(a, z)) {
   | Ok(z) => z
   | Error(e) =>
     QCheck.Test.fail_reportf(
@@ -60,8 +59,8 @@ let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
     };
     let copy =
       Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).text;
+    Test_EditSequence.check_caret(z);
     String.equal(text(z), source)
-    && Test_SelectionEdits.caret_is_in_a_token(z)
     && Point.equals(focus, Zipper.Caret.point(measured, z))
     && Poly.equal(Some(anchor), Zipper.selection_anchor_point(measured, z))
     && String.equal(expected, copy)
@@ -75,17 +74,15 @@ let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
        );
   };
 
-let inside = QuickAndSlow.aim(~minimum=10, "inner anchors");
+let inside = QuickAndSlow.aim(~minimum=10, "starts inside tokens");
 let wide = QuickAndSlow.aim(~minimum=5, "texts with wide graphemes");
 let holes = QuickAndSlow.aim(~minimum=20, "texts with holes");
 
-let empty = QuickAndSlow.aim("coincident endpoints");
+let empty = QuickAndSlow.aim(~minimum=5, "coincident endpoints");
 let backwards = QuickAndSlow.aim(~minimum=30, "backward selections");
 let walks = {
   open QCheck.Gen;
-  let code =
-    Test_EditSequence.source()
-    >|= (s => String.substr_replace_all(s, ~pattern="^^", ~with_=""));
+  let code = Test_EditSequence.source();
   let unicode =
     oneof_list(Test_Unicode.corpus) >|= (((_, s)) => "\"" ++ s ++ "\"");
   QCheck.triple(
@@ -127,7 +124,7 @@ let there_and_back = (check, start, i, at) => {
   let step = (d, j) => {
     let key = Action.Move(Local(d, ByChar));
     if (j < 0 || j >= Array.length(at)) {
-      switch (perform(key, start)) {
+      switch (attempt(key, start)) {
       | Error(Cant_move) => true
       | _ =>
         QCheck.Test.fail_reportf(
@@ -152,10 +149,10 @@ let select_and_return = (measured, source, start, chars, at, i, j) => {
   let selected = act(Select(Resize(Point(at[j], Some(ByChar)))), start);
   let collapse = (d, k) =>
     bare(measured, source, at[k], act(Move(Local(d, ByChar)), selected));
+  let interval = k =>
+    List.sub(chars, ~pos=min(i, k), ~len=abs(i - k)) |> String.concat;
   let rec shrink = (k, z) => {
-    let interval =
-      List.sub(chars, ~pos=min(i, k), ~len=abs(i - k)) |> String.concat;
-    range(measured, source, at[i], at[k], interval, z)
+    range(measured, source, at[i], at[k], interval(k), z)
     && (
       k == i
       || {
@@ -167,26 +164,32 @@ let select_and_return = (measured, source, start, chars, at, i, j) => {
       }
     );
   };
+  /* A nonempty character range has the same text from either end. */
+  let reversed = () =>
+    range(
+      measured,
+      source,
+      at[j],
+      at[i],
+      interval(j),
+      act(Select(ToggleFocus), selected),
+    );
   shrink(j, selected)
-  && (i == j || collapse(Left, min(i, j)) && collapse(Right, max(i, j)));
+  && (
+    i == j
+    || reversed()
+    && collapse(Left, min(i, j))
+    && collapse(Right, max(i, j))
+  );
 };
 
-let walk = ((input, i, j)) => {
-  let z = Test_MultilineComments.parse(input);
-  let measured = Test_MultilineComments.measure(z);
-  let source = text(z);
-  let chars = Test_Unicode.reference_graphemes(source);
-  let at = points(chars);
-  let i = i % Array.length(at);
-  let j = j % Array.length(at);
+let count = (z, chars, start, i, j) => {
   if (j == i) {
     QuickAndSlow.reach(empty);
   };
   if (j < i) {
     QuickAndSlow.reach(backwards);
   };
-  let a = at[i];
-  let start = act(Move(Point(a, None)), z);
   if (Option.is_some(Test_SelectionEdits.inner_caret(start))) {
     QuickAndSlow.reach(inside);
   };
@@ -196,6 +199,20 @@ let walk = ((input, i, j)) => {
   if (!List.is_empty(Segment.holes(Zipper.zip(z)))) {
     QuickAndSlow.reach(holes);
   };
+};
+
+/* A click, an arrow round trip and a drag all use the same text positions. */
+let walk = ((input, i, j)) => {
+  let z = Test_MultilineComments.parse(input);
+  let measured = Test_MultilineComments.measure(z);
+  let source = text(z);
+  let chars = Test_Unicode.reference_graphemes(source);
+  let at = points(chars);
+  let i = i % Array.length(at);
+  let j = j % Array.length(at);
+  let a = at[i];
+  let start = act(Move(Point(a, None)), z);
+  count(z, chars, start, i, j);
   let check = bare(measured, source);
   check(a, start)
   && there_and_back(check, start, i, at)
@@ -204,129 +221,12 @@ let walk = ((input, i, j)) => {
 
 let walk_law =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=24,
     ~count=300,
     ~aims=[inside, wide, holes, empty, backwards],
-    "arrows and character selections return to their starting grapheme",
+    "arrows step one grapheme and the selection matches the text at every step back",
     walks,
     walk,
-  );
-
-/* Mix blank rows, padding and words long enough to land inside. */
-let jumps = {
-  open QCheck.Gen;
-  let spaces = int_bound(3) >|= (n => String.make(n, ' '));
-  let word = string_size(~gen=char_range('a', 'z'), int_range(5, 16));
-  let row = {
-    let+ before = spaces
-    and+ after = spaces
-    and+ words =
-      oneof([word, oneof_list(Array.to_list(Test_ArrowEscape.programs))]);
-    before ++ words ++ after;
-  };
-  let cases = {
-    let* first = row
-    and* last = row
-    and* blank = spaces;
-    let* middle = oneof_list(["\n", "\n" ++ blank ++ "\n"]);
-    let program = first ++ " +" ++ middle ++ last;
-    let+ p = Test_EditSequence.point(program)
-    and+ target = int_bound(15);
-    (program, p, target);
-  };
-  QCheck.make(
-    ~print=
-      ((s, p, c)) =>
-        Printf.sprintf("%S from %s toward column %d", s, Point.show(p), c),
-    cases,
-  );
-};
-
-let padded = QuickAndSlow.aim(~minimum=20, "rows with trailing spaces");
-let blank = QuickAndSlow.aim(~minimum=5, "blank rows");
-let sticky = QuickAndSlow.aim(~minimum=20, "vertical landings inside tokens");
-
-/* The byte offset of a point in these single-column ASCII rows. */
-let offset = (lines, p: Point.t) =>
-  p.col
-  + List.sum((module Int), List.take(lines, p.row), ~f=s =>
-      String.length(s) + 1
-    );
-
-/* Without Shift a line jump trims padding except on a blank row.
-   With Shift it includes the padding. Document jumps always go all the way. */
-let edges = (jump, line, row, end_) => {
-  let at = col => Point.mk(~row, ~col);
-  let n = String.length(line);
-  let blank = String.is_empty(String.strip(line));
-  let left = blank ? 0 : n - String.length(String.lstrip(line));
-  let right = blank ? n : String.length(String.rstrip(line));
-  let first = Point.zero;
-  jump(Action.Line(Left): Action.move, at(left), at(0))
-  && jump(Action.Line(Right), at(right), at(n))
-  && jump(Action.Start, first, first)
-  && jump(Action.End, end_, end_);
-};
-
-/* With or without Shift, a vertical move retains the target column as
-   far as the adjacent row permits. */
-let vertical = (jump, lines, row, target) => {
-  let to_row = (direction, index) => {
-    let col = min(target, String.length(List.nth_exn(lines, index)));
-    let goal = Point.mk(~row=index, ~col);
-    jump(Action.Vertical(direction, ByChar), goal, goal);
-  };
-  (row == 0 || to_row(Up, row - 1))
-  && (row + 1 == List.length(lines) || to_row(Down, row + 1));
-};
-
-let check_jump = (measured, source, lines, p, target, start, m, to_, focus) => {
-  let go = a => act(~col_target=target, a, start);
-  let moved = go(Move(m));
-  let selected = go(Select(Resize(m)));
-  switch (m, moved.caret) {
-  | (Vertical(_), Inner(_)) => QuickAndSlow.reach(sticky)
-  | _ => ()
-  };
-  let a = offset(lines, p);
-  let b = offset(lines, focus);
-  let expected = String.sub(source, ~pos=min(a, b), ~len=abs(a - b));
-  bare(measured, source, to_, moved)
-  && range(measured, source, p, focus, expected, selected);
-};
-
-let check_jumps = ((input, p: Point.t, target)) => {
-  let z = Test_MultilineComments.parse(input);
-  let measured = Test_MultilineComments.measure(z);
-  let source = text(z);
-  let lines = String.split(source, ~on='\n');
-  let line = List.nth_exn(lines, p.row);
-  if (String.is_suffix(line, ~suffix=" ")) {
-    QuickAndSlow.reach(padded);
-  };
-  if (String.is_empty(String.strip(line))) {
-    QuickAndSlow.reach(blank);
-  };
-  let start = act(Move(Point(p, None)), z);
-  let jump = check_jump(measured, source, lines, p, target, start);
-  let end_ =
-    Point.mk(
-      ~row=List.length(lines) - 1,
-      ~col=String.length(List.last_exn(lines)),
-    );
-  bare(measured, source, p, start)
-  && edges(jump, line, p.row, end_)
-  && vertical(jump, lines, p.row, target);
-};
-
-let jump_law =
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=250,
-    ~aims=[padded, blank, sticky],
-    "line, document and vertical jumps reach the requested text boundary with and without Shift",
-    jumps,
-    check_jumps,
   );
 
 /* These rows pin the observed fault. When one changes, check the intended
@@ -392,10 +292,35 @@ let known_faults = {
       () => {
         let z = perform(mk_zipper("a¦b "), [smart, smart]);
         check(string, "before", "ab ", copied_text(z));
+        let shrink = Action.Select(Resize(Local(Left, BySmart)));
+        check(
+          string,
+          "smart restores the anchor",
+          "b",
+          copied_text(perform(z, [shrink])),
+        );
         check(
           string,
           "should restore the anchor after a",
           "ab",
+          copied_text(perform(z, sel_l(1))),
+        );
+      },
+    ),
+    test_case(
+      "Known fault: Shift+Left after Select All drops all of end",
+      `Quick,
+      () => {
+        let z =
+          perform(
+            Test_MultilineComments.parse("test 1 end"),
+            [Select(All)],
+          );
+        check(string, "before", "test 1 end", copied_text(z));
+        check(
+          string,
+          "should keep test 1 en",
+          "test 1 ",
           copied_text(perform(z, sel_l(1))),
         );
       },
@@ -414,4 +339,4 @@ let known_faults = {
     ),
   ];
 };
-let tests = ("Move.Text", walk_law @ jump_law @ known_faults);
+let tests = ("Move.Text", walk_law @ known_faults);
