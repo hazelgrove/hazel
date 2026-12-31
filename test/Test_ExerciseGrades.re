@@ -286,9 +286,96 @@ let print = s =>
     s.hints,
   );
 
+/* The cursor after hiding or deleting an editor must belong to a visible cell. */
+let remaining_cursor = (history: History.Model.t) => {
+  let page = history.current;
+  let cursor =
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=page.selection,
+      page.editors,
+    );
+  let editor = Option.value_exn(cursor.editor);
+  let visible =
+    Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
+  check(
+    bool,
+    "cursor belongs to a visible editor",
+    true,
+    List.exists(visible, ~f=(cell: CodeEditable.Model.t) =>
+      phys_equal(cell.editor, editor)
+    ),
+  );
+};
+
+let hidden_cursor = (mode, selection) =>
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    let page = open_in(mode) |> instructor_mode(true);
+    let selected = run(page, MakeActive(selection));
+    check(
+      bool,
+      "instructor can select the tests",
+      true,
+      Poly.equal(selected.current.selection, selection),
+    );
+    remaining_cursor(instructor_mode(false, selected));
+  });
+
+let removed_cursor =
+  TestStore.with_clean_store(() => {
+    open Test_SaveLeft;
+    let page = open_in(Exercises) |> instructor_mode(true);
+    let count =
+      switch (page.current.editors) {
+      | Exercises(m) =>
+        switch (ExercisesMode.Model.get_current(m)) {
+        | Code(e) => List.length(e.editors.hidden_bugs)
+        | _ => fail("expected code")
+        }
+      | _ => fail("expected exercises")
+      };
+    check(bool, "mutants to delete", true, count > 0);
+    let rec delete = (page, i) =>
+      if (i >= 0) {
+        let selected =
+          run(
+            page,
+            MakeActive(Exercises(Code(Cell(HiddenBugs(i), MainEditor)))),
+          );
+        remaining_cursor(selected);
+        let after =
+          run(
+            selected,
+            Editors(
+              Exercises(
+                Exercise(Instructor(DeleteBuggyImplementation(i))),
+              ),
+            ),
+          );
+        remaining_cursor(after);
+        delete(after, i - 1);
+      };
+    delete(page, count - 1);
+  });
+
 let tests = (
   "ExerciseGrades",
   [
+    test_case("delete selected mutant", `Quick, removed_cursor),
+    test_case(
+      "hide selected tests",
+      `Quick,
+      hidden_cursor(
+        Exercises,
+        Exercises(Code(Cell(HiddenTests, MainEditor))),
+      ),
+    ),
+    test_case(
+      "hide selected lesson tests",
+      `Quick,
+      hidden_cursor(Tutorial, Tutorial(Cell(HiddenTests, MainEditor))),
+    ),
     test_case(
       "student tests cannot earn implementation credit",
       `Quick,
