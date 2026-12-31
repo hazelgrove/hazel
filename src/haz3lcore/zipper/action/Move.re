@@ -255,6 +255,46 @@ let jump_to_tile = (z: t, id: Id.t): option(t) =>
     by_char(Right, z_l);
   };
 
+/* The last operand (such as the body after 'in') is a sibling of
+   the form. An explicit '?' is a tile, never an operand gap. */
+let first_operand_gap = (z, id) => {
+  let* (seg, i, p) = Segment.find_ctx(Zipper.zip(z), id);
+  switch (List.find(Segment.holes([p]), ~f=g => g.shape == Convex)) {
+  | Some(g) => Some(g.id)
+  | None =>
+    switch (p, Segment.next_content(~skip=Piece.is_secondary, seg, i + 1)) {
+    | (Tile(t), Some((_, Grout({ shape: Convex, id, _ }))))
+        when snd(Tile.nibs(t)).shape != Convex =>
+      Some(id)
+    | _ => None
+    }
+  };
+};
+
+/* Use the delimiter that typing actually produced. Its form may have
+   acquired a new id, or its two brackets may now be a single token. */
+let after_completion = (z: t) => {
+  let rec delimiter = rs =>
+    switch (Relatives.pop(Left, rs)) {
+    | Some((Secondary(_), rest)) => delimiter(rest)
+    | Some((Tile(t), _)) => Some(t)
+    | _ => None
+    };
+  let move = {
+    let* t = delimiter(z.relatives);
+    let token = Tile.token(t, Tile.r_shard(t));
+    if (Token.is_empty_tuple(token)
+        || Token.is_empty_list(token)
+        || Token.is_empty_module(token)) {
+      by_char(Left, z);
+    } else {
+      let* id = first_operand_gap(z, t.id);
+      jump_to_side_of_id(Left, z, id);
+    };
+  };
+  Option.value(move, ~default=z);
+};
+
 let to_next_grout: (Direction.t, t) => option(t) =
   move_until_wrap(neighbors =>
     switch (neighbors) {

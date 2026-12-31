@@ -869,6 +869,24 @@ let opener_with_holes =
     },
   );
 
+let caret_examples =
+  Alcotest.test_case(
+    "Tab fills a condition then the branch",
+    `Quick,
+    () => {
+      let result = ref("");
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, after) =>
+            result :=
+              Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
+        type_keys("if ") @ [Tab] @ type_keys("a") @ [Tab] @ type_keys("b"),
+      );
+      Alcotest.(check(string))("two Tabs", "if a then b¦", result^);
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -880,6 +898,7 @@ let tests = (
     materialized_calls,
     opener_at_caret,
     opener_with_holes,
+    caret_examples,
     ...law(
          ~cases,
          ~start,

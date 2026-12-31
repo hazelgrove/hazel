@@ -1106,5 +1106,12 @@ let go =
   |> Result.map(~f=((z', grout_id)) =>
        settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
        |> reformat
+       |> (
+         switch (a) {
+         | ApplyCompletion(Next)
+         | Put_down => Move.after_completion
+         | _ => Fun.id
+         }
+       )
      );
 };

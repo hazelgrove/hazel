@@ -565,7 +565,7 @@ let padding_tests =
     padding_case(
       "case¦\nlet y = 2 in 2",
       " ? end~",
-      "case ? end¦~\nlet y = 2 in 2",
+      "case ¦? end~\nlet y = 2 in 2",
     ),
     /* With a scrutinee, concave grout already separates the expressions.
        Tab retains it, so it must not be repeated in the preview. */
@@ -574,15 +574,15 @@ let padding_tests =
       " end",
       "case 0 end¦~\nlet y = 2 in 2",
     ),
-    padding_case("case¦", " ? end", "case ? end¦"),
-    padding_case("if true then¦", " ? else ", "if true then ? else ¦?"),
-    padding_case("if true then  ¦", "? else ", "if true then  ? else ¦?"),
+    padding_case("case¦", " ? end", "case ¦? end"),
+    padding_case("if true then¦", " ? else ", "if true then ¦? else ?"),
+    padding_case("if true then  ¦", "? else ", "if true then  ¦? else ?"),
     padding_case("let x = 1¦", " in ?", "let x = 1 in ¦?"),
     padding_case("let x = 1  ¦", "in ?", "let x = 1  in ¦?"),
     padding_case("let x = 1¦  ", " in ?", "let x = 1 in ¦?  "),
-    padding_case("(¦", ")", "()¦"),
-    padding_case("[¦", "]", "[]¦"),
-    padding_case("{¦", "}", "{}¦"),
+    padding_case("(¦", ")", "(¦)"),
+    padding_case("[¦", "]", "[¦]"),
+    padding_case("{¦", "}", "{¦}"),
     padding_case("if true then 1¦", " else ?", "if true then 1 else ¦?"),
     padding_case("fun x¦", " -> ?", "fun x -> ¦?"),
     padding_case("if true then ? ¦", "else ?", "if true then ? else ¦?"),
@@ -591,20 +591,20 @@ let padding_tests =
       " in",
       "let x = 1 in¦\nlet y = 2 in y",
     ),
-    padding_case("let x =  ¦  ", "? in", "let x =  ? in¦  ?"),
+    padding_case("let x =  ¦  ", "? in", "let x =  ¦? in  ?"),
     /* ¿ is an existing implicit hole; ? is an explicit hole. Both sides
        must agree even when the right hole is on the next line. */
-    padding_case("if true then¦\n", " ? else", "if true then ? else¦\n?"),
-    padding_case("if true then ¿ ¦\n¿", "else", "if true then ? else¦\n?"),
-    padding_case("if true then ¿¦\n", " else ?", "if true then ? else ¦?\n"),
-    padding_case("let x = 1¦\n¿", " in", "let x = 1 in¦\n?"),
+    padding_case("if true then¦\n", " ? else", "if true then ¦? else\n?"),
+    padding_case("if true then ¿ ¦\n¿", "else", "if true then ¦? else\n?"),
+    padding_case("if true then ¿¦\n", " else ?", "if true then ¦? else ?\n"),
+    padding_case("let x = 1¦\n¿", " in", "let x = 1 in\n¦?"),
     padding_case("let x = 1¦\n?", " in", "let x = 1 in¦\n?"),
     padding_case("let x = 1¦ ?", " in", "let x = 1 in¦ ?"),
-    padding_case("if true then ¦\n?", "? else", "if true then ? else¦\n?"),
+    padding_case("if true then ¦\n?", "? else", "if true then ¦? else\n?"),
     padding_case(
       "let x = ¿ ¦\nlet y = 2 in y",
       "in",
-      "let x = ? in¦\nlet y = 2 in y",
+      "let x = ¦? in\nlet y = 2 in y",
     ),
   ]
   @ List.concat_map(
@@ -616,14 +616,14 @@ let padding_tests =
             padding_case(
               "let x =" ++ spaces ++ "¦\nlet y = 2 in y",
               pad ++ "? in",
-              "let x =" ++ (n == 0 ? " " : spaces) ++ "? in¦\nlet y = 2 in y",
+              "let x =" ++ (n == 0 ? " " : spaces) ++ "¦? in\nlet y = 2 in y",
             ),
             padding_case(
               "if true then" ++ spaces ++ "¦\nlet y = 2 in y",
               pad ++ "? else",
               "if true then"
               ++ (n == 0 ? " " : spaces)
-              ++ "? else¦\nlet y = 2 in y",
+              ++ "¦? else\nlet y = 2 in y",
             ),
           ];
         },
@@ -672,7 +672,7 @@ let put_down_tests = [
               Alcotest.check(
                 Alcotest.string,
                 "kept b",
-                "if a +? then¦ b",
+                "if a +¦? then b",
                 Test_Editing.printer(Zipper.clear_buffer(zipper(after))),
               );
             },
