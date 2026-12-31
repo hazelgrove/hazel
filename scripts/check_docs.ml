@@ -71,6 +71,17 @@ let collect_tree root =
   walk "";
   (!files, !dirs)
 
+(* Discovery skips whole subtrees such as .github. Resolve explicit links
+   there one component at a time, with the same case sensitivity as the index. *)
+let linked_path_exists root path =
+  let rec walk dir = function
+    | [] -> true
+    | (".git" | "_build" | "node_modules") :: _ -> false
+    | name :: rest ->
+        Array.mem name (Sys.readdir dir) && walk (Filename.concat dir name) rest
+  in
+  try walk root (String.split_on_char '/' path) with Sys_error _ -> false
+
 let read_file root rel =
   let path = Filename.concat root rel in
   In_channel.with_open_bin path In_channel.input_all
@@ -1016,6 +1027,7 @@ let check_repo root =
                   resolved = ""
                   || StringSet.mem resolved all_files
                   || StringSet.mem resolved all_dirs
+                  || linked_path_exists root resolved
                 in
                 if not exists then
                   err file lineno "broken link `%s` (`%s` does not exist)" raw
@@ -1027,8 +1039,9 @@ let check_repo root =
                   match anchor_opt with
                   | Some anchor
                     when anchor <> ""
-                         && StringSet.mem resolved all_files
-                         && ends_with ~suffix:".md" resolved ->
+                         && not
+                              (Sys.is_directory (Filename.concat root resolved))
+                    ->
                       let anchors = anchors_of resolved in
                       if not (StringSet.mem anchor anchors) then
                         if starts_with ~prefix:"#" raw then

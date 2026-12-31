@@ -119,6 +119,20 @@ A query is not part of a filename. A network-path reference is external.
   [1]
   $ mv README.bak README.md
 
+Explicit links can enter directories skipped by discovery, with exact case.
+
+  $ cp README.md README.bak
+  $ mkdir -p .github/workflows
+  $ touch .github/workflows/ci.yml
+  $ echo '[workflow](.github/workflows/ci.yml)' >> README.md
+  $ ./check_docs.exe .
+  $ echo '[wrong case](.github/workflows/CI.yml)' >> README.md
+  $ ./check_docs.exe .
+  README.md:4: broken link `.github/workflows/CI.yml` (`.github/workflows/CI.yml` does not exist)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv README.bak README.md
+
 A broken relative link and a broken heading anchor are reported with file and line.
 
   $ cat > README.md <<'EOF'
