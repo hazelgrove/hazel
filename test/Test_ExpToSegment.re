@@ -2679,6 +2679,8 @@ let unresolved_filter_ids_test =
           true,
           distinct_tile_ids(seg),
         );
+      /* The test needs both the outer and unresolved condition identities,
+         so any other shape must fail. */
       | _ => Alcotest.fail("Expected unresolved filter term")
       }
     | None => Alcotest.fail("Failed to parse unresolved filter")
