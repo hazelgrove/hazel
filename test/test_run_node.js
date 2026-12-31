@@ -869,11 +869,21 @@ test('an empty HAZEL_LAW_REPORT counts as unset', runner, () => {
   assert.match(stdout, /^Law: a law: /m);
 });
 
-test('a case\'s time is written beside the report, one line per case', runner, () => {
-  const { times } = expectStatus(0, ['test', '^Passes$']);
+test('the report and the timings list each case in execution order', runner, () => {
+  const { times, xml } = expectStatus(0, ['test', '^Passes$']);
+  const names = Array.from(xml.matchAll(/<testcase name="([^"]+)"/g), (m) => m[1]);
+  assert.deepEqual(names, ['quick', 'slow']);
   assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
   const failed = expectStatus(1, ['test', '^Fails$']);
   assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
+});
+
+test('the Actions group includes the cases and their summary', runner, () => {
+  const env = { CI: 'true', GITHUB_ACTIONS: 'true' };
+  for (const [group, status] of [['Passes', 0], ['Fails', 1]]) {
+    const { stdout } = expectStatus(status, ['test', '^' + group + '$'], env);
+    assert.match(stdout, /^::group::.*\[(OK|FAIL)\].*tests? run\.\n::endgroup::$/ms);
+  }
 });
 
 // merge_junit.js passes reports that count failures, so CI depends on this.
