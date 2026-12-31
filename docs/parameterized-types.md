@@ -750,8 +750,17 @@ something around it, as `F(a)` calls `F([a])`. If none does that a comparison
 leads to, there are finitely many pairs, and it ends. Otherwise it may not: it
 stops after 1,000 heads of growing definitions (`Compare.max_heads`). Then it has
 found neither that the two are the same nor that they differ, and the error says
-so. Issue #3384 says why there is no simple way to decide this. What is no
-comparison has no limit: it goes into each definition that grows once.
+so. Issue #3384 says why there is no simple way to decide this.
+
+Two consistent types can also be too much to write down together. If
+`F(a, b, c, d, e)` calls itself with its parameters in two other orders, and a
+second definition does so in others, with a `?` where the first has a type, their
+meet is a third definition, and it has to be made for each order again beside
+every other. So the meet stops too, after 50 uses of two definitions inside a use
+of the same two at other arguments (`Typ.max_orders`). Two orders of three or
+four parameters are decided, and those of five are not. The types are then not
+taken as consistent, with the same error. What is neither a comparison nor a meet
+has no limit: it goes into each definition that grows once.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and

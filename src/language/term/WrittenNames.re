@@ -58,6 +58,69 @@ let refers =
     }
   );
 
+/* The names that [of_term] finds in a type and in all types in it. */
+let names_in = (of_term: T.term => list(string)): (T.t => String.Set.t) => {
+  /* VALID for good: it depends on the type alone. */
+  let table = ObjectTable.create();
+  let rec go = (ty: T.t) =>
+    names(ty)
+      ? ObjectTable.find_or_add(table, ty, () =>
+          String.Set.union_list([
+            String.Set.of_list(of_term(ty.term)),
+            ...List.map(TypWalk.parts(ty), ~f=go),
+          ])
+        )
+      : String.Set.empty;
+  go;
+};
+let quantified =
+  names_in(
+    fun
+    | Poly(p, _) => List.map(TPat.tyvars_of(p), ~f=TyVar.written)
+    | _ => [],
+  );
+let members =
+  names_in(
+    fun
+    | TypeMember({ root: TypeRoot(x) | ValueRoot(x), _ }) => [x]
+    | _ => [],
+  );
+
+/* Whether [ty] is written alike in both scopes: all that it looks up is the
+   same in them. A type can be in more places than we can afford to visit, and
+   under other binders in each, so it is written once for all such scopes. */
+let written_alike = (ty: T.t, a: scope, b: scope): bool => {
+  let same = (of_scope, name) =>
+    phys_equal(
+      Map.find_multi(of_scope(a), name),
+      Map.find_multi(of_scope(b), name),
+    );
+  let values = (scope: scope) => scope.values;
+  let same_name = name =>
+    same(scope => scope.types, name)
+    && same(values, name)
+    /* What captures a value is looked up by its label. */
+    && List.for_all(Map.find_multi(a.values, name), ~f=b =>
+         same(values, b.label)
+       );
+  phys_equal(a, b)
+  /* An expression can look up any name, also one that no type has. */
+  || !TermBase.holds_expressions(ty)
+  && List.for_all(TypWalk.free_vars(ty), ~f=x =>
+       same_name(TyVar.written(x))
+     )
+  /* A member of a signature around it is found by the depth. */
+  && (
+    TypWalk.member_depth(ty) <= 0
+    || a.depth == b.depth
+    && Set.for_all(members(ty), ~f=same_name)
+  )
+  /* Of a quantifier's names it is asked only whether they are taken. */
+  && Set.for_all(quantified(ty), ~f=name =>
+       Bool.equal(Map.mem(a.types, name), Map.mem(b.types, name))
+     );
+};
+
 /* Opening a sibling path can replace its module with a signature,
    including a recursive one. From there on the receiver is a type,
    even in the middle of a path. A value M still reads as M.T. */
@@ -112,6 +175,8 @@ let apart =
   /* One scope walk. Discover clashes, then replay the same choices if
      any spellings changed. A later use can change an earlier binder. */
   let walk = (~write, ~number) => {
+    /* Each type as it was written, with the scope that it was in. */
+    let written = TypWalk.visits();
     let note = x =>
       if (!write) {
         variables := [x, ...variables^];
@@ -412,6 +477,24 @@ let apart =
     let rec typ = (scope, t) =>
       T.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), t)
     and in_type = (scope, go, t: T.t): T.t =>
+      if (TypWalk.is_long(written)) {
+        let table = TypWalk.table_for([t], written);
+        let before = Option.value(ObjectTable.find(table, t), ~default=[]);
+        switch (
+          List.find(before, ~f=((other, _)) =>
+            written_alike(t, scope, other)
+          )
+        ) {
+        | Some((_, found)) => found
+        | None =>
+          let found = type_in(scope, go, t);
+          ObjectTable.set(table, t, [(scope, found), ...before]);
+          found;
+        };
+      } else {
+        type_in(scope, go, t);
+      }
+    and type_in = (scope, go, t: T.t): T.t =>
       if (!names(t)) {
         t;
       } else {
