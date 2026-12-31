@@ -129,6 +129,7 @@ let known: list(exception_) = {
     "nested labeled result",
     "nested labeled parameter",
     "nested annotated functions",
+    "nested inferred functions",
     "nested derivations",
   ];
   List.concat([

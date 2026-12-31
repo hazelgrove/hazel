@@ -1061,12 +1061,44 @@ and uexp_to_info_map_core =
     let met = Typ.meet(ctx, ana, elab_syn_ty);
     let (program_term, elab_syn_ty, syn_ty, met, casts) =
       switch (ap_head) {
+      /* An atom and a tuple literal never take type arguments. With
+         inference active a tuple can still supply neighboring labels. */
+      | Unapplied
+          when
+            !Inference.active(inference)
+            && (
+              switch (user_term.term) {
+              | Atom(_)
+              | Tuple(_)
+              | ListLit(_) => true
+              | Parens(_)
+              | Projector(_) =>
+                Option.is_some(
+                  LabeledTupleStaticsHelpers.literal_entries(
+                    Exp.strip_wrappers(user_term),
+                  ),
+                )
+              /* A computed expression may itself return a poly. */
+              | _ => false
+              }
+            ) => (
+          program_term,
+          elab_syn_ty,
+          syn_ty,
+          met,
+          casts,
+        )
       | TypeArgument(_)
       | BeforeDot => (program_term, elab_syn_ty, syn_ty, met, casts)
       | Direct(_)
       | Deferred(_)
       | Unapplied =>
-        let constructor = Poly.equal(cls, Cls.Exp(Constructor));
+        let constructor =
+          switch (cls) {
+          | Cls.Exp(Constructor) => true
+          /* Capitalized variables have already been distinguished here. */
+          | _ => false
+          };
         switch (
           Inference.instantiate(
             inference,
@@ -1104,7 +1136,9 @@ and uexp_to_info_map_core =
           );
         };
       };
-    if (List.is_empty(marks) && !Exp.is_deferral(user_term)) {
+    if (Inference.active(inference)
+        && List.is_empty(marks)
+        && !Exp.is_deferral(user_term)) {
       Inference.fits(
         ~met,
         inference,
@@ -1662,7 +1696,15 @@ and uexp_to_info_map_core =
       )
       : (let_binding, Map.t) => {
     let parent = inference;
-    let inference = Inference.definition(parent, ~member, p, def);
+    let functions = Exp.get_num_of_functions(def);
+    let inference =
+      Inference.definition(
+        parent,
+        ~member,
+        ~named=Option.is_some(functions),
+        p,
+        def,
+      );
     let (ana_pat, declared) =
       switch (expectation) {
       | Some({ ty, names }) => (Some(ty), names)
@@ -1697,7 +1739,7 @@ and uexp_to_info_map_core =
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
     let fn_vars =
-      switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
+      switch (Pat.get_num_of_vars(p), functions) {
       | (Some(num_vars), Some(num_fns))
           when num_vars != 0 && num_vars == num_fns =>
         Some(num_vars)
@@ -6452,7 +6494,7 @@ and upat_to_info_map =
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
     let met = Typ.meet(ctx, ana, rule_ty);
-    if (List.is_empty(marks)) {
+    if (Inference.active(inference) && List.is_empty(marks)) {
       Inference.fits(
         ~met,
         inference,

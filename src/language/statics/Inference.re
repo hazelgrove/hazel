@@ -76,10 +76,10 @@ let checkpoint = t => {
   };
 };
 
-let definition = (t, ~member, p, def) => {
+let active = t => t.book.active;
+let definition = (t, ~member, ~named, p, def) => {
   let e = Exp.strip_wrappers(def);
-  let own =
-    member || !t.inside || Option.is_some(Exp.get_num_of_functions(def));
+  let own = member || !t.inside || named;
   let instances =
     switch (Pat.strip_wrappers(p).term, e.term) {
     | (Var(_), EmptyHole) => true
@@ -307,37 +307,28 @@ let export_type = (parent, t, ctx, ty) =>
 /* For a fresh implicit instance, keep exactly the prefix of binders
    needed for its expected type. This is the head rule of #3804. */
 let implicit = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
-  let site = Exp.rep_id(e);
-  if (t.book.active
-      && Option.is_some(
-           LabeledTupleStaticsHelpers.literal_entries(Exp.strip_wrappers(e)),
-         )) {
-    t.unit_.literals = Id.Set.add(t.unit_.literals, site);
-  };
-  let is_poly = ty =>
-    switch (Typ.view(ctx, ty)) {
-    | Poly(_) => true
-    /* Only a poly takes type arguments. */
-    | _ => false
-    };
-  let whole =
-    Option.exists(t.whole, ~f=Id.equal(Exp.rep_id(Exp.strip_wrappers(e))));
-  let nested =
-    !whole
-    && (
-      constructor
-      || (
-        switch (Typ.view(ctx, syn)) {
-        | Poly(_, body) =>
-          Option.is_some(Typ.get_sum_constructors(ctx, body))
-        /* No other form can be a polymorphic sum. */
-        | _ => false
-        }
-      )
-    );
-  if (!applied && !mismatch && !nested || !is_poly(syn)) {
-    None;
-  } else {
+  switch (Typ.view(ctx, syn)) {
+  /* Only a universal type can supply arguments. A nested constructor
+     already asks for an instance without an application or mismatch. */
+  | Poly(_, body)
+      when
+        applied
+        || mismatch
+        || !
+             Option.exists(
+               t.whole,
+               ~f=Id.equal(Exp.rep_id(Exp.strip_wrappers(e))),
+             )
+        && (
+          constructor || Option.is_some(Typ.get_sum_constructors(ctx, body))
+        ) =>
+    let site = Exp.rep_id(e);
+    let is_poly = ty =>
+      switch (Typ.view(ctx, ty)) {
+      | Poly(_) => true
+      /* Only a poly takes type arguments. */
+      | _ => false
+      };
     let remaining = is_poly(ana);
     /* If a polymorphic expectation cannot be reached by removing a
        prefix, none of the speculative applications is in the program. */
@@ -353,6 +344,8 @@ let implicit = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
     } else {
       Some((groups, ty));
     };
+  /* Either monomorphic or passed as a polymorphic value. */
+  | _ => None
   };
 };
 /* Freshen only a use of a bare missing definition. A written
@@ -381,11 +374,18 @@ let instance = (t, ctx, e: Exp.t, ty) =>
   /* Only variable occurrences instantiate missing definitions. */
   | _ => None
   };
-let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) =>
+let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
+  if (t.book.active
+      && Option.is_some(
+           LabeledTupleStaticsHelpers.literal_entries(Exp.strip_wrappers(e)),
+         )) {
+    t.unit_.literals = Id.Set.add(t.unit_.literals, Exp.rep_id(e));
+  };
   switch (instance(t, ctx, e, syn)) {
   | Some(ty) => Some(([], ty))
   | None => implicit(t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch)
   };
+};
 /* The outermost application has the id of the expression, so that a probe there
    sees the instance. What is inserted has an implicit id at its type arguments,
    which substitution goes under and does not replace, as it does a variable

@@ -1104,6 +1104,19 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Each function has its own parameter hole. An enclosing replay
+       must not start another solve and replay for every inner let. */
+    name: "nested inferred functions",
+    text:
+      nested_called(~param="(x : ?)", ~innermost="0", ~body=(_, inner) =>
+        "x + (" ++ inner ++ ")"
+      ),
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 16,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "nested annotated functions",
     text: nested_annotated_functions,
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),

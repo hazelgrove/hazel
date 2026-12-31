@@ -58,6 +58,9 @@ let rec rigid = (s, args, h: Definition.head): View.t =>
 
 let view = (ctx, ty): View.t =>
   switch (written_term(ty)) {
+  /* The common leaves already say everything that a view can say. */
+  | Unknown(p) => Unknown(p)
+  | Atom(a) => Atom(a)
   | Var(x) when !is_bound(ctx, x) => Variable(x, [])
   /* Part reads a deferred slot outside an application as a hole. */
   | _ when is_own_head(ty) && !TypDeferral.is_deferral(ty) => concrete(ty)
