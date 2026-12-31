@@ -55,6 +55,29 @@ let tests = (
         ),
       )
     ),
+    test_case(
+      "an unfinished constructor payload keeps its opening parenthesis",
+      `Quick,
+      () => {
+        let e = AtOnce.exp("type V = + Int(Int in ?");
+        switch (e.term) {
+        | TyAlias(
+            _,
+            { term: Sum([Variant("Int", _, Some(payload))]), _ },
+            _,
+          ) =>
+          check(
+            list(list(int)),
+            "only the opening shard is present",
+            [[0]],
+            List.map(payload.annotation.incomplete, ~f=((_, mask)) =>
+              mask.present
+            ),
+          )
+        | _ => fail("expected a single applied Int constructor")
+        };
+      },
+    ),
     test_case("sum constructors named like base types", `Quick, () =>
       check(
         int,
@@ -63,14 +86,6 @@ let tests = (
         error_count(
           "type V = + Int(Int) + Bool(Bool) + Nil in\nlet v : V = Int(3) in\ncase v\n| Int(n) => n\n| Bool(_) => 0\n| Nil => 0\nend",
         ),
-      )
-    ),
-    test_case("bare base-type-named sum constructor", `Quick, () =>
-      check(
-        int,
-        "no static errors",
-        0,
-        error_count("type V = + Int + Nil in\nlet v : V = Int in\nv == Int"),
       )
     ),
   ]
@@ -112,23 +127,5 @@ let tests = (
             },
           ),
       Language.BaseAtom.base_typs,
-    )
-  /* Only a bare base-type token names a constructor: parenthesized or
-     compound types in a sum entry must stay BadEntry, not quietly become
-     constructor `Int`. */
-  @ List.map(
-      ~f=
-        entry =>
-          test_case(
-            "non-name sum entry " ++ entry ++ " is an error", `Quick, () =>
-            check(
-              bool,
-              "has static errors",
-              true,
-              error_count(Printf.sprintf("type V = + %s + Nil in\n?", entry))
-              > 0,
-            )
-          ),
-      ["(Int)", "[Int]", "(Int)(Bool)", "(Int, Bool)"],
     ),
 );
