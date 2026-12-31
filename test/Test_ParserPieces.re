@@ -440,6 +440,7 @@ let arb_tokens_with = (~often) => {
     "#c##d#",
     "^^probe(",
     "^^probe(a +)",
+    "^^probe(a, b)",
     "^^probe(- a )",
     "^^fold(",
     "^^fold(a)",
@@ -1289,7 +1290,7 @@ let tests = (
           ("(x = ^^probe(1, 2))", "(x = (1, 2))"),
         ],
         ~f=((text, expected)) =>
-        switch (Recovery.to_zipper(text, ~root=Exp)) {
+        switch (Recovery.to_zipper(~loading=true, text, ~root=Exp)) {
         | Some({ refractors: { manuals: [(id, _)], _ }, _ } as z) =>
           let seg = Zipper.zip(z);
           Alcotest.(check(string))(

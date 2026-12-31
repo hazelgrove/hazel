@@ -456,7 +456,8 @@ let weave =
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       let (inner, id) =
         Segment.refractor_target(
-          ~whole=loading && first && idx^ == Array.length(toks),
+          ~first,
+          ~file_end=() => loading && idx^ == Array.length(toks),
           inner,
         );
       refractors := [(id, trigger), ...refractors^];

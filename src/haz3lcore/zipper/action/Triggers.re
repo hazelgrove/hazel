@@ -141,7 +141,7 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
     seg,
   );
 
-let expand_projector = (~file_end=false, z: t): option(t) => {
+let expand_projector = (~file_end, z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
@@ -155,12 +155,17 @@ let expand_projector = (~file_end=false, z: t): option(t) => {
         refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
         (of_refractor_trigger(Tile.token(nt, 0)), None)
       );
-    let whole =
-      file_end
-      && List.is_empty(rest)
-      && List.is_empty(z.relatives.ancestors)
-      && List.is_empty(snd(z.relatives.siblings));
-    let (syntax, id) = Segment.refractor_target(~whole, syntax);
+    let (syntax, id) =
+      Segment.refractor_target(
+        ~first=
+          List.is_empty(z.relatives.ancestors)
+          && List.for_all(rest, ~f=Piece.is_secondary),
+        ~file_end=
+          () =>
+            List.for_all(snd(z.relatives.siblings), ~f=Piece.is_secondary)
+            && file_end(),
+        syntax,
+      );
     Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
     |> Zipper.add_manual(~model?, id, kind)
     |> Option.some;

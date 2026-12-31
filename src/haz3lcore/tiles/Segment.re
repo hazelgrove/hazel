@@ -2966,11 +2966,11 @@ let parenthesize = (~sort: option(Sort.t)=?, seg: t): Piece.t => {
   mk_duo(sort, seg);
 };
 
-/* Commas at the root of a trigger must stay inside one operand. Only
-   a whole file has no surrounding syntax to join, even after a paste. */
-let refractor_target = (~whole, seg) => {
+/* Only the sole expression in a file can leave a comma bare. Ignore
+   spaces and comments. A paste can acquire neighbours. */
+let refractor_target = (~first, ~file_end, seg) => {
   let root = root_piece(skel(seg), seg);
-  if (!whole && Piece.is_comma(root)) {
+  if (Piece.is_comma(root) && !(first && file_end())) {
     let pair = mk_duo(fst(Piece.sort(root)), seg);
     ([pair], Piece.id(pair));
   } else {

@@ -1,4 +1,6 @@
-let measured_no_projectors: Segment.t => Measured.t;
+let measured_no_projectors:
+  (~projector_to_segment: Base.projector => Segment.t=?, Segment.t) =>
+  Measured.t;
 let of_segment:
   (
     ~holes: string=?,

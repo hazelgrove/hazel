@@ -239,17 +239,50 @@ let tuple_probe_keeps_its_slot = ((source, grouped)) => {
   && same(
        Parser.to_zipper(~root=Exp, ~loading=true, source) |> Option.value_exn,
      )
-  && same(expected);
+  && same(expected)
+  || QCheck.Test.fail_reportf(
+       "tuple_probe_keeps_its_slot: %s, expected %s",
+       source,
+       grouped,
+     );
 };
 
-/* Pasting the probe into one of two positions leaves exactly two entries. */
-let paste_keeps_two_entries = ((source, _)) =>
-  switch (AtOnce.exp(source).term) {
-  | Parens({ term: Tuple([_, _]), _ })
-  | Ap(Forward, _, { term: Tuple([_, _]), _ })
-  | ListLit(([_, _], _)) => true
-  | _ => false
-  };
+/* Pasting a bare trigger in an empty slot retains its pin and both entries. */
+let paste_keeps_two_entries = ((place, source, grouped)) => {
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_zipper(place("¦")),
+      [Paste(source)],
+    );
+  let two =
+    switch (MakeTerm.from_zip_for_sem(z, ~root=Exp).term.term) {
+    | Parens({ term: Tuple([_, _]), _ })
+    | Ap(Forward, _, { term: Tuple([_, _]), _ })
+    | ListLit(([_, _], _)) => true
+    | _ => false
+    };
+  two
+  && String.equal(Printer.of_zipper(z), place(grouped))
+  || QCheck.Test.fail_reportf(
+       "paste_keeps_two_entries: %s became %s",
+       place(source),
+       Printer.of_zipper(z),
+     );
+};
+
+/* Setting the first entry aside must not turn the probe into a whole file. */
+let cut_keeps_tuple = ((_, source, _)) =>
+  Test_ParserPieces.reads_as_typed(~root=Exp, ~loading=true, "1, " ++ source);
+
+/* Fast loading and typing agree on where a probe at the start of a file ends. */
+let tuple_probe_boundary = (source, grouped) =>
+  List.for_all(
+    [(source, source), (source ++ "+3", grouped ++ "+3")],
+    ~f=((text, _) as pair) =>
+    tuple_probe_keeps_its_slot(pair)
+    && Test_ParserPieces.recovers_as_a_file(text)
+    || QCheck.Test.fail_reportf("tuple_probe_boundary: %s", text)
+  );
 
 let tuple_probes = {
   open QCheck.Gen;
@@ -261,26 +294,49 @@ let tuple_probes = {
     let+ kind = oneof_list(["^^probe", "^^statics"]);
     let tuple =
       String.concat(~sep=", ", List.map(entries, ~f=Int.to_string));
-    let place = x => {
-      let marked = kind ++ "(" ++ x ++ ")";
-      before ++ (left ? marked ++ ", 3" : "3, " ++ marked) ++ after;
-    };
-    (place(tuple), place("(" ++ tuple ++ ")"));
+    let place = x => before ++ (left ? x ++ ", 3" : "3, " ++ x) ++ after;
+    let mark = x => kind ++ "(" ++ x ++ ")";
+    (place, mark(tuple), mark("(" ++ tuple ++ ")"));
   };
-  QCheck.make(~print=fst, gen);
+  QCheck.make(~print=((place, source, _)) => place(source), gen);
 };
 
 let tests = (
   "FastParse",
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=60,
-    "tuple_probe_keeps_its_slot and paste_keeps_two_entries",
+    "tuple_probe_boundary, tuple_probe_keeps_its_slot and paste_keeps_two_entries",
     tuple_probes,
-    pair =>
-    tuple_probe_keeps_its_slot(pair) && paste_keeps_two_entries(pair)
+    ((place, source, grouped) as input) =>
+    tuple_probe_boundary(source, grouped)
+    && tuple_probe_keeps_its_slot((place(source), place(grouped)))
+    && paste_keeps_two_entries(input)
   )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=20,
+      "cut_keeps_tuple",
+      tuple_probes,
+      cut_keeps_tuple,
+    )
   @ [
+    test_case("a probe inside or around a fold shows its sample", `Quick, () =>
+      List.iter(
+        [
+          ("^^fold(^^probe(1,2))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+          ("^^fold(^^probe((1,2)))", "^^fold(⟦(1,2)⟧)     ≡ (1, 2)"),
+          ("^^probe(^^fold(1))", "⟦^^fold(1)⟧     ≡ 1"),
+          ("^^fold(^^probe(1,\n2))", "^^fold(⟦(1,\n2)⟧)     ≡ (1, 2)"),
+        ],
+        ~f=((text, expected)) =>
+        switch (PersistentZipper.fast_load(~root=Exp, text)) {
+        | Error(why) => fail(why)
+        | Ok((_, z)) =>
+          check(string, text, expected, Test_Editing.shown_probes(z))
+        }
+      )
+    ),
     test_case(
       "a bare tuple probe loads at the root and in patterns and types",
       `Quick,
@@ -288,6 +344,10 @@ let tests = (
       List.iter(
         [
           ("^^probe(1, 2)", "^^probe(1, 2)"),
+          ("^^probe(1,2) ", "^^probe(1,2) "),
+          (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
+          ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
+          ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
           ("[^^probe(1, 2), (3, 4)]", "[^^probe((1, 2)), (3, 4)]"),
           ("(^^probe(a = 1, b = 2), 3)", "(^^probe((a = 1, b = 2)), 3)"),
           (

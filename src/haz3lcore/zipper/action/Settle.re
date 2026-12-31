@@ -381,7 +381,8 @@ let go = settle(~is_step=false);
 let step = (~was, z, ~root) => settle(~is_step=true, ~was, z, ~root);
 
 let trigger =
-    (~file_end=false, ~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
+    (~file_end=() => false, ~loading=false, ~ci=None, z: Zipper.t, ~root)
+    : Zipper.t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
@@ -391,7 +392,7 @@ let trigger =
 
 let type_text =
     (
-      ~file_end=false,
+      ~file_end=() => false,
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
