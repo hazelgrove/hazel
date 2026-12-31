@@ -2252,6 +2252,7 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
           (`Member, changed),
           [p],
         )
+      /* Once inside a member, only a boundary recognized above can end it. All other pieces continue the same member. */
       | (`Member | `Gap, _) => ((`Member, changed), [p])
       | (_, Tile(_) | Grout(_) | Projector(_)) => (
           (`Operand, changed),
