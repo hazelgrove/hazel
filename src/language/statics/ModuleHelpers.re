@@ -6,6 +6,8 @@
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
   | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  /* A dot names a path only with positive evidence of a module member or
+     a labeled tuple entry. */
   | _ => false
   };
 
