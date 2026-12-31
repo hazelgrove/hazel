@@ -1153,6 +1153,8 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
              switch (original.reversal) {
              | Some((`Paren, z)) when String.equal(source(z), written) =>
                restore(z)
+             /* Only a preceding parenthesis can finish a two-key inverse.
+                Otherwise only the remaining byte count matters. */
              | _ when String.length(written) == String.length(previous) + 1 =>
                keep(`Half, original)
              | _ => forget
