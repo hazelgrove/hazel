@@ -274,8 +274,7 @@ let gen_invalid_token: QCheck.Gen.t(string) =
   QCheck.Gen.oneof_list(invalid_token_examples);
 
 /* Size, separate from depth (proptest-style). The ppx's fuel `n` bounds
- * depth: it halves at each level, and the derived generator is built
- * eagerly, so it can't grow far. List-like positions (lists, tuples, case
+ * depth by halving at each level. List-like positions (lists, tuples, case
  * rules, sum entries, module and signature items, type parameters and
  * arguments) instead draw from a size budget: how many elements the whole
  * generated term may have, not counting the one or two that some forms, such
@@ -432,7 +431,7 @@ let gen_ppx_binders = {
 let not_generated: 'a. QCheck.Gen.t('a) = _ =>
   failwith("AST.not_generated: drew a constructor at [@weight 0]");
 
-[@deriving (show({ with_path: false }), sexp, qcheck, eq)]
+[@deriving (show({ with_path: false }), sexp, memo_qcheck, eq)]
 type typ =
   | ParenTyp(typ)
   | IntType
@@ -676,20 +675,18 @@ and sig_item =
   | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
-/* The derived generators build their whole frequency tree before the first
- * draw, about positions^levels closures. Fuel halves at each level, so fuel
- * 5 is three levels (5, 2, 1) and takes about 0.7 GB; 8 adds a fourth and
- * runs out of memory. So the fuel is fixed, unless a property asks for less (2
- * is two levels, in no time), and each tree is built once, on first use. Bound
- * here, before the curated generators below shadow the derived names. */
+/* With fuel 5 the three levels (5, 2, 1) used to take 0.7 GB per process.
+ * memo_qcheck builds one generator per sort at each level, and lazy delays
+ * forcing it until the first draw. Bound here, before the curated generators
+ * below shadow the derived names. */
 let full_fuel = 5;
 let gen_full =
     (gen_sized: int => QCheck.Gen.t('a))
-    : ((~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t('a)) => {
-  let tree = Core.Memo.general(~hashable=Core.Int.hashable, gen_sized);
-  (~size=default_ppx_size, ~fuel=full_fuel, ()) =>
-    with_ppx_size(size, st => tree(fuel, st));
-};
+    : ((~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t('a)) =>
+  (~size=default_ppx_size, ~fuel=full_fuel, ()) => {
+    let gen = lazy(gen_sized(fuel));
+    with_ppx_size(size, st => Lazy.force(gen, st));
+  };
 let gen_typ_full = gen_full(gen_typ_sized);
 let gen_pat_full = gen_full(gen_pat_sized);
 /* Exercise both sorts of item without spending the first level of
@@ -801,10 +798,9 @@ let gen_exp_rare_forms =
   );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
- * QCheck's size and so run out of memory on the first draw, and
- * gen_<t>_sized and arb_<t>_sized, which draw from the shared size budget
- * without resetting it. AST.rei hides them: use arb_exp_full and
- * arb_typ_full. */
+ * QCheck's size. Its gen_<t>_sized and arb_<t>_sized draw from the shared
+ * size budget without resetting it. AST.rei exposes arb_exp_full and
+ * arb_typ_full to set both bounds. */
 
 /**
  * Generates an array of natural numbers of a given size.

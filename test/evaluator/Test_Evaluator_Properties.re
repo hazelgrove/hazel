@@ -854,7 +854,6 @@ let numbers_are_decided_once_test =
   );
 };
 
-/* The first draw of the deeper programs takes more than a second. */
 let numbers_are_decided_once_tests = [
   numbers_are_decided_once_test(
     ~speed_level=`Quick,

@@ -271,6 +271,28 @@ let full_typ_coverage = (~until_reached, ()) =>
     ),
   );
 
+let heap_used = (): float =>
+  Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed");
+
+/* Use fresh fuels with three (4: 4, 2, 1) and four (8: 8, 4, 2, 1) levels.
+   Without sharing within the recursive group, fuel 4 alone grew the heap by
+   over 700 MB and fuel 8 ran out of memory. */
+let first_draw = () => {
+  let rand = Stdlib.Random.State.make([|42|]);
+  let before = heap_used();
+  List.iter(
+    [4, 8],
+    ~f=fuel => {
+      let gen = MenhirParser.AST.gen_exp_full(~size=5, ~fuel, ());
+      ignore(QCheck.Gen.generate1(~rand, gen): MenhirParser.AST.exp);
+    },
+  );
+  let mb = (heap_used() -. before) /. 1e6;
+  if (Float.(mb > 20.)) {
+    failf("The first draw grew the heap by %.2f MB, over 20 MB", mb);
+  };
+};
+
 /* A draw builds only what it can use. The ppx builds a generator for every
    payload, even of a constructor at [@weight 0], and for type patterns it
    does so on every draw: with a recursive payload left in place there, a
@@ -278,8 +300,6 @@ let full_typ_coverage = (~until_reached, ()) =>
    0.1 MB without. Adds up the growth of the JS heap from draw to draw;
    collections in between only make the sum smaller. */
 let full_typ_allocation = () => {
-  let heap_used = (): float =>
-    Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed");
   let rand = Stdlib.Random.State.make([|42|]);
   let draw = () =>
     ignore(
@@ -586,6 +606,11 @@ let tests = (
       "Drawing a type builds no dead generators",
       `Quick,
       full_typ_allocation,
+    ),
+    test_case(
+      "The first draw shares generators at each depth",
+      `Quick,
+      first_draw,
     ),
     test_case(
       "Expression classes are correct",
