@@ -337,6 +337,85 @@ let variable_tests = (
   ],
 );
 
+/* Replace a written type by a fresh chain of aliases in a partial program. */
+let alias_programs = {
+  let program = ((depth, list, width)) => {
+    let rec chain = (n, ty) =>
+      if (n == 0) {
+        "let myint = 1 in let result : " ++ ty ++ " = myi¦";
+      } else {
+        let name = "Alias" ++ Int.to_string(n);
+        "type " ++ name ++ " = " ++ ty ++ " in " ++ chain(n - 1, name);
+      };
+    let ty =
+      list
+        ? "[Int]"
+        : "("
+          ++ String.concat(~sep=", ", List.init(width, ~f=_ => "Int"))
+          ++ ")";
+    (chain(0, ty), chain(depth, ty));
+  };
+  QCheck.make(
+    ~print=snd,
+    QCheck.Gen.(
+      map(program, triple(int_range(1, 5), bool, int_range(2, 5)))
+    ),
+  );
+};
+
+/* Naming the expected list or tuple must preserve the nonempty offer. */
+let alias_preserves_offer = ((direct, named)) => {
+  let suggest = tydi_suggest(~with_ci=loaded_with_ci);
+  let offer = suggest(direct);
+  Option.is_some(offer) && Option.equal(String.equal, offer, suggest(named));
+};
+
+/* Function and list types reached through a type alias are still function
+ * and list types: a Pred-typed function is applicable where Bool is
+ * expected, and an L-typed definition takes a cons lookahead. */
+let alias_tests = (
+  "TyDi.Aliases",
+  [
+    tydi_loaded_test(
+      ~name="Function through an alias: suggests application",
+      ~code=
+        "type Pred = Int -> Bool in let isPos : Pred = fun n -> n > 0 in let b : Bool = isP¦",
+      ~expect=Some("os("),
+    ),
+    tydi_loaded_test(
+      ~name="List through an alias: suggests cons lookahead",
+      ~code="type L = [Int] in let myint = 1 in let xs : L = myi¦",
+      ~expect=Some("nt::"),
+    ),
+    tydi_loaded_test(
+      ~name="Product through an alias: suggests comma lookahead",
+      ~code="type P = (Int, Int) in let myint = 1 in let p : P = myi¦",
+      ~expect=Some("nt,"),
+    ),
+    tydi_loaded_test(
+      ~name="List through an alias, in a pattern: suggests cons lookahead",
+      ~code=
+        "type O = +Nada +Uno(Int) in type L = [O] in fun xs : L -> case xs | Na¦",
+      ~expect=Some("da::"),
+    ),
+    /* a guard, not a regression test: bound_qualified_aps fully normalizes
+       the record type, which already expands the field's alias */
+    tydi_loaded_test(
+      ~name="Function field through an alias: suggests qualified application",
+      ~code=
+        "type F = Int -> Int in let mm : (double=F) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      ~expect=Some(".double("),
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=20,
+      "alias preserves offer",
+      alias_programs,
+      alias_preserves_offer,
+    ),
+);
+
 let constructor_tests = (
   "TyDi.Constructors",
   [
@@ -1597,6 +1676,7 @@ let tests = [
   dot_label_tests,
   entry_label_tests,
   variable_tests,
+  alias_tests,
   constructor_tests,
   operand_tests,
   leading_form_tests,
