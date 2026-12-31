@@ -174,7 +174,8 @@ module MarshalEncoding: ENCODING = {
   let program = (expr, info) =>
     switch (Option.bind(last^, ~f=e => E.query(e, info))) {
     | Some((old, bytes)) when phys_equal(old, expr) => bytes
-    | _ =>
+    | Some(_)
+    | None =>
       let bytes = Marshal.to_string((expr, info), []);
       last := Some(E.make(info, (expr, bytes)));
       bytes;
