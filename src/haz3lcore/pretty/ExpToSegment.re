@@ -3073,8 +3073,6 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
     let str =
       FoldProj.sexp_of_t({
         text: f_name,
-        expanded: false,
-        always_render: true,
       })
       |> Sexplib.Sexp.to_string;
     /* Draw the function’s marks on the fold while its syntax is hidden. */

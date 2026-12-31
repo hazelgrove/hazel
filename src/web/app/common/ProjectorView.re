@@ -192,6 +192,7 @@ module Model = {
       ~f=
         ((id, _)) => {
           let* p = Id.Map.find(projectors, id);
+          if (p.kind == Fold) { FoldProj.Preview.retain(id); };
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
             /* as the shapes were computed */
@@ -292,6 +293,7 @@ let view_wrapper =
        * context menu can be shown. */
       Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
+        | { button: Left, _ } when kind == Fold => Effect.Ignore
         | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
@@ -369,7 +371,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     [v],
   );
 
-let simple_code =
+let rec simple_code =
     (
       ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
       ~background=false,
@@ -380,7 +382,7 @@ let simple_code =
       segment,
     )
     : Node.t => {
-  let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
+  let shape_map = ProjectorCore.Shape.Map.empty;
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
   let settings = {
@@ -389,6 +391,12 @@ let simple_code =
   };
   let code =
     Code.view(
+      ~fold=(p: Base.projector) => {
+        let model = FoldProj.t_of_sexp(Sexplib.Sexp.of_string(p.model));
+        FoldProj.inline(~nested=true, ~preview=() =>
+          simple_code(~core_settings, ~background=true, font_metrics, _sort, Piece.unparenthesize(p.syntax)),
+          p.id, model);
+      },
       ~classes?,
       ~measured,
       ~settings,
@@ -551,10 +559,12 @@ let mk_view =
     inject_global,
   };
   /* A cached view keeps the same properties, which the vdom differ skips,
-   * hooks included. A checkbox needs its hook run at every patch. */
+   * hooks included. A checkbox needs its hook run at every patch.
+   * A fold or any fold inside its preview can open without a model change. */
   let cached: option(View.t) =
     switch (p.kind) {
-    | Checkbox => None
+    | Checkbox
+    | Fold => None
     | _ =>
       ViewCache.reuse(
         p.id,
