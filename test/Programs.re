@@ -2442,11 +2442,7 @@ let box = (~argument, ~body, path) => {
 let route_aims = (~finite, ~minimum) => {
   let paths = List.map(box_paths, ~f=snd);
   let others =
-    [
-      "1 signature step",
-      "2 signature steps",
-      "3 signature steps",
-    ]
+    ["1 signature step", "2 signature steps", "3 signature steps"]
     @ (finite ? [] : [is_shifting])
     @ List.map(entries, ~f=snd)
     @ [is_computed_inside, is_nested, is_deep, is_mutual];
