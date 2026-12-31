@@ -354,6 +354,23 @@ let rec open_label = (v: Exp.t) => {
   };
 };
 
+/* Filling a label never changes the outer form of a type. */
+let labels_matter = (a, b) =>
+  (open_label(a) || open_label(b))
+  && (
+    switch (data(a), data(b)) {
+    | (Some(x), Some(y)) =>
+      switch (Types.head(x), Types.head(y)) {
+      | (Sum(_), Sum(_))
+      | (List(_), List(_))
+      | (Prod(_), Prod(_))
+      | (Sig(_), Sig(_)) => true
+      | _ => false
+      }
+    | _ => false
+    }
+  );
+
 type demand =
   | Ready
   | Wrong_shape
@@ -391,9 +408,7 @@ let binary = (op: Operators.op_bin, a, b) => {
   | Nat(_) => needs(Nat)
   /* If the two cannot be compared it steps to an error hole, unless a label
      in a type of theirs is open, which could still settle it. */
-  | Poly(_) =>
-    comparable(a, b) || !(open_label(a) || open_label(b))
-      ? Ready : Open_label
+  | Poly(_) => comparable(a, b) || !labels_matter(a, b) ? Ready : Open_label
   };
 };
 

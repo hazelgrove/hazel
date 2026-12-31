@@ -2097,10 +2097,17 @@ let undefined_marks = {
                    Types.text(user_term),
                    List.is_empty(info.marks)
                      ? ""
-                     : Haz3lcore.ErrorPrint.string_of_marks(
-                         InfoExp(info),
-                         info.marks,
-                       ),
+                     : {
+                       module H = Virtual_dom_test_helpers.Node_helpers;
+                       let globals =
+                         Web.Globals.Model.init(
+                           ~settings=Web.Settings.Model.init,
+                           (),
+                         );
+                       Web.CursorInspector.exp_view(~globals, info)
+                       |> H.unsafe_convert_exn
+                       |> H.inner_text;
+                     },
                  )
                | None => Alcotest.fail("a mark on no expression")
                }

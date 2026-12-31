@@ -520,6 +520,21 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* Closed calls whose result type fits an Int position, with the reason
+   each one must stop. Also used to check several reports in one program. */
+let failed_calls: list((string, InvalidOperationError.t)) = [
+  ("int_mod(1, 0)", DivideByZero),
+  ("head([])", EmptyList),
+  ("nth([1], 5)", ListIndexOutOfBounds),
+  ("find([1], fun x -> false)", NoMatchingElement),
+  ("assoc([(1,2)], 0)", MissingKey),
+  ("int_of_float(nan)", NonFiniteFloat),
+  ({|int_of_string("a")|}, InvalidOfString),
+  ({|string_search("[", "x", 0)|}, InvalidPattern),
+  ("int_power(2, -1)", NegativeExponent),
+  ("int_divide(1, 0)", DivideByZero),
+];
+
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
   let written = t => written(scope, t, st);
@@ -816,18 +831,8 @@ and gen_stuck = (t: ty, st): string => {
        draws the name on its own. */
     | Int =>
       pick(
-        [
-          "(^slider)",
-          "(1 / 0)",
-          "(2 ** (-1))",
-          "int_mod(1, 0)",
-          "head([])",
-          "nth([1], 5)",
-          "find([1], fun x -> false)",
-          "assoc([(1,2)], 0)",
-          "int_of_float(nan)",
-          {|int_of_string("a")|},
-        ],
+        ["(^slider)", "(1 / 0)", "(2 ** (-1))"]
+        @ List.map(failed_calls, ~f=fst),
         st,
       )
     | String =>

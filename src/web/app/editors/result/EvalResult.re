@@ -94,17 +94,20 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
-  /* With evaluation off, those kept are of a program that may be edited since. */
-  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) => {
-    let is_on =
-      Calc.get_saved_opt(model.cached_settings)
-      |> Option.exists(~f=(settings: CoreSettings.t) => settings.dynamics);
-    switch (Calc.get_saved(None, model.dynamics)) {
-    | Some({ runtime_errors, _ }) when is_on => runtime_errors
-    | Some(_)
-    | None => Id.Map.empty
+  /* Saved dynamics can describe the previous edit while a request is
+     pending or after a timeout. Only the current result or stream owns errors. */
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) =>
+    switch (Calc.get_value(model.result)) {
+    | ResultOk({ state, _ }) => EvaluatorState.get_errors(state)
+    | ResultPending(Evaluating) =>
+      Option.value_map(
+        Calc.get_saved(None, model.streaming_state),
+        ~default=Id.Map.empty,
+        ~f=EvaluatorState.get_errors,
+      )
+    | ResultPending(AwaitingWorkerAck)
+    | ResultFail(_) => Id.Map.empty
     };
-  };
 
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {
@@ -411,7 +414,6 @@ module Update = {
         probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
-        runtime_errors: state |> EvaluatorState.get_errors,
         theorems: state |> EvaluatorState.get_theorems,
       };
     let dynamics =
