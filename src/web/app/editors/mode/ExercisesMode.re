@@ -1,5 +1,4 @@
 open Util;
-open Poly;
 
 /* This file handles the pagenation of Exercise Mode, and switching between
    exercises. CodeExerciseMode.re / DerivationExerciseMode.re /
@@ -310,24 +309,21 @@ module Store = {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> Model.entries_of_sexp(decode);
     StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+    List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
+      switch (value) {
+      | None =>
+        print_endline(
+          "Could not import exercise " ++ Id.to_string(key) ++ ".",
+        )
+      | Some(value) =>
+        let spec =
+          List.find_exn(exercise_specs, ~f=spec =>
+            Id.equal(Model.id_of_spec(spec), key)
           );
-        },
-      List.filter_map(exercise_export.exercise_data, ~f=((key, value)) =>
-        Option.map(value, ~f=v => (key, v))
-      ),
+        save_exercise(
+          value |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+        );
+      }
     );
   };
 
