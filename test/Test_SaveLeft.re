@@ -601,7 +601,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -1707,6 +1707,31 @@ module Corrections = {
     );
 };
 
+/* A readable code prompt from another format must not become an override. */
+let incompatible_entry =
+  with_clean_store(() => {
+    let spec = spec_of(`Code);
+    let id = Exercise.id_of(spec);
+    let key = Store.key_to_string(Exercise(id));
+    let answer = "(PCode ((editors ())(prompt " ++ mark ++ ")))";
+    let load = () =>
+      ExercisesMode.Store.load_exercise(
+        ~settings=Language.CoreSettings.on,
+        id,
+        spec,
+        ~instructor_mode=true,
+      );
+    let original = load();
+    List.iter(
+      [answer, "((format 0)(data " ++ answer ++ "))"],
+      ~f=data => {
+        HazelDB.kv_save(key, data);
+        check(entry, "use the assignment", original, load());
+        check(option(string), "no migration on load", Some(data), HazelDB.kv_get(key));
+      },
+    );
+  });
+
 let import_independent_exercises =
   with_clean_store(() => {
     let settings = Language.CoreSettings.on;
@@ -1729,7 +1754,10 @@ let import_independent_exercises =
         result,
         code,
         mark,
-      );
+      )
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.write_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
     let warnings = ref([]);
     ExercisesMode.Store.import(
       ~report=message => warnings := [message, ...warnings^],
@@ -1767,6 +1795,7 @@ let tests = (
   "SaveLeft",
   [
     quick("import exercises independently", import_independent_exercises),
+    quick("reject incompatible local answers", incompatible_entry),
     quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

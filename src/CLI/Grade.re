@@ -53,8 +53,12 @@ type chapter = list(section);
 let settings = CoreSettings.on; /* Statics and Dynamics on */
 
 let name_to_exercise_export = path => {
-  let all = path |> Yojson.Safe.from_file |> all_of_yojson;
-  all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp;
+  let file = In_channel.read_all(path);
+  try(read(file, all => Store.read_export(all.exercise))) {
+  | Web.ExportFormat.Refused =>
+    eprintf("%s\n%!", Web.ExportFormat.message);
+    exit(1);
+  };
 };
 
 /* ---- Code exercises ---- */
