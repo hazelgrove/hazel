@@ -319,7 +319,7 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
 /* Does the pattern require a tuple size or a field name that the
    type leaves open? A written label hole (?=1, b=2) must stay on
    the value. */
-let rec needs_tuple_cast = (ctx, p: Pat.t, ty: Typ.t): bool => {
+let rec needs_tuple_cast = (~in_field=false, ctx, p: Pat.t, ty: Typ.t): bool => {
   let named = entry => Option.is_some(TupleEntry.known_label_name(entry));
   let bare = Pat.unannotated(p);
   let source =
@@ -332,19 +332,30 @@ let rec needs_tuple_cast = (ctx, p: Pat.t, ty: Typ.t): bool => {
   | Tuple(ps) =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, source))) {
     | Entries(ts) when List.length(ts) == List.length(ps) =>
-      let has_labeled =
-        Option.is_some(LabeledTupleStaticsHelpers.labeled_pattern(bare));
       List.exists2_exn(ps, ts, ~f=(p_entry, t_entry) =>
-        has_labeled
-        && Poly.equal(Typ.label_claim(t_entry), Open)
+        Poly.equal(Typ.label_claim(t_entry), Open)
         && named(p_entry)
         || needs_tuple_cast(
+             ~in_field=true,
              ctx,
              TupleEntry.value(p_entry),
              TupleEntry.value(t_entry),
            )
-      );
-    | MayBeTuple => true
+      )
+    /* The preliminary pass keeps the outer tuple size. Only a field
+       can have lost its size when we left its label open. Casting a
+       whole tuple again can move a signature's cast off its binder. */
+    | MayBeTuple =>
+      in_field
+      || List.exists(ps, ~f=entry =>
+           named(entry)
+           || needs_tuple_cast(
+                ~in_field=true,
+                ctx,
+                TupleEntry.value(entry),
+                source,
+              )
+         )
     | Entries(_)
     | NoTuple => false
     }

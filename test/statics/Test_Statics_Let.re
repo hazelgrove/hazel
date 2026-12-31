@@ -353,6 +353,8 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
           sp("(%s : %s, %s : %s)", x, t, y, u),
           sp("(%s : %s, %s)", x, t, y),
           sp("(0, %s)", y),
+          sp("(Some(%s), %s)", x, y),
+          sp("((b=%s, _), %s)", x, y),
           sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
           sp("(%s, %s) : (%s, %s)", x, y, t, u),
           sp("[%s : %s]", x, t),
@@ -445,15 +447,15 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   go(size) >|= sp("type T = (a=?) in %s");
 };
 
-/* The quick tests take more programs that are small: what the pass must not leave
-   out shows in those, and half of the time goes into the few large ones. */
+/* Each subexpression is checked on its own in both passes. Keep the
+   larger programs for the full run. */
 let type_only_law =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=3,
     ~count=100,
     "a pass for the type alone gives the full pass's type",
     {
-      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      let largest = QuickAndSlow.is_quick_run ? 2 : 5;
       QCheck.make(
         ~print=Fn.id,
         QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
@@ -758,10 +760,48 @@ let labeled_lets = {
   );
 };
 
+/* A field constrained by the pattern still rejects a labeled definition. */
+let constrained_field = (what, src) =>
+  Alcotest.test_case(
+    what,
+    `Quick,
+    () => {
+      let map = statics(parse_exp(src));
+      switch (marked(map)) {
+      | [
+          InfoExp({
+            user_term: { term: Var("x"), _ },
+            marks: [ExpectationMismatch(_)],
+            _,
+          }),
+        ] =>
+        ()
+      | _ =>
+        Alcotest.failf(
+          "Expected one type mismatch on x in %s, got [%s]",
+          src,
+          String.concat(~sep=", ", messages(map)),
+        )
+      };
+    },
+  );
+
 let tests = (
   "Statics.Let",
   labeled_lets
   @ [
+    constrained_field(
+      "A written field type constrains the definition",
+      "fun x : (a=Int, Int) -> let (y : Int, _) = x in y",
+    ),
+    constrained_field(
+      "A constructor constrains the definition",
+      "type T = + C in fun x : (a=T, Int) -> let (C, _) = x in 0",
+    ),
+    constrained_field(
+      "A nested label constrains the definition",
+      "fun x : (a=(b=Int, Int), Int) -> let ((b=y, _), _) = x in y",
+    ),
     synthesizes(
       "inexhaustive let synthesizes its body type (#1671)",
       {|let [x] = [1] in 1|},
