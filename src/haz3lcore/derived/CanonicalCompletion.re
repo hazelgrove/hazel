@@ -431,7 +431,11 @@ let keeps_forms =
     | [Tile(t) as piece, ...rest] =>
       let place =
         Segment.after_item_gap(place, before)
-          ? {...place, local: place.parent} : place;
+          ? {
+            ...place,
+            local: place.parent,
+          }
+          : place;
       let local =
         Tile.is_semi(t) ? place.parent : Segment.next_sort(place.local, t);
       /* Conversely, freeing a delimiter can join two tokens on Tab.
@@ -509,12 +513,20 @@ let keeps_forms =
         /* An offered brace cannot give back the equals sign just
            accepted inside it. A written brace can already enclose
            a signature, as in type T {let x=1} in 1. */
-        !((!finishes || Id.Set.mem(completed, t.id))
+        !(
+          (!finishes || Id.Set.mem(completed, t.id))
           && Sort.equal(inside.local, Sig)
-          && List.exists(child, ~f=fun
-            | Piece.Tile({form: Compound(ModLet | ModuleMod), _} as item) =>
-              Tile.is_complete(item)
-            | _ => false))
+          && List.exists(
+               child,
+               ~f=
+                 fun
+                 | Piece.Tile(
+                     { form: Compound(ModLet | ModuleMod), _ } as item,
+                   ) =>
+                   Tile.is_complete(item)
+                 | _ => false,
+             )
+        )
         && check(t.id, inside, [], moved);
       };
       /* Until a bracket gets its closer the tokens to its right are
@@ -2133,20 +2145,21 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items =
-    (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
-      seg,
-      ~init=(after_gap ? `Item : `Operand, false),
-      ~f=((at_item, changed), p: Piece.t) =>
+      seg, ~init=(`Operand, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (at_item, p) {
       | (`Open, _)
       | (_, Secondary(_)) => ((at_item, changed), [p])
       /* On one line a missing operator between declarations can be
          a deleted semicolon. Within an expression, as in `1 module`,
          the same gap does not start a new item. */
-      | (`Member, Grout({ shape: Concave, _ })) => ((`Gap, changed), [p])
+      | (_, Grout({ shape: Concave, _ }))
+          when Sort.equal(sort, Sig) || Poly.equal(at_item, `Member) => (
+          (`Gap, changed),
+          [p],
+        )
       | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), [p])
       | (`Item | `Gap, Tile(t))
           when
@@ -2162,19 +2175,18 @@ let module_items =
           /* A bare type in a signature is abstract. The written
              equals sign makes this a definition, even if it has
              to move before an operator in the pattern. */
-          let label = switch (sort, t.form, Tile.r_shard(t)) {
-          | (Sort.Sig, Compound(TypeAlias), 1) => Form.label_of(Compound(ModType))
-          | _ => label
-          };
+          let label =
+            switch (sort, t.form, Tile.r_shard(t)) {
+            | (Sort.Sig, Compound(TypeAlias), 1) =>
+              Form.label_of(Compound(ModType))
+            | _ => label
+            };
           let release =
             Tile.r_shard(t) >= List.length(label)
             || Segment.is_cut_by(label, t);
           let (first, rest) =
             release
-              ? (
-                Tile.shard_of(t, 0),
-                Segment.release_children(sort, t),
-              )
+              ? (Tile.shard_of(t, 0), Segment.release_children(sort, t))
               : (t, []);
           let (form, sort) = Form.classify_label(sort, label);
           (
@@ -2212,15 +2224,24 @@ let module_items =
         )
       }
     );
-  after_gap || changed ? Segment.remold(List.concat(items), sort) : seg;
+  (changed, changed ? List.concat(items) : seg);
 };
 
-/* After a missing semicolon, a type or pattern can have taken the
-   following item as its own (even the word module as a type name).
-   Remold each run at its own sort before completion regrouts it. */
+/* Recognize declarations before splitting at the gaps. An opening
+   `let` that belongs to a signature has no `in` to wait for. Another
+   declaration may follow it on the same line. */
 let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  Segment.map_item_lines(seg, ~f=(after_gap, line) =>
-    module_items(~only_tile, ~sort, ~after_gap, line)
+  let (changed, items) = module_items(~only_tile, ~sort, seg);
+  Segment.map_item_lines(items, ~f=(after_gap, line) =>
+    if (after_gap) {
+      /* Start as after a semicolon. A line such as `rec x -> a` may
+         otherwise have been read at the preceding item's type. */
+      fst(
+        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
+      );
+    } else {
+      changed ? Segment.remold(line, sort) : line;
+    }
   );
 };
 
@@ -2506,7 +2527,13 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~plan=middle, ~hole_id=case_id, t))
+                    Piece.Tile(
+                      complete_middle_shards(
+                        ~plan=middle,
+                        ~hole_id=case_id,
+                        t,
+                      ),
+                    )
                   | pc => pc
                   }
                 );
@@ -2839,10 +2866,18 @@ and complete_deep =
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         if (outer_first && has_unfinished_item(child)
-             && !Segment.exists_deep(child, ~f=fun
-               | Tile(t) => !Tile.has_end(Right,t) && Token.is_opening_bracket(Tile.token(t,0))
-               | _ => false)) {
+         if (outer_first
+             && has_unfinished_item(child)
+             && !
+                  Segment.exists_deep(
+                    child,
+                    ~f=
+                      fun
+                      | Tile(t) =>
+                        !Tile.has_end(Right, t)
+                        && Token.is_opening_bracket(Tile.token(t, 0))
+                      | _ => false,
+                  )) {
            {
              completed_seg: child,
              insertions: [],

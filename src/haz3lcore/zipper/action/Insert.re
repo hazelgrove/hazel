@@ -258,7 +258,8 @@ let step_over_hole = (char: string, z: t): t =>
 
 /* Prefer the left sibling unless a quote or trigger just ended it.
    The next character can still join the token on the right. */
-let sibling_appendability = (~apart, ~partner: option(Id.t)=?, char: string, z: t): appendability =>
+let sibling_appendability =
+    (~apart, ~partner: option(Id.t)=?, char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
@@ -617,7 +618,15 @@ let merge_or_noop = (z: t, ~root): t =>
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
-    (~auto_indent: bool, ~apart, ~partner: option(Id.t)=?, char: string, z: t, ~root): option(t) => {
+    (
+      ~auto_indent: bool,
+      ~apart,
+      ~partner: option(Id.t)=?,
+      char: string,
+      z: t,
+      ~root,
+    )
+    : option(t) => {
   let z = apart ? z : step_over_hole(char, z);
   switch (sibling_appendability(~apart, ~partner?, char, z)) {
   | Some((Right, t))
@@ -642,7 +651,8 @@ let insert_or_append =
       switch (appendability) {
       | None =>
         let (id, z') = preserve_grout_id(~apart, ~partner?, char, z);
-        let z' = insert_at_caret(~auto_indent, ~partner?, ~id, char, z', ~root);
+        let z' =
+          insert_at_caret(~auto_indent, ~partner?, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];
         Some(
@@ -879,7 +889,16 @@ let try_wrap_selection =
     None;
   };
 
-let go = (~auto_indent: bool, ~apart, ~partner: option(Id.t)=?, char: string, z: t, ~root): option(t) => {
+let go =
+    (
+      ~auto_indent: bool,
+      ~apart,
+      ~partner: option(Id.t)=?,
+      char: string,
+      z: t,
+      ~root,
+    )
+    : option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -928,7 +947,8 @@ let go = (~auto_indent: bool, ~apart, ~partner: option(Id.t)=?, char: string, z:
         };
       insert_inside(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, ~apart, ~partner?, char, z, ~root)
+    | (Outer, _) =>
+      insert_or_append(~auto_indent, ~apart, ~partner?, char, z, ~root)
     };
   };
 };
@@ -936,7 +956,14 @@ let go = (~auto_indent: bool, ~apart, ~partner: option(Id.t)=?, char: string, z:
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
 let go =
-    (~auto_indent: bool=true, ~apart=false, ~partner: option(Id.t)=?, char: string, z: t, ~root)
+    (
+      ~auto_indent: bool=true,
+      ~apart=false,
+      ~partner: option(Id.t)=?,
+      char: string,
+      z: t,
+      ~root,
+    )
     : option(t) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {

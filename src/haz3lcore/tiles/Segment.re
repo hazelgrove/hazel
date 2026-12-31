@@ -1147,8 +1147,12 @@ and has_type_definition = (seg: t) =>
   switch (seg) {
   | [Grout(_) | Secondary(_), ...rest] => has_type_definition(rest)
   | [Tile(t), ...rest] =>
-    if (Tile.effective_label(t) == ["="] || t.form == Compound(ModBody)
-        || Option.exists(Tile.single_token(t), ~f=Token.operator_extends(~delimiter="="))) {
+    if (Tile.effective_label(t) == ["="]
+        || t.form == Compound(ModBody)
+        || Option.exists(
+             Tile.single_token(t),
+             ~f=Token.operator_extends(~delimiter="="),
+           )) {
       true;
     } else {
       Tile.is_complete(t)

@@ -1990,25 +1990,27 @@ let brace_after_definition =
    the safer placement leaves an operator hole, check both what runs
    and what the saved text says. */
 
-      let check_bracket = (z, expected) => {
-        let words = text =>
-          List.filter(words_of(text), ~f=w => !String.equal(w, " "));
-        let accepted = accept_all(z);
-        Alcotest.(check(list(string)))(
-          text_in(z),
-          words(expected),
-          words(text_in(accepted)),
-        );
-        let same = (what, term) =>
-          Alcotest.(check(bool))(
-            text_in(z) ++ " " ++ what,
-            true,
-            Test_MenhirCorpus.equal_terms(running(z), term),
-          );
-        same("accepted", running(accepted));
-        same("read back", term_of(Order.read_whole(saved_text(accepted))));
-        List.iter(tab_steps(z), ~f=after => same("Tab to " ++ text_in(after), running(after)));
-      };
+let check_bracket = (z, expected) => {
+  let words = text =>
+    List.filter(words_of(text), ~f=w => !String.equal(w, " "));
+  let accepted = accept_all(z);
+  Alcotest.(check(list(string)))(
+    text_in(z),
+    words(expected),
+    words(text_in(accepted)),
+  );
+  let same = (what, term) =>
+    Alcotest.(check(bool))(
+      text_in(z) ++ " " ++ what,
+      true,
+      Test_MenhirCorpus.equal_terms(running(z), term),
+    );
+  same("accepted", running(accepted));
+  same("read back", term_of(Order.read_whole(saved_text(accepted))));
+  List.iter(tab_steps(z), ~f=after =>
+    same("Tab to " ++ text_in(after), running(after))
+  );
+};
 let bracket_reading = (text, expected) =>
   Alcotest.test_case(text, `Quick, () =>
     List.iter([Order.Typed, Pasted], ~f=entry =>
@@ -2017,7 +2019,10 @@ let bracket_reading = (text, expected) =>
   );
 
 let forms_inside_brackets =
-  Alcotest.test_case("an offered delimiter keeps the forms inside brackets", `Slow, () => {
+  Alcotest.test_case(
+    "an offered delimiter keeps the forms inside brackets",
+    `Slow,
+    () => {
       List.iter(
         [Order.Typed, Pasted],
         ~f=entry => {
@@ -2098,8 +2103,14 @@ let forms_inside_brackets =
                  )
                ),
           );
-          check_bracket(enter("module:a:{let==}"), "module : a : {let ==} = in");
-          check_bracket(enter("module:a:{let=="), "module : a : {let ==} = in");
+          check_bracket(
+            enter("module:a:{let==}"),
+            "module : a : {let ==} = in",
+          );
+          check_bracket(
+            enter("module:a:{let=="),
+            "module : a : {let ==} = in",
+          );
 
           check_bracket(enter("type{module M"), "type {module M = } = in");
           check_bracket(
@@ -2415,7 +2426,10 @@ let tests = [
       offer_around_middle,
       brace_after_definition,
       bracket_reading("type{let", "type {let = } = in"),
-      bracket_reading("module:a{let x == b = 1}", "module : a {let x == b = 1} = in"),
+      bracket_reading(
+        "module:a{let x == b = 1}",
+        "module : a {let x == b = 1} = in",
+      ),
       forms_inside_brackets,
     ]
     @ bracket_offers,

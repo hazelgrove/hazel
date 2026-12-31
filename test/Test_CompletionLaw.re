@@ -1,6 +1,6 @@
 /* Compare acceptance with what the view offers, before dispatch. A
    single Tab inserts at the focus even if the range runs backwards.
-   Accept-all and a missing opener use the completion plan. */
+   Accept-all commits the plan. Tab types one delimiter. */
 open Haz3lcore;
 open Test_EditSequence;
 open Test_TextField;
@@ -102,76 +102,31 @@ let describe_call = z =>
     List.length(z.refractors.manuals),
   );
 
-/* Finishing an invocation can replace the call with a projector or pin
-   a probe to its argument. Ask what typing the offer at the focus does.
-   Count only written invocations, never the source of an open projector. */
-let typed_call = (~put_down, model, seg, offered) => {
-  let pending = String.contains(offered, ')') ? invocations(seg) : 0;
-  if (pending == 0) {
-    None;
-  } else {
-    let press = step(ref(""));
-    let from =
-      Selection.is_empty(zipper(model).selection)
-        ? model : press(model, Edit(Unselect));
-    /* Without a chip, putting down a missing delimiter leaves the
-       caret before any separator required by the next token. */
-    let rec separates = rs =>
-      switch (Relatives.pop(Right, rs)) {
-      | Some((p, rest)) when Piece.is_gap(p) => separates(rest)
-      | Some((Tile(t), _)) =>
-        SpaceNormalize.needs_space(
-          ~sort_next=t.sort,
-          offered,
-          Tile.token(t, Tile.l_shard(t)),
-        )
-      | _ => false
-      };
-    let keys = type_keys(offered);
-    let keys =
-      put_down && separates(zipper(from).relatives)
-        ? keys @ [Edit(Insert(" ")), left] : keys;
-    let typed = List.fold(keys, ~init=from, ~f=press) |> zipper;
-    invocations(segment(typed)) < pending ? Some(typed) : None;
-  };
-};
-
 /* Strip secondary pieces (whitespace and comments) and owed spaces so
    syntax trees compare modulo layout. Comments and exact insertion
    positions are checked separately by `keeps` and `insert_at`. */
-let rec without_secondary = (seg: Segment.t): Segment.t =>
-  List.filter_map(
+let rec without_secondary = seg =>
+  Segment.map_deep(
+    List.filter_map(
+      ~f=
+        fun
+        | Piece.Secondary(_) => None
+        | Piece.Projector(p) => {
+            let syntax =
+              List.hd(without_secondary([p.syntax]))
+              |> Option.value(~default=p.syntax);
+            Some(
+              Piece.Projector({
+                ...p,
+                syntax,
+              }),
+            );
+          }
+        | (Piece.Tile(_) | Piece.Grout(_)) as piece => Some(piece),
+    ),
     seg,
-    ~f=
-      fun
-      | Piece.Secondary(_) => None
-      | Piece.Tile(t) =>
-        Some(
-          Piece.Tile({
-            ...t,
-            children: List.map(t.children, ~f=without_secondary),
-          }),
-        )
-      | Piece.Grout(g) =>
-        Some(
-          Piece.Grout({
-            ...g,
-            spaces: 0,
-          }),
-        )
-      | Piece.Projector(p) =>
-        Some(
-          Piece.Projector({
-            ...p,
-            syntax:
-              switch (without_secondary([p.syntax])) {
-              | [s] => s
-              | []
-              | [_, _, ..._] => p.syntax
-              },
-          }),
-        ),
-  );
+  )
+  |> Segment.without_owed_spaces;
 
 let probe_pins = (seg, manuals) => {
   let ids = Segment.IDs.all(seg);
@@ -300,21 +255,9 @@ let pairs_with_shown_partner = (~partner, model, seg, name, offered, after) => {
    (spaces aside) as typing it at the focus, except that an offered opening
    delimiter in an unfinished program stays paired with its shown partner. */
 let tab_agrees_with_typing =
-    (
-      ~put_down=false,
-      ~before_space="",
-      ~after_space="",
-      ~partner=None,
-      model,
-      seg,
-      name,
-      offered,
-      after,
-    ) => {
+    (~typed, ~partner, model, seg, name, offered, after) => {
   let actual = segment(after);
   pairs_with_shown_partner(~partner, model, seg, name, offered, after);
-  let typed =
-    type_at_focus(~put_down, ~before_space, ~after_space, model, offered);
   let different_partner =
     !Segment.deep_tile_complete(actual)
     && Option.exists(partner, ~f=tid =>
@@ -328,7 +271,7 @@ let tab_agrees_with_typing =
       Printf.sprintf(
         "%s, typing %S gives %S\n     got %S",
         display(read(zipper(model))),
-        before_space ++ offered ++ after_space,
+        offered,
         Printer.of_zipper(~holes="?", typed),
         Printer.of_zipper(~holes="?", after),
       ),
@@ -377,9 +320,13 @@ let check_accept = (model, key, after) => {
           ~partner=None,
           name,
           offered,
-        ) =>
-      switch (typed_call(~put_down, model, seg, offered ++ after_space)) {
-      | Some(typed) =>
+        ) => {
+      let typed =
+        type_at_focus(~put_down, ~before_space, ~after_space, model, offered);
+      /* Closing a call can open a projector or pin a probe. In that
+         case compare the whole edit, including the resulting focus. */
+      if (String.contains(offered, ')')
+          && invocations(segment(typed)) < invocations(seg)) {
         if (call_result(typed) != call_result(after)) {
           wrong(
             "offer",
@@ -392,17 +339,15 @@ let check_accept = (model, key, after) => {
               describe_call(after),
             ),
           );
-        }
-      | None =>
+        };
+      } else {
         if (z.selection.mode == Normal) {
           preserve();
         };
         insert_at(name, before, offered ++ after_space, code(actual));
         if (offered != "") {
           tab_agrees_with_typing(
-            ~put_down,
-            ~before_space,
-            ~after_space,
+            ~typed,
             ~partner,
             model,
             seg,
@@ -412,6 +357,7 @@ let check_accept = (model, key, after) => {
           );
         };
       };
+    };
     switch (z.selection.mode) {
     | Buffer(Unparsed) =>
       Option.iter(TyDi.get_unparsed_buffer(z), ~f=insert("suggestion"))
@@ -876,6 +822,14 @@ let opener_at_caret =
         ~observe=start(),
         type_keys(") )") @ [click(at(0)), Tab, Tab],
       );
+    },
+  );
+
+let opener_with_holes =
+  Alcotest.test_case(
+    "Tab preserves holes and probes beside a missing bracket",
+    `Slow,
+    () => {
       /* Empty pairs with a gap on the left, braces, and a probed right hole. */
       run(
         ~attempt=_ => (),
@@ -921,6 +875,7 @@ let tests = (
     exposed_spaces,
     materialized_calls,
     opener_at_caret,
+    opener_with_holes,
     ...law(
          ~cases,
          ~start,
