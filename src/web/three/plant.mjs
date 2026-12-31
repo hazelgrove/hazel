@@ -56,21 +56,34 @@ function batch() {
   };
 }
 
-// The program supplies graph identities, depth, attachment, centerlines,
-// material and vertices. The binding indexes those data for Three.js.
+// The host indexes entries in dependency order. Hazel supplies the
+// direction of every link and the owner and layer of every buffer.
 export function draw(scene, ask) {
-  const connections = batch(), caps = batch();
+  const layers = new Map([["Shared", batch()], ["Retained", batch()]]);
   const graph = new Map();
-  function add(object) {
-    requireData(typeof object.id === "string" && object.id && !graph.has(object.id));
-    graph.set(object.id, object);
-    return object;
+  function index({id, depth, kind, glyph, geometry, position, height, toward}) {
+    requireData(typeof id === "string" && id && !graph.has(id));
+    requireData(Number.isInteger(depth) && typeof kind === "string" && Number.isFinite(height));
+    const item = {id, depth, kind, glyph, geometry, height, up:[], down:[], toward};
+    for (const previous of list(toward, 1)) {
+      item.towardBase = graph.get(previous);
+      requireData(item.towardBase);
+    }
+    if (position.c === "At") {
+      item.point = vector(position.v);
+      const previous = item.towardBase?.points;
+      if (previous) requireData(previous.at(-1).distanceTo(item.point) < 0.00001);
+    } else {
+      requireData(position.c === "Along");
+      item.points = Array.from(list(position.v, 256), vector);
+      requireData(item.points.length > 1);
+      const previous = item.towardBase?.point;
+      if (previous) requireData(item.points[0].distanceTo(previous) < 0.00001);
+    }
+    graph.set(id, item);
+    return item;
   }
-  function node({id, depth, kind, glyph}, point) {
-    requireData(Number.isInteger(depth) && typeof kind === "string");
-    return add({id, depth, kind, glyph, point, up:[], down:[]});
-  }
-  const origin = node(scene.origin, new Vector3());
+  const origin = index(scene.origin);
   let seed = scene.seed;
   for (const stroke of list(scene.strokes, 6000)) {
     const from = graph.get(stroke.parent);
@@ -78,18 +91,22 @@ export function draw(scene, ask) {
     const {x,y,z} = from.point;
     const mesh = ask("Tessellate", {stroke, origin:{x,y,z}, seed});
     seed = mesh.seed;
-    const points = Array.from(list(mesh.points, 256), vector);
-    requireData(points.length > 1 && points[0].distanceTo(from.point) < 0.00001);
-    const to = node(stroke.node, points.at(-1));
-    const {kind,glyph,upper,lower} = mesh.link;
-    const low = graph.get(lower), high = graph.get(upper);
-    requireData((low === from && high === to) || (low === to && high === from));
-    const edge = add({id:stroke.edge, kind, glyph, points, up:[high], down:[low], towardBase:from});
-    low.up.push(edge);
-    high.down.push(edge);
-    to.towardBase = edge;
-    connections.add(edge.id, mesh.surface);
-    for (const cap of list(mesh.cap, 1)) to.surface = caps.add(to.id, cap);
+    for (const entry of list(mesh.entries, 256)) index(entry);
+    for (const {lower,upper} of list(mesh.rises, 256)) {
+      const low = graph.get(lower), high = graph.get(upper);
+      requireData(low && high && low !== high);
+      low.up.push(high);
+      high.down.push(low);
+    }
+    for (const {owner,layer,buffer} of list(mesh.draws, 256)) {
+      const item = graph.get(owner);
+      requireData(item && layers.has(layer.c));
+      const range = layers.get(layer.c).add(owner, buffer);
+      if (layer.c === "Retained") {
+        requireData(!item.surface);
+        item.surface = range;
+      }
+    }
   }
   const {camera:{x,y,z,target}} = scene;
   const ring = Array.from(list(scene.ring, 2048), vector);
@@ -99,10 +116,9 @@ export function draw(scene, ask) {
   const lookup = id => {
     const item = graph.get(id);
     requireData(item);
-    const geometry = {c:item.surface ? "LeafMesh" : item.points ? "BranchLine" : "NodePoint"};
-    return {id, kind:item.kind, glyph:item.glyph, depth:item.depth ?? 0, geometry,
-      height:(item.point ?? item.down[0].point).y, up:ids(item.up), down:ids(item.down),
-      toward:item.towardBase ? {h:item.towardBase.id, t:null} : null};
+    const {kind, glyph, depth, geometry, height, up, down, toward} = item;
+    return {id, kind, glyph, depth, geometry, height, up:ids(up), down:ids(down), toward};
   };
-  return {graph, lookup, origin, connections:connections.finish(), caps:caps.finish(), camera, ring};
+  return {graph, lookup, origin, connections:layers.get("Shared").finish(),
+    caps:layers.get("Retained").finish(), camera, ring};
 }

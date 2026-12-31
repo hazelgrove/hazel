@@ -223,8 +223,54 @@ In Part 9-B, `Graphics.install` uses the JS monad to register a compiled
 callback with a one-use ticket. Pass typed events in and return typed
 drawing descriptions. For example, Hazel chooses a leaf surface and the
 [renderer](../src/web/three/tree.js) reuses its triangles. Keep browser
-objects inside the host. Document missing host operations explicitly. Keep raw JavaScript out of
-Hazel strings.
+objects inside the host. Keep raw JavaScript out of Hazel strings.
+
+### Follow a pick from the canvas to the slide
+
+A ray can hit a surface, hit a branch, or miss both. In the last case,
+look for a nearby node. A JavaScript loop used to remember the best hit
+as it walked the scene.
+
+```js
+if (d < distance) {
+  distance = d;
+  nearest = node.id;
+}
+```
+
+In the slide, find `Pointer.Ray`, then `Pointer.snap`. The renderer
+provides a read-only function that projects one sample. Hazel decides
+whether that sample qualifies.
+
+```hazel
+if abs_float(p.clip_z) <=. 1. && p.distance <. cloud.tolerance then Found(p) else Miss
+```
+
+`nearer` combines two candidates. Splitting the range in half keeps the
+call stack shallow even when the cursor passes over empty space and
+thousands of nodes need checking. Try changing the tolerance in
+`Lighting.studio`. The test beside `Pointer.snap` checks that a closer
+node outside the clip volume loses to a visible node.
+
+Follow the chosen ID into `Viewer.update`. A focus change produces a
+diagram, a selection ID and a painting. A speed change produces only
+`Spin`. The same distinction applies to geometry. Each draw carries its
+owner ID and layer, so changing the draw order preserves picking.
+
+### Which operations can the JS monad run?
+
+The [JIT runtime](../src/language/dynamics/HazelJit.re) stages one
+graphics operation, `install`. A successful commit publishes the callback.
+Inside it, `runJS(f(input), null)` allows pure replies and binds. The
+`%Call` guard rejects further host calls, including a second installation.
+The [runtime tests](../src/web/three/graphics.test.mjs) exercise that limit.
+
+As a result, the slide can return `SetCamera` but cannot directly call
+`OrbitControls.update`. The adapter owns the controls, WebGL buffers, SVG
+elements, event listeners and animation frames. Moving their orchestration
+into Hazel requires a scoped interface for creating and releasing resources,
+subscribing to events and cancelling pending work when a slide disconnects.
+Keep fullscreen requests tied to a trusted click in the browser.
 
 ## Verify both paths
 

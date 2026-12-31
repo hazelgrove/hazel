@@ -1,44 +1,37 @@
 import { Raycaster, Vector2 } from "three";
 
-// Prefer the front surface. Endpoints have a small screen-space target,
-// leaving a selectable middle even on short branches.
+// The renderer owns projection and raycasting. The slide decides which
+// object the distances identify, including when a ray misses the mesh.
 export function pick(camera, meshes, graph, ask, tolerance, x, y, width, height) {
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(x * 2 / width - 1, 1 - y * 2 / height), camera);
   const [hit] = ray.intersectObjects(meshes, false);
-  const project = point => {
-    const p = point.clone().project(camera);
-    return new Vector2((p.x + 1) * width / 2, (1 - p.y) * height / 2);
-  };
+  const screen = p => new Vector2((p.x + 1) * width / 2, (1 - p.y) * height / 2);
   const cursor = new Vector2(x, y);
   if (hit) {
     const id = hit.object.geometry.userData.targets[hit.faceIndex];
     const edge = graph.get(id);
-    if (!edge?.points) return id;
-    const a = project(edge.up[0].point), b = project(edge.down[0].point);
-    return ask("Pick", {span:a.distanceTo(b), upper_distance:cursor.distanceTo(a), lower_distance:cursor.distanceTo(b),
-      upper_id:edge.up[0].id, lower_id:edge.down[0].id, branch_id:id});
+    if (!edge?.points) return ask("Pick", {c:"SurfaceHit", v:id});
+    const a = screen(edge.up[0].point.clone().project(camera));
+    const b = screen(edge.down[0].point.clone().project(camera));
+    return ask("Pick", {c:"BranchHit", v:{
+      span:a.distanceTo(b), upper_distance:cursor.distanceTo(a), lower_distance:cursor.distanceTo(b),
+      upper_id:edge.up[0].id, lower_id:edge.down[0].id, branch_id:id
+    }});
   }
-  // A root tip can be thinner than one pixel. Allow a near miss on a
-  // node, but never select through an intervening surface.
-  let nearest, distance = tolerance;
-  for (const node of graph.values()) {
-    if (!node.point) continue;
-    const p = node.point.clone().project(camera);
-    if (Math.abs(p.z) > 1) continue;
-    const d = cursor.distanceTo(project(node.point));
-    if (d < distance) {
-      distance = d;
-      nearest = node.id;
-    }
-  }
-  return nearest;
+  const nodes = Array.from(graph.values()).filter(node => node.point);
+  const sample = i => {
+    const {id, point} = nodes[i];
+    const p = point.clone().project(camera);
+    return {id, distance:cursor.distanceTo(screen(p)), clip_z:p.z};
+  };
+  return ask("Pick", {c:"Background", v:{count:nodes.length, sample, tolerance}});
 }
 
 export function onPick(canvas, targetAt, choose, ask, hover) {
   let session, target;
   for (const [name, phase] of Object.entries({
-    pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel"
+    pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel", pointerleave:"Leave"
   })) canvas.addEventListener(name, e => {
     const reply = ask("Gesture", {phase:{c:phase}, previous:session ?? ask("NewPointer"),
       contact:{pointer:e.pointerId, x:e.clientX, y:e.clientY}, primary:e.isPrimary,
@@ -49,8 +42,8 @@ export function onPick(canvas, targetAt, choose, ask, hover) {
       case "Capture": hover(null); target = targetAt(e); break;
       case "Confirm": choose(target); target = undefined; break;
       case "Clear": hover(null); target = undefined; break;
+      case "Dismiss": hover(null); break;
       case "Preview": hover(e); break;
     }
   });
-  canvas.addEventListener("pointerleave", () => hover(null));
 }

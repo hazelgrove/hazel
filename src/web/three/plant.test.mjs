@@ -3,11 +3,15 @@ import test from "node:test";
 import { draw } from "./plant.mjs";
 
 const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
-function sample(attachment, change = s => s) {
+function sample(attachment, change = s => s, plan = p => p) {
   const node = (id,depth,kind="Node") => ({id,depth,kind});
+  const at = (joint, p, toward = null) => ({
+    ...joint, position:{c:"At",v:p}, height:p.y, toward,
+    geometry:{c:joint.kind === "Leaf" ? "LeafMesh" : "NodePoint"}
+  });
   const scene = {
     camera:{x:6,y:2,z:16,target:1}, ring:list([0,1,2].map(x => ({x,y:0,z:x%2}))), seed:1,
-    origin:node("base",0,"Trunk base"),
+    origin:at(node("base",0,"Trunk base"), {x:0,y:0,z:0}),
     strokes:list([
       {edge:"B1", parent:"base", node:node("N1",1)},
       {edge:"B2", parent:"N1", node:node("N2",2)},
@@ -22,10 +26,16 @@ function sample(attachment, change = s => s) {
     const vertices = list([...row(origin),...row(end)]);
     const faces = [[0,1,4],[0,4,3],[1,2,5],[1,5,4],[2,0,3],[2,3,5]].map(([a,b,c_index])=>({a,b,c_index}));
     const surface = {paint:{c:"RGB",v:0x625342}, vertices, faces:list(faces)};
-    const cap = stroke.node.kind === "Leaf" ? list([{...surface, faces:list(faces.slice(0,4))}]) : null;
     const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
-    const link = {kind:"Branch", glyph:{c:"BranchDiamond"}, upper, lower};
-    return {link, surface, points:list([origin,end]), cap, seed:seed+1};
+    const edge = {id:stroke.edge, kind:"Branch", glyph:{c:"BranchDiamond"}, depth:0,
+      height:Math.min(end.y,origin.y), position:{c:"Along",v:list([origin,end])},
+      geometry:{c:"BranchLine"}, toward:list([stroke.parent])};
+    const entries = list([edge, at(stroke.node, end, list([edge.id]))]);
+    const rises = list([{lower, upper:edge.id}, {lower:edge.id, upper}]);
+    const draws = [{owner:edge.id, layer:{c:"Shared"}, buffer:surface}];
+    if (stroke.node.kind === "Leaf") draws.push({owner:stroke.node.id,
+      layer:{c:"Retained"}, buffer:{...surface, faces:list(faces.slice(0,4))}});
+    return plan({entries, rises, draws:list(draws), seed:seed+1});
   });
 }
 
@@ -50,6 +60,24 @@ test("invalid scene inputs are rejected", () => {
   assert.throws(() => sample(14, s => ({...s,origin:{...s.origin,id:"N1"}})));
   assert.throws(() => sample(14, s => ({...s,strokes:s.strokes.t})));
   assert.throws(() => sample(14, s => {s.strokes.t=s.strokes;return s;}));
+  assert.throws(() => sample(14, undefined, p => {p.rises.h.lower = "absent"; return p;}));
+  assert.throws(() => sample(14, undefined, p => {p.entries.h.toward = list(["absent"]); return p;}));
+  assert.throws(() => sample(14, undefined, p => {p.draws.h.owner = "absent"; return p;}));
+  assert.throws(() => sample(14, undefined, p => {p.draws.h.layer.c = "absent"; return p;}));
+});
+
+test("the plan controls geometry, height and picking ownership independently", () => {
+  const {lookup, connections} = sample(14, undefined, p => {
+    p.entries.h.height = 2.75;
+    p.entries.t.h.geometry = {c:"NodePoint"};
+    p.draws.h.owner = p.entries.t.h.id;
+    return p;
+  });
+  assert.equal(lookup("B48").height, 2.75);
+  assert.equal(lookup("N42").geometry.c, "NodePoint");
+  assert.deepEqual(lookup("N42").toward, list(["B32"]));
+  assert.deepEqual(lookup("base").down, list(["B48"]));
+  assert.equal(connections.userData.targets.at(-1), "N51");
 });
 
 test("reattachment preserves both cursor identities and changes adjacency", () => {
