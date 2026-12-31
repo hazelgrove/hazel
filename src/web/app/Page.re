@@ -345,9 +345,14 @@ module Update = {
         };
       };
     | InitImportAll(file) =>
-      JsUtil.read_file(file, data =>
-        schedule_action(Globals(FinishImportAll(data)))
-      );
+      if (JsUtil.confirm(
+            "Import this submission? It replaces saved answers, settings and scratchpads included in the file and clears undo and redo. "
+            ++ "To keep a copy of your current work, cancel and choose File → Export Submission first.",
+          )) {
+        JsUtil.read_file(file, data =>
+          schedule_action(Globals(FinishImportAll(data)))
+        );
+      };
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
       model
