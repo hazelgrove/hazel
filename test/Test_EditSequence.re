@@ -575,6 +575,12 @@ let pastes = (~selection) => {
   ]);
 };
 
+/* A word committed by an input method arrives in one action. */
+let composed_words =
+  Test_Unicode.corpus
+  |> List.map(~f=snd)
+  |> List.filter(~f=s => Token.length(s) > 1 && Token.is_potential_operand(s));
+
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
@@ -635,6 +641,7 @@ let block = (~slides, s) => {
   let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
   oneof_weighted([
     (9, oneof_list(fragments) >|= type_keys),
+    (1, oneof_list(composed_words) >|= (s => [Edit(Insert(s))])),
     (
       5,
       one([

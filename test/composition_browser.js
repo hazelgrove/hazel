@@ -37,15 +37,15 @@ async function compose(page, type, data = "") {
 
 // Synthetic events have no default action. Simulate the browser's native
 // replacement of the previous candidate before it notifies input listeners.
-async function preview(page, data) {
+async function preview(page, data, value = data) {
   await compose(page, "compositionupdate", data);
-  await page.evaluate(data => {
+  await page.evaluate((data, value) => {
     const el = document.activeElement;
     const options = {bubbles: true, inputType: "insertCompositionText", isComposing: true, data};
     el.dispatchEvent(new InputEvent("beforeinput", options));
-    el.value = data;
+    el.value = value;
     el.dispatchEvent(new InputEvent("input", options));
-  }, data);
+  }, data, value);
   await frames(page);
 }
 
@@ -87,6 +87,55 @@ async function oneEdit(page, opener, data) {
   assert.equal(await code(page), before);
 }
 
+// Cancellation and losing focus leave both the program and history alone.
+async function cancellation(page) {
+  await key(page, "a", true);
+  await key(page, "x");
+  await key(page, "y");
+  await compose(page, "compositionstart");
+  await preview(page, "candidate");
+  assert.deepEqual(await page.evaluate(() => {
+    const el = document.activeElement;
+    const caret = document.querySelector(".code-editor.selected #caret");
+    return [el.tagName, el.value, getComputedStyle(el).opacity,
+      el.offsetTop === caret.offsetTop || el.style.top === caret.style.top,
+      el.style.left === caret.style.left];
+  }), ["TEXTAREA", "candidate", "1", true, true]);
+  await compose(page, "compositionend");
+  await compose(page, "compositionstart");
+  await preview(page, "more");
+  await page.focus("#page");
+  await page.focus(".code-editor.selected");
+  await compose(page, "compositionend", "late");
+  assert.equal(await code(page), "xy");
+  await key(page, "z", true);
+  assert.equal(await code(page), "x");
+}
+
+// A text projector retains its surrounding text and original Undo selection.
+async function projector(page) {
+  await key(page, "a", true);
+  await key(page, "Backspace");
+  await key(page, '"');
+  await key(page, "a");
+  await key(page, "Enter");
+  await page.waitForSelector(".text-projector-input:focus");
+  const state = () => page.evaluate(() => {
+    const el = document.activeElement;
+    return [el.value, el.selectionStart, el.selectionEnd];
+  });
+  await page.evaluate(() => document.activeElement.setSelectionRange(0, 1));
+  assert.deepEqual(await state(), ["a\n", 0, 1]);
+  await compose(page, "compositionstart");
+  await preview(page, "ni", "ni\n");
+  await keysBelongToBrowser(page);
+  await preview(page, "你好", "你好\n");
+  await compose(page, "compositionend", "你好");
+  assert.equal((await state())[0], "你好\n");
+  await key(page, "z", true);
+  assert.deepEqual(await state(), ["a\n", 0, 1]);
+}
+
 async function run(browser, executablePath, offset) {
   const firstPort = Number(process.env.STEVEDORE_PORTS?.split("-")[0]);
   const b = await puppeteer.launch({browser, executablePath,
@@ -99,6 +148,8 @@ async function run(browser, executablePath, offset) {
     await oneEdit(page, "", "é");
     await oneEdit(page, "#", "中文");
     await oneEdit(page, '"', "e\u0301日本語");
+    await cancellation(page);
+    await projector(page);
     assert.deepEqual(errors, []);
     console.log(await b.version(), "passed");
   } finally {

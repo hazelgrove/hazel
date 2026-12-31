@@ -730,6 +730,10 @@ let act =
       | None => destruct(d)
       };
     };
+  /* An input method commits a run of graphemes as one typed edit.
+     Insert.go alone positions the caret for just the first grapheme. */
+  | Insert(text) when Token.length(text) > 1 =>
+    Settle.type_text(Token.to_list(text), z, ~root) |> return(Cant_insert)
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {

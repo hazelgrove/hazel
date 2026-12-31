@@ -491,6 +491,41 @@ module View = {
 
   module MouseState = Pointer.MkState();
 
+  /* Focus still enters through the editor, including sidebar jumps and
+     returns from projectors. Only writable editors have this child. */
+  let input_class = "code-editor-input";
+
+  let focus_input = editor =>
+    JsUtil.get_child_with_class(editor, "code-container")
+    |> Option.bind(~f=container =>
+         JsUtil.get_child_with_class(container, input_class)
+       )
+    |> Option.iter(~f=FocusEffect.focus_no_scroll);
+
+  /* The browser owns the value and paints the candidate at the code
+     caret. prebundle.js delivers just the committed input here. */
+  let text_input = (~font_metrics, ~origin, ~commit) =>
+    Node.textarea(
+      ~attrs=[
+        Attr.classes([input_class]),
+        DecUtil.abs_position(~font_metrics, origin),
+        Attr.tabindex(-1),
+        Attr.create("aria-label", "Hazel code input"),
+        Attr.create("autocomplete", "off"),
+        Attr.create("autocorrect", "off"),
+        Attr.create("autocapitalize", "off"),
+        Attr.create("spellcheck", "false"),
+        Attr.create("wrap", "off"),
+        Attr.on_input_js_of_ocaml((evt, text) => {
+          Js.Opt.iter(evt##.target, target =>
+            Js.Unsafe.coerce(target)##.value := Js.string("")
+          );
+          String.is_empty(text) ? Effect.Ignore : commit(text);
+        }),
+      ],
+      [],
+    );
+
   /* Toggle an `is-resizing` class on the editor's code-container
    * for the duration of a drag gesture. Used by CSS to suppress
    * caret-tracking decorations (e.g. variable highlights) while the
@@ -728,10 +763,8 @@ module View = {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({ escape, _ }) => escape
       };
-    /* Editor-level clipboard helpers: Firefox won't dispatch native
-       clipboard events to a focused non-editable element (the editor
-       div has tabindex(0) but is not contenteditable). Shared by the
-       keyboard shortcuts and the context menu. */
+    /* The editor owns the selection, even with focus in its empty input.
+       Keyboard shortcuts and the context menu share these helpers. */
     let selection_has_refractors =
         (refractors: Haz3lcore.Zipper.Refractor.t, selection) =>
       if (List.is_empty(refractors.manuals)) {
@@ -943,8 +976,21 @@ module View = {
           incr_eval,
         )
       );
+    let input =
+      switch (edit_mode) {
+      | Editable(_) when !read_only => [
+          text_input(
+            ~font_metrics=globals.live.font_metrics,
+            ~origin=Zipper.Caret.point(model.editor.syntax.measured, zipper),
+            ~commit=text =>
+              selected ? inject(Perform(Insert(text))) : Effect.Ignore,
+          ),
+        ]
+      | _ => []
+      };
     let overlays =
       incr_eval_deco
+      @ input
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
@@ -1217,8 +1263,11 @@ module View = {
           )
           @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
-        /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),
+        Attr.on_focus_js_of_ocaml(evt => {
+          Js.Opt.iter(evt##.currentTarget, focus_input);
+          Effect.Ignore;
+        }),
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
         selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,

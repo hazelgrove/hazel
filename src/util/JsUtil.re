@@ -155,9 +155,8 @@ let install_text_selection_guards = (): unit =>
     [||],
   );
 
-/* The caret is CSS-gated on `.code-editor:focus`, so the .code-editor element
-   itself must hold DOM focus. preventScroll: don't fight an in-progress
-   jump/scroll. */
+/* Writable editors forward focus to their text input. preventScroll:
+   don't fight an in-progress jump/scroll. */
 let focus_active_editor = () =>
   switch (
     Js.Opt.to_option(
@@ -173,7 +172,7 @@ let focus_active_editor = () =>
 
 /* The id carried by whichever code-editor cell is currently the active
    (model-selected) one. Used to move DOM focus to a cell after a sidebar
-   jump, so the editor receives keystrokes and the caret (gated on :focus)
+   jump, so the editor receives keystrokes and the caret
    shows there. */
 let active_cell_id = "active-code-editor";
 
