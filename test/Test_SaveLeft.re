@@ -1838,13 +1838,15 @@ let import_independent_exercises =
     let proof =
       Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
     let theorem = Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Theorem)));
+    let unknown = Haz3lcore.Id.to_string(Haz3lcore.Id.mk());
     /* A bad theorem id fails in Id.t_of_sexp, outside Sexplib's own
        conversion errors. The exercise key itself is valid. */
     let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
     let data =
       Printf.sprintf(
-        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
+        "((cur_exercise %s)(exercise_data ((%s (PCode ((editors ())))) (%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
         code,
+        unknown,
         proof,
         theorem,
         result,
@@ -1868,7 +1870,7 @@ let import_independent_exercises =
     check(
       list(string),
       "one warning for each unreadable exercise",
-      sorted([warning(proof), warning(theorem)]),
+      sorted([warning(unknown), warning(proof), warning(theorem)]),
       sorted(warnings^),
     );
     switch (

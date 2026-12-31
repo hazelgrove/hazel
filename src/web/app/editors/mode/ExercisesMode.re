@@ -323,20 +323,24 @@ module Store = {
     let exercise_export = read_export(data);
     (~settings, ~instructor_mode) => {
       StoreExerciseKey.save(exercise_export.cur_exercise);
-      List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
-        switch (decode_exercise(value)) {
-        | None =>
-          report("Could not import exercise " ++ Id.to_string(key) ++ ".")
-        | Some(value) =>
+      List.iter(
+        exercise_export.exercise_data,
+        ~f=((key, value)) => {
           let spec =
-            List.find_exn(exercise_specs, ~f=spec =>
-              Id.equal(Model.id_of_spec(spec), key)
+            List.find(exercise_specs, ~f=spec =>
+              Id.equal(Exercise.id_of(spec), key)
             );
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        }
+          switch (spec, decode_exercise(value)) {
+          | (None, None | Some(_))
+          | (Some(_), None) =>
+            report("Could not import exercise " ++ Id.to_string(key) ++ ".")
+          | (Some(spec), Some(value)) =>
+            save_exercise(
+              value
+              |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+            )
+          };
+        },
       );
     };
   };
