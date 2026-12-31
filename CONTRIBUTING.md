@@ -8,6 +8,30 @@ This link lets you type OCaml and see what the corresponding ReasonML syntax is:
 <https://reasonml.github.io/en/try>. You can also convert between OCaml and ReasonML syntax at the terminal using
 `refmt` at the terminal. See `refmt --help` for the details.
 
+## Code style
+
+**What CI checks.** Run [`make fmt`](Makefile) to format the code, then review
+the diff. Dune uses `refmt` for Reason and the repository's
+[ocamlformat settings](.ocamlformat) for OCaml.
+[Static checks](#continuous-integration) verify formatting under
+`src/` and `test/`, run the release checks with `make ci-check` and require
+a sibling `.rei` for each `.re` in `src/` except the modules listed in
+[check-interfaces.sh](scripts/check-interfaces.sh).
+
+**Conventions for review.** Keep the public interface small. Start with
+`make rei FILE=src/path/Module.re` for a new module, then remove private
+helpers and document what callers can rely on. Compare
+[Tree.rei](src/util/Tree.rei) with [Tree.re](src/util/Tree.re). Use
+`UpperCamelCase` for modules and constructors and `lower_snake_case` for
+values. Name a predicate for what it checks and explain any surprising
+case beside the branch that handles it.
+
+For a UI component, follow the `Model`, `Update` and `View` split in
+[CodeEditable.re](src/web/app/editors/code/CodeEditable.re). Keep state
+changes in `Update` so a test can drive them without rendering the page.
+Put examples in the corresponding `test/Test_*.re` suite and remove
+temporary debug prints before submitting.
+
 ## Editor Setup
 ### Visual Studio Code
 
@@ -97,6 +121,47 @@ This can be combined with using `make hot` rather than `make serve` to add hot r
 
 ## Debugging
 
+### Trace a type error from the terminal to the editor
+
+Suppose the editor stopped underlining `true` in `1 + true`. Start in the
+repository root with your Hazel switch active and run the same program
+without the browser.
+
+```sh
+printf '%s\n' '1 + true' | ./hazel analyze -
+```
+
+Expect a nonzero exit and one static error at line 1, column 5. The right
+operand has type `Bool` where `+` expects `Int`. Now run the editor's
+[Type mismatch test](test/Test_ProblemCollection.re) under Node.
+
+```sh
+dune build test/haz3ltest.bc.js test/idb_stub.js
+bash test/run_node.sh test 'ProblemCollection.Collect' 2
+```
+
+This test asks whether the editor collects a static error. If it passes but
+the underline is missing, look at the error's location and how it gets
+drawn. If both checks miss the error, inspect the parsed term and the
+checker first. After editing a test, rebuild the JavaScript before rerunning it.
+
+In a local development build, open the browser console, focus the code
+editor and put the caret on `true`. Press **Shift+F3** to print the term
+and **Shift+F6** to see the indicated id and its static information. Use
+**Shift+F4** for the whole map. If the term is wrong, **Shift+F2** shows
+the segment before parsing and **Shift+F1** shows the zipper with the
+caret and selection. See [DebugConsole.re](src/web/debug/DebugConsole.re)
+for the other shortcuts.
+
+For an evaluation problem, change the example to `1 + 2`. With dynamics
+enabled, **Shift+F5** evaluates the elaborated term directly and prints
+the result. To follow a normal edit through the worker, open the debugger,
+select `worker.js` in the threads list, set a breakpoint in
+`start_evaluation` in [WorkerServer.re](src/web/util/WorkerServer.re)
+and edit the number again. Inspect the request's `expr` there. Select
+the worker in the console's execution context menu to inspect its state.
+On the page thread, [WorkerClient.re](src/web/util/WorkerClient.re) sends
+the request and handles the reply.
 
 ### Troubleshooting dependency updates and build failures
 
