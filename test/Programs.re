@@ -1207,7 +1207,7 @@ and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
       !scope.options.unknowns || percent(50, st)
         ? Printf.sprintf("let (%s) = %s", pattern(x), tuple)
         : Printf.sprintf(
-            "let %s = case (%s : ?) | (%s) => %sm | _ => %s end",
+            "let %s = case (%s : Any) | (%s) => %sm | _ => %s end",
             x,
             tuple,
             pattern(x ++ "m"),

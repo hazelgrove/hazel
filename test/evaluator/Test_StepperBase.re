@@ -656,7 +656,7 @@ let tests = (
         };
         let step_kind =
           InductionCaseHelpers.mk_induction_with_cases(
-            ~scrut_str="(2 : ?)",
+            ~scrut_str="(2 : Any)",
             ~cases=
               List.map(["true", "false"], ~f=pattern_str =>
                 InductionCaseHelpers.mk_case(~pattern_str, ())
@@ -676,7 +676,7 @@ let tests = (
       "induction on an unknown needs a complete set of cases",
       `Quick,
       () => {
-        let covers = (~scrut_str="(2 : ?)", patterns, expected) => {
+        let covers = (~scrut_str="(2 : Any)", patterns, expected) => {
           let cases =
             List.map(patterns, ~f=pattern_str =>
               InductionCaseHelpers.mk_case(~pattern_str, ())

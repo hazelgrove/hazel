@@ -1,5 +1,5 @@
-/* A hole adds no error: a program without errors stays without one if an
-   expression in it becomes a hole, or a written type becomes `?`. */
+/* Removing a part preserves the ordinary checks. Inference can report
+   a cycle or an escaping type exactly on the new hole. */
 
 open Language;
 module Laws = Test_ModuleEquality;
@@ -32,8 +32,10 @@ type row = {
   /* With a □ for the part. */
   body: string,
   part: string,
+  problem: option(string),
 };
-let row = (name, pre, body, part) => {
+let row = (~problem=?, name, pre, body, part) => {
+  problem,
   name,
   pre,
   body,
@@ -56,6 +58,7 @@ let by_a_name = [
     "(Int -> Int)",
   ),
   row(
+    ~problem="This type hole would contain its own type",
     "a recursive function whose type gives itself",
     "",
     "type F = poly a -> (a -> F) in type R = □ in let f : R = typfun a -> fun (x : a) -> f in 1",
@@ -95,6 +98,7 @@ let rows = [
     "Int",
   ),
   row(
+    ~problem="This expression hole would need a type outside its scope",
     "a branch that is a hole, and two entries for one module",
     s0,
     "case (if true then ("
@@ -111,6 +115,7 @@ let rows = [
     "(" ++ n0 ++ "{ module P = N; module Q = N })",
   ),
   row(
+    ~problem="This expression hole would need a type outside its scope",
     "an entry of a branch",
     s0,
     "let (x, read) = (if true then ("
@@ -165,6 +170,7 @@ let rows = [
     "{ type T = Aa + Bb }",
   ),
   row(
+    ~problem="This type hole would need a type outside its scope",
     "the type of what ends in a function",
     f0,
     "let f : S -> { module I : S; let v : □ } = fun m -> (module M = F(m) in { module I = M; let v = M.x }) in f(A).I",
@@ -215,21 +221,24 @@ let rows = [
   ),
 ];
 
-let test_row = ({ name, pre, body, part }) =>
+let test_row = ({ name, pre, body, part, problem }) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let with_ = part =>
         pre ++ String.substr_replace_all(body, ~pattern="□", ~with_=part);
-      let adds_none = part =>
-        Alcotest.(check(list(string)))(
-          with_(part),
-          [],
-          errors(read(with_(part))),
+      let check = (text, expected) =>
+        Alcotest.(check(list(pair(string, string))))(
+          text,
+          expected,
+          List.map(errors(read(text)), ~f=Test_ModuleDesign.split_error),
         );
-      adds_none(part);
-      adds_none("?");
+      check(with_(part), []);
+      check(
+        with_("?"),
+        List.map(Option.to_list(problem), ~f=why => ("", why)),
+      );
     },
   );
 
@@ -358,10 +367,7 @@ let says =
       ++ "(M.x, M.read)) else ("
       ++ n0
       ++ "(?, N.read))) else (module K : S = { type T = Int; let x = 1; let read(n) = n } in (K.x, K.read)))",
-      Gives({
-        ty: "((?), (K.T) -> Int)",
-        value: "(1, fun n:T:Int -> n:Int)",
-      }),
+      Errors([": This expression hole would need a type outside its scope"]),
     ),
     row(
       "two modules that are not joined to the one beside them",

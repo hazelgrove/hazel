@@ -2347,9 +2347,9 @@ let tests = (
             "[1]",
             "1 :: []",
             "[1] @ [2]",
-            "typfun a -> let x : a = ? in typfun a -> ([x], (1 : a))",
-            "typfun a -> let x : a = ? in typfun a -> (x :: [], (1 : a))",
-            "typfun a -> let x : a = ? in typfun a -> ([x] @ [x], (1 : a))",
+            "typfun a -> let x : a = (fix (x) : a -> x) in typfun a -> ([x], (1 : a))",
+            "typfun a -> let x : a = (fix (x) : a -> x) in typfun a -> (x :: [], (1 : a))",
+            "typfun a -> let x : a = (fix (x) : a -> x) in typfun a -> ([x] @ [x], (1 : a))",
           ],
           ~f=src => {
             let written = read(src);

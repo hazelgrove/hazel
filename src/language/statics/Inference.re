@@ -449,7 +449,16 @@ let implicit = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
                ~f=Id.equal(Exp.rep_id(Exp.strip_wrappers(e))),
              )
         && (
-          constructor || Option.is_some(Typ.get_sum_constructors(ctx, body))
+          switch (e.term) {
+          /* Rechecking an elaborated constructor on its own must recover
+             the schema under its type application. Only written uses
+             can ask for a new instance without an application. */
+          | Constructor(_, Some(Some(_))) => false
+          /* A written constructor or a value of a polymorphic sum. */
+          | _ =>
+            constructor
+            || Option.is_some(Typ.get_sum_constructors(ctx, body))
+          }
         ) =>
     let site = Exp.rep_id(e);
     let is_poly = ty =>

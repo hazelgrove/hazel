@@ -150,7 +150,7 @@ let tests = (
     evaluates_to(
       "and where its type is not known",
       "(v = [(v = [])])",
-      nest ++ "let u : ? = [[]] in (u : B(Int))",
+      nest ++ "let u : Any = [[]] in (u : B(Int))",
     ),
     evaluates_to(
       "and a pattern",

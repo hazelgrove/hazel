@@ -322,9 +322,17 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
+          asc(
+            deferred_ap(
+              asc(
+                empty_hole(),
+                Typ.(
+                  arrow(prod([float(), bool(), int()]), unknown(Internal))
+                ),
+              ),
+              [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
+            ),
+            Typ.(arrow(prod([float(), bool()]), unknown(Internal))),
           ),
           tuple([float(1.), bool(true)]),
         )
@@ -935,7 +943,7 @@ module PlainTests = {
       )
     ),
     test_case(
-      "Singleton labeled argument function application with unknown type",
+      "Singleton labeled argument function application infers its field type",
       `Quick,
       () =>
       alco_check(
@@ -946,7 +954,7 @@ module PlainTests = {
             fn(
               Pat.(tuple_entries([labeled("a", var("x"))])),
               var("x"),
-              Some(Typ.(prod_entries([labeled("a", unknown(Internal))]))),
+              Some(Typ.(prod_entries([labeled("a", int())]))),
               None,
             ),
             tuple_entries([labeled("a", int(1))]),
@@ -2106,16 +2114,16 @@ module RuntimeSafeElaboration = {
           "(l, v:Int)",
           argument(
             ~of_=
-              "let f : ([?], Int) -> Int = fun _ -> 1 in let v : ? = 1 in let l = [1] in f(l, v)",
+              "let f : ([Any], Int) -> Int = fun _ -> 1 in let v : Any = 1 in let l = [1] in f(l, v)",
           ),
         );
         check(
           string,
           "of a constructor",
-          "(l:[?], v:Int)",
+          "(l:[Any], v:Int)",
           argument(
             ~of_=
-              "type S = + C([?], Int) in let v : ? = 1 in let l = [1] in C(l, v)",
+              "type S = + C([Any], Int) in let v : Any = 1 in let l = [1] in C(l, v)",
           ),
         );
       },

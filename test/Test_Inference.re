@@ -757,6 +757,13 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
   (
+    "cons requires a list even under a failed cast",
+    "fun () -> ((1 :: ?) : Int)",
+    "e!Int/[Int]",
+    "1::?",
+    "fn",
+  ),
+  (
     "linked element below another list",
     "fun (x : ?) -> type T = [?] in ((x : [T]), (x : [[Int]]))",
     "t=Int t=[[Int]]",

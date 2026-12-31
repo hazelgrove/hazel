@@ -198,6 +198,12 @@ let form = (any: Any.t): Any.t => {
     | Cons(x, xs, _) => continue(rewrap(Cons(x, xs, Typ.unsettled)))
     | ListConcat(xs, ys, _) =>
       continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
+    /* An implicit application keeps the group id across substitution,
+       even for one argument. The reader makes the group from its slots. */
+    | TypAp(fn, args) =>
+      continue(
+        rewrap(TypAp(fn, Typ.argument_group(TypDeferral.slots(args)))),
+      )
     | BuiltinFun(f) => rewrap(Var(f))
     /* Statics numbers the slots. A `_` in parentheses is no slot. */
     | Deferral(InAp | InApNth(_)) => rewrap(Deferral(InAp))
@@ -230,7 +236,6 @@ let form = (any: Any.t): Any.t => {
     | TyAlias(_)
     | Use(_)
     | Ap(_)
-    | TypAp(_)
     | DeferredAp(_)
     | If(_)
     | Seq(_)

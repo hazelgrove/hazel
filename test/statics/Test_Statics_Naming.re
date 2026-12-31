@@ -319,7 +319,8 @@ let shown_tests = [
   ),
   test("Earlier tuple bindings name the module in later annotations", () => {
     let def = "module M = {type T=Int} in ";
-    let whole = "(M, [?, ?, ?])";
+    /* Keep the values dynamic so the names come only from the pattern. */
+    let whole = "(M, ([1, 1, 1] : [Any]))";
     let check = (tuple, pattern, name) => {
       let expect = "inconsistent type (" ++ name ++ ", Int)";
       let body = "((c, 1) : String)";
@@ -349,16 +350,24 @@ let shown_tests = [
         )
       )
     );
-    check("(xs=[?,?,?], m=M)", "(m=n, xs=[a:n.T, b:M.T, c])", "M.T");
-    check("(M, M, [?,?,?])", "(n, k, [a:n.T, b:k.T, c])", "M.T");
     check(
-      "(module K={type T=Int} in (K, K, [?,?,?]))",
+      "(xs=([1, 1, 1] : [Any]), m=M)",
+      "(m=n, xs=[a:n.T, b:M.T, c])",
+      "M.T",
+    );
+    check("(M, M, ([1, 1, 1] : [Any]))", "(n, k, [a:n.T, b:k.T, c])", "M.T");
+    check(
+      "(module K={type T=Int} in (K, K, ([1, 1, 1] : [Any])))",
       "(n, k, [a:n.T, b:k.T, c])",
       "n.T",
     );
     /* A view that leaves T manifest preserves the identity of M. */
     check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "M.T");
-    check("({type T=Int}, [?,?,?])", "(n, [a:n.T, b:M.T, c])", "Int");
+    check(
+      "({type T=Int}, ([1, 1, 1] : [Any]))",
+      "(n, [a:n.T, b:M.T, c])",
+      "Int",
+    );
   }),
   test("An anonymous field keeps its name beside a named projection", () => {
     let def = "type A = (A..x, y=A..x, x=Int) in ";

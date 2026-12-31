@@ -354,12 +354,12 @@ let test_unmatched = () => {
     );
   };
   /* K is all there is of its sum, so that no case is missing at what it says. */
-  let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+  let types = "type T = + C(Any) in type U = + K in type V = + L(Int) in ";
   let shown = (src, expected) => shown(types ++ src, expected);
-  shown("(fun K : ? -> 3)(L(2))", ["L(2)"]);
-  shown("let f = fun K : ? -> 3 in (f(L(2)), f(L(4)))", ["L(2)", "L(4)"]);
-  shown("let y = 5 in let f = fun K : ? -> y in f(L(2))", ["L(2)"]);
-  shown("((fun K : ? -> 3) : ? -> Int)(L(2))", ["L(2)"]);
+  shown("(fun K : Any -> 3)(L(2))", ["L(2)"]);
+  shown("let f = fun K : Any -> 3 in (f(L(2)), f(L(4)))", ["L(2)", "L(4)"]);
+  shown("let y = 5 in let f = fun K : Any -> y in f(L(2))", ["L(2)"]);
+  shown("((fun K : Any -> 3) : Any -> Int)(L(2))", ["L(2)"]);
   shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
   shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
   /* Visit earlier values and the first pending binding, never its suffix. */
@@ -370,8 +370,8 @@ let test_unmatched = () => {
   );
   shown("case C(2) | C(1) => 0 | _ => 1 end", []);
   shown("case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown("fun x -> (fun K : ? -> 3)(L(2))", []);
-  shown("if ? then (fun K : ? -> 3)(L(2)) else 3", []);
+  shown("fun x -> (fun K : Any -> 3)(L(2))", []);
+  shown("if ? then (fun K : Any -> 3)(L(2)) else 3", []);
 };
 
 let test_after_empty_case = () => {

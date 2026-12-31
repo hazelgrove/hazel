@@ -2861,8 +2861,21 @@ and uexp_to_info_map_core =
          type already, as a list literal does. */
       let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
       let elem_ty = Option.value(recorded, ~default=hd.elab_syn_ty);
-      let tail_ana_ty = Typ.match_synswitch(ana, List(elem_ty) |> Typ.temp);
+      let from_head = Typ.temp(List(elem_ty));
+      let tail_ana_ty = Typ.match_synswitch(ana, from_head);
       let (tl, tl_elab, m) = go(~guide, ~ana=tail_ana_ty, tl, m);
+      /* The tail must also fit the list supplied by the head. An
+         expectation from outside can disagree with that list, as in
+         (1 :: ?) : Int. Both uses matter to an open tail. */
+      if (Inference.active(inference) && !phys_equal(tail_ana_ty, from_head)) {
+        Inference.fits(
+          inference,
+          ctx,
+          Exp.rep_id(hd.user_term),
+          from_head,
+          tl.elab_syn_ty,
+        );
+      };
       /* Of the names of the head's type, those that the tail's has too. */
       let inner_elab_syn_ty =
         Option.value_or_thunk(recorded, ~default=() =>

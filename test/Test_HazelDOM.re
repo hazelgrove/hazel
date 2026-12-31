@@ -1665,8 +1665,8 @@ let boundary_tests = {
       "neither a cast action nor a cast inside one can be sent", `Quick, () =>
       List.iter(
         [
-          {|let a = OnClick("bad") in Button([a], []) : Html(Int)|},
-          {|let a = OnClick(("bad", 1)) in Button([a], []) : Html((Int, Int))|},
+          {|let a = OnClick@<Any>("bad") in Button([a], []) : Html(Int)|},
+          {|let a = OnClick@<Any>(("bad", 1)) in Button([a], []) : Html((Int, Int))|},
         ],
         ~f=src =>
         check_msgs(src, [], messages(src, "onclick", event_fields))
@@ -1678,7 +1678,7 @@ let boundary_tests = {
         "no action",
         [],
         messages(
-          {|let a = OnKeyDown(fun e -> e.key) in Button([a], []) : Html(Int)|},
+          {|let a = OnKeyDown@<Any>(fun e -> e.key) in Button([a], []) : Html(Int)|},
           "onkeydown",
           event_fields,
         ),
@@ -3258,12 +3258,12 @@ let map_examples = {
       List.iter(
         [
           (
-            {|html_map(Div([?, OnClick(1)], [Text("a"), ?, Div([], [?])]), fun n -> n + 1)|},
-            {|Div([attr_map(?, fun n -> n + 1), OnClick(2)], [Text("a"), html_map(?, fun n -> n + 1), Div([], [html_map(?, fun n -> n + 1)])])|},
+            {|html_map(Div@<Any>([?, OnClick@<Any>(1)], [Text@<Any>("a"), ?, Div@<Any>([], [?])]), fun n -> n + 1)|},
+            {|Div@<Any>([attr_map(?, fun n -> n + 1), OnClick@<Any>(2)], [Text@<Any>("a"), html_map(?, fun n -> n + 1), Div@<Any>([], [html_map(?, fun n -> n + 1)])])|},
           ),
           (
-            {|html_map(Keyed("p", [], [("a", ?), ("b", Button([OnClick(1)], []))]), fun n -> n + 1)|},
-            {|Keyed("p", [], [("a", html_map(?, fun n -> n + 1)), ("b", Button([OnClick(2)], []))])|},
+            {|html_map(Keyed@<Any>("p", [], [("a", ?), ("b", Button@<Any>([OnClick@<Any>(1)], []))]), fun n -> n + 1)|},
+            {|Keyed@<Any>("p", [], [("a", html_map(?, fun n -> n + 1)), ("b", Button@<Any>([OnClick@<Any>(2)], []))])|},
           ),
         ],
         ~f=((mapped, expected)) =>

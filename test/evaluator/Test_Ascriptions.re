@@ -164,7 +164,7 @@ let label_tests = [
   cast_case(
     "an unknown label against an unknown position passes",
     ~expect="(?=1, 2)",
-    "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : ?)",
+    "let f = fun (x : (?, Int)) -> x in f((?=1, 2) : Any)",
   ),
   cast_case(
     "an unlabeled value against an unknown label stays stuck",
@@ -174,17 +174,17 @@ let label_tests = [
   cast_case(
     "an unlabeled value to a labeled tuple type stays stuck",
     ~expect="(1, 2):(a=Int, b=Int)",
-    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : ?)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, 2) : Any)",
   ),
   cast_case(
     "a value with only some of a type's labels stays stuck",
     ~expect="(1, b=2):(a=Int, b=Int)",
-    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, b=2) : ?)",
+    "let f = fun (x : (a=Int, b=Int)) -> x in f((1, b=2) : Any)",
   ),
   cast_case(
     "a value's label in another place than the type's stays stuck",
     ~expect="(1, a=2):(a=Int, Int)",
-    "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : ?)",
+    "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : Any)",
   ),
   /* An explicit _ is no missing label (2782/F76); the finished value drops _=
      and stays unlabeled, so the cast still sticks. */
@@ -252,8 +252,8 @@ let row_tests = [
   ),
   cast_case(
     "a list type that says less, on a hole",
-    ~expect="?:[Int]:[?]",
-    "(? : [Int]) : [?]",
+    ~expect="?:[Int]:[Any]",
+    "(? : [Int]) : [Any]",
   ),
   cast_case(
     "a failed cast, cast on and back",
@@ -353,10 +353,10 @@ f5(1)|},
   cast_case(
     "two recursive types with the same binder name keep an overriding outer cast",
     ~expect=
-      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (Any, [A])))",
     {|type A = (Int, [A]) in
 let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
-type A = (?, [A]) in
+type A = (Any, [A]) in
 let g = f : (Int -> A) in
 g|},
   ),
@@ -424,11 +424,11 @@ f2((fun (r : R) -> 1, 1))|},
     ~expect=
       "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
-type S = (a = S -> ?) in
-let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
-let h1 : ? -> ((a = R -> Int) -> ?) = h0 in
-let h2 : ? -> (S -> ?) = h1 in
-let f : ? = h2(0) in
+type S = (a = S -> Any) in
+let h0 : Any -> Any = fun _ -> (fun (x : Any) -> x) in
+let h1 : Any -> ((a = R -> Int) -> Any) = h0 in
+let h2 : Any -> (S -> Any) = h1 in
+let f : Any = h2(0) in
 f(fun (r : R) -> 1)|},
   ),
   /* The let casts the hole to R. The constructor takes its unrolling,
@@ -801,7 +801,7 @@ let tests = (
       "a value with a function in it is still wrapped",
       `Quick,
       () => {
-        let v = parse_and_evaluate("[fun x -> x + 1]");
+        let v = parse_and_evaluate("[fun (x : Any) -> x + 1]");
         let t = typ("[Int -> Int]");
         check(bool, "a new value", false, phys_equal(push(v, t), v));
       },

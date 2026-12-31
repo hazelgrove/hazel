@@ -2774,11 +2774,11 @@ let tests = (
     recursive_arguments,
     deferred_entry,
     check_type_errors(
-      "Deferring a slot on a hole is gradual through an unrolling too",
+      "Deferring a slot on Any is gradual through an unrolling too",
       [
         ("let x : (rec R -> ?)(_) = 1 in 0", []),
         (
-          "type D = rec R -> ? in let x : (rec S -> (a=D(_), b=S..a))..b = 1 in 0",
+          "type D = rec R -> Any in let x : (rec S -> (a=D(_), b=S..a))..b = 1 in 0",
           [],
         ),
         (
@@ -3154,7 +3154,7 @@ let tests = (
         );
         check(
           "through alias",
-          "type A = (A..x, x = ?) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
+          "type A = (A..x, x = Any) in type E = A ... (c = Bool) in let p : E = ? in let q : (?, x = Int, c = Bool) = ? in let v = if true then p else q in v + 1",
           [
             "Expecting type Int but got inconsistent type (A..x, x=Int, c=Bool)",
           ],

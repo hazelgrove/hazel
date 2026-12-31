@@ -827,15 +827,15 @@ let tests = (
     ),
     shows(
       "let q = (type Pair(a) = (a, Int) in ((1, 2) : Pair(?))) in q",
-      "⇒(?, Int)",
+      "⇒(Int, Int)",
     ),
     shows(
       "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
-      "⇒M.Pair(?)",
+      "⇒M.Pair(Int)",
     ),
     shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
-      "⇐?",
+      "↔(Int, Int)",
     ),
     shows(
       "type Pair(a) = (a, a) in let q : Pair(Int) = (1, 2) in q",
@@ -871,12 +871,12 @@ let tests = (
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q(1)",
-      "⇒a -> a",
+      "⇒Int -> Int",
     ),
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
-      "⇒a'' -> ?",
+      "⇐Int -> (poly a' -> a')",
     ),
     test_case(
       "a pattern annotation with no other expectation shows what it declares",
@@ -975,8 +975,8 @@ let tests = (
           );
         let text = model =>
           snd(reading(info, model)) |> Test_CursorInspector.squeeze;
-        check(string, "expected", "(a',?)", text("Expected"));
-        check(string, "self", "(a'',Int)", text("Self"));
+        check(string, "expected", "(a',Int)", text("Expected"));
+        check(string, "self", "(a',Int)", text("Self"));
       },
     ),
     test_case(

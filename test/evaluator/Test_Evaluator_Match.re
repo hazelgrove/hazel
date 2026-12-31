@@ -59,7 +59,7 @@ let tests = (
         ),
         elaborate(
           parse_exp(
-            {|let match  = fun x->
+            {|let match  = fun (x : Any) ->
           case x
             | (A :(+A)) => true
             | _ => false
@@ -143,17 +143,17 @@ go(Var("yo"))|},
     ),
     test_case("Ascriptions collapse lazily through if", `Quick, () =>
       parse_and_evaluate_test(
-        {|if ? then ? : String else ? : String|},
+        {|if (? : Bool) then (? : String) : String else (? : String) : String|},
         {|(if ? then ? else ?) : String : String|},
       )
     ),
     test_case("Indet case passes ascriptions through", `Quick, () => {
       parse_and_evaluate_test(
-        {|(case ?
+        {|(case (? : Int)
           | 1 => (true : String) : String
           | _ => (false : String) : String
           end)|},
-        {|(case ?
+        {|(case (? : Int)
           | 1 => true
           | _ => false
           end) : String|},

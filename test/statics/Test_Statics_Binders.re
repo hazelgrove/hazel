@@ -200,7 +200,7 @@ let see = (src: string): seen => {
 };
 
 /* One to three names, each with a label or without, which may be another's too.
-   One to three types on the whole, and up to two on each name. A type can be `?`,
+   One to three types on the whole, and up to two on each name. A type can be `Any`,
    say more or less than the others or conflict with them, and have the labels
    of the binder, others, in another order, or none. */
 let case = (rs): case => {
@@ -224,7 +224,8 @@ let case = (rs): case => {
     Fn.apply_n_times(
       ~n=least + below(most - least + 1, rs),
       binder => {
-        let ty = print(ty());
+        let ty =
+          String.substr_replace_all(print(ty()), ~pattern="?", ~with_="Any");
         outermost := ty;
         Printf.sprintf("(%s : %s)", binder, ty);
       },
@@ -339,14 +340,14 @@ let order_at_each_annotation = () => {
     Alcotest.(check(bool))(src, true, Test_Statics_ElabTypes.holds(src));
     Alcotest.(check(string))(src, result, see(src).result);
   };
-  let x_second = check("((x=f,z=g):?):(?,x=?)");
+  let x_second = check("((x=f,z=g):Any):(Any,x=Any)");
   x_second("(x=1,z=2)", "(1, 2)");
   x_second("(z=2,x=1)", "(1, 2)");
   x_second("(2,x=1)", "waits");
-  let z_first = check("((x=f,z=g):(z=Int,?)):(?,?)");
+  let z_first = check("((x=f,z=g):(z=Int,Any)):(Any,Any)");
   z_first("(x=1,z=2)", "waits");
   z_first("(z=2,x=1)", "(1, 2)");
-  let x_first = check("(((x=f,z=g):(z=Int,x=Int)):(x=Int,?)):?");
+  let x_first = check("(((x=f,z=g):(z=Int,x=Int)):(x=Int,Any)):Any");
   x_first("(x=1,z=2)", "(1, 2)");
   x_first("(z=2,x=1)", "waits");
 };

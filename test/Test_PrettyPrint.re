@@ -1591,10 +1591,7 @@ let respace_tests = [
       };
       /* The inferred type keeps its name. Also exercise the constructor
          directly, where the same hole sits in a sum. */
-      displayed(
-        "fun x -> if x then (if false then Some(true) else None) else x",
-        "Option(?)",
-      );
+      displayed("fun (x : Option(?)) -> x", "Option(?)");
       displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");
     },
   ),

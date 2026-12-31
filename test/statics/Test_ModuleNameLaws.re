@@ -590,7 +590,12 @@ let rebase = d => {
     });
   let via = path(d, "M") ++ "." ++ snd(leaf(d));
   let body =
-    fmt("{type M=%s; module M:?=true; let y:%s=%s}", rival, via, witness(d));
+    fmt(
+      "{type M=%s; module M:Any=true; let y:%s=%s}",
+      rival,
+      via,
+      witness(d),
+    );
   let get = x => fmt("(%s.y:%s)", x, ground(d));
   let local = get(body);
   let named = fmt("module Q=%s in %s", body, by(d, "Q", get));
@@ -1778,7 +1783,7 @@ let wider = d => {
   if (List.is_empty(check(outward).errors)) {
     fail(outward, "extra member visible");
   };
-  let project = client(fmt("((%s:?):{let h:Bool}).h", inner));
+  let project = client(fmt("((%s:Any):{let h:Bool}).h", inner));
   if (String.equal(value(clean(project)), "true")) {
     fail(project, "the dropped helper survived the cast");
   };
@@ -1813,7 +1818,7 @@ let recursive_hole = d => {
     source(
       hole,
       fmt(
-        "(({type T=R(%s);let x=1}:?):{type T=R(%s);let x:Int}).x",
+        "(({type T=R(%s);let x=1}:Any):{type T=R(%s);let x:Int}).x",
         ground(d),
         opposite(d),
       ),
@@ -1851,9 +1856,9 @@ let instantiated_hole = d => {
     let second = arg(second);
     let body =
       d.other_first
-        ? fmt("({type T=S(%s)}:?)==({type T=S(%s)}:?)", first, second)
+        ? fmt("({type T=S(%s)}:Any)==({type T=S(%s)}:Any)", first, second)
         : fmt(
-            "(({type T=S(%s);let x=1}:?):{type T=S(%s);let x:Int}).x",
+            "(({type T=S(%s);let x=1}:Any):{type T=S(%s);let x:Int}).x",
             first,
             second,
           );
@@ -1969,7 +1974,7 @@ let pending_selection = d => {
   let earlier = x ++ ";" ++ hole;
   let run = (~through=false, ~ready, items) => {
     let body = fmt("{%s;%s}", definition, items);
-    let rhs = through ? "(" ++ body ++ ":?)" : body;
+    let rhs = through ? "(" ++ body ++ ":Any)" : body;
     let prefix =
       fmt(
         "module A:%s=%s in ",

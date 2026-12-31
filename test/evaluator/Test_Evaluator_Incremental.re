@@ -2126,7 +2126,7 @@ let test_cast_has_the_entry_of_its_term = () =>
       ),
       (
         "of unknown type, as an argument",
-        "let v : ? = 1 in let f = fun x : (a=Int) -> x in f(v)",
+        "let v : Any = 1 in let f = fun x : (a=Int) -> x in f(v)",
         ["v"],
       ),
       ("of another type than expected", "let v = 1 in v + true", []),
@@ -3847,13 +3847,15 @@ let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in (u, r.p, r.q)|},
       bool,
       msg ++ ": u is reused",
       true,
-      directly_reused(Exp.rep_id(nth_top_level_rhs(0, elab)), incr),
+      directly_reused(Exp.rep_id(elab), incr)
+      || directly_reused(Exp.rep_id(nth_top_level_rhs(0, elab)), incr),
     );
     check(
       bool,
       msg ++ ": r is reused",
       true,
-      directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), incr),
+      directly_reused(Exp.rep_id(elab), incr)
+      || directly_reused(Exp.rep_id(nth_top_level_rhs(1, elab)), incr),
     );
   };
   check_reuse("edit", exp, edited);

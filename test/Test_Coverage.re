@@ -1118,7 +1118,7 @@ let foreign_ctr_redundancy_tests = {
       {|
 case (true, true)
   | (true, _) => 1
-  | ((1 : ?), true) => 2
+  | ((1 : Any), true) => 2
   | (false, _) => 3
   | {{{(_, _)}}} => 4
 end|},
@@ -1700,7 +1700,7 @@ let unknown_scrutinee_tests = {
     ),
     complete(
       "both constructors of the sum",
-      two ++ "let f = fun x -> case x | A => 3 | B => 4 end in f(2)",
+      two ++ "let f = fun (x : Any) -> case x | A => 3 | B => 4 end in f(2)",
     ),
     missing(
       "an ascribed constructor",
@@ -1742,11 +1742,11 @@ let unknown_scrutinee_tests = {
     /* At `?` a later arm can run after all cases of what the patterns say. */
     complete(
       "an arm after both Booleans is not redundant",
-      "let f = fun x -> case x | true => 1 | false => 2 | _ => 3 end in f(5)",
+      "let f = fun (x : Any) -> case x | true => 1 | false => 2 | _ => 3 end in f(5)",
     ),
     complete(
       "nor one after a pair",
-      "fun x -> case x | (a, b) => 1 | _ => 2 end",
+      "fun (x : Any) -> case x | (a, b) => 1 | _ => 2 end",
     ),
     missing(
       "a literal",
@@ -1772,7 +1772,7 @@ let unknown_scrutinee_tests = {
     missing("one Boolean", "fun x -> case x | true => 1 end", bool(false)),
     complete(
       "both Booleans, even when given an integer",
-      "let f = fun x -> case x | true => 1 | false => 2 end in f(5)",
+      "let f = fun (x : Any) -> case x | true => 1 | false => 2 end in f(5)",
     ),
     missing(
       "the empty list",
@@ -1860,7 +1860,7 @@ let unknown_scrutinee_tests = {
     ),
     complete(
       "labels in another order",
-      "fun x -> case x | (a=true, b=_) => 0 | (b=_, a=false) => 1 end",
+      "fun (x : Any) -> case x | (a=true, b=_) => 0 | (b=_, a=false) => 1 end",
     ),
     /* Only the place of a contradiction stays unknown. */
     missing(
@@ -1911,7 +1911,7 @@ let unknown_scrutinee_tests = {
     ),
     complete(
       "beside a contradiction",
-      "fun x -> case x | (3, true) => 0 | (true, _) => 1 | (_, true) => 2 | (_, false) => 3 end",
+      "fun (x : Any) -> case x | (3, true) => 0 | (true, _) => 1 | (_, true) => 2 | (_, false) => 3 end",
     ),
     missing(
       "a pair and no pair in the two branches of a Bool",
@@ -1936,15 +1936,15 @@ let unknown_scrutinee_tests = {
     ),
     complete(
       "an argument that stays",
-      "type T(a,b) = +A(a) +B(T(a,[b])) in fun x : T(?,Bool) -> case x | A(()) => 0 | B(A((_,_))) => 1 | B(B(_)) => 2 end",
+      "type T(a,b) = +A(a) +B(T(a,[b])) in fun x : T(Any,Bool) -> case x | A(()) => 0 | B(A((_,_))) => 1 | B(B(_)) => 2 end",
     ),
     complete(
       "an argument that grows",
-      "type Grow(a) = +A(a) +B(Grow([a])) in fun x : Grow(?) -> case x | A(()) => 0 | B(A([])) => 1 | B(A((_,_)::_)) => 2 | B(B(_)) => 3 end",
+      "type Grow(a) = +A(a) +B(Grow([a])) in fun x : Grow(Any) -> case x | A(()) => 0 | B(A([])) => 1 | B(A((_,_)::_)) => 2 | B(B(_)) => 3 end",
     ),
     complete(
       "an argument used twice",
-      "type D(a) = (a,a) in fun x : D(?) -> case x | ((),(_,_)) => 0 end",
+      "type D(a) = (a,a) in fun x : D(Any) -> case x | ((),(_,_)) => 0 end",
     ),
   ];
 };
@@ -2293,13 +2293,13 @@ let label_type_in_entry =
 let labeled_pattern_irredundant =
   no_errors_editor_parse(
     "A label against an unknown value: another label is not redundant",
-    "fun (x : ?) -> case x | (a=p) => 1 | (b=q) => 2 | _ => 3 end",
+    "fun (x : Any) -> case x | (a=p) => 1 | (b=q) => 2 | _ => 3 end",
   );
 
 let labeled_entry_irredundant =
   no_errors_editor_parse(
     "Labels against unknown entries: a later wildcard is not redundant",
-    "fun (x : (?, ?)) -> case x | (a=p, b=q) => p | _ => 0 end",
+    "fun (x : (Any, Any)) -> case x | (a=p, b=q) => p | _ => 0 end",
   );
 
 let exhaustive_strings_with_wilds =
@@ -2493,8 +2493,8 @@ let tests = (
       false,
     ),
     no_errors(
-      "Distinct tuples ascribed `?` in a Bool match",
-      "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
+      "Distinct tuples ascribed `Any` in a Bool match",
+      "case true | ((1, 2) : Any) => 1 | ((1, 3) : Any) => 2 | _ => 3 end",
     ),
     no_errors(
       "A hole alone can stand for a variant that reaches the wildcard",

@@ -96,7 +96,7 @@ module NegationChains = {
     ("use Nat in - - 1", [nat, nat], 2),
     /* An ascription's class is its annotation's, not its body's. */
     ("- - (1 : Float)", [float, float], 0),
-    ("- - (1.5 : ?)", [int, int], 0),
+    ("- - (1.5 : Any)", [int, int], 0),
     ("- (- 1 : Float)", [float, float], 0),
     /* A literal's class is the one it has under the use mode. */
     ("use Float in - - 5", [float, float], 0),
@@ -156,12 +156,12 @@ module NegationChains = {
       2 * depth - 1,
     ),
     (
-      chain("- (") ++ "1.5" ++ closed(" : ?)"),
+      chain("- (") ++ "1.5" ++ closed(" : Any)"),
       List.init(depth, ~f=_ => int),
       0,
     ),
     (
-      "fun f -> " ++ chain("- f(") ++ "1.5" ++ closed(")"),
+      "fun (f : Any) -> " ++ chain("- f(") ++ "1.5" ++ closed(")"),
       List.init(depth, ~f=_ => int),
       0,
     ),

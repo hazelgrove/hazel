@@ -765,8 +765,8 @@ let g = fun (y : T) -> y in
           /* N is expected to have the type of m, which is neither of the two
              definitions, and keeps what that says. */
           (
-            "type S(a) = + N + C((Int, ?)) + D(S(a)) in type T(a) = + N + C((?, Bool)) + D(T(a)) in let x : S(Int) = N in let z : T(Int) = N in let m = if true then x else z in case m :: [N] | _ :: h :: _ => let y : + N + C((Bool, Bool)) + D(?) = (h : ?) in y | _ => ? end",
-            "N:(N+C(Bool,Bool)+D(?))",
+            "type S(a) = + N + C((Int, Any)) + D(S(a)) in type T(a) = + N + C((Any, Bool)) + D(T(a)) in let x : S(Int) = N in let z : T(Int) = N in let m = if true then x else z in case m :: [N] | _ :: h :: _ => let y : + N + C((Bool, Bool)) + D(Any) = (h : Any) in y | _ => ? end",
+            "N:(N+C(Bool,Bool)+D(Any))",
           ),
         ],
         ~f=((src, value)) => {
@@ -781,20 +781,20 @@ let g = fun (y : T) -> y in
         },
       )
     ),
-    /* Each has an Int where a Bool comes in through `?`. No mark, so the cast to
+    /* Each has an Int where a Bool comes in through `Any`. No mark, so the cast to
        Int fails there and not the `+`. */
     test_case("a value has the type it is taken for", `Quick, () =>
       List.iter(
         [
-          "let f : poly a -> ? -> Option(a) = Some in case f@<Int>(true) | Some(n) => n + 1 | None => 0 end",
-          "let f : ? -> Option(Int) = Some@<Int> in case f(true) | Some(n) => n + 1 | None => 0 end",
-          "type Box = + Box(Int) in let f : ? -> Box = Box in case f(true) | Box(n) => n + 1 end",
-          "type P(a) = + Pair(a, Int) in let x = Pair@<Int>(true : ?, _)(1) in case x | Pair(n, _) => n + 1 end",
-          "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
-          "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
-          "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
-          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) -> x + 1 in let v : ? = (B(true) : S1) in f(v)",
-          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x -> x + 1) | W(f) => f(v) end",
+          "let f : poly a -> Any -> Option(a) = Some in case f@<Int>(true) | Some(n) => n + 1 | None => 0 end",
+          "let f : Any -> Option(Int) = Some@<Int> in case f(true) | Some(n) => n + 1 | None => 0 end",
+          "type Box = + Box(Int) in let f : Any -> Box = Box in case f(true) | Box(n) => n + 1 end",
+          "type P(a) = + Pair(a, Int) in let x = Pair@<Int>(true : Any, _)(1) in case x | Pair(n, _) => n + 1 end",
+          "type P = + Pair(Int, Int) in case Pair(true : Any, _)(1) | Pair(n, _) => n + 1 end",
+          "let v : [Any] = [0 : Any, true : Any] in case v | [0, x] => x + 1 | _ => 0 end",
+          "let v : [Any] = [0 : Any, true : Any] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : Any -> Int = fun B(x) -> x + 1 in let v : Any = (B(true) : S1) in f(v)",
+          "type W = + W(Int -> Int) in let v : Any = true in case W(fun x -> x + 1) | W(f) => f(v) end",
         ],
         ~f=src => {
           check(
@@ -943,16 +943,20 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> Option(Int):Bool -> Option(Int)",
+            /* Bool at the argument and Int at the result now conflict
+               on the inferred argument to Some. */
+            "Some:? -> Option(?):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
             "Some",
           ),
-          /* At `?` it was given a type, so this cast has failed. */
+          /* A whole definition keeps its schema. An explicitly
+             instantiated constructor behind Any cannot regain it. */
+          ("let x : ? = Some in let f : poly b -> b -> ? = x in f", "Some"),
           (
-            "let x : ? = Some in let f : poly b -> b -> ? = x in f",
-            "Some:(poly b -> b -> ?)",
+            "let x : Any = Some@<Int> in let f : poly b -> b -> Any = x in f",
+            "Some:(poly b -> b -> Any)",
           ),
           (
             "type L = + Nil + Cons(Int, L) in let x : ? = Cons in let f : (Int, L) -> (+ Nil + Cons(Int, L)) = x in f",
@@ -1013,11 +1017,11 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "let v : ? = (0, true) in let w : (a=Int, b=Bool) = v in w",
+            "let v : Any = (0, true) in let w : (a=Int, b=Bool) = v in w",
             "(0, true):(a=Int, b=Bool)",
           ),
           (
-            "type R = + Mk(a=Int, b=Bool) in let f : ? = Mk in f(1, true)",
+            "type R = + Mk(a=Int, b=Bool) in let f : Any = Mk in f(1, true)",
             "Mk((1, true):(a=Int, b=Bool))",
           ),
         ],
@@ -1083,15 +1087,15 @@ let g = fun (y : T) -> y in
             "K(\"hi\", 1)",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
+            "let f : poly ? -> Any = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
             "1",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
+            "let f : poly ? -> Any = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
             "1",
           ),
           (
-            "let f : poly ? -> ? = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
+            "let f : poly ? -> Any = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : Any = 1 in g@<String, Bool>(x)",
             "1 : String",
           ),
           (

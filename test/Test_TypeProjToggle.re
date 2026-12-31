@@ -206,7 +206,7 @@ let tests = (
         list(string),
         "clicking the mode glyph",
         ["⇐", "⇒", "⇓", "⇐"],
-        cycle_glyphs("let x : ? = 1 in x"),
+        cycle_glyphs("let x : Any = 1 in x"),
       )
     ),
     test_case("no expected type keeps the ⇒ and ⇓ cycle", `Quick, () =>

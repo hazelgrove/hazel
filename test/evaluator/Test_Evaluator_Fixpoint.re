@@ -267,7 +267,7 @@ let runs_in_labeled_pair = (name, binder) =>
     "let p : (a=Int, b=Int) = fix " ++ binder ++ " -> (a=1, b=2) in p.a + p.b",
   );
 
-/* Labels that are marked or empty are left out wherever `?` is expected of the
+/* Labels that are marked or empty are left out wherever `Any` is expected of the
    tuple they are in, so the fix has the value of its body as it is written. */
 let runs_where_open =
   List.cartesian_product(
@@ -282,26 +282,26 @@ let runs_where_open =
     [
       ("where nothing is expected", (b => b, e => "fix " ++ e)),
       (
-        "where ? is expected",
-        (b => b, e => "let p : ? = fix " ++ e ++ " in p"),
+        "where Any is expected",
+        (b => b, e => "let p : Any = fix " ++ e ++ " in p"),
       ),
       (
         "within a tuple",
         (
           b => "(" ++ b ++ ", 3)",
-          e => "let p : (?, Int) = fix " ++ e ++ " in p",
+          e => "let p : (Any, Int) = fix " ++ e ++ " in p",
         ),
       ),
       (
         "within a labeled entry",
         (
           b => "(a=" ++ b ++ ", b=3)",
-          e => "let p : (a=?, b=Int) = fix " ++ e ++ " in p",
+          e => "let p : (a=Any, b=Int) = fix " ++ e ++ " in p",
         ),
       ),
       (
         "within a list",
-        (b => "[" ++ b ++ "]", e => "let p : [?] = fix " ++ e ++ " in p"),
+        (b => "[" ++ b ++ "]", e => "let p : [Any] = fix " ++ e ++ " in p"),
       ),
     ],
   )
@@ -367,7 +367,7 @@ let tests = (
     runs(
       "names in another order than the whole",
       "1",
-      "case (fix ((y=f, x=g) : (x=?, y=?)) : ? -> (y=1, x=true)) | (p, q) => p end",
+      "case (fix ((y=f, x=g) : (x=Any, y=Any)) : Any -> (y=1, x=true)) | (p, q) => p end",
     ),
     runs(
       "the opposite order behind a ? from the expected type",
@@ -396,12 +396,12 @@ let tests = (
     runs(
       "a label where the expected type is open",
       "3",
-      "let p : (?, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
+      "let p : (Any, Int) = fix (a=x, y) -> (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
       "an empty label where the expected type is open",
       "3",
-      "let p : (?, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
+      "let p : (Any, Int) = fix (?=x, y) -> (1, 2) in let (u, v) = p in u + v",
     ),
     runs(
       "a good label beside repeated ones, where nothing is expected",
@@ -569,19 +569,22 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
       `Quick,
       () => {
         let f = "fun n -> if n == 0 then 0 else f(n - 1) in f";
-        fixpoint_as_written("let f : Int -> ? = " ++ f, "Int -> ?");
-        fixpoint_as_written("let (f : Int -> ?) = " ++ f, "Int -> ?");
+        fixpoint_as_written("let f : Int -> Any = " ++ f, "Int -> Any");
+        fixpoint_as_written("let (f : Int -> Any) = " ++ f, "Int -> Any");
         let both = "(fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in e";
         fixpoint_as_written(
-          "let (e : Int -> ?, o : Int -> Int) = " ++ both,
-          "(Int -> ?, Int -> Int)",
+          "let (e : Int -> Any, o : Int -> Int) = " ++ both,
+          "(Int -> Any, Int -> Int)",
         );
         fixpoint_as_written(
-          "let ((e : Int -> ?), o : ? -> Int) = " ++ both,
-          "(Int -> ?, ? -> Int)",
+          "let ((e : Int -> Any), o : Any -> Int) = " ++ both,
+          "(Int -> Any, Any -> Int)",
         );
         /* a projector on the binder changes nothing */
-        fixpoint_as_written("let ^^fold((f : Int -> ?)) = " ++ f, "Int -> ?");
+        fixpoint_as_written(
+          "let ^^fold((f : Int -> Any)) = " ++ f,
+          "Int -> Any",
+        );
       },
     ),
     /* A fixpoint types itself from its binder, so each unrolling must keep

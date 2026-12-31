@@ -1385,7 +1385,7 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
+        "(1, ^^fold((fun (x, y):(Int, Int):(Int, Int) -> x + y))(?:Int, _))",
         eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(

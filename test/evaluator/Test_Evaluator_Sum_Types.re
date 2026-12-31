@@ -145,7 +145,18 @@ let tests = (
                 ),
               )
             ),
-            empty_hole(),
+            asc(
+              empty_hole(),
+              Typ.(
+                sum([
+                  Variant(
+                    "B",
+                    ConstructorMap.empty_variant_ann,
+                    Some(unknown(Internal)),
+                  ),
+                ])
+              ),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let B : (+B(?)) = ? in ?")),
