@@ -81,28 +81,46 @@ let complete_cases = z =>
   )
   |> List.length;
 
-/* If deleting the leading delimiter reopens the block, only that line's
-   indentation may differ from the splice, and it must agree with Enter. */
-let restores_block_indent = (before, splice, after) =>
-  Option.exists(
-    LocalReformat.governing_lb(after),
-    ~f=id => {
-      let leading = seg =>
-        Id.Map.find(LeadingDelimiter.first_tokens(seg), id);
-      let seg = Zipper.unselect_and_zip(after);
-      switch (leading(Zipper.unselect_and_zip(before)), leading(seg)) {
-      | (Some(Some(_)), Some(None)) =>
-        let level = Indentation.level_of(~target_id=id, seg);
-        let adjusted =
-          LocalReformat.set_lb_indents(
-            Id.Map.of_list([(id, level)]),
-            splice,
-          );
-        String.equal(print(adjusted), text(after));
-      | _ => false
-      };
-    },
-  );
+/* In this corpus, removing a leading delimiter can restore
+   the block indent. Compare just that row with Format and every other
+   character with the splice, independently of the delimiter lookup. */
+let restores_block_indent = (before, splice, after) => {
+  let row = Zipper.Caret.point(CachedSyntax.init(after).measured, after).row;
+  let lines = String.split(~on='\n');
+  let at = s => List.nth(lines(s), row);
+  let formatted = Perform.reindent_zipper(after);
+  switch (at(text(before)), at(splice), at(text(formatted))) {
+  | (Some(old), Some(raw), Some(goal)) =>
+    let left = String.lstrip;
+    row > 0
+    && List.exists(
+         [
+           "|",
+           "=>",
+           ",",
+           "in",
+           "end",
+           "then",
+           "else",
+           "=",
+           "->",
+           ")",
+           "]",
+           "}",
+         ],
+         ~f=prefix =>
+         String.is_prefix(left(old), ~prefix)
+         && !String.is_prefix(left(raw), ~prefix)
+       )
+    && String.equal(left(raw), left(goal))
+    && String.equal(
+         List.mapi(lines(splice), ~f=(i, line) => i == row ? goal : line)
+         |> String.concat(~sep="\n"),
+         text(after),
+       );
+  | _ => false
+  };
+};
 
 /* A deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
@@ -137,13 +155,7 @@ let preceding_projector = (z: Zipper.t, a) =>
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
-  let expected =
-    selected
-      ? {
-        let splice = without_selection(z);
-        Some((splice, print(splice)));
-      }
-      : None;
+  let expected = selected ? Some(print(without_selection(z))) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
     let after = apply(a);
@@ -158,13 +170,12 @@ let faults = (z: Zipper.t) => {
       fault("projector_is_kept");
     } else {
       switch (expected) {
-      | Some((_, t)) when deletes_the_selection(t, after) => None
-      | Some((splice, _)) when restores_block_indent(z, splice, after) =>
-        None
-      | Some((_, t)) when indents_the_completed_case(z, t, after) =>
+      | Some(t) when deletes_the_selection(t, after) => None
+      | Some(splice) when restores_block_indent(z, splice, after) => None
+      | Some(t) when indents_the_completed_case(z, t, after) =>
         QuickAndSlow.reach(completed_case);
         None;
-      | Some((_, t)) =>
+      | Some(t) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",
@@ -205,7 +216,8 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=18,
+    ~quick=7,
+    ~parts=12,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",

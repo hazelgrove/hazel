@@ -14,44 +14,53 @@
  * keystroke. That includes a delimiter going away: typing `input` at the
  * start of a line makes `in` a delimiter for one keystroke, and the
  * line returns to the block's level when it becomes `inp`. With auto_reindent
- * off only the caret line moves. */
+ * off only the caret line is targeted. Comment rows follow their opening row. */
 
 /* The first token of a line, when it is a delimiter of a tile that
    started before it: (tile id, shard index). */
 type key = option((Id.t, int));
 
-let is_first_shard_delimiter = (t: Tile.t): bool =>
-  Tile.is_comma(t) || Indentation.is_rule_delimiter(t);
-
 let is_delimiter = (t: Tile.t, shard: int): bool =>
   switch (t.shards) {
   | [] => false
   | [first, ..._] when shard != first => true
-  | [_, ..._] => is_first_shard_delimiter(t)
+  | [_, ..._] => Tile.is_comma(t) || Indentation.is_rule_delimiter(t)
   };
 
 /* Each linebreak's line's first token (textual order through tiles:
    shard 0, child 0, shard 1, ...). Grout is not typed, so it is
    skipped; blank lines and lines starting with anything else map to
-   None. */
-let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
+   None. Record each opening line's indentation on the same walk. */
+let first_tokens = (~opening=(_, _) => (), seg: Segment.t): Id.Map.t(key) => {
+  let indent = ref(0);
+  let leading = ref(true);
   let map = ref(Id.Map.empty);
   let open_lb = ref(None);
-  let see = (k: key) =>
+  let see = (k: key) => {
+    leading := false;
     switch (open_lb^) {
     | Some(id) =>
       map := Id.Map.set(map^, ~key=id, ~data=k);
       open_lb := None;
     | None => ()
     };
+  };
   let piece = (p: Piece.t) =>
     switch (p) {
     | Secondary(w) when Secondary.is_linebreak(w) =>
       see(None);
       open_lb := Some(w.id);
-    | Secondary(w) when Secondary.is_space(w) => ()
-    | Grout(_)
-    | Tile(_) => ()
+      leading := true;
+      indent := 0;
+    | Secondary(w) when Secondary.is_space(w) =>
+      if (leading^) {
+        incr(indent);
+      }
+    | Grout(_) => ()
+    | Tile(t) =>
+      if (Tile.is_multidelimiter(t) || Tile.is_comma(t)) {
+        opening(t.id, indent^);
+      }
     | Secondary(_)
     | Projector(_) => see(None)
     };
@@ -59,7 +68,7 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
     ~piece,
     ~shard=
       (t, index) =>
-        if (Option.is_some(open_lb^)) {
+        if (leading^) {
           see(is_delimiter(t, index) ? Some((t.id, index)) : None);
         },
     seg,
@@ -140,6 +149,21 @@ type edit =
   | Paste
   | Completion;
 
+/* Backspace on inp forms in at the caret. Backspace on the y of
+   yin leaves both letters to the right, so it only exposes in. */
+let corrected = (z: Zipper.t, (id, index)) => {
+  let side: Util.Direction.t =
+    switch (z.caret) {
+    | Inner(_) => Right
+    | Outer => Left
+    };
+  switch (Zipper.generalized_neighbor(side, z)) {
+  | Some(Tile(t)) =>
+    Id.equal(id, t.id) && List.mem(t.shards, index, ~equal=Int.equal)
+  | _ => false
+  };
+};
+
 /* Share one level map with the optional completion reformat. Only the
    region trigger owns new lines in a paste; its first line often starts
    at a linebreak already in the buffer. Deletion can reopen a tile but
@@ -150,36 +174,35 @@ let after_edit =
     switch (edit) {
     | Completion
     | Paste => true
-    | Typing => touches_delimiter(before) || touches_delimiter(z)
-    | Deletion => touches_delimiter(before)
+    | Typing
+    | Deletion => touches_delimiter(before) || touches_delimiter(z)
     };
   if (!enabled && !check_leading) {
     z;
   } else {
     let before = Zipper.unselect_and_zip(before);
     let full = Zipper.unselect_and_zip(z);
+    let openings = ref(Id.Map.empty);
+    let opening = (id, indent) =>
+      if (!enabled) {
+        openings := Id.Map.set(openings^, ~key=id, ~data=indent);
+      };
     let changed =
       if (!check_leading) {
         Id.Map.empty;
       } else {
         let old = first_tokens(before);
-        first_tokens(full)
-        |> Id.Map.filteri(~f=(~key as lb, ~data as k) =>
-             switch (edit, k, Id.Map.find(old, lb)) {
-             | (Deletion, Some(_), Some(_) | None)
-             | (Paste, Some(_), None) => false
-             | (Typing | Paste | Completion, Some(_), was) =>
-               !Poly.equal(was, Some(k))
-             | (Typing | Deletion | Paste | Completion, None, Some(Some(_))) =>
-               true
-             | (
-                 Typing | Deletion | Paste | Completion,
-                 None,
-                 Some(None) | None,
-               ) =>
-               false
-             }
-           );
+        let current = first_tokens(~opening, full);
+        Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
+          switch (k, Id.Map.find(old, lb)) {
+          | (Some(_), None) when Poly.equal(edit, Paste) => false
+          | (Some(key), was) =>
+            !Poly.equal(was, Some(k))
+            && (!Poly.equal(edit, Deletion) || corrected(z, key))
+          | (None, Some(Some(_))) => true
+          | (None, Some(None) | None) => false
+          }
+        );
       };
     /* A newly completed form may pair with a closer many rows away. */
     let changed =
@@ -196,8 +219,16 @@ let after_edit =
        temporary indentation cannot be evidence of a sibling partition,
        even when the previous line was the opener itself. */
     let lost = Id.Map.filter(changed, ~f=Option.is_none);
+    let opening_indent = (id, level) =>
+      Id.Map.find(openings^, id) |> Option.value(~default=level);
     let levels =
-      lazy(Indentation.level_map(~ignore_indent=Id.Map.mem(lost), full));
+      lazy(
+        Indentation.level_map(
+          ~ignore_indent=Id.Map.mem(lost),
+          ~opening_indent,
+          full,
+        )
+      );
     let updated =
       LocalReformat.go_with_seg(
         ~before=LocalReformat.snapshot_seg(~enabled, before),

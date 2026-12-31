@@ -73,6 +73,8 @@ let unfinished = depth => {
   open QCheck.Gen;
   let gen = {
     let* (lines, _) = QCheck_Util.gen_block(~depth=int_bound(depth));
+    let* margin = oneof_list(["  ", "    ", ""]);
+    let lines = List.map(lines, ~f=line => margin ++ line);
     let* (row, line) =
       List.filter_mapi(lines, ~f=(i, line) =>
         switch (String.lstrip(line)) {

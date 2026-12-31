@@ -1279,6 +1279,87 @@ let first_expression = (~typed, ~expected, ~completed) =>
   );
 
 let pending_delimiter_tests = [
+  test_case(
+    "The caret line can start inside an earlier child",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x\n= ¦1 in x"),
+          [AdjustIndent(Right, Always)],
+        );
+      check(
+        string,
+        "indent the equals line",
+        "let x\n  = ¦1 in x",
+        printer(z),
+      );
+    },
+  ),
+  typed(
+    ~name="A fold before a closer owns the start of the line",
+    ~init="(\n    ^^fold(1)¦",
+    ~typed=")",
+    ~expected="(\n    ^^fold(1))¦",
+  ),
+  typed(
+    ~name="Match a manually indented opening bracket",
+    ~init="  (\n  ¦",
+    ~typed=")",
+    ~expected="  (?\n  )¦",
+  ),
+  typed(
+    ~name="A comma stays with manually indented elements",
+    ~init="  [\n    1\n    ¦",
+    ~typed=",",
+    ~expected="  [\n    1\n    ,¦?",
+  ),
+  test_case(
+    "Backspacing a keyword restores the line and comment",
+    `Quick,
+    () => {
+      let z = parse_with_caret("let x =\n  1\n  i¦ #a\n   b#");
+      let restored = perform(z, [Insert("n"), bsp]);
+      check(string, "back to i", printer(z), printer(restored));
+      check(
+        string,
+        "continue with it",
+        printer(perform(z, [Insert("t")])),
+        printer(perform(restored, [Insert("t")])),
+      );
+    },
+  ),
+  test_case(
+    "Backspace forming a keyword aligns it again",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          parse_with_caret("let x =\n  1¦"),
+          [
+            Insert("\n"),
+            Insert("i"),
+            Insert("n"),
+            Insert("p"),
+            bsp,
+            Insert(" "),
+            Insert("x"),
+          ],
+        );
+      check(string, "corrected in", "let x =\n  1\nin x¦", printer(z));
+    },
+  ),
+  test_case(
+    "Deleting the buffer discards clamped comment originals",
+    `Quick,
+    () => {
+      let z =
+        perform(parse_with_caret("let x =\n  i¦ #a\nb#"), [Insert("n")]);
+      check(int, "clamped", 1, List.length(z.clamped_comments));
+      let empty = perform(z, [Select(All), bsp]);
+      check(int, "discarded", 0, List.length(empty.clamped_comments));
+    },
+  ),
   /* Cyrus's example: the second Enter used to land at column 0, as if
      the pending `in` sat right after `+ A` */
   typed(
@@ -1901,76 +1982,6 @@ let pending_delimiter_tests = [
         "comment stays at left margin",
         "let x =\n  1\n  ~inp¦~ # a\nb #\nlet y =\n  2\nin?",
         printer(z3),
-      );
-    },
-  ),
-  test_case(
-    "is_first_shard_delimiter classifies every form family",
-    `Quick,
-    () => {
-      let mk = (~shards=[0], form) => {
-        Tile.id: Id.mk(),
-        form,
-        sort: Sort.Exp,
-        shards,
-        children: [],
-      };
-      check(
-        bool,
-        "Tok is not a first-shard delimiter",
-        false,
-        LeadingDelimiter.is_first_shard_delimiter(
-          mk(Language.FormId.Tok("x")),
-        ),
-      );
-      check(
-        bool,
-        "TokInfix is not a first-shard delimiter",
-        false,
-        LeadingDelimiter.is_first_shard_delimiter(
-          mk(Language.FormId.TokInfix("x")),
-        ),
-      );
-      List.iter(
-        Language.FormId.all_of_family,
-        ~f=fam => {
-          let label = Language.FormId.show_family(fam);
-          switch (fam) {
-          | Comma =>
-            check(
-              bool,
-              label,
-              true,
-              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
-            )
-          | Rule =>
-            check(
-              bool,
-              "incomplete Rule",
-              false,
-              LeadingDelimiter.is_first_shard_delimiter(
-                mk(~shards=[0], Compound(fam)),
-              ),
-            );
-            check(
-              bool,
-              "complete Rule",
-              true,
-              LeadingDelimiter.is_first_shard_delimiter(
-                mk(~shards=[0, 1], Compound(fam)),
-              ),
-            );
-          /* Every other FormId.family (including future non-separator forms)
-             must return false as a first shard; the two predicates above recognize only separators. */
-          | _ =>
-            check(
-              bool,
-              label,
-              false,
-              LeadingDelimiter.is_first_shard_delimiter(mk(Compound(fam))),
-            )
-          };
-        },
       );
     },
   ),

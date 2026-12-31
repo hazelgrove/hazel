@@ -248,6 +248,7 @@ let rec go =
           ~not_top,
           ~pending_close=false,
           ~pending=Id.Set.empty,
+          ~opening_indent=(_, level) => level,
           ~ignore_indent=?,
           ~target_id: option(Id.t)=?,
           ~into=Id.Map.empty,
@@ -277,6 +278,7 @@ let rec go =
           ~not_top,
           ~pending_close=pending_close || not_top && i < last,
           ~pending,
+          ~opening_indent,
           ~ignore_indent?,
           ~target_id?,
           ~into,
@@ -296,6 +298,7 @@ and go_part =
       ~not_top,
       ~pending_close,
       ~pending,
+      ~opening_indent,
       ~ignore_indent=?,
       ~target_id=?,
       ~into,
@@ -402,8 +405,11 @@ and go_part =
               | (None | Some(_), Some(_)) when Option.is_none(effective_next) =>
                 not_top || pending_close ? level : base
               | (_, Some(p)) when Piece.is_infix_delimiter_op_prefix(p) =>
-                /* Special case for kw prefixes */
-                base
+                /* Backspacing a keyword resumes the running level. A
+                   prefix after an indented body stays inside it, while
+                   en after flush case rules stays with those rules. */
+                Option.exists(ignore_indent, ~f=lost => lost(w.id))
+                  ? level : base
               /* Continuation lines in children: with content before and
                * after the linebreak, use child indentation. Only fires
                * after Format (at typing time next is unknown). max, not
@@ -439,6 +445,8 @@ and go_part =
               next_boundary := Some(blank ? base + 2 : level);
             | _ => ()
             };
+            /* Local edits leave the opener where the user put it. */
+            let opening = opening_indent(t.id, level);
             switch (target_id) {
             | Some(_) =>
               /* target mode: just recurse, don't accumulate */
@@ -450,9 +458,10 @@ and go_part =
                         ~not_top=true,
                         ~pending_close,
                         ~pending,
+                        ~opening_indent,
                         ~ignore_indent?,
                         ~target_id?,
-                        level,
+                        opening,
                         child,
                       ),
                     ),
@@ -468,9 +477,10 @@ and go_part =
                         ~not_top=true,
                         ~pending_close,
                         ~pending,
+                        ~opening_indent,
                         ~ignore_indent?,
                         ~into,
-                        level,
+                        opening,
                         child,
                       ),
                   ~init=map,
@@ -487,8 +497,9 @@ and go_part =
   (map, next_boundary^);
 };
 
-let level_map = (~ignore_indent=?, seg: Segment.t): Id.Map.t(int) =>
-  go(~not_top=false, ~ignore_indent?, 0, seg);
+let level_map =
+    (~ignore_indent=?, ~opening_indent=?, seg: Segment.t): Id.Map.t(int) =>
+  go(~not_top=false, ~ignore_indent?, ~opening_indent?, 0, seg);
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */

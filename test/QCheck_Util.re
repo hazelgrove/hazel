@@ -793,15 +793,12 @@ let gen_block = (~depth) => {
         ),
       ),
     ]);
-  let+ outer =
-    list_size(
-      depth,
-      oneof_list([
-        ("(", [")"]),
-        ("[", ["]"]),
-        ("case 1 | _ =>", ["end"]),
-        ("fun x ->", []),
-      ]),
-    );
-  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + 3);
+  let frames = [("(", [")"]), ("[", ["]"]), ("case 1 | _ =>", ["end"])];
+  let* (inner, last) =
+    oneof([
+      pure((inner, 3)),
+      map(frame => (nest(frame, ["1"]), 1), oneof_list(frames)),
+    ]);
+  let+ outer = list_size(depth, oneof_list([("fun x ->", []), ...frames]));
+  (List.fold_right(outer, ~init=inner, ~f=nest), List.length(outer) + last);
 };

@@ -964,6 +964,21 @@ let settle =
   };
 };
 
+/* Saved rows belong only to live multiline comments. Any replacement
+   can remove one, even when no delimiter moves on this edit. */
+let prune_comments = (a, z: Zipper.t) =>
+  switch (z.clamped_comments) {
+  | [] => z
+  | _ when !Action.is_edit(a) => z
+  | saved =>
+    let live = Indentation.comment_columns(Zipper.unselect_and_zip(z));
+    {
+      ...z,
+      clamped_comments:
+        List.filter(saved, ~f=((id, _, _)) => Id.Map.mem(live, id)),
+    };
+  };
+
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
@@ -983,5 +998,6 @@ let go =
   |> Result.map(~f=((z', grout_id)) =>
        settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
        |> reformat
+       |> prune_comments(a)
      );
 };
