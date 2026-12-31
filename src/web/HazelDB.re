@@ -230,7 +230,7 @@ let with_import = (~failed, ~finished, write) =>
     switch (result, batch.writes) {
     | (Error(_), _) => failed() /* No requests have been submitted yet. */
     | (Ok (), []) => finished()
-    | (Ok (), writes) =>
+    | (Ok (), [_, ..._] as writes) =>
       run_writes(~failed, ~finished, ~timeout_ms=15000., List.rev(writes))
     };
   };
