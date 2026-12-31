@@ -608,7 +608,8 @@ let head: (Ctx.t, t) => t;
 /* A parameter and a hidden member can themselves take type arguments.
    Only these rigid heads retain the groups of arguments. A hidden type
    carries its path (P.T), or its reference inside a closed signature.
-   Definition unfolds rec on the way to a head. */
+   TypTuple groups arguments of a single application, distinct from a
+   product supplied as one argument. Definition unfolds rec on the way to a head. */
 module View: {
   type nonrec t =
     | Unknown(TermBase.type_provenance)
@@ -622,6 +623,7 @@ module View: {
     | TypAbs(TPat.t, t)
     | Poly(TPat.t, t)
     | Sig(TermBase.signature)
+    | TypTuple(list(t))
     | Variable(TyVar.t, list(t))
     | Hidden(t, list(t));
 };

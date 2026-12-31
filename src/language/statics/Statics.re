@@ -3634,6 +3634,7 @@ and uexp_to_info_map_core =
             )
           | Atom(_)
           | DrvQuoteTy(_)
+          | TypTuple(_)
           | Variable(_)
           | List(_)
           | Arrow(_)
@@ -3663,6 +3664,7 @@ and uexp_to_info_map_core =
           );
         | Atom(_)
         | DrvQuoteTy(_)
+        | TypTuple(_)
         | Variable(_)
         | Arrow(_)
         | Sum(_)
@@ -4717,6 +4719,7 @@ and uexp_to_info_map_core =
         | Atom(Bool | String)
         | Unknown(_)
         | DrvQuoteTy(_)
+        | TypTuple(_)
         | Variable(_)
         | List(_)
         | Arrow(_)

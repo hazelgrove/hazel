@@ -298,6 +298,33 @@ let classification_tests = [
 ];
 
 let law_tests = [
+  test_case(
+    "a type argument group is neither a hole nor a product",
+    `Quick,
+    () => {
+      let args = [int_(), bool_()];
+      let group = t(TypTuple(args));
+      let (ctx, alias) = through_alias(group);
+      check(
+        bool,
+        "known arguments",
+        false,
+        Typ.is_unknown(Ctx.empty, group),
+      );
+      check(
+        bool,
+        "product classification",
+        true,
+        Poly.equal(Typ.tuple_type(Ctx.empty, group), Typ.NoTuple),
+      );
+      check(
+        bool,
+        "arguments and their annotations through a name",
+        true,
+        Poly.equal(Typ.view(ctx, alias), Typ.View.TypTuple(args)),
+      );
+    },
+  ),
   test_case("an unbound name remains a variable", `Quick, () =>
     switch (Typ.view(Ctx.empty, var("free"))) {
     | Variable(x, []) =>

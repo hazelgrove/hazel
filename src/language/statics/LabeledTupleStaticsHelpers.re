@@ -62,6 +62,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
+  | TypTuple(_)
   | Variable(_)
   | List(_)
   | Arrow(_)
@@ -142,6 +143,7 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
           | Variant(_, _, None)
           | BadEntry(_) => false,
       )
+    | TypTuple(args) => List.exists(args, ~f=go)
     | Variable(_, args)
     | Hidden(_, args) =>
       Option.exists(List.last(args), ~f=arg =>
@@ -163,6 +165,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   switch (Typ.view(ctx, ty)) {
   | Atom(_)
   | DrvQuoteTy(_)
+  | TypTuple(_)
   | Variable(_)
   | List(_)
   | Arrow(_)
@@ -189,6 +192,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
+  | TypTuple(_)
   | Variable(_)
   | List(_)
   | Arrow(_)
@@ -567,6 +571,7 @@ let shape_mismatch_message =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
+    | TypTuple(_)
     | Variable(_)
     | List(_)
     | Arrow(_)
@@ -720,6 +725,7 @@ let repeats_explain_misfit =
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
+    | TypTuple(_)
     | Variable(_)
     | List(_)
     | Arrow(_)

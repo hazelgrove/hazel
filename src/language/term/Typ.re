@@ -22,6 +22,7 @@ module View = {
     | TypAbs(TPat.t, t)
     | Poly(TPat.t, t)
     | Sig(TermBase.signature)
+    | TypTuple(list(t))
     | Variable(TyVar.t, list(t))
     | Hidden(t, list(t));
 };
@@ -84,6 +85,14 @@ let view = (ctx, ty): View.t =>
   | _ =>
     let (s, seen) = look(ctx, ty);
     switch (seen.head) {
+    /* Part treats an argument group in isolation as an empty hole. Statics
+       also records the group itself. Read it back where reduction stopped,
+       so naming or enclosing it in parentheses preserves its arguments. */
+    | Unknown(Hole(EmptyHole) as p) =>
+      switch (TypDeferral.group(read_head(s, seen))) {
+      | Some(args) => TypTuple(args)
+      | None => Unknown(p)
+      }
     | Unknown(p) => Unknown(p)
     | Variable(_)
     | Hidden(_)
@@ -114,6 +123,7 @@ let is_unknown = (ctx, ty) =>
   | TypAbs(_)
   | Poly(_)
   | Sig(_)
+  | TypTuple(_)
   | Variable(_)
   | Hidden(_) => false
   };
@@ -131,6 +141,7 @@ let is_arrow = (ctx, ty) =>
   | TypAbs(_)
   | Poly(_)
   | Sig(_)
+  | TypTuple(_)
   | Variable(_)
   | Hidden(_) => false
   };
@@ -148,6 +159,7 @@ let tuple_type = (ctx, ty) =>
   | TypAbs(_)
   | Poly(_)
   | Sig(_)
+  | TypTuple(_)
   | Variable(_)
   | Hidden(_) => NoTuple
   };

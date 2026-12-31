@@ -990,6 +990,7 @@ let judged = (info: Info.typ) => {
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
   !Typ.has_unknown(Typ.head(info.ctx, t))
+  && !Typ.is_unknown(info.ctx, t)
   && !Typ.has_unknown(Typ.normalize(info.ctx, t))
   || says(info, "reduced to a type containing ?");
 };

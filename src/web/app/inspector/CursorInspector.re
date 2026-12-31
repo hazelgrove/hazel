@@ -674,6 +674,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       ]
     | Atom(_)
     | DrvQuoteTy(_)
+    | TypTuple(_)
     | Variable(_)
     | List(_)
     | Arrow(_)
