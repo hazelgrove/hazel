@@ -288,6 +288,20 @@ let tests = (
         ]);
       },
     ),
+    /* The meet of the two `G` in `F` calls the meet of the two `F` around it. Beside
+       these it is asked again, where nothing has that name. */
+    test_case(
+      "a meet inside another, and beside it",
+      `Quick,
+      () => {
+        let both = (x, y) => {
+          let g = f => Rec("G", List(Prod([x, y, f])));
+          let f = Rec("F", Prod([y, x, g(Var("F"))]));
+          Prod([f, g(f), f]);
+        };
+        check_all([(both(Hole, int), both(int, Hole))]);
+      },
+    ),
     /* Three functions defined by each other, of arguments that swap. The limit
        on work has to end it, or it is decided. */
     test_case(

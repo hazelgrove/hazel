@@ -6035,6 +6035,10 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    the signature hides stays hidden. */
 let meet_of =
     (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t): t => {
+  /* The meets that speak of none that was being made around them, by their questions,
+     each with the two types. Two that are written alike, by the same names, have the
+     same one wherever they are. */
+  let made_before = Hashtbl.create((module String));
   let of_branches =
     Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
   let is = (judgment, ctx, a, b) =>
@@ -6167,11 +6171,20 @@ let meet_of =
         let args = List.map(names, ~f=x => Var(x) |> temp);
         TypParamAp(fn, argument_group(args)) |> temp;
       };
-    switch (List.find(making, ~f=comes_back)) {
-    | Some(it) =>
+    let before =
+      Hashtbl.find_multi(made_before, question)
+      |> List.find_map(~f=((others, x, y, ty)) =>
+           List.equal(Definition.equal_needed, others, names)
+           && fast_equal_with_annotations(a, x)
+           && fast_equal_with_annotations(b, y)
+             ? Some(ty) : None
+         );
+    switch (List.find(making, ~f=comes_back), before) {
+    | (Some(it), _) =>
       it.came_back = true;
       at_names(Var(it.name) |> temp, it, names);
-    | None =>
+    | (None, Some(ty)) => ty
+    | (None, None) =>
       let own_name =
         List.find_map([a, b], ~f=ty =>
           switch (term_of(fst(head_and_args(ty)))) {
@@ -6197,15 +6210,26 @@ let meet_of =
           a,
           b,
         );
-      if (!it.came_back) {
-        ty;
-      } else {
-        let params =
-          List.filter(names, ~f=is_bound_in(bound))
-          |> List.filter_map(~f=name)
-          |> List.map(~f=x => (Var(x): TPat.term) |> TPat.temp);
-        at_names(Rec(tp, type_function(params, ty)) |> temp, it, names);
+      let ty =
+        if (!it.came_back) {
+          ty;
+        } else {
+          let params =
+            List.filter(names, ~f=is_bound_in(bound))
+            |> List.filter_map(~f=name)
+            |> List.map(~f=x => (Var(x): TPat.term) |> TPat.temp);
+          at_names(Rec(tp, type_function(params, ty)) |> temp, it, names);
+        };
+      let is_free = ({ name, _ }: making) =>
+        List.mem(free_vars(ty), name, ~equal=TyVar.equal);
+      if (!List.exists(making, ~f=is_free)) {
+        Hashtbl.add_multi(
+          made_before,
+          ~key=question,
+          ~data=(names, a, b, ty),
+        );
       };
+      ty;
     };
   }
   and by_heads = (~making, ~bound, ctx, a, b) => {
