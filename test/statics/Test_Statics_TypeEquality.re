@@ -2006,9 +2006,9 @@ let tests = {
         "errors",
         0,
         "type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)"
-        |> parse_exp
-        |> statics
-        |> errors
+        |> Test_Statics_Prelude.parse_exp
+        |> Test_Statics_Prelude.statics
+        |> Test_Statics_Prelude.errors
         |> List.length,
       )
     ),
