@@ -1715,11 +1715,18 @@ let import_independent_exercises =
     let code = Haz3lcore.Id.to_string(key);
     let proof =
       Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
+    let theorem = Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Theorem)));
+    /* A bad theorem id fails in Id.t_of_sexp, outside Sexplib's own
+       conversion errors. The exercise key itself is valid. */
+    let result = "((stepper ())(theorems ((thm_map ((bad ((stepper_view ((root ((step_kind (MissingStep ())) (next_step ()))))))))))))";
     let data =
       Printf.sprintf(
-        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PCode ((editors ())(prompt %s)))))))",
+        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PTheorem ((lemmas_result %s)(theorem %s)))) (%s (PCode ((editors ())(prompt %s)))))))",
         code,
         proof,
+        theorem,
+        result,
+        result,
         code,
         mark,
       );

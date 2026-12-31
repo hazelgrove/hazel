@@ -302,12 +302,11 @@ module Store = {
   };
 
   let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
-    /* Each exercise has its own store entry. A value that no longer
-       decodes must leave the other exercises and modes importable. */
+    /* A nested decoder such as Id.t_of_sexp can raise its own exception.
+       Limit recovery to decoding one value so other entries still load. */
     let decode = sexp =>
-      try(Some(Model.persistent_exercise_of_sexp(sexp))) {
-      | Sexplib.Conv.Of_sexp_error(_) => None
-      };
+      Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
+      |> Result.ok;
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> Model.entries_of_sexp(decode);
     StoreExerciseKey.save(exercise_export.cur_exercise);
