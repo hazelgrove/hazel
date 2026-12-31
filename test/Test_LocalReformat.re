@@ -164,6 +164,17 @@ let paste_tests = [
     },
   ),
   test_case(
+    "pasting an unfinished child and both closers keeps the outer closer flush",
+    `Quick,
+    () =>
+    check(
+      string,
+      "the inner let only affects its own rows",
+      "(\n  (\n    let y =\n    1)\n)",
+      run([Action.Paste("(\n("), Action.Paste("\nlet y =\n1)\n)")]),
+    )
+  ),
+  test_case(
     "a copied fragment's absolute indentation is re-derived on paste",
     `Quick,
     () => {

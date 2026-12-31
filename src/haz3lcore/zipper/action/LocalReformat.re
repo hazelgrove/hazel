@@ -152,8 +152,7 @@ let follow_pasted_comments =
 
 /* Settled lines take their canonical indentation. For incomplete syntax
    shift all rows equally, anchored at the first, unless a row would
-   have to clamp to zero. Record absolute columns against the original
-   text so overlapping regions cannot add their shifts together. */
+   have to clamp to zero. Targets are absolute columns. */
 let target_columns = (~levels, ~region, targets, rows) =>
   switch (rows) {
   | [] => targets
@@ -170,8 +169,7 @@ let target_columns = (~levels, ~region, targets, rows) =>
         ~init=targets,
         ~f=(acc, (id, n)) => {
           let target = settled ? canonical(id, n) : n + shift;
-          target == n
-            ? Id.Map.remove(acc, id) : Id.Map.set(acc, ~key=id, ~data=target);
+          target == n ? acc : Id.Map.set(acc, ~key=id, ~data=target);
         },
       );
     };
@@ -213,17 +211,29 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
       z;
     } else {
       let levels = lazy(Indentation.level_map(full));
-      /* find_tiles visits parents first. A newly completed inner
-         child owns its rows, even when its required shift is zero. */
+      /* A nested completion owns both its rows and any unfinished
+         syntax in them. That syntax cannot prevent the outer closing
+         line from taking its own canonical indentation. */
+      let owned =
+        Id.Map.length(completed) == 1
+          ? Fn.id
+          : Segment.map_deep(
+              List.filter(~f=p => !Id.Map.mem(completed, Piece.id(p))),
+            );
       find_tiles(completed, full)
       |> List.fold_left(~init=Id.Map.empty, ~f=(acc, t: Tile.t) =>
-           List.fold_left(t.children, ~init=acc, ~f=(acc, child) =>
-             target_columns(
-               ~levels,
-               ~region=child,
-               acc,
-               collect_lb_indents(child),
-             )
+           List.fold_left(
+             t.children,
+             ~init=acc,
+             ~f=(acc, child) => {
+               let child = owned(child);
+               target_columns(
+                 ~levels,
+                 ~region=child,
+                 acc,
+                 collect_lb_indents(child),
+               );
+             },
            )
          )
       |> apply_targets(z);
