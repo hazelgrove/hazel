@@ -1,5 +1,6 @@
 open Alcotest;
 open Web;
+module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* settings saved before the settings panel existed lack its fold state:
    they still load, with Stepper and Developer folded */
@@ -42,7 +43,89 @@ let old_blob = () => {
   );
 };
 
+let waiting_row_aria_description = () => {
+  let globals = Globals.Model.init(~settings=Settings.Model.init, ());
+  let attr = (node: H.t, key: string): option(string) =>
+    switch (node) {
+    | H.Element({ attributes, _ }) =>
+      List.Assoc.find(attributes, ~equal=String.equal, key)
+    | H.Text(_)
+    | H.Widget => fail("expected a toggle button element")
+    };
+  let waiting_row =
+    NutMenu.toggle(
+      ~needs=[("Types", false)],
+      "Evaluation",
+      true,
+      Dynamics,
+      "Evaluate the program and enable probes",
+    );
+  let waiting_el =
+    SettingsPanel.row_view(~globals, waiting_row) |> H.unsafe_convert_exn;
+  let expected_note = NutMenu.waiting_note(["Types"]);
+  check(bool, "there is a note", true, Option.is_some(expected_note));
+  check(
+    bool,
+    "has waiting class",
+    true,
+    H.has_class(waiting_el, ~cls="waiting"),
+  );
+  check(
+    option(string),
+    "aria-checked stays true",
+    Some("true"),
+    attr(waiting_el, "aria-checked"),
+  );
+  check(
+    option(string),
+    "title has waiting note",
+    expected_note,
+    attr(waiting_el, "title"),
+  );
+  check(
+    option(string),
+    "aria-description has waiting note",
+    expected_note,
+    attr(waiting_el, "aria-description"),
+  );
+  let active_row =
+    NutMenu.toggle(
+      ~needs=[("Types", true)],
+      "Evaluation",
+      true,
+      Dynamics,
+      "Evaluate the program and enable probes",
+    );
+  let active_el =
+    SettingsPanel.row_view(~globals, active_row) |> H.unsafe_convert_exn;
+  check(
+    bool,
+    "active row has no waiting class",
+    false,
+    H.has_class(active_el, ~cls="waiting"),
+  );
+  check(
+    option(string),
+    "active row has no title",
+    None,
+    attr(active_el, "title"),
+  );
+  check(
+    option(string),
+    "active row has no aria-description",
+    None,
+    attr(active_el, "aria-description"),
+  );
+};
+
 let tests = (
   "SettingsPanel",
-  [test_case("settings saved before the panel load", `Quick, old_blob)],
+  [
+    test_case("settings saved before the panel load", `Quick, old_blob),
+    test_case(
+      "row_view: waiting toggle sets aria-description and title",
+      `Quick,
+      waiting_row_aria_description,
+    ),
+  ],
 );

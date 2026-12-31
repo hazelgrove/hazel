@@ -204,6 +204,7 @@ let suites =
     @ Test_BrowserCheck.tests
     @ Test_LoadTimeline.tests
     @ [
+      Test_Settings.tests,
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,
       Test_LineNumbers.tests,
