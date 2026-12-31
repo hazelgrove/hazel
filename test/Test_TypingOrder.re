@@ -908,6 +908,7 @@ let text_after = (text, edit): string => {
   | Wrap(from, until, c) =>
     text |> insert(closing(c), until) |> insert(c, from)
   | Cut(from, until) => without(text, from, until)
+  | Over(Pasted, _, _, "") => text
   | Over(entry, from, until, s) =>
     /* A quote typed over a selection goes around it. */
     let s =
@@ -1446,6 +1447,7 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     | Type(at, s) => Some(i < at ? i : i + String.length(s))
     | Cut(from, until) =>
       i < from ? Some(i) : i >= until ? Some(i - (until - from)) : None
+    | Over(Pasted, _, _, "") => Some(i)
     | Over(_, from, until, s) =>
       i < from
         ? Some(i)
@@ -2290,6 +2292,64 @@ let edit_digit_reads_whole = ((text, i, digit)) => {
   && check(Key(i, Right), deleted)
   && check(Over(Typed, i, i + 1, digit), replaced)
   && check(Over(Pasted, i, i + 1, digit), replaced);
+};
+
+/* A clipboard without text leaves the selection and caret where they were. */
+let empty_paste_keeps_selection = z =>
+  switch (Test_Editing.perform_one(Paste(""), z)) {
+  | Error(CantPaste) => true
+  | Error(other) =>
+    QCheck.Test.fail_reportf(
+      "empty_paste_keeps_selection: %s",
+      Action.Failure.show(other),
+    )
+  | Ok(_) =>
+    QCheck.Test.fail_report("empty_paste_keeps_selection: paste succeeded")
+  };
+
+/* A clipboard of spaces replaces exactly the selection, even inside a token. */
+let spaces_replace_selection = (text, i, n, spaces, z) => {
+  let after = perform(z, Paste(Parser.prepare_clipboard(z, spaces)));
+  let expected = text_after(text, Over(Pasted, i, i + n, spaces));
+  let got = print(Zipper.unselect_and_zip(after));
+  String.equal(expected, got)
+  && offset(after) == i
+  + String.length(spaces)
+  && Selection.is_empty(after.selection)
+  || QCheck.Test.fail_reportf(
+       "spaces_replace_selection: expected %S, got %s",
+       expected,
+       Test_Editing.printer(after),
+     );
+};
+
+let blank_clipboards = {
+  let gen = {
+    open QCheck.Gen;
+    let* (text, i, _) = digit_in_definition;
+    let+ n = int_range(1, 3);
+    (text, i, String.make(n, ' '));
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=40,
+    "empty paste keeps the selection and spaces replace it",
+    QCheck.make(gen, ~print=((text, i, spaces)) =>
+      Printf.sprintf("%S at %d in %s", spaces, i, text)
+    ),
+    ((text, i, spaces)) => {
+      let caret = enter(Typed, Zipper.init(), text) |> move_to(i);
+      let range = select_until(i, i + 1, caret);
+      Alcotest.(check(string))(
+        "selected digit",
+        String.sub(text, ~pos=i, ~len=1),
+        selected(range),
+      );
+      empty_paste_keeps_selection(range)
+      && spaces_replace_selection(text, i, 1, spaces, range)
+      && spaces_replace_selection(text, i, 0, spaces, caret);
+    },
+  );
 };
 
 let digit_edits =
@@ -6092,7 +6152,7 @@ let tests = [
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),
-  ("Typing Order: Paste", open_quotes @ cached_copy),
+  ("Typing Order: Paste", blank_clipboards @ open_quotes @ cached_copy),
   (
     "Typing Order: Touching Symbols",
     List.map(touching_symbols, ~f=has_value(~typed=true))
