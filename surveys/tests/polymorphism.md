@@ -1,0 +1,80 @@
+# Polymorphism and recursive types
+
+## For the maintainer
+
+* Try joining `poly a,b -> b -> ?` with `poly b,? -> ? -> Int`. The first slot can take the name b. The second still needs its own name. The random comparison prints **every** pair of named binders as p,q. It cannot ask what happens to the second b. Even a successful check of consistency would tell us nothing about where the b in the answer points.
+* At `type T(a,b,c) = + N in (N : T(Int,Bool,String))` the result N cannot tell us which arguments were inserted. Some examples look only for an application. Comparing the result of evaluation, even against the written version, lets a wrong unused argument through.
+* Substituting b for a in `rec b -> (a,b)` must leave one b free. TypForms **runs** substitutions over its list of forms but discards several of the answers. A generator of closed programs can go through many shadows without ever handing the evaluator a free variable equal to one of the binders it crosses. Names there have sites.
+* A test of an implication can see few examples of its conclusion. Read the counts below before taking a green run for evidence about displaying a quantifier, wrapping a definition or replacing a type by a hole.
+
+## What would settle the question
+
+Renaming a bound type, writing out an insertion and unfolding a recursive type one step should all preserve what the program means, including which occurrences are bound and where the checker reports errors.
+
+I read the following paths at origin/finish/modules-end 571fd233fa. Names below group functions by the decision they share. The examples in this index describe how to tell, not a claim to have run every example. Counts and experiments are separate. I kept out of the module, signature, proof, long program and unfinished program printing work.
+
+### Names and applications
+
+* TermBase.TPat.tyvar_of_utpat, binders_of and tyvars_of look through parentheses, count slots including holes and collect just the names. TPat.rename preserves the binder id and parentheses. binds_any_number accepts a single missing name. duplicate_binders reports a repeated name in a group. Statics.TypeFunctions checks that `poly ?,?` takes two, `poly ?` any number, and that duplicate a's have marks on both.
+* TyVar.named_at, equal, compare and fresh distinguish a spelling, a binding site and a fresh name. TypWalk.parts, map_parts, types_in, free_vars_by, first_uses, free_vars and mentioned_vars determine what can be captured. A binder removes its own names. A use as an operator is different from a type argument when quantifying. A constructor's name is never its payload. TypWalk.visit, under and once_in_term must reuse a result only under the same bindings. TypWalk tests count visits. AlphaRenaming generates two names per binder and prints uses by the same choice of side.
+* Typ.avoid_capture must avoid names in the argument, body and sibling slots as each changes. subst stops at a shadow. subst_many takes all arguments in the old scope. Typ.normalize tests a swap against a literal expected pair. TypForms checks the parallel DHExp.ty_subst_many against a written result with the first fresh candidate already bound. DHExp.ty_subst, embedded_ty_vars and the constructor expression and pattern maps must include stored types. Transition's TypAp leaves closed environments alone. The stepper name test checks marks after each first available step, failing at 1000. Stopping with no offered step does not prove it got a value.
+* Typ.shadows, bind_apart and under_binder extend the context without capturing an outside alias. shared_binder and shared_binders put both bodies under common names for meet_of, StaticsBase and MisfitAscription. A permutation must preserve positions even beside a hole. Checking equality of renamed inputs alone never examines that result.
+* TypDeferral.is_deferral sees through a projector but parentheses around an underscore end the slot. group, slots and map_slots distinguish `T((a,b))` from `T(a,b)`. mentioned, expand and expand_ap turn deferred slots into fresh parameters in order. Typ.beta checks arity and substitutes, including through wrappers. headed_by_abs and apply_written_abs expose applications for names on display. DeferredTypAp compares partially applied families with the written abstraction and checks argument errors. Equality.semantic itself expands deferrals so it is not an independent expansion oracle.
+* TypeDecl.bind_in_def, resolve_in, close_recursive, close_in, annotation and read establish alias and parameter scope. Kinding.judge_form, recursive_body_in, as_proper, at_unknown_args, kind_of_typ and erase_kind_errors decide where a function kind is allowed and which misuse turns into an unknown. TypeFunctions checks a rejected function as a type and no cascade from a bad argument. Statics' TypAp and DHExp.type_args must agree on slot count. On a mismatch the checker marks it and hides the result and evaluation substitutes unknowns. ElabTypes reads the elaborated application but calls the very same type_args and subst_many.
+
+### What was left out
+
+* ImplicitQuantification.quantifiable, is_free and free_tvars choose unbound lower-case names in first-use order. pat_annotations, annotated, fun_of, fun_signature, returned and bound_here choose the annotation or the function header. mk_tpat, quantify_annotation and quantify_pat give inserted binders reproducible ids. The paired generator computes its own variable order. Compare both marks and the types of names at `let f : z -> a -> z = fun x -> fun y -> x in f@<Int,Bool>`.
+* annotate, enter, is_here, means_here, name_here and call_otherwise limit what a definition sees of its annotation. variables_in_term gives names to the other positions apart from the context. names_under, names_from_type, names_from_def, names_from_let and names_in feed place and wrap_exp. A branch-local annotation using a parameter can force wrapping outside the branch. expected_typfun and under_typfuns stop on a repeated recursive site. example_instantiation and type_arguments_message must also stop at `type R = poly a -> R`. ImplicitQuantification has explicit growth examples. The paired generator excludes recursive calls.
+* is_implicit_tpat and is_implicit_typap recognize inserted ids. split_implicit_poly, under_implicit_polys, strip_typ, leave_out_poly, shown_type, reads_the_same_without_poly and to_read_back control omission. split_implicit_typfun, strip_layer, strip_exp_head, strip_exp and as_written hide the inserted layers. The hide law checks ids too. Copied text and inspector text have different readers. The latter reconstructs the order left after an alias drops arguments. Both use Hazel normalization, so a mistake common to the two normalizations can pass.
+
+### Families and sums
+
+* Ctx.result_type_for_params preserves groups in the result. quantify_params flattens them in constructor_schema for one application. add_ctrs_with_params binds declarations. ConstructorStaticsHelpers.constructors collects groups under fresh binders. schema_arity counts slots, schema_arrows bounds owner_args, instantiation_args_for uses the owning family or unknowns and wrap_typ_param_aps builds one bundle. constructor_schema, explicit_type and resolve choose the declaration before exp_typ and pat_typ. declaration_if_unsaid and typ_if_unsaid recover the schema for display. ParameterizedTypes checks nested constructors at changing arguments and one exact pair. Programs.gen_intro generates a unary recursive P and Option.
+* Typ.head_and_args, calls, last_call, called_by_family and find_family recover arguments along the unfolding. unfold_sum and get_sum_constructors expose one layer, including a sum held by a kind error. ConstructorMap.get_entry and map_preserving must keep nullary distinct from absent. Compare.constructors matches by name. ConstructorMap.venn_regions, meet_entry and meet must check presence of a payload even if another entry is a hole. RecursiveFamilyEquality and the TypeEquality reference unroll payloads, including non-uniform recursion.
+* Part.read, under_params, form and slots turn a type into scoped parts with positions. Definition.reduce and apply use environments for actual arguments. look, head_of, at_new, circle and is_contractive must separate `T(a) = T(a)` from `T(a) = [T(a)]`. Typ.look, head, recursive_site, folded and normalize use that view. TypeLoops generates chains including bad calls. A bad cycle cannot excuse an exception.
+* Question.opened, key, key_of_argument and key_of_parts distinguish the variables still needed. calls_in, needed_by, comes_back, first_staying and recursive_call follow returning calls. written, settle_one, settle and grows decide whether needed arguments can keep growing. Compare.parts opens both sides with the same fresh variables. one, form and run remember a pair before descending again. types distinguishes a disagreement from stopping. Typ.compare_and_meet, meet_of, meet, is_consistent and is_more_precise must preserve that distinction or report the limit. The independent check is Test_Statics_TypeEquality.reference with its own substitution, not two calls to meet in opposite orders.
+
+## What was actually compared
+
+I ran the named groups including slow cases at seed 42. I added temporary counters at the branches below, then reversed the patch. These are the full random counts, excluding quick repeats, fixed examples and other groups. They are not coverage of all Hazel programs.
+
+In Statics.TypeEquality, each row is an `agrees` law. Same and different are the independent reference answers about consistency. Unknown means the reference ran out of room. Sum and poly count inputs containing one, including inside definitions. Stops count individual checker answers out of four per pair. Large counts calls of the small-type guard returning false, and cut counts searches truncated by the triple limit. The last three are events, not disjoint sets of programs.
+
+| Draw | Pairs | Same | Different | Unknown | Sum | Poly | Stops | Large | Cut |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| a type written through others | 1000 | 812 | 0 | 188 | 802 | 578 | 0 | 3950 | 52 |
+| one type function, two arguments | 1000 | 576 | 311 | 113 | 773 | 586 | 0 | 1514 | 30 |
+| one type written twice, and changed | 1000 | 652 | 206 | 142 | 797 | 570 | 48 | 2386 | 34 |
+| one type written twice | 1000 | 838 | 0 | 162 | 810 | 578 | 68 | 1850 | 28 |
+| two definitions with entries | 2000 | 1689 | 116 | 195 | 1607 | 1023 | 26 | 5815 | 95 |
+| two definitions with holes in closed parts | 1000 | 848 | 0 | 152 | 778 | 488 | 32 | 2926 | 47 |
+| two definitions with holes | 2000 | 1851 | 0 | 149 | 1580 | 1084 | 28 | 2666 | 69 |
+| two definitions with holes, written through others | 1000 | 928 | 0 | 72 | 800 | 505 | 10 | 2281 | 32 |
+| two tuples that say more or less of labels | 5000 | 2395 | 2605 | 0 | 4424 | 897 | 0 | 2471 | 9 |
+
+The generated family definitions in these rows had zero arities above two. The generator never writes a partly named group. It can replace the entire group by a single question mark and erase all bound uses. This is a different rule from leaving one of two slots unnamed.
+
+* `Not_found` means a pair exceeded 300 nodes or the reference passed 2,000 remembered pairs. Finite inspection is justified for growing families. This can miss a late difference. It is too wide to count an undecided result as evidence. Both orders still run, a returned meet is inspected, and the one-family and written-through cases require a meet. A checker `Stopped` is allowed only on potentially growing inputs outside the always-decided cases. This is tolerable with a visible limit, never evidence of inequality.
+* `is_meet` does not enqueue triples with a type over 100 nodes and returns true after 300 triples in the full run. Justified as a prefix check only. It may even skip the root. Checking symmetry does not fix that. A complete finite test needs smaller, non-growing families or a reference that represents sharing.
+* The precision check is guarded by a positive answer or a pair known to be one type, and a Same verdict. It can miss a false negative for types equal only at particular arguments. Too wide for a precision theorem. A counterexample needs a separate exact reference for precision. The checker and this check both call substitution under a poly.
+
+The order law compared 1,000 cases, with no discards. The hole-use law compared 2,000, with 1,199 needing a hole and 801 independent of one. In the law about knowing less, 179 of 2,000 pairs already failed to meet. That premise is justified. Of the remaining 1,821, five stopped meeting and passed because the reference returned Not_found. That exception is too wide. It excuses even a definite No, and failure of the reference does not explain what happened in the checker. Ask for the actual limit verdict.
+
+Statics.AlphaRenaming compared all 8,000 error lists and all 4,000 closed pairs for equality in both directions. Errors are sorted node classes and mark names. Moving a mark between two uses of one class can pass. Neither comparison asserts the resulting type. Evaluator.StepperTypeNames ran its 4 compact, 4 unrestricted and 200 deeper programs without assuming away any.
+
+ImplicitQuantification.Laws tried 1,000 programs **per row**, none assumed away.
+
+| Claim | What reached the comparison and what got through |
+|---|---|
+| Same meaning | All 1,000 pairs had no marks and compared sorted name and type lines and results. Two equal lists can hide exchanged uses. Evaluation forgets function and list types. |
+| Same errors | All compared marks and results. Only 747 implicit sides actually had a mark. The other 253 test agreement on success, justified but not evidence about errors. |
+| Inserted only if omitted | All compared two booleans. One inserted binder anywhere is sufficient. Too wide to establish that each needed one is present. |
+| Copied type | 4,279 of 8,512 candidates read back. Equal shown strings skipped 4,186. This is justified for testing omission only. A tag skipped 47. |
+| Inspector or message | 8,501 of 8,512 read back, 4,131 with primes. A tag on a name other than the omitted variables skipped 11. |
+| Name leads to binder | Both programs, 1,962,986 use visits including repeats, 5,889 tagged. This checks information plain text loses. |
+| Hide after inserting | 5,104 let visits tested pattern recovery and idempotence. Only 402 actually wrapped an expression and compared it after stripping. The 4,702 None answers pass this part even if wrapping was wrongly omitted. Justified for an inverse only. |
+
+Tags identify an outside binder and are absent in plain text. Skipping tagged types is justified for parsing that text but hides unrelated changes in the same type. The inspector can still be checked by following each tagged use, as the name law does. Copying a type without enough information to recover the binding remains a design question.
+
+I selected ten mistakes before running these groups, following the specific limit in the reading instructions. Results follow in the next revision.
