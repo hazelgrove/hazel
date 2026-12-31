@@ -101,7 +101,7 @@ let ^dig = {
     let (cs3a, rs, s3) = rocks_in(mini(5 + lv, 8), s2, cs2, []) in
     let zeros : Float -> [Float] = fun i -> if i >= w * h then [] else 0 :: zeros(i + 1) in
     let prune : ([Float], [Float]) -> [Float] = fun (l, o) -> case l | [] => [] | v :: rest => (case o | [] => [] | x :: orest => (if v == 2 && x == 0 then 1 else v) :: prune(rest, orest) end) end in
-    let okmap = reach(cs3a, rs, [7], set_at(zeros(0), 7, 1)) in
+    let okmap = if lv < 1 then [] else reach(cs3a, rs, [7], set_at(zeros(0), 7, 1)) in
     let cs3 = (if lv >= 1 then prune(cs3a, okmap) else cs3a) in
     let wt = (if lv >= 1 && md(floor(s3 / 13), 2) == 0 then 10 + md(floor(s3 / 17), 2) else h) in
     let free_col : Float -> Float = fun c -> (let rocky : [Rock] -> Bool = fun l -> case l | [] => false | x :: more => x.c == md(c, w) || rocky(more) end in if rocky(rs) then free_col(c + 1) else md(c, w)) in
