@@ -29,7 +29,7 @@ export function mount(root) {
   }
 
   function select(id) {
-    if (!id || selected?.id === id) return;
+    if (!id || root.host.dataset.focus === id) return;
     const field = root.host.parentElement.querySelector(".tree-focus");
     field.value = id;
     field.dispatchEvent(new Event("input", { bubbles: true }));
