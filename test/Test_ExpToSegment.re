@@ -7230,17 +7230,16 @@ let stamp_hole_lexemes = (exp: Language.Exp.t): Language.Exp.t =>
     exp,
   );
 
-/* When the evaluator and the stepper reach the same term, they must also
-   print alike with lexeme-less holes distinguished (`~holes="_"`), proving
-   stepping kept every hole and unknown-operator lexeme the evaluator kept. */
-let stepper_result_prints_as_evaluator =
-    (evaluated: Language.Exp.t, stepped: Language.Exp.t): bool => {
-  let print = e => Printer.of_segment(~holes="_", exp_to_segment(e));
-  let eval_s = print(evaluated);
-  let step_s = print(stepped);
+let print_with_distinct_holes = e =>
+  Printer.of_segment(~holes="_", exp_to_segment(e));
+
+/* If both reductions reach the same term, they must print the same holes. */
+let stepper_result_prints_as_evaluator = (evaluated, stepped) => {
+  let eval_s = print_with_distinct_holes(evaluated);
+  let step_s = print_with_distinct_holes(stepped);
   String.equal(eval_s, step_s)
   || QCheck.Test.fail_reportf(
-       "evaluator printed %S, stepper printed %S",
+       "[stepper_result_prints_as_evaluator] evaluator printed %S, stepper printed %S",
        eval_s,
        step_s,
      );
@@ -7251,8 +7250,55 @@ let stepper_lexeme_tests = {
   let with_lexeme =
     QuickAndSlow.aim(
       ~minimum=20,
-      "results showing a hole or operator lexeme",
+      "results containing a written hole or operator",
     );
+  let evaluator_limit =
+    QuickAndSlow.aim("only evaluator ran out of operations");
+  let stepper_limit = QuickAndSlow.aim("only stepper ran out of steps");
+  let both_limits = QuickAndSlow.aim("both reached their limits");
+  let different = QuickAndSlow.aim("different terms");
+  let skip = aim => {
+    QuickAndSlow.reach(aim);
+    true;
+  };
+  let has_lexeme = e =>
+    Option.is_some(
+      Exp.find_subterm(
+        ~f=
+          node =>
+            switch (node.term, node.annotation.lexeme) {
+            | (EmptyHole, Some("?"))
+            | (MultiHole(_), Some("w")) => true
+            /* A question mark in a type or a string is not an expression hole. */
+            | _ => false
+            },
+        e,
+      ),
+    );
+  let compare_results =
+      (evaluated: Evaluator.limited_result, stepped: Evaluator.limited_result) =>
+    switch (evaluated, stepped) {
+    /* Neither reduction has a final term to print. */
+    | (StepLimitExceeded, StepLimitExceeded) => skip(both_limits)
+    /* An evaluator operation is only part of a step. No evaluator result. */
+    | (StepLimitExceeded, LimitedCompleted(_)) => skip(evaluator_limit)
+    /* The stepper used its own budget. No final step to print. */
+    | (LimitedCompleted(_), StepLimitExceeded) => skip(stepper_limit)
+    | (LimitedCompleted((evaluated, _)), LimitedCompleted((stepped, _))) =>
+      if (Exp.fast_equal(stepped, evaluated)) {
+        QuickAndSlow.reach(compared);
+        if (has_lexeme(evaluated)) {
+          QuickAndSlow.reach(with_lexeme);
+        };
+        stepper_result_prints_as_evaluator(evaluated, stepped);
+      } else {
+        /* Different syntax can print differently even when the results agree
+           up to residual casts and renaming. Check that agreement as in
+           Test_Evaluator_Properties.stepper_law. */
+        Test_Evaluator_Properties.check_same_result(stepped, evaluated);
+        skip(different);
+      }
+    };
   (
     "ExpToSegment: Stepper lexemes",
     [
@@ -7295,8 +7341,7 @@ let stepper_lexeme_tests = {
             src => {
               open Test_Evaluator_Prelude;
               let e = elaborate(parse_exp(src));
-              let print = e =>
-                Printer.of_segment(~holes="_", exp_to_segment(e));
+              let print = print_with_distinct_holes;
               switch (full_small_step_reduction(e)) {
               | StepLimitExceeded => fail(src ++ ": did not finish")
               | LimitedCompleted((stepped, _)) =>
@@ -7315,14 +7360,21 @@ let stepper_lexeme_tests = {
       ...QuickAndSlow.law(
            ~quick=80,
            ~count=400,
-           ~aims=[compared, with_lexeme],
+           ~aims=[
+             compared,
+             with_lexeme,
+             evaluator_limit,
+             stepper_limit,
+             both_limits,
+             different,
+           ],
            "Stepping keeps the same hole and operator lexemes as evaluation",
            QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
            exp => {
              open Test_Evaluator_Prelude;
              let exp = stamp_hole_lexemes(exp);
              let e = elaborate(exp);
-             switch (
+             compare_results(
                Language.Evaluator.evaluate_and_limit(
                  ~step_limit=2000,
                  ~env=Language.Builtins.env_init,
@@ -7332,22 +7384,7 @@ let stepper_lexeme_tests = {
                  ~step_limit=200,
                  Language.Substitution.in_exp(Language.Builtins.env_init, e),
                ),
-             ) {
-             | (
-                 LimitedCompleted((evaluated, _)),
-                 LimitedCompleted((stepped, _)),
-               )
-                 when Language.Exp.fast_equal(stepped, evaluated) =>
-               QuickAndSlow.reach(compared);
-               let text =
-                 Printer.of_segment(~holes="_", exp_to_segment(evaluated));
-               if (String.is_substring(text, ~substring="?")
-                   || String.is_substring(text, ~substring=" w")) {
-                 QuickAndSlow.reach(with_lexeme);
-               };
-               stepper_result_prints_as_evaluator(evaluated, stepped);
-             | _ => true
-             };
+             );
            },
          ),
     ],
