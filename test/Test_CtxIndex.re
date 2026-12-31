@@ -225,10 +225,11 @@ let check_ctxs = (what, ctxs) => {
 /* --- Random contexts --- */
 
 /* Few names, so that they shadow each other, within a kind and across. */
-let gen_name = QCheck.Gen.oneof_list(["A", "B", "C", "x", "$y"]);
+let gen_name =
+  QCheck.Gen.oneof_list(["A", "B", "C", "x", "$y", "$e", "$v", "$Meta"]);
 let gen_tyvar =
   QCheck.Gen.oneof_list(
-    List.concat_map(["A", "B"], ~f=x =>
+    List.concat_map(["A", "B", "$Meta"], ~f=x =>
       [TyVar.of_written(x), TyVar_Util.renamed(x, 1)]
     ),
   );
@@ -488,6 +489,13 @@ let program_names_law = {
   );
 };
 
+/* Removing stepper bindings from a context made of user entries leaves
+   every entry in its original position. */
+let stepper_filter_preserves_user_entries = entries => {
+  let ctx = Ctx.filter_stepper_filter_variables(Ctx.of_entries(entries));
+  List.equal(phys_equal, entries, ctx.entries);
+};
+
 let random_ctxs =
   QuickAndSlow.law(
     ~quick=100,
@@ -623,10 +631,46 @@ let sample = ctxs => {
 
 let tests = (
   "Ctx.Index",
-  random_ctxs
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=100,
+    "stepper_filter_preserves_user_entries",
+    QCheck.make(
+      ~print=QCheck.Print.list(entry_name),
+      QCheck.Gen.(list_size(1 -- 8, gen_entry)),
+    ),
+    stepper_filter_preserves_user_entries,
+  )
+  @ random_ctxs
   @ union_keeps_uses
   @ program_names_law
   @ [
+    test_case(
+      "only stepper builtins are hidden",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let visible = Ctx.filter_stepper_filter_variables(ctx);
+        let names = (ctx: Ctx.t) => List.map(ctx.entries, ~f=entry_name);
+        let hidden = ["$Meta", "$e", "$v"];
+        List.iter(hidden, ~f=name =>
+          check(
+            bool,
+            name,
+            true,
+            List.mem(names(ctx), name, ~equal=String.equal),
+          )
+        );
+        check(
+          list(string),
+          "visible builtins",
+          List.filter(names(ctx), ~f=x =>
+            !List.mem(hidden, x, ~equal=String.equal)
+          ),
+          names(visible),
+        );
+      },
+    ),
     test_case(
       "local and builtin types keep distinct sites through shadowing",
       `Quick,

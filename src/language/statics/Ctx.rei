@@ -192,6 +192,9 @@ let is_base_typ: TyVar.t => bool;
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;
+/* The builtin type whose constructors stand for expressions and values
+   in a stepper filter. The inspector hides this type and its constructors. */
+let stepper_meta: TyVar.t;
 let filter_stepper_filter_variables: t => t;
 
 let pp_custom_statics: (Format.formatter, custom_statics) => unit;

@@ -1190,7 +1190,7 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
   ("Shortcut", [], Shortcut.typ, Shortcut.typ),
   ("ColorValue", [], Color.typ, Color.typ),
-  ("$Meta", [], meta_type, meta_type),
+  (TyVar.written(Ctx.stepper_meta), [], meta_type, meta_type),
 ];
 
 let create_type_alias =
