@@ -510,6 +510,47 @@ let test_store_progress = () =>
             false,
             IncrEval.is_empty(state.incr_eval),
           );
+          let compact = WorkerServer.result_state(~store_refresh=true, state);
+          check(
+            bool,
+            "cheap refresh omits replay entries",
+            true,
+            IncrEval.is_empty(compact.incr_eval),
+          );
+          check(
+            string,
+            "final observations preserved",
+            EvaluatorState.show({
+              ...EvaluatorState.clear_transient(state),
+              incr_eval: IncrEval.empty,
+            }),
+            EvaluatorState.show(compact),
+          );
+          let retained =
+            WorkerServer.result_state(~store_refresh=false, state);
+          check(
+            bool,
+            "an edit keeps the cache",
+            true,
+            phys_equal(state.incr_eval, retained.incr_eval),
+          );
+          let expensive = {
+            ...state,
+            incr_eval: {
+              ...state.incr_eval,
+              steps: WorkerServer.incremental_min_prev_steps,
+            },
+          };
+          check(
+            bool,
+            "expensive evaluation keeps cache",
+            true,
+            phys_equal(
+              expensive.incr_eval,
+              WorkerServer.result_state(~store_refresh=true, expensive).
+                incr_eval,
+            ),
+          );
         };
       };
       step(IncrEval.empty_outbox, evaluation);

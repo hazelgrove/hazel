@@ -325,6 +325,8 @@ type running = {
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
   progress: ServerMessage.stream_update => ServerMessage.stream_update,
+  store_refresh: bool,
+  last_progress: Core.Time_ns.t,
 };
 
 type runtime =
@@ -461,7 +463,7 @@ let post_stream_update =
    write starts without cache reuse. Publish the current observations at
    the root: the same StreamCollector runs here instead of in the editor,
    without transferring closures and reuse metadata after each slice.
-   The final Result still carries the entire new incremental cache. */
+   Keep test and probe observations in the final result too. */
 let progress_for = (request: Request.value) => {
   let id = Language.Exp.rep_id(request.expr);
   if (!request.store_refresh
@@ -513,6 +515,22 @@ let schedule_async = callback =>
     Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
   );
 
+/* Every foreign write invalidates reuse. A cheap rerun can build a
+   megabyte-scale cache of closures even when the displayed result is tiny.
+   On a store-only rerun, let the next source edit start cold for such
+   programs. Keep the cache for expensive evaluations and source edits. */
+let result_state = (~store_refresh, state: Language.EvaluatorState.t) => {
+  let state = Language.EvaluatorState.clear_transient(state);
+  if (store_refresh && state.incr_eval.steps < incremental_min_prev_steps) {
+    {
+      ...state,
+      incr_eval: Language.IncrEval.empty,
+    };
+  } else {
+    state;
+  };
+};
+
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {
   | [] =>
@@ -542,6 +560,10 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             completed,
             evaluation,
             progress: progress_for(req_value),
+            store_refresh:
+              req_value.store_refresh
+              && Language.IncrEval.is_empty(req_value.prev),
+            last_progress: Core.Time_ns.now(),
           }),
       };
       model;
@@ -594,12 +616,34 @@ and run_scheduled_slice = model => {
       finish_current_item(
         model,
         running,
-        Ok((result, Language.EvaluatorState.clear_transient(state))),
+        Ok((
+          result,
+          result_state(~store_refresh=running.store_refresh, state),
+        )),
       );
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running, evaluation);
-      if (Language.Evaluator.yielding_step_count(evaluation)
-          >= total_step_limit) {
+      /* Yield for cancellation every slice. A slice is often much shorter
+         than a frame. Accumulate its observations in the evaluator outbox
+         until there is useful visual progress to publish. */
+      let now = Core.Time_ns.now();
+      let elapsed = Core.Time_ns.diff(now, running.last_progress);
+      let at_limit =
+        Language.Evaluator.yielding_step_count(evaluation) >= total_step_limit;
+      let running =
+        if (at_limit
+            || Float.(
+                 Core.Time_ns.Span.to_ms(elapsed) >= 100.
+                 || Core.Time_ns.Span.to_ms(elapsed) < 0.
+               )) {
+          flush_stream_update(model, running, evaluation);
+          {
+            ...running,
+            last_progress: now,
+          };
+        } else {
+          running;
+        };
+      if (at_limit) {
         finish_current_item(
           model,
           running,

@@ -253,7 +253,12 @@ module Update = {
     module E = Stdlib.Ephemeron.K1;
     switch (Option.bind(projection^, ~f=e => E.query(e, info_map))) {
     | Some((all, value: EvalInfo.t))
-        when probe_all == all && phys_equal(value.targets, targets) => value
+        when
+          probe_all == all
+          && (
+            phys_equal(value.targets, targets)
+            || Id.Map.equal(Sample.equal_capture_spec, value.targets, targets)
+          ) => value
     | _ =>
       let value = EvalInfo.of_info_map(~targets, ~probe_all, info_map);
       projection := Some(E.make(info_map, (probe_all, value)));

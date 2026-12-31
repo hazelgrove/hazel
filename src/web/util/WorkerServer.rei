@@ -82,6 +82,9 @@ let evaluate_sync: Request.value => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
+let result_state:
+  (~store_refresh: bool, Language.EvaluatorState.t) =>
+  Language.EvaluatorState.t;
 let progress_for:
   (Request.value, ServerMessage.stream_update) => ServerMessage.stream_update;
 type running = {
@@ -91,6 +94,8 @@ type running = {
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
   progress: ServerMessage.stream_update => ServerMessage.stream_update,
+  store_refresh: bool,
+  last_progress: Core.Time_ns.t,
 };
 type runtime =
   | Idle
