@@ -529,6 +529,20 @@ let edited_grout_fast_case = (~name, ~fast=true, typed) =>
   );
 
 let edited_grout_cases = [
+  test_case(
+    "a keyword distinguishes a type from an expression",
+    `Quick,
+    () => {
+      let keyword = sort =>
+        molds(Option.value_exn(Parser.to_segment("Int", ~root=sort)));
+      check(
+        bool,
+        "same text, different sorts",
+        false,
+        String.equal(keyword(Typ), keyword(Exp)),
+      );
+    },
+  ),
   edited_grout_fast_case(~name="exp: let body", "let x = 1 in x 2"),
   edited_grout_fast_case(~name="exp: among operators", "1 + 2 3 * 4"),
   edited_grout_fast_case(

@@ -1885,6 +1885,36 @@ let meet_precision =
     && check_precision(~compatible=false, filled)
   );
 
+/* Returning the less precise input would pass a one-sided comparison. */
+let asymmetric_precision =
+  test_case(
+    "agreement with just one input is insufficient",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let hole = IdTagged.FreshGrammar.Typ.empty_hole();
+      let int_ty = IdTagged.FreshGrammar.Typ.int();
+      check(
+        bool,
+        "left only",
+        false,
+        meet_refines_both(ctx, hole, int_ty, hole),
+      );
+      check(
+        bool,
+        "right only",
+        false,
+        meet_refines_both(ctx, int_ty, hole, hole),
+      );
+      check(
+        bool,
+        "both",
+        true,
+        meet_refines_both(ctx, hole, int_ty, int_ty),
+      );
+    },
+  );
+
 let free_variables =
   test_case(
     "the meet of two unbound names refines both during recovery",
@@ -1940,6 +1970,7 @@ let law_uses_a_hole = {
 let tests = {
   let examples = [
     free_variables,
+    asymmetric_precision,
     names_in_two_scopes,
     used_in_entry,
     /* 2254/F171. */

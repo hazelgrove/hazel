@@ -1393,12 +1393,28 @@ let put_down_over_partial_string =
     },
   );
 
+/* Each annotation must still refer to the same visible pieces.
+   Two independently completed holes may have different synthetic ids. */
+let same_sites = (source, a, b) => {
+  let visible = Util.Id.Set.of_list(Segment.ids(source));
+  let sites = (ann: Language.IdTagged.IdTag.t) =>
+    List.map(ann.ids, ~f=id =>
+      Option.some_if(Util.Id.Set.mem(visible, id), id)
+    );
+  Language.Grammar.equal_exp_t(
+    (x, y) => List.equal(Option.equal(Util.Id.equal), sites(x), sites(y)),
+    a,
+    b,
+  );
+};
+
 /* Rebuild from the visible pieces, bypassing both semantic parse caches. */
 let same_term = (z, cached: CachedStatics.t) => {
   let source = MakeTerm.semantic_source(z);
   let (masks, completed) = Test_RoundtripFuzz.complete(source);
   let fresh = MakeTerm.go_impl(~masks, completed).term;
-  if (!Language.Equality.syntactic_with_annotations.exp(cached.term, fresh)) {
+  if (!same_sites(source, cached.term, fresh)
+      || !Language.Equality.syntactic_with_annotations.exp(cached.term, fresh)) {
     wrong("fresh", "semantic term", Test_Editing.printer(z));
   };
 };
@@ -1413,15 +1429,18 @@ let recheck = (~settings, z, term) =>
     term,
   );
 
+let same_marks = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
+  let marks = Test_Statics_Prelude.collect_errors;
+  Language.Id.Map.equal(
+    List.equal(Test_Statics_Prelude.equal_mark),
+    marks(cached.info_map),
+    marks(fresh.info_map),
+  );
+};
+
 /* A fresh check produces the same marks at each site and the same elaboration. */
 let same_statics = (cached: CachedStatics.t, fresh: CachedStatics.t) => {
-  let marks = Test_Statics_Prelude.collect_errors;
-  if (!
-        Language.Id.Map.equal(
-          List.equal(Test_Statics_Prelude.equal_mark),
-          marks(cached.info_map),
-          marks(fresh.info_map),
-        )) {
+  if (!same_marks(cached, fresh)) {
     wrong("fresh", "marks", "different marks or sites");
   };
   if (!List.equal(Util.Id.equal, cached.warning_ids, fresh.warning_ids)) {
@@ -1451,7 +1470,7 @@ let same_result = (cached, fresh) => {
   );
 };
 
-let agrees_after_key = (_, _, _, m: History.Model.t) => {
+let agrees_after_key = (m: History.Model.t) => {
   let cell = Option.value_exn(scratch_cell(m));
   let settings = m.current.globals.settings.core;
   let z = zipper(m);
@@ -1475,6 +1494,39 @@ let agrees_after_key = (_, _, _, m: History.Model.t) => {
   );
 };
 
+/* Retyping identical text changes the sites. Dropping its errors
+   alone must also be observable. */
+let different_observations =
+  Alcotest.test_case(
+    "fresh checks distinguish visible sites and marks",
+    `Quick,
+    () => {
+      let parse = () =>
+        Option.value_exn(Parser.to_zipper(~root=Exp, "1 + true"));
+      let z = parse();
+      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let other = MakeTerm.from_zip_for_sem(parse(), ~root=Exp).term;
+      let source = MakeTerm.semantic_source(z);
+      let fresh = recheck(~settings=Language.CoreSettings.on, z, term);
+      Alcotest.(check(bool))(
+        "different ids",
+        false,
+        same_sites(source, term, other),
+      );
+      Alcotest.(check(bool))(
+        "missing marks",
+        false,
+        same_marks(
+          fresh,
+          {
+            ...fresh,
+            info_map: CachedStatics.empty.info_map,
+          },
+        ),
+      );
+    },
+  );
+
 let evaluates =
   Alcotest.test_case(
     "an edit after a move agrees with a fresh check",
@@ -1485,8 +1537,8 @@ let evaluates =
         ~evaluate=evaluate_scratch,
         ~attempt=_ => (),
         ~observe=
-          (before, key, text, after) => {
-            agrees_after_key(before, key, text, after);
+          (_, _, _, after) => {
+            agrees_after_key(after);
             switch (shown_value(after)) {
             | Some({ term: Atom(Int(n)), _ }) =>
               Alcotest.(check(string))(
@@ -1676,6 +1728,7 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    different_observations,
     point_before_function,
     shown_twice,
     recut_caret,
@@ -1689,7 +1742,7 @@ let tests = (
       ~max_shrinks=20,
       ~kinds=["fresh"],
       ~evaluate=evaluate_scratch,
-      ~start=() => agrees_after_key,
+      ~start=((), _, _, _, after) => agrees_after_key(after),
       "every key agrees with a fresh check and evaluation",
     )
   @ law(
