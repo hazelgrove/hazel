@@ -465,6 +465,8 @@ let test_results = (~complete, info, state) => {
     | (Atom(Bool(b)), Pass) => b
     | (Atom(Bool(b)), Fail) => !b
     | (Atom(Bool(_)), Indet)
+    /* Only a Boolean can witness Pass or Fail. Timeout has no return
+       value, so no expression can witness it. */
     | (_, Pass | Fail | Timeout) => false
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
