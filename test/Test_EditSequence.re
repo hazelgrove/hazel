@@ -1215,6 +1215,7 @@ let unsafe_wrap =
               true,
               Zipper.equal(zipper(before), zipper(after)),
             );
+          /* Only the hash requests a wrap. The setup has no cancellation to check. */
           | _ => ()
           },
       [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],
