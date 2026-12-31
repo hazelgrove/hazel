@@ -203,6 +203,15 @@ let constructed = (rs): (string, string) => {
   );
 };
 
+/* Any `?` is the same, wherever it comes from. */
+let same_unknowns = (continue, ty: Typ.t) =>
+  switch (ty.term) {
+  | Unknown(_)
+  | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
+  /* Any other type is what its parts are. */
+  | _ => continue(ty)
+  };
+
 /* `e` with each function in it left out, as a cast wraps it, and any `?` the
    same. */
 let plain = (e: Exp.t): Exp.t => {
@@ -216,14 +225,7 @@ let plain = (e: Exp.t): Exp.t => {
     /* Any other form is data, or holds it. */
     | _ => continue(e)
     };
-  let f_typ = (continue, ty: Typ.t) =>
-    switch (ty.term) {
-    | Unknown(_)
-    | Parens({ term: Unknown(_), _ }) => Typ.temp(Unknown(Internal))
-    /* Any other type is what its parts are. */
-    | _ => continue(ty)
-    };
-  TermBase.Exp.map_term(~f_exp, ~f_typ, e);
+  TermBase.Exp.map_term(~f_exp, ~f_typ=same_unknowns, e);
 };
 
 /* A carried type describes every element or constructor argument.
@@ -590,6 +592,21 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       | _ => continue(e)
       }
     );
+  /* A part that never runs, as a branch of a stuck `if`, keeps its casts until it
+     does. Casting the part takes them already. So they are taken on both sides. */
+  let with_casts_taken =
+    TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) => {
+      let e = continue(e);
+      switch (e.term) {
+      | Asc(_) => Ascriptions.transition_multiple(e)
+      /* Nothing else is a cast. */
+      | _ => e
+      };
+    });
+  let compared = e =>
+    without_types(with_casts_taken(e))
+    |> named_as_written
+    |> TermBase.Exp.map_term(~f_typ=same_unknowns);
   let v = value(src);
   List.for_all(
     ["S0", "S1", "S2"],
@@ -603,10 +620,7 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
         Ascriptions.cast(v, ty),
         cast_each_part(v, ty),
       );
-      Exp.fast_equal_ignoring_list_types(
-        named_as_written(without_types(shortcut)),
-        named_as_written(without_types(each)),
-      )
+      Exp.fast_equal_ignoring_list_types(compared(shortcut), compared(each))
       || QCheck.Test.fail_reportf(
            "%s\nat %s is: %s\nand each part cast: %s",
            QCheck_Util.show_core_exp(v),

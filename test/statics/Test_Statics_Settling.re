@@ -481,6 +481,10 @@ let fixes = [
 let tests = (
   "Statics.Settling",
   [
+    self_typed(
+      "A call keeps the dot in its argument when a manifest member unfolds",
+      "type H={type T;type V=T} in fun (a:{let i:H}, f:H->H) -> let _=([]:[f(a.i).V]) in 0",
+    ),
     test_case(
       "A ? expected to be a function counts as one for auto-probing",
       `Quick,
@@ -2035,8 +2039,28 @@ let tests = (
       ~syn="poly a -> (a, ?)",
       "poly a -> (a, ?)",
     ),
+    test_case(
+      "Growth is reachable through the first call",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let grows = text =>
+          Typ.grows(ctx, Typ.resolve_vars(ctx, parse_typ(text)));
+        check(
+          bool,
+          "a new argument",
+          true,
+          grows("(rec P -> abs a -> (a, P([a])))(Int)"),
+        );
+        check(
+          bool,
+          "the same argument",
+          false,
+          grows("(rec P -> abs a -> (a, P(a)))(Int)"),
+        );
+      },
+    ),
     refines_written(
-      ~speed_level=`Slow,
       "Refinement ends where a type function calls itself at a growing argument",
       ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
       ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",
