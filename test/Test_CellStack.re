@@ -2440,6 +2440,73 @@ let jump_member = () =>
     ignore(selected_pane(at, "let b = 2"));
   });
 
+/* Undo follows the slide through a rename and a move. Neither its
+   old position nor a reused name gives a replacement its open panes. */
+let slide_pair = name =>
+  with_slide("1", (m, rows) => {
+    let slide = m =>
+      ScratchMode.Scratchpad.{
+        name,
+        kind: Code(code(m)),
+        dormant: false,
+      };
+    (m.current, slide(m), slide(show(m, List.hd_exn(rows).id)));
+  });
+let slide_history = () => {
+  let (page, a, opened) = slide_pair("A");
+  let (_, b, moved) = slide_pair("B");
+  let (_, c, _) = slide_pair("C");
+  let (_, _, replacement) = slide_pair("C");
+  let (_, closed, d) = slide_pair("D");
+  let deck = scratchpads => {
+    ...page,
+    editors:
+      Scratch({
+        current: 0,
+        scratchpads,
+      }),
+  };
+  let saved =
+    History.Model.{
+      state: deck([a, b, c, d]),
+      focus: None,
+    };
+  let current =
+    deck([
+      opened,
+      replacement,
+      {
+        ...moved,
+        name: "Renamed",
+      },
+      closed,
+    ]);
+  let back =
+    U.apply(
+      {
+        current,
+        undo_stack: [Updated.return(saved)],
+        redo_stack: [],
+      },
+      U.undo,
+    );
+  let panes = (slide: ScratchMode.Scratchpad.t) =>
+    switch (slide.kind) {
+    | Code(c) => List.map(c.stack.ids, ~f=id => Id.to_string(id))
+    | Drv(_) => fail("unexpected derivation")
+    };
+  switch (back.current.editors) {
+  | Scratch(s) =>
+    check(
+      list(list(string)),
+      "same slide, moved slide, replacement, closed slide",
+      List.map([opened, moved, c, closed], ~f=panes),
+      List.map(s.scratchpads, ~f=panes),
+    )
+  | _ => fail("lost scratchpad")
+  };
+};
+
 let tests = (
   "Cell stack",
   [
@@ -2537,6 +2604,11 @@ let tests = (
       "Zoom opens the body, without its declaration",
       `Quick,
       zoom_button,
+    ),
+    test_case(
+      "undo follows a moved slide but not a reused name",
+      `Quick,
+      slide_history,
     ),
   ],
 );

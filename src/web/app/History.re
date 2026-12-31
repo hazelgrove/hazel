@@ -37,49 +37,70 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* The slide's outline follows it through edits and renames. Keep
-     its current open cells on undo. A replacement or import has a new
-     outline and cannot inherit the old panes. */
+  /* The same lazy outline follows a slide through edits and renames.
+     Compare corresponding positions on the ordinary undo path. If a
+     slide moved, index by identity once without opening dormant slides.
+     A replacement with the same name cannot inherit the old view. */
+  let stack_lookup = (slides: list(ScratchMode.Scratchpad.t)) => {
+    let displaced =
+      lazy({
+        let index = PhysMemo.create();
+        let lookup = (outline, default) =>
+          PhysMemo.find_or_add(index, outline, ~compute=() => default);
+        List.iter(slides, ~f=slide =>
+          switch (slide.kind) {
+          | Drv(_) => ()
+          | Code(c) => ignore(lookup(c.outline, Some(c.stack)))
+          }
+        );
+        outline => lookup(outline, None);
+      });
+    (remaining: list(ScratchMode.Scratchpad.t), outline) =>
+      switch (remaining) {
+      | [{ kind: Code(c), _ }, ..._] when phys_equal(c.outline, outline) =>
+        Some(c.stack)
+      | _ => Lazy.force(displaced, outline)
+      };
+  };
+
   let keep_cells = (from: Editors.Model.t, saved: Editors.Model.t) => {
     let merge = (live: ScratchMode.Model.t, prior: ScratchMode.Model.t, pack) => {
       let changed = ref(false);
-      let scratchpads =
-        List.mapi(prior.scratchpads, ~f=(i, old) =>
-          switch (old.kind) {
-          | Drv(_) => old
-          | Code(code) =>
-            let open_now =
-              List.find_map(live.scratchpads, ~f=slide =>
-                switch (slide.kind) {
-                | Code(now) when phys_equal(now.outline, code.outline) =>
-                  Some(now.stack)
-                | _ => None
-                }
-              );
-            switch (open_now) {
-            | Some(stack)
-                when
-                  !phys_equal(stack, code.stack)
-                  && !(
-                       List.is_empty(stack.ids)
-                       && List.is_empty(code.stack.ids)
-                     ) =>
-              changed := true;
-              let stack =
-                i == prior.current
-                  ? CellStack.restore_focus(~saved=code.stack, stack) : stack;
-              {
-                ...old,
-                kind:
-                  Code({
-                    ...code,
-                    stack,
-                    editor: CellStack.keep_zoom(stack, code.editor),
-                  }),
-              };
-            | _ => old
-            };
-          }
+      let stack_for = stack_lookup(live.scratchpads);
+      let (_, scratchpads) =
+        List.fold_mapi(
+          prior.scratchpads, ~init=live.scratchpads, ~f=(i, remaining, old) =>
+          (
+            List.drop(remaining, 1),
+            switch (old.kind) {
+            | Drv(_) => old
+            | Code(code) =>
+              switch (stack_for(remaining, code.outline)) {
+              | Some(stack)
+                  when
+                    !phys_equal(stack, code.stack)
+                    && !(
+                         List.is_empty(stack.ids)
+                         && List.is_empty(code.stack.ids)
+                       ) =>
+                changed := true;
+                let stack =
+                  i == prior.current
+                    ? CellStack.restore_focus(~saved=code.stack, stack)
+                    : stack;
+                {
+                  ...old,
+                  kind:
+                    Code({
+                      ...code,
+                      stack,
+                      editor: CellStack.keep_zoom(stack, code.editor),
+                    }),
+                };
+              | _ => old
+              }
+            },
+          )
         );
       changed^
         ? pack({
