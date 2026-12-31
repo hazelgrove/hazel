@@ -25,7 +25,7 @@ Change the final expression to Geometry.absent. The message lists the available 
 
 ## In the running editor
 
-These are Chromium captures of the built Scratch editor at 1,140 and 500 pixels wide. The dark pictures use the dark palette from Hazel’s Colors slide.
+These are Chromium captures of the built Scratch editor at 1,140 and 500 pixels wide, from `d1e28478a83986cb6a0691035b27f25b13b9860f`. The dark pictures use the dark palette from Hazel’s Colors slide.
 
 | Cursor | Light | Dark | Narrow | What to look for |
 | --- | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ These are Chromium captures of the built Scratch editor at 1,140 and 500 pixels 
 ### Layout
 
 - `src/haz3lcore/pretty/ValueOutline.re`, `src/haz3lcore/pretty/ValueOutline.rei`, `src/haz3lcore/pretty/ValueOutlineView.re`: Allow a smaller automatic budget than a requested page and count a closing row only when it contains text.
-- `src/haz3lcore/pretty/OutlineType.re`, `src/haz3lcore/pretty/OutlineType.rei`, `src/web/app/editors/code/TypeOutlineView.re`, `src/web/app/editors/code/TypeOutlineView.rei`: Display module members on separate rows and reveal paths during search.
+- `src/haz3lcore/pretty/OutlineType.re`, `src/haz3lcore/pretty/OutlineType.rei`, `src/web/app/editors/code/TypeOutlineView.re`, `src/web/app/editors/code/TypeOutlineView.rei`: Display module members on separate rows, reveal paths during search and use the same row budget for a one-line projector and a closed scope entry.
 
 ### Messages
 

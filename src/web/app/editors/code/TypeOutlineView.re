@@ -67,18 +67,15 @@ let dimensions = (globals: Globals.t, place) => {
     Js.Optdef.get(Js.Unsafe.get(Dom_html.window, "innerWidth"), _ => 1024.);
   let columns =
     Int.of_float(px /. Float.max(1., globals.live.font_metrics.col_width));
+  let line = max(20, columns - 28);
   switch (place) {
-  | Bar => ("cursor", max(20, columns - 28), 1)
+  | Bar => ("cursor", line, 1)
   | Context(id) => (
       "context:" ++ Id.to_string(id),
       max(20, min(55, columns - 24)),
       5,
     )
-  | Probe(id) => (
-      "probe:" ++ Id.to_string(id),
-      max(20, min(72, columns - 15)),
-      8,
-    )
+  | Probe(id) => ("probe:" ++ Id.to_string(id), line, 8)
   | Comparison(key, width, rows, _, _)
   | Scope({ key, width, rows, _ })
   | Panel(key, width, rows) => (key, width, rows)
@@ -105,6 +102,9 @@ let mk =
   let (modules, search, fit_rows) =
     switch (place) {
     | Scope({ modules, search, budget, _ }) => (modules, search, budget)
+    /* Like a scope entry, a projector can open a full page from
+       a single line. It starts with the same reading as the bar. */
+    | Probe(_) => (false, false, 1)
     | _ => (false, false, rows)
     };
   let redraw = () => {
@@ -135,7 +135,7 @@ let mk =
         Attr.create("role", "button"),
         Attr.tabindex(0),
         Attr.create("aria-expanded", Bool.to_string(opened)),
-        Attr.title("Show or hide this definition"),
+        Attr.create("aria-description", "Show or hide this definition"),
         Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
         Attr.on_click(_ => toggle()),
         Attr.on_keydown_js_of_ocaml(evt =>

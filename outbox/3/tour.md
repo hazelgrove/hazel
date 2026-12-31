@@ -26,6 +26,7 @@ The test substitutes one token, including in a shared type. It changes the depth
 - `src/web/app/Page.re`, `src/web/www/style.css`: Reserve a row above the bar for one inspector at a time.
 - `src/web/app/inspector/InspectorPanel.re`, `src/web/app/inspector/InspectorPanel.rei`: Handle the buttons, resize grip, keyboard, focus return and cleanup of drag listeners.
 - `src/web/app/inspector/CursorInspector.re`, `src/web/app/inspector/CursorInspector.rei`: Pass the available space through the existing status views and use the expanded comparison at a type mismatch.
+- `test/Test_TypeProj.re`: Locate the inspector beside the new button and compare its first reading, titles and link destinations with the projector.
 
 ### Following a difference
 
