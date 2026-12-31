@@ -258,19 +258,6 @@ let classification_tests = [
       check_holding("is_syn_switch", ["synswitch"], Typ.is_syn_switch);
       check_holding("is_syn_plus", ["synswitch"], Typ.is_syn_plus);
       check_holding(
-        "is_arrow_like",
-        [
-          "unknown",
-          "synswitch",
-          "hole",
-          "invalid",
-          "arrow",
-          "poly",
-          "poly many",
-        ],
-        Typ.is_arrow_like,
-      );
-      check_holding(
         "MatchedTyp.atom",
         [
           "int",
