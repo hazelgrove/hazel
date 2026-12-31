@@ -194,7 +194,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
-  let z = z.selection.focus == Left ? z : Zipper.toggle_focus(z);
+  let z = Zipper.set_focus(z, Left);
   let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.toggle_focus(z);
   let z = OptUtil.replace(Select.to_linebreak(Right), z);
