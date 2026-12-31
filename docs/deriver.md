@@ -203,7 +203,7 @@ E_Plus => {
 Verification walks a spec term and the user's concrete derivation term **in lockstep**, binding each spec-side `Var(s)` to whatever subterm it matched against, then runs the side-condition tests against that binding:
 
 1. `go_spec` recurses structurally; constructors must match, and `Var(s)` calls `register(s)`.
-2. `register(s)` binds `s` to the matched `specced = (spec_term, user_term)` on first sight, and on subsequent sights requires the `user_term` to be `Drv.Any.eq` to the previously-bound term (producing `NotEqual(...)` otherwise).
+2. `register(s)` binds `s` to the matched `specced = (spec_term, user_term)` on first sight, and on subsequent sights requires the `user_term` to agree with the previously-bound term (producing `NotEqual(...)` otherwise): contexts must have the same hypotheses, in any order (`Drv.Exp.eq_ctx`), and other terms must be `Drv.Any.eq`, which ignores the names of bound variables.
 3. Structural mismatches produce `FailMatch(specced)` (via `failunbox`). Arity mismatches in premise counts produce `Mismatch(expected, actual)`.
 4. Once `go_spec` is done, `go_test` evaluates each `RuleFormula.t(bool)` against the binding map and produces `FailTest(map, test)` on failure.
 

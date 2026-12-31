@@ -66,6 +66,7 @@ and Exp: {
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
   let mem_ctx: (t, list(t)) => bool;
   let subset_ctx: (list(t), list(t)) => bool;
+  let eq_ctx: (list(t), list(t)) => bool;
   let cons_ctx: (list(t), t) => list(t);
 }
 

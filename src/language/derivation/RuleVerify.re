@@ -45,6 +45,68 @@ type failure =
 
 exception Unreachable;
 
+/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+   matching in a bipartite graph, found by augmenting paths. */
+let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
+  let qs = Array.of_list(qs);
+  let owner = Array.create(~len=Array.length(qs), None);
+  /* Gives [p] a free one, or one whose owner can move to another. */
+  let rec place = (tried, p) =>
+    Array.existsi(qs, ~f=(i, q) =>
+      !tried[i]
+      && fits(p, q)
+      && {
+        tried[i] = true;
+        let is_free =
+          switch (owner[i]) {
+          | None => true
+          | Some(p') => place(tried, p')
+          };
+        if (is_free) {
+          owner[i] = Some(p);
+        };
+        is_free;
+      }
+    );
+  List.for_all(ps, ~f=p =>
+    place(Array.create(~len=Array.length(qs), false), p)
+  );
+};
+
+/* Whether filling the holes can make two contexts equal as sets. Any number
+   of hypotheses can be filled to be the same as one without holes in the
+   other context. Each of the rest needs a partner of its own there. (If each
+   side can be matched into the other, one matching does both.)
+
+   A yes is always right. A no is right unless both contexts have hypotheses
+   with holes; then two of one context might be filled to be the same as one
+   with a hole in the other, as in [?, ?] and [?], and this says no. */
+let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+  let distinct =
+    List.fold(~init=[], ~f=(ctx, p) =>
+      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+    );
+  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
+  let fits_in = (ctx, ctx') => {
+    let complete = List.filter(ctx', ~f=is_complete);
+    ctx
+    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
+    |> each_has_own(~fits, _, ctx');
+  };
+  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
+};
+
+/* Whether two occurrences of a spec-side variable matched the same thing. */
+let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    skip_hole ? fillable_ctx(ctx, ctx') : Drv.Exp.eq_ctx(ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole)
+  };
+
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
    - spec-side [Var(name)]s are looked up in [map] and either bound, or
@@ -66,7 +128,7 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     switch (Map.find(map, s)) {
     | Some((_, syntax') as specced') => (
         map,
-        Drv.Any.eq(syntax, syntax', ~skip_hole=false)
+        agree(~skip_hole=false, syntax, syntax')
           ? res : [NotEqual(specced, specced'), ...res],
       )
     | None => (Map.set(map, ~key=s, ~data=specced), res)
@@ -328,8 +390,7 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotLt(a, b) => Bigint.(go(a) >= go(b))
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) =>
-      List.equal(Drv.Exp.eq(~skip_hole=false), go(a), go(b))
+    | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
@@ -350,7 +411,7 @@ let partial_correct_specced: failure => option(specced) =
   | FailUnbox((_, syntax) as specced, _) =>
     DrvTerm.Any.is_hole(syntax) ? Some(specced) : None
   | NotEqual((_, syntax1) as specced1, (_, syntax2) as specced2) =>
-    DrvTermBase.Any.eq(syntax1, syntax2, ~skip_hole=true)
+    agree(~skip_hole=true, syntax1, syntax2)
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None

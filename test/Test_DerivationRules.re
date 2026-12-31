@@ -201,7 +201,142 @@ let test_case_binders = () => {
   wrong(E_Case_R, "case p | L((x,w)) => l | R(y) => y end \\=/ 1", ["p \\=/ R(1)", "1 \\=/ 1"]);
 };
 
+let test_contexts = () => {
+  /* A hypothesis that is there already, and spacing. */
+  correct(Implies_I, "[A] |- A ==> B", ["[A] |- B"]);
+  correct(Implies_I, "[ A ] |- ( A ) ==> B", ["[A] |- B"]);
+  /* Any order. */
+  correct(Implies_I, "[A] |- B ==> A", ["[A, B] |- A"]);
+  correct(Implies_I, "[A] |- B ==> A", ["[B, A] |- A"]);
+  correct(And_I, "[A, B] |- A /\\ B", ["[B, A] |- A", "[A, B] |- B"]);
+  let id = "(fun x -> x) : (Num -> Num)";
+  correct(
+    T_Fun,
+    "[y : Bool] |- " ++ id,
+    ["[(y : Bool), (x : Num)] |- x : Num"],
+  );
+  /* A new x replaces the old one wherever that is. */
+  let outer = "[(y : Bool), (x : Bool)] |- ";
+  correct(T_Fun, outer ++ id, ["[(y : Bool), (x : Num)] |- x : Num"]);
+  wrong(T_Fun, outer ++ id, ["[(y : Bool), (x : Bool)] |- x : Num"]);
+  wrong(
+    T_Fun,
+    outer ++ id,
+    ["[(x : Num), (y : Bool), (x : Bool)] |- x : Num"],
+  );
+  wrong(Implies_I, "[A] |- B ==> A", ["[B] |- A"]);
+  wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
+};
+
+let and_step = (context, premise) => {
+  let e = Drv.Exp.fresh;
+  let (a, b) = (e(Var("A")), e(Var("B")));
+  let entails = (ctx, p) => e(Entail(e(Ctx(ctx)), p));
+  RuleVerify.verify(
+    RuleSpec.of_spec(And_I),
+    (entails(context, e(And(a, b))), [entails(premise, a), entails(context, b)]),
+  );
+};
+
+/* Permuting a premise keeps full credit. Hiding one distinct assumption
+   gives partial credit, and deleting it makes the step wrong. */
+let context_order = names => {
+  let vars = List.map(~f=x => Drv.Exp.fresh(Var(x)));
+  let grade = and_step(vars(List.sort(names, ~compare=String.compare)));
+  let rest = vars(List.tl_exn(names));
+  let partial = grade([Drv.Exp.fresh(Hole(EmptyHole)), ...rest]);
+  let missing = grade(rest);
+  List.is_empty(grade(vars(names)))
+  && !List.is_empty(partial) && Option.is_some(RuleVerify.all_partial_correct(partial))
+  && !List.is_empty(missing) && Option.is_none(RuleVerify.all_partial_correct(missing));
+};
+
+let context_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=120,
+    "context order preserves grades and a blank differs from a deletion",
+    QCheck.make(~print=String.concat(~sep=","),
+      st => {
+        let n = QCheck.Gen.int_range(2, 8, st);
+        QCheck.Gen.shuffle_list(List.init(n, ~f=i => "P" ++ string_of_int(i)), st);
+      }),
+    context_order,
+  );
+
+/* A context with a hole is partly correct if some way to fill the hole makes
+   it the right one, wherever the hole is. */
+let test_contexts_with_holes = () => {
+  let v = (x): Drv.Exp.t => Drv.Exp.fresh(Var(x));
+  let hole = (): Drv.Exp.t => Drv.Exp.fresh(Hole(EmptyHole));
+  let (a, b) = (v("A"), v("B"));
+  let is_partial = (expected, msg, conclusion, premise) => {
+    let res = and_step(conclusion, premise);
+    check(bool, msg ++ ": not correct", false, List.is_empty(res));
+    check(
+      bool,
+      msg ++ ": partly correct",
+      expected,
+      RuleVerify.all_partial_correct(res) |> Option.is_some,
+    );
+  };
+  is_partial(true, "[A, B], [?, B]", [a, b], [hole(), b]);
+  is_partial(true, "[A, B], [B, ?]", [a, b], [b, hole()]);
+  is_partial(true, "[B, ?], [A, B]", [b, hole()], [a, b]);
+  is_partial(true, "[A, B], [?, ?]", [a, b], [hole(), hole()]);
+  is_partial(true, "a repeated hypothesis: [A], [A, ?]", [a], [a, hole()]);
+  is_partial(false, "[A, B], [C, ?]", [a, b], [v("C"), hole()]);
+  is_partial(false, "one hole for two: [A, B], [?]", [a, b], [hole()]);
+  is_partial(false, "nothing to fill in: [], [?]", [], [hole()]);
+  is_partial(false, "no hole: [A, B], [B]", [a, b], [b]);
+  /* A repeated hypothesis is one hypothesis. */
+  is_partial(true, "[A, A, B], [?, B]", [a, a, b], [hole(), b]);
+  is_partial(false, "[A, A, B], [?]", [a, a, b], [hole()]);
+  /* Two that must differ cannot both be the same one. */
+  let conj = (p, q): Drv.Exp.t => Drv.Exp.fresh(And(p, q));
+  let c = v("C");
+  is_partial(
+    false,
+    "[A /\\ ?, B /\\ ?], [? /\\ C]",
+    [conj(a, hole()), conj(b, hole())],
+    [conj(hole(), c)],
+  );
+  is_partial(
+    true,
+    "[A /\\ ?, B /\\ ?], [? /\\ C, ?]",
+    [conj(a, hole()), conj(b, hole())],
+    [conj(hole(), c), hole()],
+  );
+  is_partial(
+    true,
+    "[A /\\ ?, ? /\\ B], [A /\\ B]",
+    [conj(a, hole()), conj(hole(), b)],
+    [conj(a, b)],
+  );
+  /* The first choice for A must make way for B. */
+  is_partial(
+    true,
+    "[A /\\ C, B /\\ C], [? /\\ C, A /\\ ?]",
+    [conj(a, c), conj(b, c)],
+    [conj(hole(), c), conj(a, hole())],
+  );
+  is_partial(
+    true,
+    "[A /\\ C, B /\\ C], [A /\\ ?, ? /\\ C]",
+    [conj(a, c), conj(b, c)],
+    [conj(a, hole()), conj(hole(), c)],
+  );
+  /* Trying all ways to fill these would take forever. */
+  let many = List.init(30, ~f=i => v("P" ++ string_of_int(i)));
+  let holes = n => List.init(n, ~f=_ => hole());
+  is_partial(false, "30 hypotheses, 29 holes", many, holes(29));
+  is_partial(true, "30 hypotheses, 30 holes", many, holes(30));
+};
+
+
 let tests = (
   "DerivationRules",
-  [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names)] @ substitution_law,
+  [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names),test_case("contexts are sets of hypotheses", `Quick, test_contexts),
+test_case("contexts with holes are partly correct", `Quick, test_contexts_with_holes),
+] @ substitution_law @ context_law,
 );
