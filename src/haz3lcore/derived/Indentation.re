@@ -349,9 +349,7 @@ and go_part =
             | None =>
               let map =
                 List.fold_left(
-                  ~f=
-                    (into, child) =>
-                      go(~not_top=true, ~into, level, child),
+                  ~f=(into, child) => go(~not_top=true, ~into, level, child),
                   ~init=map,
                   t.children,
                 );
