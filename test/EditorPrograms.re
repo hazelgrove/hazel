@@ -28,6 +28,12 @@ let surround = (~root: Sort.t, n, exp) => {
   };
 };
 
+let expressions = (~size, ~fuel) => {
+  let exp = items => QCheck_Util.arb_exp_full(~items, ~size, ~fuel, ());
+  QCheck.oneof([exp(true), exp(false)])
+  |> QCheck.set_print(QCheck_Util.show_core_exp);
+};
+
 /* AST.gen_full builds the whole tree of choices the first time it is
    used. Keep two levels in quick tests and three for every full draw.
    Both use the same surrounding items, unfinished forms and actions. */
@@ -38,10 +44,9 @@ let histories = (~root, shape, speed) => {
     | `Slow => 4
     };
   open QCheck;
-  let exp = n => QCheck_Util.arb_exp_full(~items=n, ~size=5, ~fuel, ());
   let draw =
     pair(
-      oneof([exp(true), exp(false)]),
+      expressions(~size=5, ~fuel),
       Test_RoundtripFuzz.edits_of([|
         "raw",
         "unclosed",

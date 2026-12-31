@@ -89,25 +89,23 @@ let check_jumps = (program, paths, rows) =>
 
 /* This reads the syntax tree as a whole. It does not look up the
    term of a tile, or decide where any item ends. */
-let parsed = (~root, source) => {
+let declarations = (term, add) => {
   open Language;
-  let seg =
-    Sort.equal(root, Mod)
-      ? [Piece.mk_tile((Compound(ModBody), Exp), [source])] : source;
-  let (parse, completion) =
-    MakeTerm.from_zip_for_sem_with_completion(~root=Exp, Zipper.unzip(seg));
-  let heads = ref(Id.Set.empty);
-  let add = id => heads := Id.Set.add(heads^, id);
+  /* An expression used as a module item occupies the whole item.
+     Its local in does not begin a new member. */
+  let items = ref(Id.Set.empty);
   let f_exp = (go, e: Exp.t) => {
     switch (e.term) {
-    | Let(_)
-    | ModuleExp(_)
-    | TyAlias(_)
-    | Theorem(_)
-    | Use(_)
-    | Filter(_)
+    | Let(_, _, body)
+    | ModuleExp(_, _, body)
+    | TyAlias(_, _, body)
+    | Theorem(_, _, body)
+    | Use(_, body)
+    | Filter(_, body) =>
+      let id = Exp.rep_id(e);
+      add(id, e, Option.some_if(!Id.Set.mem(items^, id), body));
     | Test(_)
-    | HintedTest(_) => add(Exp.rep_id(e))
+    | HintedTest(_) => add(Exp.rep_id(e), e, None)
     | _ => ()
     };
     go(e);
@@ -116,12 +114,24 @@ let parsed = (~root, source) => {
     switch (m.term) {
     | ModLet(_)
     | ModuleMod(_)
-    | ModType(_) => add(Mod.rep_id(m))
+    | ModType(_) => add(Mod.rep_id(m), Exp.temp(Module([m])), None)
+    | ModExp(e) => items := Id.Set.add(items^, Exp.rep_id(e))
     | _ => ()
     };
     go(m);
   };
-  ignore(Exp.map_term(~f_exp, ~f_mod, parse.term));
+  ignore(Exp.map_term(~f_exp, ~f_mod, term));
+};
+
+let parsed = (~root, source) => {
+  open Language;
+  let seg =
+    Sort.equal(root, Mod)
+      ? [Piece.mk_tile((Compound(ModBody), Exp), [source])] : source;
+  let (parse, completion) =
+    MakeTerm.from_zip_for_sem_with_completion(~root=Exp, Zipper.unzip(seg));
+  let heads = ref(Id.Set.empty);
+  declarations(parse.term, (id, _, _) => heads := Id.Set.add(heads^, id));
   /* A missing opener can leave just the closing shard. Its children
      still follow the parent in the tree, even if written before it. */
   let written = Id.Set.of_list(Segment.ids(unfold(source)));

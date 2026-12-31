@@ -692,6 +692,171 @@ let counted = (~expected=?, source, bits) => {
   );
 };
 
+/* The parser puts the whole continuation under a declaration. Remove
+   those ids to get the extent of the declaration as written. */
+let extents = term => {
+  let regions = ref(Id.Map.empty);
+  /* A sum constructor has its own tag. Use the same complete walk that
+     supplies ids for the checker, including those inside types. */
+  let ids = e => {
+    let found = ref(Id.Set.empty);
+    Exp.each_tag(
+      ({ ids, _ }) => found := List.fold(ids, ~init=found^, ~f=Id.Set.add),
+      e,
+    );
+    found^;
+  };
+  declarations(
+    term,
+    (id, e, body) => {
+      let inside = ids(e);
+      let after = Option.value_map(body, ~default=Id.Set.empty, ~f=ids);
+      let region = id => Id.Set.mem(inside, id) && !Id.Set.mem(after, id);
+      regions := Id.Map.set(regions^, ~key=id, ~data=region);
+    },
+  );
+  regions^;
+};
+
+/* Folding a declaration counts every error within its own extent.
+   Opening it only redistributes those marks among it and its children. */
+let check_counts = (regions, rows, marks, ids) => {
+  let rec count = (row: Outline.entry) => {
+    let folded = Tree.errors(marks, ~folded=true, row);
+    let visible =
+      Tree.errors(marks, ~folded=false, row)
+      + List.sum((module Int), row.children, ~f=count);
+    if (visible != folded) {
+      QCheck.Test.fail_reportf(
+        "%s has %d open and %d folded",
+        row.label,
+        visible,
+        folded,
+      );
+    };
+    Option.iter(
+      Id.Map.find(regions, row.id),
+      ~f=region => {
+        let parsed = List.count(ids, ~f=region);
+        if (parsed != folded) {
+          QCheck.Test.fail_reportf(
+            "%s in %s has %d parsed errors but shows %d",
+            row.label,
+            show(rows),
+            parsed,
+            folded,
+          );
+        };
+      },
+    );
+    folded;
+  };
+  let total = List.sum((module Int), rows, ~f=count);
+  if (total != List.length(ids)) {
+    QCheck.Test.fail_reportf(
+      "%d errors, counted %d in %s",
+      List.length(ids),
+      total,
+      show(rows),
+    );
+  };
+};
+
+let missing_closer = source => {
+  let source = Segment.reassemble(fst(Piece.pop_r(List.hd_exn(source))));
+  let rows = Outline.build(Outline.create(), source);
+  let pending =
+    request(
+      ~syntax=CachedSyntax.init(Zipper.unzip(source)),
+      ~paths=EntryPath.update(EntryPath.empty, rows),
+      ~statics=CachedStatics.empty,
+      ~evaluation=Eval.Model.init,
+      Tree.empty,
+    );
+  List.iter([true, false], ~f=folded =>
+    if (Tree.errors(pending, ~folded, List.hd_exn(rows)) != 1) {
+      QCheck.Test.fail_reportf(
+        "expected one missing closer in %s",
+        text(source),
+      );
+    }
+  );
+};
+
+/* Check the whole program even when showing its members. There is no
+   separate checker for bare members. */
+let error_sites = (~root, bad, e) => {
+  let p = Pat.fresh(Var("root"));
+  let e = Exp.map_term(~f_exp=QCheck_Util.strip_error_hole, e);
+  let mod_ = Sort.equal(root, Mod);
+  let source =
+    QCheck_Util.editable_segment(
+      mod_
+        ? Exp.fresh(Module([Mod.fresh(ModLet(p, e))]))
+        : Exp.fresh(Let(p, e, Exp.fresh(Var("root")))),
+    );
+  let part =
+    switch (mod_, source) {
+    | (true, [Tile({ children: [body], _ })]) => body
+    | (true, _) => fail("expected a module literal")
+    | (false, _) => source
+    };
+  let rows = Outline.build(~root, Outline.create(), part);
+  check_parse(~root, part, rows);
+  let checked = statics(source);
+  if (!List.is_empty(checked.error_ids)) {
+    QuickAndSlow.reach(bad);
+  };
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let regions = extents(checked.term);
+  let verify = (reported, expected) => {
+    let marks =
+      request(
+        ~syntax,
+        ~paths,
+        ~statics={
+          ...checked,
+          error_ids: reported,
+        },
+        ~evaluation=Eval.Model.init,
+        Tree.empty,
+      );
+    /* A hidden implicit binder has no written tag. Follow its mark
+       to the place the editor draws it before looking up the region. */
+    let sites =
+      List.map(expected, ~f=id =>
+        Option.value_exn(
+          ErrorSites.located(
+            ~info_map=checked.info_map,
+            ~measured=syntax.measured,
+            id,
+          ),
+        )
+      );
+    check_counts(regions, rows, marks, sites);
+  };
+  verify([Id.mk()], []);
+  List.iter(checked.error_ids, ~f=id => verify([id], [id]));
+  verify(checked.error_ids, checked.error_ids);
+  missing_closer(source);
+  true;
+};
+
+let ownership = (~root) => {
+  let bad = QuickAndSlow.aim(~minimum=20, "definitions with errors");
+  QuickAndSlow.law(
+    ~aims=[bad],
+    ~quick=2,
+    ~count=240,
+    ~parts=6,
+    "each folded definition owns exactly its parsed errors at "
+    ++ Sort.show(root),
+    EditorPrograms.expressions(~size=10, ~fuel=2),
+    error_sites(~root, bad),
+  );
+};
+
 let partial_test = () => {
   let z =
     Test_Editing.perform(
@@ -877,7 +1042,9 @@ let removed_gap = (expected, initial, actions, ()) => {
 
 let tests = (
   "EntryPath",
-  error_law
+  ownership(~root=Exp)
+  @ ownership(~root=Mod)
+  @ error_law
   @ stream_law
   @ [
     test_case("an unfinished test keyword", `Quick, partial_test),
