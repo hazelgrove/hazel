@@ -33,6 +33,7 @@ let assert_transforms = (transforms, expected_str) => {
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   IdTagged.FreshGrammar.Exp.(
     list_lit(
+      ~ty=Language.Typ.unsettled,
       List.map(rows, ~f=fields =>
         parens(
           tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
@@ -84,7 +85,7 @@ let parse_table_tests = {
       "parse_table: empty list returns None",
       `Quick,
       () => {
-        let tbl = G.list_lit([]);
+        let tbl = G.list_lit(~ty=Language.Typ.unsettled, []);
         check(
           bool,
           "empty list",
@@ -92,6 +93,38 @@ let parse_table_tests = {
           Option.is_none(TableCore.parse_table(tbl)),
         );
       },
+    ),
+    test_case(
+      "parse_table: rows cast to a signature, or to a tuple type with one",
+      `Quick,
+      () =>
+      List.iter(
+        ~f=
+          ((program, headers)) =>
+            check(
+              option(list(option(string))),
+              program,
+              headers,
+              Parser.to_term(program, ~root=Sort.Exp)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 )
+              |> TableCore.parse_table
+              |> Option.map(~f=fst),
+            ),
+        [
+          ("[{ let a = 1 } : { let a : Int }]", None),
+          ("[({ let a = 1 } : { let a : Int }) : ?]", None),
+          (
+            "[(a={ let x = 1 } : { let x : Int }, b=2) : (a=?, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+          (
+            "[(a={ let x = 1 }, b=2) : (a={ let x : Int }, b=Int)]",
+            Some([Some("a"), Some("b")]),
+          ),
+        ],
+      )
     ),
     test_case(
       "parse_table: non-list returns None",
@@ -561,7 +594,10 @@ let table_proj_error_tests = {
       () => {
         /* Without labels the list fails parse_table (headers all None) */
         let unlabeled =
-          G.list_lit([G.parens(G.tuple([G.int(1), G.int(2)]))]);
+          G.list_lit(
+            ~ty=Language.Typ.unsettled,
+            [G.parens(G.tuple([G.int(1), G.int(2)]))],
+          );
         check(
           bool,
           "has error",
@@ -598,6 +634,27 @@ let table_proj_width_tests = {
         let two = width(["a", "b"]);
         let eight = width(["a", "b", "c", "d", "e", "f", "g", "h"]);
         check(bool, "six more columns", true, eight - two >= 6 * 4);
+      },
+    ),
+    test_case(
+      "each function cell reserves its printed name",
+      `Quick,
+      () => {
+        let curves = [
+          ("a", AtOnce.exp("fun x -> x + 5")),
+          ("b", AtOnce.exp("fun x -> x")),
+          ("c", AtOnce.exp("fun x -> x * 2")),
+        ];
+        check(
+          int,
+          "three <function> cells",
+          reserved_width(
+            List.map(curves, ~f=((name, _)) =>
+              (name, G.var("<function>"))
+            ),
+          ),
+          reserved_width(curves),
+        );
       },
     ),
     /* one column's widest cell is its header, the other's its value */

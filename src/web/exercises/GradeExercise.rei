@@ -7,4 +7,5 @@ let score_of_verified_tree:
 let grade_code: CodeExercise.eds => CodeGrading.GradingReport.t;
 let grade_derivation:
   (DerivationExercise.spec, DerivationExercise.persistent_state) => report;
-let grade_theorem: (TheoremExercise.spec, 'a) => report;
+let grade_theorem:
+  (TheoremExercise.spec, TheoremExerciseMode.Model.persistent) => report;

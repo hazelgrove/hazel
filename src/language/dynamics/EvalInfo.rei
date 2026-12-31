@@ -1,11 +1,11 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
+  | ProbeAll(SubexpProbeTargets.t)
   | ProbeTargets(SubexpProbeTargets.t);
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
@@ -16,7 +16,6 @@ type t = {
 };
 let empty: t;
 let find_opt: (Util.Id.t, t) => option(entry);
-let is_program_node: (Util.Id.t, t) => bool;
 let has_statics: t => bool;
 let of_targets: Sample.targets => t;
 let of_info_map:

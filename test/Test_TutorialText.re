@@ -81,17 +81,6 @@ let store_tests = [
           exercise.editors.your_impl.state.zipper,
         ),
       );
-      let (filename, source) = TutorialsMode.Model.export_lesson(model);
-      let (rel, _) = List.nth_exn(Tutorialslides.Slides.all, 1);
-      check(string, "original filename", Filename.basename(rel), filename);
-      let reloaded =
-        Lazy.force(TutorialText.lesson_of(1, (rel, source)).spec);
-      check(
-        string,
-        "exported current work",
-        "let saved_work = 1 in saved_work",
-        Haz3lcore.MarkerParse.to_text(reloaded.your_impl),
-      );
       check(int, "one built", 1, built());
     },
   ),
@@ -289,10 +278,7 @@ f(3)|};
     "implementation keeps nested function-body indentation",
     `Quick,
     () => {
-      let lesson =
-        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
-          String.equal(spec.title, "Basics / Mean of String Integers")
-        );
+      let lesson = OneLessonPage.lesson("Basics / Mean of String Integers");
       check(
         string,
         "nested let bindings and the hole stay inside the function",
@@ -311,11 +297,8 @@ string_mean(["1", "2", "3"])|},
     `Quick,
     () => {
       let lesson =
-        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
-          String.equal(
-            spec.title,
-            "Tuple Structural Operations / Labeled Tuple Extension",
-          )
+        OneLessonPage.lesson(
+          "Tuple Structural Operations / Labeled Tuple Extension",
         );
       let lines =
         Haz3lcore.MarkerParse.to_text(lesson.hidden_tests.tests)
@@ -338,6 +321,50 @@ string_mean(["1", "2", "3"])|},
 
 let export_tests =
   [
+    test_case(
+      "indented lesson solution stays out of student code",
+      `Quick,
+      () => {
+        let spec =
+          Lazy.force(
+            TutorialText.lesson_of(
+              0,
+              ("answer.hzt", "@code\n1\n @solution\n2"),
+            ).
+              spec,
+          );
+        check(
+          string,
+          "starter",
+          "1",
+          Haz3lcore.MarkerParse.to_text(spec.your_impl),
+        );
+        check(
+          string,
+          "solution",
+          "2",
+          Haz3lcore.MarkerParse.to_text(Option.value_exn(spec.solution)),
+        );
+      },
+    ),
+    test_case(
+      "a blank lesson test still passes",
+      `Quick,
+      () => {
+        let spec =
+          Lazy.force(
+            TutorialText.lesson_of(0, ("blank.hzt", "@code\n1\n@test\n")).
+              spec,
+          );
+        let results = Test_Tutorial.test_results_with(spec, spec.your_impl);
+        check(
+          pair(int, int),
+          "score",
+          (1, 1),
+          (results.passing, results.total),
+        );
+      },
+    ),
     test_case(
       "lesson export preserves literal markers and edge whitespace",
       `Quick,
@@ -418,9 +445,10 @@ let tests = [
         `Quick,
         unchanged_tests_are_left_to_the_lesson,
       ),
+      /* Slow: a reset builds every lesson. */
       test_case(
         "resetting all opens the first lesson",
-        `Quick,
+        `Slow,
         reset_opens_the_first_lesson,
       ),
     ],

@@ -15,6 +15,7 @@ let section: (~arg: string=?, string, string) => string;
 let body: list(string) => string;
 let sections:
   (
+    ~indented_markers: bool=?,
     ~rel: string,
     ~marker_of: (string, string) => option('m),
     ~default: 'm,
@@ -36,3 +37,6 @@ let settings:
 let number: (~rel: string, string, (int, string)) => int;
 let id: (~rel: string, (int, string)) => Haz3lcore.Id.t;
 let zipper_of: (~source: string, string) => Haz3lcore.Zipper.t;
+
+/* Structural equality ignoring fresh piece IDs, including projector models. */
+let equal_segment: (Haz3lcore.Segment.t, Haz3lcore.Segment.t) => bool;

@@ -136,27 +136,6 @@ let emit_file = (f: file): string =>
  *      its segment structurally equals (ids ignored) the segment obtained
  *      by re-parsing backup_text. */
 
-/* Id-ignoring structural segment equality (copy of
- * test/EditingPrelude.equal_segment; the test lib is not linkable here). */
-let rec equal_segment = (a: Base.segment, b: Base.segment) =>
-  List.equal(equal_piece, a, b)
-and equal_piece = (a: Base.piece, b: Base.piece) =>
-  switch (a, b) {
-  | (Tile(t1), Tile(t2)) =>
-    FormLabel.equal(Tile.label(t1), Tile.label(t2))
-    && List.equal(equal_segment, t1.children, t2.children)
-    && Mold.equal(Tile.mold(t1), Tile.mold(t2))
-    && List.equal(Int.equal, t1.shards, t2.shards)
-  | (Grout(g1), Grout(g2)) => Grout.equal_shape(g1.shape, g2.shape)
-  | (Secondary(s1), Secondary(s2)) =>
-    Language.Secondary.equal_secondary_content(s1.content, s2.content)
-  | (Projector(p1), Projector(p2)) =>
-    ProjectorCore.Kind.equal(p1.kind, p2.kind)
-    && String.equal(p1.model, p2.model)
-    && equal_piece(p1.syntax, p2.syntax)
-  | _ => false
-  };
-
 type field = {
   label: string,
   root: Sort.t,
@@ -221,7 +200,7 @@ let check_field = ({ label, root, zipper }: field): option(string) => {
           ++ ")",
         )
       | decoded =>
-        equal_segment(seg_of_zipper(decoded), seg_of_zipper(z2))
+        HztText.equal_segment(seg_of_zipper(decoded), seg_of_zipper(z2))
           ? None
           : Some(
               label

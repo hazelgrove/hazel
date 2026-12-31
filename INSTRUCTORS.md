@@ -45,8 +45,7 @@ is invoked by the `grade-json` / `grade-report` subcommands.
    Hover over the nut at the top left, then the File icon. Under
    **Developer Export**, choose **Export Exercise Module** to download
    the current `.hzt`. Compare it with your source and copy it back into
-   the directory. The equivalent action in Tutorial mode is
-   **Export Lesson (.hzt)**.
+   the directory.
 
 5. Run `make test`. It checks the bundled files against the writer's
    output, including blank lines and section order. For a code exercise,

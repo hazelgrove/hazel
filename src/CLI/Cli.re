@@ -27,8 +27,9 @@ let parse_program = (s: string) =>
 let run_hazel = path => {
   let program = read_input(path);
   let parsed = parse_program(program);
-  let evaluated = Run.evaluate(parsed);
-  print_endline(Print.print(evaluated));
+  let (infos, evaluated) = Run.evaluate(parsed);
+  let ctx = Haz3lcore.ExpToSegment.result_context(parsed, infos);
+  print_endline(Print.print(~ctx, evaluated));
 };
 
 /* Code indentation is recomputed by the pretty printer; a multiline
@@ -405,6 +406,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
         ~settings=CoreSettings.on,
+        ~term,
         ~info_map,
         ~probe_ids,
       );
@@ -440,6 +442,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     let output =
       Haz3lcore.ProbeText.of_segment(
+        ~info_map,
         ~window,
         ~probe_map=Sample.Map.finalize(sample_map),
         ~refractors,

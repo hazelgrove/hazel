@@ -137,6 +137,8 @@ module View = {
       ) => {
     CodeSelectable.View.view(
       ~expand_selection=true,
+      /* a step of an evaluation, not a program cell */
+      ~lines=false,
       ~dynamics=Language.Dynamics.Map.empty,
       ~signal=
         fun
@@ -153,7 +155,7 @@ module View = {
         overlays
         @ deco(
             ~syntax=model.editor.editor.syntax,
-            ~font_metrics=globals.font_metrics,
+            ~font_metrics=globals.live.font_metrics,
             ~inject,
             ~selected_id,
             signal,

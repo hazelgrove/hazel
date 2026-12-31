@@ -2,8 +2,8 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-/* A builtin applied to labeled arguments, which statics rejects, stays
-   unapplied */
+/* A call with the wrong input shape remains unapplied, including
+   when the argument went through ?. */
 let stays_unapplied = (builtin, src) =>
   test_case(src, `Quick, () =>
     switch (parse_and_evaluate(src).term) {
@@ -13,10 +13,77 @@ let stays_unapplied = (builtin, src) =>
     | _ => fail("the builtin was applied")
     }
   );
+/* The value `src` evaluates to re-checks at a type at least as precise as
+   the program's. */
+let keeps_its_type = (src: string) => {
+  let uexp = parse_exp(src);
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let ty = elaborated_type(statics, uexp);
+  let result = evaluate(elab);
+  let (statics', _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    bool,
+    src ++ ": the value keeps the program's type",
+    true,
+    switch (Statics.Map.ty_of(Exp.rep_id(result), statics')) {
+    | Some(ty') => Typ.is_more_precise(Ctx.empty, ty', ty)
+    | None => false
+    },
+  );
+};
+
+/* A tuple operation's result keeps the type the program declares. */
+module DeclaredTypes = {
+  open Alcotest;
+
+  let tests = [
+    test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
+      keeps_its_type("to_lvs(())")
+    ),
+    test_case(
+      "A group of group_by_label carries the type of the other entries",
+      `Quick,
+      () => {
+        let (_, elab) =
+          parse_exp({|group_by_label([(l="a", j=1, k=true)], `l`).a|})
+          |> StandaloneProgram.statics_and_elab;
+        check(
+          option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
+          "element type",
+          Some(
+            IdTagged.FreshGrammar.Typ.(
+              prod_entries([labeled("j", int()), labeled("k", bool())])
+            ),
+          ),
+          switch (evaluate(elab).term) {
+          | ListLit(([_], ty)) => Some(ty)
+          /* Intentionally a wildcard: the group is a list of one, so any
+             other form fails. */
+          | _ => None
+          },
+        );
+      },
+    ),
+  ];
+};
 
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    stays_unapplied(
+      "project_labels",
+      {|let m : ? = {let a = 1; let b = 2} in project_labels(m, `a`)|},
+    ),
+    stays_unapplied(
+      "select_labels",
+      {|let m : ? = {let a = 1; let b = 2} in select_labels(m, `a`, `b`)|},
+    ),
+    stays_unapplied(
+      "omit_labels",
+      {|let m : ? = {let a = 1; let b = 2} in omit_labels(m, `b`)|},
+    ),
     stays_unapplied(
       "group_by_label",
       {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
@@ -243,17 +310,20 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
               ap(
                 Forward,
                 builtin_fun("from_lvs"),
-                list_lit([
-                  asc(
-                    tuple_entries([labeled("x", int(1))]),
-                    Typ.(
-                      prod_entries([
-                        labeled("label", string()),
-                        labeled("value", unknown(Internal)),
-                      ])
+                list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [
+                    asc(
+                      tuple_entries([labeled("x", int(1))]),
+                      Typ.(
+                        prod_entries([
+                          labeled("label", string()),
+                          labeled("value", unknown(Internal)),
+                        ])
+                      ),
                     ),
-                  ),
-                ]),
+                  ],
+                ),
               )
             )
           ),
@@ -378,5 +448,6 @@ let f = select_labels((a=g(2), b=1), _) in f(`a`)|};
       },
     ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
-  ],
+  ]
+  @ DeclaredTypes.tests,
 );

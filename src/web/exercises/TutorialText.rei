@@ -2,7 +2,7 @@
    the tutorialslides library: the files are compiled in as raw text
    (ppx_blob), so editing a lesson means editing its .hzt and rebuilding.
    The marker format is documented in hazel-programs/tutorial/README.md; the
-   CLI and the browser both use this writer. */
+   CLI uses this writer. */
 let to_text: Tutorial.spec => string;
 
 /* A lesson as it is before anyone opens it: what the menu and the store need.
@@ -15,6 +15,10 @@ type lesson = {
 
 /* The lesson at an index of the list, from its filename and source. */
 let lesson_of: (int, (string, string)) => lesson;
+
+/* Decoded source lines of the starter, solution and tests before parsing. */
+let program_lines:
+  (~rel: string, string) => (list(string), list(string), list(string));
 
 /* Whether a lesson's source has a solution, read as `lesson_of` reads it but
    without parsing its programs. */

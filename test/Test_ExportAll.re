@@ -10,13 +10,47 @@ let settings = Language.CoreSettings.on;
 let export = () =>
   Export.mk_all(~core_settings=settings, ~instructor_mode=false, ~log="");
 
-let import = (all: Export.all) =>
+/* Building a lesson from its source is what takes the time of an export, of an
+   import and of loading Tutorial, which do it for each lesson. An export builds
+   none that is saved, so this saves all [but] some, with no programs... */
+let leave_out_lessons = (~but=[], ()) =>
+  List.iter(TutorialSettings.lessons, ~f=lesson =>
+    if (!List.mem(but, lesson.id, ~equal=Haz3lcore.Id.equal)) {
+      HazelDB.kv_save(
+        Store.key_to_string(Tutorial(lesson.id)),
+        Sexplib.Sexp.to_string(TutorialMode.Model.sexp_of_persistent([])),
+      );
+    }
+  );
+
+let exported_lessons = (all: Export.all): TutorialsMode.Store.exercise_export =>
+  all.tutorial
+  |> Sexplib.Sexp.of_string
+  |> TutorialsMode.Store.exercise_export_of_sexp;
+
+/* ... and this imports only what has programs. */
+let import = (all: Export.all) => {
+  let lessons = exported_lessons(all);
+  let all = {
+    ...all,
+    tutorial:
+      {
+        ...lessons,
+        exercise_data:
+          List.filter(lessons.exercise_data, ~f=((_, programs)) =>
+            !List.is_empty(programs)
+          ),
+      }
+      |> TutorialsMode.Store.sexp_of_exercise_export
+      |> Sexplib.Sexp.to_string,
+  };
   Export.import_all(
     ~import_log=_ => (),
     all |> Export.yojson_of_all |> Yojson.Safe.to_string,
     ~exercise_specs=ExerciseSettings.exercises(),
     ~tutorial_lessons=TutorialSettings.lessons,
   );
+};
 
 let doc_names = (documentation: string): list(string) => {
   let (_, slides) =
@@ -28,6 +62,7 @@ let doc_names = (documentation: string): list(string) => {
 
 let derivation_doc_slides_exported = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let names = doc_names(export().documentation);
   List.iter(
     ~f=
@@ -44,59 +79,81 @@ let derivation_doc_slides_exported = () => {
 
 let derivation_doc_slides_round_trip = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all = export();
   HazelDB.kv_clear();
   import(all);
-  let m = Editors.Store.load_documentation(~settings);
-  let drv_names = Init.documentation_drv_slide_names();
-  let kinds =
-    m.scratchpads
-    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
-         List.mem(drv_names, sp.name, ~equal=String.equal)
-       )
-    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
-       );
+  /* Read the imported names directly: loading the current (code) slide
+     builds an editor we throw away. Missing metadata must fail the test
+     instead of silently supplying the default names. */
+  let meta = ScratchMode.Persist.load_meta("doc") |> Option.value_exn;
+  let names = Init.documentation_drv_slide_names();
+  List.iter(names, ~f=drv =>
+    check(
+      bool,
+      drv ++ " is imported",
+      true,
+      List.mem(meta.names, drv, ~equal=String.equal),
+    )
+  );
+  if (!QuickAndSlow.is_quick_run) {
+    let doc = Editors.Store.load_documentation(~settings);
+    let opened =
+      List.map(doc.scratchpads, ~f=(s: ScratchMode.Scratchpad.t) => s.name);
+    List.iter(names, ~f=name =>
+      check(
+        bool,
+        name ++ " is listed",
+        true,
+        List.mem(opened, name, ~equal=String.equal),
+      )
+    );
+  };
+  /* An untouched slide has no stored kind. Open one from its imported
+     name to check that it comes back as a derivation, all five in full. */
   List.iter(
-    ~f=
-      drv =>
-        check(
-          bool,
-          drv ++ " is a derivation slide after import",
-          true,
-          List.exists(
-            ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
-                String.equal(sp.name, drv)
-                && (
-                  switch (sp.kind) {
-                  | Drv(_) => true
-                  | Code(_) => false
-                  }
-                ),
-            kinds,
-          ),
-        ),
-    drv_names,
+    QuickAndSlow.is_quick_run ? List.take(names, 1) : names,
+    ~f=drv => {
+      let slide = ScratchMode.Persist.load_scratchpad(~settings, "doc", drv);
+      check(string, "imported name", drv, slide.name);
+      switch (slide.kind) {
+      | Drv(_) => ()
+      | Code(_) => fail(drv ++ " became a code slide")
+      };
+    },
   );
 };
 
-let lesson_code = (model: TutorialsMode.Model.t): string =>
-  Haz3lcore.MarkerParse.to_text(
-    TutorialsMode.Model.get_current(model).editors.your_impl.state.zipper,
-  );
-
-let load_tutorial = () =>
-  TutorialsMode.Store.load()
-  |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode=false);
+/* The program that Tutorial shows for a lesson, which is made of what
+   TutorialsMode loads from the store. */
+let lesson_code = (lesson: TutorialText.lesson): string => {
+  let programs =
+    List.Assoc.find_exn(
+      TutorialsMode.Store.load().exercise_data,
+      lesson.id,
+      ~equal=Haz3lcore.Id.equal,
+    );
+  let model =
+    TutorialMode.Model.unpersist(
+      ~settings,
+      ~instructor_mode=false,
+      programs,
+      Lazy.force(lesson.spec),
+    );
+  Haz3lcore.MarkerParse.to_text(model.editors.your_impl.state.zipper);
+};
 
 /* Tutorial mode is never entered before the export, so the store alone
-   carries the work, and untouched lessons come from their sources. */
-let tutorial_work_round_trips = () => {
+   carries the work, and untouched lessons come from their sources: [every]
+   other lesson, or one. */
+let tutorial_work_round_trips = (~every, ()) => {
   HazelDB.kv_clear();
   let work = "let saved_work = 1 in saved_work";
   let lesson = List.nth_exn(TutorialSettings.lessons, 1);
   let untouched = List.nth_exn(TutorialSettings.lessons, 2);
+  if (!every) {
+    leave_out_lessons(~but=[lesson.id, untouched.id], ());
+  };
   TutorialMode.Model.unpersist(
     ~settings,
     ~instructor_mode=false,
@@ -106,30 +163,28 @@ let tutorial_work_round_trips = () => {
   |> TutorialsMode.Store.save_exercise;
   TutorialsMode.StoreTutorialKey.save(lesson.id);
   let all = export();
-  let exported =
-    all.tutorial
-    |> Sexplib.Sexp.of_string
-    |> TutorialsMode.Store.exercise_export_of_sexp;
   check(
-    list(string),
-    "lessons exported without their programs",
-    [],
-    List.filter_map(exported.exercise_data, ~f=((id, programs)) =>
-      List.is_empty(programs) ? Some(Haz3lcore.Id.to_string(id)) : None
+    int,
+    "lessons exported with their programs",
+    every ? List.length(TutorialSettings.lessons) : 2,
+    List.count(exported_lessons(all).exercise_data, ~f=((_, programs)) =>
+      !List.is_empty(programs)
     ),
   );
   HazelDB.kv_clear();
   import(all);
-  let model = load_tutorial();
-  check(string, "the saved work", work, lesson_code(model));
+  check(
+    string,
+    "the current lesson",
+    Haz3lcore.Id.to_string(lesson.id),
+    Haz3lcore.Id.to_string(TutorialsMode.Store.load().cur_exercise),
+  );
+  check(string, "the saved work", work, lesson_code(lesson));
   check(
     string,
     "an untouched lesson's own program",
     Haz3lcore.MarkerParse.to_text(Lazy.force(untouched.spec).your_impl),
-    lesson_code({
-      ...model,
-      current: 2,
-    }),
+    lesson_code(untouched),
   );
 };
 
@@ -138,6 +193,7 @@ let tutorial_work_round_trips = () => {
 let hidden_tests_are_exported_to_instructors_only = () => {
   HazelDB.kv_clear();
   let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  leave_out_lessons(~but=[lesson.id], ());
   TutorialMode.Model.unpersist(
     ~settings,
     ~instructor_mode=true,
@@ -195,30 +251,30 @@ let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
   let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
-  CM.Model.persist(
-    CM.Model.unpersist(
-      ~settings,
+  let stored = (
+    1,
+    [
+      (CM.Model.persistence_key(ColorScheme), None),
       (
-        1,
-        [
-          (CM.Model.persistence_key(ColorScheme), None),
-          (
-            CM.Model.persistence_key(Shortcuts),
-            Some(
-              CellEditor.Model.from_persistent_zipper(
-                ~root=Exp,
-                Haz3lcore.PersistentZipper.of_slide_text(edited),
-              ),
-            ),
+        CM.Model.persistence_key(Shortcuts),
+        Some(
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            Haz3lcore.PersistentZipper.of_slide_text(edited),
           ),
-        ],
+        ),
       ),
-    ),
+    ],
   );
+  /* Import and export work on persistent data. Only the full run also
+     opens both editors, including the large default Colors slide. */
+  QuickAndSlow.is_quick_run
+    ? stored : CM.Model.persist(CM.Model.unpersist(~settings, stored));
 };
 
 let configuration_round_trips = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let edited = edited_config();
   check(
     list(string),
@@ -243,6 +299,7 @@ let configuration_round_trips = () => {
    export, so later default changes would never reach this user. */
 let untouched_configuration_stays_untouched = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all = export();
   HazelDB.kv_clear();
   import(all);
@@ -269,6 +326,7 @@ let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
 /* exports made before the configuration field existed still import */
 let pre_configuration_export_imports = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all =
     export()
     |> Export.yojson_of_all
@@ -280,19 +338,15 @@ let pre_configuration_export_imports = () => {
 /* ...and leave the Configuration already stored alone */
 let pre_configuration_import_keeps_configuration = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let old_export =
     export()
     |> Export.yojson_of_all
     |> drop_configuration
-    |> Yojson.Safe.to_string;
+    |> Export.all_of_yojson;
   let edited = edited_config();
   CM.StoreConfig.save(edited);
-  Export.import_all(
-    ~import_log=_ => (),
-    old_export,
-    ~exercise_specs=ExerciseSettings.exercises(),
-    ~tutorial_lessons=TutorialSettings.lessons,
-  );
+  import(old_export);
   check(
     string,
     "stored configuration is unchanged",
@@ -344,9 +398,99 @@ let share_params_need_text = () => {
   );
 };
 
+let with_query = (query, f) => {
+  open Js_of_ocaml;
+  let href = Js.string("https://hazel.org/?" ++ query);
+  FakePage.with_props(
+    Js.Unsafe.get(FakePage.window, "location"),
+    [("href", Js.Unsafe.inject(href))],
+    f,
+  );
+};
+
+let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
+  let query =
+    ScratchMode.Update.share_params(pad)
+    |> List.filter_map(~f=((k, v)) =>
+         Option.map(v, ~f=value => (k, value))
+       )
+    |> Js_of_ocaml.Url.encode_arguments;
+  with_query(query, () => ScratchMode.integrate_share(~settings, model));
+};
+
+let share_roundtrip =
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=200,
+    "a share link keeps all the text and reopens its scratchpad",
+    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
+    (((text, choices), lines)) => {
+      open Haz3lcore;
+      let text =
+        QCheck_Util.fuzz_whitespace(choices, text)
+        ++ String.make(lines, '\n');
+      let seg =
+        FastParse.of_text(~root=Exp, text)
+        |> Option.value_or_thunk(~default=() => QCheck.assume_fail());
+      let editor =
+        CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+      let pad = ScratchMode.Scratchpad.mk_code(~name="Mine", ~editor, ());
+      let empty: ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [],
+      };
+      let opened = follow_share(pad, empty);
+      let received =
+        switch (List.nth_exn(opened.scratchpads, opened.current).kind) {
+        | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+        | Drv(_) => fail("expected code")
+        };
+      check(
+        string,
+        "shared text",
+        CellEditor.Model.to_string(editor),
+        received,
+      );
+      let own =
+        follow_share(
+          pad,
+          {
+            ...empty,
+            scratchpads: [pad],
+          },
+        );
+      check(
+        list(string),
+        "no copy",
+        ["Mine"],
+        ScratchMode.Model.scratchpad_names(own),
+      );
+      true;
+    },
+  );
+
+let truncated_share = () => {
+  let scratch = Editors.Store.load_scratch(~settings);
+  with_query("name=Bad&share=100%25", () => {
+    let loaded = ScratchMode.integrate_share(~settings, scratch);
+    check(
+      bool,
+      "no change to the scratchpads",
+      true,
+      phys_equal(scratch, loaded),
+    );
+  });
+};
+
 let tests = (
   "ExportAll",
-  [
+  share_roundtrip
+  @ [
+    test_case(
+      "a share link with invalid URL encoding is ignored",
+      `Quick,
+      truncated_share,
+    ),
     test_case(
       "derivation doc slides are exported before Documentation is opened",
       `Quick,
@@ -360,7 +504,12 @@ let tests = (
     test_case(
       "tutorial work survives export + import before Tutorial is opened",
       `Quick,
-      tutorial_work_round_trips,
+      tutorial_work_round_trips(~every=false),
+    ),
+    test_case(
+      "tutorial work survives export + import, with every lesson",
+      `Slow,
+      tutorial_work_round_trips(~every=true),
     ),
     test_case(
       "only an instructor's tutorial export holds hidden tests",
