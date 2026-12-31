@@ -412,8 +412,12 @@ let rec at_expected =
         switch (actual(find)) {
         | None => written
         | Some(ty) =>
-          Typ.is_consistent(ctx, written, ty)
-            ? ty : Typ.refine_member(ctx, written, ty)
+          /* Read the declaration beside its siblings. A projection
+             like P..x can stand for a hidden type there and look like
+             an unknown when P is out of scope. */
+          let declared = Option.value(find(expected), ~default=written);
+          Typ.is_consistent(ctx, declared, ty)
+            ? ty : Typ.refine_member(ctx, written, ty);
         };
       let item = (item: Sig.t) => {
         let at = f => Sig.map_typ(f, item);
