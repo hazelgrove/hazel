@@ -280,8 +280,7 @@ let probe_coverage = text => {
   go([], tokens_of(text));
 };
 
-/* When typing moves a probe, the saved program must still mark the
-   same operands, independently of the grouping check. */
+/* Every saved trigger must cover the same tokens, even if typing also agrees. */
 let keeps_probes = (text, loaded) =>
   List.equal(
     String.equal,
@@ -315,6 +314,8 @@ let outcome = (text: string): outcome => {
   /* Typing sees only the prefix at trigger expansion. In that case
      check the saved text by typing it back, and check it against the
      source and grammar independently below. */
+  let probed =
+    List.exists(tokens_of(text), ~f=Triggers.is_refractor_trigger);
   let moved = !kept && probe_around_an_operator(text);
   let editor =
     switch (fast) {
@@ -331,11 +332,11 @@ let outcome = (text: string): outcome => {
       ("editor_keeps_the_text", kept),
       (
         "keeps_probes",
-        !moved || on_loading((_, loaded) => keeps_probes(text, loaded)),
+        !probed || on_loading((_, loaded) => keeps_probes(text, loaded)),
       ),
       (
         "groups_probes",
-        !moved
+        !probed
         || Option.for_all(term, ~f=t =>
              on_loading((_, loaded) => groups_probes(text, t, loaded))
            ),
