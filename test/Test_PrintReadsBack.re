@@ -17,6 +17,7 @@ module Written = Test_RoundtripFuzz.Written;
 let refuted = (e: Exp.t): option(string) => {
   let print = (~inline, e) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline),
       e,
     )
@@ -55,9 +56,9 @@ module OfForms = {
     | TPat => Written.atoms(sort)
     | Hyp => [|"t", "lemma", "?"|]
     | MPat => [|"M", "m", "?"|]
-    | Label => [|"a", "`a b`", "_", "?"|]
+    | Label => [|"a", "`a b`", "`end`", "_", "?"|]
     | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
-    | Drv(Pat) => [|"x", "y", "$p"|]
+    | Drv(Pat) => [|"x", "y", "$p", "L", "R"|]
     | Drv(TPat) => [|"a", "$a"|]
     | Drv(Exp | Prop | Jdmt | Ctx) => [|
         "x",
@@ -69,6 +70,12 @@ module OfForms = {
         "[]",
         "$e",
         "_",
+        "L",
+        "R",
+        "fst",
+        "snd",
+        "roll",
+        "unroll",
       |]
     /* Made of forms only: see `run` */
     | Rul
@@ -290,6 +297,7 @@ let becomes_an_editor = (e: Exp.t): bool => {
   List.iter([true, false], ~f=inline =>
     ignore(
       Web.CodeWithStatics.Model.mk_from_exp(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings=CoreSettings.on,
         ~inline,
         ~root=Exp,
@@ -346,6 +354,31 @@ let place_tests = {
       )
     );
   [
+    Alcotest.test_case(
+      "parameters precede a result annotation",
+      `Quick,
+      () => {
+        module G = IdTagged.FreshGrammar;
+        let mp = G.MPat.asc(G.MPat.var("M"), G.Typ.var("A"));
+        List.iter(
+          [
+            MPat.fresh(Arguments(mp, G.Pat.var("x"))),
+            MPat.fresh(TypeParams(mp, G.TPat.var("a"))),
+          ],
+          ~f=head => {
+            let e = G.Exp.module_exp(head, G.Exp.int(1), G.Exp.int(2));
+            Alcotest.(
+              check(
+                bool,
+                "misplaced parameter",
+                false,
+                ReadBack.is_in_place(e),
+              )
+            );
+          },
+        );
+      },
+    ),
     test(
       true,
       "every piece is where it belongs",
@@ -354,6 +387,9 @@ let place_tests = {
         "fun ? -> (? : ?)",
         "theorem ? = true in 1",
         "theorem x = true in x",
+        "module M@<a>(x):A = x in x",
+        "module M:A(x) = x in x",
+        "module M:A@<a> = x in x",
         "(? = 1, _ = 2)",
         "{ let ? = ?; module ? = 1 }",
         "of_alfa_exp fun x -> _ end",
@@ -529,6 +565,23 @@ let kept = [
 let tests = (
   "A finished program reads back from its print",
   law
+  @ Programs.hidden_law(
+      ~quick=3,
+      ~count=120,
+      "A client of a hidden type is in place and reads back from its print",
+      src => {
+        let e = Programs.parse(src);
+        if (!ReadBack.is_in_place(e)) {
+          QCheck.Test.fail_report(
+            "a generated client has a piece out of place",
+          );
+        };
+        switch (refuted(e)) {
+        | None => true
+        | Some(how) => QCheck.Test.fail_report(how)
+        };
+      },
+    )
   @ place_tests
   @ [refuted_test, repaired, ...kept]
   @ [shown_unfinished, ...shown_law],
