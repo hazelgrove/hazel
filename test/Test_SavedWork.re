@@ -146,6 +146,29 @@ let empty_config = () => {
     List.length(deck.configs),
   );
   ignore(ConfigurationMode.Model.get_current_config(deck));
+  module CM = ConfigurationMode;
+  HazelDB.kv_save(
+    CM.StoreConfig.key_string,
+    "(9 ((Shortcuts ()) (Colors ())))",
+  );
+  let direct = Editors.Store.load_config(~settings);
+  let exported =
+    CM.StoreConfig.export()
+    |> Sexplib.Sexp.of_string
+    |> CM.Model.persistent_of_sexp;
+  let imported = CM.Model.unpersist(~settings, exported);
+  check(
+    int,
+    "same slide before and after export",
+    direct.current,
+    imported.current,
+  );
+  check(
+    bool,
+    "first saved slide",
+    true,
+    Poly.equal(CM.Model.Shortcuts, CM.Model.get_current_config_type(direct)),
+  );
 };
 
 let retired_lesson = () => {
