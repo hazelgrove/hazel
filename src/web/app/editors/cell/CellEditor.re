@@ -101,22 +101,40 @@ module Update = {
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
+        ~schedule_refresh=?,
         ~queue_worker,
         ~stitch,
         ~ana=?,
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* While neither consumer runs, CachedStatics can hold a placeholder.
-       On resuming, refresh before the worker sees it, even during debounce. */
-    let statics_mode =
+    /* With no consumer the elaboration can be a placeholder. Even when
+       Elaboration stayed on, a deferred edit can leave the old program. */
+    let resume =
       switch (Util.Calc.get_saved_opt(result.cached_settings)) {
-      | Some(previous)
-          when
-            Language.CoreSettings.needs_elaboration(settings)
-            && !Language.CoreSettings.needs_elaboration(previous) => StaticsMode.Force
-      | Some(_)
-      | None => statics_mode
+      | None => false
+      | Some(previous) =>
+        Language.CoreSettings.(
+          needs_elaboration(settings)
+          && !needs_elaboration(previous)
+          || evaluating(settings)
+          && !evaluating(previous)
+          && (is_edited || Option.is_some(editor.statics.catch_up))
+        )
+      };
+    /* A single cell owns its timer. Decide before scheduling so an immediate
+       refresh cancels any pending one. Stitched cells share their mode's timer. */
+    let statics_mode =
+      switch (schedule_refresh) {
+      | Some(schedule_refresh) =>
+        if (resume) {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+        };
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited,
+          ~schedule_refresh,
+        );
+      | None => resume ? StaticsMode.Force : statics_mode
       };
     /* First pass: calculate editor with current dynamics (may be stale) */
     let editor =

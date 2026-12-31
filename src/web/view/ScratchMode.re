@@ -1047,11 +1047,6 @@ module Update = {
          DerivationExerciseMode.Update.calculate, which consumes the shared
          debounce itself; consuming it here too would swallow force_on_next
          before RefreshStatics reaches the derivation. */
-      let statics_mode =
-        CodeWithStatics.StaticsDebounce.consume(
-          ~is_edited, ~schedule_refresh=() =>
-          schedule_action(RefreshStatics)
-        );
       let worker_request = ref([]);
       let queue_worker =
         Some(
@@ -1064,7 +1059,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~statics_mode,
+          ~schedule_refresh=() => schedule_action(RefreshStatics),
           ~queue_worker,
           ~stitch=Fn.id,
           editor,

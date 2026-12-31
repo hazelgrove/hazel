@@ -433,49 +433,129 @@ let all_choices = () =>
     });
   };
 
-/* The first request after resuming must already contain the program, even
-   when the ordinary edit refresh is deferred. */
-let resume_during_debounce = action => {
+let source = text =>
+  Haz3lcore.Parser.to_zipper(text, ~root=Exp)
+  |> Option.value_exn
+  |> Haz3lcore.Editor.Model.mk(~root=Exp);
+
+/* The first request on resume must match fresh statics for the edited source. */
+let resume_during_debounce = (on: Settings.Model.t, action) => {
   let requests = ref([]);
-  let calculate = (settings: Settings.Model.t, statics_mode, cell) =>
+  let calculate =
+      (~is_edited=true, settings: Settings.Model.t, statics_mode, cell) =>
     CellEditor.Update.calculate(
       ~settings=settings.core,
-      ~is_edited=true,
+      ~is_edited,
       ~statics_mode,
       ~queue_worker=Some(req => requests := [req.expr, ...requests^]),
       ~stitch=Fn.id,
       cell,
     );
-  let zipper = Haz3lcore.Parser.to_zipper("1", ~root=Exp) |> Option.value_exn;
-  let on = Settings.Model.init;
   let off = update(action, on);
-  let _ =
-    CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, zipper))
+  let cell =
+    CellEditor.Model.mk(source("1"))
     |> calculate(on, Force)
-    |> calculate(off, Force)
-    |> calculate(update(action, off), Defer);
+    |> calculate(off, Force);
+  let edited = source("2");
+  let cell = {
+    ...cell,
+    editor: {
+      ...cell.editor,
+      editor: edited,
+    },
+  };
+  let _ =
+    cell
+    |> calculate(off, Defer)
+    |> calculate(~is_edited=false, update(action, off), Normal);
+  let fresh =
+    Haz3lcore.CachedStatics.init(
+      ~settings=on.core,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      ~root=Exp,
+      edited.state.zipper,
+    );
   switch (requests^) {
   | [resumed, initial] =>
+    let equal = Language.Exp.fast_equal_with_annotations;
+    check(bool, "source changed", false, equal(initial, fresh.elaborated));
     check(
       bool,
-      "same program on resume",
+      "first request is the edit",
       true,
-      Language.Exp.fast_equal_with_annotations(initial, resumed),
-    )
+      equal(fresh.elaborated, resumed),
+    );
   | _ => fail("expected initial and resumed requests")
   };
+};
+
+/* A forced refresh on a single scratch cell must leave no timer behind. */
+let one_refresh = () => {
+  module D = CodeWithStatics.StaticsDebounce;
+  let off = update(Dynamics, Settings.Model.init);
+  let editor =
+    CellEditor.Model.mk(source("1"))
+    |> CellEditor.Update.calculate(
+         ~settings=off.core,
+         ~is_edited=true,
+         ~statics_mode=Force,
+         ~queue_worker=None,
+         ~stitch=Fn.id,
+       );
+  let pad = ScratchMode.Scratchpad.mk_code(~editor, ~name="test", ());
+  let saved = (
+    D.timer_id^,
+    D.force_on_next^,
+    Util.AgentPulse.projector_commit^,
+  );
+  D.timer_id := None;
+  D.force_on_next := false;
+  Util.AgentPulse.projector_commit := false;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.cancel();
+        D.force_on_next := true;
+        ignore(D.consume(~is_edited=false, ~schedule_refresh=() => ()));
+        let (timer, force, projector) = saved;
+        D.timer_id := timer;
+        D.force_on_next := force;
+        Util.AgentPulse.projector_commit := projector;
+      },
+    ~f=
+      () => {
+        let _ =
+          ScratchMode.Update.calculate(
+            ~settings=update(Dynamics, off).core,
+            ~is_edited=true,
+            ~autoprobe_mode=Off,
+            ~schedule_action=_ => (),
+            {
+              current: 0,
+              scratchpads: [pad],
+            },
+          );
+        check(bool, "no second refresh scheduled", false, D.pending());
+      },
+  );
 };
 
 let tests = (
   "Settings",
   [
+    test_case("Scratch: one refresh on resume", `Quick, one_refresh),
     test_case("Update.update: Types changes only Types", `Quick, all_choices),
     test_case(
       "CellEditor: resume during debounce",
       `Quick,
       () => {
-        resume_during_debounce(Statics);
-        resume_during_debounce(Dynamics);
+        resume_during_debounce(Settings.Model.init, Statics);
+        resume_during_debounce(Settings.Model.init, Dynamics);
+        resume_during_debounce(
+          update(Elaborate, Settings.Model.init),
+          Dynamics,
+        );
       },
     ),
     test_case(
