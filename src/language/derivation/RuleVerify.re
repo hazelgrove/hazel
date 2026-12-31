@@ -110,7 +110,7 @@ let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
 /* A blank in the conclusion can fit two incompatible premises. Keep each
    incomplete context until a complete one fixes the set for the whole step. */
 let incomplete_context = ((_, syntax)) =>
-  switch (syntax: Drv.Any.t) {
+  switch ((syntax: Drv.Any.t)) {
   | Exp({ term: Ctx(_) | Hole(_), _ }) => DrvTerm.Any.contains_hole(syntax)
   | _ => false
   };
@@ -123,7 +123,8 @@ type matches = String.Map.t(list(specced));
      required to match their previous bindings (yielding [NotEqual] on a
      mismatch);
    - shape mismatches produce [FailMatch]. */
-let rec go_spec: ((matches, list(failure)), specced) => (matches, list(failure)) =
+let rec go_spec
+        : ((matches, list(failure)), specced) => (matches, list(failure)) =
         ((map, res) as info, (spec, syntax) as specced) => {
   let go_exp = (spec, syntax) =>
     go_spec(_, (Exp(spec), Exp(syntax)): specced);
@@ -144,7 +145,8 @@ let rec go_spec: ((matches, list(failure)), specced) => (matches, list(failure))
     let map =
       switch (previous) {
       | [first, ..._] when !incomplete_context(first) => map
-      | _ when incomplete_context(specced) => Map.add_multi(map, ~key=s, ~data=specced)
+      | _ when incomplete_context(specced) =>
+        Map.add_multi(map, ~key=s, ~data=specced)
       | _ => Map.set(map, ~key=s, ~data=[specced])
       };
     (map, res);

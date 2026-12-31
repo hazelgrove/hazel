@@ -28,6 +28,12 @@ type unquoted =
   | Term(any_t)
   | NoTerm(type_hole);
 
+/* A one-sided binding faces a blank pattern during partial grading. */
+type binding =
+  | Both(string, string)
+  | Left(string)
+  | Right(string);
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -329,18 +335,6 @@ and Exp: {
     x |> f_exp(rec_call);
   };
 
-  let rec bound_vars = (p: pat_t): String.Set.t =>
-    switch (IdTagged.term_of(p)) {
-    | Var(x) => String.Set.singleton(x)
-    | Parens(p)
-    | Cast(p, _)
-    | InjL(p)
-    | InjR(p) => bound_vars(p)
-    | Pair(p, q) => Set.union(bound_vars(p), bound_vars(q))
-    | Hole(_)
-    | Quote(_) => String.Set.empty
-    };
-
   /* Keep the scope of each pattern the same for variable collection,
      renaming and substitution. Judgments, contexts and holes are opaque. */
   let rec map_vars = (~var, ~under, e: t): t => {
@@ -410,7 +404,8 @@ and Exp: {
       e;
     };
     let under = (p, body) => {
-      names := Set.union(names^, Set.diff(free_vars(body), bound_vars(p)));
+      names :=
+        Set.union(names^, Set.diff(free_vars(body), Pat.bound_vars(p)));
       (p, body);
     };
     let _ = map_vars(~var, ~under, e);
@@ -455,7 +450,7 @@ and Exp: {
       | None => e
       };
     let under = (p, body) => {
-      let bound = bound_vars(p);
+      let bound = Pat.bound_vars(p);
       let reaching = Set.diff(free_vars(body), bound);
       let map = Map.filter_keys(map, ~f=Set.mem(reaching));
       let free =
@@ -507,22 +502,58 @@ and Exp: {
       e,
     );
 
-  /* [bound] pairs the variables bound around [x] with those bound around
-     [y], the innermost first. */
-  let rec eq_under = (bound, x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq_under(bound, ~skip_hole);
+  /* The first use of a missing binder determines its name. Names that
+     already referred outside it must stay outside, even on a later use. */
+  let infer_binder = (binder, outer) => {
+    let inferred = ref(None);
+    let outside = ref(String.Set.empty);
+    (x, y) =>
+      if (String.equal(binder, x)) {
+        switch (inferred^) {
+        | Some(name) => String.equal(name, y)
+        | None =>
+          inferred := Some(y);
+          !Set.mem(outside^, y);
+        };
+      } else {
+        outside := Set.add(outside^, y);
+        !Option.exists(inferred^, ~f=String.equal(y)) && outer(x, y);
+      };
+  };
+
+  let extend = (binding, outer) => {
+    let flip = (f, x, y) => f(y, x);
+    switch (binding) {
+    | Left(x) => infer_binder(x, outer)
+    | Right(y) => flip(infer_binder(y, flip(outer)))
+    | Both(a, b) =>
+      let pair = Alphas.singleton(a, b);
+      (
+        (x, y) =>
+          switch (Alphas.are_alpha_equiv(~equal=String.equal, x, y, pair)) {
+          | Equiv => true
+          | NotEquiv => false
+          | Free => outer(x, y)
+          }
+      );
+    };
+  };
+
+  let rec eq_under = (same_name, x: t, y: t, ~skip_hole: bool) => {
+    let eq = eq_under(same_name, ~skip_hole);
     let eq_body = ((p1, e1), (p2, e2)) =>
       Pat.pair_names(p1, p2, ~skip_hole)
-      |> Option.exists(~f=names =>
-           eq_under(Alphas.combine(names, bound), e1, e2, ~skip_hole)
-         );
+      |> Option.exists(~f=names => {
+           let same_name = List.fold_right(names, ~init=same_name, ~f=extend);
+           eq_under(same_name, e1, e2, ~skip_hole);
+         });
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
     | (_, Hole(_)) when skip_hole => true
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) => Alphas.same_name(bound, v1, v2)
+    | (Var(v1), Var(v2)) => same_name(v1, v2)
     | (Var(_), _) => false
     | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
@@ -628,7 +659,7 @@ and Exp: {
     };
   };
 
-  let eq = eq_under([]);
+  let eq = eq_under(String.equal);
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
     eq(~skip_hole, x, y)
@@ -683,8 +714,8 @@ and Pat: {
     ) =>
     t;
 
-  let pair_names:
-    (t, t, ~skip_hole: bool) => option(list((string, string)));
+  let bound_vars: t => String.Set.t;
+  let pair_names: (t, t, ~skip_hole: bool) => option(list(binding));
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
@@ -724,20 +755,34 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 
+  let rec bound_vars = (p: pat_t): String.Set.t =>
+    switch (IdTagged.term_of(p)) {
+    | Var(x) => String.Set.singleton(x)
+    | Parens(p)
+    | Cast(p, _)
+    | InjL(p)
+    | InjR(p) => bound_vars(p)
+    | Pair(p, q) => Set.union(bound_vars(p), bound_vars(q))
+    | Hole(_)
+    | Quote(_) => String.Set.empty
+    };
+
   /* The names that two patterns bind, pairwise, if the patterns are equal up
      to those names. The last is first, as it shadows the others. */
   let rec pair_names = (x: t, y: t, ~skip_hole: bool) => {
     let go = pair_names(~skip_hole);
     let nothing_bound = equal => equal ? Some([]) : None;
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
-    | (Hole(_), _)
-    | (_, Hole(_)) when skip_hole => Some([])
+    | (Hole(_), _) when skip_hole =>
+      Some(Set.to_list(bound_vars(y)) |> List.map(~f=v => Right(v)))
+    | (_, Hole(_)) when skip_hole =>
+      Some(Set.to_list(bound_vars(x)) |> List.map(~f=v => Left(v)))
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => nothing_bound(x == y)
     | (Quote(s1), Quote(s2)) => nothing_bound(String.equal(s1, s2))
     | (Quote(_), _) => None
-    | (Var(v1), Var(v2)) => Some([(v1, v2)])
+    | (Var(v1), Var(v2)) => Some([Both(v1, v2)])
     | (Var(_), _) => None
     | (Parens(p1), Parens(p2)) => go(p1, p2)
     | (Parens(_), _) => None
@@ -759,7 +804,14 @@ and Pat: {
   let eq = (x, y, ~skip_hole) =>
     pair_names(x, y, ~skip_hole)
     |> Option.exists(
-         ~f=List.for_all(~f=((v1, v2)) => String.equal(v1, v2)),
+         ~f=
+           List.for_all(
+             ~f=
+               fun
+               | Both(v1, v2) => String.equal(v1, v2)
+               | Left(_)
+               | Right(_) => true,
+           ),
        );
 }
 and Typ: {

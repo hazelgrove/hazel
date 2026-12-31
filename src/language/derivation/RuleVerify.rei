@@ -12,7 +12,8 @@ type failure =
   | FailTest(map, RuleSpec.test);
 exception Unreachable;
 type matches = Core.String.Map.t(list(specced));
-let go_spec: ((matches, list(failure)), specced) => (matches, list(failure));
+let go_spec:
+  ((matches, list(failure)), specced) => (matches, list(failure));
 let go_test: (map, RuleSpec.test) => option(failure);
 type res = list(failure);
 let all_partial_correct: res => option(specced);

@@ -158,8 +158,9 @@ let arb_typ_full = (~size=?, ~fuel=?, ()) =>
 module Terms = {
   let choose = (st, forms) => Gen.oneof_list(forms, st, ());
 
-  /* A path to a free variable under binders. Each layer uses its own
-     binder. The other arm of a case shadows the variable being replaced. */
+  /* A path to a free variable under binders. In ShadowPair the reference
+     uses the second binder even when both names coincide. The other arm
+     of a case shadows the variable being replaced. */
   type scope =
     | Fun
     | Fix
@@ -201,7 +202,9 @@ module Terms = {
         )
       | ShadowPair =>
         let first = pat(binder(2 * i + 1));
-        Drv.Exp.fresh(Let(Drv.Pat.fresh(Pair(first, p)), var(leaf), body));
+        Drv.Exp.fresh(
+          Let(Drv.Pat.fresh(Pair(first, p)), var(leaf), body),
+        );
       | Left => case(p, body, pat("x"), var("x"))
       | Right => case(pat("x"), var("x"), p, body)
       };

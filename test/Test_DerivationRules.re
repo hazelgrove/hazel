@@ -6,7 +6,7 @@ open Language;
 /* ----------------------- judgements as text ----------------------- */
 
 /* Text that is no judgement, whatever it is instead, fails the test. */
-let jdmt = (code: string): Drv.Exp.t => {
+let parse_jdmt = (~holes, code: string): Drv.Exp.t => {
   let term =
     switch (Parser.to_term(~root=Drv(Exp), code)) {
     | Some(term) => term
@@ -15,10 +15,13 @@ let jdmt = (code: string): Drv.Exp.t => {
   switch (
     ValueChecker.CV.drv_transition(Environment.empty, term) |> Exp.term_of
   ) {
-  | DrvQuote(Exp(d), _) when !DrvTerm.Any.contains_hole(Exp(d)) => d
+  | DrvQuote(Exp(d), _)
+      when Bool.equal(holes, DrvTerm.Any.contains_hole(Exp(d))) => d
   | _ => failf("%S is not a judgement", code)
   };
 };
+
+let jdmt = parse_jdmt(~holes=false);
 
 let accepts = (rule: Rule.t, (concl, prems)): bool =>
   RuleVerify.verify(RuleSpec.of_spec(rule), (concl, prems)) |> List.is_empty;
@@ -287,7 +290,45 @@ let test_contexts = () => {
 let grade = failures =>
   List.is_empty(failures)
     ? `Full
-    : Option.is_some(RuleVerify.all_partial_correct(failures)) ? `Partial : `Wrong;
+    : Option.is_some(RuleVerify.all_partial_correct(failures))
+        ? `Partial : `Wrong;
+
+let test_missing_binder = () => {
+  let argument = jdmt("|- 1 : Num");
+  let step = (concl, prem) =>
+    grade(
+      RuleVerify.verify(RuleSpec.of_spec(T_Ap), (concl, [prem, argument])),
+    );
+  let application = (binder, body) =>
+    parse_jdmt(
+      ~holes=String.is_empty(binder),
+      "|- (fun " ++ binder ++ " -> " ++ body ++ ")(1) : Num",
+    );
+  let premise = (binder, body) =>
+    parse_jdmt(
+      ~holes=String.is_empty(binder),
+      "|- (fun " ++ binder ++ " -> " ++ body ++ ") : (Num -> Num)",
+    );
+  let id = application("x", "x");
+  check(bool, "fill with z", true, step(id, premise("", "z")) == `Partial);
+  check(bool, "filled", true, step(id, premise("z", "z")) == `Full);
+  check(
+    bool,
+    "blank in the conclusion",
+    true,
+    step(application("", "z"), premise("x", "x")) == `Partial,
+  );
+  let wrong = (msg, body, answer) =>
+    check(
+      bool,
+      msg,
+      true,
+      step(application("x", body), premise("", answer)) == `Wrong,
+    );
+  wrong("one name for both uses", "x + x", "z + w");
+  wrong("keep z free before the first use", "z + x", "z + z");
+  wrong("keep z free after the first use", "x + z", "z + z");
+};
 
 let and_step = (context, left, right) => {
   let e = Drv.Exp.fresh;
@@ -295,15 +336,24 @@ let and_step = (context, left, right) => {
   let entails = (ctx, p) => e(Entail(e(Ctx(ctx)), p));
   RuleVerify.verify(
     RuleSpec.of_spec(And_I),
-    (entails(context, e(And(a, b))), [entails(left, a), entails(right, b)]),
-  ) |> grade;
+    (
+      entails(context, e(And(a, b))),
+      [entails(left, a), entails(right, b)],
+    ),
+  )
+  |> grade;
 };
 
 /* The two premises must agree on what fills the blank in the conclusion. */
 let common_context = (left, right) => {
   let blank = [Drv.Exp.fresh(Hole(EmptyHole)), ...List.tl_exn(left)];
   and_step(blank, left, right) == `Partial
-  && and_step(blank, left, [Drv.Exp.fresh(Var("C")), ...List.tl_exn(left)]) == `Wrong;
+  && and_step(
+       blank,
+       left,
+       [Drv.Exp.fresh(Var("C")), ...List.tl_exn(left)],
+     )
+  == `Wrong;
 };
 
 /* Permuting either premise keeps full credit. Hiding one distinct assumption
@@ -314,7 +364,8 @@ let context_order = ((left, right)) => {
   let (left, right) = (vars(left), vars(right));
   let rest = List.tl_exn(left);
   and_step(context, left, right) == `Full
-  && and_step(context, [Drv.Exp.fresh(Hole(EmptyHole)), ...rest], right) == `Partial
+  && and_step(context, [Drv.Exp.fresh(Hole(EmptyHole)), ...rest], right)
+  == `Partial
   && and_step(context, rest, right) == `Wrong
   && common_context(left, right);
 };
@@ -325,10 +376,14 @@ let context_law =
     ~count=120,
     "permuted contexts must admit the same filling",
     QCheck.make(
-      ~print=QCheck.Print.pair(String.concat(~sep=","), String.concat(~sep=",")),
+      ~print=
+        QCheck.Print.pair(String.concat(~sep=","), String.concat(~sep=",")),
       st => {
         let n = QCheck.Gen.int_range(1, 8, st);
-        let shuffle = QCheck.Gen.shuffle_list(List.init(n, ~f=i => "P" ++ string_of_int(i)));
+        let shuffle =
+          QCheck.Gen.shuffle_list(
+            List.init(n, ~f=i => "P" ++ string_of_int(i)),
+          );
         (shuffle(st), shuffle(st));
       },
     ),
@@ -346,10 +401,18 @@ let test_contexts_with_holes = () => {
     check(bool, msg ++ ": not correct", false, result == `Full);
     check(bool, msg ++ ": partly correct", expected, result == `Partial);
   };
-  check(bool, "[B, ?] cannot be both [A, B] and [C, B]", true,
-    and_step([b, hole()], [a, b], [v("C"), b]) == `Wrong);
-  check(bool, "[?] cannot be both [A] and [B]", true,
-    and_step([hole()], [a], [b]) == `Wrong);
+  check(
+    bool,
+    "[B, ?] cannot be both [A, B] and [C, B]",
+    true,
+    and_step([b, hole()], [a, b], [v("C"), b]) == `Wrong,
+  );
+  check(
+    bool,
+    "[?] cannot be both [A] and [B]",
+    true,
+    and_step([hole()], [a], [b]) == `Wrong,
+  );
   is_partial(true, "[A, B], [?, B]", [a, b], [hole(), b]);
   is_partial(true, "[A, B], [B, ?]", [a, b], [b, hole()]);
   is_partial(true, "[B, ?], [A, B]", [b, hole()], [a, b]);
@@ -780,6 +843,7 @@ let tests = (
       test_unused_binder,
     ),
     test_case("names of bound variables", `Slow, test_bound_names),
+    test_case("a blank binder can be renamed", `Quick, test_missing_binder),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
     test_case(
       "contexts with holes are partly correct",
