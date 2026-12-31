@@ -135,13 +135,9 @@ module Model = {
   /* (filename, contents) of "Export Exercise Module": a code or theorem
      exercise's .hzt source, for hazel-programs/exercises/ (see
      ExerciseText); a derivation exercise's OCaml module. */
-  let export_exercise_file = (e: exercise): (string, string) => {
+  let export_exercise_file = (~confirm, e: exercise): option((string, string)) => {
     let module_name = module_name_or_default(e);
-    let to_hzt = (spec: Exercise.t) =>
-      switch (ExerciseText.to_file(spec)) {
-      | Some(file) => file
-      | None => failwith("export_exercise_file: expected code or theorem")
-      };
+    let to_hzt = ExerciseText.to_file(~confirm);
     switch (e) {
     | Code(c) =>
       to_hzt(
@@ -163,10 +159,10 @@ module Model = {
           module_name,
         }),
       )
-    | Derivation(d) => (
+    | Derivation(d) => Some((
         module_name ++ ".ml",
         DerivationExercise.export_module({ eds: d.editors }),
-      )
+      ))
     };
   };
 
@@ -175,10 +171,10 @@ module Model = {
      theorem exercises are text already (their "Export Exercise Module"
      survives the change), so they have no such export and the instructor
      menus only offer it for derivations. */
-  let export_transitionary_file = (e: exercise): option((string, string)) =>
+  let transitionary_export = (e: exercise) =>
     switch (e) {
     | Derivation(d) =>
-      Some((
+      Some(() => (
         module_name_or_default(e) ++ ".ml",
         DerivationExercise.export_transitionary_module(
           d.spec.module_name,
@@ -189,12 +185,8 @@ module Model = {
     | Theorem(_) => None
     };
 
-  let has_transitionary_export = (e: exercise): bool =>
-    switch (e) {
-    | Derivation(_) => true
-    | Code(_)
-    | Theorem(_) => false
-    };
+  let has_transitionary_export = e => Option.is_some(transitionary_export(e));
+  let export_transitionary_file = e => Option.map(transitionary_export(e), ~f=export => export());
 
   // Used for the assistant or something
   let get_editor = (model: t): CodeEditable.Model.t => {
@@ -397,26 +389,16 @@ module Update = {
     | ExportModule
     | ExportSubmission
     | ExportTransitionary;
-  let export_exercise_module = (exercises: Model.t): unit => {
-    let (filename, contents) =
-      Model.export_exercise_file(Model.get_current(exercises));
-    JsUtil.download_string_file(
-      ~filename,
-      ~content_type="text/plain",
-      ~contents,
+  let download = file =>
+    Option.iter(file, ~f=((filename, contents)) =>
+      JsUtil.download_string_file(~filename, ~content_type="text/plain", ~contents)
     );
-  };
 
-  let export_transitionary = (exercises: Model.t) =>
-    switch (Model.export_transitionary_file(Model.get_current(exercises))) {
-    | Some((filename, contents)) =>
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents,
-      )
-    | None => ()
-    };
+  let export_exercise_module = exercises =>
+    download(Model.export_exercise_file(~confirm=JsUtil.confirm, Model.get_current(exercises)));
+
+  let export_transitionary = exercises =>
+    download(Model.export_transitionary_file(Model.get_current(exercises)));
 
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {

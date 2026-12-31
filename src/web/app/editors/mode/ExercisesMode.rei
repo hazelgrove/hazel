@@ -36,7 +36,7 @@ module Model: {
   let exercise_of_spec:
     (~settings: 'a, ~instructor_mode: bool, exercise_spec) => exercise;
   let get_current: t => exercise;
-  let export_exercise_file: exercise => (string, string);
+  let export_exercise_file: (~confirm: string => bool, exercise) => option((string, string));
   let export_transitionary_file: exercise => option((string, string));
   let has_transitionary_export: exercise => bool;
   let get_editor: t => CodeEditable.Model.t;

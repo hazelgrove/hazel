@@ -4,7 +4,7 @@
  * files are embedded at compile time (ppx_blob, listed in
  * ExerciseSettings_base) and parsed here lazily on first use; the section
  * syntax is HztText's, shared with tutorial lessons (TutorialText).
- * `to_file` is the inverse, behind "Export Exercise Module".
+ * `to_file` checks for lossy edits before "Export Exercise Module".
  */
 open Haz3lcore;
 
@@ -390,9 +390,35 @@ let theorem_to_text = (s: TheoremExercise.spec): string =>
   ]
   |> String.concat(~sep="\n");
 
-let to_file = (e: Exercise.t): option((string, string)) =>
+let editors = (e: Exercise.t) =>
   switch (e) {
-  | Code(s) => Some((filename_of(s.module_name), code_to_text(s)))
-  | Theorem(s) => Some((filename_of(s.module_name), theorem_to_text(s)))
+  | Code(s) => CodeExercise.editors(s)
+  | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
+  | Derivation(_) => []
+  };
+
+/* Plain text can lose a delimiter pairing or an expanded fold even when
+   it prints identically. Check the actual file with the exercise reader. */
+let reloads = (e, rel, src) =>
+  switch (of_text(~rel, src)) {
+  | exception (Failure(_)) => false
+  | loaded =>
+    List.equal((a, b) =>
+      String.equal(program(a), program(b))
+      && HztText.equal_segment(Zipper.unselect_and_zip(a), Zipper.unselect_and_zip(b)),
+      editors(e), editors(loaded))
+  };
+
+let to_file = (~confirm, e: Exercise.t): option((string, string)) => {
+  let offer = (rel, src) =>
+    if (reloads(e, rel, src) || confirm("Hazel cannot restore every editor exactly from this file. Text, bracket pairing or fold state may change. Download anyway?")) {
+      Some((rel, src));
+    } else {
+      None;
+    };
+  switch (e) {
+  | Code(s) => offer(filename_of(s.module_name), code_to_text(s))
+  | Theorem(s) => offer(filename_of(s.module_name), theorem_to_text(s))
   | Derivation(_) => None
   };
+};

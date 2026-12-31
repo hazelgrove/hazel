@@ -396,8 +396,9 @@ module Update = {
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
     | ExportForInit =>
-      let (filename, contents) =
-        switch (model.editors) {
+      let download = ((filename, contents)) =>
+        JsUtil.download_string_file(~filename, ~content_type="text/plain", ~contents);
+      switch (model.editors) {
         | Config(model) =>
           let (config_type, cell) =
             List.nth_exn(model.configs, model.current);
@@ -408,10 +409,10 @@ module Update = {
             Haz3lcore.PersistentZipper.persist(
               cell.editor.editor.state.zipper,
             );
-          (
+          download((
             (name |> StringUtil.sanitize_filename) ++ ".hz",
             persisted.backup_text,
-          );
+          ));
         | Scratch(model)
         | Documentation(model) =>
           let current = List.nth_exn(model.scratchpads, model.current);
@@ -433,26 +434,13 @@ module Update = {
               )
             };
           let filename = (current.name |> StringUtil.sanitize_filename) ++ ext;
-          (filename, contents);
+          download((filename, contents));
         | Tutorial(model) =>
           let current = TutorialsMode.Model.get_current(model);
-          let filename = current.editors.module_name ++ ".ml";
-          let contents =
-            Tutorial.export_module(
-              current.editors.module_name,
-              { eds: current.editors },
-            );
-          (filename, contents);
-        | Exercises(model) =>
-          ExercisesMode.Model.export_exercise_file(
-            List.nth_exn(model.exercises, model.current),
-          )
-        };
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents,
-      );
+          let name = current.editors.module_name;
+          download((name ++ ".ml", Tutorial.export_module(name, {eds: current.editors})));
+        | Exercises(model) => ExercisesMode.Update.export_exercise_module(model)
+      };
       model |> return_quiet;
     | ActiveEditor(action) =>
       let cursor_info =

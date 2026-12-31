@@ -106,3 +106,14 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 `src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
 the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
+
+### Upgrading existing lessons
+
+Earlier readers accepted an unescaped `@` at the start of a Hazel line.
+For example, if a lesson continues `[1]` on the next line with `@ [2]`,
+write the two lines as follows. The editor still shows a single `@`.
+
+```
+[1]
+@@ [2]
+```

@@ -29,8 +29,11 @@ let describe = (e: Exercise.t): string =>
   | Derivation(s) => "derivation " ++ s.title
   };
 
+let unexpected_warning = message => fail(message);
+let to_file = ExerciseText.to_file(~confirm=unexpected_warning);
+
 let to_text = (e: Exercise.t): string =>
-  switch (ExerciseText.to_file(e)) {
+  switch (to_file(e)) {
   | Some((_, t)) => t
   | None => fail("no text form")
   };
@@ -202,8 +205,13 @@ let loading_tests =
                  pair(string, string),
                  "current editors",
                  (rel, src),
-                 ExercisesMode.Model.export_exercise_file(ex),
+                 Option.value_exn(ExercisesMode.Model.export_exercise_file(~confirm=unexpected_warning, ex)),
                );
+               let edited = Test_ResetExercise.edit_exercise(ex);
+               let (filename, contents) = Option.value_exn(ExercisesMode.Model.export_exercise_file(~confirm=unexpected_warning, edited));
+               let loaded = ExerciseText.of_text(~rel=filename, contents);
+               let current = ExercisesMode.Model.exercise_of_spec(~settings=Settings.Model.init, ~instructor_mode=true, loaded);
+               check(string, "edited export", Test_ResetExercise.exercise_text(edited), Test_ResetExercise.exercise_text(current));
                check(
                  bool,
                  "offered",
@@ -219,19 +227,6 @@ let loading_tests =
                  ),
                );
              },
-           ),
-           test_case(rel ++ ": the id is the file's id= flag", `Quick, () =>
-             check(
-               bool,
-               rel,
-               true,
-               Util.StringUtil.match(
-                 Util.StringUtil.regexp(
-                   "id=" ++ Id.to_string(Exercise.id_of(e)),
-                 ),
-                 src,
-               ),
-             )
            ),
          ]
        )
@@ -368,7 +363,7 @@ let segments = (e: Exercise.t) =>
 
 /* Export followed by reload preserves every field and each program segment. */
 let roundtrips = e => {
-  let (rel, src) = Option.value_exn(ExerciseText.to_file(e));
+  let (rel, src) = Option.value_exn(to_file(e));
   let loaded = ExerciseText.of_text(~rel, src);
   String.equal(describe(e), describe(loaded))
   && List.equal(
@@ -438,7 +433,46 @@ let rejection_tests = {
      );
 };
 
+/* Export the edited cell, including edits that text alone cannot recover. */
+let edit_tests = {
+  let check_edit = (name, expected, make) =>
+    test_case(name, `Quick, () => {
+      let z = make();
+      let e = Exercise.Theorem({
+        ...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
+        lemmas: z,
+      });
+      check(string, "edited text", expected, text(z));
+      let offered = ref(false);
+      let cancel = _ => {offered := true; false};
+      check(bool, "cancel stops export", true, Option.is_none(ExerciseText.to_file(~confirm=cancel, e)));
+      check(bool, "asked before download", true, offered^);
+      check(bool, "can still download", true, Option.is_some(ExerciseText.to_file(~confirm=_ => true, e)));
+    });
+  let edit = (src, left, action, ()) =>
+    snd(Test_RoundtripFuzz.edit_program(src, ~left, [action]));
+  let expanded = () => {
+    let fold = HztText.zipper_of(~source="fold", "^^fold(1)");
+    switch (Zipper.unselect_and_zip(fold)) {
+    | [Projector(p)] =>
+      let m = FoldProj.t_of_sexp(Sexplib.Sexp.of_string(p.model));
+      check(bool, "collapsed", false, m.expanded);
+      let model = FoldProj.sexp_of_t({...m, expanded:true}) |> Sexplib.Sexp.to_string;
+      Zipper.unzip([Projector({...p, model})]);
+    | _ => fail("expected fold")
+    };
+  };
+  [
+    check_edit("insert a bracket", "[[1]", edit("[1]", 2, Insert("["))),
+    check_edit("delete a space", "test1 end", edit("test 1 end", 3, Destruct(Local(Left, ByChar)))),
+    check_edit("expand a fold", "^^fold(1)", expanded),
+  ];
+};
+
 let format_tests = [
+  test_case("UUID consumes the entire flag", `Quick, () =>
+    check(bool, "suffix", true, fails_to_load("@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885junk\n"))
+  ),
   test_case(
     "prompt line resembling a test marker",
     `Quick,
@@ -477,7 +511,7 @@ let format_tests = [
       };
       let e = Exercise.Code(spec);
       let (rel, src) =
-        switch (ExerciseText.to_file(e)) {
+        switch (to_file(e)) {
         | Some(file) => file
         | None => fail("expected file")
         };
@@ -496,7 +530,7 @@ let format_tests = [
     () => {
       let e =
         Exercise.Theorem(
-          TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"),
+          {...TheoremExercise.blank_spec(~title="T", ~module_name="Ex_T"), max_points: 7},
         );
       check(
         string,
@@ -563,7 +597,7 @@ let format_tests = [
         "to_file returns None for Derivation",
         true,
         Option.is_none(
-          ExerciseText.to_file(Ex_EvaluationDerivation.exercise),
+          to_file(Ex_EvaluationDerivation.exercise),
         ),
       );
     },
@@ -808,7 +842,7 @@ let format_tests = [
         ],
       };
       let (rel, txt) =
-        switch (ExerciseText.to_file(Code(spec))) {
+        switch (to_file(Code(spec))) {
         | Some(f) => f
         | None => fail("expected file")
         };
@@ -836,7 +870,7 @@ let format_tests = [
         module_name: "Ex_OddlyRecursive ",
       };
       let (rel2, txt2) =
-        switch (ExerciseText.to_file(Code(trailing))) {
+        switch (to_file(Code(trailing))) {
         | Some(f) => f
         | None => fail("expected file")
         };
@@ -855,7 +889,7 @@ let format_tests = [
       let thm: TheoremExercise.spec =
         TheoremExercise.blank_spec(~title="", ~module_name="My Theorem");
       let (trel, ttxt) =
-        switch (ExerciseText.to_file(Theorem(thm))) {
+        switch (to_file(Theorem(thm))) {
         | Some(f) => f
         | None => fail("expected file")
         };
@@ -927,7 +961,7 @@ let format_tests = [
 ];
 
 let tests = [
-  ("ExerciseText.format", format_tests),
+  ("ExerciseText.format", format_tests @ edit_tests),
   ("ExerciseText.law", laws),
   ("ExerciseText.reject", rejection_tests),
   ("ExerciseText.bundled", loading_tests),

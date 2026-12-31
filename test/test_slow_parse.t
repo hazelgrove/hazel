@@ -33,7 +33,7 @@ of the Recursive Fibonacci exercise, and "stale" no longer decodes as a zipper.
   >   documentation: "", log: "",
   >   exercise: fs.readFileSync("exercise.sexp", "utf8") }))'
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js grade-json submission.json >grades.json 2>notes
-  $ node -e 'JSON.parse(require("fs").readFileSync("grades.json", "utf8"))'
+  $ node -e 'const [fib] = JSON.parse(require("fs").readFileSync("grades.json", "utf8")); require("assert").deepStrictEqual(fib.report.overall, [1, 3])'
   $ grep '^Warning' notes
   Warning: using backup text! Serialization may be for an older version of Hazel.
 
