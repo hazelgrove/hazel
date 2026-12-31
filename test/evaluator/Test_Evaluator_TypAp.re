@@ -1250,6 +1250,32 @@ let g = fun (y : T) -> y in
         );
       },
     ),
+    /* Each recursive type application substitutes in the function body.
+       Rebuilding the captured list as well would make the work quadratic. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built,
+      ~n=32,
+      ~growth=2,
+      "type application leaves the typfun's environment alone",
+      n => {
+        let src =
+          Printf.sprintf(
+            {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(%d) in
+let len : forall A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+len@<Int>(xs)|},
+            n,
+          );
+        check(
+          dhexp_typ,
+          "length",
+          parse_exp(Int.to_string(n)),
+          parse_and_evaluate(src),
+        );
+      },
+    ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
   ],
