@@ -209,7 +209,7 @@ Verification walks a spec term and the user's concrete derivation term **in lock
 
 `Subst` and `SubstPair` replace only free occurrences and rename binders to prevent capture. Pair substitution is simultaneous. Each branch of a case has its own scope.
 
-`Binds` adds a hypothesis for a variable. The body context must agree with the extended context, including when a variable shadows an older assumption. `T_Fun`, `T_Let` and `T_Fix` require a plain variable so an annotated binder goes through the annotated rule, including the type-validity premise in RecursiveALFA. Other binding checks compare any annotation with the type of the hypothesis. Evaluation ignores annotations.
+`Binds` adds a hypothesis for a variable. The body context must agree with the extended context, including when a variable shadows an older assumption. Rules with a separate annotated form require a plain variable so an annotated binder goes through the annotated rule, including the type-validity premise in RecursiveALFA. Other binding checks compare any annotation with the type of the hypothesis. Evaluation ignores annotations.
 
 The final `res = list(failure)` is then classified:
 

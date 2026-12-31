@@ -771,6 +771,18 @@ let test_type_validity_context = () => {
 /* An annotation needs its own rule even if the type happens to agree.
    In RecursiveALFA that rule also asks for a validity premise. */
 let test_annotated_rules = () => {
+  let f = "|- (fun (x : Num) -> x) <= (Num -> Num)";
+  let body = "[x : Num] |- x <= Num";
+  wrong(A_Fun, f, [body]);
+  correct(A_FunAnn, f, [body]);
+  wrong(A_Fun_GT, f, ["matched_arrow Num -> Num with Num -> Num", body]);
+  let annotated = "|- (let x : Num = 1 in x) ";
+  wrong(
+    S_Let,
+    annotated ++ "=> Num",
+    ["|- 1 => Num", "[x : Num] |- x => Num"],
+  );
+  wrong(A_Let, annotated ++ "<= Num", ["|- 1 => Num", body]);
   let id = "[] |- (fun (x : b) -> x) : (b -> b)";
   let body = "[x : b] |- x : b";
   wrong(T_Fun, id, [body]);

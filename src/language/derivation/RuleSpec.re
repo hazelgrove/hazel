@@ -462,12 +462,12 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | S_Let => {
       concl: syn(gamma, Let(x, e_def, e_body), t),
       prems: [syn(gamma, e_def, t_def), syn(gamma', e_body, t)],
-      tests: T.[extends(gamma', `Check, x, t_def)],
+      tests: T.[extends(gamma', `Plain, x, t_def)],
     }
   | A_Let => {
       concl: ana(gamma, Let(x, e_def, e_body), t),
       prems: [syn(gamma, e_def, t_def), ana(gamma', e_body, t)],
-      tests: T.[extends(gamma', `Check, x, t_def)],
+      tests: T.[extends(gamma', `Plain, x, t_def)],
     }
   | E_Let => {
       concl: eval(Let(x, e_def, e_body), v),
@@ -515,7 +515,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
   | A_Fun => {
       concl: ana(gamma, Fun(x, e_body), Arrow(t_in, t_out)),
       prems: [ana(gamma', e_body, t_out)],
-      tests: T.[extends(gamma', `Check, x, t_in)],
+      tests: T.[extends(gamma', `Plain, x, t_in)],
     }
   | A_Fun_GT => {
       concl: ana(gamma, Fun(x, e_body), t),
@@ -523,7 +523,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         MatchedArrow(t, Arrow(t_in, t_out)),
         ana(gamma', e_body, t_out),
       ],
-      tests: T.[extends(gamma', `Check, x, t_in)],
+      tests: T.[extends(gamma', `Plain, x, t_in)],
     }
   | V_Fun => {
       concl: val_(Fun(x, e_body)),
