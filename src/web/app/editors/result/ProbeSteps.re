@@ -206,14 +206,27 @@ let rows = (~settings: CoreSettings.t, ps: t): int =>
   | Some(_) => 1 + StepperView.rows(~settings, ps.stepper)
   };
 
-/* what the title bar names: the stepped expression on one line, capped
-   (the bar cuts it shorter with an ellipsis; the tooltip has this much) */
-let one_line = (s: string): string => {
+/* The printer visits each segment, including the insides of projectors.
+   Compact only the gaps between tokens. A string, quoted label or comment
+   already carries its own text, including spaces and line breaks. */
+let title = (seg: Haz3lcore.Segment.t): string => {
+  open Haz3lcore;
+  let gaps = (rs, pieces) => {
+    let add = (piece: Piece.t, rest) =>
+      switch (piece) {
+      | Secondary({ id, content: Whitespace(_) })
+      | Grout({ id, shape: Concave, _ }) =>
+        switch (rest) {
+        | [p, ..._] when Piece.is_space(p) => rest
+        | _ => [Piece.Secondary(Secondary.mk_space(id)), ...rest]
+        }
+      | _ => [piece, ...rest]
+      };
+    (rs, List.fold_right(pieces, ~init=[], ~f=add));
+  };
   let s =
-    StringUtil.(
-      replace(regexp("[ \n\t\r]+"), s, " ")
-      |> replace(regexp("^ | $"), _, "")
-    );
+    Printer.of_segment(~holes="?", ~refractor_seg_to_seg=gaps, seg)
+    |> String.strip;
   let cap = 240;
   if (String.length(s) <= cap) {
     s;
@@ -245,7 +258,9 @@ let view =
   let title_bar =
     Drawer.bar(
       ~label="Stepper",
-      ~name=stepped,
+      /* Literal line breaks still belong in the tooltip. Mark them on the
+         single visible row just as the code can mark a line break. */
+      ~name=StringUtil.replace(StringUtil.regexp("\r\n?|\n"), stepped, "⏎"),
       ~title=stepped,
       ~undo=Option.map(StepperView.Update.undo(ps.stepper), ~f=inject),
       [

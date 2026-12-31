@@ -572,6 +572,20 @@ async function valueSwitch(page) {
   }
 }
 
+// innerText sees the browser's handling of spaces as well as the printed text.
+async function literalTitle(page) {
+  const source = '"a  b"';
+  await scratch(page, source, source);
+  const sample = await programSample(page, source);
+  await sample.locator(".value").first().click({button: "right"});
+  await showSteps(sample).click();
+  const title = page.locator(".steps-drawer .steps-bar-expr");
+  await title.waitFor();
+  await settle(page);
+  assert.equal(await title.innerText(), source, "spaces in the visible literal");
+  assert.equal(await title.getAttribute("title"), source, "spaces in the tooltip");
+}
+
 // A key pressed in stepper settings belongs to the modal. It can neither
 // edit the program behind it nor close the drawer with the modal.
 async function stepSettings(page) {
@@ -1055,6 +1069,7 @@ async function run(url, check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
       await valueSwitch(h.page);
+      await literalTitle(h.page);
       await escapeSteps(h.page);
       await stepSettings(h.page);
       await underCard(h.page);

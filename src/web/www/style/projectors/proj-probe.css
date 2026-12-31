@@ -1435,7 +1435,7 @@ body.sample-resizing * {
 .below-wrapper .steps-bar .steps-bar-expr {
   font-family: var(--code-font);
   font-size: 13px;
-  white-space: nowrap;
+  white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;

@@ -495,18 +495,30 @@ let waits = () => {
 
 /* the bar names the stepped expression on one line */
 let one_line = () => {
+  let title = s =>
+    AtOnce.zipper(s) |> Zipper.unselect_and_zip |> Web.ProbeSteps.title;
   check(
     string,
     "lines and runs of space fold",
     "case xs | [] => 0 | _ => 1 end",
-    Web.ProbeSteps.one_line("  case xs\n  | [] => 0\n  | _ =>   1\nend\n"),
+    title("  case xs\n  | [] => 0\n  | _ =>   1\nend\n"),
+  );
+  List.iter(
+    s => check(string, "literal text in " ++ s, s, title(s)),
+    [
+      {|"a  b"|},
+      {|("a  b", "  c ")|},
+      {|(`long  label` = "å  #")|},
+      "\"a\tb\"",
+      "\"a\n  b\"",
+    ],
   );
   let long = String.make(300, 'a');
   check(
     int,
     "capped, with an ellipsis",
     240 + String.length({js|…|js}),
-    String.length(Web.ProbeSteps.one_line(long)),
+    String.length(title(long)),
   );
 };
 

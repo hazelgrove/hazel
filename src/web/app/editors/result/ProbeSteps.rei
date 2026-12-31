@@ -35,8 +35,8 @@ let calculate:
 let steps: StepperView.Update.t => bool;
 let update: (~settings: Settings.t, StepperView.Update.t, t) => Updated.t(t);
 let rows: (~settings: Language.CoreSettings.t, t) => int;
-/* Code on one line, capped in length. */
-let one_line: string => string;
+/* A short title with the whitespace between tokens folded. */
+let title: Haz3lcore.Segment.t => string;
 let view:
   (
     ~globals: Globals.t,

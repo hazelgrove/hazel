@@ -378,10 +378,7 @@ module View = {
                   model.editor.editor.syntax.term_data,
                 )
               ) {
-              | Some(seg) =>
-                ProbeSteps.one_line(
-                  Haz3lcore.Printer.of_segment(~holes="?", seg),
-                )
+              | Some(seg) => ProbeSteps.title(seg)
               | None => ""
               },
             ps,
