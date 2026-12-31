@@ -52,6 +52,16 @@ let tests = (
   "Evaluator.OffDomain",
   [
     test_case(
+      "An unrelated label cannot make an atom a constructor", `Quick, () =>
+      List.iter(["(A : ?) == (1 : ?)", "(1 : ?) != (A : ?)"], ~f=comparison =>
+        check_error(
+          comparison,
+          Incomparable,
+          "type T = + A + B((?=Int)) in " ++ comparison,
+        )
+      )
+    ),
+    test_case(
       "Division by zero is an error, not a value",
       `Quick,
       () => {

@@ -1369,49 +1369,61 @@ let student_prelude = () => {
 let errors_in_another_cell = () => {
   let prelude = editor_of_src("let f = fun n -> 1 / n in ()");
   let prelude_statics = statics_of_editor(prelude);
-  let setup = editor_of_src("f(0)");
-  let setup_statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=Language.CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Web.EditorUtil.append_exp(prelude_statics.term),
-      ~root=Exp,
-      setup.state.zipper,
-    );
-  let group = (label, editor: Haz3lcore.Editor.t, statics) =>
-    ProblemCollection.{
-      label: Some(label),
-      sources: [
-        {
-          statics,
-          runtime_errors: errors_of(statics),
-          syntax: editor.syntax,
-        },
-      ],
-    };
-  let { groups, _ }: ProblemCollection.problem_collection =
-    ProblemCollection.make(
-      ~display_warnings=false,
-      [
-        group("Prelude", prelude, prelude_statics),
-        group("Setup", setup, setup_statics),
-      ],
-    );
-  check(
-    list(pair(option(string), int)),
-    "where the error is listed",
-    [(Some("Prelude"), 1), (Some("Setup"), 0)],
-    List.map(groups, ~f=(g: ProblemCollection.problem_group) =>
-      (
-        g.label,
-        List.Assoc.find(
-          g.counts,
-          ProblemCollection.Runtime,
-          ~equal=Poly.equal,
+  let check_cell = (name, stitch) => {
+    let cell = editor_of_src("f(0)");
+    let cell_statics =
+      Haz3lcore.CachedStatics.init(
+        ~settings=Language.CoreSettings.on,
+        ~is_dynamic_term=false,
+        ~stitch,
+        ~root=Exp,
+        cell.state.zipper,
+      );
+    let group = (label, editor: Haz3lcore.Editor.t, statics) =>
+      ProblemCollection.{
+        label: Some(label),
+        sources: [
+          {
+            statics,
+            runtime_errors: errors_of(statics),
+            syntax: editor.syntax,
+          },
+        ],
+      };
+    let { groups, _ }: ProblemCollection.problem_collection =
+      ProblemCollection.make(
+        ~display_warnings=false,
+        [
+          group("Prelude", prelude, prelude_statics),
+          group(name, cell, cell_statics),
+        ],
+      );
+    check(
+      list(pair(option(string), int)),
+      "where the error is listed",
+      [(Some("Prelude"), 1), (Some(name), 0)],
+      List.map(groups, ~f=(g: ProblemCollection.problem_group) =>
+        (
+          g.label,
+          List.Assoc.find(
+            g.counts,
+            ProblemCollection.Runtime,
+            ~equal=Poly.equal,
+          )
+          |> Option.value(~default=0),
         )
-        |> Option.value(~default=0),
-      )
-    ),
+      ),
+    );
+  };
+
+  check_cell("Setup", Web.EditorUtil.append_exp(prelude_statics.term));
+  check_cell("Theorem", theorem =>
+    Web.TheoremExerciseMode.stitch(
+      ~prelude=prelude_statics.term,
+      ~lemmas=Test_Evaluator_Prelude.parse_exp("()"),
+      ~theorem,
+    )
+    |> snd
   );
 };
 
@@ -1485,6 +1497,35 @@ let runtime_errors = () => {
   check_list("if false then 1 / 0 else 2", []);
 };
 
+/* Each call has its own report at the source id, even if both calls
+   look alike and neither result reaches the end of the program. */
+let both_sites_report = (((left, first), (right, second))) => {
+  open Language;
+  let src = "let _ = " ++ left ++ " in let _ = " ++ right ++ " in 0";
+  let statics = statics_of_editor(editor_of_src(src));
+  switch (statics.term.term) {
+  | Let(_, a, { term: Let(_, b, _), _ }) =>
+    let expected =
+      Id.Map.of_alist_exn([
+        (Exp.rep_id(a), first),
+        (Exp.rep_id(b), second),
+      ]);
+    Id.Map.equal(InvalidOperationError.equal, expected, errors_of(statics));
+  | _ => fail(src)
+  };
+};
+
+let reporting_law = {
+  let calls = QCheck.make(~print=fst, Programs.pick(Programs.failed_calls));
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=50,
+    "Each discarded call reports its own reason at its source",
+    QCheck.pair(calls, calls),
+    both_sites_report,
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
@@ -1495,7 +1536,8 @@ let tests = [
   ),
   (
     "ProblemCollection.Runtime",
-    [
+    reporting_law
+    @ [
       test_case("what the evaluator reports", `Quick, runtime_errors),
       test_case("in another cell's code", `Quick, errors_in_another_cell),
       test_case(

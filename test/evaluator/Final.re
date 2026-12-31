@@ -599,11 +599,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | DynamicErrorHole({ term: BinOp(Poly(_), a, b), _ }, Incomparable) =>
     /* A hole in either side could still settle it. */
     switch (both(go(a), go(b))) {
-    | None
-        when
-          !FinalOps.comparable(a, b)
-          && !FinalOps.open_label(a)
-          && !FinalOps.open_label(b) =>
+    | None when !FinalOps.comparable(a, b) && !FinalOps.labels_matter(a, b) =>
       Some(Undefined_operation)
     | None
     | Some(_) => stuck()

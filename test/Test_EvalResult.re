@@ -322,6 +322,27 @@ let test_errors_without_evaluation = () => {
   let program = Test_Evaluator_Prelude.parse_exp("1 / 0");
   let on = calculate(Web.EvalResult.Model.init, program);
   check(int, "with evaluation", 1, count(on));
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=0, ~to_=1, program);
+  let pending = calculate(~queue_worker=Some(_ => ()), on, edited);
+  let timed_out =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(ResultFail(Timeout)),
+      pending,
+    ).
+      model;
+  let failed = calculate(~queue_worker=Some(_ => ()), timed_out, edited);
+  let successful = calculate(on, edited);
+  check(
+    list(int),
+    "edit, timeout, successful edit and undo",
+    [0, 0, 0, 1],
+    List.map(
+      [pending, failed, successful, calculate(successful, program)],
+      ~f=count,
+    ),
+  );
   let off = calculate(~dynamics=false, on, program);
   check(int, "without", 0, count(off));
   check(int, "and with it again", 1, count(calculate(off, program)));

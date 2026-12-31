@@ -2809,8 +2809,7 @@ and uexp_to_info_map_core =
         ~co_ctx,
         m,
       );
-    | DynamicErrorHole(e, err) =>
-      let operation = e;
+    | DynamicErrorHole(operation, err) =>
       let (e, e_elab, m) = go(~ana, operation, m);
       let m = append_mark_exp(m, operation, [DynamicError(err)]);
       add(

@@ -151,10 +151,25 @@ let reports_failure = (source, name, reason) => {
   Language.(
     switch (DHExp.strip_ascriptions(parse_and_evaluate(source)).term) {
     | DynamicErrorHole(
-        { term: Ap(_, { term: BuiltinFun(actual), _ }, _), _ },
+        { term: Ap(_, { term: BuiltinFun(actual), _ }, arg), _ },
         err,
       ) =>
-      String.equal(name, actual) && InvalidOperationError.equal(reason, err)
+      String.equal(name, actual)
+      && InvalidOperationError.equal(reason, err)
+      && (
+        switch (name, arg.term) {
+        | (
+            "nth",
+            Tuple([
+              Unlabeled({ term: ListLit(([], _)), _ }),
+              Unlabeled({ term: Atom(Int(n)), _ }),
+            ]),
+          ) =>
+          Bigint.equal(n, Bigint.one)
+        | ("nth", _) => false
+        | _ => true
+        }
+      )
     | _ => false
     }
   );
