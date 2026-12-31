@@ -118,7 +118,8 @@ let keys_at = (z, text) => {
       switch (z.caret, Zipper.neighbor_tokens(z)) {
       | (Inner(i), (_, Some(t))) => fst(Token.split_nth(t, i + 1))
       | (Outer, (Some(t), _)) => t
-      | _ => "#"
+      | (Inner(_), (_, None))
+      | (Outer, (None, _)) => "#"
       };
     let part = Language.QuotedText.next(Lexing.from_string(prefix ++ text));
     let body = String.drop_prefix(part, String.length(prefix));
