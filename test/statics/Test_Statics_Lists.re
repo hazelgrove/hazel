@@ -3,9 +3,46 @@ open FTemp;
 open Alcotest;
 open Typ;
 
+/* Spelling the prefix with :: gives x the same type as writing one list. */
+let same_head_type = ((whole, split)) => {
+  let program = pat => "case ? | " ++ pat ++ " => x | _ => ? end";
+  let exp = parse_exp(program(whole));
+  let map = statics(exp);
+  check(
+    Alcotest.list(testable_issue),
+    whole,
+    [],
+    List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
+  );
+  let expected = synthesized_type(map, exp) |> Option.value_exn;
+  check_fully_consistent(program(split), Some(expected));
+  true;
+};
+
+let list_patterns = rs => {
+  open Test_Evaluator_ListTypes;
+  let (p, _) = literal(random_ty(rs));
+  let middle = List.init(below(4, rs), ~f=_ => "_");
+  let last = below(2, rs) == 0 ? "[" ++ p ++ "]" : p ++ " :: []";
+  (
+    "[" ++ String.concat(~sep=", ", ["x", ...middle @ [p]]) ++ "]",
+    String.concat(~sep=" :: ", ["x", ...middle @ [last]]),
+  );
+};
+
 let tests = (
   "Statics.Lists",
   [
+    fully_consistent_typecheck(
+      "A literal in the tail gives the head its type",
+      "case ? | x :: [1] => x | _ => ? end",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "The head and tail each supply one component of the element type",
+      "case ? | (x, 1) :: [(true, y)] => (x, y) | _ => ? end",
+      Some(prod([bool(), int()])),
+    ),
     test_case("A @ A", `Quick, () => {
       annotated_tree_test(
         "A @ A",
@@ -261,5 +298,15 @@ let tests = (
         );
       },
     ),
+    ...QuickAndSlow.law(
+         ~quick=8,
+         ~count=100,
+         "The head of a cons pattern has the same type as in a list pattern",
+         QCheck.make(
+           ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+           list_patterns,
+         ),
+         same_head_type,
+       ),
   ],
 );

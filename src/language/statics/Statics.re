@@ -6237,6 +6237,9 @@ and upat_to_info_map =
          their type. False for an elaborated pattern (constraint_of_elab), which
          has the labels that gave: at each depth it would double the work. */
       ~refine_lists: bool=true,
+      /* The enclosing :: has already taken this tail's synthesized type
+         into account. A nested list starts a chain of its own. */
+      ~in_cons_tail=false,
       /* For the annotation of a closed signature's item
          (resolved_utyp_to_info_map). */
       ~seen: option(typ_infos)=None,
@@ -6405,6 +6408,7 @@ and upat_to_info_map =
         ~cast_variables=cast_variables,
         ~not_a_name=false,
         ~refine_lists=refine_lists,
+        ~in_cons_tail=false,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -6428,6 +6432,7 @@ and upat_to_info_map =
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
+      ~in_cons_tail,
       upat,
       m: Map.t,
     );
@@ -6863,15 +6868,33 @@ and upat_to_info_map =
       };
     | Cons(hd, tl) =>
       let inner_ty = MatchedTyp.list_tolerant(ctx, ana);
-      /* First pass: determine the head's synthesized type so we can refine
-         the element type used to analyze both the head and tail in pass two. */
-      let (hd_first, _, _) as first =
+      let (hd_first, _, m_first) as first =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
+      /* Like a list literal, take the meet before binding variables.
+         The tail synthesizes the meet down the whole chain even with
+         refinement off. Read it once at the outermost ::, so a chain
+         of variables does not check every suffix again. */
       let refined =
-        refine_lists
-          ? Typ.meet(ctx, inner_ty, hd_first.ty)
-            |> Option.value(~default=inner_ty)
-          : inner_ty;
+        if (!refine_lists) {
+          inner_ty;
+        } else if (in_cons_tail) {
+          hd_first.ty;
+        } else {
+          let (tail, _, _) =
+            go(
+              ~only_type=true,
+              ~refine_lists=false,
+              ~ctx=hd_first.ctx,
+              ~ana=List(hd_first.ty) |> Typ.temp,
+              tl,
+              m_first,
+            );
+          fixed_typ(
+            ctx,
+            hd_first.ty,
+            MatchedTyp.list_tolerant(ctx, tail.syn_ty),
+          );
+        };
       let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
       let refined_inner = refines ? refined : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
@@ -6891,6 +6914,7 @@ and upat_to_info_map =
       let (tl, tl_elab, m) =
         go(
           ~ctx=hd.ctx,
+          ~in_cons_tail=true,
           ~ana=refined_tail,
           ~cast_variables=cast_variables || !is_list,
           tl,
@@ -7194,7 +7218,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~ap_head, ~not_a_name, ~in_cons_tail, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
@@ -7208,7 +7233,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~ap_head, ~not_a_name, ~in_cons_tail, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
@@ -9972,6 +9998,7 @@ let upat_to_info_map =
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,
+    ~in_cons_tail=false,
     ~seen=None,
   );
 let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
