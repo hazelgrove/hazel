@@ -545,6 +545,17 @@ module HoleMatchLaw = {
       d,
     );
 
+  /* The same list, with a cast around it and around each remaining list */
+  let rec with_casts = (d: Exp.t): Exp.t =>
+    F.Exp.asc(
+      switch (d.term) {
+      | Cons(x, xs, ty) => F.Exp.cons(~ty, x, with_casts(xs))
+      /* No other form has a remaining list of its own. */
+      | _ => d
+      },
+      F.Typ.list(F.Typ.unknown(Internal)),
+    );
+
   let undecided = QuickAndSlow.aim("undecided before filling");
   let decisive = QuickAndSlow.aim(~minimum=10, "mismatch beside uncertainty");
   let tails = QuickAndSlow.aim(~minimum=10, "checked tail binding");
@@ -669,6 +680,14 @@ module HoleMatchLaw = {
     | (_, []) => true
     };
 
+  /* Casts that ask nothing of a list change neither decision nor bindings. */
+  let casts_to_unknown_change_nothing = (p, d, actual) =>
+    expect(
+      "casts_to_unknown_change_nothing",
+      match_of(p, with_casts(d)),
+      actual,
+    );
+
   /* A list literal and its cons spelling agree on the decision and bindings. */
   let list_lit_matches_like_cons = ((ps, vs, open_tail, d)) => {
     let p = F.Pat.list_lit(ps);
@@ -687,6 +706,8 @@ module HoleMatchLaw = {
       match_of(list_of_cons(ps), d),
     )
     && expect("list literal", actual, judge(p, d, bindings))
+    && casts_to_unknown_change_nothing(p, d, actual)
+    && casts_to_unknown_change_nothing(list_of_cons(ps), d, actual)
     && binds_the_tail(ps, vs, open_tail, d)
     && filling_preserves_the_match(p, d, actual);
   };

@@ -734,8 +734,9 @@ let shapes = aim("shapes checked");
 let redundant = aim("with redundant arms");
 let covered_arm = aim("covered arms");
 let repeated = aim("repeated arms");
-let empty_example = QuickAndSlow.aim("witness requires Void");
-let empty_arm = QuickAndSlow.aim("arms reachable only with Void");
+let empty_example = QuickAndSlow.aim(~maximum=200, "witness requires Void");
+let empty_arm =
+  QuickAndSlow.aim(~maximum=1200, "arms reachable only with Void");
 
 /* A standalone Void column is always checked. A constructor like B(Void)
    may be left unexplored. Excuse only failures explained by such a value. */
@@ -760,12 +761,13 @@ let missed_instance = (ty, arms, example) =>
   instances(Some(ty), of_example(example))
   |> List.find(~f=x => !covered(~holes=true, arms, x));
 
-/* At least one value described by a missing example can miss all arms. */
-let example_can_miss_all_arms = ((ty, arms)) =>
-  switch (check((ty, arms)).exhaustiveness) {
+/* A reported example has the type's shape, and [misses] holds of the values
+   that it describes. */
+let example_is = (~concrete, misses, (ty, arms)) =>
+  switch (Coverage.check(~concrete, arms, to_typ(ty)).exhaustiveness) {
   | Exhaustive => true
   | Inexhaustive(Pat(example)) =>
-    let misses = ty => Option.is_some(missed_instance(ty, arms, example));
+    let misses = ty => misses(ty, arms, example);
     has_shape_of(ty, example)
     && (
       if (misses(ty)) {
@@ -778,6 +780,24 @@ let example_can_miss_all_arms = ((ty, arms)) =>
   /* Only a pattern can witness a missing case. */
   | Inexhaustive(_) => false
   };
+
+/* At least one value described by a missing example can miss all arms. */
+let example_can_miss_all_arms =
+  example_is(~concrete=false, (ty, arms, example) =>
+    Option.is_some(missed_instance(ty, arms, example))
+  );
+
+/* An example may write `_` where only some of the values are missed: `(_, "*")`
+   for `| (true, _) | (_, "")`. Statics asks for [concrete] examples beside arms
+   that contradict each other. Each value of such an example misses all arms. */
+let every_value_of_a_concrete_example_misses_all_arms =
+  example_is(
+    ~concrete=true,
+    (ty, arms, example) => {
+      let vs = instances(Some(ty), of_example(example));
+      !List.is_empty(vs) && !List.exists(vs, ~f=covered(~holes=true, arms));
+    },
+  );
 
 /* A missing-case example has the labels known of its type. */
 let example_has_the_right_shape_and_labels = ((ty, arms)) =>
@@ -1391,7 +1411,7 @@ let evaluator_law =
    or HTML constructor on x (known_faults below). Count affected lets
    and still require their coverage mark. All other errors fail. */
 let inferred_conflict =
-  QuickAndSlow.aim("inferred let with conflicting type");
+  QuickAndSlow.aim(~maximum=40, "inferred let with conflicting type");
 let inexhaustive = (~allow_demand=false, src) => {
   let (map, _) = checked_program(~allow_demand, src);
   let errors = Test_Statics_Prelude.collect_errors(map);
@@ -2144,7 +2164,8 @@ module Said = {
   let incomplete = QuickAndSlow.aim(~minimum=300, "with a missing case");
   let complete = QuickAndSlow.aim(~minimum=100, "complete");
 
-  let conflicting = QuickAndSlow.aim("contradiction within an arm");
+  let conflicting =
+    QuickAndSlow.aim(~maximum=80, "contradiction within an arm");
   let no_conflict = QuickAndSlow.aim("arms agree");
   let no_example = QuickAndSlow.aim("no missing case");
 
@@ -2380,6 +2401,14 @@ let tests = (
       unknown_matches,
       example_can_miss_all_arms,
     ),
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1200,
+      ~aims=[examples],
+      "every_value_of_a_concrete_example_misses_all_arms at unknown",
+      unknown_matches,
+      every_value_of_a_concrete_example_misses_all_arms,
+    ),
     [matrix_work],
     QuickAndSlow.law(
       ~quick=12,
@@ -2429,6 +2458,11 @@ let tests = (
       [examples, empty_example],
       "example_can_miss_all_arms",
       example_can_miss_all_arms,
+    ),
+    law(
+      [examples, empty_example],
+      "every_value_of_a_concrete_example_misses_all_arms",
+      every_value_of_a_concrete_example_misses_all_arms,
     ),
     law(
       [shapes],
