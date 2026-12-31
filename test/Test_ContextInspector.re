@@ -1,4 +1,5 @@
-/* The context panel as rendered: how it shows a type alias entry. */
+/* The context panel shows the visible bindings in order. Clicking a row
+   visits its binding site. The law draws variables, the examples cover aliases. */
 
 open Alcotest;
 open Language;
@@ -176,11 +177,11 @@ let visible_bindings = (names, ctx) => {
   let expected =
     List.filter_map(
       names,
-      ~f=((name, id)) => {
+      ~f=((name, ty, id)) => {
         let binding = Ctx.lookup_var(ctx, name) |> Option.value_exn;
         Option.some_if(
           !String.is_prefix(name, ~prefix="$") && Id.equal(id, binding.id),
-          (name ++ ":Int", id),
+          (name ++ ":" ++ ty, id),
         );
       },
     );
@@ -189,20 +190,24 @@ let visible_bindings = (names, ctx) => {
 
 let context_law = {
   open QCheck.Gen;
-  let names = list_size(0 -- 9, Test_CtxIndex.gen_name);
+  let names =
+    list_size(0 -- 9, pair(Test_CtxIndex.gen_name, Test_CtxIndex.gen_atom));
   let shadowed = QuickAndSlow.aim(~minimum=1, "contexts with repeated names");
-  let bind = name => {
-    let entry = Test_CtxIndex.var(name);
-    ((name, Ctx.get_id(entry)), entry);
+  let bind = ((name, atom)) => {
+    let entry = Test_CtxIndex.var(~atom, name);
+    ((name, Atom.show_cls(atom), Ctx.get_id(entry)), entry);
   };
   QuickAndSlow.law(
     ~quick=4,
     ~count=100,
     ~aims=[shadowed],
     "visible_bindings",
-    QCheck.make(~print=QCheck.Print.list(QCheck.Print.string), names),
+    QCheck.make(
+      ~print=QCheck.Print.(list(pair(string, Atom.show_cls))),
+      names,
+    ),
     input => {
-      if (List.contains_dup(input, ~compare=String.compare)) {
+      if (List.contains_dup(List.map(input, ~f=fst), ~compare=String.compare)) {
         QuickAndSlow.reach(shadowed);
       };
       let (declared, entries) = List.map(input, ~f=bind) |> List.unzip;
