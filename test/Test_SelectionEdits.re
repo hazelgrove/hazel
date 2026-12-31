@@ -338,8 +338,21 @@ let literal_edits = {
   let delim = comment ? "#" : "\"";
   let* prefix = oneof_list(["", "a", "12"]);
   let* suffix = oneof_list(["", "d", "34"]);
-  let* middle =
-    oneof_list(["bc", "x", " ", " \t", "'", "`", comment ? "b\nc" : "23"]);
+  /* A tab keeps the accent separate. On x it stays attached, even
+     after NFC normalization when pasting a comment. */
+  let* (prefix, middle) =
+    oneof_list([
+      (prefix, "bc"),
+      (prefix, "x"),
+      (prefix, " "),
+      (prefix, " \t"),
+      (prefix, "'"),
+      (prefix, "`"),
+      ("\t", "́b"),
+      ("\t", "̈b"),
+      (prefix, "x́b"),
+      (prefix, comment ? "b\nc" : "23"),
+    ]);
   let* backwards = bool;
   /* The literal's own delimiter can split it. Test that separately. */
   let other = comment ? "\"" : "#";
@@ -349,11 +362,14 @@ let literal_edits = {
   let right =
     switch (String.split(middle, ~on='\n')) {
     | [_, line] => Util.Point.mk(~row=1, ~col=String.length(line))
-    | _ => at(left.col + String.length(middle))
+    | _ => at(left.col + Token.length(middle))
     };
   let span = backwards ? (right, left) : (left, right);
   let keys =
-    twice && !String.is_empty(String.strip(middle)) ? ["(", key] : [key];
+    twice
+    && !String.equal(prefix, "\t")
+    && !String.is_empty(String.strip(middle))
+      ? ["(", key] : [key];
   Test_TextField.literal_history(
     delim ++ prefix ++ middle ++ suffix ++ delim,
     span,

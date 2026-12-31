@@ -7299,6 +7299,16 @@ let grapheme_tests = [
     },
   ),
   test(
+    ~name="Replace a selection whose leading accent would join the opener",
+    ~acts=[
+      Paste("#\t́b#"),
+      move_point(~col=2, ()),
+      resize_point(~col=4, ~chunk=Some(ByChar), ()),
+      Insert("("),
+    ],
+    ~goal="#\t(¦#?",
+  ),
+  test(
     ~name="Insert after emoji in string",
     ~acts=mk({|"😀"¦|}) @ mv_l(1) @ [Insert("1")],
     ~goal={|"😀1¦"|},

@@ -846,14 +846,26 @@ let wrap_inside_literal = (char, z: t, (p, tok, l, r), ~root) => {
   } else {
     let close =
       is_quote(char) ? char : List.last_exn(delimiter_label(char));
-    let token = head ++ char ++ middle ++ close ++ tail;
-    let piece = Zipper.typed_piece(~id=Piece.id(p), token, z, ~root);
-    Some({
-      ...z,
-      caret: Inner(r + 1),
-      selection:
-        Selection.mk(~focus=Right, ~anchor_caret=Inner(l + 1), [piece]),
-    });
+    let prefix = head ++ char;
+    let through = prefix ++ middle;
+    let token = through ++ close ++ tail;
+    /* Both insertions are at grapheme boundaries. If either sign joins
+     * its neighbor, fall through to replacement instead of splitting it. */
+    if (Token.length(token) != Token.length(tok) + 2) {
+      None;
+    } else {
+      let piece = Zipper.typed_piece(~id=Piece.id(p), token, z, ~root);
+      Some({
+        ...z,
+        caret: Inner(Token.length(through) - 1),
+        selection:
+          Selection.mk(
+            ~focus=Right,
+            ~anchor_caret=Inner(Token.length(prefix) - 1),
+            [piece],
+          ),
+      });
+    };
   };
 };
 
