@@ -216,13 +216,16 @@ let exponent = (works: list(float)): option(float) =>
       Some(0.);
     } else {
       switch (smaller) {
-      /* A flat preceding doubling makes the denominator unreliable.
+      /* The preceding increase is the denominator. If it is flat, or
+         no bigger than the two increases before it combined, a single
+         map rotation can swamp it. For linear work the increase from
+         n to 2n already exceeds the increase from n/4 to n.
          Fit the same curve at 4x spacing, keeping the last doubling
          as a lower bound in case growth only just started. Work does not
          fall as the program grows, so where a count does, it says how
          unsteady the counts are. An earlier rise within that says nothing
          either, and the last doubling is all there is to go by. */
-      | [_, quarter, ..._] when flat(w1, w2) =>
+      | [_, quarter, ..._] when flat(w1, w2) || w2 -. w1 <= w1 -. quarter =>
         let last = Float.log2(w4 /. w2);
         let (_, unsteady) =
           List.fold_left(
@@ -796,6 +799,27 @@ let self_test = () => {
     },
     [3876., 3950., 3940.],
   );
+  /* Evaluating the same open module member with different starting ids
+     changes a few map comparisons and can add a rotation at the last size.
+     Neither series should look superlinear. */
+  List.iter(
+    counts =>
+      switch (exponent(counts)) {
+      | Some(k) when k <= 1. => ()
+      | k =>
+        failwith("scaling: map rebalancing fitted as " ++ show_exponent(k))
+      },
+    [
+      [2442., 2497., 2543., 2585., 2779.],
+      [2442., 2506., 2543., 2600., 2779.],
+    ],
+  );
+  /* Even after several equal increases, an eightfold jump in the last
+     doubling must count as at least cubic growth. */
+  switch (exponent([1000., 1500., 2000., 2500., 20000.])) {
+  | Some(k) when k >= 3. => ()
+  | _ => failwith("scaling: lost a late jump after steady increases")
+  };
   /* A fixed setup cost can also hide the first few doublings of n².
      The last doubling is above the noise band, the preceding one below. */
   if (!near(2., exponent([10001., 10004., 10016., 10064., 10256.]))) {
