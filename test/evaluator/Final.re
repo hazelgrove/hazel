@@ -570,7 +570,11 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | Invalid(_) => Some(Hole)
   | Undefined =>
     /* Only a hole written in this program can explain undefined. */
-    switch (Statics.Map.lookup_exp(Exp.rep_id(e), info)) {
+    switch (
+      Option.bind(IdTagged.place(e), ~f=id =>
+        Statics.Map.lookup_exp(id, info)
+      )
+    ) {
     | Some({ user_term: { term: Undefined, _ }, _ }) => Some(Hole)
     | Some(_)
     | None => stuck()

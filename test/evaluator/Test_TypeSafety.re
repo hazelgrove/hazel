@@ -1432,6 +1432,11 @@ let operations = () => {
         Exp.temp(Atom(String(s))),
       ),
     );
+  expect_stop(
+    "an unwritten undefined",
+    false,
+    Exp.replace_all_ids(Exp.fresh(Undefined)),
+  );
   expect_stop("a call still to perform", false, parse("not a number"));
   expect_stop(
     "a partial conversion",
@@ -2787,6 +2792,8 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     holds_of("let a = (a=3) in a.a"),
     holds_of(~speed=`Quick, "(?, 1 / 0, 2 ** (-1), true + 1, nope)"),
+    holds_of(~speed=`Quick, "(undefined, 1 / 0)"),
+    holds_of(~speed=`Quick, "let x = undefined in (x, x, 1 / 0)"),
     holds_of("[1 / 0, 2]"),
     holds_of("^^fold(1 / 0)"),
     holds_of("let x = 1 / 0 in fun y -> x + y"),

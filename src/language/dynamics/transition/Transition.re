@@ -702,7 +702,13 @@ module Transition = (EV: EV_MODE) => {
           | _ => true // all other closure entries should be final
           };
         Step({
-          expr: d |> fast_copy(Id.mk()),
+          expr:
+            switch (d.term) {
+            /* Keep the source of a written hole on every use. */
+            | Undefined => Exp.replace_all_ids(d)
+            /* Other lookup results only need a fresh root. */
+            | _ => d |> fast_copy(Id.mk())
+            },
           side_effects: [],
           kind: VarLookup,
           is_value,
