@@ -685,28 +685,6 @@ let is_label = (info: t): bool =>
   | Secondary(_) => false
   };
 
-/* Extract the projector kind from an info, if it represents a projector term */
-let projector_kind_of = (info: t): option(ProjectorKind.t) =>
-  switch (info) {
-  | InfoExp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoPat({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
-    Some(kind)
-  | InfoDrv(_)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoMod(_)
-  | InfoSig(_)
-  | InfoHyp(_)
-  | InfoMPat(_)
-  | InfoLabel(_)
-  | Secondary(_) => None
-  };
-
 let typ_is_constructor_expected = t =>
   switch (t) {
   | {

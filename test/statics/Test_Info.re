@@ -948,16 +948,6 @@ let typ_expectation_tests = [
       );
     },
   ),
-  test_case("projector_kind_of is None for plain terms", `Quick, () =>
-    check(
-      bool,
-      "literal",
-      true,
-      Option.is_none(
-        Info.projector_kind_of(exp_where(infos("1"), is_atom)),
-      ),
-    )
-  ),
 ];
 
 let cls_label_tests = [
