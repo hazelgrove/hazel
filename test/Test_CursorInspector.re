@@ -232,62 +232,6 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
-/* The inspector's bar with the caret at the ¦ in [code]. */
-let bar = (~projector_error: option(string)=?, code: string): H.t => {
-  let z = Test_TabDispatch.padding_zipper(code);
-  let statics =
-    Haz3lcore.CachedStatics.init(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~stitch=Fn.id,
-      ~root=Exp,
-      z,
-    );
-  let model =
-    Web.CodeWithStatics.Model.mk(
-      ~statics,
-      Haz3lcore.Editor.Model.mk(~root=Exp, z),
-    );
-  let cursor =
-    Web.Cursor.map_opt(
-      _ => None,
-      Web.CodeWithStatics.Model.get_cursor_info(model),
-    );
-  /* Pretend the indicated projector reports [projector_error]. */
-  let cursor =
-    switch (projector_error, cursor.indicated_piece, cursor.editor) {
-    | (Some(message), Some(Projector({ id, _ })), Some(editor)) =>
-      let projector_errors =
-        Id.Map.of_list([
-          (id, { Haz3lcore.ProjectorBase.message: message }),
-        ]);
-      {
-        ...cursor,
-        editor:
-          Some({
-            ...editor,
-            syntax: {
-              ...editor.syntax,
-              projector_errors,
-            },
-          }),
-      };
-    | _ => cursor
-    };
-  cursor
-  |> Web.CursorInspector.view(
-       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
-     )
-  |> H.unsafe_convert_exn;
-};
-
-/* Whether the inspector in [bar] shows an error. */
-let is_error = (bar: H.t): bool =>
-  H.has_class(
-    H.select_first_exn(bar, ~selector="#cursor-inspector"),
-    ~cls="error",
-  );
-
 /* The inspector's view for the one label in [code] that [f] holds of. */
 let label_info_views = (code: string, ~f: Info.label => bool): list(H.t) =>
   List.filter_map(infos(code), ~f=info =>
@@ -381,6 +325,72 @@ let editor_statics =
     ~root=Exp,
     z,
   );
+
+/* The inspector's bar with the caret at the ¦ in [code]. */
+let fold_bar = (~projector_error: option(string)=?, code: string): H.t => {
+  let z = Test_TabDispatch.padding_zipper(code);
+  let statics = editor_statics(z);
+  let model =
+    Web.CodeWithStatics.Model.mk(
+      ~statics,
+      Haz3lcore.Editor.Model.mk(~root=Exp, z),
+    );
+  let cursor =
+    Web.Cursor.map_opt(
+      _ => None,
+      Web.CodeWithStatics.Model.get_cursor_info(model),
+    );
+  /* Pretend the indicated projector reports [projector_error]. */
+  let cursor =
+    switch (projector_error, cursor.indicated_piece, cursor.editor) {
+    | (Some(message), Some(Projector({ id, _ })), Some(editor)) =>
+      let projector_errors =
+        Id.Map.of_list([
+          (id, { Haz3lcore.ProjectorBase.message: message }),
+        ]);
+      {
+        ...cursor,
+        editor:
+          Some({
+            ...editor,
+            syntax: {
+              ...editor.syntax,
+              projector_errors,
+            },
+          }),
+      };
+    | (None, _, _) => cursor
+    | (Some(_), _, _) => fail("expected a projector at the caret")
+    };
+  cursor
+  |> Web.CursorInspector.view(
+       ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+     )
+  |> H.unsafe_convert_exn;
+};
+
+/* Whether the inspector in [bar] shows an error. */
+let is_error = (bar: H.t): bool =>
+  H.has_class(
+    H.select_first_exn(bar, ~selector="#cursor-inspector"),
+    ~cls="error",
+  );
+
+let check_fold = (~projector_error=?, code, expected) => {
+  let bar = fold_bar(~projector_error?, code);
+  check(bool, "marked as an error", true, is_error(bar));
+  check(
+    list(string),
+    code,
+    expected,
+    H.select(bar, ~selector="#cursor-inspector > .status")
+    |> List.map(~f=node =>
+         H.inner_text(node)
+         |> String.substr_replace_all(~pattern=" \u{200B}", ~with_="")
+         |> String.strip
+       ),
+  );
+};
 
 /* The inspector's text with the caret at ¦ in [code] */
 let at_caret = (code: string): string => {
@@ -637,6 +647,8 @@ let warnings_switched_off = () => {
   );
 };
 
+let called_int = ": Int inconsistent with expected type ->";
+
 let tests = (
   "CursorInspector",
   warning_law
@@ -837,121 +849,72 @@ let tests = (
         |> Haz3lcore.ErrorPrint.term_string_of,
       )
     ),
-    test_case(
-      "a fold that hides errors says how many",
-      `Quick,
-      () => {
-        let bar = bar({|let a = ¦^^fold((1 + "s", 2 + "t")) in a|});
-        check(bool, "marked as an error", true, is_error(bar));
-        check(
-          bool,
-          "says how many",
-          true,
-          String.is_substring(
-            H.inner_text(bar),
-            ~substring="2 hidden errors",
-          ),
-        );
-      },
+    test_case("a fold that hides errors says how many", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["2 hidden errors"],
+      )
     ),
     test_case(
-      "a fold that hides one error says so in the singular",
-      `Quick,
-      () => {
-        let text = H.inner_text(bar({|let a = ¦^^fold((1 + "s", 2)) in a|}));
-        check(
-          bool,
-          "says one",
-          true,
-          String.is_substring(text, ~substring="1 hidden error"),
-        );
-        /* "1 hidden error" is also a substring of the plural. */
-        check(
-          bool,
-          "not in the plural",
-          false,
-          String.is_substring(text, ~substring="hidden errors"),
-        );
-      },
+      "a fold that hides one error says so in the singular", `Quick, () =>
+      check_fold({|let a = ¦^^fold((1 + "s", 2)) in a|}, ["1 hidden error"])
     ),
     test_case(
-      "a fold over a pattern says how many errors it hides",
-      `Quick,
-      () => {
-        let bar = bar({|let ¦^^fold((a, "s")) : (Int, Int) = (1, 2) in a|});
-        check(bool, "marked as an error", true, is_error(bar));
-        check(
-          bool,
-          "says one",
-          true,
-          String.is_substring(
-            H.inner_text(bar),
-            ~substring="1 hidden error",
-          ),
-        );
-      },
+      "a fold over a pattern says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let ¦^^fold((a, "s")) : (Int, Int) = (1, 2) in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold over a type says how many errors it hides", `Quick, () =>
+      check_fold(
+        {|let a : ¦^^fold((Int, Nope)) = ? in a|},
+        ["1 hidden error"],
+      )
+    ),
+    test_case("a fold's type error precedes one hidden error", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s"))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a fold's type error precedes two hidden errors", `Quick, () =>
+      check_fold(
+        {|let a = (¦^^fold(1 + "s" + "t"))(3) in a|},
+        [called_int, "(+2 hidden errors)"],
+      )
     ),
     test_case(
-      "a fold over a type says how many errors it hides",
-      `Quick,
-      () => {
-        let bar = bar({|let a : ¦^^fold((Int, Nope)) = ? in a|});
-        check(bool, "marked as an error", true, is_error(bar));
-        check(
-          bool,
-          "says one",
-          true,
-          String.is_substring(
-            H.inner_text(bar),
-            ~substring="1 hidden error",
-          ),
-        );
-      },
+      "a type error still takes priority over a projector error", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = (¦^^fold((1 + "s")))(3) in a|},
+        [called_int, "(+1 hidden error)"],
+      )
+    ),
+    test_case("a projector error precedes the hidden count", `Quick, () =>
+      check_fold(
+        ~projector_error="boom",
+        {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
+        ["boom", "(+2 hidden errors)"],
+      )
+    ),
+    test_case("a fold's type error stands alone with none hidden", `Quick, () =>
+      check_fold({|let a = (¦^^fold(1 + 2))(3) in a|}, [called_int])
     ),
     test_case(
-      "a fold with its own error does not count hidden ones",
-      `Quick,
-      () => {
-        let bar = bar({|let a = (¦^^fold(1 + "s"))(3) in a|});
-        check(bool, "marked as an error", true, is_error(bar));
-        check(
-          bool,
-          "no hidden count",
-          false,
-          String.is_substring(H.inner_text(bar), ~substring="hidden error"),
-        );
-      },
-    ),
-    test_case(
-      "a projector's own error takes priority over hidden errors",
-      `Quick,
-      () => {
-        let bar =
-          bar(
-            ~projector_error="boom",
-            {|let a = ¦^^fold((1 + "s", 2 + "t")) in a|},
-          );
-        let text = H.inner_text(bar);
-        check(
-          bool,
-          "shows the projector error",
-          true,
-          String.is_substring(text, ~substring="boom"),
-        );
-        check(
-          bool,
-          "not the hidden count",
-          false,
-          String.is_substring(text, ~substring="hidden error"),
-        );
-      },
+      "the outer fold counts an error inside another fold once", `Quick, () =>
+      check_fold(
+        {|let a = ¦^^fold((^^fold(1 + "s"), 2)) in a|},
+        ["1 hidden error"],
+      )
     ),
     test_case("a fold that hides no errors is ok", `Quick, () =>
       check(
         bool,
         "not marked as an error",
         false,
-        is_error(bar({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
+        is_error(fold_bar({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
       )
     ),
     test_case(
