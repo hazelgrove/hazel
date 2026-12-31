@@ -409,13 +409,10 @@ module Width = {
   let is_wide_cp = (cp: int): bool =>
     in_ranges(wide_ranges, cp) || regional_indicator(cp);
 
-  let is_vs16_at = (s, i) =>
-    i < String.length(s) && codepoint_at(s, i) == emoji_presentation_selector;
-
   let rec has_vs16 = (cluster: string, i: int): bool =>
     i >= String.length(cluster)
       ? false
-      : is_vs16_at(cluster, i)
+      : codepoint_at(cluster, i) == emoji_presentation_selector
           ? true : has_vs16(cluster, next_offset(cluster, i));
 
   let classify_cluster = (cluster: string): t =>

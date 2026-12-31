@@ -982,6 +982,12 @@ let tests = (
           keycap ++ accent,
           {|"a|} ++ keycap ++ accent ++ {|b"|},
         );
+        let accented_vs16 = "\" ++ #\xcc\x81\xef\xb8\x8f ++ \"";
+        paste(
+          {|"a§z¦b"|},
+          accented_vs16 ++ accent,
+          {|"a|} ++ accented_vs16 ++ accent ++ {|b"|},
+        );
         let quoted_comment = {|" ++ # " # "|};
         paste(
           {|"a§z¦b"|},

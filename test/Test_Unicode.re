@@ -867,6 +867,18 @@ let nfc_tests = [
         {|"a\" ++ é ++ "|} ++ "e\xcc\x81\"",
         go({|"a\" ++ |} ++ "e\xcc\x81 ++ \"e\xcc\x81\""),
       );
+      check(
+        string,
+        "a wide cluster with a mark before VS16 does not open a comment",
+        "#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\"",
+        go("#\xcc\x81\xef\xb8\x8f ++ \"e\xcc\x81\""),
+      );
+      check(
+        string,
+        "trim_leading_code_whitespace ignores a wide cluster with a mark before VS16",
+        "#\xcc\x81\xef\xb8\x8f\nx",
+        Token.trim_leading_code_whitespace("#\xcc\x81\xef\xb8\x8f\n  x"),
+      );
     },
   ),
 ];

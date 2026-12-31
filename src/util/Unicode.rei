@@ -36,8 +36,6 @@ module Width: {
   let columns_of_width: t => int;
   let graphemes: string => list(string);
   let classify_cluster: string => t;
-  /* Whether the UTF-8 code point at this byte offset selects emoji presentation. */
-  let is_vs16_at: (string, int) => bool;
   let is_wide_cluster: string => bool;
   let columns_of_cluster: string => int;
   let columns_of_string: string => int;

@@ -430,12 +430,12 @@ let type_text =
     OptUtil.fold_left_opt(
       (z, c) =>
         if (String.length(c) > 1
-            && (
-              Char.equal(c.[0], ' ')
-              || Token.is_string_or_comment_delim(String.prefix(c, 1))
-            )
             && Token.length(c) == 1
-            && !Unicode.Width.is_wide_cluster(c)) {
+            && (
+              Option.is_some(Token.delimiter_of_cluster(c))
+              || Char.equal(c.[0], ' ')
+              && !Unicode.Width.is_wide_cluster(c)
+            )) {
           type_key(~apart, z, String.prefix(c, 1))
           |> Option.bind(~f=z =>
                type_key(~apart=false, z, String.drop_prefix(c, 1))
