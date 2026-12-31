@@ -2,24 +2,31 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-/* Extract the set of variable names that have UnusedVar warnings */
+/* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
-    switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [key(id, name), ...acc]
-    | _ => acc
-    }
+  List.concat_map(Test_CursorInspector.infos_in(s), ~f=info =>
+    List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
+      key(Info.id_of(info), name)
+    )
   );
 let unused_warnings = s =>
   unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
 
-let check_unused = (name, input, expected_unused) =>
+let check_unused = (~valid=false, name, input, expected_unused) =>
   test_case(
     name,
     `Quick,
     () => {
       let exp = parse_exp(input);
       let s = statics(exp);
+      if (valid) {
+        check(
+          list(testable_issue),
+          input,
+          [],
+          List.map(errors(s), ~f=((_, ms)) => Marks(ms)),
+        );
+      };
       let actual = unused_warnings(s);
       let expected = List.sort(~compare=String.compare, expected_unused);
       check(list(string), name, expected, actual);
@@ -369,6 +376,102 @@ module Mentions = {
     );
 };
 
+/* A binding, and the names that are to be called unused in it */
+type binding_case = {
+  src: string,
+  expected_unused: list(string),
+};
+
+/* For each form vary the spelling, the use and the presence of a hole.
+   A theorem name never binds a variable. */
+let binding_cases: list(binding_case) = {
+  let ( let* ) = (options, f) => List.concat_map(options, ~f);
+  let* var = ["x", "_x"];
+  let* used = [true, false];
+  let* has_hole = [true, false];
+  let body_for = var =>
+    switch (used, has_hole) {
+    | (true, true) => Printf.sprintf("(%s, ?)", var)
+    | (true, false) => var
+    | (false, true) => "(1, ?)"
+    | (false, false) => "1"
+    };
+  let body = body_for(var);
+  let is_warned = !used && !has_hole;
+  let unused = is_warned && !String.is_prefix(var, ~prefix="_") ? [var] : [];
+  let binds = src => {
+    src,
+    expected_unused: unused,
+  };
+  [
+    binds(Printf.sprintf("let %s = 1 in %s", var, body)),
+    binds(Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body)),
+    /* A parameter that is called as the label of its type is lifted into the
+       tuple. */
+    binds(
+      Printf.sprintf(
+        "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
+        var,
+        var,
+        body,
+      ),
+    ),
+    /* Only the next parameter's type can use the lifted binding. */
+    binds(
+      Printf.sprintf(
+        "let _ : ((%s={type T=Int}), Int) -> ? = fun (%s, y : %s) -> %s in 0",
+        var,
+        var,
+        used ? var ++ ".T" : "Int",
+        has_hole ? "(y, ?)" : "y",
+      ),
+    ),
+    binds(Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body)),
+    binds(Printf.sprintf("module N = { let n(%s) = %s } in N", var, body)),
+    binds(Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body)),
+    {
+      /* The head of an application is no variable, but it has one inside. */
+      src:
+        Printf.sprintf(
+          "case 1 | %s(p) => %s | _ => 0 end",
+          var,
+          body_for("p"),
+        ),
+      expected_unused: is_warned ? ["p"] : [],
+    },
+    {
+      /* The name of a theorem need not be used. */
+      src: Printf.sprintf("theorem %s = true in %s", var, body),
+      expected_unused: [],
+    },
+    {
+      src: Printf.sprintf("theorem %s(p) = true in %s", var, body_for("p")),
+      expected_unused: [],
+    },
+  ];
+};
+
+let bindings_are_warned_of =
+  List.chunks_of(binding_cases, ~length=24)
+  |> List.mapi(~f=(i, cases) =>
+       test_case(
+         Printf.sprintf(
+           "only unused bindings are warned about, once each (%d)",
+           i + 1,
+         ),
+         `Quick,
+         () =>
+         List.iter(cases, ~f=({ src, expected_unused }) =>
+           check(
+             list(string),
+             src,
+             expected_unused,
+             unused_warnings(statics(AtOnce.exp(src))),
+           )
+         )
+       )
+     );
+
 let tests = (
   "Unused Variable Warnings",
   [
@@ -376,6 +479,24 @@ let tests = (
       "a tuple sibling names a module in a type",
       "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",
       [],
+    ),
+    check_unused(
+      ~valid=true,
+      "a sibling type uses a lifted parameter",
+      "let _ : ((m={type T=Int}), Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
+    check_unused(
+      ~valid=true,
+      "a sibling type uses a twice lifted parameter",
+      "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : m.T) -> x in 0",
+      [],
+    ),
+    check_unused(
+      ~valid=true,
+      "an unused twice lifted parameter warns once",
+      "let _ : ((m=(m={type T=Int})), Int) -> Int = fun (m, x : Int) -> x in 0",
+      ["m"],
     ),
     check_unused(
       "a list sibling names a module in a type",
@@ -825,6 +946,7 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
+    ...bindings_are_warned_of,
   ]
   @ [Mentions.shadowed]
   @ Mentions.law,

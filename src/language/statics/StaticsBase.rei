@@ -87,8 +87,7 @@ let expectation_mismatch_mark:
     Typ.t
   ) =>
   option(Mark.t);
-let prepend_pat_mark:
-  (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
+let prepend_pat_mark: (Info.pat, Mark.t) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 /* Whether [holds] is true of a type, or of what a name in it stands for. */
 let holds_of_definitions: (Ctx.t, ~holds: Typ.t => bool, Typ.t) => bool;
