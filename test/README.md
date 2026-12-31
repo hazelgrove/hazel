@@ -30,8 +30,9 @@ The specialized generators keep inputs or relationships that these laws need.
   fit or fail them, using `Test_Statics_TypeEquality`.
 - `Test_Stepper_TypeNames` forces type variables and aliases to compete
   for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
-  including in propositions. `Test_Statics_AlphaRenaming` draws paired
-  renamings and free type names at risk of capture.
+  including in theorem statements and type holes. `Test_Statics_AlphaRenaming`
+  draws paired renamings of values, types and facts. `Test_ProofCtx` checks
+  which facts and variables survive shadowing inside functions and modules.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
@@ -272,6 +273,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 - **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
+- **`SuiteRunner.re`** runs Alcotest on `Language.Trampoline`. Alcotest advances to the next case inside `bind`, even when it skips a case. Calling that continuation directly in JavaScript would keep a stack frame for every earlier case. The runner always queues the continuation with `Bind`, even for a completed step. `Junit_alcotest.wrap_test` records each result for the report.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure
@@ -309,6 +311,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
+- `QuickAndSlow.share` looks at one case in a few of its ways in the quick run and in
+  all in the full one, and `QuickAndSlow.in_full_run` adds examples there. Use them
+  where one case is a whole matrix.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 - `Test_TypingOrder.re` compares edits, changed words and out-of-order entry with
   reading the same text whole, from left to right. There are two laws:
@@ -431,3 +436,41 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
 - The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
   Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.
+
+### Module diagnostic contracts
+
+The module tests cover inspector/sidebar binding links, source diagnostic
+counts, CLI messages and original-source spans, and incremental annotation edits.
+The CLI tests run under `dune runtest`; to run just those tests:
+
+```sh
+dune build src/CLI/cli.bc.js
+python3 -m unittest discover -s test/cli -v
+```
+
+The alpha-renaming generator includes manifest signatures with internal member
+references and nested signatures. Member labels stay fixed during renaming.
+Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
+
+### Type members at runtime
+
+Manifest type members survive elaboration and evaluation as inert module
+items. Their definitions are normalized in the lexical context at elaboration;
+sealing retains the signature's manifest types and hides unexported types (unless
+its hole permits extras). Runtime equality still compares only value members.
+
+`Evaluator.Modules` includes the stepper regression from PR #2493 comment
+7533270296, checks that every intermediate term is free of static errors, and
+checks its final result is `3`. A 500-case property checks the entire manifest
+interface after elaboration and every step, plus evaluator/stepper agreement.
+Additional checks cover visible type members, polymorphic instantiation,
+module-path definitions, sealing, and unchanged value equality.
+
+The synthesis law in `Statics.Properties` checks the elaboration of each
+expression on its own, in its recorded context, without an expected type.
+It includes modules and signatures. With the numeric mode switched off,
+the elaborated operators and literals keep their kinds. The law compares
+normalized types up to aliases and recursive unfolding. It counts programs
+in which an open tuple hole closed or an implicit type function supplied
+binders. See
+`Test_Statics_Properties.differing_subs` for those comparisons.

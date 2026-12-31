@@ -14,6 +14,19 @@ let accepted = (name, program) =>
     check(list(string), "no static errors", [], errors(program))
   );
 
+let stopped = (name, program) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      "the comparison is stopped, and says so",
+      true,
+      List.exists(
+        errors(program),
+        ~f=String.is_substring(~substring="Hazel stopped comparing them"),
+      ),
+    )
+  );
+
 let rejected = (~speed=`Quick, name, program) =>
   test_case(name, speed, () =>
     check(bool, "a static error", false, List.is_empty(errors(program)))
@@ -103,7 +116,8 @@ let tests = (
       ),
     ),
     /* At arbitrary a the two definitions meet again after two steps. */
-    accepted(
+    /* Two definitions whose parameter grows, equal at every argument. */
+    stopped(
       "one family, its recursive call written out once in the other",
       two_lists(
         "N((a, a))",
@@ -163,7 +177,7 @@ let tests = (
       },
     ),
     test_case(
-      "each definition in a chain may be unrolled an extra step",
+      "definitions in a chain, each unrolled an extra step",
       `Quick,
       () => {
         let layer = (entry, next) =>
@@ -174,12 +188,12 @@ let tests = (
             entry("a", "a"),
             layer(entry(leaf, "[a]"), name ++ "([[a]])"),
           );
-        let compare = (leaf, expected) => {
-          let (ctx, a, b) = two_chains(~depth=13, one, twice(leaf));
+        let compare = (~depth, leaf, expected: Compare.answer) => {
+          let (ctx, a, b) = two_chains(~depth, one, twice(leaf));
           let before = TypWalk.work^;
-          let same = Typ.equal_up_to_aliases(ctx, a, b);
+          let answer = Typ.compare(ctx, a, b);
           let work = TypWalk.work^ - before;
-          check(bool, leaf, expected, same);
+          check(bool, leaf, true, Poly.equal(answer, expected));
           check(
             bool,
             Printf.sprintf("%d steps", work),
@@ -187,26 +201,30 @@ let tests = (
             work < 100_000,
           );
         };
-        compare("[a]", true);
-        compare("a", false);
+        /* As the parameter grows, equal ones are not told, nor is what they
+           differ in where it is further away than the limit. */
+        compare(~depth=13, "[a]", Stopped);
+        compare(~depth=13, "a", Stopped);
+        compare(~depth=2, "a", No);
       },
     ),
     test_case(
       "one unrolling says less about a payload",
       `Quick,
       () => {
-        let compare = src => {
+        let stopped = src => {
           let (ctx, a, b) = Test_Statics_TypeEquality.pair_of(src);
-          check(bool, "meet", true, Typ.is_consistent(ctx, a, b));
-          check(bool, "swapped", true, Typ.is_consistent(ctx, b, a));
-          check(bool, "more", true, Typ.is_more_precise(ctx, a, b));
+          let is = (a, b) => Poly.equal(Typ.compare(ctx, a, b), Stopped);
+          check(bool, "meet", true, is(a, b));
+          check(bool, "swapped", true, is(b, a));
+          check(bool, "more", false, Typ.is_more_precise(ctx, a, b));
           check(bool, "less", false, Typ.is_more_precise(ctx, b, a));
         };
-        compare(
+        stopped(
           "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
         );
-        compare(
-          "type F(a) = (x=(a, F([a]).x), b=a) in type G(a) = (y=(a, (?, G([[a]]).y)), u=Bool) in let x : (F(Int).x, G(Int).y) = ? in 0",
+        stopped(
+          "type F(a) = (x=(a, F([a])..x), b=a) in type G(a) = (y=(a, (?, G([[a]])..y)), u=Bool) in let x : (F(Int)..x, G(Int)..y) = ? in 0",
         );
       },
     ),
@@ -260,7 +278,6 @@ let tests = (
           );
         let meet = (a, b) =>
           ConstructorMap.meet(
-            ~size=Fn.id,
             Int.equal,
             (_, _) => fail("met a payload"),
             sum(a),

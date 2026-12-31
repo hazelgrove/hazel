@@ -70,6 +70,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -101,7 +102,14 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-        InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+        InfoTyp({
+          user_term:
+            {
+              term: ProdProjection(_, label) | Path(Select(_, _, label)),
+              _,
+            },
+          _,
+        }),
       )
         when is_projection_label(id, label) =>
       Some(parent)
@@ -109,6 +117,7 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),

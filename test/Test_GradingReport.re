@@ -108,7 +108,10 @@ let documentation_drv_slide_full_credit_cases =
 let thm_blank_grading = () => {
   let spec =
     Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  let report = Web.GradeExercise.grade_theorem(spec, ());
+  let report =
+    Web.TheoremExerciseMode.Model.(
+      of_spec(spec) |> persist |> Web.GradeExercise.grade_theorem(spec)
+    );
   let (earned, max) = report.overall;
   check(
     float(0.01),

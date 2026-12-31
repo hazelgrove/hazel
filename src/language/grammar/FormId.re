@@ -83,6 +83,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -95,8 +96,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -139,6 +138,9 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  /* Form.Expansion takes the first family that matches. A signature's
+     `type` starts bare and Segment.reopen_forms reads a following `=`. */
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -202,6 +204,7 @@ let label_of_family: family => FormLabel.t =
   | TypeAsc => [":"]
   | TupleLabeled => ["="]
   | Dot => ["."]
+  | DoubleDot => [".."]
   | TupleExtension => ["..."]
   | Not => ["!"]
   | SumSingle => ["+"]
@@ -214,8 +217,6 @@ let label_of_family: family => FormLabel.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
@@ -258,6 +259,7 @@ let label_of_family: family => FormLabel.t =
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
+  | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
