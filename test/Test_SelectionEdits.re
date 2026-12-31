@@ -516,6 +516,8 @@ let observe_multiline = (clip, expected, refused) => {
         selected^,
         Test_Editing.printer(z),
       )
+    /* Only the selection, target paste and Undo define this law. Any
+       other key sets up the source, which we snapshot at selection. */
     | _ => ()
     };
   };
