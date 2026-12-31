@@ -1734,7 +1734,15 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         gives_up_on_each_test(
           "an expression argument after a bare ascription",
-          ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
+          [
+            "x : A()",
+            "x : A -> B()",
+            "let x : A() = 1 in 2",
+            "x : (Int, 1)",
+            "x : [Int, 1]",
+            "x : A@<Int, 1>",
+            "f@<Int, 1>",
+          ],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",

@@ -570,9 +570,36 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
+
+(* Call arguments in a module path may include literal paths and nested
+   tuples containing them, without admitting literals in ordinary types. *)
+pathArgEntry:
+    | e = tupTypeEntry { e }
+    | e = pathNonTypEntry { e }
+
+pathNonTypEntry:
+    | a = pathNonTyp { a }
+    | l = label; SINGLE_EQUAL; a = pathNonTyp { TupLabelType(typ_label(l), a) }
+
+pathTupleEntries:
+    | hd = pathNonTypEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry) { hd :: ts }
+    | hd = tupTypeEntry; COMMA; ts = pathTupleTail { hd :: ts }
+
+pathTupleTail:
+    | t = pathNonTypEntry { [t] }
+    | hd = pathNonTypEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry) { hd :: ts }
+    | hd = tupTypeEntry; COMMA; ts = pathTupleTail { hd :: ts }
+
+pathNonTyp:
+    | i = INT { PathLiteral (Int i) }
+    | f = FLOAT { PathLiteral (Float f) }
+    | s = STRING { PathLiteral (String s) }
+    | TRUE { PathLiteral (Bool true) }
+    | FALSE { PathLiteral (Bool false) }
+    | OPEN_PAREN; a = pathNonTyp; CLOSE_PAREN { ParenTyp(a) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; a = pathNonTyp; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), a)])) }
+    | OPEN_PAREN; es = pathTupleEntries; CLOSE_PAREN { ParenTyp(TupleType(es)) }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -661,17 +688,11 @@ typ_proj:
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)
 %inline pathOrType:
-    | a = typArgs { a }
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
-
-pathLiteral:
-    | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
-    | i = INT { PathLiteral (Int i) }
-    | f = FLOAT { PathLiteral (Float f) }
-    | s = STRING { PathLiteral (String s) }
-    | TRUE { PathLiteral (Bool true) }
-    | FALSE { PathLiteral (Bool false) }
+    | t = typ { t }
+    | a = pathNonTyp { a }
+    | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
+    | l = label; SINGLE_EQUAL; a = pathNonTyp { TupleType([TupLabelType(typ_label(l), a)]) }
+    | hd = pathArgEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry) { TypTuple(hd :: ts) }
 
 (* A binder type. `body` is the type sort its body is of. *)
 %inline binderTyp(body):
