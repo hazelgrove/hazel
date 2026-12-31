@@ -217,6 +217,8 @@ let rec starts_sum = (seg: t) =>
   | [Grout({ written: true, shape: Convex, _ }), ..._] => false
   | [p, ...tl] when skip_secondary_and_grout(p) => starts_sum(tl)
   | [Tile(t), ..._] => Tile.has_label_of(t, Plus)
+  /* Only a tile can spell the leading plus. After skipping gaps, any
+     other piece blocks it, as does reaching the end of the segment. */
   | _ => false
   };
 
