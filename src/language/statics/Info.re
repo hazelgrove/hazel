@@ -71,11 +71,13 @@ let singleton_label_inferences =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {
   program_term: Exp.t, /* The expression with this id there */
-  /* The casts and the fixpoint that statics put around it, outermost first.
-     Each has an id of its own that is in no syntax. So it has no Info, which
-     the lists of errors and the cursor would come upon, but is kept here. */
+  /* Casts, fixpoints and singleton tuples inserted around the expression,
+     outermost first. Each has a stable id for reuse. They have no Info
+     of their own for the cursor or the error list. */
   inserted: list(Exp.t),
-  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  /* At least the names that program_term depends on. Only the keys
+     matter here. For use sites, read the expression's own co_ctx. */
+  co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 
@@ -170,6 +172,7 @@ type sig_ = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -178,6 +181,17 @@ type mpat = {
   user_term: MPat.t,
   cls: Cls.t,
   sort: Sort.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
@@ -215,6 +229,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -231,6 +246,7 @@ let sort_of: t => Sort.t =
   | InfoTPat(_) => TPat
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
+  | InfoHyp(_) => Hyp
   | InfoMPat(_) => MPat
   | InfoLabel(_) => Label
   | Secondary(s) => s.sort;
@@ -250,6 +266,7 @@ let refine_sort_from_mold =
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -265,6 +282,7 @@ let refine_sort_from_mold =
   | Mod
   | Sig
   | MPat
+  | Hyp
   | Label => mold_out
   };
 
@@ -274,6 +292,7 @@ let class_of: t => string =
   | (
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_)
@@ -289,6 +308,7 @@ let cls_of: t => Cls.t =
   | InfoTPat({ cls, _ })
   | InfoMod({ cls, _ })
   | InfoSig({ cls, _ })
+  | InfoHyp({ cls, _ })
   | InfoMPat({ cls, _ })
   | InfoLabel({ cls, _ })
   | Secondary({ cls, _ }) => cls;
@@ -355,6 +375,7 @@ let any_of: t => option(Any.t) =
   | InfoTPat({ user_term, _ }) => Some(TPat(user_term))
   | InfoMod({ user_term, _ }) => Some(Mod(user_term))
   | InfoSig({ user_term, _ }) => Some(Sig(user_term))
+  | InfoHyp({ user_term, _ }) => Some(Hyp(user_term))
   | InfoMPat({ user_term, _ }) => Some(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Some(Label(user_term))
   | Secondary(_) => None;
@@ -368,9 +389,21 @@ let ctx_of: t => Ctx.t =
   | InfoTPat({ ctx, _ })
   | InfoMod({ ctx, _ })
   | InfoSig({ ctx, _ })
+  | InfoHyp({ ctx, _ })
   | InfoMPat({ ctx, _ })
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
+
+/* Statics puts the marks of a term on the term, and with them those of the
+   implicit `typfun` around it, which has nothing but a mismatch with [ana]. */
+let ctx_of_mark = ({ ctx, typ_ctx, ana, _ }: exp, m: Mark.t): Ctx.t =>
+  switch (m) {
+  | ExpectationMismatch({ ana: expected, _ })
+      when !phys_equal(ctx, typ_ctx) && Typ.fast_equal(expected, ana) => typ_ctx
+  /* The implicit `typfun` is a node of its own that only its type is checked of:
+     whatever else is marked, now or later, is marked on what is written. */
+  | _ => ctx
+  };
 
 let typ_ctx_of = (info: t): Ctx.t =>
   switch (info) {
@@ -381,6 +414,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => ctx_of(info)
@@ -388,7 +422,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
 
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
-   mapped, and so neither can the whole. InfoDrv holds no ctx. */
+   mapped, and so neither can the whole. */
 let map_label_inference_ctx =
     (go: 'a => option('a), li: option(label_inference('a)))
     : option(option(label_inference('a))) =>
@@ -433,7 +467,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   let exp = map_exp_ctx(f);
   let pat = map_pat_ctx(f);
   switch (info) {
-  | InfoDrv(_) => Some(info)
+  | InfoDrv(i) =>
+    let+ ctx = f(i.ctx);
+    InfoDrv({
+      ...i,
+      ctx,
+    });
   | InfoExp(i) =>
     let+ i = exp(i);
     InfoExp(i);
@@ -461,6 +500,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
   | InfoSig(i) =>
     let+ ctx = f(i.ctx);
     InfoSig({
+      ...i,
+      ctx,
+    });
+  | InfoHyp(i) =>
+    let+ ctx = f(i.ctx);
+    InfoHyp({
       ...i,
       ctx,
     });
@@ -494,6 +539,7 @@ let all_ancestors_of: t => ancestors =
   | InfoTPat({ ancestors, _ })
   | InfoMod({ ancestors, _ })
   | InfoSig({ ancestors, _ })
+  | InfoHyp({ ancestors, _ })
   | InfoMPat({ ancestors, _ })
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
@@ -512,6 +558,7 @@ let id_of: t => Id.t =
   | InfoTPat(i) => TPat.rep_id(i.user_term)
   | InfoMod({ id, _ })
   | InfoSig({ id, _ })
+  | InfoHyp({ id, _ }) => id
   | InfoMPat({ id, _ }) => id
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
@@ -522,11 +569,12 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
+  | InfoSig({ marks, _ })
+  | InfoHyp({ marks, _ })
   | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
-  | InfoSig(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -540,6 +588,7 @@ let is_error = (ci: t): bool =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => !List.is_empty(marks_of(ci))
@@ -554,6 +603,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => [];
@@ -574,7 +624,8 @@ let is_typable_term: option(t) => bool =
     ) =>
     false
   | Some(
-      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoHyp(_) |
+      InfoMPat(_) |
       InfoLabel(_) |
       InfoDrv(_) |
       Secondary(_),
@@ -606,6 +657,7 @@ let is_label = (info: t): bool =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | Secondary(_) => false
   };

@@ -5,7 +5,6 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
-open Base;
 open EditingPrelude;
 
 let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
@@ -42,8 +41,6 @@ module Typed = {
     |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
 };
 
-let holes_as_text = PrintedHoles.holes_as_text;
-
 let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
   let found = ref(false);
   let _ =
@@ -62,26 +59,152 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
 /* Whether some tile in the term is missing a shard. */
 let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
 
-/* Whether a hole is joined by a keyword that continues a form (`in`,
-   `then`, `end`). The reader pairs it with an enclosing form that uses
-   it, even across parens (`let _ = (1 in 2) in 3` reads as an unfinished
-   `let`), so no text reads back as the hole.
-   TODO(#2856): check that these read back, not only that they don't
-   crash. */
-let has_stray_keyword = {
-  let keywords =
-    List.concat_map(Form.forms, ~f=((_, def: Form.def)) =>
-      switch (def.label) {
-      | [_, ...rest] => List.filter(rest, ~f=Token.is_potential_operand)
-      | [] => []
-      }
+/* Whether a program is finished and every piece of it stands where it belongs:
+   no delimiter is missing, no hole holds pieces, no operand is missing and no
+   piece is a text that is no token, as one that begins with a combining accent. A
+   word that is no name, `1x`, is a token. An operator that Hazel lacks makes a hole that holds its operands. A
+   `?` that somebody wrote is an operand like any other, and a type error is no
+   matter of place. */
+let is_in_place = (e: Exp.t): bool => {
+  let found = ref(false);
+  let ask = (is_out_of_place, continue, x: IdTagged.t(_)) => {
+    if (is_out_of_place(x.term)) {
+      found := true;
+    };
+    continue(x);
+  };
+  let is_no_token = text => !Form.is_potential_token(text);
+  /* The holes that one writes in a derivation are `_` and a type's `?`, which
+     are terms of their own. A `Hole` there is something that has no place. */
+  let derivation = (d: Drv.Any.t) => {
+    let _: Drv.Any.t =
+      Drv.Any.map_term(
+        ~f_exp=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.exp_term) => true
+            | _ => false,
+          ),
+        ~f_pat=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.pat_term) => true
+            | _ => false,
+          ),
+        ~f_typ=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.typ_term) => true
+            | _ => false,
+          ),
+        ~f_tpat=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.tpat_term) => true
+            | _ => false,
+          ),
+        d,
+      );
+    ();
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      /* Of all terms only a hole has parts of any sort, its pieces. */
+      ~f_any=
+        (_, piece) => {
+          found := true;
+          piece;
+        },
+      ~f_exp=
+        ask(
+          fun
+          | (DrvQuote(d, _): Exp.term) => {
+              derivation(d);
+              false;
+            }
+          | Invalid(text) => is_no_token(text)
+          /* The others have no derivation in them. */
+          | _ => false,
+        ),
+      ~f_pat=
+        ask(
+          fun
+          | (Invalid(text): Pat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_typ=
+        ask(
+          fun
+          | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_tpat=
+        ask(
+          fun
+          | (Invalid(text): TPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_hyp=
+        ask(
+          fun
+          | (Invalid(text): Hyp.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mpat=
+        ask(
+          fun
+          | (Invalid(text): MPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mod=
+        ask(
+          fun
+          | (Invalid(text): Mod.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_label=
+        ask(
+          fun
+          | (Invalid(text): Label.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_sig=
+        ask(
+          fun
+          | (Invalid(text): Sig.term) => is_no_token(text)
+          | _ => false,
+        ),
+      e,
     );
-  some_annotation(~f=ann =>
-    switch (ann.lexeme) {
-    | Some(l) => List.mem(keywords, l, ~equal=String.equal)
-    | None => false
-    }
-  );
+  /* The token of a hole that nobody wrote: the space where an operand is
+     missing, or a mark for it */
+  let is_missing = token =>
+    String.equal(token, " ")
+    || Token.is_implicit_hole_marker(token)
+    || Token.is_concave_hole_marker(token);
+  ! found^
+  && !
+       some_annotation(e, ~f=ann =>
+         !List.is_empty(ann.incomplete)
+         || Option.exists(ann.lexeme, ~f=is_missing)
+       );
+};
+
+/* The same, asked of the types of a program only */
+let types_are_in_place = (e: Exp.t): bool => {
+  let in_place = ref(true);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (_, t) => {
+          if (!is_in_place(Exp.fresh(Asc(Exp.fresh(Tuple([])), t)))) {
+            in_place := false;
+          };
+          t;
+        },
+      e,
+    );
+  in_place^;
 };
 
 /* Load text through PersistentZipper, trying the fast parser first. */
@@ -92,8 +215,7 @@ let reprint = (text: string): option(string) =>
    that paren as an argument to the piece before it, on any line, so no
    text reads back as the hole. Evaluation makes these: it substitutes
    `(1, 2)` for `x` in a hole `w x`.
-   TODO(#2856): check that these read back, not only that they don't
-   crash. */
+   TODO(#2856): read these back. */
 let rec paren_after_hole_piece = (seg: Segment.t): bool =>
   switch (seg) {
   | [] => false
@@ -116,16 +238,16 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
     paren_after_hole_piece(rest)
   };
 
-/* Whether a module has an item that is a hole without an expression in it. The reader splits a hole that holds items into its items, so
-   that they still bind (MakeTerm.flatten_mod), and a piece of another sort
-   left between them (the type `SInt` of `{ let x = 9 : w SInt }`) becomes
-   an item of its own, as `Void ... ()` does in `{ type t = w Void ... () }`.
-   Alone after a `;` its print reads back as an expression, so no text reads
-   back as that item. In a signature it is a labeled entry (`x !!! = ()` in
-   `{ a x !!! = () }`), whose `=` after a `;` is no entry's.
-   TODO: check that these read back, not only that they don't crash. */
-/* Only the two shapes above lose their sort here. For every other item
-   continue into its children to check nested modules and signatures. */
+/* Whether a module has an item that is a hole without an expression in it. The
+   reader splits a hole that holds items into its items, so that they still bind
+   (MakeTerm.flatten_mod), and a piece of another sort left between them (the
+   type `SInt` of `{ let x = 9 : w SInt }`) becomes an item of its own, as
+   `Void ... ()` does in `{ type t = w Void ... () }`. Alone after a `;` its
+   print reads back as an expression, so no text reads back as that item. In a
+   signature it is a labeled entry (`x === = ()` in `{ a x === = () }`), whose
+   `=` after a `;` is no entry's. Only these two shapes lose their sort. Nested
+   modules and signatures are looked through too.
+   TODO: read these back. */
 let has_split_piece = (e: Exp.t): bool => {
   let found = ref(false);
   let _ =
@@ -158,127 +280,264 @@ let has_split_piece = (e: Exp.t): bool => {
   found^;
 };
 
-/* Whether what was typed is still there in the print of what was read: the
-   typed text's characters, in order, all occur in it. Spaces, parens and
-   `?` aside: printing adds those. holes_as_text takes a hole's text from
-   the printer, so a token the reader or the printer dropped inside a hole
-   would be missing on both sides of that comparison. */
-let typed_text_survives = (~typed: string, printed: string): bool => {
-  let skeleton = (text: string): list(char) =>
-    /* MarkerParse loads these as missing operands and operators.
-       The display spells them with a question mark or a gap. */
-    text
-    |> String.substr_replace_all(
-         ~pattern=Token.implicit_hole_marker,
-         ~with_="",
-       )
-    |> String.substr_replace_all(
-         ~pattern=Token.concave_hole_marker,
-         ~with_="",
-       )
-    |> String.to_list
-    |> List.filter(~f=c =>
-         !(
-           Char.is_whitespace(c)
-           || List.mem(['(', ')', '?'], c, ~equal=Char.equal)
-         )
-       );
-  let rec occurs_in = (small: list(char), big: list(char)): bool =>
-    switch (small, big) {
-    | ([], _) => true
-    | ([_, ..._], []) => false
-    | ([s, ...rest], [b, ...big]) =>
-      Char.equal(s, b) ? occurs_in(rest, big) : occurs_in(small, big)
-    };
-  occurs_in(skeleton(typed), skeleton(printed));
+/* === What printing promises, whatever was typed === */
+
+/* A term, its print, what that reads as, and the two prints after it */
+type prints = {
+  term: Exp.t,
+  first: string,
+  argument_after_hole: bool,
+  reread: Exp.t,
+  second: string,
+  third: string,
 };
 
-/* What printing an invalid form guarantees. Nothing crashes. A form with
-   nothing missing (stray tokens, an unknown operator, an extra operand)
-   prints stably, and its text reads back as the same term, holes compared
-   as text: printing doesn't change what the complete parts around a hole
-   mean (`f x + 1` printed as `f(x + 1)` reads back as an application).
-
-   A form missing a delimiter is completed by where its line breaks and
-   indentation put the closer, and Defensive printing doesn't keep layout,
-   so its first print may group it otherwise: that is the completion
-   reading layout as it should. For these, and the kinds of hole above
-   that don't read back, only the no-crash half is checked. */
-let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
-  let segment = exp_to_segment(term);
-  let text = print_seg(segment);
-  switch (Typed.read(text)) {
-  | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
-  | Some(reread) =>
-    let text' = defensive_print(reread);
-    if (is_incomplete(term)
-        || has_stray_keyword(term)
-        || paren_after_hole_piece(segment)
-        || has_split_piece(term)) {
-      /* TODO(#2856): from the first print on, check that reading and
-         printing again holds still. Case rules in an unclosed paren don't
-         yet. */
-      switch (reprint(text')) {
-      | Some(_) => true
-      | None =>
-        QCheck.Test.fail_reportf("Reprinted text doesn't read: %s", text')
-      };
-    } else {
-      let same_term =
-        Printed.equal.exp(holes_as_text(term), holes_as_text(reread));
-      (
-        switch (typed) {
-        | Some(typed) =>
-          typed_text_survives(~typed, text)
-          || QCheck.Test.fail_reportf(
-               "Typed %s, and its print has lost some of it: %s",
-               typed,
-               text,
-             )
-        | None => true
-        }
-      )
-      && (
-        String.equal(text, text')
-        && same_term
-        || QCheck.Test.fail_reportf(
-             "%s%s%s as %s",
-             Option.value_map(typed, ~default="", ~f=typed =>
-               "Typed " ++ typed ++ "\n"
-             ),
-             same_term ? "Reprinted " : "Read back as another term: ",
-             text,
-             text',
-           )
-      )
-      /* From the reprint on, the text holds still exactly, unless the
-         second read is itself of a kind whose reprints don't yet (above). */
-      && (
-        switch (reprint(text')) {
-        | Some(text'') =>
-          String.equal(text', text'')
-          || is_incomplete(reread)
-          || has_stray_keyword(reread)
-          || paren_after_hole_piece(exp_to_segment(reread))
-          || QCheck.Test.fail_reportf(
-               "Reprinted %s a second time as %s",
-               text',
-               text'',
-             )
-        | None =>
-          QCheck.Test.fail_reportf("Reprinted text doesn't read: %s", text')
-        }
-      );
+/* Every print can be read. */
+let prints = (term: Exp.t): prints => {
+  let read = text =>
+    switch (Typed.read(text)) {
+    | Some(term) => term
+    | None => QCheck.Test.fail_reportf("A print can't be read: %s", text)
     };
+  let segment = exp_to_segment(term);
+  let first = print_seg(segment);
+  let reread = read(first);
+  let second = defensive_print(reread);
+  {
+    term,
+    first,
+    argument_after_hole: paren_after_hole_piece(segment),
+    reread,
+    second,
+    third: defensive_print(read(second)),
   };
 };
 
-/* The reader takes a unary minus as integer negation and a capitalized
-   name as a constructor until statics resolves them. */
-let as_read =
+/* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
+let whole_symbols = text =>
+  tokens_at(text)
+  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
+       switch (tokens) {
+       | [(prev_start, prev), ...rest]
+           when
+             prev_start
+             + String.length(prev) == start
+             && Token.is_potential_operator(prev)
+             && Token.is_potential_operator(prev ++ token) => [
+           (prev_start, prev ++ token),
+           ...rest,
+         ]
+       | _ => [(start, token), ...tokens]
+       }
+     )
+  |> List.rev_map(~f=snd);
+
+/* The lexer skips comments and whitespace. Ignore grouping and hole
+   markers only as tokens, keeping everything inside a string or label. */
+let ungrouped_tokens = text =>
+  whole_symbols(text)
+  |> List.concat_map(~f=token =>
+       switch (token) {
+       | "?"
+       | "¿"
+       | "⧖"
+       | "("
+       | ")"
+       | "()" => []
+       /* A run such as `===;` or a name containing a nonbreaking space
+          is several tokens to the editor. */
+       | _ =>
+         Form.is_potential_token(token)
+           ? [token] : Form.tokens_of_run(token)
+       }
+     );
+
+/* Printing can also add separators between items and quote labels. */
+let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
+let characters = (text: string): string =>
+  ungrouped_tokens(text)
+  |> List.filter(~f=token => !String.equal(token, ";"))
+  |> List.map(~f=unquote_label)
+  |> String.concat;
+
+/* The print has the characters that were typed, all of them and no others, in
+   the same order. */
+let keeps_the_text = (typed: string, print: string): bool =>
+  String.equal(characters(typed), characters(print));
+
+/* A term with each multihole replaced by its tokens, for comparing terms
+   up to how a hole reads back: MakeTerm sorts and groups a hole's pieces
+   by the forms beside them (`^w^:Void x` reads `x` as a type, `"s":Nat w`
+   reads the `:` as an operator in a type hole), so the same tokens can
+   group differently inside a hole without anything outside it changing.
+   The tokens are compared, parens, spacing and the holes between them
+   aside (grout prints as `?`, and where it falls is the grouping too).
+   An item of a module or a signature that is a multihole compares the
+   same way: the items a hole is split into (MakeTerm.flatten_mod,
+   flatten_sig) are holes of one piece, which read back as the piece
+   (`{ let w x }` in a signature is `let w` and a hole holding the pattern
+   `x`; its print `{ let w; x }` reads `x` as an item no form reads, and a
+   hole holding only a `?` as an empty item). An item that is a token no
+   form reads, or empty, is compared as it is. */
+let holes_as_text = (e: Exp.t): Exp.t => {
+  let text = (hole: Any.t) =>
+    print_seg(
+      ExpToSegment.any_to_segment(~settings=exp_to_segment_settings, hole),
+    )
+    |> ungrouped_tokens
+    |> String.concat(~sep=" ");
+  /* An item's hole may get parentheses (`{ x y }` prints as `{ (x y) }`). */
+  let rec is_hole = (e: Exp.t): bool =>
+    switch (e.term) {
+    | MultiHole(_) => true
+    | Parens(e) => is_hole(e)
+    | _ => false
+    };
+  let item_as_text = (m: Mod.t): Mod.t =>
+    switch (text(Mod(m))) {
+    | "" => Mod.fresh(EmptyHole)
+    | tokens => Mod.fresh(Invalid(tokens))
+    };
+  /* Replace only holes. For every other form, continue rebuilds the form
+     from its children so that holes deeper inside it are checked too. */
   Exp.map_term(
     ~f_exp=
       (continue, e) =>
+        switch (e.term) {
+        | MultiHole(_) => Exp.fresh(Invalid(text(Exp(e))))
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | MultiHole(_) => Pat.fresh(Invalid(text(Pat(p))))
+        | _ => continue(p)
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Unknown(Hole(MultiHole(_))) =>
+          Typ.fresh(Unknown(Hole(Invalid(text(Typ(t))))))
+        | _ => continue(t)
+        },
+    ~f_tpat=
+      (continue, tp) =>
+        switch (tp.term) {
+        | MultiHole(_) => TPat.fresh(Invalid(text(TPat(tp))))
+        | _ => continue(tp)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | MultiHole(_) => Hyp.fresh(Invalid(text(Hyp(h))))
+        | _ => continue(h)
+        },
+    ~f_mpat=
+      (continue, mp) =>
+        switch (mp.term) {
+        | MultiHole(_) => MPat.fresh(Invalid(text(MPat(mp))))
+        | _ => continue(mp)
+        },
+    ~f_mod=
+      (continue, m) =>
+        switch (m.term) {
+        | MultiHole(_) => item_as_text(m)
+        | ModExp(e) when is_hole(e) => item_as_text(m)
+        | _ => continue(m)
+        },
+    ~f_sig=
+      (continue, s) =>
+        switch (s.term) {
+        | MultiHole(_) =>
+          switch (text(Sig(s))) {
+          | "" => Sig.fresh(EmptyHole)
+          | tokens => Sig.fresh(Invalid(tokens))
+          }
+        | _ => continue(s)
+        },
+    e,
+  );
+};
+
+/* Whether two terms are the same reading, a hole compared as its text, at
+   whatever sort its pieces are read. */
+let same_reading = (a: Exp.t, b: Exp.t): bool =>
+  Printed.equal.exp(holes_as_text(a), holes_as_text(b));
+
+/* The print reads as the term that was printed. */
+let same_term = ({ term, reread, _ }: prints): bool =>
+  same_reading(term, reread);
+
+/* Printing what a print reads as gives that print again. */
+let same_print = ({ first, second, _ }: prints): bool =>
+  String.equal(first, second);
+
+/* From the second print on, nothing changes. */
+let holds_still = ({ second, third, _ }: prints): bool =>
+  String.equal(second, third);
+
+/* A finished program is printed as a text that reads as the same term and
+   prints as itself. Of the two kinds of hole above, one is another term when
+   read, and one changes until the second print. An unfinished program (with a
+   delimiter missing) is completed by where its lines break, and this print is
+   on one line: of it only the text is compared here (see also
+   same_term_over_lines and holds_still). */
+let check_prints = (~typed: option(string)=?, p: prints): bool => {
+  let promised = (what, holds) =>
+    holds
+    || QCheck.Test.fail_reportf(
+         "Not so: %s.\nTyped:   %s\nPrinted: %s\nAgain:   %s\nAgain:   %s",
+         what,
+         Option.value(typed, ~default="(a term)"),
+         p.first,
+         p.second,
+         p.third,
+       );
+  let { term, argument_after_hole: argument, _ } = p;
+  promised(
+    "the print keeps the text",
+    Option.for_all(typed, ~f=typed => keeps_the_text(typed, p.first)),
+  )
+  && (
+    is_incomplete(term)
+    || promised(
+         "the print reads as the same term",
+         argument || has_split_piece(term) || same_term(p),
+       )
+    && promised("the print prints as itself", argument || same_print(p))
+    && promised("the second print holds still", holds_still(p))
+  );
+};
+
+let print_reads_back = (~typed=?, term: Exp.t): bool =>
+  check_prints(~typed?, prints(term));
+
+/* An unfinished program printed over several lines reads as the same term. */
+let same_term_over_lines = (term: Exp.t): bool => {
+  let print =
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=false),
+      term,
+    )
+    |> print_seg;
+  Option.exists(Typed.read(print), ~f=reread => same_reading(term, reread));
+};
+
+/* WHAT A DISPLAY SHOWS (the properties are stated in Test_ShownReadsBack) */
+
+/* Some spellings stand for two terms, which only statics tells apart, or only
+   evaluation makes one of them. Each is taken as the reader takes it:
+   - a minus before a float is read as that of the integers,
+   - a capital name is read as a constructor,
+   - the literal -1, which evaluation makes, is the negation of 1. */
+let as_read =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let negated = (a: Atom.t) => {
+          ...e,
+          term: (UnOp(Int(Minus), Exp.fresh(Atom(a))): Exp.term),
+        };
         switch (e.term) {
         | UnOp(Float(Minus), x) =>
           continue({
@@ -289,9 +548,15 @@ let as_read =
             ...e,
             term: Constructor(name, None),
           }
+        | Atom(Int(n)) when Bigint.(n < zero) =>
+          negated(Int(Bigint.neg(n)))
+        | Atom(SInt(n)) when n < 0 => negated(SInt(- n))
+        | Atom(Float(x)) when Float.ieee_negative(x) && !Float.is_nan(x) =>
+          negated(Float(Float.neg(x)))
         /* Other forms must survive the round trip. */
         | _ => continue(e)
-        },
+        };
+      },
     _,
   );
 
@@ -314,79 +579,287 @@ let module_bindings =
     _,
   );
 
-let elaboration_reads_back =
-    (
-      ~show_ascriptions,
-      ~show_fixpoints,
-      ~show_implicit_quantifiers,
-      elab: Exp.t,
-    ) => {
-  /* As in CodeWithStatics and EvalResult, with bodies expanded so the
-     whole program is there to read. */
-  let settings =
-    ExpToSegment.Settings.of_core(
-      ~inline=false,
-      {
-        ...CoreSettings.on,
-        show_implicit_quantifiers,
-        evaluation: {
-          ...CoreSettings.Evaluation.init,
-          show_fn_bodies: true,
-          show_ascriptions,
-          show_fixpoints,
-          show_stepper_filters: true,
+/* A derivation with `!A` and `|- A` written out, as `A ==> Falsity` and
+   `[] |- A`: in a short form it does not show how much of the text it takes. */
+let without_short_forms =
+  Drv.Any.map_term(
+    ~f_exp=
+      (continue, e: Drv.Exp.t) =>
+        switch (e.term) {
+        | Falsity => {
+            ...e,
+            term: Var("Falsity"),
+          }
+        | Ctx([]) => {
+            ...e,
+            term: Var(Token.empty_list),
+          }
+        /* No other form is left out of a print. */
+        | _ => continue(e)
         },
-      },
-    );
-  let print = e =>
-    ExpToSegment.exp_to_segment(~settings, e)
-    |> PrettySegment.prettify
-    |> print_seg;
-  let text = print(elab);
-  let expected =
-    ExpToSegment.displayed(~settings, Exp(elab))
-    |> Any.is_exp
-    |> Option.value_exn
-    |> as_read;
-  let check = (parser, read) => {
-    let again = print(read);
-    let same = Printed.equal.exp(expected, module_bindings(read));
-    if (!(same && String.equal(again, text))) {
-      QCheck.Test.fail_reportf(
-        "%s (same term %b)\n%s\nReprinted as\n%s",
-        parser,
-        same,
-        text,
-        again,
-      );
-    };
-  };
-  let editor =
-    switch (Test_MenhirFuzz.make_term_parse(text)) {
-    | Some(e) => e
-    | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
-    };
-  check("editor", editor);
-  /* Menhir's bare AST forgets spellings such as the leading + of a
-     sum. Check its meaning even when the fast reader gives up. For the
-     second print use that reader, which restores them from the text. */
-  let menhir = Test_MenhirFuzz.menhir_parse(text);
-  if (Option.is_none(menhir) && !Programs.has_quotation(editor)) {
-    QCheck.Test.fail_reportf("Menhir declined quotation-free print %s", text);
-  };
-  Option.iter(menhir, ~f=ast =>
-    if (!Printed.equal.exp(editor, ast)) {
-      QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
-    }
+    _,
   );
-  /* Programs can include folded values. Use the same projector reader
-     as PersistentZipper.parse_text. */
-  let fast =
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      text,
+
+/* TODO: a quotation in which evaluation has put another prints without the
+   parentheses that it needs (see "A quotation put in another loses its
+   grouping"). With each quotation as its words in their order, two terms differ
+   in nothing else. */
+let quotations_as_text =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | DrvQuote(d, sort) => {
+            ...e,
+            term:
+              Invalid(
+                defensive_print({
+                  ...e,
+                  term: DrvQuote(without_short_forms(d), sort),
+                }),
+              ),
+          }
+        /* No other form holds a derivation term. */
+        | _ => continue(e)
+        },
+    _,
+  );
+
+/* In a program with a type error statics puts holes of its own into types, which
+   print as `?` or as the name that they are for. With each type as its text,
+   two terms differ in nothing else. */
+let types_as_text = {
+  let f_typ = (_, t: Typ.t) => {
+    ...t,
+    term: (
+      Unknown(
+        Hole(
+          Invalid(
+            ExpToSegment.any_to_segment(
+              ~settings=exp_to_segment_settings,
+              Typ(t),
+            )
+            |> print_seg,
+          ),
+        ),
+      ): Typ.term
+    ),
+  };
+  Exp.map_term(~f_typ, _);
+};
+
+let without_projectors = {
+  let rec f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Projector(_, x) => f_exp(continue, x)
+    /* No other form folds what is in it. */
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, _);
+};
+
+/* The text of a display. One that folds bodies would fold a body again that is
+   folded already, so it gets the program without its folds. */
+let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
+  let folds =
+    display.fold_case_clauses || Poly.equal(display.fold_fn_bodies, `Fold);
+  ExpToSegment.exp_to_segment(
+    ~settings=display,
+    folds ? without_projectors(program) : program,
+  )
+  |> (seg => display.inline ? seg : PrettySegment.prettify(seg))
+  |> print_seg;
+};
+
+/* The program without what the display hides, as the printer has it */
+let shown_program = (display, program: Exp.t): Exp.t =>
+  ExpToSegment.displayed(~settings=display, Exp(program))
+  |> Any.is_exp
+  |> Option.value_exn;
+
+type reader = {
+  name: string,
+  read: string => option(Exp.t),
+  /* Menhir's bare AST forgets spellings such as the leading `+` of a sum, so
+     only its term is compared. */
+  keeps_spelling: bool,
+};
+let readers = [
+  {
+    name: "editor",
+    /* As typed, or as pasted: typing takes the square of the length. */
+    read: text =>
+      String.length(text) > 1500
+        ? Typed.read(text) : Test_MenhirFuzz.make_term_parse(text),
+    keeps_spelling: true,
+  },
+  {
+    name: "FastParse",
+    /* Programs can include folded values. Use the same projector reader
+       as PersistentZipper.parse_text. */
+    read: text =>
+      FastParse.of_text(
+        ~materialize=Triggers.invoked_projector,
+        ~root=Exp,
+        text,
+      )
+      |> Option.map(~f=seg => MakeTerm.go(seg).term),
+    keeps_spelling: true,
+  },
+  {
+    name: "Menhir",
+    read: Test_MenhirFuzz.menhir_parse,
+    keeps_spelling: false,
+  },
+];
+
+/* Only the editor has to read a quotation, or a program with a type error, in
+   which there can be tokens that no form has. */
+let may_decline = (~well_typed, reader, program) =>
+  !String.equal(reader.name, "editor")
+  && (!well_typed || Programs.has_quotation(program));
+
+/* Typed key by key this is not folded (see "a folded () is no fold when it is
+   typed"), so only the other readers are asked about a text with it. */
+let folded_unit = "^^fold(())";
+
+/* What a display shows of a program is read, by every reader, as the program
+   without what the display hides, and that prints the same again. */
+let reads_back =
+    (
+      ~on_read_by_all=ignore,
+      ~on_regrouped_quotation=ignore,
+      ~on_type_as_text=ignore,
+      ~on_folded_unit=ignore,
+      ~well_typed=true,
+      display,
+      program,
+    ) => {
+  let text = shown_text(display, program);
+  let expected = as_read(shown_program(display, program));
+  let is_expected = read => {
+    let same_but_for = (as_text, excused) =>
+      Printed.equal.exp(as_text(expected), as_text(read))
+      && {
+        excused();
+        true;
+      };
+    Printed.equal.exp(expected, read)
+    || Programs.has_quotation(expected)
+    && same_but_for(quotations_as_text, on_regrouped_quotation)
+    || !well_typed
+    && same_but_for(types_as_text, on_type_as_text);
+  };
+  let prints_the_same = read =>
+    String.equal(shown_text(display, read), text);
+  let fail = (reader, what) =>
+    QCheck.Test.fail_reportf("%s %s:\n%s", reader.name, what, text);
+  let has_read = reader =>
+    switch (reader.read(text)) {
+    | None =>
+      may_decline(~well_typed, reader, expected)
+        ? false : fail(reader, "does not read what is shown")
+    | Some(read) =>
+      if (!is_expected(module_bindings(read))) {
+        fail(reader, "reads another program in what is shown");
+      };
+      if (reader.keeps_spelling && !prints_the_same(read)) {
+        fail(
+          reader,
+          "reads what then prints as " ++ shown_text(display, read),
+        );
+      };
+      true;
+    };
+  if (String.is_substring(text, ~substring=folded_unit)) {
+    on_folded_unit();
+    List.filter(readers, ~f=reader => !String.equal(reader.name, "editor"))
+    |> List.iter(~f=reader => ignore(has_read(reader)));
+  } else if (List.for_all(List.map(readers, ~f=has_read), ~f=Fn.id)) {
+    on_read_by_all();
+  };
+  true;
+};
+
+/* The program without what the switches of a display are for:
+   - casts: every ascription, and the argument type that a function records,
+   - fixpoints: one around a definition that binds the same names,
+   - filters: `pause`, `hide` and so on,
+   - quantifiers: what implicit quantification adds.
+   Hidden in any display is a constructor's cast to its own type. This is
+   written apart from ExpToSegment.displayed, which it judges. */
+let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
+  /* Two patterns that differ only in their types bind the same. */
+  let without_types =
+    Pat.map_term(~f_pat=(continue, p: Pat.t) =>
+      switch (p.term) {
+      | Asc(x, _) => continue(x)
+      | _ => continue(p)
+      }
     );
-  Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
-  (Option.is_some(menhir), Option.is_some(fast));
+  let f_exp = (continue, e: Exp.t) => {
+    let e: Exp.t = continue(e);
+    switch (e.term) {
+    | Asc(x, _) when !display.show_ascriptions => x
+    | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => x
+    | Fun(p, body, Some(_), name) when !display.show_ascriptions => {
+        ...e,
+        term: Fun(p, body, None, name),
+      }
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when
+          display.hide_fixpoints
+          && Printed.equal.pat(without_types(p), without_types(bound)) => {
+        ...e,
+        term: Let(p, def, body),
+      }
+    | Filter(Filter(_), x) when !display.show_filters => x
+    /* -. x can be shown as -0.0 -. x, the same number. */
+    | BinOp(
+        Float(Minus),
+        { term: UnOp(Int(Minus), { term: Atom(Float(0.0)), _ }), _ },
+        x,
+      ) => {
+        ...e,
+        term: UnOp(Int(Minus), x),
+      }
+    /* No switch is for any other form. */
+    | _ => e
+    };
+  };
+  let f_pat = (continue, p: Pat.t) => {
+    let p: Pat.t = continue(p);
+    switch (p.term) {
+    | Asc(x, _) when !display.show_ascriptions => x
+    /* as in an expression */
+    | _ => p
+    };
+  };
+  (
+    display.show_implicit_quantifiers
+      ? program : ImplicitQuantification.strip_exp(program)
+  )
+  |> (e => Any.written_apart(Exp(e)))
+  |> Any.is_exp
+  |> Option.value_exn
+  |> Exp.map_term(~f_exp, ~f_pat)
+  |> as_read;
+};
+
+/* A display hides of a program only what its switches say. */
+let hides_only_what_is_switched_off = (display, program) => {
+  let display = {
+    ...display,
+    ExpToSegment.Settings.cut_types: false,
+  };
+  let shown = shown_program(display, program);
+  Printed.equal.exp(
+    without_hidden(display, program),
+    without_hidden(display, shown),
+  )
+  || QCheck.Test.fail_reportf(
+       "More than the switches say is hidden in:\n%s\nof:\n%s",
+       defensive_print(shown),
+       defensive_print(program),
+     );
 };

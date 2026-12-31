@@ -4,7 +4,8 @@ module Settings: {
     | AutoFormat;
   type parenthesization =
     | Defensive
-    | Structural;
+    | Structural
+    | Tuples;
   type label_format =
     | QuoteWhenNecessary
     | AlwaysQuote;
@@ -61,6 +62,7 @@ let parenthesize_pat:
     ~show_filters: bool,
     ~show_ascriptions: bool,
     ~already_paren: bool=?,
+    ~in_signature: bool=?,
     Language.Pat.t
   ) =>
   Language.Pat.t;
@@ -93,6 +95,8 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
+/* Remove the fixpoint of a recursive let before grouping its binders. */
+let hide_matching_fixpoint: Language.Exp.t => Language.Exp.t;
 /* A function's name as shown with fixpoints hidden: `f` for `f+`, and
    `f@<Int>` for `f+@<Int>`. */
 let without_fixpoint_mark: string => string;
@@ -108,6 +112,8 @@ let finish:
   ) =>
   Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
+/* As an editor needs it, with a hole for every missing operand */
+let with_operand_holes: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
@@ -117,8 +123,5 @@ let collect_shard_masks:
 /* How often a type was searched for the operators open at its end: the work of
    parenthesizing it, for tests. */
 let types_searched: ref(int);
-/* Compared with Form.forms by the printer tests. */
-let external_precedence: Language.Any.t => Precedence.t;
-let external_precedence_typ: Language.Typ.t => Precedence.t;
 /* How many holes the precedence check inspected. */
 let holes_searched: ref(int);

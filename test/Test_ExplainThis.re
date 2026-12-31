@@ -508,13 +508,13 @@ a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 b => VarTPat colorings=[]
 b => VarTyp colorings=[]
-let x:(T(Int, Bool)) = (1, true) in x => (LetExp Base) colorings=[(1, true),x]
-let x:(T(Int, Bool)) = (1, true) in x => (LetExp Var) colorings=[(1, true),x,x]
+let x:T(Int, Bool) = (1, true) in x => (LetExp Base) colorings=[(1, true),x]
+let x:T(Int, Bool) = (1, true) in x => (LetExp Var) colorings=[(1, true),x,x]
 true => BoolExp colorings=[]
-type T(a, b) = (a, b) in let x:(T(Int, Bool)) = (1, true) in x => ParamTyAliasExp colorings=[(a, b),T,a,b]
+type T(a, b) = (a, b) in let x:T(Int, Bool) = (1, true) in x => ParamTyAliasExp colorings=[(a, b),T,a,b]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(T(Int, Bool)) => TypAnnPat colorings=[T(Int, Bool),x]|},
+x:T(Int, Bool) => TypAnnPat colorings=[T(Int, Bool),x]|},
   ),
   (
     "abs",
@@ -528,12 +528,12 @@ Int => IntTyp colorings=[]
 a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 abs a -> [a] => TypAbsTyp colorings=[[a],a]
-let x:(F(Int)) = [1] in x => (LetExp Base) colorings=[[1],x]
-let x:(F(Int)) = [1] in x => (LetExp Var) colorings=[[1],x,x]
-type F = abs a -> [a] in let x:(F(Int)) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
+let x:F(Int) = [1] in x => (LetExp Base) colorings=[[1],x]
+let x:F(Int) = [1] in x => (LetExp Var) colorings=[[1],x,x]
+type F = abs a -> [a] in let x:F(Int) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(F(Int)) => TypAnnPat colorings=[F(Int),x]|},
+x:F(Int) => TypAnnPat colorings=[F(Int),x]|},
   ),
   (
     "deferred-typ-ap",
@@ -557,14 +557,14 @@ a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 b => VarTPat colorings=[]
 b => VarTyp colorings=[]
-let r:(S(Int)) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r]
-let r:(S(Int)) = (true, 1) in r => (LetExp Var) colorings=[(true, 1),r,r]
+let r:S(Int) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r]
+let r:S(Int) = (true, 1) in r => (LetExp Var) colorings=[(true, 1),r,r]
 r => VarExp colorings=[]
 r => VarPat colorings=[]
-r:(S(Int)) => TypAnnPat colorings=[S(Int),r]
+r:S(Int) => TypAnnPat colorings=[S(Int),r]
 true => BoolExp colorings=[]
-type P(a, b) = (a, b) in type S = P(Bool, _) in let r:(S(Int)) = (true, 1) in r => ParamTyAliasExp colorings=[(a, b),P,a,b]
-type S = P(Bool, _) in let r:(S(Int)) = (true, 1) in r => TyAliasExp colorings=[P(Bool, _),S]|},
+type P(a, b) = (a, b) in type S = P(Bool, _) in let r:S(Int) = (true, 1) in r => ParamTyAliasExp colorings=[(a, b),P,a,b]
+type S = P(Bool, _) in let r:S(Int) = (true, 1) in r => TyAliasExp colorings=[P(Bool, _),S]|},
   ),
   (
     "poly2",
@@ -1804,6 +1804,24 @@ let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "A folded binder is explained as a variable", `Quick, () =>
+      List.iter(
+        [
+          ("fun ^^fold(x) -> x", "FunctionExp"),
+          ("let ^^fold(x) = 1 in x", "LetExp"),
+        ],
+        ~f=((src, form)) =>
+        Alcotest.(check(bool))(
+          src,
+          true,
+          String.is_substring(
+            doc_fingerprint(src),
+            ~substring="(" ++ form ++ " Var)",
+          ),
+        )
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",

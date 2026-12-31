@@ -6,10 +6,6 @@ it they run against this checkout's _build/default/bench/perf_incr.bc.js
 (`dune build --profile release ./bench/perf_incr.bc.js`) and are skipped if
 there is none, as in the workflow's first test step, which runs before any
 bundle is built.
-
-With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
-warning and a skip rather than a failure: the report has already run, and says
-what it did not compare.
 """
 
 import json
@@ -215,37 +211,51 @@ class PerfIncr(unittest.TestCase):
 # The work counter is built beside the incremental harness. Tested here
 # because this is the file the workflow runs once the head's bundles exist.
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
+STAGE_HARNESS = HARNESS.with_name("hazel_bench.bc.js")
 
 
-@unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
-class PerfWorkEditor(unittest.TestCase):
-    def calls(self):
+class PerfWork(unittest.TestCase):
+    @unittest.skipUnless(REQUIRED or STAGE_HARNESS.is_file(), "build bench/hazel_bench.bc.js first")
+    def test_stage_counts(self):
+        js = str(STAGE_HARNESS)
+        timeout = perf_report.BLOCK_TIMEOUT_S
+        program = str(Path(__file__).with_name("eval-bench.hz"))
         with tempfile.TemporaryDirectory() as tmp:
-            run = perf_report.measure_editor(str(WORK_HARNESS), tmp, "smoke",
-                                             perf_report.EDITOR_TIMEOUT_S)
-        if run["status"] == "ok":
-            return run["calls"]
-        failure = run["failure"]
-        message = (f"editor profiling {perf_report.fmt_failure(failure)}: "
-                   f"{failure['last_line']}")
-        if not REQUIRED:
-            self.fail(message)
-        print(f"::warning::{message}", flush=True)
-        self.skipTest(message)
+            all_families = perf_report.measure_blocks(js, tmp, "base", timeout, program)
+            self.assertEqual(all_families["status"], "ok", all_families)
+            self.assertFalse(all_families["skipped"], all_families["skipped"])
+            first = all_families["blocks"]
+            self.assertEqual(first.keys(), all_families["heap"].keys())
+            # Count each occurrence before merging, to catch overlapping filters.
+            names = [name for path in Path(tmp).glob("blocks-base-*.json")
+                     for name in json.loads(path.read_text())["blocks"]]
+            out = str(Path(tmp) / "all.json")
+            cmd = perf_report.NODE + ["--expose-gc", "-r", perf_report.COUNTER, js,
+                                      "--eval-bench", program, "--out", out]
+            data, error = perf_report.run_json(cmd, out, timeout)
+            self.assertIsNone(error)
+            self.assertFalse(data["skipped"])
+            self.assertCountEqual(names, data["blocks"])
+            # Without warm-up, unrelated programs paid for 39% of rich statics.
+            n = first["rich/cold/statics"]
+            self.assertAlmostEqual(n, data["blocks"]["rich/cold/statics"], delta=n * 0.1)
+            # A filtered-out eval-bench must not consume ids or prime statics.
+            rich, error = perf_report.run_json(cmd + ["--filter", "rich"], out, timeout)
+            self.assertIsNone(error)
+            self.assertEqual(rich["blocks"], {k: v for k, v in first.items() if k.startswith("rich/")})
+        for name in ["rich/cold/statics", "rich/tydi/completion"]:
+            self.assertGreater(first[name], 100, name)
 
-    def test_editor_counts(self):
-        first, second = self.calls(), self.calls()
-        names = {f"let{n}/{a}" for n in (100, 500) for a in ("move", "edit")}
-        self.assertEqual(set(first), names)
-        self.assertEqual(set(second), names)
-        for name in names:
-            # every binding is visited at least once
-            self.assertGreater(first[name], int(name[3:6]), name)
-            self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
-        for action in ("move", "edit"):
-            # a chain five times as long: counts follow the program's size
-            self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
+        # Each editor example must exercise the full pipeline and both actions.
+        for label in ("let100", "let500", "labeled-records", "module", "sum-type", "nested-functions"):
+            for stage in ("cold/read", "cold/makeTerm", "cold/statics", "cold/syntax",
+                          "move/action", "move/statics", "move/syntax",
+                          "edit/delete", "edit/insert", "edit/statics", "edit/syntax",
+                          "edit/eval", "edit/re-eval"):
+                with self.subTest(label=label, stage=stage):
+                    self.assertGreater(first[f"{label}/{stage}"], 100)
 
+    @unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
     def test_static_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "ok.hz").write_text("let x = 2 + 3 in x + 41")

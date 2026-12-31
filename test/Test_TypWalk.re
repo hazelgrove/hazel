@@ -441,12 +441,12 @@ let leaves = [
   ("?", () => t(Unknown(Internal))),
 ];
 
-/* Whole programs, checked, elaborated and run. */
-let program = (~errors=0, ~growth=?, name, src: int => string) =>
+/* Whole programs, checked, elaborated and run. [errors] at size n. */
+let program = (~errors=_ => 0, ~growth=?, ~n=8, name, src: int => string) =>
   at_once(
     ~growth?,
     ~count=TypWalk.work,
-    ~n=8,
+    ~n,
     name,
     n => {
       let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src(n));
@@ -454,7 +454,7 @@ let program = (~errors=0, ~growth=?, name, src: int => string) =>
       check(
         int,
         "static errors",
-        errors,
+        errors(n),
         List.length(Test_Statics_Prelude.errors(info_map)),
       );
       ignore(Test_Evaluator_Prelude.evaluate(elab));
@@ -478,16 +478,58 @@ let entries = (n, defs) =>
     times(n, "Box("),
     times(n, ").x"),
   );
+let entry_chain = (n, first) =>
+  "type T = (x0="
+  ++ first
+  ++ chain(~between="", n, (i, j) =>
+       Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
+     )
+  ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n);
+let mutual_entries = n => {
+  let all =
+    String.concat(~sep=", ", List.init(n, ~f=Printf.sprintf("[T.x%d]")));
+  Printf.sprintf(
+    "type T = (%s) in let x : T.x0 = ? in 1",
+    String.concat(
+      ~sep=", ",
+      List.init(n, ~f=i => Printf.sprintf("x%d=(%s)", i, all)),
+    ),
+  );
+};
+let growing_entries = n =>
+  "type T(t) = (x0=t"
+  ++ chain(~between="", n, (i, j) =>
+       Printf.sprintf(", x%d=(T([t]).x%d, T([t]).x%d)", i, j, j)
+     )
+  ++ Printf.sprintf(") in let x : T(Int).x%d = ? in 1", n);
+/* Only once the type around it is known does the entry `bad` show to apply what
+   is no type function. */
+let nested_mistakes = n => {
+  let rec go = i =>
+    i == n
+      ? "Int"
+      : Printf.sprintf(
+          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          i,
+          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i,
+          go(i + 1),
+        );
+  Printf.sprintf("let v : %s = ? in 1", go(0));
+};
 let programs = [
   /* The two are told apart by the limit on arguments that grow, whatever the
      size of the first ones. */
-  program(~errors=1, "a program with deferred arguments that double", n =>
-    pairs(n)
-    ++ Printf.sprintf(
-         "type T(a, b) = + N + C(b) + D(T(_, (a, a))((a, a))) in type S(a, b) = + N + C(b) + D(S((a, a), (b, b))) in let x : T(R%d, Int) = N in let y = (x : S(R%d, Int)) in 1",
-         n,
-         n,
-       )
+  program(
+    ~errors=_ => 1,
+    "a program with deferred arguments that double",
+    n =>
+      pairs(n)
+      ++ Printf.sprintf(
+           "type T(a, b) = + N + C(b) + D(T(_, (a, a))((a, a))) in type S(a, b) = + N + C(b) + D(S((a, a), (b, b))) in let x : T(R%d, Int) = N in let y = (x : S(R%d, Int)) in 1",
+           n,
+           n,
+         ),
   ),
   program("a program with nested applications", n =>
     Printf.sprintf(
@@ -537,6 +579,33 @@ let programs = [
   program("a program with entries that drop entries", n =>
     entries(n, "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t)))")
   ),
+  program(~n=4, "each entry takes the one before it twice", n =>
+    entry_chain(n, "Int")
+  ),
+  program(~n=4, "each entry takes the one before it twice, from a hole", n =>
+    entry_chain(n, "?")
+  ),
+  program(~n=4, "each entry takes the one before it twice, from a variable", n =>
+    "let f = typfun q -> (" ++ entry_chain(n, "q") ++ ") in 1"
+  ),
+  /* Twice as many entries is four times the text. */
+  program(~growth=4, ~n=4, "each entry takes all of them, in lists", n =>
+    mutual_entries(n)
+  ),
+  /* Each entry is found at the parameter, once, and not at each of the larger
+     and larger arguments that it is asked for at. */
+  program(~n=4, "each entry takes the one before it at a larger argument", n =>
+    growing_entries(n)
+  ),
+  /* Statics judges the type at each level, and there the head of `T.x` goes
+     through every level around it. */
+  program(
+    ~errors=n => n,
+    ~growth=8,
+    ~n=4,
+    "a mistake at each level of a type",
+    n => nested_mistakes(n),
+  ),
   /* The kind of an entry is found again where it is taken. */
   program("a program with an entry of nested applications", n =>
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
@@ -581,10 +650,10 @@ let programs = [
   at_once(
     ~count=IdTagged.built,
     ~n=6,
-    "EvalInfo on a program with ProofOf in a shared type DAG",
+    "EvalInfo on a program with signatures in a shared type DAG",
     n => {
       let src =
-        "type R0 = (proof_of true end, proof_of true end) in "
+        "type R0 = ({ let x : Int }, { let y : Bool }) in "
         ++ chain(n, (i, before) =>
              Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
            )
@@ -817,9 +886,126 @@ let cut_off =
     ),
   ];
 
+/* [n] types shown together, each with a variable of ctx whose name means another
+   one there, so that it has primes: [a'] in each. Each type is gone through as
+   often as it is shown and once more for the names in all, and not once for each
+   of the others. */
+let shown_together = {
+  let a = TyVar.of_written("a");
+  let outer = TyVar.fresh(~taken=TyVar.equal(a), a);
+  let ctx =
+    List.fold([outer, a], ~init=Ctx.empty, ~f=(ctx, name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          in_term: a,
+          id: Id.invalid,
+          written_at: None,
+          kind: Abstract,
+          typ_kind: TypKind.Type,
+        },
+      )
+    );
+  let type_ = (): Typ.t => t(Arrow(t(Var(outer)), int_ty()));
+  let types = n => List.init(n, ~f=_ => type_());
+  let info =
+    lazy(
+      {
+        open Test_Statics_Prelude;
+        let e = AtOnce.exp("1");
+        Id.Map.find_exn(statics(e), Exp.rep_id(e))
+        |> Info.map_ctx(_ => Some(ctx))
+        |> Option.value_exn;
+      }
+    );
+  let has_primes = (n, text) =>
+    check(
+      int,
+      "variables with primes",
+      n,
+      List.length(
+        String.substr_index_all(text, ~may_overlap=false, ~pattern="'"),
+      ),
+    );
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  [
+    at_once(
+      ~count=looks, ~n=20, ~growth=3, "a message on inconsistent types", n =>
+      Haz3lcore.ErrorPrint.string_of_marks(
+        Lazy.force(info),
+        [
+          NoMeet(
+            List,
+            Typ.add_source(List.init(n, ~f=_ => Id.mk()), types(n)),
+          ),
+        ],
+      )
+      |> has_primes(n)
+    ),
+    /* Whether two of them read the same is asked of each once, and not of each
+       two: they are all alike but the last. */
+    at_once(
+      ~count=TypWalk.work,
+      ~n=40,
+      ~growth=3,
+      "a message on types that a poly is left out of",
+      n => {
+        let x = TyVar.of_written("x");
+        let binder = {
+          ...(Var(x): TPat.term) |> TPat.fresh,
+          annotation: {
+            ...TPat.fresh(EmptyHole).annotation,
+            ids: [Id.mk_implicit()],
+          },
+        };
+        let types =
+          List.init(n, ~f=_ =>
+            t(Poly(binder, t(Arrow(t(Var(x)), int_ty()))))
+          )
+          @ [int_ty()];
+        let message =
+          Haz3lcore.ErrorPrint.string_of_marks(
+            Lazy.force(info),
+            [
+              NoMeet(
+                List,
+                Typ.add_source(List.init(n + 1, ~f=_ => Id.mk()), types),
+              ),
+            ],
+          );
+        check(
+          bool,
+          "no poly",
+          false,
+          String.is_substring(message, ~substring="poly"),
+        );
+      },
+    ),
+    at_once(~count=looks, ~n=20, ~growth=3, "the rows of the context panel", n =>
+      List.foldi(types(n), ~init=ctx, ~f=(i, ctx, typ) =>
+        Ctx.extend(
+          ctx,
+          VarEntry({
+            name: "x" ++ Int.to_string(i),
+            id: Id.mk(),
+            typ,
+            custom_statics: None,
+          }),
+        )
+      )
+      |> Web.ContextInspector.ctx_view(~globals)
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text
+      |> has_primes(n)
+    ),
+  ];
+};
+
 let tests = (
   "TypWalk",
   programs
+  @ shown_together
   @ resolved
   @ cut_off
   @ List.concat_map(shapes, ~f=((shape, make)) =>

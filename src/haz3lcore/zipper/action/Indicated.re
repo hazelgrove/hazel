@@ -223,14 +223,16 @@ let ci_of =
     });
   };
 
-/* The ci of what the indicated term presents: its own, except that the
+/* The ci of what the term of [ci] presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
-   syntax, and a projection presents its label where that is in error or not
-   written yet. */
-let presented_ci =
-    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+   syntax, a projection presents its label where that is in error or not
+   written yet, and what stands around a pattern where a signature needs a name
+   (parentheses, projectors, annotations) presents that pattern, which has the
+   error. */
+let presented_here =
+    (info_map: Language.Statics.Map.t, ci: option(Language.Statics.Info.t))
     : option(Language.Statics.Info.t) =>
-  switch (ci_of(z, info_map)) {
+  switch (ci) {
   | Some(
       InfoExp({
         user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
@@ -251,24 +253,54 @@ let presented_ci =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
       )
     | None => ci
     }
-  | (
-      Some(
-        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
-        InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_),
-      ) |
-      None
-    ) as ci => ci
+  | Some(InfoPat({ user_term, _ })) =>
+    let inner = Language.Pat.(rep_id(unannotated(user_term)));
+    switch (Language.Statics.Map.lookup_pat(inner, info_map)) {
+    | Some({ marks: [ExpectedSignatureName], _ } as info) =>
+      Some(InfoPat(info))
+    | Some(_)
+    | None => ci
+    };
+  | Some(
+      InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoHyp(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => ci
   };
+
+/* Inside a misplaced pattern, present the error on the enclosing theorem
+   name even when the indicated piece has its own pattern or type info. */
+let presented = (info_map, ci) => {
+  let name =
+    Option.bind(ci, ~f=info =>
+      List.find_map(Language.Info.all_ancestors_of(info), ~f=id =>
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Language.Info.InfoHyp({ marks: [ExpectedTheoremName], _ })) as name => name
+        | _ => None
+        }
+      )
+    );
+  switch (name) {
+  | Some(_) => name
+  | None => presented_here(info_map, ci)
+  };
+};
+
+let presented_ci =
+    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    : option(Language.Statics.Info.t) =>
+  presented(info_map, ci_of(z, info_map));
 
 /* The ci of the value of the entry whose label is indicated */
 let entry_value =

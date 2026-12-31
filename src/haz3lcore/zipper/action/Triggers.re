@@ -142,35 +142,46 @@ let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile(parens), Tile(nt), ...rest] =>
-    let l = List.rev(rest);
-    let* syntax =
-      switch (parens.children) {
-      | [syntax] when Tile.is_paren_shaped(parens) => Some(syntax)
-      /* As one on a hole is printed, for reparsing */
-      | [] when Tile.is_empty_tuple_shaped(parens) =>
-        Some([Piece.mk_grout(Convex)])
-      | _ => None
-      };
-    if (is_refractor_invoke(nt)) {
-      let (kind, model) =
-        Option.value_or_thunk(
-          refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
-          (of_refractor_trigger(Tile.token(nt, 0)), None)
-        );
-      replace_left(~l, syntax, z)
-      |> Zipper.add_manual(
-           ~model?,
-           Segment.root_id(Segment.skel(syntax), syntax),
-           kind,
-         )
-      |> Option.some;
-    } else if (is_invoke_tile(Token.is_projector_invoke, nt)) {
-      let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-      replace_left(~l, [piece], z);
-    } else {
-      None;
-    };
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
+      when
+        Tile.is_paren_shaped(parens)
+        && is_invoke_tile(is_refractor_trigger, nt) =>
+    /* Left siblings are stored as [oldest, ..., newest]. After List.rev we have
+     * [newest(parens), ^^refractor, ...rest] where rest is [third_newest, ..., oldest].
+     * We want syntax in the newest position: [oldest, ..., third_newest, syntax...] */
+    let (kind, model) =
+      Option.value_or_thunk(
+        refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
+        (of_refractor_trigger(Tile.token(nt, 0)), None)
+      );
+    Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
+    |> Zipper.add_manual(
+         ~model?,
+         Segment.root_id(Segment.skel(syntax), syntax),
+         kind,
+       )
+    |> Option.some;
+
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
+      when
+        Tile.is_paren_shaped(parens)
+        && is_invoke_tile(Token.is_projector_invoke, nt) =>
+    let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
+    Zipper.update_siblings(
+      ((_, r)) => ([piece, ...rest] |> List.rev, r),
+      z,
+    );
+  /* Special case for reparsing of projectors placed on holes */
+  | [Tile(ht), Tile(nt), ...rest]
+      when
+        Tile.is_empty_tuple_shaped(ht)
+        && is_invoke_tile(Token.is_projector_invoke, nt) =>
+    let+ piece =
+      invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
+    Zipper.update_siblings(
+      ((_, r)) => ([piece, ...rest] |> List.rev, r),
+      z,
+    );
   | _ => None
   };
 };
@@ -222,11 +233,21 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
+  | [space, Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
-        && String.equal(w, Token.space) =>
+        && (
+          Piece.is_space(space)
+          || (
+            switch (space) {
+            | Grout(g) => g.spaces > 0
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => false
+            }
+          )
+        ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     let seg = exp_to_seg(ll.model_default);
@@ -456,16 +477,20 @@ let refractor_seg_to_seg_with =
 };
 
 /* Standard version using ^^probe(...) syntax */
-let refractor_seg_to_seg =
-    (refractors: Refractor.RefractorList.t, seg: Segment.t)
+let refractor_seg_to_seg_recording =
+    (~on_entry, refractors: Refractor.RefractorList.t, seg: Segment.t)
     : (Refractor.RefractorList.t, Segment.t) =>
   refractor_seg_to_seg_with(
     ~wrapper=
-      (entry: Refractor.entry, seg) =>
-        refractor_to_invoke(~model=entry.model, entry.kind, seg),
+      (entry: Refractor.entry, seg) => {
+        on_entry(entry);
+        refractor_to_invoke(~model=entry.model, entry.kind, seg);
+      },
     refractors,
     seg,
   );
+
+let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
 
 /* Text-only version using Unicode brackets for CLI output */
 let refractor_seg_to_seg_text =

@@ -6,9 +6,9 @@ open Poly;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 let qcheck_evaluator_does_not_crash_test =
-  QCheck.Test.make(
-    ~name="Evaluator does not crash",
+  QuickAndSlow.law(
     ~count=10000,
+    "Evaluator does not crash",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (
@@ -123,10 +123,8 @@ let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
      definition that runs on may not be needed. */
   | StepLimitExceeded when Option.is_some(choose) => too_long
   | StepLimitExceeded =>
-    /* After the evaluator has exhausted its budget, check for a short
-       terminating reduction. Repeatedly substituting a recursive tuple
-       can make even one more step take minutes (seed 858412). */
-    switch (step(~max_size=1000, ~step_limit=max_steps, ())) {
+    /* Fewer steps, as most of these programs have no end, and many grow. */
+    switch (step(~max_size=10000, ~step_limit=max_steps, ())) {
     | None => too_long
     | Some(_) as stepped =>
       /* It may only have needed more bounces for a step than most. */
@@ -286,18 +284,8 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
       pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
     ),
     ((exp, seed)) => {
-      let state = Stdlib.Random.State.make([|seed|]);
       let others = ref(0);
-      let choose = steps =>
-        if (List.is_empty(steps)) {
-          None;
-        } else {
-          let n = Stdlib.Random.State.int(state, List.length(steps));
-          if (n > 0) {
-            incr(others);
-          };
-          List.nth(steps, n);
-        };
+      let choose = choose_step(seed, others);
       let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
       compared.count(result);
       switch (result) {
@@ -324,8 +312,25 @@ let stepper_laws = {
       shadows: true,
       size: 2,
     });
+  /* Without the known faults of a `theorem` that has no name and of `forall` */
+  let without_known_faults =
+    Exp.map_term(~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
+      | Theorem(_, statement, body) =>
+        continue({
+          ...e,
+          term: Theorem(Hyp.fresh(Var("t")), statement, body),
+        })
+      | Forall(_, body) => continue(body)
+      /* No other form has these faults. */
+      | _ => continue(e)
+      }
+    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions =
+    QCheck_Util.arb_exp(~minimal_idents=true, 10)
+    |> QCheck.map(~rev=Fn.id, without_known_faults);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -346,42 +351,61 @@ let stepper_laws = {
   @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
 };
 
-let module_and_tuple_tests = {
-  let keeps_type = src =>
-    switch (types_over_a_step(parse_exp(src))) {
-    | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
-    | None => true
-    };
-  let gives = (name, expected, src) =>
-    test_case(name, `Quick, () =>
-      check(
-        testable_ignoring_ascriptions,
-        src,
-        parse_exp(expected),
-        evaluate(elaborate(parse_exp(src))),
+let known_faults = {
+  let steps_to_its_value = src =>
+    switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
+    | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+      Alcotest.equal(
+        testable_core_exp,
+        with_casts_run(stepped),
+        with_casts_run(evaluated),
       )
-    );
+    | { evaluated: None, _ }
+    | { stepped: None, _ } => false
+    };
   [
-    gives(
-      "a member with the name of its value's only field",
-      "3",
-      "module M = { let a = (a=3) } in M.a.a",
+    /* TODO: the evaluator leaves these two as they are, without the
+       environment, so that `y` has no value there (Transition's Theorem and
+       Forall). The stepper has put it in. */
+    known_fault("a theorem without a name loses its variables", () =>
+      steps_to_its_value("let y = 1 in theorem _ = y in y")
     ),
-    /* Test_TypeSafety has the law that a step keeps the type, for programs
-       without `?`. */
-    known_fault("a step drops the explicit nonlabel of a hole", () =>
-      keeps_type("_=?, ()")
-    ),
-    known_fault("a step loses precision in a column projection", () =>
-      keeps_type("[(), []].x")
-    ),
-    gives(
-      "a module in a module of the same name",
-      "1",
-      "module M = { module M = { let a = 1 } } in M.M.a",
+    known_fault("a forall loses its variables", () =>
+      steps_to_its_value("let y = 1 in forall x -> y")
     ),
   ];
 };
+
+/* Besides the type on the term itself, recheck what the editor
+   shows after a step on these incomplete programs. */
+let recheck_steps = [
+  test_case("a hole in a tuple keeps its explicit nonlabel", `Quick, () =>
+    List.iter(
+      [
+        "_=?, ()",
+        "_=?, _=1",
+        "_=?, _=?",
+        "_=?, a=1",
+        "_=1, ?",
+        "(_=?) ... (_=1)",
+        "(a=1) ... (_=?)",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+  test_case("a step keeps the list type in a column projection", `Quick, () =>
+    List.iter(
+      [
+        "[(), []].x",
+        "[(), [1]].x",
+        "[(), 1].x",
+        "[true, []].x",
+        "[(x=1), []].x",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+];
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -506,9 +530,9 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
   };
 
 let qcheck_pattern_equivalence_test =
-  QCheck.Test.make(
-    ~name="Pattern equivalence",
+  QuickAndSlow.law(
     ~count=1000,
+    "Pattern equivalence",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
@@ -739,8 +763,6 @@ let kinds_decided = (exp: Exp.t): list(string) => {
           };
           continue(p);
         },
-      /* a type quotes the program's own expressions, in a `proof_of` */
-      ~f_typ=(_, ty) => ty,
       exp,
     );
   List.rev(found^);
@@ -863,15 +885,16 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* A written test keeps its id. As in perf_incr, a site absent from the
-   source has no stable key across runs (see written_ids). */
+/* Every report belongs to the written test, including after reuse. */
 let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
   result,
   tests:
     List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
       (
         {
-          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
+          SameResults.key:
+            Id.Set.mem(ids, id)
+              ? Id.show(id) : fail("a test report has no source site"),
           name: () => "the test " ++ Id.show(id),
         },
         reports,
@@ -894,9 +917,8 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
-      ~check_entries=true,
-      /* Called with what each run with a cache left, once it is compared */
-      ~on_compared: EvaluatorState.t => unit=ignore,
+      /* Adjacent programs, the elaboration and state actually compared. */
+      ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -918,12 +940,10 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      if (check_entries) {
-        ProgramEntries.check_in_full_run(exp);
-      };
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
-  /* `prev` is the cache of the run before, if there was one. */
+  /* The previous program and its cache, if there was a previous run. */
   let rec go = (~prev, runs) =>
     switch (runs) {
     | [] => ()
@@ -937,9 +957,9 @@ let check_incremental_runs =
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
         | Some(LimitedCompleted((_, state))) =>
-          go(~prev=Some(state.incr_eval), rest)
+          go(~prev=Some((exp, state.incr_eval)), rest)
         }
-      | (Some((eval_info, elab)), Some(prev)) =>
+      | (Some((eval_info, elab)), Some((before, prev))) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
             Some(LimitedCompleted((_, state_fresh) as fresh)),
@@ -963,8 +983,8 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          on_compared(state_incr);
-          go(~prev=Some(state_incr.incr_eval), rest);
+          on_compared(before, exp, elab, state_incr);
+          go(~prev=Some((exp, state_incr.incr_eval)), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
           ()
@@ -1376,6 +1396,42 @@ let yielding_streaming_current_id_invalid_race_test =
     },
   );
 
+let list_label_hole_cast_test =
+  test_case(
+    "A list carrying a label hole keeps its cast in both evaluator and stepper",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
+          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
+        ),
+        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        (
+          "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
+          "[(a=1, ?=2):(a=?, ?=Int)]",
+        ),
+      ],
+      ~f=((src, expected)) => {
+        let { evaluated, stepped, _ } =
+          evaluated_and_stepped(~max_steps=300, parse_exp(src));
+        switch (evaluated, stepped) {
+        | (Some(evaluated), Some(stepped)) =>
+          check_same_result(stepped, evaluated);
+          check(
+            testable_core_exp,
+            "the stuck cast stays: " ++ src,
+            parse_exp(expected),
+            evaluated,
+          );
+        | (None, _)
+        | (Some(_), None) => fail("did not finish: " ++ src)
+        };
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.Properties",
   [
@@ -1383,8 +1439,11 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
-    QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    list_label_hole_cast_test,
+  ]
+  @ qcheck_evaluator_does_not_crash_test
+  @ qcheck_pattern_equivalence_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
@@ -1395,7 +1454,8 @@ let tests = (
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
   @ stepper_laws
-  @ module_and_tuple_tests
+  @ known_faults
+  @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );

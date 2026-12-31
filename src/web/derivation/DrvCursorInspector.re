@@ -12,6 +12,7 @@ let drv_view = (~globals, status: DrvInfo.t) => {
   let view_type =
     CodeViewable.view_typ(
       ~globals,
+      ~ctx=status.ctx,
       ~settings=
         Haz3lcore.ExpToSegment.Settings.{
           secondary: AutoFormat,

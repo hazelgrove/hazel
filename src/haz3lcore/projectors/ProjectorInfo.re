@@ -38,19 +38,6 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
       },
       any,
     );
-  let typ_to_seg = (inline, ctx, typ) =>
-    TypToSegment.typ_to_segment_for_view(
-      ~settings=seg_settings(~inline),
-      ~ctx,
-      typ,
-    );
-  let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings=seg_settings(~inline),
-      ~ctx,
-      ~against,
-      typ,
-    );
   let lift_syntax =
       (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) => {
     switch (seg |> seg_to_term) {
@@ -77,9 +64,6 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
-    typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
-    typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
-      typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),
     seg_to_string,

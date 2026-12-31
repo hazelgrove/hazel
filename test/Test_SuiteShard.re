@@ -121,12 +121,14 @@ let rerun_qcheck = () => {
     ("QCHECK_LONG_FACTOR", "100"),
     ("QCHECK_LONG", "1"),
     ("QCHECK_SEED", "7"),
+    ("HAZEL_FRESH", "1"),
   ];
   check(
     string,
-    "the QCheck variables that are set",
+    "the variables that are set",
     "HAZEL_TEST_SHARD= HAZEL_TEST_LAWS='all' "
     ++ "QCHECK_SEED='7' QCHECK_LONG='1' QCHECK_LONG_FACTOR='100' "
+    ++ "HAZEL_FRESH='1' "
     ++ "./run_tests test '^A$' 0",
     SuiteShard.rerun_command(
       ~getenv=name => List.Assoc.find(env, name, ~equal=String.equal),
@@ -153,7 +155,11 @@ let tests = (
     test_case("unset, empty and 0/1 run everything", `Quick, full_run),
     test_case("malformed shards are rejected", `Quick, malformed),
     test_case("rerun command", `Quick, rerun),
-    test_case("rerun command keeps QCheck's settings", `Quick, rerun_qcheck),
+    test_case(
+      "rerun command keeps what decides the draws",
+      `Quick,
+      rerun_qcheck,
+    ),
     test_case(
       "more shards than cases leave some empty",
       `Quick,

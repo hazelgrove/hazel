@@ -22,7 +22,8 @@ module Settings = {
      See plans/secondary-in-terms-v2.md for detailed analysis. */
   type parenthesization =
     | Defensive /* Add parens based on precedence to ensure correct re-parsing (original behavior) */
-    | Structural; /* Only emit parens that exist in term structure (for round-tripping) */
+    | Structural /* Only emit parens that exist in term structure (for round-tripping) */
+    | Tuples; /* As Structural, and those that a tuple lacks: without them it is none */
 
   /* How to format labels (backtick quoting).
      Note: Neither option gives perfect round-tripping because the original
@@ -220,8 +221,7 @@ let pre_op_tile = (id, sort, op): Piece.t =>
   op_tile_of(id, pre_op_form(sort, op));
 
 /* The precedence of the tile an infix operator prints as (op_tile). */
-let operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
-  let (form, sort) = infix_op_form(sort, op);
+let operator_precedence = ((form, sort): (Form.t, Sort.t)): Precedence.t => {
   switch (Form.mold_of(form, sort).nibs) {
   | ({ shape: Concave(p), _ }, _) => p
   /* never an infix operator's: see infix_op_form */
@@ -235,20 +235,6 @@ let prefix_operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
   switch (Form.mold_of(form, sort).nibs) {
   | (_, { shape: Concave(p), _ }) => p
   | (_, { shape: Convex, _ }) => Precedence.max
-  };
-};
-
-/* The sort at which the reader took a hole's operator, which is that of the
-   pieces around it: `? ** Int + a` in a type has an expression's hole with a
-   type's `+`, and `rec t -> 1 - 2 + 3` a type's with an expression's. */
-let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t => {
-  let all = is_sort => List.for_all(pieces, ~f=is_sort);
-  if (all(piece => Option.is_some(Any.is_typ(piece)))) {
-    Typ;
-  } else if (all(piece => Option.is_some(Any.is_exp(piece)))) {
-    Exp;
-  } else {
-    sort;
   };
 };
 
@@ -271,11 +257,48 @@ let is_hole_application = pieces =>
   | _ => false
   };
 
-/* Whether a hole's operator is an expression's also between types: it ends a
-   type before it (`x:a == y`). */
-let operator_ends_type = (ann: IdTagged.IdTag.t): bool =>
+/* The sort at which a hole's operator was read: that of the operand before it,
+   which can be another than the hole's. In `1 + a:() el 1:Int` the `+` is an
+   expression's in a type's hole, in `1:(a + b:Int)` it is a type's in an
+   expression's. */
+let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
+  switch (pieces) {
+  | [Exp(_), _, ..._] => Exp
+  | [Pat(_), _, ..._] => Pat
+  | [Typ(_), _, ..._] => Typ
+  /* the hole's own sort is all that is known */
+  | _ => sort
+  };
+
+/* Only shared infix forms need disambiguation by their operands. A
+   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. The start
+   of a keyword has a form at every sort, so where the operands have an
+   operator of that name, it is that one: the `-` of `2 - 1:? el x` is a minus
+   in a type's hole, and not the start of `->`. */
+let hole_infix = (sort, pieces, op) => {
+  let host = infix_op_form(sort, op);
+  let inferred = operator_sort(sort, pieces);
+  switch (host) {
+  | (Tok(_), _) => host
+  | _ when Sort.equal(inferred, sort) => host
+  | (TokInfix(_), _) =>
+    switch (infix_op_form(inferred, op)) {
+    | (TokInfix(_) | Tok(_), _) => host
+    | operator => operator
+    }
+  | _ => infix_op_form(inferred, op)
+  };
+};
+
+/* Whether a hole's operator is a term's also between types: it ends a type
+   before it (`x:a == y`). */
+let operator_ends_type = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
   Option.exists(op_lexeme(ann), ~f=op =>
-    Sort.equal(snd(infix_op_form(Sort.Typ, op)), Sort.Exp)
+    switch (hole_infix(Sort.Typ, pieces, op)) {
+    /* the start of a keyword, which has a form at every sort */
+    | (TokInfix(_), _) => false
+    | (_, sort) => Sort.equal(sort, Exp) || Sort.equal(sort, Pat)
+    }
   );
 
 /* Whether a hole's pieces would be items of their own in a module or a
@@ -296,9 +319,8 @@ let hole_precedence =
   switch (op_lexeme(ann), pieces) {
   | (_, [_, Typ(_)]) when is_hole_application(pieces) => Precedence.type_sum_ap
   | _ when is_hole_application(pieces) => Precedence.ap
-  | (Some(op), [_]) =>
-    prefix_operator_precedence(operator_sort(sort, pieces), op)
-  | (Some(op), _) => operator_precedence(operator_sort(sort, pieces), op)
+  | (Some(op), [_]) => prefix_operator_precedence(sort, op)
+  | (Some(op), _) => operator_precedence(hole_infix(sort, pieces, op))
   | (None, _) => Precedence.concave_grout
   };
 
@@ -342,17 +364,13 @@ let atom_lexeme =
    postfix (`f(…)`). */
 /* Inspect only the edge a neighbour needs. The last operand also
    determines whether more text would be taken into an ascription. */
-type ending =
-  | InType
-  | ClosingAngle
-  | OtherEnd;
 type sides = {
   open_at: Direction.t => option(Precedence.t),
-  last_token: unit => ending,
+  ends_in_type: unit => bool,
 };
 let closed = {
   open_at: _ => None,
-  last_token: () => OtherEnd,
+  ends_in_type: () => false,
 };
 let infix = p => {
   ...closed,
@@ -376,9 +394,52 @@ let holes_searched = ref(0);
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
-/* How often a type was searched for what its end leaves open (before_type), for
-   the test that a chain of arrows prints in linear time. */
+/* Type visits in before_type and holds_other_sort, for the work tests. */
 let types_searched = ref(0);
+
+/* Whether a token ends the type it stands in, as a number does: it has a form
+   in an expression and none in a type, so what follows it is no type's either
+   (the `=` of `1 : rec t -> 2.5 = ?`). */
+let token_ends_type = (token: Token.t): bool =>
+  List.is_empty(Form.remold_candidates([token], Typ))
+  && !List.is_empty(Form.remold_candidates([token], Exp));
+
+/* Whether what follows a type is read as part of it: not after such a token. */
+let rec stays_type = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(Invalid(token))) => !token_ends_type(token)
+  | Unknown(Hole(MultiHole(pieces))) =>
+    switch (List.last(pieces)) {
+    | Some(Typ(t)) => stays_type(t)
+    | Some(
+        Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | Hyp(_) |
+        MPat(_) |
+        Label(_) |
+        Any(_),
+      )
+    | None => true
+    }
+  | Arrow(_, t)
+  | ProdExtension(_, t)
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t) => stays_type(t)
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Prod(_)
+  | ProdProjection(_)
+  | Sum(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sig(_) => true
+  };
 
 /* Use Precedence.re to work out where your construct goes here. Read off terms
    that have their parens already: whatever is left bare inside one binds at
@@ -386,10 +447,10 @@ let types_searched = ref(0);
 let rec sides = (piece: Any.t): sides => {
   let ending = (last: Any.t, edges) => {
     ...edges,
-    last_token: () =>
+    ends_in_type: () =>
       switch (last) {
-      | Typ(_) => InType
-      | _ => sides(last).last_token()
+      | Typ(t) => stays_type(t)
+      | _ => sides(last).ends_in_type()
       },
   };
   switch (piece) {
@@ -404,6 +465,10 @@ let rec sides = (piece: Any.t): sides => {
         Option.exists(annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
         && Bigint.(n == zero) =>
     prefix(Precedence.neg)
+  /* A negative number cut by Abbreviate, `-1.2…e19`, is held as a name. */
+  | Exp({ term: Var(s), _ })
+  | Pat({ term: Var(s), _ }) when String.is_prefix(s, ~prefix="-") =>
+    prefix(Precedence.neg)
   | Exp(e) =>
     switch (e.term) {
     // Forms which we are about to strip, so we just look inside
@@ -414,31 +479,16 @@ let rec sides = (piece: Any.t): sides => {
     | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
     | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
     | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
-    /* A malformed label can end in a prefix form, as in
-       x.a !!! (fun x -> x). Keep the next operand outside it. */
-    | Dot(_, l) => {
-        ...closed,
-        open_at: (
-          fun
-          | Left => Some(Precedence.dot)
-          | Right =>
-            looser(Some(Precedence.dot), sides(Label(l)).open_at(Right))
-        ),
-      }
+    | Dot(_, l) => before_field(Precedence.dot, l)
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
     | Tuple([]) => closed
     | Tuple(es) =>
-      ending(
-        Exp(TupleEntry.value(List.last_exn(es))),
-        infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma),
-      )
-    | TypAp(_) => {
-        ...postfix(Precedence.ap),
-        last_token: () => ClosingAngle,
-      }
+      /* Whatever it ends in: it has parens before another piece. */
+      infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma)
     | Ap(Forward, _, _)
+    | TypAp(_)
     | DeferredAp(_) => postfix(Precedence.ap)
 
     | UnOp(Bool(Not), r) => ending(Exp(r), prefix(Precedence.not_))
@@ -473,7 +523,6 @@ let rec sides = (piece: Any.t): sides => {
     | ListLit(_)
     | Test(_)
     | HintedTest(_)
-    | ProofObject(_)
     | Module(_)
     | Match(_) => closed
 
@@ -485,10 +534,7 @@ let rec sides = (piece: Any.t): sides => {
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
     | Tuple(ps) =>
-      ending(
-        Pat(TupleEntry.value(List.last_exn(ps))),
-        infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma),
-      )
+      infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma)
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole
@@ -504,7 +550,7 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Typ(t) =>
     switch (t.term) {
-    | ProdProjection(_) => infix(Precedence.type_dot)
+    | ProdProjection(_, l) => before_field(Precedence.type_dot, l)
     | ProdExtension(_, t) => before_type(Precedence.ap, t)
     | Prod([]) => closed
     | Prod([_]) => infix(Precedence.lab)
@@ -529,7 +575,6 @@ let rec sides = (piece: Any.t): sides => {
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | ProofOf(_)
     | List(_)
     | Sig(_) => closed
     | Unknown(Hole(MultiHole(pieces))) =>
@@ -544,8 +589,6 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | EmptyHole
     | MultiHole([]) => closed
-    /* prints in parens: see tpat_to_pretty */
-    | MultiHole([_]) when Option.is_none(op_lexeme(tp.annotation)) => closed
     | MultiHole(pieces) => hole_sides(Sort.TPat, tp.annotation, pieces)
     }
   | Label(l) =>
@@ -561,6 +604,7 @@ let rec sides = (piece: Any.t): sides => {
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Any(_) => closed
   };
@@ -576,6 +620,14 @@ and before_type = (operator: Precedence.t, t: Typ.t): sides => {
         incr(types_searched);
         looser(Some(operator), sides(Typ(t)).open_at(Right));
       },
+}
+/* So can the hole in place of a field: `(x.a === -1)(y)`. */
+and before_field = (operator: Precedence.t, l: Label.t): sides => {
+  ...closed,
+  open_at:
+    fun
+    | Left => Some(operator)
+    | Right => looser(Some(operator), sides(Label(l)).open_at(Right)),
 }
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
@@ -595,15 +647,15 @@ and hole_sides =
     | (_, [_, ..._], Right) =>
       looser(own, Lazy.force(last).open_at(Right))
     };
-  let last_token = () =>
+  let ends_in_type = () =>
     switch (sort, List.last(pieces)) {
-    | (Exp | Pat, Some(Typ(_))) => InType
-    | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).last_token()
-    | _ => OtherEnd
+    | (Exp | Pat, Some(Typ(t))) => stays_type(t)
+    | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).ends_in_type()
+    | _ => false
     };
   {
     open_at,
-    last_token,
+    ends_in_type,
   };
 };
 
@@ -615,21 +667,83 @@ let external_precedence = (piece: Any.t): Precedence.t => {
     ~default=Precedence.max,
   );
 };
-/* As an operand every sum takes parens: Menhir reads none bare. So does a
-   binder in a tuple, for whoever reads it: `((poly t -> t), Int)`. */
+/* Whether a type holds a piece that was read as an expression or a pattern,
+   the sort around the type, as `1()` is in `x:1()`. In parens the reader takes
+   everything for a type, and there `1()` is two pieces. So such a type gets
+   only the parens that its grouping needs. A binder's body goes on after a token
+   that ends the type, `rec t -> 2.5`, and in parens it would not. */
+let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
+  incr(types_searched);
+  let holds = holds_other_sort(~in_binder);
+  switch (typ.term) {
+  | Unknown(Hole(Invalid(token))) => in_binder && token_ends_type(token)
+  | Unknown(Hole(MultiHole(pieces))) =>
+    List.exists(
+      pieces,
+      ~f=
+        fun
+        | Exp(_)
+        | Pat(_) => true
+        | Typ(t) => holds(t)
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | Hyp(_)
+        | MPat(_)
+        | Label(_)
+        | Any(_) => false,
+    )
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t) => holds_other_sort(~in_binder=true, t)
+  | ProdProjection(t, _)
+  | TypParamAp(t, _) => holds(t)
+  | Arrow(t1, t2)
+  | ProdExtension(t1, t2) => holds(t1) || holds(t2)
+  | Sum(variants) =>
+    List.exists(
+      variants,
+      ~f=
+        fun
+        | ConstructorMap.BadEntry(t) => holds(t)
+        | Variant(_) => false,
+    )
+  /* Atomic, or in brackets of its own, which the outer ones don't change */
+  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Deferral
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | List(_)
+  | Prod(_)
+  | TypTuple(_)
+  | Sig(_) => false
+  };
+};
+
+/* Deliberately looser than any operator, so that a sum is in parentheses
+   wherever it is an operand: `+ A -> B` is a sum of an arrow, and `A + B -> C`
+   is no better to read. Between delimiters, as in `[A + B]`, it is bare. So is a
+   binder, but for whoever reads it not in a tuple: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
   switch (typ.term) {
-  | Sum([_, ..._]) => Precedence.min
+  | _ when holds_other_sort(typ) => external_precedence(Typ(typ))
+  | Sum([_, ..._]) => Precedence.mod_seq
   | Rec(_)
   | Poly(_)
-  | TypAbs(_) => Precedence.let_
+  | TypAbs(_) => Precedence.fun_
   /* the table has the others */
   | _ => external_precedence(Typ(typ))
   };
 
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
-   With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
+   With Structural or Tuples: never add parens here; only explicit Parens nodes in the term are emitted. */
 let paren_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -638,7 +752,8 @@ let paren_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) >= internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -652,7 +767,8 @@ let paren_assoc_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) > internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -666,10 +782,23 @@ let paren_pat_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
-    external_precedence(Pat(pat)) >= internal_precedence
-      ? Pat.fresh(Parens(pat)) : pat
+    if (external_precedence(Pat(pat)) < internal_precedence) {
+      pat;
+    } else {
+      switch (pat.term) {
+      /* When only the type crosses the boundary, close it there. Around
+         the pattern, parens would also change how a trailing term reads
+         (the body of the function in `{ let x : fun y -> y : z }`). */
+      | Asc(p, t) when Precedence.asc < internal_precedence => {
+          ...pat,
+          term: Asc(p, Typ.fresh(Parens(t))),
+        }
+      | _ => Pat.fresh(Parens(pat))
+      };
+    }
   };
 
 let paren_pat_assoc_at =
@@ -680,133 +809,251 @@ let paren_pat_assoc_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
     external_precedence(Pat(pat)) > internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
   };
 
 /* A function's parameter. One ascribed a type that would take in the function's
-   arrow gets parens, `fun (x : fun y -> y) -> x`. */
+   arrow gets parens, `fun (x : fun y -> y) -> x`: around the type alone they
+   would change how its terms read. */
 let paren_param =
     (~parenthesization: Settings.parenthesization, pat: Pat.t): Pat.t =>
-  switch (parenthesization, pat.term) {
-  | (Defensive, Asc(_, t))
-      when
-        Option.exists(sides(Typ(t)).open_at(Right), ~f=p =>
-          p > Precedence.asc
-        ) =>
+  switch (parenthesization) {
+  | Defensive when external_precedence(Pat(pat)) >= Precedence.fun_ =>
     Pat.fresh(Parens(pat))
-  /* no other pattern ends in a type of its own */
-  | _ => pat
+  | Defensive
+  | Structural
+  | Tuples => pat
   };
 
-/* Whether a type that ends an ascription has terms that parentheses around it
-   would make types: an operator that is an expression's only ends the type
-   before it, but a binder takes it in, so `1 : rec t -> t + Int` has two
-   expressions after the `->`. Outside a binder that is so where the `:` cannot
-   take the hole's first piece from it: `x : Int !: 1`, `1 : fun x -> 1`. */
-let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
-  let go = holds_terms(~in_binder);
-  switch (typ.term) {
-  | Unknown(Hole(MultiHole(pieces))) =>
-    (
-      in_binder
-      || !operator_ends_type(typ.annotation)
-      && Option.for_all(sides(Typ(typ)).open_at(Left), ~f=p =>
-           p < Precedence.asc
-         )
-    )
-    && List.exists(pieces, ~f=piece =>
-         switch (piece) {
-         /* an operand not yet typed (`1 : !!! Int`), of any sort */
-         | Exp({ term: EmptyHole, _ }) => false
-         | Exp(_)
-         | Pat(_) => true
-         | Typ(t) => go(t)
-         | TPat(_)
-         | Rul(_)
-         | Drv(_)
-         | Mod(_)
-         | Sig(_)
-         | MPat(_)
-         | Label(_)
-         | Any(_) => false
-         }
-       )
-  | Rec(_, t)
-  | Poly(_, t)
-  | TypAbs(_, t) => holds_terms(~in_binder=true, t)
-  /* a label's own pieces are no ascribed type's */
-  | ProdProjection(t, _) => go(t)
-  /* the arguments are in parentheses */
-  | TypParamAp(t, _) => go(t)
-  | Arrow(l, r)
-  | ProdExtension(l, r) => go(l) || go(r)
-  | Prod(ts) => List.exists(ts, ~f=t => go(TupleEntry.value(t)))
-  /* A sum's entries print as they are. */
-  | Sum(_)
-  | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
-  | Var(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Deferral
-  /* What is in brackets is a type's. */
-  | Parens(_)
-  | TypTuple(_)
-  | Projector(_)
-  | ProofOf(_)
-  | List(_)
-  | Sig(_) => false
-  };
-};
-
-/* [is_last]: whether the type can be the last of an ascription (holds_terms) */
 let paren_typ_at =
     (
       ~parenthesization: Settings.parenthesization,
-      ~is_last=false,
       internal_precedence: Precedence.t,
       typ: Typ.t,
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) >= internal_precedence
-    && !(is_last && holds_terms(typ))
       ? Typ.fresh(Parens(typ)) : typ
   };
 
+/* The hole made of pieces that a type is, or that its last part is: the `a ; b`
+   of `poly t -> a ; b`. */
+let rec last_pieces = (typ: Typ.t): option((IdTagged.IdTag.t, list(Any.t))) =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) => Some((typ.annotation, pieces))
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | Arrow(_, t)
+  | ProdExtension(_, t) => last_pieces(t)
+  /* no other type ends in one that takes no parentheses */
+  | _ => None
+  };
+
+/* Whether a type ends in what would be items of its own in a module or a
+   signature. */
+let ends_in_items = (typ: Typ.t): bool =>
+  Option.exists(last_pieces(typ), ~f=((ann, pieces)) =>
+    reads_as_items(ann, pieces)
+  );
+
+/* Parens around a piece, whatever binds in it. Sorts without parens stay as
+   they are. */
+let enclose = (piece: Any.t): Any.t =>
+  switch (piece) {
+  | Exp(e) => Exp(Exp.fresh(Parens(e)))
+  | Pat(p) => Pat(Pat.fresh(Parens(p)))
+  | Typ(t) => Typ(Typ.fresh(Parens(t)))
+  | TPat(t) => TPat(TPat.fresh(Parens(t)))
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | Hyp(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => piece
+  };
+
+/* A type with parens around what would be items at the end of the hole that it
+   ends in. In parens as a whole `1 = (Int  a.b)` would be a labeled tuple. */
+let rec paren_last_piece = (typ: Typ.t): Typ.t => {
+  let at = (term: Typ.term) => {
+    ...typ,
+    term,
+  };
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    let close = (piece: Any.t) =>
+      switch (piece) {
+      | Exp({ term: MultiHole(inner), annotation })
+      | Typ({ term: Unknown(Hole(MultiHole(inner))), annotation })
+          when reads_as_items(annotation, inner) =>
+        enclose(piece)
+      /* any other piece ends no item, or not here */
+      | _ => piece
+      };
+    let last = List.length(pieces) - 1;
+    at(
+      Unknown(
+        Hole(
+          MultiHole(
+            List.mapi(pieces, ~f=(i, p) => i == last ? close(p) : p),
+          ),
+        ),
+      ),
+    );
+  | Rec(p, t) => at(Rec(p, paren_last_piece(t)))
+  | Poly(p, t) => at(Poly(p, paren_last_piece(t)))
+  | TypAbs(p, t) => at(TypAbs(p, paren_last_piece(t)))
+  | Arrow(l, t) => at(Arrow(l, paren_last_piece(t)))
+  | ProdExtension(l, t) => at(ProdExtension(l, paren_last_piece(t)))
+  /* as last_pieces: no other type ends in such a hole */
+  | _ => typ
+  };
+};
+
+/* Whether a piece is a type, or a hole with one among its pieces: the `a.b` of
+   `(:: a.b)`, which a type's parentheses hold. */
+let rec has_type_piece = (piece: Any.t): bool =>
+  switch (piece) {
+  | Typ(_) => true
+  | Exp({ term: MultiHole(pieces), _ }) =>
+    List.exists(pieces, ~f=has_type_piece)
+  | Exp({ term: Parens(e), _ }) => has_type_piece(Exp(e))
+  /* A type in any other term is where that term has one, in parentheses or
+     not. */
+  | _ => false
+  };
+
+/* Whether an operator that no type has ends a type before some of its pieces
+   that are types. Where no delimiter closes the type, they would be read as
+   terms. */
+let rec is_cut_short = (typ: Typ.t): bool =>
+  switch (typ.term) {
+  | Unknown(Hole(MultiHole(pieces))) =>
+    operator_ends_type(typ.annotation, pieces)
+    && List.exists(List.drop(pieces, 1), ~f=has_type_piece)
+    || List.exists(pieces, ~f=piece =>
+         Option.exists(Any.is_typ(piece), ~f=is_cut_short)
+       )
+  | Rec(_, t)
+  | Poly(_, t)
+  | TypAbs(_, t)
+  | Arrow(_, t)
+  | ProdExtension(_, t) => is_cut_short(t)
+  /* as last_pieces: no other type ends in one that takes no parentheses */
+  | _ => false
+  };
+
+/* Whether the `=` of a `type` item, its only other delimiter, is missing */
+let lacks_equals = (item: IdTagged.t(_)): bool =>
+  !List.is_empty(item.annotation.incomplete);
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   keeps its parens. */
+   and `{ type t = (:: a.b) }` keep their parens. [lacks_equals]: the `=` of a
+   `type` item is still to be typed. After the binder alone, as in
+   `{ type t x:Bool`, parens would read as its parameters. */
 let paren_item_typ =
-    (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
-  switch (parenthesization, typ.term) {
-  | (Defensive, Unknown(Hole(MultiHole(pieces))))
-      when reads_as_items(typ.annotation, pieces) =>
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~lacks_equals: bool,
+      typ: Typ.t,
+    ) =>
+  switch (parenthesization) {
+  | Defensive when ends_in_items(typ) || !lacks_equals && is_cut_short(typ) =>
     Typ.fresh(Parens(typ))
-  /* The item's own `+`s: nothing beside them could take one. */
-  | (_, Sum(_)) => typ
-  /* what `paren_typ_at` does at any place that is a type's own */
+  | Defensive => paren_last_piece(typ)
+  | Structural
+  | Tuples => typ
+  };
+
+/* The type that a form of an expression closes with `closer`. Pieces are safe at
+   its end only where that delimiter is written, and is not what joins them:
+   `type t = (a : a)` that lacks its `in`, and `f @< (a > b) >`. */
+let paren_closed_typ =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~closer: string,
+      form: IdTagged.IdTag.t,
+      typ: Typ.t,
+    )
+    : Typ.t =>
+  switch (parenthesization, last_pieces(typ)) {
+  | (Defensive, Some((ann, _)))
+      when !List.is_empty(form.incomplete) || op_lexeme(ann) == Some(closer) =>
+    Typ.fresh(Parens(typ))
+  /* the delimiter is where the type ends */
   | _ => paren_typ_at(~parenthesization, Precedence.min, typ)
   };
 
 let paren_typ_assoc_at =
     (
       ~parenthesization: Settings.parenthesization,
-      ~is_last=false,
       internal_precedence: Precedence.t,
       typ: Typ.t,
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) > internal_precedence
-    && !(is_last && holds_terms(typ))
       ? Typ.fresh(Parens(typ)) : typ
+  };
+
+/* An annotation with nothing after it that could be read as more of the type.
+   It reads bare, but for a `+` right after the `:` and for a hole between two
+   types, which would end it. */
+let paren_last_typ = (~parenthesization, t: Typ.t): Typ.t => {
+  let ends_early =
+    switch (t.term) {
+    | Unknown(Hole(MultiHole(_))) => true
+    | _ => Equality.has_leading_plus(t)
+    };
+  paren_typ_at(
+    ~parenthesization,
+    ends_early ? Precedence.asc : Precedence.min,
+    t,
+  );
+};
+
+/* A type on one side of an operator: only what it leaves open towards the
+   operator competes with it. [parens] is for a type that reads the same in
+   parens, and may ask for more of them than the grouping needs. */
+let paren_typ_beside =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~side: Direction.t,
+      ~parens: Typ.t => Typ.t,
+      operator: Precedence.t,
+      typ: Typ.t,
+    )
+    : Typ.t =>
+  switch (parenthesization) {
+  | Defensive when holds_other_sort(typ) =>
+    let loses_operand = p =>
+      switch (side) {
+      /* A type's operators bind more tightly than what a term leaves open. */
+      | Left => true
+      | Right => !Precedence.right_takes_operand(~left=operator, ~right=p)
+      };
+    Option.exists(
+      sides(Typ(typ)).open_at(Direction.toggle(side)),
+      ~f=loses_operand,
+    )
+      ? Typ.fresh(Parens(typ)) : typ;
+  | Defensive
+  | Structural
+  | Tuples => parens(typ)
   };
 
 /* Whether a piece reads the same bare after one that ends in a type.
@@ -830,9 +1077,15 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | DeferredAp(l, _)
     | Seq(l, _) => starts_in_type(Exp(l))
     | MultiHole([first, ..._]) => starts_in_type(first)
+    /* In x:a() + 1 the unit following the type belongs to the left
+       operand of +. Closing the ascription changes its reading. */
+    | Tuple([]) => true
     /* A list molded at type sort keeps its body as a single type
        inside an expression hole (MakeTerm.exp_term). */
     | ListLit(([{ term: MultiHole([Typ(_)]), _ }], _)) => true
+    /* So do the braces of a signature. */
+    | Module([{ term: ModExp({ term: MultiHole([Sig(_)]), _ }), _ }, ..._]) =>
+      true
     /* A literal is no type, so it reads the same after one (`x:Int  2`). */
     | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
       external_precedence(Exp(e)) == Precedence.max
@@ -841,7 +1094,6 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | Undefined
     | LivelitName(_)
     | DrvQuote(_)
-    | ProofObject(_)
     | Test(_)
     | HintedTest(_)
     | Match(_)
@@ -873,37 +1125,45 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | DynamicErrorHole(_)
     | Closure(_) => false
     }
+  | Pat(p) =>
+    /* As for an expression */
+    switch (p.term) {
+    | Cons(l, _)
+    | Asc(l, _)
+    | Ap(l, _) => starts_in_type(Pat(l))
+    | MultiHole([first, ..._]) => starts_in_type(first)
+    | Tuple([]) => true
+    | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
+    | Atom(Bool(_)) => true
+    | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
+      external_precedence(Pat(p)) == Precedence.max
+    /* `undefined` and a livelit's name, which only an expression has */
+    | Invalid(t) => Token.is_undefined(t) || Token.is_livelit(t)
+    | MultiHole([])
+    | ListLit(_)
+    | Tuple(_)
+    | EmptyHole
+    | Wild
+    | Var(_)
+    | Constructor(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_) => false
+    }
   | Label({ term: MultiHole([first, ..._]), _ }) => starts_in_type(first)
   | Label({
       term:
         MultiHole([]) | Label(_) | ExplicitNonlabel | Invalid(_) | EmptyHole,
       _,
     })
-  | Pat(_)
   | TPat(_)
   | Rul(_)
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Any(_) => false
-  };
-
-/* Parens around a piece, whatever binds in it. A type binder's are a hole
-   around it (see tpat_to_pretty). Sorts without parens stay as they are. */
-let enclose = (piece: Any.t): Any.t =>
-  switch (piece) {
-  | Exp(e) => Exp(Exp.fresh(Parens(e)))
-  | Pat(p) => Pat(Pat.fresh(Parens(p)))
-  | Typ(t) => Typ(Typ.fresh(Parens(t)))
-  | TPat(t) => TPat(TPat.fresh(MultiHole([TPat(t)])))
-  | Rul(_)
-  | Drv(_)
-  | Mod(_)
-  | Sig(_)
-  | MPat(_)
-  | Label(_)
-  | Any(_) => piece
   };
 
 /* A hole's pieces are operands of the operator printed between them. One takes
@@ -911,8 +1171,8 @@ let enclose = (piece: Any.t): Any.t =>
    it, or as tightly on the side the two don't associate to. Any other reads the
    same bare, and has to stay bare: parens after grout would read as a call
    (`x  a  fun y -> y`), and what is in them reads at the sort around the hole,
-   where the piece did not (`y !!! z` in `fun x !!! y !!! z -> 1` is an
-   expression, `(y !!! z)` a pattern). */
+   where the piece did not (`y === z` in `fun x === y === z -> 1` is an
+   expression, `(y === z)` a pattern). */
 let paren_juxtaposed =
     (
       ~parenthesization: Settings.parenthesization,
@@ -933,39 +1193,50 @@ let paren_juxtaposed =
   let after_operator = i =>
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
-  let operand = (i, piece) => {
+  /* A `+` ends a type that stands in an expression (MakeTerm), so a sum there
+     was in parens, alone or among the pieces of a type: the `(A + a)` of
+     `x:u t(A + a)` and of `x:u t(A + a) Int`. */
+  let rec ends_at_plus = (piece: Any.t) =>
+    switch (piece) {
+    /* `Void`, the sum of nothing, has no `+`. */
+    | Typ({ term: Sum(variants), _ }) => !List.is_empty(variants)
+    | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
+      List.exists(pieces, ~f=ends_at_plus)
+    | Typ({ term: Rec(_, t) | Poly(_, t) | TypAbs(_, t), _ }) =>
+      ends_at_plus(Typ(t))
+    /* no other piece has a type's `+` outside parens */
+    | _ => false
+    };
+  let operand = (i, piece: Any.t) => {
     let edges = sides(piece);
     let open_at = edges.open_at;
-    (!after_operator(i) || reads_bare(Right, open_at(Left)))
+    !(Sort.equal(sort, Exp) && ends_at_plus(piece))
+    && (!after_operator(i) || reads_bare(Right, open_at(Left)))
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
-  /* Parens after grout read as a call, so without an operator only the first
-     piece can take them. */
-  let can_enclose = i => i == 0 || Option.is_some(op_lexeme(ann));
-  let rec close_types = (i, pieces) =>
+  let rec close_types = pieces =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
     | [(piece, edges), (next, _) as pair, ...rest] => [
-        can_enclose(i)
-        && edges.last_token() == InType
-        && !starts_in_type(next)
+        edges.ends_in_type() && !starts_in_type(next)
           ? enclose(piece) : piece,
-        ...close_types(i + 1, [pair, ...rest]),
+        ...close_types([pair, ...rest]),
       ]
     | [(piece, _)] => [piece]
     | [] => []
     };
   switch (parenthesization) {
-  | Structural => pieces
+  | Structural
+  | Tuples => pieces
   | Defensive =>
-    let pieces = List.mapi(pieces, ~f=operand);
+    let operands = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
-    operator_ends_type(ann) || Sort.equal(sort, TPat)
-      ? List.map(pieces, ~f=fst) : close_types(0, pieces);
+    operator_ends_type(ann, pieces) || Sort.equal(sort, TPat)
+      ? List.map(operands, ~f=fst) : close_types(operands);
   };
 };
 
@@ -1008,7 +1279,6 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_)
   | Match(_)
   | Asc(_)
@@ -1030,6 +1300,17 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | Theorem(_)
   | MultiHole(_)
   | ModuleExp(_) => false
+  };
+
+/* With the outer equals missing, `module M:S {let x=1} in e` can have a bare
+   keyword and a labeled expression as one item. Parens around either make the
+   keyword start a new binding. */
+let is_keyword_and_operand = (e: Exp.t): bool =>
+  switch (e.term) {
+  | MultiHole([Exp({ term: Var("let" | "module" | "type"), _ }), Exp(_)]) =>
+    Option.is_none(op_lexeme(e.annotation))
+  /* any other expression reads the same in parens */
+  | _ => false
   };
 
 let rec parenthesize =
@@ -1063,7 +1344,7 @@ let rec parenthesize =
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
      inside parens, so one takes its own unless a parent (parens, an
      application's argument) already encloses it. */
@@ -1174,7 +1455,7 @@ let rec parenthesize =
     enclosed(inner);
   | Dot(e, l) =>
     Dot(
-      parenthesize(e) |> paren_at(Precedence.dot),
+      parenthesize(e) |> paren_assoc_at(Precedence.ap),
       parenthesize_label(~beside=Precedence.dot, l),
     )
     |> rewrap
@@ -1186,9 +1467,13 @@ let rec parenthesize =
     |> rewrap
   | ListLit((es, ty)) =>
     ListLit((
-      es
-      |> List.map(~f=parenthesize)
-      |> List.map(~f=paren_at(Precedence.comma)),
+      List.map(es, ~f=e =>
+        switch (e.term) {
+        /* The whole body, read as one type: see starts_in_type. */
+        | MultiHole([Typ(_)]) => parenthesize(e)
+        | _ => parenthesize(e) |> paren_at(Precedence.comma)
+        }
+      ),
       ty,
     ))
     |> rewrap
@@ -1199,15 +1484,13 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_hyp(~parenthesization, ~show_filters, name),
       parenthesize(thm) |> paren_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | ProofObject(t) =>
-    ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
       parenthesize_pat(p) |> paren_param(~parenthesization),
@@ -1218,7 +1501,8 @@ let rec parenthesize =
   | TyAlias(tp, t, e) =>
     TyAlias(
       parenthesize_tpat(tp),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(t)
+      |> paren_closed_typ(~parenthesization, ~closer="in", exp.annotation),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
@@ -1260,7 +1544,8 @@ let rec parenthesize =
   | TypAp(e, tp) =>
     TypAp(
       parenthesize(e) |> paren_assoc_at(Precedence.ap),
-      parenthesize_typ(tp) |> paren_typ_at(Precedence.min),
+      parenthesize_typ(tp)
+      |> paren_closed_typ(~parenthesization, ~closer=">", exp.annotation),
     )
     |> rewrap
   | DeferredAp(e, es) =>
@@ -1291,25 +1576,23 @@ let rec parenthesize =
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(~is_last=true, Precedence.asc),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~parenthesization,
+           ~side=Right,
+           ~parens=paren_typ_at(Precedence.asc),
+           Precedence.asc,
+         ),
     )
     |> rewrap
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    /* Hints are strings. In any other a `test` can stand, which would be read
-       as the hint's own unless there are parens around it. */
-    let hint = parenthesize(hint);
     HintedTest(
       parenthesize(e) |> paren_at(Precedence.min),
-      switch (hint.term) {
-      | Atom(_)
-      | EmptyHole
-      | Parens(_) => hint
-      | _ => parenthesization == Defensive ? Exp.fresh(Parens(hint)) : hint
-      },
+      parenthesize(hint),
     )
-    |> rewrap;
+    |> rewrap
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
@@ -1329,37 +1612,30 @@ let rec parenthesize =
     |> rewrap
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
-  | UnOp((Float(Minus) | Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
-    UnOp(op, parenthesize(e) |> paren_at(Precedence.neg)) |> rewrap
+  | UnOp(Float(Minus), e) =>
+    UnOp(Float(Minus), parenthesize(e) |> paren_at(Precedence.neg))
+    |> rewrap
+  | UnOp((Int(Minus) | Nat(Minus) | SInt(Minus)) as op, e) =>
+    UnOp(op, parenthesize(e) |> paren_assoc_at(Precedence.neg)) |> rewrap
   | BinOp(op, e1, e2) =>
-    /* Dot and extension already enclose type applications by precedence.
-       Equality also needs the boundary: dropping a space would make >=. */
-    let left = parenthesize(e1);
-    let left =
-      switch (parenthesization, op) {
-      | (Defensive, Poly(Equals) | Float(Equals))
-          when sides(Exp(left)).last_token() == ClosingAngle =>
-        Exp.fresh(Parens(left))
-      | _ => left
-      };
     (
       switch (Precedence.of_bin_op(op) |> Precedence.associativity) {
       | Some(Left)
       | None =>
         BinOp(
           op,
-          left |> paren_assoc_at(Precedence.of_bin_op(op)),
+          parenthesize(e1) |> paren_assoc_at(Precedence.of_bin_op(op)),
           parenthesize(e2) |> paren_at(Precedence.of_bin_op(op)),
         )
       | Some(Right) =>
         BinOp(
           op,
-          left |> paren_at(Precedence.of_bin_op(op)),
+          parenthesize(e1) |> paren_at(Precedence.of_bin_op(op)),
           parenthesize(e2) |> paren_assoc_at(Precedence.of_bin_op(op)),
         )
       }
     )
-    |> rewrap;
+    |> rewrap
   | Match(e, rs) =>
     Match(
       parenthesize(e) |> paren_at(Precedence.min),
@@ -1367,16 +1643,25 @@ let rec parenthesize =
       |> List.map(~f=((p, e)) =>
            (
              parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-             parenthesize(e) |> paren_assoc_at(Precedence.case_),
+             parenthesize(e) |> paren_assoc_at(Precedence.rule_sep),
            )
          ),
     )
     |> rewrap
-  /* A lone type in an expression hole is one the reader found between
-     brackets (`[1, 2]` in a type hole reads its comma as a tuple type's),
-     where it reads back bare. */
-  | MultiHole([Typ(t)]) when Option.is_none(op_lexeme(exp.annotation)) =>
-    MultiHole([Typ(parenthesize_typ(~already_paren=true, t))]) |> rewrap
+  /* A lone piece of another sort is in the parentheses that its hole is in. A
+     type is one the reader found between brackets (`[1, 2]` in a type hole
+     reads its comma as a tuple type's), where it reads back bare. */
+  | MultiHole([piece]) when Option.is_none(op_lexeme(exp.annotation)) =>
+    MultiHole([
+      parenthesize_any(
+        ~parenthesization,
+        ~already_paren=already_paren || Option.is_some(Any.is_typ(piece)),
+        ~show_ascriptions,
+        ~show_filters,
+        piece,
+      ),
+    ])
+    |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -1412,15 +1697,19 @@ let rec parenthesize =
         ~show_ascriptions,
         mp,
       ),
-      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(def),
       parenthesize(body) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   };
 }
+/* [in_hole]: the item is a piece of an expression's hole, as in
+   `{ let x = (1; type t = a; b }`. There a `;` ends no item, so the type can
+   hold the `a; b`, and in parentheses would read otherwise. */
 and parenthesize_mod_item =
     (
       ~parenthesization: Settings.parenthesization,
+      ~in_hole=false,
       ~show_filters: bool,
       ~show_ascriptions: bool,
       item: Mod.t,
@@ -1428,83 +1717,6 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  /* An item ends at a `;`, and among items `let`, `type` and `module`
-     open an item, not an expression's `… in` form. So a
-     definition takes parens when it opens with one of those, or when its
-     last part is a sequence that nothing closes (`fun x -> a; b`). Any
-     other reads the same without them (`let f = fun x -> x`). */
-  let rec needs_parens = (~at_start, e: Exp.t): bool =>
-    switch (e.term) {
-    | Seq(_) => true
-    | Let(_, _, body)
-    | Theorem(_, _, body)
-    | TyAlias(_, _, body)
-    | ModuleExp(_, _, body) =>
-      at_start || needs_parens(~at_start=false, body)
-    | Fun(_, body, _, _)
-    | FixF(_, body, _)
-    | TypFun(_, body, _)
-    | Forall(_, body)
-    | Use(_, body)
-    | Filter(_, body)
-    | If(_, _, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
-    | MultiHole(pieces) when reads_as_items(e.annotation, pieces) => true
-    /* If a hole's last piece stays bare, a `;` inside it still ends the item. */
-    | MultiHole(pieces) =>
-      switch (List.last(pieces)) {
-      | Some(Exp(e)) => needs_parens(~at_start=false, e)
-      | Some(
-          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-          MPat(_) |
-          Label(_) |
-          Any(_),
-        )
-      | None => false
-      }
-    /* A term that has left the type would be an item of its own. */
-    | Asc(_, t) => holds_terms(t)
-    /* Atomic or delimited forms and operators whose trailing operand
-       has already been parenthesized at a tighter precedence. */
-    | Projector(_)
-    | Invalid(_)
-    | EmptyHole
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | ProofObject(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | Test(_)
-    | HintedTest(_)
-    | Closure(_)
-    | Parens(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_) => false
-    };
-  let payload = (e: Exp.t): Exp.t => {
-    let e = parenthesize(e);
-    switch (parenthesization) {
-    | Structural => e
-    | Defensive =>
-      needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
-    };
-  };
   let term: Mod.term =
     switch (item.term) {
     | ModLet(p, e) =>
@@ -1516,7 +1728,7 @@ and parenthesize_mod_item =
           p,
         )
         |> paren_pat_at(~parenthesization, Precedence.min),
-        payload(e),
+        parenthesize(e),
       )
     | ModuleMod(mp, e) =>
       ModuleMod(
@@ -1526,28 +1738,16 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           mp,
         ),
-        payload(e),
+        parenthesize(e),
       )
-    /* With the outer equals missing, `module M:S {let x=1} in e`
-       can have a bare keyword and a labeled expression as one item.
-       Parens around either make the keyword start a new binding. */
-    | ModExp(
-        {
-          term:
-            MultiHole([
-              Exp({ term: Var("let" | "module" | "type"), _ }) as word,
-              Exp(rhs),
-            ]),
-          _,
-        } as e,
-      )
-        when Option.is_none(op_lexeme(e.annotation)) =>
+    | ModExp({ term: MultiHole([word, Exp(rhs)]), _ } as e)
+        when is_keyword_and_operand(e) =>
       ModExp({
         ...e,
         term:
           MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
       })
-    | ModExp(e) => ModExp(payload(e))
+    | ModExp(e) => ModExp(parenthesize(e))
     | ModType(tp, t) =>
       ModType(
         parenthesize_tpat(
@@ -1562,7 +1762,14 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           t,
         )
-        |> paren_item_typ(~parenthesization),
+        |> (
+          in_hole
+            ? Fn.id
+            : paren_item_typ(
+                ~parenthesization,
+                ~lacks_equals=lacks_equals(item),
+              )
+        ),
       )
     | MultiHole(xs) =>
       MultiHole(
@@ -1590,6 +1797,7 @@ and parenthesize_pat =
       ~show_filters: bool,
       ~show_ascriptions: bool,
       ~already_paren=false,
+      ~in_signature=false,
       pat: Pat.t,
     )
     : Pat.t => {
@@ -1608,8 +1816,8 @@ and parenthesize_pat =
     );
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
-  let paren_typ_at = paren_typ_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* As for expressions. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
@@ -1692,50 +1900,37 @@ and parenthesize_pat =
     |> rewrap
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_pieces(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        ~host=Pat,
         xs,
       )
       |> paren_juxtaposed(~parenthesization, ~sort=Sort.Pat, pat.annotation),
     )
     |> rewrap
   | Asc(p, t) when show_ascriptions =>
-    /* A parameter annotation must leave the function's arrow free.
-       Menhir's ascTyp admits names, base types and delimited types
-       directly. Other types can capture the arrow or need grouping. */
+    /* A parameter's annotation must leave the function's arrow free, so what
+       is looser than a type application takes parentheses. A signature's `let`
+       has no arrow after it. */
     let t = parenthesize_typ(t);
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      switch (t.term) {
-      | Parens(_)
-      | Atom(_)
-      | Var(_)
-      | List(_)
-      | Prod([])
-      | Unknown(Hole(EmptyHole)) => t
-      | Unknown(_)
-      | DrvQuoteTy(_)
-      | Deferral
-      | Label(_)
-      | Projector(_)
-      | ProofOf(_)
-      | Prod(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Arrow(_)
-      | Sum(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | Sig(_) => paren_typ_at(~is_last=true, Precedence.max, t)
-      },
+      paren_typ_beside(
+        ~parenthesization,
+        ~side=Right,
+        ~parens=
+          in_signature
+            ? paren_last_typ(~parenthesization)
+            : paren_typ_assoc_at(Precedence.type_sum_ap),
+        Precedence.asc,
+        t,
+      )
+      |> (
+        in_signature
+          ? paren_item_typ(~parenthesization, ~lacks_equals=false) : Fn.id
+      ),
     )
     |> rewrap;
   | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
@@ -1766,30 +1961,12 @@ and parenthesize_typ =
     );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let paren_typ_beside = paren_typ_beside(~parenthesization);
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* As for expressions. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Typ.fresh;
-  /* What comes before a type's operator. A term there ends the ascription it is
-     in, and with it the type, however tight its operator (`1 : a !!! 1 -> b`). */
-  let left_operand = t => {
-    let t = parenthesize_typ(t);
-    switch (t.term) {
-    | Unknown(Hole(MultiHole(pieces)))
-        when
-          parenthesization == Defensive
-          && !List.for_all(pieces, ~f=p => Option.is_some(Any.is_typ(p))) =>
-      Typ.fresh(Parens(t))
-    /* no other type has a term outside of delimiters */
-    | _ => paren_typ_at(Precedence.type_arrow, t)
-    };
-  };
-  /* A binder takes in all that comes after it. */
-  let binder_body = t =>
-    holds_terms(~in_binder=true, t)
-      ? t : paren_typ_assoc_at(Precedence.type_binder, t);
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
@@ -1860,47 +2037,89 @@ and parenthesize_typ =
   | Label(_) => typ
   | ProdProjection(t, l) =>
     ProdProjection(
-      /* The parsers disagree about arrows. What binds tighter, a projection
-         or a constructor's argument, reads the same bare. */
-      left_operand(t),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
+           Precedence.type_dot,
+         ),
       parenthesize_label(~beside=Precedence.type_dot, l),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* Both parsers group extensions to the right. An arrow binds more
-       tightly, so A ... B -> C already ends in the arrow. */
+    /* Both parsers group extensions to the right. */
     ProdExtension(
-      left_operand(t1),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_at(Precedence.ap),
+           Precedence.ap,
+         ),
       parenthesize_typ(t2)
-      |> paren_typ_assoc_at(~is_last=true, Precedence.type_arrow),
+      |> paren_typ_beside(
+           ~side=Right,
+           ~parens=paren_typ_assoc_at(Precedence.ap),
+           Precedence.ap,
+         ),
     )
     |> rewrap
   | Rec(tp, t) =>
-    Rec(parenthesize_tpat(tp), binder_body(parenthesize_typ(t))) |> rewrap
+    Rec(
+      parenthesize_tpat(tp),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~side=Right,
+           ~parens=paren_typ_assoc_at(Precedence.fun_),
+           Precedence.fun_,
+         ),
+    )
+    |> rewrap
   | Poly(tp, t) =>
-    Poly(parenthesize_tpat(tp), binder_body(parenthesize_typ(t))) |> rewrap
-  | ProofOf(e) =>
-    ProofOf(
-      parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
-      |> paren_at(Precedence.min),
+    Poly(
+      parenthesize_tpat(tp),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~side=Right,
+           ~parens=paren_typ_assoc_at(Precedence.fun_),
+           Precedence.fun_,
+         ),
     )
     |> rewrap
   | Arrow(t1, t2) =>
     let t2 = parenthesize_typ(t2);
     Arrow(
-      left_operand(t1),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_at(Precedence.type_arrow),
+           Precedence.type_arrow,
+         ),
       switch (t2.term) {
       /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
          `B -> C` ends as it does, and has no other operator open. To ask each
          arrow of a chain would go through all that follow it. */
       | Arrow(_) => t2
       /* any other type is asked itself */
-      | _ => paren_typ_assoc_at(~is_last=true, Precedence.type_arrow, t2)
+      | _ =>
+        paren_typ_beside(
+          ~side=Right,
+          ~parens=paren_typ_assoc_at(Precedence.type_arrow),
+          Precedence.type_arrow,
+          t2,
+        )
       },
     )
     |> rewrap;
   | TypAbs(tp, t) =>
-    TypAbs(parenthesize_tpat(tp), binder_body(parenthesize_typ(t)))
+    TypAbs(
+      parenthesize_tpat(tp),
+      parenthesize_typ(t)
+      |> paren_typ_beside(
+           ~side=Right,
+           ~parens=paren_typ_assoc_at(Precedence.fun_),
+           Precedence.fun_,
+         ),
+    )
     |> rewrap
   | TypParamAp(t1, t2) =>
     /* `T(_)` provides the argument's parens, except that a single tuple
@@ -1911,7 +2130,12 @@ and parenthesize_typ =
       parenthesize_typ(~already_paren=true, t2)
       |> paren_typ_at(Precedence.min);
     TypParamAp(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_sum_ap),
+      parenthesize_typ(t1)
+      |> paren_typ_beside(
+           ~side=Left,
+           ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
+           Precedence.type_sum_ap,
+         ),
       tuple_arg ? Parens(t2) |> Typ.fresh : t2,
     )
     |> rewrap;
@@ -1930,6 +2154,19 @@ and parenthesize_typ =
         ts,
       ),
     )
+    |> rewrap
+  /* The operand of a leading `+`, which binds as loosely as [sides] says */
+  | Sum([BadEntry(t)]) =>
+    Sum([
+      BadEntry(
+        parenthesize_typ(t)
+        |> paren_typ_beside(
+             ~side=Right,
+             ~parens=paren_typ_at(Precedence.type_plus),
+             Precedence.or_,
+           ),
+      ),
+    ])
     |> rewrap
   | Sum(ts) =>
     Sum(
@@ -1966,13 +2203,11 @@ and parenthesize_typ =
     Unknown(
       Hole(
         MultiHole(
-          List.map(
-            ~f=
-              parenthesize_any(
-                ~parenthesization,
-                ~show_ascriptions,
-                ~show_filters,
-              ),
+          parenthesize_pieces(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+            ~host=Typ,
             xs,
           )
           |> paren_juxtaposed(
@@ -2013,37 +2248,22 @@ and parenthesize_sig_item =
      separates them, so a pattern at grout level or looser takes
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
-    /* The type here is what the item says, not one that elaboration added,
-       and it ends where the item does, as that of a `type` item. */
-    let parenthesize_pat =
+    let p =
       parenthesize_pat(
         ~parenthesization,
         ~show_filters,
+        /* The type here is what the item says, not one that elaboration
+           added. */
         ~show_ascriptions=true,
+        ~in_signature=true,
+        p,
       );
-    let p: Pat.t =
-      (
-        switch (p.term) {
-        | Asc(named, t) => {
-            ...p,
-            term:
-              Asc(
-                parenthesize_pat(named)
-                |> paren_pat_assoc_at(~parenthesization, Precedence.asc),
-                parenthesize_typ(
-                  ~parenthesization,
-                  ~show_filters,
-                  ~show_ascriptions,
-                  t,
-                )
-                |> paren_item_typ(~parenthesization),
-              ),
-          }
-        /* no other pattern ends in a type of its own */
-        | _ => parenthesize_pat(p)
-        }
-      )
-      |> paren_pat_at(~parenthesization, Precedence.concave_grout);
+    let p =
+      switch (p.term) {
+      /* The next item ends the type, whatever that leaves open. */
+      | Asc(_) => p
+      | _ => paren_pat_at(~parenthesization, Precedence.concave_grout, p)
+      };
     {
       ...item,
       term: (SigLet(p): Sig.term),
@@ -2063,7 +2283,7 @@ and parenthesize_sig_item =
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-      |> paren_item_typ(~parenthesization);
+      |> paren_item_typ(~parenthesization, ~lacks_equals=lacks_equals(item));
     {
       ...item,
       term: (
@@ -2089,7 +2309,17 @@ and parenthesize_sig_item =
           ),
         xs,
       )
-      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Sig, item.annotation);
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.Sig, item.annotation)
+      |> List.map(~f=(piece: Any.t) =>
+           switch (parenthesization, piece) {
+           /* As a module's item does (item_exp_to_pretty): `1 : { (a  b) }` */
+           | (Defensive, Exp({ term: MultiHole(pieces), annotation }))
+               when reads_as_items(annotation, pieces) =>
+             enclose(piece)
+           /* any other piece is one item */
+           | _ => piece
+           }
+         );
     {
       ...item,
       term: (MultiHole(xs): Sig.term),
@@ -2098,6 +2328,27 @@ and parenthesize_sig_item =
   | EmptyHole => item
   }
 
+and parenthesize_hyp = (~parenthesization, ~show_filters, name: Hyp.t): Hyp.t =>
+  switch (name.term) {
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => name
+  | MultiHole(kids) => {
+      ...name,
+      term:
+        MultiHole(
+          List.map(
+            kids,
+            ~f=
+              parenthesize_any(
+                ~parenthesization,
+                ~show_filters,
+                ~show_ascriptions=true,
+              ),
+          ),
+        ),
+    }
+  }
 and parenthesize_mpat =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2124,8 +2375,6 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* A labeled type needs parentheses here. Closed types such as Int
-     already stand on their own. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -2134,14 +2383,33 @@ and parenthesize_mpat =
         ~show_ascriptions,
         t,
       );
-    Asc(
+    let inner =
       parenthesize_mpat(
         ~parenthesization,
         ~show_filters,
         ~show_ascriptions,
         inner,
+      );
+    Asc(
+      switch (inner.term) {
+      /* Bare, a type looser than `:` would take in the next one. */
+      | Asc(m, first) => {
+          ...inner,
+          term:
+            Asc(m, paren_typ_at(~parenthesization, Precedence.asc, first)),
+        }
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => inner
+      },
+      paren_typ_beside(
+        ~parenthesization,
+        ~side=Right,
+        ~parens=paren_last_typ(~parenthesization),
+        Precedence.asc,
+        t,
       ),
-      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
     )
     |> rewrap;
   };
@@ -2241,6 +2509,36 @@ and parenthesize_rul =
   };
 }
 
+/* The pieces of a hole of [host]'s sort. Parentheses around part of an
+   expression there would be read at that sort (`1 : (if a then b else (fun x ->
+   c))`), so the expression prints only those it was read with and those of its
+   tuples, which group nothing: the `a=1` of `fun x === (a=1).a -> 1`. An exact
+   print adds none at all. */
+and parenthesize_pieces =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      ~host: Sort.t,
+      pieces: list(Any.t),
+    )
+    : list(Any.t) =>
+  List.map(pieces, ~f=piece =>
+    parenthesize_any(
+      ~parenthesization=
+        switch (parenthesization) {
+        | Defensive
+            when !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece)) =>
+          Tuples
+        | Defensive
+        | Structural
+        | Tuples => parenthesization
+        },
+      ~show_filters,
+      ~show_ascriptions,
+      piece,
+    )
+  )
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2303,6 +2601,7 @@ and parenthesize_any =
     Mod(
       parenthesize_mod_item(
         ~parenthesization,
+        ~in_hole=true,
         ~show_ascriptions,
         ~show_filters,
         item,
@@ -2340,12 +2639,13 @@ and parenthesize_any =
         l,
       ),
     )
+  | Hyp(h) => Hyp(parenthesize_hyp(~parenthesization, ~show_filters, h))
   | Any(_) => any
   }
 /* A label's own parts are only a malformed one's kids. They are an operand of
    the `.` or `=` beside the label, whose precedence [beside] is, and a name
    there would read as the label: if a step removes the parens from `t.(x)`,
-   printing `t.x` would turn the variable into one. A literal is none. */
+   printing `t.x` would turn the variable into one. */
 and parenthesize_label =
     (
       ~beside: Precedence.t,
@@ -2378,30 +2678,21 @@ and parenthesize_label =
         MultiHole(
           switch (parenthesization, kids) {
           | (Defensive, [kid]) =>
-            let edges = sides(kid);
-            let open_at = edges.open_at;
+            let open_at = sides(kid).open_at;
             switch (open_at(Left), open_at(Right), kid) {
-            /* A literal spelled as a name would become a label. A negative
-               literal after a dot needs its minus inside the parentheses. */
-            | (
-                None,
-                right,
-                Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }),
-              )
-                when
-                  Token.is_label_name(Atom.to_literal(a))
-                  || beside != Precedence.lab
-                  && Option.is_some(right) => [
+            /* After a dot a prefix form takes in all that follows the field:
+               `x.fun y -> y; z`. */
+            | (None, Some(_), _) when beside != Precedence.lab => [
                 enclose(kid),
               ]
             | (
                 None,
                 None,
-                Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
-                Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
-                Typ({ term: Parens(_) | Prod([]), _ }),
+                Exp({ term: Parens(_), _ }) | Pat({ term: Parens(_), _ }) |
+                Typ({ term: Parens(_), _ }) |
+                TPat({ term: Parens(_), _ }),
               ) => kids
-            /* a name: bare, it would be the label */
+            /* bare, a name would be the label, and a literal a broken one */
             | (None, None, _) => [enclose(kid)]
             /* A prefix such as `use T in` can take the next comma
                into its body, as in [x.(use T in y), z]. */
@@ -2410,15 +2701,13 @@ and parenthesize_label =
                 enclose(kid),
               ]
             /* Only the side facing the dot or equals sign competes with it.
-               In x.a !!! -1 the minus on the far side cannot take the dot. */
+               In x.a === -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>
               let facing = beside == Precedence.lab ? right : left;
               Option.exists(facing, ~f=p => p >= beside)
-              || beside == Precedence.lab
-              && edges.last_token() == ClosingAngle
                 ? [enclose(kid)] : kids;
             };
-          | (Defensive | Structural, _) => kids
+          | (Defensive | Structural | Tuples, _) => kids
           },
         ),
     };
@@ -2454,11 +2743,9 @@ and parenthesize_entry
   };
 
 /* Whether two tokens side by side would read as one operator and what is left
-   (`1 !: -2`, `1: -2`). `…` is no token of a program: Abbreviate writes it. */
+   (`1 !: -2`, `1: -2`) */
 let run_together = (s1, s2) =>
-  Token.is_potential_operator(s1)
-  && Token.begins_with_potential_operator(s2)
-  && !String.is_prefix(s2, ~prefix="…");
+  Token.is_potential_operator(s1) && Token.begins_with_potential_operator(s2);
 
 /* [left_sort] is the sort of the form that [s1] opens. */
 let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
@@ -2491,9 +2778,6 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
         Token.is_potential_operand(s1)
         && !Token.is_keyword_for_sort(left_sort, s1)
         && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
     false
   | _
       when
@@ -2760,6 +3044,21 @@ let without_fixpoint_mark = (name: string): string => {
   String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
 };
 
+let hide_matching_fixpoint = (e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Let(p, { term: FixF(bound, def, _), _ }, body)
+      when
+        Printed.equal.pat(
+          StaticsBase.without_inserted_casts(p),
+          StaticsBase.without_inserted_casts(bound),
+        ) => {
+      ...e,
+      term: Let(p, def, body),
+    }
+  /* Other expressions, including explicit fixpoints with a different binder. */
+  | _ => e
+  };
+
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
@@ -2778,7 +3077,16 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    /* Draw the function’s marks on the fold while its syntax is hidden. */
+    [
+      ProjectorInit.init_or_noop_from_str(
+        ~id=Exp.rep_id(exp),
+        Fold,
+        syntax,
+        Exp(exp),
+        str,
+      ),
+    ];
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {
@@ -2807,6 +3115,11 @@ let project_table_if = (should_project, pieces) =>
     [pieces];
   };
 
+/* The id of a second tile that a derivation term prints as, whose own id is on
+   the first: made from that id, so that no other term has it. */
+let drv_part_id = (id: Id.t, part: string): Id.t =>
+  Id.derive(~salt="drv-" ++ part, id);
+
 let rec drv_exp_to_pretty =
         (~settings: Settings.t, syntax: Drv.Exp.t, ~sort: DrvSort.t): pretty => {
   let mk_form = (~sort=Sort.Drv(Exp), fam, id, children) =>
@@ -2822,17 +3135,25 @@ let rec drv_exp_to_pretty =
   let try_newline = () =>
     settings.inline ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
+  let with_commas = (ids, es) => {
+    let ids =
+      PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(es) - 1, ids);
+    let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
+    List.concat(ListUtil.interleave(es, commas));
+  };
+  let part_id = drv_part_id(id);
   let content =
     switch (syntax |> Drv.Exp.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(sort), e)
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];
-    /* [Tuple] is an intermediate form produced during parsing; it should be
-       collapsed into a parenthesised [Pair] before reaching the pretty printer,
-       so hitting it here indicates a bug somewhere upstream. */
-    | Tuple(_) => text_to_pretty(id, Sort.Drv(sort), "[Tuple]")
+    /* Commas that no parentheses or brackets enclose, as somebody wrote them:
+       no form has them, but they are to print as they are. */
+    | Tuple(es) =>
+      let+ es = es |> List.map(~f=go(~sort)) |> all;
+      with_commas(IdTagged.ids(syntax), es);
     | Cons(e1, e2) =>
       let+ e1 = go(e1, ~sort=Prop)
       and+ e2 = go(e2, ~sort=Ctx);
@@ -2849,9 +3170,17 @@ let rec drv_exp_to_pretty =
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
       l @ [mk_form(LogicalOrLegacy, id, [])] @ r;
-    | Impl(l, { term: Falsity, _ }) =>
-      let+ l = go(l, ~sort=Prop);
-      [mk_form(Not, id, [])] @ l;
+    | Impl(l, { term: Falsity, _ } as falsity) =>
+      let+ l = go(l, ~sort=Prop)
+      and+ falsity = go(falsity, ~sort=Prop);
+      /* `!l` is another way to write it, where the `!` takes all of `l`. */
+      let negated = [mk_form(Not, id, [])] @ l;
+      switch (Segment.skel(negated)) {
+      | Pre(_) => negated
+      | Op(_)
+      | Post(_)
+      | Bin(_) => l @ [mk_form(Impl, id, [])] @ falsity
+      };
     | Impl(l, r) =>
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
@@ -2860,30 +3189,13 @@ let rec drv_exp_to_pretty =
     | Falsity => text_to_pretty(id, Sort.Drv(Prop), "Falsity")
     | Ctx([]) => text_to_pretty(id, Sort.Drv(Ctx), Token.empty_list)
     | Ctx([x, ...xs]) =>
-      let* x = go(x, ~sort=Prop)
-      and* xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
-      let ids =
-        syntax
-        |> IdTagged.ids
-        |> List.tl_exn
-        |> PadIds.pad_ids(~base=id, List.length(xs));
-      let map2_safe = (f, l1, l2) =>
-        List.length(l1) == List.length(l2)
-          ? List.map2_exn(l1, l2, ~f) : raise(Invalid_argument("map2_safe"));
+      let+ x = go(x, ~sort=Prop)
+      and+ xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
       [
         mk_form(
           ListLit,
           id,
-          [
-            x
-            @ List.concat(
-                map2_safe(
-                  (id, x) => [mk_form(Comma, id, [])] @ x,
-                  ids,
-                  xs,
-                ),
-              ),
-          ],
+          [with_commas(List.tl_exn(IdTagged.ids(syntax)), [x, ...xs])],
         ),
       ];
     | Val(v) =>
@@ -2976,25 +3288,31 @@ let rec drv_exp_to_pretty =
     | Pair(l, r) =>
       let+ l = go(l, ~sort=Exp)
       and+ r = go(r, ~sort=Exp);
-      [mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])];
+      [
+        mk_form(
+          Parens,
+          id,
+          [l @ [mk_form(Comma, part_id("comma"), [])] @ r],
+        ),
+      ];
     | Triv => text_to_pretty(id, Sort.Drv(Exp), Token.empty_tuple)
     | PrjL(e) =>
       let+ e = go(e, ~sort=Exp);
       e
-      @ [mk_form(Dot, Id.invalid, [])]
+      @ [mk_form(Dot, part_id("dot"), [])]
       @ text_to_pretty(id, Sort.Drv(Exp), "fst");
     | PrjR(e) =>
       let+ e = go(e, ~sort=Exp);
       e
-      @ [mk_form(Dot, Id.invalid, [])]
+      @ [mk_form(Dot, part_id("dot"), [])]
       @ text_to_pretty(id, Sort.Drv(Exp), "snd");
     | InjL(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "L")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "L")
       @ [mk_form(Ap, id, [e])];
     | InjR(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "R")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "R")
       @ [mk_form(Ap, id, [e])];
     | Case(e, x, e1, y, e2) =>
       /* ID order: [case_end_id] @ rule_ids (outer first, then adopted).
@@ -3042,11 +3360,11 @@ let rec drv_exp_to_pretty =
       ];
     | Roll(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "roll")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "roll")
       @ [mk_form(Ap, id, [e])];
     | Unroll(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "unroll")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "unroll")
       @ [mk_form(Ap, id, [e])];
     | ExpHole => text_to_pretty(id, Sort.Drv(Exp), Token.wild)
     };
@@ -3063,9 +3381,10 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
       },
     );
   let id = syntax |> Drv.Pat.rep_id;
+  let part_id = drv_part_id(id);
   let content =
     switch (syntax |> Drv.Pat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Pat), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3078,13 +3397,21 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
     | Pair(l, r) =>
       let+ l = go(l)
       and+ r = go(r);
-      [mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])];
+      [
+        mk_form(
+          Parens,
+          id,
+          [l @ [mk_form(Comma, part_id("comma"), [])] @ r],
+        ),
+      ];
     | InjL(p) =>
       let+ p = go(p);
-      text_to_pretty(id, Sort.Drv(Pat), "L") @ [mk_form(Ap, id, [p])];
+      text_to_pretty(part_id("name"), Sort.Drv(Pat), "L")
+      @ [mk_form(Ap, id, [p])];
     | InjR(p) =>
       let+ p = go(p);
-      text_to_pretty(id, Sort.Drv(Pat), "R") @ [mk_form(Ap, id, [p])];
+      text_to_pretty(part_id("name"), Sort.Drv(Pat), "R")
+      @ [mk_form(Ap, id, [p])];
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
@@ -3101,7 +3428,7 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let id = syntax |> Drv.Typ.rep_id;
   let content =
     switch (syntax |> Drv.Typ.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3134,15 +3461,14 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let id = syntax |> Drv.TPat.rep_id;
   let content =
     switch (syntax |> Drv.TPat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
 and drv_type_hole_to_pretty =
-    (~settings: Settings.t, syntax: DrvTermBase.type_hole): pretty => {
-  let id = Id.invalid;
+    (~settings: Settings.t, ~id: Id.t, syntax: DrvTermBase.type_hole): pretty => {
   switch (syntax) {
   | AbbrNotVar =>
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not a variable")
@@ -3155,9 +3481,18 @@ and drv_type_hole_to_pretty =
   | MultiHole(tm) =>
     let+ tm =
       tm |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp)) |> all;
-    List.concat(
-      List.intersperse(tm, ~sep=[Grout(Grout.mk(~id, Concave))]),
-    );
+    let ids = PadIds.pad_ids(max(0, List.length(tm) - 1), [id]);
+    /* Not (@), which puts a blank between: the kids have their own. */
+    switch (tm) {
+    | [] => []
+    | [first, ...rest] =>
+      List.concat([
+        first,
+        ...List.map2_exn(ids, rest, ~f=(id, e) =>
+             [Piece.Grout(Grout.mk(~id, Concave)), ...e]
+           ),
+      ])
+    };
   };
 }
 and drv_to_pretty = (~settings: Settings.t, drv: Drv.Any.t, ~sort): pretty => {
@@ -3457,51 +3792,90 @@ let hole_pieces =
         ~f=((id, piece), after) =>
         [op_tile(id, sort, op)] @ piece @ after
       )
-  /* A binder's lone piece may come from inside a lost tile (`(a !!! b)`
-     or `(M)`). Restore those parens unless the reader keeps the expression
-     whole by its own delimiters, as with `proof_object x end`. Evaluation
-     can give the hole and its expression different ids. */
-  | (None, [x]) when sort == TPat || sort == MPat =>
-    let needs_parens =
-      switch (pieces) {
-      | [Exp(_)] => !MakeTerm.hosts_expression(~host=sort, x)
-      /* A module binder only loses a pair of expression parens. */
-      | _ => sort == TPat
-      };
-    if (needs_parens) {
-      let sort = sort == MPat ? Sort.Exp : TPat;
-      [mk_form(~secondary, ~sort, Parens, rep_id, [x])];
-    } else {
-      x;
-    };
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };
 
-/* The module name a `let` pattern binds when it is a capitalized variable,
-   with the type it is ascribed (`module M : T = …` elaborates to
-   `let M : T = …`). */
-let rec module_binder = (p: Pat.t): option(MPat.t) =>
+/* The `let` that elaboration makes of a module binding binds a marked name
+   (MPat.to_pat), and no signature (ModuleHelpers.moduleexp_elab). */
+let module_binder = (p: Pat.t): option(MPat.t) =>
   switch (p.term) {
-  | Var(name) when Token.is_ctr(name) =>
+  | Var(name) when MPat.names_module(p) =>
     Some({
       annotation: p.annotation,
       term: Var(name),
     })
-  | Asc(inner, t) =>
-    module_binder(inner)
-    |> Option.map(~f=(inner: MPat.t): MPat.t =>
-         {
-           annotation: p.annotation,
-           term: Asc(inner, t),
-         }
-       )
-  /* a module binder is a name, ascribed or not */
+  /* what `module` binds is that name alone */
   | _ => None
   };
 
-/* Assumes parentheses have already been added as necessary. */
+/* Lexer.semi_token splits a module item at any semicolon outside brackets.
+   Keyword tiles such as `test ... end` do not shield their children.
+   Projectors print as applications, so their arguments are already enclosed. */
+let rec has_exposed_semi = (seg: Segment.t): bool =>
+  List.exists(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile(tile) =>
+        Tile.is_semi(tile)
+        || !List.is_empty(tile.children)
+        && !Token.is_opening_bracket(Tile.token(tile, 0))
+        && List.exists(tile.children, ~f=has_exposed_semi)
+      | Piece.Projector(_)
+      | Piece.Grout(_)
+      | Piece.Secondary(_) => false,
+  );
+
+/* Whether an expression's print would be more than one item of a module: also
+   pieces of a hole with only grout between them are items of their own. */
+let reads_as_items_printed = (seg: Segment.t): bool =>
+  has_exposed_semi(seg)
+  || List.exists(
+       seg,
+       ~f=
+         fun
+         | Piece.Grout({ shape: Concave, _ }) => true
+         | Piece.Grout({ shape: Convex, _ })
+         | Piece.Tile(_)
+         | Piece.Projector(_)
+         | Piece.Secondary(_) => false,
+     );
+
+/* The name that an item of a module defines, as it is printed. The first `=` in it
+   would end it, also that of an unknown operator: `{ let x === y = 1 }`. Of a
+   module's this is its type, as no parentheses can stand around the name. */
+let item_name =
+    (~settings: Settings.t, sort: Sort.t, item: Id.t, seg: Segment.t)
+    : Segment.t => {
+  let starts_with_equals = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [], _ } as t) =>
+      let token = Tile.token(t, Tile.l_shard(t));
+      Token.is_potential_operator(token)
+      && String.is_prefix(token, ~prefix="=");
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  settings.parenthesization == Defensive
+  && List.exists(seg, ~f=starts_with_equals)
+    ? [
+      mk_form(
+        ~secondary=settings.secondary,
+        ~sort,
+        Parens,
+        Id.derive(~salt="item-name-parens", item),
+        [seg],
+      ),
+    ]
+    : seg;
+};
+
+/* Precedence parentheses are in place. Grouping that depends on the
+   printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
@@ -3600,15 +3974,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
        which produces IDs in this order during absorption. */
     let* x = go(x)
     and* xs = xs |> List.map(~f=go) |> all;
-    let (id, ids) = (
-      IdTagged.ids(exp) |> List.hd_exn,
+    let id = IdTagged.ids(exp) |> List.hd_exn;
+    let ids =
       IdTagged.ids(exp)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
-           List.length(xs),
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(xs));
     let form = (x, xs) =>
       mk_form(
         ListLit,
@@ -3785,8 +4155,6 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       @ [mk_form(Dot, exp |> Exp.rep_id, [])]
       @ label_to_seg(~settings, ~around=Sort.Exp, l),
     );
-  /* Elaboration turns `module M = e in body` into a `let` binding the
-     variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
     switch (module_binder(p)) {
     | Some(m) =>
@@ -3806,18 +4174,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
     }
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
-  | ProofObject(t) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = exp_to_pretty(~settings: Settings.t, t);
-    wrap(exp, [mk_form(ProofObject, id, [t])]);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3891,15 +4255,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* ids = [ap tile, comma tiles...]: n args have n-1 commas, so pad
        the tail to n-1 and use it directly (padding to n and dropping
        the head would mint a fresh id for the first comma) */
-    let (id, comma_ids) = (
-      IdTagged.ids(exp) |> List.hd_exn,
+    let id = IdTagged.ids(exp) |> List.hd_exn;
+    let comma_ids =
       IdTagged.ids(exp)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
-           List.length(es) - 1,
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(es) - 1);
     wrap(
       exp,
       e
@@ -3946,6 +4306,18 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let* hint = go(hint)
     and* e = go(e);
+    /* A `test` in the open would be read as the hint's own. */
+    let is_test = (
+      fun
+      | Piece.Tile({ form: Compound(Test), _ }) => true
+      | Piece.Tile(_)
+      | Piece.Grout(_)
+      | Piece.Secondary(_)
+      | Piece.Projector(_) => false
+    );
+    let hint =
+      settings.parenthesization == Defensive && List.exists(hint, ~f=is_test)
+        ? [mk_form(Parens, Id.mk(), [hint])] : hint;
     wrap(exp, [mk_form(HintedTest, id, [hint, e])]);
   | Parens(e) =>
     // TODO: Add optional newlines
@@ -4090,11 +4462,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ items_pretty =
       items |> List.map(~f=mod_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
+    let brace_id = IdTagged.ids(exp) |> List.hd_exn;
     let ids =
       IdTagged.ids(exp)
       |> List.tl_exn
       |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
+           ~forbidden=[brace_id],
+           ~base=brace_id,
            List.length(items) - 1,
          );
     let body =
@@ -4119,7 +4493,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
   };
 }
-and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
+and mpat_to_seg =
+    (~settings: Settings.t, ~in_module=false, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
   switch (mp.term) {
@@ -4128,6 +4503,9 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | Asc(inner, typ) =>
     let inner_seg = mpat_to_seg(~settings, inner);
     let typ_seg = typ_to_pretty(~settings, typ);
+    let typ_seg =
+      in_module
+        ? item_name(~settings, Sort.Typ, MPat.rep_id(mp), typ_seg) : typ_seg;
     wrap(
       mp,
       inner_seg
@@ -4241,15 +4619,11 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
        which produces IDs in this order during absorption. */
     let* x = go(x)
     and* xs = xs |> List.map(~f=go) |> all;
-    let (id, ids) = (
-      IdTagged.ids(pat) |> List.hd_exn,
+    let id = IdTagged.ids(pat) |> List.hd_exn;
+    let ids =
       IdTagged.ids(pat)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(pat) |> List.hd_exn,
-           List.length(xs),
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(xs));
     wrap(
       pat,
       p_just([
@@ -4535,10 +4909,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
-  | ProofOf(e) =>
-    let id = typ |> Typ.rep_id;
-    let+ e = exp_to_pretty(~settings, e);
-    wrap(typ, [mk_form(ProofOf, id, [e])]);
   | Arrow(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)
@@ -4685,7 +5055,11 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
                 | [] => []
                 }
               )
-              |> PadIds.pad_ids(List.length(rest)),
+              |> PadIds.pad_ids(
+                   ~forbidden=[app_id],
+                   ~base=app_id,
+                   List.length(rest),
+                 ),
               rest,
               ~f=(comma_id, param) =>
               [mk_form(Comma, comma_id, [])] @ param
@@ -4720,6 +5094,34 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     wrap(tpat, [mk_form(Parens, id, [inner])]);
   };
 }
+and item_exp_to_pretty =
+    (~settings: Settings.t, ~at_start=false, e: Exp.t): pretty => {
+  let+ seg = exp_to_pretty(~settings, e);
+  /* Parser.mod_exp rejects exactly these three forms as bare items. */
+  let needs_item_parens =
+    switch (e.term) {
+    | Let(_)
+    | ModuleExp(_)
+    | TyAlias(_) => at_start
+    | _ => false
+    };
+  if (settings.parenthesization == Defensive
+      && !(at_start && is_keyword_and_operand(e))
+      && (needs_item_parens || reads_as_items_printed(seg))) {
+    let id = Id.derive(~salt="module-item-parens", Exp.rep_id(e));
+    [
+      mk_form(
+        ~secondary=settings.secondary,
+        ~sort=Sort.Exp,
+        Parens,
+        id,
+        [seg],
+      ),
+    ];
+  } else {
+    seg;
+  };
+}
 /* One item of a module's body, or one stranded inside a hole. */
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
@@ -4729,24 +5131,26 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   switch (item.term) {
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
-    and+ e = exp_to_pretty(~settings, e);
-    wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);
+    and+ e = item_exp_to_pretty(~settings, e);
+    let id = item |> Mod.rep_id;
+    let p = item_name(~settings, Sort.Pat, id, p);
+    wrap_item(item, [mk_form(ModLet, id, [p])] @ e);
   | ModType(tp, t) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
-    wrap_item(item, [mk_form(ModType, item |> Mod.rep_id, [tp])] @ t);
+    let id = item |> Mod.rep_id;
+    let tp = item_name(~settings, Sort.TPat, id, tp);
+    wrap_item(item, [mk_form(ModType, id, [tp])] @ t);
   | ModExp(e) =>
     /* No wrap_item: a bare-expression item shares its rep id with the
        expression it holds (MakeTerm.mod_term reads both off the same
        tiles), so the expression's own wrap writes the item's secondary. */
-    exp_to_pretty(~settings, e)
+    item_exp_to_pretty(~settings, ~at_start=true, e)
   | ModuleMod(mp, e) =>
-    let mp_seg = mpat_to_seg(~settings, mp);
-    let+ e = exp_to_pretty(~settings, e);
-    wrap_item(
-      item,
-      [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
-    );
+    let id = item |> Mod.rep_id;
+    let mp_seg = mpat_to_seg(~settings, ~in_module=true, mp);
+    let+ e = item_exp_to_pretty(~settings, e);
+    wrap_item(item, [mk_form(ModuleMod, id, [mp_seg])] @ e);
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
     p_just(
@@ -4857,6 +5261,48 @@ and label_to_seg =
     };
   wrap(l, content);
 }
+and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
+  let id = Hyp.rep_id(h);
+  let wrap = wrap_with_secondary(~secondary=settings.secondary, h);
+  switch (h.term) {
+  | Var(v) => wrap(text_to_pretty(id, Sort.Hyp, v))
+  | Invalid(t) => wrap(invalid_to_pretty(id, Sort.Hyp, t))
+  | EmptyHole =>
+    wrap(
+      switch (hole_lexeme(h.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.Hyp, tok)
+      | None =>
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.Hyp, "?")
+          : p_just([Grout(Grout.mk(~id, Convex))])
+      },
+    )
+  /* The name shares a misplaced pattern's ids and holds its whitespace, by
+     which a negative number finds its digits (negative_pat). */
+  | MultiHole([Pat(p)]) when Id.equal(Pat.rep_id(p), id) =>
+    pat_to_pretty(
+      ~settings,
+      {
+        ...p,
+        annotation: {
+          ...p.annotation,
+          secondary: h.annotation.secondary,
+        },
+      },
+    )
+  | MultiHole(pieces) =>
+    wrap(
+      hole_pieces(
+        ~secondary=settings.secondary,
+        Sort.Hyp,
+        id,
+        h.annotation,
+        pieces,
+        List.map(~f=any_to_pretty(~settings), pieces),
+      ),
+    )
+  };
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -4868,6 +5314,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
   | Label(l) => p_just(label_to_seg(~settings, l))
+  | Hyp(h) => hyp_to_pretty(~settings, h)
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;
@@ -4993,6 +5440,7 @@ let iter_annotations =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_any,
       any,
@@ -5026,18 +5474,28 @@ let collect_shard_masks =
     (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
   fst(shard_masks_and_pieces(any));
 
-/* The holes someone wrote. Any other is implied by the text around it, even
-   where the settings print it as a `?` too. */
-let collect_written_holes = (any: Any.t): Id.Set.t => {
-  let acc = ref(Id.Set.empty);
+/* An explicit hole and a line break before an operand, or after a bracket that
+   was not closed (`let (`, with `(a` below), can all decide where a missing
+   delimiter belongs, even under AutoFormat. */
+let written_layout = (any: Any.t) => {
+  let holes = ref(Id.Set.empty);
+  let starts = ref(Id.Set.empty);
+  let ends = ref(Id.Set.empty);
   iter_annotations(
-    ann =>
+    ann => {
       if (Option.is_some(hole_lexeme(ann))) {
-        List.iter(ann.ids, ~f=id => acc := Id.Set.add(acc^, id));
-      },
+        List.iter(ann.ids, ~f=id => holes := Id.Set.add(holes^, id));
+      };
+      if (List.exists(fst(ann.secondary), ~f=is_linebreak)) {
+        List.iter(ann.ids, ~f=id => starts := Id.Set.add(starts^, id));
+      };
+      if (List.exists(snd(ann.secondary), ~f=is_linebreak)) {
+        List.iter(ann.ids, ~f=id => ends := Id.Set.add(ends^, id));
+      };
+    },
     any,
   );
-  acc^;
+  (holes^, starts^, ends^);
 };
 
 let collect_ids = (any: Any.t): Id.Set.t => {
@@ -5081,29 +5539,21 @@ let rec unopened = (seg: Segment.t): list(Tile.t) =>
     }
   );
 
+/* A missing last delimiter would take a parenthesis after the tile. An
+   unfinished definition with an equals sign needs grouping in a module, or it
+   turns into a declaration, and its missing `in` cannot take one. */
+let is_unclosed = (t: Tile.t): bool =>
+  !Tile.has_end(Right, t)
+  && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
+
 /* Parentheses the printer put around a part come off again if they would pair
    with a delimiter that is there. The part can lack a first or last delimiter
    itself (`(1 : (a > b, c)` closes the type and not the tuple), or a form in it
    can lack one that stands outside (`(module M = { let x = 1 in x); 2 }`
    crosses the braces). One that is missing altogether inside a form is no
-   matter: the last `)` of `(1 + [2 + (3]) * 4` closes the first `(`.
-   [written] are the ids of the term as it was before any were added. */
+   matter: the last `)` of `(1 + [2 + (3]) * 4` closes the first `(`. */
 let drop_crossed_parens =
-    (~secondary: Settings.secondary_handling, ~written: Id.Set.t, seg)
-    : Segment.t => {
-  /* An unfinished definition with an equals sign needs grouping in a module, or
-     it turns into a declaration. Its missing `in` cannot take the closing
-     paren. */
-  let is_unclosed = (t: Tile.t) =>
-    !Tile.has_end(Right, t)
-    && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1);
-  let is_open = (p: Piece.t) =>
-    switch (p) {
-    | Tile(t) => !Tile.has_end(Left, t) || is_unclosed(t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
+    (~secondary: Settings.secondary_handling, ~added, seg): Segment.t => {
   /* Those a delimiter further right could close: none inside a form that ends
      in a closing one, as a list does. `module M = { … in` ends in none. */
   let rec unclosed = (seg: Segment.t): list(Tile.t) =>
@@ -5140,11 +5590,8 @@ let drop_crossed_parens =
       switch (p) {
       | Tile(t) =>
         let children = List.map(t.children, ~f=go);
-        switch (t.form, children) {
-        | (Compound(Parens), [child])
-            when
-              !Id.Set.mem(written, t.id)
-              && (List.exists(child, ~f=is_open) || crosses(child)) => (
+        switch (children) {
+        | [child] when added(t) && crosses(child) => (
             append_spaced(~secondary, before, child),
             true,
           )
@@ -5177,7 +5624,7 @@ let drop_crossed_parens =
    printed is where it belongs, so while `remold` runs a projector stands for a
    missing operand and an operator of no form for a missing operator. */
 let heeding_grout =
-    (remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
+    (~added=?, remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
   let grout = ref(Id.Map.empty);
   let stand_in = (p: Piece.t): Piece.t =>
     switch (p) {
@@ -5188,7 +5635,7 @@ let heeding_grout =
       grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
       | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
-      | Concave => op_tile_of(id, (Form.Tok("!!!"), Sort.Any))
+      | Concave => op_tile_of(id, (Form.Tok("==="), Sort.Any))
       };
     | Tile(_)
     | Secondary(_)
@@ -5199,13 +5646,42 @@ let heeding_grout =
     | Some(g) => Grout(g)
     | None => p
     };
-  /* Most texts have none, and nothing to stand in for. */
-  Segment.exists_deep(~f=Piece.is_grout, seg)
-    ? seg
-      |> Segment.map_deep(List.map(~f=stand_in))
-      |> remold
-      |> Segment.map_deep(List.map(~f=restore))
-    : remold(seg);
+  /* MakeTerm reads a prefix operator's operand at its right nib's sort.
+     A pair added to group it must enclose that sort too. Leave the written
+     pieces molded in context: in `1 : (f !!! x.a)` the added parentheses
+     enclose expressions but the dot is still a type projection. */
+  let restore_level =
+    switch (added) {
+    | None => List.map(~f=restore)
+    | Some(added) =>
+      List.folding_map(
+        ~init=None,
+        ~f=(operand, p) => {
+          let p = restore(p);
+          switch (p, operand) {
+          | (Secondary(_), _) => (operand, p)
+          | (Tile(t), Some(sort)) when added(t) => (
+              None,
+              Piece.Tile({
+                ...t,
+                sort,
+              }),
+            )
+          | (Tile(t), _) when Mold.is_prefix_op(Tile.mold(t)) => (
+              Some(snd(Tile.nibs(t)).sort),
+              p,
+            )
+          | _ => (None, p)
+          };
+        },
+      )
+    };
+  /* Most texts have no grout, and nothing to stand in for. */
+  let has_grout = Segment.exists_deep(~f=Piece.is_grout, seg);
+  let seg =
+    remold(has_grout ? Segment.map_deep(List.map(~f=stand_in), seg) : seg);
+  has_grout || Option.is_some(added)
+    ? Segment.map_deep(restore_level, seg) : seg;
 };
 
 /* The mold of a tile depends on the text around it, which a term's node does
@@ -5225,8 +5701,13 @@ let remold_printed = (sort, seg) => Segment.remold_deep(seg, sort);
    a stack frame per piece would overflow on a long one. */
 let rec strip_synthesized_shards =
         (
+          ~flattened_definition=false,
+          ~on_one_line=false,
           ~secondary: Settings.secondary_handling,
+          ~written: option(Id.Set.t),
           ~written_holes: Id.Set.t,
+          ~line_starts: Id.Set.t,
+          ~line_ends: Id.Set.t,
           masks: Id.Map.t(IdTagged.IdTag.incomplete_mask),
           seg: Segment.t,
         )
@@ -5264,35 +5745,182 @@ let rec strip_synthesized_shards =
   };
   /* An operand someone wrote, or what is left of one that is implied: the
      user's own whitespace and comments (the space of ` )`). */
-  let operand = (seg: Segment.t): Segment.t =>
+  let operand = (~after_delimiter, seg: Segment.t): Segment.t =>
     switch (List.filter(seg, ~f=p => !Piece.is_secondary(p))) {
     | [p] when is_implied_hole(p) =>
       is_exact ? List.filter(seg, ~f=Piece.is_secondary) : []
+    /* `let x; y` is `let x = ?; y in ?`: the `;` implies the hole again */
+    | [p, Tile(t), ..._]
+        when
+          after_delimiter
+          && !is_exact
+          && is_implied_hole(p)
+          && !Nib.Shape.equal(fst(Tile.shapes(t)), Convex) =>
+      List.drop_while(seg, ~f=p' => !Id.equal(Piece.id(p'), t.id))
     /* an operand someone wrote, or nothing */
     | _ => trim(seg)
     };
   /* A line break tells what comes before a missing delimiter from what comes
-     after (CanonicalCompletion, PARTITION), so before one, there is none. */
-  let on_one_line = (seg: Segment.t): Segment.t =>
-    is_exact
-      ? seg
-      : List.map(seg, ~f=(p: Piece.t) =>
-          switch (p) {
-          | Secondary(w) when is_linebreak(w) =>
-            Piece.Secondary(mk_space(w.id))
-          | Secondary(_)
-          | Tile(_)
-          | Grout(_)
-          | Projector(_) => p
-          }
+     after (CanonicalCompletion, PARTITION), so before one, on_one_line, there
+     is none but that which an unclosed bracket needs. */
+  let as_space = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Secondary(w) when is_linebreak(w) => Secondary(mk_space(w.id))
+    | Secondary(_)
+    | Tile(_)
+    | Grout(_)
+    | Projector(_) => p
+    };
+  let without_line_break = (seg: Segment.t): Segment.t =>
+    switch (seg) {
+    | [p, ...seg] => [as_space(p), ...seg]
+    | [] => []
+    };
+  let seg = is_exact || !on_one_line ? seg : List.map(~f=as_space, seg);
+  /* Whether a token can also be one that takes an operand on its left
+     ([infix]), or one that does not. */
+  let has_mold = (~sort=?, ~infix: bool, t: Tile.t): bool =>
+    List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
+      Option.for_all(sort, ~f=Sort.equal(mold.out))
+      && Bool.equal(infix, !Nib.Shape.equal(fst(mold.nibs).shape, Convex))
+    );
+  /* the `;` after an item of a module or a signature ends the item */
+  let ends_item = (t: Tile.t): bool =>
+    Tile.is_semi(t) && List.mem([Sort.Mod, Sig], t.sort, ~equal=Sort.equal);
+  let last_line =
+    List.take_while(~f=(p: Piece.t) =>
+      switch (p) {
+      | Secondary(w) => !is_linebreak(w)
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => true
+      }
+    );
+  let ends_in_operand = (acc: Segment.t): bool =>
+    List.find(acc, ~f=p => !Piece.is_secondary(p))
+    |> Option.bind(~f=Piece.shapes)
+    |> Option.exists(~f=((_, right)) => Nib.Shape.equal(right, Convex));
+  /* Whether a line that starts with [next] would be read as more of the
+     [unfinished] forms above it: `+ 2`, a `(2)`, which an operand before it
+     would be applied to, or the `i` of a missing `in`. A blank line keeps it
+     from them. */
+  let goes_on = (unfinished: list(Tile.t), next: Segment.t): bool =>
+    switch (next) {
+    | [Tile(t), ..._] when ends_item(t) => false
+    | _ when CanonicalCompletion.continuation_line(unfinished, next) => true
+    | [Tile(t), ..._] => has_mold(~infix=true, t)
+    | [Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => false
+    };
+  /* What would be read as the operand that is missing before it. */
+  let could_fill = (acc: Segment.t, t: Tile.t): bool =>
+    !ends_in_operand(acc)
+    && Tile.has_end(Left, t)
+    && (
+      Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
+      || has_mold(~infix=false, t)
+    );
+  let newlines = (~on_one_line=on_one_line, ~blank, ()): Segment.t =>
+    on_one_line
+      ? [Secondary(mk_space(Id.mk()))]
+      : List.init(blank ? 2 : 1, ~f=_ =>
+          Piece.Secondary(mk_newline(Id.mk()))
         );
+  /* The next piece of a hole goes on a line of its own. The operator hole
+     between the two ends the line: before the piece, it would indent it. */
+  let hole_ends_line = (acc: Segment.t, hole: Piece.t, rest: Segment.t) => (
+    newlines(~blank=false, ()) @ [hole, ...acc],
+    List.drop_while(rest, ~f=Piece.is_secondary),
+  );
+  /* Whether a form lacks its last delimiter. What would be inside of it stands
+     after it. */
+  let is_unfinished = (seg: Segment.t): bool =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => !Tile.has_end(Right, t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  /* What follows a form that is read as ending here only for the line break:
+     the next piece of a hole keeps it. */
+  let after_unclear_end = (acc: Segment.t, rest: Segment.t) =>
+    switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+    | [Grout({ shape: Concave, _ }) as g, ...next] when !is_exact =>
+      hole_ends_line(acc, g, next)
+    | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => (acc, rest)
+    };
+  let is_added = (t: Tile.t): bool =>
+    Poly.equal(t.form, Compound(Parens))
+    && Option.exists(written, ~f=written => !Id.Set.mem(written, t.id));
+  let can_be_item = (acc: Segment.t): bool =>
+    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
+    | None => true
+    | Some(Tile(t)) => Tile.is_semi(t)
+    | Some(Grout(_) | Projector(_) | Secondary(_)) => false
+    };
+  /* Whether a piece, once the delimiters that its term lacks are out, lacks its
+     first or last one, or leaves such a piece outside of those that it has.
+     [is_item]: it stands where an item of a module can (see is_unclosed).
+     A closing bracket without its opening one, right inside of a form, closes
+     what is around the form: `1 * fun ) -> 1`. */
+  let lacks_start = (p: Piece.t): bool =>
+    switch (p) {
+    | Tile(t) =>
+      switch (Id.Map.find(masks, t.id)) {
+      | Some({ present: [first, ..._], _ }) => first > 0
+      | Some({ present: [], _ })
+      | None => false
+      }
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let rec lacks_end = (~is_item: bool, p: Piece.t): bool =>
+    switch (p) {
+    | Tile(t) =>
+      let any_lacks_end =
+        List.exists(~f=List.exists(~f=lacks_end(~is_item)));
+      List.exists(t.children, ~f=List.exists(~f=lacks_start))
+      || (
+        switch (Id.Map.find(masks, t.id)) {
+        | None => is_added(t) && any_lacks_end(t.children)
+        | Some({ present: [], _ }) => any_lacks_end(t.children)
+        | Some({ present: [first, ..._] as shards, _ }) =>
+          let t = {
+            ...t,
+            shards,
+          };
+          first > 0
+          || (is_item ? is_unclosed(t) : !Tile.has_end(Right, t))
+          || any_lacks_end(List.drop(t.children, List.last_exn(shards)));
+        }
+      );
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  /* Whether the user began a line with the first piece, which may stand in
+     parentheses that are not theirs. */
+  let rec starts_line = seg =>
+    switch (
+      Segment.next_content(~skip=Segment.skip_secondary_and_grout, seg, 0)
+    ) {
+    | Some((_, Tile({ children: [child, ..._], _ } as t)))
+        when is_added(t) =>
+      starts_line(child)
+    | Some((_, p)) => Id.Set.mem(line_starts, Piece.id(p))
+    | None => false
+    };
+  let can_clip = t =>
+    CanonicalCompletion.clippable_sort(snd(Tile.nibs(t)).sort);
   /* What follows a form whose last delimiter is missing: the form's last
      operand, if it takes one there, or else another piece of the hole that
-     the form is in. Either starts the next line, or it would be read before
+     the form is in. Usually it starts the next line, or it would be read before
      that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
-     `then`. A line that would go on with the form for all that is kept from it
-     by a blank one: `+ 2`, a `(2)`, which an operand before it would be applied
-     to, or the `i` of a missing `in`. */
+     `then`. */
   let after_missing_end =
       (
         acc: Segment.t,
@@ -5302,26 +5930,11 @@ let rec strip_synthesized_shards =
         rest: Segment.t,
       ) => {
     let (space, next) = List.split_while(rest, ~f=Piece.is_secondary);
-    let goes_on = (next: Segment.t): bool =>
-      switch (next) {
-      /* the `;` after an item of a module or a signature ends the item */
-      | [Tile({ sort: Mod | Sig, _ } as t), ..._] when Tile.is_semi(t) =>
-        false
-      | _ when CanonicalCompletion.continuation_line([form], next) => true
-      | [Tile(t), ..._] =>
-        List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
-          !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
-        )
-      | [Grout(_) | Secondary(_) | Projector(_), ..._]
-      | [] => false
-      };
-    let on_next_line = (next: Segment.t) => {
-      let newlines =
-        List.init(goes_on(next) ? 2 : 1, ~f=_ =>
-          Piece.Secondary(mk_newline(Id.mk()))
-        );
-      (newlines @ acc, next);
-    };
+    let goes_on = goes_on([form]);
+    let on_next_line = (~blank, next: Segment.t) => (
+      newlines(~blank, ()) @ acc,
+      next,
+    );
     switch (next) {
     | [p, ...rest] when takes_operand && is_implied_hole(p) =>
       is_exact
@@ -5329,7 +5942,9 @@ let rec strip_synthesized_shards =
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (space, []) => (acc, space)
-          | (_, rest) when goes_on(rest) => on_next_line(rest)
+          | (_, rest) when goes_on(rest) => on_next_line(~blank=true, rest)
+          | (_, [Grout({ shape: Concave, _ }) as g, ...rest]) =>
+            hole_ends_line(acc, g, rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -5343,14 +5958,42 @@ let rec strip_synthesized_shards =
     | _ when is_exact || has_prefix => (acc, rest)
     /* the space before the next delimiter around the form: `debug (x in 1` */
     | [] => (acc, rest)
-    | [_, ..._] when takes_operand => on_next_line(next)
-    | [Grout({ shape: Concave, _ }) as g, ...rest] => (
-        /* the hole ends the line: before the operand, it would indent it */
-        [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
-        List.drop_while(rest, ~f=Piece.is_secondary),
+    /* The reader can end a pattern or type at a change of sort. Keep an
+       unfinished operand on its original line so completion sees the whole
+       run together, as in `fun A [x.a`. With several delimiters still to
+       place after an operand, a break distinguishes their slots. */
+    | [_, ..._]
+        when
+          can_clip(form)
+          && (
+            !ends_in_operand(acc)
+            || takes_operand
+            && Tile.r_shard(form)
+            + 2 == Tile.arity(form)
+          )
+          && !starts_line(next)
+          && !Id.Set.mem(line_ends, form.id)
+          && List.exists(next, ~f=lacks_end(~is_item=false)) => (
+        acc,
+        without_line_break(rest),
       )
-    /* the form is the operand of what follows, which cannot start a line but
-       goes on the one before (CanonicalCompletion, PARTITION) */
+    | [_, ..._] when takes_operand =>
+      on_next_line(~blank=goes_on(next), next)
+    | [Grout({ shape: Concave, _ }) as g, ...rest] =>
+      hole_ends_line(acc, g, rest)
+    | [Tile(t), ..._] when on_one_line && could_fill(acc, t) => (
+        newlines(~on_one_line=false, ~blank=false, ()) @ acc,
+        next,
+      )
+    /* An operator that the form's sort has too can continue the last child
+       across a single newline, and so would the `;` after an item. Any other
+       is already apart from it, as in `1:(a > b`. */
+    | [Tile(t), ..._]
+        when
+          ends_item(t)
+          || has_mold(~sort=form.sort, ~infix=true, t)
+          && goes_on(next) =>
+      on_next_line(~blank=true, next)
     | [
         Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
         ..._,
@@ -5360,13 +6003,86 @@ let rec strip_synthesized_shards =
       )
     };
   };
+  /* Parentheses after another piece, or after the operand that a missing
+     delimiter ends, make a call of the two. */
+  let follows_a_piece = (acc: Segment.t): bool =>
+    switch (List.find(acc, ~f=p => !Piece.is_secondary(p))) {
+    | Some(Grout({ shape: Concave, _ })) => true
+    | Some(
+        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
+      )
+    | None => false
+    };
+  /* Those around an unfinished form go later (go), once its line is known. */
+  let without_call = (rest: Segment.t): Segment.t =>
+    switch (List.split_while(rest, ~f=Piece.is_secondary)) {
+    | (space, [Tile({ children: [child], _ } as t), ...rest])
+        when
+          is_added(t)
+          && List.exists(child, ~f=(p: Piece.t) =>
+               switch (p) {
+               | Tile(t) =>
+                 Tile.is_comma(t) || Tile.has_label_of(t, TupleLabeled)
+               | Grout({ shape: Concave, _ }) => true
+               | Grout({ shape: Convex, _ })
+               | Secondary(_)
+               | Projector(_) => false
+               }
+             )
+          && !List.exists(child, ~f=lacks_end(~is_item=false)) =>
+      space @ (is_exact ? List.append(child, rest) : spaced(child, rest))
+    | _ => rest
+    };
   let rec go = (acc: Segment.t, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
+    /* What follows the parentheses then follows what is in them. */
+    | [Tile({ children: [child], _ } as t), ...rest]
+        when
+          is_added(t)
+          && (
+            follows_a_piece(acc)
+            || List.exists(child, ~f=lacks_end(~is_item=can_be_item(acc)))
+          ) =>
+      let inside = is_exact ? List.append(child, rest) : spaced(child, rest);
+      switch (acc) {
+      | [last, ...before] => go(before, spaced([last], inside))
+      | [] => go([], inside)
+      };
     | [Tile(t), ...rest] =>
-      let children =
-        List.map(
-          ~f=strip_synthesized_shards(~secondary, ~written_holes, masks),
+      let children = (~flattened_definition, ~is_outside) =>
+        List.mapi(
+          ~f=
+            (i, child) => {
+              let stripped =
+                strip_synthesized_shards(
+                  ~flattened_definition=flattened_definition && i == 1,
+                  ~on_one_line=is_outside(i),
+                  ~secondary,
+                  ~written,
+                  ~written_holes,
+                  ~line_starts,
+                  ~line_ends,
+                  masks,
+                  child,
+                );
+              /* Removing an opener can expose a word where a `(` needed
+                 no space. Recheck the spacing against the delimiters
+                 that stay, lest `theorem x ) = 1 in 2` print `theoremx)`. */
+              is_exact
+              || is_outside(i)
+              || String.equal(
+                   Segment.first_string(child),
+                   Segment.first_string(stripped),
+                 )
+                ? stripped
+                : pad_child(
+                    ~left_sort=Tile.mold(t).out,
+                    Tile.token(t, i),
+                    stripped,
+                    Tile.token(t, i + 1),
+                  );
+            },
           t.children,
         );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
@@ -5377,17 +6093,23 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
+      /* No `;` between two items: there is a hole again. */
+      | Some({ present: [], _ }) when Tile.is_semi(t) =>
+        go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */
-        go(
-          List.fold_left(children, ~init=acc, ~f=(acc, child) =>
+        let acc =
+          List.fold_left(
+            children(~flattened_definition=false, ~is_outside=_ => false),
+            ~init=acc,
+            ~f=(acc, child) =>
             is_exact
               ? List.rev_append(child, acc)
               : append_spaced(~secondary, acc, trim(child))
-          ),
-          rest,
-        )
+          );
+        let (acc, rest) = after_unclear_end(acc, rest);
+        go(acc, rest);
       | Some({ present: orig, prefixes })
           when orig != t.shards && is_subsequence(orig, t.shards) =>
         /* General mask (prefix = trailing completion, suffix = leading,
@@ -5427,23 +6149,72 @@ let rec strip_synthesized_shards =
               }
             )
           };
+        let first = List.hd_exn(orig);
+        let last = List.last_exn(orig);
         let present = j => List.mem(orig, j, ~equal=Int.equal);
         let last_shard = List.length(t.shards) - 1;
+        let rest = present(last_shard) ? rest : without_call(rest);
+        let children =
+          children(
+            ~flattened_definition=
+              Tile.is_definition_form(t) && !present(last_shard),
+            ~is_outside=i =>
+            i < first || i >= last
+          );
+        /* A nested definition loses its line break before the body when
+           the outer definition lacks `in`. Keep the missing type in its
+           slot or completion gives the body to the outer definition. */
+        let keep_type =
+          flattened_definition
+          && !is_exact
+          && Tile.has_label_of(t, TypeAlias)
+          && !present(last_shard)
+          && Option.exists(
+               List.find(rest, ~f=p => !Piece.is_secondary(p)), ~f=p =>
+               !is_implied_hole(p)
+             );
         /* Child i, between shards i and i+1: as printed between the two,
-           else as what is left of it. */
+           else as what is left of it. An implied hole has no spelling
+           at a missing boundary, even if its first delimiter is present. */
         let child = i => {
+          /* Parentheses that the printer put around an operand would, right
+             after the one before it, make a call of the two. */
           let c = List.nth_exn(children, i);
+          let c =
+            switch (List.filter(c, ~f=p => !Piece.is_secondary(p))) {
+            | [Tile({ children: [c], _ } as t)]
+                when !present(i) && is_added(t) => c
+            | _ => c
+            };
           present(i) && present(i + 1)
-            ? c : present(i) ? trim(c) : operand(c);
+            ? c
+            : i == 1 && keep_type
+                ? trim(c) : operand(~after_delimiter=i > first, c);
         };
         let join = List.fold_left(~f=spaced, ~init=[]);
+        /* `let (`, a line break and `y in 1`: without the `=` only the break
+           keeps the `y` out of the pattern's open parenthesis. */
+        let after_child = i =>
+          switch (tok(i + 1)) {
+          | []
+              when
+                !is_exact
+                && is_unfinished(child(i))
+                && !List.is_empty(child(i + 1)) => [
+              Piece.Secondary(mk_newline(Id.mk())),
+            ]
+          | prefix => prefix
+          };
         /* children a..b-1 with prefix tokens at interior dropped-
            shard boundaries; ~end_tok also emits the token for
            shard b (used past the last kept shard) */
         let span = (~end_tok, a: int, b: int): list(Piece.t) =>
           List.range(a, b)
           |> List.concat_map(~f=i =>
-               [child(i), i + 1 < b || end_tok ? tok(i + 1) : []]
+               [
+                 child(i),
+                 end_tok ? tok(i + 1) : i + 1 < b ? after_child(i) : [],
+               ]
              )
           |> join;
         /* spaced from the delimiters on both sides, as mk_form does */
@@ -5456,15 +6227,11 @@ let rec strip_synthesized_shards =
                 span(~end_tok=false, a, b),
                 Tile.token(t, b),
               );
-        let first = List.hd_exn(orig);
-        let last = List.last_exn(orig);
         let before =
           List.range(0, first)
           |> List.concat_map(~f=i => [tok(i), child(i)])
-          |> join
-          |> on_one_line;
-        let after =
-          span(~end_tok=true, last, List.length(children)) |> on_one_line;
+          |> join;
+        let after = span(~end_tok=true, last, List.length(children));
         let rec kept_slots = m =>
           switch (m) {
           | [a, b, ...rest] => [slot(a, b), ...kept_slots([b, ...rest])]
@@ -5476,36 +6243,89 @@ let rec strip_synthesized_shards =
           shards: orig,
           children: kept_slots(orig),
         };
+        /* Where the form is read around one before its first delimiter that
+           lacks its closing one, or all that would follow it, a blank line has
+           ended that one: `case`, `)`. */
+        let is_cut = (i, p: Piece.t): bool =>
+          switch (p) {
+          | Tile(t) =>
+            !Tile.has_end(Right, t)
+            && (
+              i == 0
+              || Nib.Shape.equal(snd(Tile.mold(t).nibs).shape, Convex)
+            )
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false
+          };
+        let before =
+          !is_exact && List.existsi(last_line(List.rev(before)), ~f=is_cut)
+            ? before @ newlines(~blank=true, ()) : before;
         let emitted = join([before, [Piece.Tile(kept_tile)], after]);
         let acc =
           if (is_exact || first == 0) {
             List.rev_append(emitted, acc);
-          } else if (Tile.has_label(t, Token.tuple_lbl)
+          } else if (Token.is_opening_bracket(Tile.token(t, 0))
                      && !List.is_empty(acc)) {
             /* Start the partition where the reader supplied the opening
-               paren. On one line the closer can also take the preceding
-               operand or function: x) and y) on successive lines. */
-            List.rev_append(
-              emitted,
-              [
-                Piece.Secondary(mk_newline(Id.mk())),
-                ...List.drop_while(acc, ~f=Piece.is_secondary),
-              ],
-            );
+               delimiter. On one line the closer can also take the preceding
+               operand or function: x) and y) on successive lines. A line that
+               starts with the closer goes on with an unfinished form above. */
+            let above = List.drop_while(acc, ~f=Piece.is_secondary);
+            let unfinished = Segment.incomplete_tiles(last_line(above));
+            let on_next_line = above => {
+              let blank =
+                !List.is_empty(unfinished) && goes_on(unfinished, emitted);
+              List.rev_append(emitted, newlines(~blank, ()) @ above);
+            };
+            switch (above) {
+            /* A definition at the start of a line keeps a closer below
+               from taking what came before it (CanonicalCompletion). */
+            | [prefix, ...earlier] when is_compound_prefix(prefix) =>
+              let earlier = List.drop_while(earlier, ~f=Piece.is_secondary);
+              let earlier =
+                List.exists(earlier, ~f=p =>
+                  !Segment.skip_secondary_and_grout(p)
+                )
+                  ? newlines(~blank=false, ()) @ earlier : earlier;
+              on_next_line([prefix, ...earlier]);
+            /* A pending operator or a junction at the end of a type
+               already bounds the span of the closer. */
+            | [Tile(last), ..._]
+                when Tile.is_complete(last) && !ends_in_operand(above) =>
+              append_spaced(~secondary, above, emitted)
+            | [Tile(_), Grout({ shape: Concave, _ }), ..._]
+                when
+                  List.is_empty(before)
+                  && List.exists(unfinished, ~f=can_clip) =>
+              append_spaced(~secondary, above, emitted)
+            | _ => on_next_line(above)
+            };
           } else {
             append_spaced(~secondary, acc, emitted);
           };
+        let takes_operand =
+          switch (snd(Tile.shapes(t))) {
+          | Concave(_) => true
+          | Convex => false
+          };
+        /* A closing bracket around an unfinished form needs its line break
+           (`use a b)`). A final operand belongs on the same line as its form
+           or it would be read apart from it (`if x else 1`, with `x]` below). */
+        let closes_unfinished = first > 0 && is_unfinished(before);
         let (acc, rest) =
           present(last_shard)
-            ? (acc, rest)
+            ? closes_unfinished
+                ? after_unclear_end(acc, rest)
+                : (
+                  acc,
+                  !is_exact && takes_operand
+                    ? without_line_break(rest) : rest,
+                )
             : after_missing_end(
                 acc,
                 ~form=kept_tile,
-                ~takes_operand=
-                  switch (snd(Tile.shapes(t))) {
-                  | Concave(_) => true
-                  | Convex => false
-                  },
+                ~takes_operand,
                 ~has_prefix=!List.is_empty(tok(last_shard)),
                 rest,
               );
@@ -5517,7 +6337,8 @@ let rec strip_synthesized_shards =
           [
             Piece.Tile({
               ...t,
-              children,
+              children:
+                children(~flattened_definition=false, ~is_outside=_ => false),
             }),
             ...acc,
           ],
@@ -5540,6 +6361,7 @@ let sort_of_any: Any.t => Sort.t =
   | Rul(_) => Rul
   | Mod(_) => Mod
   | Sig(_) => Sig
+  | Hyp(_) => Hyp
   | MPat(_) => MPat
   | Label(_) => Label
   /* a derivation prints with the molds it has */
@@ -5556,48 +6378,121 @@ let finish =
       seg: Segment.t,
     )
     : Segment.t => {
+  let ids = lazy(Option.map(written, ~f=collect_ids));
+  let added = (t: Tile.t) =>
+    t.form == Compound(Parens)
+    && Option.exists(Lazy.force(ids), ~f=ids => !Id.Set.mem(ids, t.id));
   let (masks, has_pieces) = shard_masks_and_pieces(any);
   let seg =
     if (Id.Map.is_empty(masks)) {
       seg;
     } else {
+      let written = Lazy.force(ids);
+      let (written_holes, line_starts, line_ends) = written_layout(any);
       let seg =
         strip_synthesized_shards(
           ~secondary=settings.secondary,
-          ~written_holes=collect_written_holes(any),
+          ~written,
+          ~written_holes,
+          ~line_starts,
+          ~line_ends,
           masks,
           seg,
         );
       switch (written) {
       | None => seg
-      | Some(written) =>
-        drop_crossed_parens(
-          ~secondary=settings.secondary,
-          ~written=collect_ids(written),
-          seg,
-        )
+      | Some(_) =>
+        drop_crossed_parens(~secondary=settings.secondary, ~added, seg)
       };
     };
   let sort = sort_of_any(any);
+  let regrout = Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()));
   if (Id.Map.is_empty(masks)) {
     /* An operator that does not fit where it stands, such as one that is a
        whole term, needs grout for MakeTerm to read it. Run regrout inside
        heeding_grout so printed (concave, convex) grout pairs in a hole
        holding an empty hole or unknown type are not cancelled out. */
     heeding_grout(
-      seg =>
-        (has_pieces ? remold_printed(sort, seg) : seg)
-        |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+      ~added=?has_pieces ? Some(added) : None,
+      seg => (has_pieces ? remold_printed(sort, seg) : seg) |> regrout,
       seg,
     );
   } else {
-    /* CanonicalCompletion reads such a text, and adds that itself. */
-    heeding_grout(
-      remold_printed(sort),
-      seg,
-    );
+    /* An unfinished text keeps the molds that it has when it is typed, and
+       between two operands the grout. By that CanonicalCompletion tells where
+       a missing delimiter goes: the `in` of `let x = 1 x`. A hole that a
+       completed form had goes with its delimiter (`if 2 then type u = a ; x`),
+       and one that would stand for a missing operand is not added: nobody wrote
+       it, and as a `?` it would join the word before it (`typfun`). */
+    let printed = ref(Id.Set.empty);
+    let _: Segment.t =
+      Segment.map_deep(
+        List.map(~f=(p: Piece.t) => {
+          switch (p) {
+          | Grout({ shape: Convex, id, _ }) =>
+            printed := Id.Set.add(printed^, id)
+          /* Regrouting can turn this into a hole for an operand, with the
+             same id. */
+          | Grout({ shape: Concave, _ })
+          | Tile(_)
+          | Secondary(_)
+          | Projector(_) => ()
+          };
+          p;
+        }),
+        seg,
+      );
+    seg
+    |> heeding_grout(remold_printed(sort))
+    |> regrout
+    |> Segment.map_deep(
+         List.filter(~f=(p: Piece.t) =>
+           switch (p) {
+           | Grout({ shape: Convex, id, _ }) => Id.Set.mem(printed^, id)
+           | Grout({ shape: Concave, _ })
+           | Tile(_)
+           | Secondary(_)
+           | Projector(_) => true
+           }
+         ),
+       );
   };
 };
+
+/* Printed as text, an unfinished term has no holes that nobody wrote (finish).
+   An editor needs one wherever an operand is missing: Skel.mk fails without.
+   That includes what a projector stands for, such as the folded body of a
+   function, which regrouting leaves alone. */
+let rec with_operand_holes = (seg: Segment.t): Segment.t =>
+  seg
+  |> heeding_grout(
+       Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+     )
+  |> Segment.map_deep(
+       List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Projector(pr) =>
+           Piece.Projector({
+             ...pr,
+             syntax: piece_with_operand_holes(pr.syntax),
+           })
+         | Grout(_)
+         | Secondary(_)
+         | Tile(_) => p
+         }
+       ),
+     )
+and piece_with_operand_holes = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile(t) => Tile(Tile.map_children(with_operand_holes, t))
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: piece_with_operand_holes(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
 
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during
@@ -5660,15 +6555,22 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+/* Whether a literal has a spelling of its own that does not print: its value is
+   printed instead. */
+let hides_spelling = (~settings: Settings.t, ann: IdTagged.IdTag.t) =>
+  !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
+
 /* A probe may try several short prefixes. Complete data has no binders to
    rename, types to cut, wrappers to hide, missing shards or grout to repair.
    Inspect it once instead of rebuilding the tree in each of those passes.
    Always let the regular printer parenthesize it and assign distinct ids. */
-let rec complete_data = (e: Exp.t) =>
+let rec complete_data = (~settings: Settings.t, e: Exp.t) => {
+  let complete_data = complete_data(~settings);
   List.is_empty(e.annotation.incomplete)
   && (
     switch (e.term) {
-    | Atom(_)
+    /* A spelling that does not print has to be taken off first. */
+    | Atom(_) => !hides_spelling(~settings, e.annotation)
     | Var(_) => true
     | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
@@ -5693,11 +6595,18 @@ let rec complete_data = (e: Exp.t) =>
     | _ => false
     }
   );
+};
 
 let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
+  /* Likewise a literal's own spelling, when it is the value that is printed:
+     a `-0` shown as `0` groups as `0` does. */
+  let without_spelling = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    lexeme: None,
+  };
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
     switch (e.term) {
@@ -5706,6 +6615,10 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
+    | Atom(_) when hides_spelling(~settings, e.annotation) => {
+        ...e,
+        annotation: without_spelling(e.annotation),
+      }
     | Fun(p, body, Some(_), name) when hidden_asc => {
         ...e,
         term: Fun(p, body, None, name),
@@ -5721,16 +6634,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
       };
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          settings.hide_fixpoints
-          && Pat.fast_equal(
-               StaticsBase.without_inserted_casts(p),
-               StaticsBase.without_inserted_casts(bound),
-             ) => {
-        ...e,
-        term: Let(p, def, body),
-      }
+    | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
@@ -5751,7 +6655,6 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | TypFun(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -5776,25 +6679,32 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | ModuleExp(_) => e
     };
   };
-  let f_pat = (continue: Pat.t => Pat.t, p: Pat.t) => {
+  let f_pat = (~hide, continue: Pat.t => Pat.t, p: Pat.t) => {
     let p = continue(p);
     switch (p.term) {
-    | Asc(x, _) when hidden_asc => x
+    | Asc(x, _) when hide => x
+    | Atom(_) when hides_spelling(~settings, p.annotation) => {
+        ...p,
+        annotation: without_spelling(p.annotation),
+      }
     /* every other form prints as itself */
     | _ => p
     };
   };
-  let rec f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+  /* Hiding the ascription in a misplaced pattern would turn `t : Int`
+     into a valid theorem name and lose the tile carrying the error. */
+  let name_pat = f_pat(~hide=false);
+  let f_pat = f_pat(~hide=hidden_asc);
+  let rec f_hyp = (_, h) =>
+    Hyp.map_term(~f_pat=name_pat, ~f_exp=inner_exp, ~f_typ=inner_typ, h)
+  and inner_exp = (_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, e)
+  and inner_typ = (_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, t)
+  and f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
     /* The types its pattern ascribes are the item's own (see
        parenthesize_sig_item), so f_pat is not for that pattern. What is in
        these types is as in any other. */
-    | SigLet(_) =>
-      Sig.map_term(
-        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
-        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
-        item,
-      )
+    | SigLet(_) => Sig.map_term(~f_exp=inner_exp, ~f_typ=inner_typ, item)
     | SigModule(_)
     | SigType(_)
     | Invalid(_)
@@ -5808,7 +6718,7 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
      place by place. */
   (settings.cut_types ? Any.with_types_cut(any) : any)
   |> Any.written_apart
-  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
 };
 
 let any_to_segment =
@@ -5820,7 +6730,7 @@ let any_to_segment =
           settings.inline
           && settings.secondary == AutoFormat
           && !settings.project_tables =>
-      complete_data(x)
+      complete_data(~settings, x)
     /* Only closed data expressions get the shortcut. */
     | _ => false
     };

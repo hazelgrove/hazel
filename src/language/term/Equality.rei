@@ -67,3 +67,5 @@ let syntactic_with_annotations: equality;
    holds on to its answers. */
 let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;
+/* Whether the type is a sum written with a plus before its first entry. */
+let has_leading_plus: Typ.t => bool;

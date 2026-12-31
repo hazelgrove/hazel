@@ -21,10 +21,8 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
-  /* Types in error messages show outermost implicit `poly` quantifiers so
-     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
-     matching `CursorInspector.core_mark_err_view`. So do they the types in a
-     proposition, which can be all that two `proof_of` types differ in. */
+  /* An outermost implicit `poly` is left out before a type is printed
+     (typ_among). */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
@@ -38,69 +36,120 @@ module Print = {
     let settings = {
       ...settings,
       show_ascriptions: true,
+      show_filters: true,
+      hide_fixpoints: false,
+      fold_fn_bodies: `NoFold,
       parenthesization: Structural,
     };
     term |> ExpToSegment.any_to_segment(~settings) |> seg(~holes="");
   };
 
-  /* [ty], shown among other types as [show] says (see Typ.show_vars_in): a
-     type variable's tag follows its name, as `T~3f2` or `T'`. Types in
+  /* [ty], shown in [ctx] among other types, [together] (see Typ.show_vars_in):
+     a type variable's tag follows its name, as `T~3f2` or `T'`. Types in
      messages go through the editor's own type printer (parenthesized
-     tuples, etc.); an unknown type or type hole is shown as "?". */
-  let typ_among =
-      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
-    let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
-    let tagged: ZipperBase.MapPiece.updater =
-      fun
-      | Tile(t) as piece =>
-        switch (Id.Map.find(shown, t.id)) {
-        | Some({ written, tag: Some(tag), _ }) =>
-          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
-          [
-            Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          ];
-        | Some({ tag: None, _ })
-        | None => [piece]
-        }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    /* A function in a proposition is in a projector, which the tags are not
-       looked for in. */
-    segment
-    |> remove_projectors
-    |> ZipperBase.MapPiece.of_segment(tagged)
-    |> seg(~holes="?");
+     tuples, etc.); an unknown type or type hole is shown as "?". What shows of
+     each type, [shown_type] gives. Given [ctx] and [together], it reads those
+     types once for all that it then shows. */
+  let typ_with =
+      (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
+      : (Typ.t => string) => {
+    let show = Typ.show_vars_in(~ctx, List.map(together, ~f=shown_type));
+    ty => {
+      let (segment, shown) =
+        TypToSegment.typ_to_segment_shown(
+          ~settings=typ_settings,
+          ~show,
+          shown_type(ty),
+        );
+      let tagged: ZipperBase.MapPiece.updater =
+        fun
+        | Tile(t) as piece =>
+          switch (Id.Map.find(shown, t.id)) {
+          | Some({ written, tag: Some(tag), _ }) =>
+            let (form, sort) =
+              Form.classify_label(t.sort, [written ++ tag]);
+            [
+              Tile({
+                ...t,
+                form,
+                sort,
+              }),
+            ];
+          | Some({ tag: None, _ })
+          | None => [piece]
+          }
+        | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+      /* A function in a proposition is in a projector, which the tags are not
+         looked for in. */
+      segment
+      |> remove_projectors
+      |> ZipperBase.MapPiece.of_segment(tagged)
+      |> seg(~holes="?");
+    };
   };
 
-  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
-    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
-  let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
+  let reads_alike = (ctx: Ctx.t, together: list(Typ.t)): bool => {
+    let has_implicit_poly = ty =>
+      Option.is_some(
+        ImplicitQuantification.split_implicit_poly(Typ.as_displayed(ty)),
+      );
+    /* [of_constructor]: also without a written `poly`. */
+    let alike = (~of_constructor) => {
+      let shown_type =
+        ImplicitQuantification.shown_type(~of_constructor, ctx);
+      let text = typ_with(~shown_type, ctx, together);
+      let read = Hashtbl.create((module String));
+      List.exists(
+        together,
+        ~f=ty => {
+          let ty' = Hashtbl.find_or_add(read, text(ty), ~default=() => ty);
+          !phys_equal(ty, ty')
+          && !
+               Typ.fast_equal(
+                 Typ.normalize(ctx, ty),
+                 Typ.normalize(ctx, ty'),
+               );
+        },
+      );
+    };
+    List.exists(together, ~f=has_implicit_poly)
+    && (alike(~of_constructor=false) || alike(~of_constructor=true));
+  };
+
+  /* An outermost `poly` that nobody wrote is left out, as in the inspector,
+     unless the types would read alike. */
+  let typ_among = (ctx: Ctx.t, together: list(Typ.t)): (Typ.t => string) => {
+    let shown_type =
+      reads_alike(ctx, together)
+        ? Fn.id : ImplicitQuantification.shown_type(ctx);
+    typ_with(~shown_type, ctx, together);
+  };
+
+  let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
+  let typ = typ_in(Ctx.empty);
 };
 
 let prn = sprintf;
 
-let string_of_label_parts =
-    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+let string_of_parts = (ctx: Ctx.t, parts: list(Message.part)): string =>
   parts
   |> List.map(
        ~f=
          fun
-         | LabeledTupleStaticsHelpers.Text(s) => s
-         | Label(l) => Token.quote_label_when_necessary(l),
+         | Message.Text(s)
+         | Code(s) => s
+         | Label(l) => Token.quote_label_when_necessary(l)
+         | Typ(ty) => Print.typ_in(ctx, ty),
      )
   |> String.concat(~sep="");
 
-/* The message, saying also that a label is at fault where the types it shows
-   do not tell */
-let with_hidden_label =
+/* The message, saying also what is at fault where the types it shows do not
+   tell */
+let with_unsaid =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
   switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
-  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
+  | Some(parts) => message ++ "; " ++ string_of_parts(ctx, parts)
   | None => message
   };
 
@@ -116,15 +165,15 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(parts) => string_of_label_parts(parts)
+  | Some(parts) => string_of_parts(ctx, parts)
   | None =>
-    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+    let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
-      Print.typ_among(shown, ana),
-      Print.typ_among(shown, syn),
+      typ(ana),
+      typ(syn),
     )
-    |> with_hidden_label(ctx, ~ana, [syn]);
+    |> with_unsaid(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
@@ -148,6 +197,8 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | ExpectedSignatureName => "Expected a variable name in a signature"
+  | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -164,10 +215,10 @@ let core_mark_string =
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      List.map(~f=Print.typ_among(ctx, tys), tys)
       |> String.concat(~sep=", "),
     )
-    |> with_hidden_label(ctx, tys);
+    |> with_unsaid(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -192,7 +243,6 @@ let core_mark_string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
@@ -206,6 +256,7 @@ let core_mark_string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -216,7 +267,7 @@ let core_mark_string =
   };
 };
 
-let drv_error: DrvInfo.error => string =
+let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
   fun
   | DrvInfo.BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | DrvInfo.MultiHole => "Multiple holes in term"
@@ -225,7 +276,7 @@ let drv_error: DrvInfo.error => string =
     prn(
       "Expecting variable to have a derivation sort %s but got %s",
       DrvSort.to_string(expect),
-      Print.typ(actual),
+      Print.typ_in(ctx, actual),
     )
   | DrvInfo.NoJoin(expect, actuals) =>
     prn(
@@ -282,11 +333,6 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
-    )
   | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -308,6 +354,7 @@ let exp_mark_to_string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -316,7 +363,9 @@ let exp_mark_to_string =
   | TPatParamNotAtAliasHead(_) => "(internal)"
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
+  | ExpectedTheoremName
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -328,17 +377,20 @@ let exp_mark_to_string =
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
   | ExpectationMismatch({ ana, syn, _ }) =>
-    let example =
+    switch (
       Option.bind(term, ~f=term =>
-        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
-      );
-    common_from_core()
-    ++ (
-      switch (example) {
-      | Some(example) => "; apply it to type arguments, e.g. " ++ example
-      | None => ""
-      }
-    );
+        ImplicitQuantification.type_arguments_message(
+          ctx,
+          term,
+          ~with_subject=true,
+          ~ana,
+          ~syn,
+        )
+      )
+    ) {
+    | Some(parts) => string_of_parts(ctx, parts)
+    | None => common_from_core()
+    }
   };
 };
 
@@ -379,6 +431,8 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
+  | TypEntryDependsOnItself(ty) =>
+    prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ_in(ctx, ty))
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
@@ -419,7 +473,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -433,6 +486,8 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => "(static error)"
@@ -460,7 +515,6 @@ let tpat_mark_string: Mark.t => string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadToken(_)
@@ -476,6 +530,7 @@ let tpat_mark_string: Mark.t => string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -486,6 +541,8 @@ let tpat_mark_string: Mark.t => string =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";
@@ -494,12 +551,14 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
   | InfoDrv(drv) =>
     switch (DrvInfo.error_of(drv)) {
-    | Some(err) => drv_error(err)
+    | Some(err) => drv_error(drv.ctx, err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
+  | InfoExp({ ana, cls, user_term, _ } as exp) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
+    | Some(m) =>
+      let ctx = Info.ctx_of_mark(exp, m);
+      exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m);
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>
@@ -531,7 +590,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
-  /* So has a module's name. */
+  /* Likewise a module name, a fact's name or signature item. */
+  | InfoSig({ ctx, cls, _ })
+  | InfoHyp({ ctx, cls, _ })
   | InfoMPat({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(m) =>
@@ -539,7 +600,6 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | None => "(static error)"
     }
   | InfoMod(_)
-  | InfoSig(_)
   | Secondary(_) => "(static error)"
   };
 
@@ -564,6 +624,7 @@ let term_string_of: Info.t => string =
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
+  | InfoHyp({ user_term, _ }) => Print.term(Hyp(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

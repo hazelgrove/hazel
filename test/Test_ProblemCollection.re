@@ -813,7 +813,7 @@ let parens_list_the_marked_term = () =>
 
 /* ---------- Mark.is_syntax_error ----------
 
-   Exp and Pat ask whether the highest-ranked mark is a bad token or a
+   Exp, Pat, Label, Sig and MPat ask whether the top mark is a bad token or a
    multihole, so a higher-ranked static mark or a TypParseFailure hides
    them. Typ asks whether any mark is a bad token or a type parse failure,
    and does not count IsMulti. Every other sort never reports one. */
@@ -833,7 +833,7 @@ let check_syntax_error =
     Mark.is_syntax_error(sort, marks),
   );
 
-let exp_pat_syntax_error = (sort: Language.Sort.t, ()) => {
+let highest_decides = (sort: Language.Sort.t, ()) => {
   check_syntax_error(sort, [], false);
   check_syntax_error(sort, [BadToken("?")], true);
   check_syntax_error(sort, [IsMulti], true);
@@ -873,14 +873,15 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod],
   );
 
 let is_syntax_error_cases = [
-  test_case("Syntax errors as items of a module", `Quick, () =>
+  test_case("Syntax errors in modules and signatures", `Quick, () =>
     List.iter(
       ~f=syntax_error_as_module_item,
       [
+        ("type S = { _ } in ()", "Invalid signature"),
         ("{ let x = 1 1abc }", "Invalid expression"),
         ("{ let x = 1 1 @@ 2 }", "Broken expression"),
         ("{ let x = 1; 1 @@ 2 }", "Broken expression"),
@@ -888,8 +889,17 @@ let is_syntax_error_cases = [
       ],
     )
   ),
-  test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
-  test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
+  test_case(
+    "A wildcard is valid syntax but cannot name a signature field",
+    `Quick,
+    () => {
+      let (_, problems) = from_string_exn("type S = { let _ : Int } in ()");
+      check(int, "static", 1, count_by_category(Static, problems));
+      check(int, "syntax", 0, count_by_category(Syntax, problems));
+    },
+  ),
+  test_case("Exp: highest mark decides", `Quick, highest_decides(Exp)),
+  test_case("Pat: highest mark decides", `Quick, highest_decides(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
   test_case(
     "Other sorts never report a syntax error",
@@ -949,6 +959,22 @@ let collect_cases = [
     "Parentheses under an annotation do not repeat an error",
     `Quick,
     wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
+  ),
+  test_case("A wrong name in a signature is listed once", `Quick, () =>
+    List.iter(
+      ~f=
+        p =>
+          wrapped_error_listed_once(
+            "type S = { let start : Int; let " ++ p ++ " } in 1",
+            (),
+          ),
+      [
+        "(even, odd) : Int",
+        "((even, odd)) : Int",
+        "((_) : Int) : Bool",
+        "^^fold((even, odd)) : Int",
+      ],
+    )
   ),
 ];
 
@@ -1183,10 +1209,61 @@ let test_active_row = () =>
     },
   );
 
+/* The status shown on each row of the sidebar for [code], or on each of the
+   [rows] selected. */
+let check_row_statuses = (~rows=".problem-row", code, expected) => {
+  let collection =
+    ProblemCollection.make(
+      ~display_warnings=true,
+      [
+        {
+          label: None,
+          sources: [source_from_string(code)],
+        },
+      ],
+    );
+  open Virtual_dom_test_helpers.Node_helpers;
+  let sidebar =
+    Web.ProblemSidebar.view(
+      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+      ~cursor=Web.Cursor.empty,
+      ~collection,
+    )
+    |> unsafe_convert_exn;
+  check(
+    list(string),
+    code,
+    expected,
+    select(sidebar, ~selector=rows ++ " > .status")
+    |> List.map(~f=node =>
+         inner_text(node)
+         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+         |> String.split_on_chars(~on=[' ', '\n', '\t'])
+         |> List.filter(~f=word => !String.is_empty(word))
+         |> String.concat(~sep=" ")
+       ),
+  );
+};
+
+let test_warning_message = () => {
+  check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
+  check_row_statuses(
+    "type T = T in 1",
+    ["Warning: Type T is defined as itself."],
+  );
+  check_row_statuses(
+    "let x : rec a -> a = ? in x",
+    ["Warning: Recursive type rec a is defined as itself."],
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
-    [test_case("the inspected problem", `Quick, test_active_row)],
+    [
+      test_case("the warning message", `Quick, test_warning_message),
+      test_case("the inspected problem", `Quick, test_active_row),
+    ],
   ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),

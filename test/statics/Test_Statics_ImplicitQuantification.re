@@ -122,7 +122,9 @@ let implicit_typfun_ids = (exp: Exp.t): list(string) => {
           | TypFun(tp, _, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
             /* (a single binder is the binder list itself) */
             let tpat_ids =
-              List.concat_map(~f=IdTagged.ids, [tp, ...TPat.binders_of(tp)])
+              List.concat_map([tp, ...TPat.binders_of(tp)], ~f=tp =>
+                IdTagged.(own_ids(ids(tp)))
+              )
               |> List.map(~f=Id.to_string)
               |> List.dedup_and_sort(~compare=String.compare);
             ids :=
@@ -188,8 +190,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a sequence", false, Seq(e, e)),
     ("a test", false, Test(e)),
     ("a hinted test", false, HintedTest(e, e)),
-    ("a theorem", false, Theorem(p, e, e)),
-    ("a proof", true, ProofObject(e)),
+    ("a theorem", false, Theorem(Hyp.fresh(Var("t")), e, e)),
     ("a forall", true, Forall(p, e)),
     ("a fixpoint", false, FixF(p, e, None)),
     ("parentheses", false, Parens(one)),
@@ -235,7 +236,7 @@ let poly_of = (names: list(string), body: Typ.t): Typ.t => {
 
 /* The variables quantified in each form of type, all over `a`, `b` and the
    unquantifiable `T`. */
-let typ_forms: list((string, list(string), Typ.t)) = {
+let typ_forms: list((string, list(Typ.t), Typ.t)) = {
   let (a, b, t) = (typ_var("a"), typ_var("b"), typ_var("T"));
   let l = Typ.fresh(Label("l"));
   let sum = args => Typ.fresh(Sum(args));
@@ -243,69 +244,64 @@ let typ_forms: list((string, list(string), Typ.t)) = {
     Typ.fresh(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
   let field = ty => Typ.fresh(Prod([TupleEntry.labeled("l", ty)]));
   [
-    ("a variable", ["a"], a),
+    ("a variable", [a], a),
     ("an uppercase name", [], t),
     ("a hole", [], Typ.fresh(Unknown(Internal))),
     ("a base type", [], Typ.fresh(Atom(Int))),
-    ("a list", ["a"], Typ.fresh(List(a))),
-    ("an arrow", ["b", "a"], Typ.fresh(Arrow(b, a))),
-    ("a tuple", ["b", "a"], prod([b, a, b])),
-    ("parentheses", ["a"], Typ.fresh(Parens(a))),
-    ("a labeled tuple", ["a"], field(a)),
+    ("a list", [a], Typ.fresh(List(a))),
+    ("an arrow", [b, a], Typ.fresh(Arrow(b, a))),
+    ("a tuple", [b, a], prod([b, a, typ_var("b")])),
+    ("parentheses", [a], Typ.fresh(Parens(a))),
+    ("a labeled tuple", [a], field(a)),
     ("a label", [], l),
     ("a deferral", [], Typ.fresh(Deferral)),
     (
       "a projection",
-      ["a"],
+      [a],
       Typ.fresh(ProdProjection(field(a), Label.temp(Label("l")))),
     ),
-    ("an extension", ["a", "b"], Typ.fresh(ProdExtension(a, b))),
+    ("an extension", [a, b], Typ.fresh(ProdExtension(a, b))),
     (
       "a sum",
-      ["a", "b"],
+      [a, b],
       sum([
         Variant("None", ConstructorMap.empty_variant_ann, None),
         Variant("Some", ConstructorMap.empty_variant_ann, Some(a)),
         BadEntry(b),
       ]),
     ),
-    ("a type application", ["a"], Typ.fresh(TypParamAp(t, a))),
+    ("a type application", [a], Typ.fresh(TypParamAp(t, a))),
     (
       /* `f` in `f(a)` is a type function, not a type */
       "a variable applied",
-      ["a"],
+      [a],
       Typ.fresh(TypParamAp(Typ.fresh(Parens(b)), a)),
     ),
     (
       "an applied type function",
-      ["b", "a"],
+      [b, a],
       Typ.fresh(TypParamAp(Typ.fresh(TypAbs(tpat_var("c"), b)), a)),
     ),
     (
       "several type arguments",
-      ["b", "a"],
+      [b, a],
       Typ.fresh(TypParamAp(t, Typ.fresh(TypTuple([b, a])))),
     ),
     (
       "a poly",
-      ["b"],
+      [b],
       Typ.fresh(Poly(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
     ),
     (
       "a recursive type",
-      ["b"],
+      [b],
       Typ.fresh(Rec(tpat_var("a"), Typ.fresh(Arrow(a, b)))),
     ),
     (
       /* a binder scopes over its own body only */
       "a variable free beside a binder of its name",
-      ["a"],
-      prod([Typ.fresh(Poly(tpat_var("a"), a)), a]),
-    ),
-    (
-      "a proof",
-      [],
-      Typ.fresh(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), a)))),
+      [a],
+      prod([Typ.fresh(Poly(tpat_var("a"), typ_var("a"))), a]),
     ),
   ];
 };
@@ -446,11 +442,21 @@ let tests = (
     test_case("the variables quantified in each form of type", `Quick, () =>
       List.iter(
         typ_forms,
-        ~f=((name, expected, t)) => {
+        ~f=((name, first_uses, t)) => {
+          let expected =
+            List.map(first_uses, ~f=use =>
+              switch (Typ.term_of(use)) {
+              | Var(x) => TyVar.written(x)
+              /* The first use of a variable is one. */
+              | _ => fail("no variable")
+              }
+            );
           check(
-            list(string),
-            name,
-            expected,
+            list(pair(string, option(testable(Id.pp, Id.equal)))),
+            name ++ ", each with its first use",
+            List.map2_exn(expected, first_uses, ~f=(x, use) =>
+              (x, Some(Typ.rep_id(use)))
+            ),
             ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
           );
           /* The annotation of a `let` is quantified over just those. */
@@ -795,6 +801,7 @@ let tests = (
                   | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
                   | VarEntry(_)
                   | ConstructorEntry(_)
+                  | TheoremEntry(_)
                   | LivelitEntry(_) => None,
               )
               @ acc
@@ -2083,7 +2090,7 @@ let y : O.I.T = ? in y|},
               "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
             ),
             used(
-              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+              "theorem t = (type a = Int in true) in let _ = (fun (_ : [a]) -> true)([])",
             ),
             used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
             used(
@@ -2116,10 +2123,10 @@ let y : O.I.T = ? in y|},
             used(
               "let _ = (module a = { module P = { let x = 1 } } in ([] : [a]))",
             ),
-            /* Uses in the types of signatures and in propositions count. */
+            /* Uses in signatures and theorem statements count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),
-            used("type T = proof_of ([] : [a]) == [] end"),
+            used("theorem t = ([] : [a]) == []"),
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
             /* A `poly` further inside gets its `typfun`, if it is not named. */
@@ -2205,15 +2212,9 @@ let y : O.I.T = ? in y|},
               "module M = { let id : a -> a = fun x -> x } in M.id(1)",
               ["e.g. M.id@<Int>"],
             ),
-            /* for the parentheses and for what is in them */
-            (
-              "let id : a -> a = fun x -> x in (id)(1)",
-              ["e.g. id@<Int>", "e.g. id@<Int>"],
-            ),
-            (
-              "(typfun a -> fun (x : a) -> x)(1)",
-              ["e.g. e@<Int>", "e.g. e@<Int>"],
-            ),
+            /* for what is in the parentheses, and not again for them */
+            ("let id : a -> a = fun x -> x in (id)(1)", ["e.g. id@<Int>"]),
+            ("(typfun a -> fun (x : a) -> x)(1)", ["e.g. e@<Int>"]),
             /* a recursive call, and a use elsewhere */
             (
               "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
@@ -2397,8 +2398,14 @@ let y : O.I.T = ? in y|},
             ],
           ),
           (
+            /* Written twice, l says nothing: nothing is expected of the
+               function, as without it. */
             "let p : (l = poly a -> a -> a, m = Int) = (l = fun (x : a) -> x, l = 1, m = 2) in p",
-            ["Duplicate label"],
+            [
+              "Type variable a is not bound",
+              "Duplicate label",
+              "Duplicate label",
+            ],
           ),
         ];
         check(

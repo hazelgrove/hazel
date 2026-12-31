@@ -34,17 +34,16 @@ let typ_to_segment_shown:
   ) =>
   (Base.segment, Id.Map.t(Typ.shown_var));
 
-/* Print [typ], and report which of its tokens [against] does not account
-   for. The segment is the one printing those ids describe: preparing mints
-   fresh paren ids, so printing again would not answer to them. */
-let typ_to_segment_with_diff_ids:
+/* As above, also naming the tokens that [against] does not account for.
+   Preparing mints ids, so the diff and the names must use the same segment. */
+let shown_with_diff_ids:
   (
+    ~against: option((Ctx.t, Typ.t)),
     ~settings: ExpToSegment.Settings.t,
-    ~ctx: Ctx.t=?,
-    ~against: Typ.t,
+    ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
     Typ.t
   ) =>
-  (Base.segment, Id.Set.t);
+  (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t);
 
 /* Whether preparing [typ] gives every node the ids printing it consumes, so
    the printer never mints one. Preparing guarantees this. */

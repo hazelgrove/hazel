@@ -7,11 +7,11 @@ open Test_Statics_Prelude;
    so binders shadow each other and types meet bindings of their names
    made later, or apart. Both sides must report the same errors.
 
-   Types and values are bound in one scope, as in a context, but a
+   Types, values and facts are bound in one scope, as in a context, but a
    variable names the newest binder of its own sort, so a type and a value
    can share a name: their pools overlap. A type name may be capitalized;
    a value's may not, as an upper-case name in an expression is a
-   constructor.
+   constructor. Facts have no references in expressions.
 
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
@@ -67,6 +67,7 @@ type exp =
   /* `let x : t = d in e`, with [d] one [defines_let] accepts: [x] is not
      in scope in [d]. */
   | Let(names, typ, exp, exp)
+  | Theorem(names, exp, exp)
   /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
      [d]. */
   | LetFun(names, typ, typ, names, exp, exp);
@@ -86,6 +87,7 @@ let rec is_fun: exp => bool =
   | TypAp(_)
   | Alias(_)
   | Let(_)
+  | Theorem(_)
   | LetFun(_) => false;
 
 /* Whether [d] can be a `let`'s definition. A function would make the
@@ -156,6 +158,7 @@ module Print = {
           exp(e),
         ),
       )
+    | Theorem(x, d, e) => ParenExp(Theorem(var(x), exp(d), exp(e)))
     | Let(x, t, d, e) =>
       ParenExp(Let(AscPat(var(x), typ(t)), exp(d), exp(e)))
     | LetFun(f, t1, t2, x, d, e) =>
@@ -179,20 +182,16 @@ let term = (side, e: exp): Exp.t =>
 /* What a binder binds. */
 type sort =
   | Type
-  | Value;
+  | Value
+  | Fact;
 
-let same_sort = (a: sort, b: sort): bool =>
-  switch (a, b) {
-  | (Type, Type)
-  | (Value, Value) => true
-  | (Type, Value)
-  | (Value, Type) => false
-  };
+let same_sort = (a: sort, b: sort): bool => Poly.equal(a, b);
 
 /* The names binders of a sort are picked from. */
 let pool =
   fun
   | Type => ["x", "y", "T"]
+  | Fact
   | Value => ["x", "y"];
 
 /* A binder in scope. */
@@ -304,6 +303,7 @@ let unbound = (sort, scope): choice(names) =>
     let available = (side, n) =>
       !List.exists(seen, ~f=b => String.equal(on(side, b), n));
     switch (sort) {
+    | Fact => None
     | Type =>
       let pool = ["free", "a", "b"];
       let pool =
@@ -430,6 +430,23 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
       let d = sub(~fn=false, ~var=false, rs);
       Let(x.names, t, d, body(under([x]), rs));
     });
+  let theorem =
+    some(rs => {
+      let h = binder(counter, Fact, rs);
+      /* Static errors must survive a change of fact name too. For semantic
+         equality keep it fixed: the prover sees a rule by that name. */
+      let h =
+        closed
+          ? {
+            ...h,
+            names: {
+              ...h.names,
+              right: h.names.left,
+            },
+          }
+          : h;
+      Theorem(h.names, sub(rs), body(under([h]), rs));
+    });
   let let_fun =
     some(rs => {
       let (f, x) = (
@@ -445,7 +462,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, ~var=true, rs): exp => {
     fuel <= 1
       ? [some(leaf), ...vars]
       : List.take(vars, 1)
-        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_]
+        @ [ascribe, if_, ap, ap, typ_ap, alias, alias, let_, let_, theorem]
         @ (closed ? [] : [let_fun])
         @ (fn ? [typfun, typfun, fun_] : []),
     ~leaf,
@@ -519,6 +536,10 @@ module Shrink = {
       return(One)
       <+> (typ(t) >|= (t => Alias(a, ps, t, e)))
       <+> (exp(e) >|= (e => Alias(a, ps, t, e)))
+    | Theorem(h, d, e) =>
+      of_list([One, d, e])
+      <+> (exp(d) >|= (d => Theorem(h, d, e)))
+      <+> (exp(e) >|= (e => Theorem(h, d, e)))
     | Let(x, t, d, e) =>
       of_list([One, d])
       <+> (typ(t) >|= (t => Let(x, t, d, e)))
@@ -552,13 +573,12 @@ let arb_program = (~closed) =>
     ++ QCheck_Util.show_core_exp(term(Right, e))
   );
 
-/* About 0.75ms a program, so 8000 take about 6s. It fails on every seed
-   tried with either half of the #2478 fix undone: a shadowing type binder
-   not renamed, or an unbound name left for a later binding to capture. */
+/* Both halves of #2478 can change the errors. A shadowing type binder
+   may go unrenamed, or a later binding may capture an unbound name. */
 let qcheck_renaming_keeps_errors =
-  QCheck.Test.make(
-    ~name="Renaming binders through their uses keeps static errors",
+  QuickAndSlow.law(
     ~count=8000,
+    "Renaming binders through their uses keeps static errors",
     arb_program(~closed=false),
     e =>
     List.equal(
@@ -585,8 +605,5 @@ let qcheck_renaming_keeps_equality =
 
 let tests = (
   "Statics.AlphaRenaming",
-  [
-    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    ...qcheck_renaming_keeps_equality,
-  ],
+  qcheck_renaming_keeps_errors @ qcheck_renaming_keeps_equality,
 );

@@ -215,18 +215,25 @@ let statics_and_elab_with =
     exp,
   );
 
-let eval_incr_with =
+let eval_incr_probes =
     (
       ~settings: Language.CoreSettings.t,
       ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
       exp: Language.Exp.t,
     )
-    : (Language.Exp.t, Language.EvaluatorState.incr_eval) => {
+    : (
+        Language.Exp.t,
+        Language.Sample.Map.t,
+        Language.EvaluatorState.incr_eval,
+      ) => {
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
+    eval_info_with_probes(
+      {
+        all: settings.probe_all,
+        own: [],
+      },
+      exp,
       info_map,
     );
   let (result, state) =
@@ -236,7 +243,12 @@ let eval_incr_with =
       ~env=Language.Builtins.env_init,
       elab,
     );
-  (result, Language.EvaluatorState.get_incr_eval(state));
+  let samples = Language.EvaluatorState.get_probes(state);
+  if (settings.probe_all
+      && List.for_all(Id.Map.data(samples), ~f=List.is_empty)) {
+    fail("probe_all produced no samples to display");
+  };
+  (result, samples, Language.EvaluatorState.get_incr_eval(state));
 };
 
 /* Id-preserving use-site rename (mirrors a Zipper token edit: only the
@@ -286,14 +298,14 @@ let incr_rename_case = (~probe_all: bool, ~passes: int, msg: string) => {
   let prog = "let row = 1 in let f = fun x -> if x == row then 1 else 2 in [f(1), f(2), f(3)]";
   let exp = parse_exp(prog);
   /* pass 1: pristine */
-  let (_, incr1) = eval_incr_with(~settings, exp);
+  let (_, _, incr1) = eval_incr_probes(~settings, exp);
   /* pass 2: use-site row -> col (unbound) — the mid-fix transient */
   let broken = replace_var(~from="row", ~to_="col", exp);
-  let (result2, incr2) = eval_incr_with(~settings, ~prev=incr1, broken);
+  let (result2, _, incr2) = eval_incr_probes(~settings, ~prev=incr1, broken);
   check_result_seg(msg ++ " (pass 2: broken)", result2);
   if (passes >= 3) {
     /* pass 3: back to row (Damon's re-break / undo direction) */
-    let (result3, _) = eval_incr_with(~settings, ~prev=incr2, exp);
+    let (result3, _, _) = eval_incr_probes(~settings, ~prev=incr2, exp);
     check_result_seg(msg ++ " (pass 3: restored)", result3);
   };
 };
@@ -390,38 +402,6 @@ let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
   );
 };
 
-let eval_incr_probes =
-    (
-      ~settings: Language.CoreSettings.t,
-      ~prev: Language.EvaluatorState.incr_eval=Language.IncrEval.empty,
-      exp: Language.Exp.t,
-    )
-    : (
-        Language.Exp.t,
-        Language.Sample.Map.t,
-        Language.EvaluatorState.incr_eval,
-      ) => {
-  let (info_map, elab) = statics_and_elab_with(~settings, exp);
-  let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
-      info_map,
-    );
-  let (result, state) =
-    Language.Evaluator.evaluate(
-      ~prev,
-      ~eval_info,
-      ~env=Language.Builtins.env_init,
-      elab,
-    );
-  (
-    result,
-    Language.EvaluatorState.get_probes(state),
-    Language.EvaluatorState.get_incr_eval(state),
-  );
-};
-
 let incr_samples_case = (~passes: int, msg: string) => {
   let settings = {
     ...Language.CoreSettings.on,
@@ -498,11 +478,28 @@ let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   );
 };
 
-let task30 = {xyz|type Plant = String in
+/* The longest replay calls the same nested mapi directly in quick
+   runs. The other two replays and every full run go through update. */
+let task30 = (~direct) => {
+  let types = {xyz|type Plant = String in
 type Grove = [[Plant]] in
 type Row = Int in
 type Col = Int in
-type Model = (
+|xyz};
+  let set_cell = {xyz|let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
+  mapi(grove, fun (i, r) ->
+    if i == row
+    then mapi(r, fun (j, c) ->
+      if j == row
+      then plant
+      else c)
+    else r)
+in
+|xyz};
+  direct
+    ? types ++ set_cell ++ {|setCell([["", "", ""], ["", "", ""]], 1, 2, "t")|}
+    : types
+      ++ {xyz|type Model = (
   grove = Grove,
   currentSeed = Plant,
   seedInventory = [Plant]
@@ -521,16 +518,9 @@ let init: Model = (
   currentSeed = "s",
   seedInventory = ["s", "t", "u"]
 ) in
-let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
-  mapi(grove, fun (i, r) ->
-    if i == row
-    then mapi(r, fun (j, c) ->
-      if j == row
-      then plant
-      else c)
-    else r)
-in
-let updateGrove(m: Model, f: Grove -> Grove): Model =
+|xyz}
+      ++ set_cell
+      ++ {xyz|let updateGrove(m: Model, f: Grove -> Grove): Model =
   (
     grove = f(m.grove),
     currentSeed = m.currentSeed,
@@ -554,6 +544,7 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 run(init, [SelectSeed(1), PlantSeed(1, 2)])|xyz};
+};
 
 /* Locate the `row` token on the seeded-bug line (`if j == row`). */
 let find_bug_token = (prog: string): (int, int) => {
@@ -589,7 +580,7 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
   /* Source reassembly as run by calculate (MakeTerm). */
   switch (MakeTerm.from_zip_for_sem(z, ~root=Exp)) {
-  | _ => ()
+  | data => data.term
   | exception (Failure(f)) => fail(msg ++ ": MakeTerm raised: " ++ f)
   | exception (Assert_failure(_)) =>
     fail(msg ++ ": MakeTerm raised Assert_failure")
@@ -597,16 +588,18 @@ let check_zipper = (msg: string, z: Zipper.t) => {
 };
 
 /* Loaded as a slide is: typing task30 takes longer than the edits below. */
-let task30_zipper = () =>
+let task30_zipper = task30 =>
   PersistentZipper.of_slide_text(task30)
   |> PersistentZipper.unpersist(~root=Exp);
 
-let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
+let action_fidelity_case =
+    (~direct=false, msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 = task30_zipper();
+  let task30 = task30(~direct);
+  let z0 = task30_zipper(task30);
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
@@ -615,19 +608,17 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   ];
   let prev = ref(Language.IncrEval.empty);
   let step = (z, a) => {
-    let z' = Test_Editing.perform(z, [a]);
+    let z' =
+      switch (Test_Editing.perform_one(a, z)) {
+      | Ok(z) => z
+      | Error(err) => fail(Action.Failure.show(err))
+      };
     let step_msg = msg ++ " after " ++ Action.show(a);
-    check_zipper(step_msg, z');
+    let exp = check_zipper(step_msg, z');
     /* Live-editor-style recompute: probe_all eval threading prev. */
-    switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
-    | exp =>
-      switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
-      | (_, samples, incr) =>
-        prev := incr;
-        check_sample_values(step_msg, samples);
-      | exception _ => () /* eval failures are fine; crash is in display */
-      }
-    };
+    let (_, samples, incr) = eval_incr_probes(~settings, ~prev=prev^, exp);
+    prev := incr;
+    check_sample_values(step_msg, samples);
     z';
   };
   let selected = List.fold_left(~f=step, ~init=z0, setup);
@@ -854,7 +845,7 @@ let tests = {
   (name, cases @ drawer_tests);
 };
 
-/* Quick despite their cost (each replays its edits on the 56-line task30
+/* Quick despite their cost (each replays its edits on the task30
    program, evaluating it with every probe on after each step): they pin
    user-reported crashes, and merges are gated on the quick set only */
 let fidelity_tests = [
@@ -872,6 +863,7 @@ let fidelity_tests = [
   ),
   test_case("task30: select, delete, retype, rapid delete (P3)", `Quick, () =>
     action_fidelity_case(
+      ~direct=QuickAndSlow.is_quick_run,
       "select+del+retype+del",
       [
         Action.Destruct(Local(Left, ByChar)),

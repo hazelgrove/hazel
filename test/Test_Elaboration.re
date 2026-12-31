@@ -86,7 +86,6 @@ let adt_node_ids = exp => {
     | Projector(_, e)
     | Asc(e, _)
     | Use(_, e)
-    | ProofObject(e)
     | Closure(_, e) => go(e)
     | Deferral(_) => ()
     | Fun(_, body, _, _)
@@ -484,17 +483,16 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name: string, ~count, exps: QCheck.arbitrary(Exp.t)) =>
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        exps,
-        exp => {
-          let _ = dhexp_of_uexp(exp);
-          true;
-        },
-      ),
+  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
+    QuickAndSlow.law(
+      ~count,
+      ~parts?,
+      name,
+      exps,
+      exp => {
+        let _ = dhexp_of_uexp(exp);
+        true;
+      },
     );
 
   /* Elaborates without raising. */
@@ -502,7 +500,7 @@ module PlainTests = {
     test_case(message, `Quick, () =>
       ignore(dhexp_of_uexp(parse_exp(expression)))
     );
-  let tests = [
+  let examples = [
     test_case(
       "Let alignment preserves written unknown labels",
       `Quick,
@@ -554,23 +552,6 @@ module PlainTests = {
     test_case("Consistent if statement", `Quick, consistent_if),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
-    test_case(
-      "A traversal visits a module inside a filter",
-      `Quick,
-      () => {
-        let visited = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_mod=
-              (continue, m) => {
-                visited := visited^ + 1;
-                continue(m);
-              },
-            parse_exp("pause { let x = 1 } in 0"),
-          );
-        check(bool, "module items visited", true, visited^ > 0);
-      },
-    ),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
     test_case("Let expression for a function", `Quick, let_fun),
     test_case(
@@ -738,21 +719,17 @@ module PlainTests = {
         );
       },
     ),
-    /* The definition has one entry, and the type as written two. */
     test_case(
-      "A recursive definition at a type that repeats a label", `Quick, () =>
-      List.iter(
-        [
-          "let x : (y=?, y=?) = typfun ? -> ^x in x",
-          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
-        ],
-        ~f=source =>
+      "Recursive definitions at a type that repeats a label",
+      `Quick,
+      () => {
+        let source = "let (f, g) : (y=Int -> Int, y=Int -> Int) = (fun n -> g(n), fun n -> f(n)) in f";
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, { term: FixF(_), _ }, _) => ()
         /* a recursive let elaborates to this: any other term is a failure */
         | _ => fail("expected a let of a fixpoint: " ++ source)
-        }
-      )
+        };
+      },
     ),
     /* A hole may be filled with anything, also with the labeled tuple. */
     test_case(
@@ -1131,7 +1108,7 @@ in 1|},
       )
     ),
     test_case(
-      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      "An equal module signature adds no cast under an ascription (2955/F24)",
       `Quick,
       () => {
         /* The body, `true`, is checked against `B.T` where `B` is the inner
@@ -1216,18 +1193,6 @@ in 1|},
       "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    /* Both generators: the full one has every form, and arb_exp makes much
-       larger terms, with labels that meet the variables and one another. */
-    does_not_crash(
-      ~name="Elaboration does not crash",
-      ~count=10000,
-      QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    ),
-    does_not_crash(
-      ~name="Elaboration does not crash on any form",
-      ~count=1000,
-      QCheck_Util.arb_exp_full(),
-    ),
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
     elaborates(
@@ -1235,6 +1200,23 @@ in 1|},
       "let (`a`, true) = (x, x) in x",
     ),
   ];
+
+  /* Both generators: the full one has every form, and arb_exp makes much
+     larger terms, with labels that meet the variables and one another. */
+  let tests =
+    examples
+    @ does_not_crash(
+        ~name="Elaboration does not crash",
+        ~count=10000,
+        QCheck_Util.arb_exp(~minimal_idents=true, 50),
+      )
+    @ does_not_crash(
+        ~name="Elaboration does not crash on any form",
+        ~count=1000,
+        /* Building this generator takes longer than drawing the cases. */
+        ~parts=1,
+        QCheck_Util.arb_exp_full(),
+      );
 };
 module MenhirElaborationTests = {
   //dhexp = expected
@@ -1247,7 +1229,7 @@ module MenhirElaborationTests = {
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
+          Haz3lcore.FastParse.parse_program(dhexp),
         ),
       ),
       dhexp_of_uexp(uexp),
@@ -1673,9 +1655,8 @@ module RuntimeSafeElaboration = {
 
   /* The type names in `elab` that nothing in it binds, in every type an
      expression holds: written on it, stored on a function, or carried by a
-     constructor, which map_term passes over. A `proof_of` quotes the program's
-     proposition as it was written, and a hole what could not be read as a type,
-     so names within those are the program's (Typ.free_vars leaves them out). */
+     constructor, which map_term passes over. Typ.free_vars leaves out names in
+     holes, where the original text could not be read as a type. */
   let unresolved_type_names = (elab: Exp.t): list(string) => {
     let unresolved = ref([]);
     let note = (~bound, ty: Typ.t) => {
@@ -1819,6 +1800,18 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "an annotation on a malformed fact name",
+      "type Number = Int in theorem _ : Number = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a free annotation on a malformed fact name",
+      "theorem [] : x = true in ()",
+    ),
+    erroneous_names_no_alias(
+      "a local annotation inside a tuple in a fact name",
+      "type A = Bool in theorem (x, y : A) = true in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",

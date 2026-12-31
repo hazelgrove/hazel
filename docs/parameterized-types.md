@@ -247,7 +247,7 @@ A lowercase type name that nothing in scope binds is quantified by the binding
 whose annotation it is written in, and a term checked against a `poly` gets the
 `typfun` it lacks. `ImplicitQuantification.rei` states the rules: which names,
 where the `typfun` goes, and what is displayed (see also
-`CodeViewable.view_typ_with`). What a written name means is as with Haskell's
+`CodeViewable.view_typ`). What a written name means is as with Haskell's
 scoped type variables:
 
 > The type variables of an annotation, those of its outermost `poly` (written, or
@@ -506,6 +506,10 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
+Naming the family again leaves its arguments unchanged. After
+`type B = Box`, a constructor expected at `Box(Int)`, `B(Int)` or a field
+of that type takes `Int` in all three cases (`Typ.unfold_to_family`).
+
 A constructor holds its argument as it is, and evaluation does not look at it.
 So `C(e)` is elaborated with `e` cast to what `C` takes, and a constructor
 that is not applied where it stands is elaborated under a cast to its own type,
@@ -633,11 +637,27 @@ results, and two casts can be one to the meet of their types. Nothing is lifted
 into a type that is nothing but labels, such as `type R = (x = R)`: that would
 have no end, and the type has no values.
 
+Taking an entry commutes with unrolling once. For
+`type A(t) = (a=A(t).b, b=t)`, the entry `A(Int).a` is `A(Int).b`, hence
+`Int`. Finding the head of an alias or an entry must succeed without first
+knowing that same head. So `type A = A.b` fails at the definition and
+`type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
+list already gives the entry a head.
+
+`Typ.resolve_entry` finds the head of each entry, or the circle of
+projections that needs that head, which gets one error.
+
+A field that refers back to itself below a constructor stays a projection.
+For `type T = (a=(T.a,T.a))`, the normal form of the entry is still `T.a`
+with the name expanded. Unrolling it once gives the pair. Other projections
+reduce to their definitions, even when the definition selects a field of
+another recursive type.
+
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
 that takes no label takes none for any argument: in `F(?)` with
 `type F(a) = (a, Int)` the first entry is `(?)`, and not a `?` that could still
-be labeled (`TupleEntry.map_type`).
+be labeled (`TupleEntry.map_types`).
 
 ### Loops
 
@@ -660,13 +680,16 @@ on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
-`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. An
-entry `a.x` of a parameter, or of a variable of a `poly`, is an error and is `?`
-(`Kinding`), as it cannot be known where it is written. A parameter used only in
-part, as in `P(a).x` inside `P`, counts as a whole: two types can then be told
-apart that are the same, never the other way round. Of two arguments
-that do not matter, the meet keeps one if they are the same or the other is `?`,
-and has `?` if not.
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. Of two
+arguments that do not matter, the meet keeps one if they are the same or
+the other is `?`, and has `?` otherwise.
+
+The same rule applies to each entry separately. For
+`type R(a) = (x=[R([a]).x], y=a)`, the argument matters to `R(a)` and
+`R(a).y`. It never appears in the unrolling of `R(a).x`. So `R(Int).x`
+and `R(Bool).x` are the same type. A projection from a parameter itself,
+such as `a.x`, gets an error from `Kinding` because the type of the
+entry cannot be known there.
 
 Any other pair with a recursive type in it is unrolled on both sides, with or
 without parameters, and assumed to meet while that goes on (Amadio and
@@ -686,6 +709,14 @@ definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
 `G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
 Where the definitions say that one type is less precise, the unrollings are
 asked too, as it may not be at the arguments it has.
+
+One definition can also spell out a step of the other. For example,
+`F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))` agree at every
+argument. To see this, compare the two bodies at an arbitrary `a`. After
+two pairs with the same first component the question comes back at
+`[[a]]`. Since the argument was arbitrary and a constructor was matched,
+the comparison can stop there. The same reasoning applies to two
+recursive entries.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
@@ -758,6 +789,15 @@ mechanics; the parameterized-types specifics:
 Focused coverage lives in:
 
 - `test/Test_Menhir.re` for `type Option(a)` and `Option(Int)` parsing.
+- `test/statics/Test_Statics_Kinds.re` checks that taking an entry commutes
+  with unrolling, that reduction of an error-free, hole-free type introduces
+  no unknown, and that an alias has the entry error exactly when finding its
+  head demands its own entries. Normalization preserves the type and a
+  second pass leaves it unchanged. Random chains and circles check for one
+  mark per head cycle, on a field of that cycle. The generator covers aliases,
+  modules and type functions.
+  `Test_Statics_Marks.re` checks that a wrong type keeps its marks in a
+  larger type.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,
   multi-arg applications, arity mismatches, constructor elaboration, and
   curried `abs` aliases.

@@ -340,6 +340,7 @@ let derive_typ_tests = [
             name: TyVar.of_written("T"),
             in_term: TyVar.of_written("T"),
             id: Id.invalid,
+            written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
           },
@@ -587,6 +588,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => acc

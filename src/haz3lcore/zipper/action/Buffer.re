@@ -1,15 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 
-/* What it shows is not in the code. */
-let buffer_clear = (z: Zipper.t): Zipper.t =>
-  switch (z.selection.mode) {
-  | Buffer(Unparsed | Parsed) => {
-      ...z,
-      selection: Selection.empty,
-    }
-  | Normal => z
-  };
+let buffer_clear = Zipper.clear_buffer;
 
 let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
   OptUtil.replace(TyDi.set_buffer(~ci), z);
@@ -28,7 +20,15 @@ let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
       //TODO: Check for incomplete syntax, report errors
       let+ res =
         Parser.to_zipper(response, ~root=Relatives.sort(~root, z.relatives));
-      Zipper.zip(res);
+      /* Accept pastes what is shown. Put probe invocations back in
+         the suggestion so they travel with it, without pinning anything
+         in the user's program until accepted. */
+      snd(
+        Triggers.refractor_seg_to_seg(
+          res.refractors.manuals,
+          Zipper.zip(res),
+        ),
+      );
     }
   ) {
   | None => z
@@ -56,7 +56,7 @@ let buffer_accept =
       let z = Zipper.clear_unparsed_buffer(z);
       switch (quoted_label) {
       | Some(quoted) =>
-        let* zipper_init = Destruct.delete(Left, z);
+        let* zipper_init = Zipper.delete(Left, z);
         Parser.to_zipper(~root, ~was=z, ~zipper_init, quoted);
       | None =>
         if (Token.match(Token.regexp(".*\\)::$"), completion)) {

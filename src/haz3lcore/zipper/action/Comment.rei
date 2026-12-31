@@ -3,5 +3,5 @@ type line_class =
   | Comment
   | Mixed
   | Empty;
-/* What it leaves is not settled: see Settle. */
+/* Settles the edit before selecting the toggled lines again. */
 let go: (Zipper.t, ~root: Sort.t) => option(Zipper.t);

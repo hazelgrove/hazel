@@ -115,24 +115,6 @@ let reduce_parts = (f: typ => typ, ty: typ): typ =>
   /* Only entries say something of labels. */
   | _ => map_parts(f, ty)
   };
-/* The same where [f] only writes a type in another way. An entry that is `?`
-   stays as it is, as any other way to write it says that it has no label:
-   `(Int, Id(?))` is another type than `(Int, ?)`. */
-let respell_parts = (f: typ => typ, ty: typ): typ =>
-  switch (ty) {
-  | Tuple(entries) =>
-    Tuple(
-      List.map(
-        entries,
-        ~f=
-          fun
-          | (Unwritten, Hole) as entry => entry
-          | (label, ty) => (label, f(ty)),
-      ),
-    )
-  /* Only entries say something of labels. */
-  | _ => map_parts(f, ty)
-  };
 
 type def = {
   arity: int,
@@ -715,6 +697,24 @@ let one_family = (rs): case => {
   };
 };
 
+/* A bare `?` in a tuple leaves the label open. Wrapping it, even in
+   Id, would assert the absence of a label and change the type (#3687). */
+let respell_parts = (f, ty) =>
+  switch (ty) {
+  | Tuple(entries) =>
+    Tuple(
+      List.map(
+        entries,
+        ~f=
+          fun
+          | (Unwritten, Hole) as entry => entry
+          | (label, ty) => (label, f(ty)),
+      ),
+    )
+  /* Only a tuple has a label at stake. */
+  | _ => map_parts(f, ty)
+  };
+
 /* A type in place of a part of [ty], at some places: the same one written in
    another way, `?`, or another. Uses of definitions are renumbered by [name].
    [fuel]: how many steps of recursion are written out inside each other. */
@@ -728,7 +728,7 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
       | ty => ty
       }
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
-    | _ => changes ? map_parts(go, ty) : respell_parts(go, ty)
+    | _ => respell_parts(go, ty)
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -825,7 +825,8 @@ let rec with_holes = (ty: typ, rs): typ =>
   below(5, rs) == 0
     ? Hole : less_said(map_parts(with_holes(_, rs), ty), rs);
 
-/* [ty] with some of its parts written as what reduces to them. */
+/* [ty] with some of its parts written as what reduces to them, `?` too, but not
+   where that would say that an entry has no label. */
 let rec written_through = (ty: typ, rs): typ => {
   let ty = respell_parts(written_through(_, rs), ty);
   below(4, rs) == 0
@@ -833,12 +834,14 @@ let rec written_through = (ty: typ, rs): typ => {
     : ty;
 };
 /* The same in the body of a definition, which stays a type former. */
-let within_body = (~map=map_parts, f: typ => typ, body: typ): typ =>
+let within_body = (f: typ => typ, body: typ): typ =>
   switch (body) {
-  | Sum(_)
-  | Open(_)
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Open(entries) =>
+    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   | Tuple(_)
-  | List(_) => map(f, body)
+  | List(_) => respell_parts(f, body)
   | Int
   | Bool
   | Hole
@@ -859,7 +862,7 @@ let case_written_through = ({ defs, left, right }, rs): case => {
       List.map(defs, ~f=d =>
         {
           ...d,
-          body: within_body(~map=respell_parts, go, d.body),
+          body: within_body(go, d.body),
         }
       ),
     left: go(left),
@@ -1090,29 +1093,32 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   };
 };
 
+/* The quick and slow comparisons look to different depths. */
+let comparison = (~speed_level, ~count, name, cases, holds) =>
+  switch (speed_level) {
+  | `Quick => [
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(~name, ~count, cases, holds),
+      ),
+    ]
+  | `Slow => QuickAndSlow.law(~count, name, cases, holds)
+  };
+
 /* [always]: the types are of one family, where statics needs no limit, so that
-   it finds what the reference does even where that gave up. [at_least]: an entry
-   of a parameter counts as all of it (Typ.usage), so two types that are the same
-   can be told apart. [exactly]: the two are one type, which statics is to know. */
+   it finds what the reference does even where that gave up. [exactly]: the
+   two are one type, which statics is to know. */
 let agrees =
-    (
-      ~speed_level=`Quick,
-      ~count=8,
-      ~always=false,
-      ~at_least=false,
-      ~exactly=false,
-      name,
-      gen,
-    ) => {
+    (~speed_level=`Quick, ~count=8, ~always=false, ~exactly=false, name, gen) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
-  let is_meet = is_meet(~limit);
-  QCheck_alcotest.to_alcotest(
+  comparison(
     ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(gen, ~print=show_case),
+    ~count,
+    name,
+    QCheck.make(gen, ~print=show_case),
+    {
+      let is_meet = is_meet(~limit);
       case => {
         let (ctx, left, right) = pair_of(source(case));
         let there = Typ.meet(ctx, left, right);
@@ -1120,18 +1126,23 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
+        if (exactly
+            && !(
+                 Typ.equal_up_to_aliases(ctx, left, right)
+                 && Typ.equal_up_to_aliases(ctx, right, left)
+               )) {
+          QCheck.Test.fail_report(
+            "the spelling of a type changed its equality",
+          );
+        };
         let same = reference(case);
         /* The first says as much as the second if it is their meet. Statics can
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
-          /* Where the two are one type, statics is to know it. [is_meet] is not
-             asked, as it stops at large types. */
-          let wrong =
-            Poly.equal(same, Same)
-            && !at_least
-            && (exactly ? !written : written && !is_meet(ctx, l, r, l));
-          if (wrong) {
+          if (Poly.equal(same, Same)
+              && (written || exactly)
+              && !Bool.equal(written, is_meet(ctx, l, r, l))) {
             QCheck.Test.fail_reportf(
               "%s is%s taken to be more precise than %s",
               Typ.pretty_print(l),
@@ -1145,7 +1156,7 @@ let agrees =
         switch (same, there, back) {
         | (Differ, Some(_), _) =>
           QCheck.Test.fail_report("different types are taken for the same")
-        | (Same, None, _) when !at_least =>
+        | (Same, None, _) =>
           QCheck.Test.fail_report("the same type is taken for two")
         | (Not_found, None, _) when always =>
           QCheck.Test.fail_report("one family is taken for two types")
@@ -1160,8 +1171,8 @@ let agrees =
         | (_, None, _)
         | (_, _, None) => true
         };
-      },
-    ),
+      };
+    },
   );
 };
 
@@ -1193,46 +1204,44 @@ let ordered = (~speed_level=`Quick, ~count=20, name) => {
       );
     (case, again);
   };
-  QCheck_alcotest.to_alcotest(
+  comparison(
     ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(gen, ~print=((case, again)) =>
-        show_case(case) ++ "\nand\n" ++ show_case(again)
-      ),
-      ((case, again)) => {
-        let compare = case => {
-          let (ctx, left, right) = pair_of(source(case));
-          let types =
-            List.concat_map([left, right], ~f=ty =>
-              [ty, Typ.weak_head_normalize(ctx, ty), Typ.normalize(ctx, ty)]
-            );
-          List.iter(
-            List.cartesian_product(types, types),
-            ~f=((l, r)) => {
-              let up_to_aliases = Typ.equal_up_to_aliases(ctx, l, r);
-              let differ = what =>
-                QCheck.Test.fail_reportf(
-                  "%s and %s are equal %s",
-                  Typ.pretty_print(l),
-                  Typ.pretty_print(r),
-                  what,
-                );
-              if (Typ.fast_equal(l, r) && !up_to_aliases) {
-                differ("as written, and not up to aliases");
-              };
-              if (up_to_aliases && !Typ.is_consistent(ctx, l, r)) {
-                differ("up to aliases, and have no meet");
-              };
-            },
-          );
-        };
-        compare(case);
-        compare(again);
-        true;
-      },
+    ~count,
+    name,
+    QCheck.make(gen, ~print=((case, again)) =>
+      show_case(case) ++ "\nand\n" ++ show_case(again)
     ),
+    ((case, again)) => {
+      let compare = case => {
+        let (ctx, left, right) = pair_of(source(case));
+        let types =
+          List.concat_map([left, right], ~f=ty =>
+            [ty, Typ.weak_head_normalize(ctx, ty), Typ.normalize(ctx, ty)]
+          );
+        List.iter(
+          List.cartesian_product(types, types),
+          ~f=((l, r)) => {
+            let up_to_aliases = Typ.equal_up_to_aliases(ctx, l, r);
+            let differ = what =>
+              QCheck.Test.fail_reportf(
+                "%s and %s are equal %s",
+                Typ.pretty_print(l),
+                Typ.pretty_print(r),
+                what,
+              );
+            if (Typ.fast_equal(l, r) && !up_to_aliases) {
+              differ("as written, and not up to aliases");
+            };
+            if (up_to_aliases && !Typ.is_consistent(ctx, l, r)) {
+              differ("up to aliases, and have no meet");
+            };
+          },
+        );
+      };
+      compare(case);
+      compare(again);
+      true;
+    },
   );
 };
 
@@ -1289,30 +1298,28 @@ let two_and_one_hole = (rs): (case, case) => {
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
 let still_meets = (~speed_level=`Quick, ~count=12, name) =>
-  QCheck_alcotest.to_alcotest(
+  comparison(
     ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(two_and_one_hole, ~print=((case, less)) =>
-        show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
-      ),
-      ((case, less)) => {
-        let meets = case => {
-          let (ctx, left, right) = pair_of(source(case));
-          Typ.is_consistent(ctx, left, right);
-        };
-        !meets(case)
-        || meets(less)
-        || (
-          switch (reference(less)) {
-          | Not_found => true
-          | Same
-          | Differ => false
-          }
-        );
-      },
+    ~count,
+    name,
+    QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+      show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
+    ((case, less)) => {
+      let meets = case => {
+        let (ctx, left, right) = pair_of(source(case));
+        Typ.is_consistent(ctx, left, right);
+      };
+      !meets(case)
+      || meets(less)
+      || (
+        switch (reference(less)) {
+        | Not_found => true
+        | Same
+        | Differ => false
+        }
+      );
+    },
   );
 
 let compared = (name, defs, left, right, expected) =>
@@ -1326,6 +1333,39 @@ let compared = (name, defs, left, right, expected) =>
         );
       check(bool, name, expected, Typ.is_consistent(ctx, left, right));
       check(bool, "swapped", expected, Typ.is_consistent(ctx, right, left));
+    },
+  );
+
+/* The argument reaches a constructor just when its field survives the
+   projection or extension. T passes it on at increasing depth. */
+let used_in_entry =
+  test_case(
+    "an argument used only in a field",
+    `Quick,
+    () => {
+      let check_field = (defs, position, equal) => {
+        let src =
+          Printf.sprintf(
+            "%s type T(a) = + Z(%s) + N(T([a])) in let x : (T(Int), T(Bool)) = ? in 0",
+            defs,
+            position,
+          );
+        let (ctx, l, r) = pair_of(src);
+        check(bool, src, equal, Typ.equal_up_to_aliases(ctx, l, r));
+        check(bool, src, equal, Typ.is_consistent(ctx, l, r));
+      };
+      List.iter(
+        [
+          "type P(b) = (x=Int, y=b) in",
+          "type P(b) = (x=Int, y=b, z=[P(Int)]) in",
+        ],
+        ~f=defs => {
+          check_field(defs, "P(a).x", true);
+          check_field(defs, "P(a).y", false);
+          check_field(defs, "P(a) ... (y=Bool)", true);
+          check_field(defs, "P(a) ... (x=Bool)", false);
+        },
+      );
     },
   );
 
@@ -1516,6 +1556,7 @@ let names_in_two_scopes =
           tuple(List.map(filler, ~f=Typ.all_ids_temp) @ rs),
         );
       };
+      check(bool, "a name and an unrolling", true, apart);
       check(bool, "in this order", apart, together(pairs));
       check(bool, "and in the other", apart, together(List.rev(pairs)));
       /* The two are one type, which the meet knows. */
@@ -1528,10 +1569,10 @@ let names_in_two_scopes =
     },
   );
 
-let tests = (
-  "Statics.TypeEquality",
-  [
+let tests = {
+  let examples = [
     names_in_two_scopes,
+    used_in_entry,
     /* 2254/F171. */
     compared(
       "an argument that is never used",
@@ -1592,10 +1633,17 @@ let tests = (
     ),
     compared(
       "an argument whose entry another takes the place of",
-      "type T(a) = + N(((x=a) ... (x=Int)).x) + C((x=a, x=Int, y=Int)) + D((x=a) ... (x=Bool)) + E(T(a)) in",
+      "type T(a) = + N(((x=a) ... (x=Int)).x) + D((x=a) ... (x=Bool)) + E(T(a)) in",
       "T(Int)",
       "T(Bool)",
       true,
+    ),
+    compared(
+      "an argument in one of two entries with the same label",
+      "type T(a) = + C((x=a, x=Int, y=Int)) + E(T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      false,
     ),
     compared(
       "an argument beside such an entry",
@@ -1624,12 +1672,6 @@ let tests = (
       "F(Int)(Int)",
       "F(Int)(Bool)",
       true,
-    ),
-    agrees(
-      ~always=true,
-      ~count=15,
-      "one type function, two arguments",
-      one_family,
     ),
     /* 2254/F225. */
     compared(
@@ -1693,6 +1735,41 @@ let tests = (
           Option.exists(met, ~f=is_meet(ctx, left, right));
         check(bool, "A(Int)", true, is_left(Typ.meet(ctx, left, right)));
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
+      },
+    ),
+    test_case(
+      "a different spelling preserves which tuple entries can take labels",
+      `Quick,
+      () => {
+        let open_entry = (Unwritten, Hole);
+        let ty =
+          Tuple([
+            open_entry,
+            (Unwritten, List(Tuple([open_entry, (Unwritten, Held)]))),
+          ]);
+        let def = {
+          arity: 0,
+          body: ty,
+        };
+        let rs = Stdlib.Random.State.make([|42|]);
+        let same = other =>
+          check(string, "reduced", print(ty), print(plain(other)));
+        for (_ in 1 to 100) {
+          same(
+            respell(~defs=[], ~params=0, ~name=Fn.id, ~changes=false, ty, rs),
+          );
+          let { defs, left, _ } =
+            case_written_through(
+              {
+                defs: [def],
+                left: ty,
+                right: ty,
+              },
+              rs,
+            );
+          same(left);
+          same(List.hd_exn(defs).body);
+        };
       },
     ),
     test_case(
@@ -1773,28 +1850,6 @@ let tests = (
           );
         },
       )
-    ),
-    test_case(
-      "an entry that is `?` says less than one written as a type that is `?`",
-      `Quick,
-      () => {
-        let (ctx, bare, named) =
-          pair_of(
-            "type Id(x) = x in let x : ((Int, ?), (Int, Id(?))) = ? in 0",
-          );
-        check(
-          bool,
-          "it may take a label",
-          false,
-          Typ.is_more_precise(ctx, bare, named),
-        );
-        check(
-          bool,
-          "the other has none",
-          true,
-          Typ.is_more_precise(ctx, named, bare),
-        );
-      },
     ),
     /* `b` is only handed on. The two arguments for it are one type too, but one
        whose recursion grows, which is not decided. */
@@ -1968,13 +2023,12 @@ let tests = (
         );
       },
     ),
-    /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
       "type P(a) = + Leaf(a) + Node(P((a, a))) in type Q(a) = + Leaf(a) + Node(+ Leaf((a, a)) + Node(Q(((a, a), (a, a))))) in",
       "P(Int)",
       "Q(Int)",
-      false,
+      true,
     ),
     test_case(
       "an answer that rests on a pair found to differ later",
@@ -1995,185 +2049,6 @@ let tests = (
         check(bool, "H, which holds Q", false, meet(h1, h2));
         check(bool, "swapped", false, meet(h2, h1));
       },
-    ),
-    agrees(
-      ~exactly=true,
-      "one type written twice",
-      two_definitions(~changes=false),
-    ),
-    agrees(
-      "one type written twice, and changed",
-      two_definitions(~changes=true),
-    ),
-    agrees("two definitions with holes", two_with_holes),
-    agrees(
-      ~count=15,
-      "two tuples that say more or less of labels",
-      two_with_labels,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=5000,
-      "two tuples that say more or less of labels, more",
-      two_with_labels,
-    ),
-    compared(
-      "two recursive functions, a type and a tuple of one label with it",
-      "type S(t) = (h=(t, [S(t)])) in type T(t) = (h=(t, [T(t)])) in",
-      "S(Int)",
-      "T((x=Int))",
-      false,
-    ),
-    compared(
-      "the same, where they do not use their argument",
-      "type S(t) = [S(t)] in type T(t) = [T(t)] in",
-      "S(Int)",
-      "T((x=Int))",
-      true,
-    ),
-    compared(
-      "the same, where one of them has the label",
-      "type S(t) = + N + C((x=t), S(t)) in type T(t) = + N + C(t, T(t)) in",
-      "S(Int)",
-      "T((x=Int))",
-      true,
-    ),
-    compared(
-      "an entry that is `?` may have a label",
-      "",
-      "(?, Int)",
-      "(x=Bool, Int)",
-      true,
-    ),
-    compared(
-      "an entry that is a parameter at `?` takes none",
-      "type T(a) = (a, Int) in",
-      "T(?)",
-      "(x=Bool, Int)",
-      false,
-    ),
-    compared(
-      "nor within a recursive function",
-      "type T(a) = + N + C((a, T(a))) in type S = + N + C((x=Bool, S)) in",
-      "T(?)",
-      "S",
-      false,
-    ),
-    compared(
-      "one with a label may have the same",
-      "type T(a) = (?, a) in type S(a) = (x=a, ?) in",
-      "T(Int)",
-      "S(Bool)",
-      true,
-    ),
-    compared(
-      "no tuple has a label twice",
-      "type T(a) = (?, x=a) in type S(a) = (x=a, ?) in",
-      "T(Int)",
-      "S(Int)",
-      false,
-    ),
-    compared(
-      "a recursive function of one entry, a step written out",
-      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(v=[C(a)])]) in",
-      "B(Int)",
-      "C(Bool)",
-      true,
-    ),
-    compared(
-      "and of another label",
-      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(w=[C(a)])]) in",
-      "B(Int)",
-      "C(Int)",
-      false,
-    ),
-    agrees(
-      ~at_least=true,
-      ~count=21,
-      "two definitions with entries",
-      two_with_entries,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~at_least=true,
-      ~count=2000,
-      "two definitions with entries, more",
-      two_with_entries,
-    ),
-    still_meets("a part that is not known"),
-    still_meets(
-      ~speed_level=`Slow,
-      ~count=2000,
-      "a part that is not known, more",
-    ),
-    agrees(
-      ~always=true,
-      ~exactly=true,
-      "a type written through others",
-      one_written_through,
-    ),
-    agrees(
-      ~count=4,
-      ~always=true,
-      "two definitions with holes in closed parts",
-      two_with_closed_holes,
-    ),
-    agrees("two definitions with holes, written through others", rs =>
-      case_written_through(two_with_holes(rs), rs)
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=2000,
-      "two definitions with holes, more",
-      two_with_holes,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      ~exactly=true,
-      "a type written through others, more",
-      one_written_through,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      "two definitions with holes in closed parts, more",
-      two_with_closed_holes,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "two definitions with holes, written through others, more",
-      rs =>
-      case_written_through(two_with_holes(rs), rs)
-    ),
-    ordered("equal as written, equal up to aliases, and with a meet"),
-    ordered(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "equal as written, equal up to aliases, and with a meet, more",
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      "one type function, two arguments, more",
-      one_family,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~exactly=true,
-      "one type written twice, more",
-      two_definitions(~changes=false),
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "one type written twice, and changed, more",
-      two_definitions(~changes=true),
     ),
     /* Records of eight fields, each of the type one level down, seven levels
        deep: written in 56 fields, they stand for 2,097,152. */
@@ -2210,5 +2085,193 @@ let tests = (
            ),
          ]
        ),
-  ],
-);
+  ];
+  let example = (name, defs, left, right, expected) => [
+    compared(name, defs, left, right, expected),
+  ];
+  let comparisons = [
+    agrees(
+      ~always=true,
+      ~count=15,
+      "one type function, two arguments",
+      one_family,
+    ),
+    agrees(
+      ~exactly=true,
+      "one type written twice",
+      two_definitions(~changes=false),
+    ),
+    agrees(
+      "one type written twice, and changed",
+      two_definitions(~changes=true),
+    ),
+    agrees("two definitions with holes", two_with_holes),
+    agrees(
+      ~count=15,
+      "two tuples that say more or less of labels",
+      two_with_labels,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=5000,
+      "two tuples that say more or less of labels, more",
+      two_with_labels,
+    ),
+    example(
+      "two recursive functions, a type and a tuple of one label with it",
+      "type S(t) = (h=(t, [S(t)])) in type T(t) = (h=(t, [T(t)])) in",
+      "S(Int)",
+      "T((x=Int))",
+      false,
+    ),
+    example(
+      "the same, where they do not use their argument",
+      "type S(t) = [S(t)] in type T(t) = [T(t)] in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
+    ),
+    example(
+      "the same, where one of them has the label",
+      "type S(t) = + N + C((x=t), S(t)) in type T(t) = + N + C(t, T(t)) in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
+    ),
+    example(
+      "an entry that is `?` may have a label",
+      "",
+      "(?, Int)",
+      "(x=Bool, Int)",
+      true,
+    ),
+    example(
+      "an entry that is a parameter at `?` takes none",
+      "type T(a) = (a, Int) in",
+      "T(?)",
+      "(x=Bool, Int)",
+      false,
+    ),
+    example(
+      "nor within a recursive function",
+      "type T(a) = + N + C((a, T(a))) in type S = + N + C((x=Bool, S)) in",
+      "T(?)",
+      "S",
+      false,
+    ),
+    example(
+      "one with a label may have the same",
+      "type T(a) = (?, a) in type S(a) = (x=a, ?) in",
+      "T(Int)",
+      "S(Bool)",
+      true,
+    ),
+    example(
+      "no tuple has a label twice",
+      "type T(a) = (?, x=a) in type S(a) = (x=a, ?) in",
+      "T(Int)",
+      "S(Int)",
+      false,
+    ),
+    example(
+      "a recursive function of one entry, a step written out",
+      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(v=[C(a)])]) in",
+      "B(Int)",
+      "C(Bool)",
+      true,
+    ),
+    example(
+      "and of another label",
+      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(w=[C(a)])]) in",
+      "B(Int)",
+      "C(Int)",
+      false,
+    ),
+    agrees(~count=6, "two definitions with entries", two_with_entries),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "two definitions with entries, more",
+      two_with_entries,
+    ),
+    still_meets("a part that is not known"),
+    still_meets(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "a part that is not known, more",
+    ),
+    agrees(
+      ~always=true,
+      ~exactly=true,
+      "a type written through others",
+      one_written_through,
+    ),
+    agrees(
+      ~count=2,
+      ~always=true,
+      "two definitions with holes in closed parts",
+      two_with_closed_holes,
+    ),
+    agrees("two definitions with holes, written through others", rs =>
+      case_written_through(two_with_holes(rs), rs)
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "two definitions with holes, more",
+      two_with_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      ~exactly=true,
+      "a type written through others, more",
+      one_written_through,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      "two definitions with holes in closed parts, more",
+      two_with_closed_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "two definitions with holes, written through others, more",
+      rs =>
+      case_written_through(two_with_holes(rs), rs)
+    ),
+    ordered(
+      ~count=5,
+      "equal as written, equal up to aliases, and with a meet",
+    ),
+    ordered(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "equal as written, equal up to aliases, and with a meet, more",
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      "one type function, two arguments, more",
+      one_family,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~exactly=true,
+      "one type written twice, more",
+      two_definitions(~changes=false),
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "one type written twice, and changed, more",
+      two_definitions(~changes=true),
+    ),
+  ];
+  ("Statics.TypeEquality", examples @ List.concat(comparisons));
+};

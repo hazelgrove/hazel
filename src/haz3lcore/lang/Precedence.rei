@@ -6,7 +6,6 @@ let type_sum_ap: int;
 let type_plus: t;
 let type_arrow: t;
 let type_prod: int;
-let type_binder: int;
 let dot: t;
 let ap: int;
 let asc: t;

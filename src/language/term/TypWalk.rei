@@ -31,12 +31,11 @@
    - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
      A walk by it: Exp.each_tag.
-   - Recursions, by [visits]: Typ.subst, normalize, usage,
-     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
-     (what each pair became), the types of a program in Statics
-     (resolved_utyp_to_info_map), and by a table of
-     theirs Typ.reduce_within and size_up_to.
+   - Recursions, by [visits]: Typ.subst, normalize, usage, reduce_within,
+     has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors,
+     Equality and Typ.match_synswitch (what each pair became),
+     the types of a program in Statics (resolved_utyp_to_info_map), and
+     by a table of its own size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
    - Typ.desugar_sig goes only into parts that have what it changes, by [visits].
@@ -45,10 +44,10 @@
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
      go through a whole type, by one of those above: beta, unfold and unroll
      substitute, expand looks for the names in the arguments, and taking an
-     entry of a recursive tuple type normalizes it (Typ.pick_entries). Who
-     reduces many types in one ctx passes on what that found
-     (Typ.normal_forms). The kind of an application is no such thing: it takes
-     those of all its arguments.
+     entry of a recursive tuple type can normalize its definition
+     (Typ.refers_to). Kind checking and elaboration share what they find
+     for each type scope (Typ.normal_forms_in). Finding the kind of an
+     application also takes the kinds of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no
@@ -61,7 +60,8 @@
 type t = TermBase.Typ.t;
 
 /* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
+   in a signature or a hole, which substitution leaves alone, but for the type
+   that an ill-kinded one is held as. */
 let parts: t => list(t);
 
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
@@ -77,6 +77,9 @@ let somewhere: (t => bool, t) => bool;
    nor any in a type that is displayed as `?` (Typ.ill_kinded). */
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
+
+/* Those of [free_vars], [types_only], each with its first use. */
+let first_uses: t => list((TyVar.t, t));
 
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.

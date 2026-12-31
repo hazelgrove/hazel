@@ -110,12 +110,13 @@ let hole = (x: Any.t): Any.t =>
   /* A type variable also works in a sum's name position. Keep actual
      unknown types distinguishable from cuts in the display. */
   | Typ(_) => typ(flat_ellipses)
-  | TPat(_) => TPat(IdTagged.fresh(EmptyHole: TPat.term))
+  | TPat(_) => TPat(TPat.fresh(Var(TyVar.of_written(flat_ellipses))))
   | Label(_) => label(flat_ellipses)
   /* As the item that stands for the rest of them: see [sequence]. */
   | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
   | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
-  | MPat(_) => MPat(IdTagged.fresh(EmptyHole: MPat.term))
+  | Hyp(_) => Hyp(IdTagged.fresh(Var(flat_ellipses): Hyp.term))
+  | MPat(_) => MPat(IdTagged.fresh(Var(flat_ellipses): MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
   | Any(_) => x
@@ -151,6 +152,7 @@ let layer = (root, f: Any.t => Any.t) => {
     ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
     ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
     ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
+    ~f_hyp=visit(x => Hyp(x), x => Option.value_exn(Any.is_hyp(x))),
     ~f_mpat=visit(x => MPat(x), x => Option.value_exn(Any.is_mpat(x))),
     ~f_rul=visit(x => Rul(x), x => Option.value_exn(Any.is_rul(x))),
     ~f_label=visit(x => Label(x), x => Option.value_exn(Any.is_label(x))),
@@ -158,14 +160,29 @@ let layer = (root, f: Any.t => Any.t) => {
   );
 };
 
+/* Inside types keep syntax untouched. Elsewhere follow the probe setting
+   before replacing any child that identifies an inserted wrapper. */
+type cleanup =
+  | Syntax
+  | ShowImplicit
+  | HideImplicit;
+let cleanup_for = show => show ? ShowImplicit : HideImplicit;
+
 /* Values have no source syntax for closures and errors. Keep their usual
    probe names. Projectors and casts don't appear in samples. */
-let rec value = (e: Exp.t): Exp.t =>
+let rec value = (cleanup, e: Exp.t): Exp.t =>
+  switch (cleanup) {
+  | Syntax => e
+  | ShowImplicit => visible(cleanup, e)
+  | HideImplicit =>
+    visible(cleanup, ImplicitQuantification.strip_exp_head(e))
+  }
+and visible = (cleanup, e: Exp.t): Exp.t =>
   switch (e.term) {
   | Filter(_, x)
   | Projector(_, x)
   | Asc(x, _)
-  | Closure(_, x) => value(x)
+  | Closure(_, x) => value(cleanup, x)
   | Fun(_, _, _, name) =>
     Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
   | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
@@ -205,7 +222,6 @@ let rec value = (e: Exp.t): Exp.t =>
   | TypFun(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -281,13 +297,13 @@ let rec check_syntax = (check, node: Any.t) => {
   };
 };
 
-let prepare = (~check, ~syntax, node) => {
+let prepare = (~cleanup, ~check, ~syntax, node) => {
   let step = (k, x) => {
     check();
     k(x);
   };
   Any.map_term(
-    ~f_exp=(k, x) => step(k, value(x)),
+    ~f_exp=(k, x) => step(k, value(cleanup, x)),
     ~f_pat=(k, x) => step(k, pattern(x)),
     ~f_typ=
       (_, t) => {
@@ -297,6 +313,7 @@ let prepare = (~check, ~syntax, node) => {
     ~f_tpat=step,
     ~f_mod=step,
     ~f_mpat=step,
+    ~f_hyp=step,
     ~f_sig=step,
     ~f_rul=step,
     ~f_label=
@@ -315,18 +332,35 @@ let prepare = (~check, ~syntax, node) => {
   );
 };
 
-let full_value = e =>
-  as_exp(prepare(~check=() => (), ~syntax=_ => (), Exp(e)));
+let full_value = (~show_implicit_quantifiers=true, e) =>
+  as_exp(
+    prepare(
+      ~cleanup=cleanup_for(show_implicit_quantifiers),
+      ~check=() => (),
+      ~syntax=_ => (),
+      Exp(e),
+    ),
+  );
 
 let whole = (~cleanup, limit, node) => {
   let check = guard(limit);
   let syntax = check_syntax(check);
+  /* Even the commas would fill the room. Reject on the bounded spine
+     before preparing any items, especially for a single omitted list. */
   try(
-    if (cleanup) {
-      Some(prepare(~check, ~syntax, node));
-    } else {
-      syntax(node);
-      Some(node);
+    {
+      switch ((node: Any.t)) {
+      | Exp({ term: ListLit((xs, _)), _ })
+          when Option.is_some(List.nth(xs, max(0, limit))) =>
+        raise(Large)
+      | _ => ()
+      };
+      if (Poly.(cleanup != Syntax)) {
+        Some(prepare(~cleanup, ~check, ~syntax, node));
+      } else {
+        syntax(node);
+        Some(node);
+      };
     }
   ) {
   | Large => None
@@ -499,32 +533,35 @@ type slot = {
   mutable shown: Any.t,
 };
 
-let skeleton = (limit, node) => {
-  /* A sequence of empty slots says little about a list of strings, lists
-     or constructor applications. Reserve their smallest recognizable forms
-     before filling the earlier items. A small number no wider
-     than a count is more useful whole. Include these in the prefix trial
-     together so a row of numbers doesn't cost one print per number. */
+/* Both prefix selection and slot reservation recognize the application
+   by its visible callee, which can itself have an inserted type argument. */
+let is_constructor = (cleanup, fn) =>
+  switch (value(cleanup, fn).term) {
+  | Constructor(_) => true
+  | _ => false
+  };
+
+let skeleton = (~cleanup, ~reserve, limit, node) => {
+  /* Reserve recognizable forms before filling earlier items. Keep a
+     small value no wider than a count whole in the prefix trial. */
   let minimum = (x: Any.t): Any.t =>
-    switch (node: Any.t, x) {
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: Atom((Int(_) | Nat(_) | SInt(_)) as a), _ }),
-      )
+    switch (x) {
+    | Exp({ term: Atom(a), _ })
         when columns(Atom.to_literal(a)) <= columns(count_note(1)) => x
-    | (Exp({ term: ListLit(_), _ }), Exp({ term: Atom(String(_)), _ })) =>
+    | Exp({ term: Constructor(name, _) | Var(name), _ })
+        when columns(name) <= columns(count_note(1)) => x
+    | Exp({ term: LabelLit(l), _ })
+        when columns(Token.label_quote(l)) <= columns(count_note(1)) => x
+    | Exp({ term: Tuple([]) | ListLit(([], _)), _ }) => x
+    | Exp({ term: Parens(_), _ }) =>
+      Exp(Exp.fresh(Parens(as_exp(exp(flat_ellipses)))))
+    | Exp({ term: Atom(String(_)), _ }) =>
       Exp(Exp.fresh(Atom(String(flat_ellipses))))
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: ListLit(([_, ..._], _)), _ }),
-      ) =>
+    | Exp({ term: ListLit(([_, ..._], _)), _ }) =>
       Exp(
         Exp.fresh(ListLit(([as_exp(exp(flat_ellipses))], Typ.unsettled))),
       )
-    | (
-        Exp({ term: ListLit(_), _ }),
-        Exp({ term: Ap(Forward, { term: Constructor(_), _ }, _), _ }),
-      ) =>
+    | Exp({ term: Ap(Forward, fn, _), _ }) when is_constructor(cleanup, fn) =>
       Exp(
         Exp.fresh(
           Ap(
@@ -551,8 +588,10 @@ let skeleton = (limit, node) => {
           /* The tail marker already stands for everything omitted. */
           | Exp({ term: Var(n), _ })
               when String.is_prefix(n, ~prefix=flat_ellipses) => original
-          /* Only synthesized expression markers already include a count. */
-          | _ => minimum(original)
+          /* Positional arguments and list items reserve the same room.
+             Labels and their values share a field budget instead. */
+          | Exp(e) when reserve => minimum(Exp(value(cleanup, e)))
+          | _ => hole(original)
           };
         pending :=
           [
@@ -580,25 +619,30 @@ let skeleton = (limit, node) => {
   (bare, List.filter(slots, ~f=s => !phys_equal(s.original, s.shown)), fill);
 };
 
-/* Text cuts only. The quotes, if any, come from the printer too. */
-let token = (node: Any.t): option(int => Any.t) => {
-  let cut = (make, s) => Some(w => make(prefix(w, s)));
+/* The text of a single token, and its cuts. The quotes, if any, come from the
+   printer too. */
+let token = (node: Any.t): option((string, int => Any.t)) => {
+  let cut = (make, s) => Some((s, w => make(prefix(w, s))));
   let atom = (var, make, a) =>
     switch ((a: Atom.t)) {
     | String(s) =>
       let quotes = columns(Atom.to_literal(String("")));
-      Some(
-        w =>
-          w <= quotes
-            ? var(flat_ellipses)
-            : make(String(prefix(w - quotes, s)): Atom.t),
-      );
+      Some((
+        Atom.to_literal(a),
+        (
+          w =>
+            w <= quotes
+              ? var(flat_ellipses)
+              : make(String(prefix(w - quotes, s)): Atom.t)
+        ),
+      ));
     | Bool(_) => cut(var, Atom.to_literal(a))
     | Int(_)
     | SInt(_)
     | Nat(_)
     | Float(_) =>
-      Some(width => var(shorten_number(~width, Atom.to_literal(a))))
+      let text = Atom.to_literal(a);
+      Some((text, (width => var(shorten_number(~width, text)))));
     };
   switch (node) {
   | Exp({ term: Atom(a), _ }) =>
@@ -631,18 +675,11 @@ let token = (node: Any.t): option(int => Any.t) => {
   };
 };
 
-/* Keep reservations for short lists of applications and nested lists.
-   Otherwise try whole prefixes before opening individual items. */
+/* A list tries whole prefixes before opening individual items. */
 let batch_first = (~cleanup, node: Any.t) =>
   switch (node) {
-  | Exp({ term: ListLit(([first, ..._] as xs, _)), _ }) =>
-    let first = cleanup ? value(first) : first;
-    switch (first.term) {
-    | Ap(Forward, { term: Constructor(_), _ }, _)
-    | Constructor(_)
-    | ListLit(_) when list_length(xs) <= 8 => None
-    | _ => Some(first)
-    };
+  | Exp({ term: ListLit(([first, ..._], _)), _ }) =>
+    Some(value(cleanup, first))
   | _ => None
   };
 
@@ -695,7 +732,7 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
           | [{ term: Atom(String(_)), _ } as last, ...rest] =>
             Option.iter(
               token(Exp(last)),
-              ~f=cut => {
+              ~f=((_, cut)) => {
                 let x = as_exp(cut(budget - w + columns(count_note(1))));
                 ignore(
                   offer(
@@ -718,36 +755,75 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
   };
 };
 
+/* When opening the first list item leaves exactly one more, its tail
+   mark is a slot too. Keep it outside the first record's field shares.
+   The same fill must see it on later retries of those fields. */
+let tail_slot = (node: Any.t, bare: Any.t, fill) =>
+  switch (node, bare) {
+  | (
+      Exp({ term: ListLit(([_, last], _)), _ }),
+      Exp({ term: ListLit(([_, mark], _)), _ }),
+    ) =>
+    let slot = {
+      original: Exp(last),
+      shown: Exp(mark),
+    };
+    let filled = () =>
+      switch ((fill(): Any.t)) {
+      | Exp({ term: ListLit(([x, _], ty)), _ } as list) =>
+        Exp({
+          ...list,
+          term: ListLit(([x, as_exp(slot.shown)], ty)),
+        })
+      | _ => assert(false)
+      };
+    (filled, Some(slot));
+  | _ => (fill, None)
+  };
+
 /* Choose the largest prefix whose placeholders fit. A count can be
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (~cleanup, ~first, room, budget, width, node, offer) => {
-  let trial = (~wrap=x => x, ~complete=false, x) => {
+let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
+  let trial = (~wrap=x => x, ~reserve=false, ~complete=false, x) => {
     switch (
-      try(Some(skeleton(room, x))) {
+      try(Some(skeleton(~cleanup, ~reserve, room, x))) {
       | Large => None
       }
     ) {
     | None => None
     | Some((bare, slots, fill)) =>
-      Option.map(offer(wrap(bare)), ~f=seg =>
-        (seg, slots, (() => wrap(fill())), complete)
-      )
+      let bare = wrap(bare);
+      Option.map(
+        offer(bare),
+        ~f=seg => {
+          let (fill, tail) = tail_slot(node, bare, () => wrap(fill()));
+          (seg, slots, fill, complete, tail);
+        },
+      );
     };
   };
-  let select = (~wrap=x => x, cap, { count, build, numbered, least, _ }) => {
+  let select =
+      (
+        ~wrap=x => x,
+        ~reserve=false,
+        cap,
+        { count, build, numbered, least, _ },
+      ) => {
     let rec search = (lo, hi, found) =>
       if (lo > hi) {
         found;
       } else {
         let mid = (lo + hi) / 2;
-        switch (trial(~wrap, build(mid, numbered))) {
+        switch (trial(~wrap, ~reserve, build(mid, numbered))) {
         | Some(_) as yes => search(mid + 1, hi, yes)
         | None => search(lo, mid - 1, found)
         };
       };
-    switch (trial(~wrap, ~complete=cap == count, build(cap, numbered))) {
+    switch (
+      trial(~wrap, ~reserve, ~complete=cap == count, build(cap, numbered))
+    ) {
     | Some(_) as yes => yes
     | None => search(least, cap - 1, None)
     };
@@ -755,10 +831,23 @@ let group = (~cleanup, ~first, room, budget, width, node, offer) => {
 
   switch (sequence(room, node), first) {
   | (None, _) => (false, trial(~complete=true, node))
-  | (Some({ count, build, even, numbered, least } as seq), None) =>
-    let found = select(min(count, room), seq);
+  | (Some({ count, even, numbered, _ } as seq), None) =>
+    let cap = min(count, room);
+    /* Like the list fallback, try bare marks if the reservations
+       themselves would displace the first item. */
+    let reserve = numbered && !even;
+    let found =
+      switch (select(~reserve, cap, seq)) {
+      | None when reserve => select(cap, seq)
+      | found => found
+      };
     switch (found) {
-    | None when numbered && least == 0 => (even, trial(build(0, false)))
+    /* A single mark can replace the tuple itself only if the enclosing
+       syntax keeps the parentheses. */
+    | None when numbered && enclosed && count > 1 => (
+        even,
+        trial(exp(count_note(count))),
+      )
     | _ => (even, found)
     };
   | (Some({ count, build, _ }), Some(first)) =>
@@ -793,9 +882,15 @@ let group = (~cleanup, ~first, room, budget, width, node, offer) => {
         };
       | _ => (
           false,
-          switch (trial(one)) {
+          /* Let the first item use the count's columns before dropping
+             the item altogether, just as for the first record. */
+          switch (trial(~reserve=true, one)) {
           | Some(_) as yes => yes
-          | None => count_only()
+          | None =>
+            switch (count > 1 ? trial(~reserve=true, build(1, false)) : None) {
+            | Some(_) as yes => yes
+            | None => count_only()
+            }
           },
         )
       };
@@ -831,11 +926,12 @@ let in_order = (budget, used, even, seg, slots, visit) => {
 
 /* A successful trial carries the segment along, so the caller doesn't need
    to print the winning candidate again. */
-let shorten = (~render, available, root) => {
+let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
   let limit = max(1, available);
   let best = ref(None);
   let used = ref(0);
   let measured = ref(0);
+  let cut_short = ref([]);
   let try_show = (budget, node) => {
     let (seg, width) = render(node);
     measured := width;
@@ -847,18 +943,23 @@ let shorten = (~render, available, root) => {
       None;
     };
   };
-  let rec grow = (~cleanup, ~missed, budget, put, original, credit) => {
+  let rec grow =
+          (~cleanup, ~missed, ~enclosed=false, budget, put, original, credit) => {
     /* As in [whole], nothing inside a type is cleaned up. */
     let (cleanup, node) =
       switch ((original: Any.t)) {
-      | Exp(e) => (cleanup, cleanup ? Exp(value(e)) : original)
-      | Pat(p) => (cleanup, cleanup ? Pat(pattern(p)) : original)
-      | Typ(_) => (false, original)
+      | Exp(e) => (cleanup, Exp(value(cleanup, e)))
+      | Pat(p) => (
+          cleanup,
+          Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
+        )
+      | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
       | Drv(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Any(_) => (cleanup, original)
@@ -888,7 +989,7 @@ let shorten = (~render, available, root) => {
       true;
     } else {
       switch (token(node)) {
-      | Some(cut) =>
+      | Some((_, cut)) =>
         /* A cut may itself need a space next to another token. */
         let rec fit = w =>
           if (w > 0 && Option.is_none(offer(cut(w)))) {
@@ -901,10 +1002,19 @@ let shorten = (~render, available, root) => {
         };
       | None =>
         let (even, parts) =
-          group(~cleanup, ~first, room, budget, measured, node, offer);
+          group(
+            ~cleanup,
+            ~first,
+            ~enclosed,
+            room,
+            budget,
+            measured,
+            node,
+            offer,
+          );
         Option.iter(
           parts,
-          ~f=((seg, slots, fill, complete)) => {
+          ~f=((seg, slots, fill, complete, tail)) => {
             /* Restoring the last slot of a complete group, with every
                earlier slot restored whole, would just reprint the failed
                candidate. This also covers a single child inside parens. */
@@ -913,45 +1023,101 @@ let shorten = (~render, available, root) => {
                 complete && (missed || Option.is_some(tried))
                   ? List.length(slots) : 0,
               );
-            let visit = (budget, slot) => {
-              let put_child = (budget, x) => {
-                let prev = slot.shown;
-                slot.shown = x;
-                let next = put(budget, fill());
-                if (Option.is_none(next)) {
-                  slot.shown = prev;
-                };
-                next;
+            let put_child = (slot, budget, x) => {
+              let prev = slot.shown;
+              slot.shown = x;
+              let next = put(budget, fill());
+              if (Option.is_none(next)) {
+                slot.shown = prev;
               };
-              let credit =
-                switch (slot.shown) {
-                | Exp({ term: Atom(String(_) as a), _ }) =>
-                  columns(Atom.to_literal(a))
-                /* Only string slots reserve a quoted token. Start every
-                   other fill with credit for the mark it replaces. */
-                | _ => ellipsis_cost
+              next;
+            };
+            /* The room of what the slot shows now is free for its fill. */
+            let credit = slot =>
+              Option.value_map(
+                token(slot.shown), ~default=ellipsis_cost, ~f=((text, _)) =>
+                columns(text)
+              );
+            let rec visit = (budget, slot, credit) => {
+              let enclosed =
+                switch (node, slot.original) {
+                | (Exp({ term: Parens(_), _ }), _) => true
+                | (Exp({ term: Ap(Forward, _, arg), _ }), Exp(e)) =>
+                  phys_equal(arg, e)
+                | _ => false
                 };
+              let before = used^;
+              let pending = cut_short^;
               decr(remaining);
               if (!
                     grow(
                       ~cleanup,
+                      ~enclosed,
                       ~missed=remaining^ == 0,
                       budget,
-                      put_child,
+                      put_child(slot),
                       slot.original,
                       credit,
                     )) {
                 remaining := 0;
+                /* A list prefix, like a cut token, can spend unused room.
+                   Credit the columns it took in this very context. */
+                let retry =
+                  switch (slot.shown) {
+                  /* Leave an opened field to its own pending retries. */
+                  | Exp({ term: ListLit(_), _ }) =>
+                    phys_equal(pending, cut_short^)
+                  | x => Option.is_some(token(x))
+                  };
+                if (budget < limit && retry) {
+                  let credit = credit + used^ - before;
+                  cut_short :=
+                    [(() => visit(limit, slot, credit)), ...cut_short^];
+                };
               };
             };
-            in_order(budget, used, even, seg, slots, visit);
+            in_order(budget, used, even, seg, slots, (b, s) =>
+              visit(b, s, credit(s))
+            );
+            Option.iter(
+              tail,
+              ~f=slot => {
+                let room = budget - used^ + credit(slot);
+                Option.iter(whole(~cleanup, room, slot.original), ~f=x =>
+                  ignore(put_child(slot, budget, x))
+                );
+              },
+            );
           },
         );
       };
       false;
     };
   };
-  ignore(grow(~cleanup=true, ~missed=false, limit, try_show, root, 0));
+  ignore(
+    grow(
+      ~cleanup=cleanup_for(show_implicit_quantifiers),
+      ~missed=false,
+      limit,
+      try_show,
+      root,
+      0,
+    ),
+  );
+  /* A field that did not use its share leaves room for the parts cut before
+     it. A part opened now can hold others to shares of their own. */
+  let rec use_what_is_left = () =>
+    if (used^ < limit && !List.is_empty(cut_short^)) {
+      let parts = List.rev(cut_short^);
+      cut_short := [];
+      List.iter(parts, ~f=again =>
+        if (used^ < limit) {
+          again();
+        }
+      );
+      use_what_is_left();
+    };
+  use_what_is_left();
   switch (best^) {
   | Some(answer) => answer
   | None =>
@@ -961,9 +1127,14 @@ let shorten = (~render, available, root) => {
   };
 };
 
-let abbreviate_exp = (~render, ~available=12, e) => {
+let abbreviate_exp = (~show_implicit_quantifiers=?, ~render, ~available=12, e) => {
   let (x, seg, w) =
-    shorten(~render=x => render(as_exp(x)), available, Exp(e));
+    shorten(
+      ~show_implicit_quantifiers?,
+      ~render=x => render(as_exp(x)),
+      available,
+      Exp(e),
+    );
   (as_exp(x), seg, w);
 };
 let abbreviate_pat = (~render, ~available=12, p) => {

@@ -103,14 +103,16 @@ and piece_to_string =
       ~projector_to_segment,
       t,
     )
-  /* A hole printed as nothing leaves the spaces it stands in for. */
+  /* The spaces that a hole stands in for are there, unless a mark is put in
+     their place. */
   | Grout({ shape, spaces, _ }) =>
     let hole =
       switch (shape) {
       | Concave => concave_holes
       | Convex => holes
       };
-    String.equal(hole, "") ? String.make(spaces, ' ') : hole;
+    String.for_all(hole, ~f=Char.equal(' '))
+      ? String.make(max(spaces, String.length(hole)), ' ') : hole;
   | Secondary(w) => Secondary.get_string(w.content)
   | Projector(p) =>
     segment_to_string(

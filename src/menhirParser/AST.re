@@ -106,6 +106,11 @@ let nonascii_name_suffix: QCheck.Gen.t(string) =
     oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
+/* Repeat two short names so declarations and uses often meet, without
+   the prelude already supplying a definition. B now names an HTML
+   element, making even a lone B elaborate to the whole Html family. */
+let (first_ctor, second_ctor) = ("A", "C");
+
 /**
  * Generates a random CONSTRUCTOR_IDENT string. Used for CONSTRUCTOR_IDENT in the lexer.
  *
@@ -118,7 +123,7 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     (~minimal_idents) =>
   QCheck.Gen.(
     if (minimal_idents) {
-      oneof([pure("A"), pure("B")]);
+      oneof([pure(first_ctor), pure(second_ctor)]);
     } else {
       let* leading = char_range('A', 'Z');
       let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
@@ -203,8 +208,8 @@ module Var = {
 module Constructor = {
   let gen =
     gen_name(
-      ~first="A",
-      ~second="B",
+      ~first=first_ctor,
+      ~second=second_ctor,
       gen_constructor_ident(~minimal_idents=false),
     );
 };
@@ -253,7 +258,7 @@ let gen_ppx_error: QCheck.Gen.t(string) =
   );
 
 /* Junk tokens MakeTerm classifies as Invalid: single operand-shaped tiles
- * that aren't a real form. Operator-shaped junk (`!!!`) molds as an infix
+ * that aren't a real form. Operator-shaped junk (`===`) molds as an infix
  * with holes instead. The lexer's invalid_face rule (added in #2884) reads
  * exactly this set as INVALID, so print→parse round-trips. */
 let invalid_token_examples: list(string) = [
@@ -476,11 +481,6 @@ type typ =
   | PolyType([@gen gen_ppx_binders] tpat, typ)
   | TypAbsType([@gen gen_ppx_binders] tpat, typ)
   | RecType(tpat, typ)
-  /* Not generated: a `proof_of` type quoting a term exposes term-level
-     differences no other type can (an inserted cast re-read as an
-     ascription turns `0` into `0.0` inside it).
-     TODO: generate once proofs are separate from expressions (#2753). */
-  | [@weight 0] ProofOfType([@gen not_generated] exp)
   /* Also injected as tuple fields via TupleType above. */
   | LabelType([@gen Label.gen] string)
   | ExplicitNonlabelType
@@ -507,7 +507,7 @@ and sumtype = list(sumterm)
 
 and pat =
   | ParenPat(pat)
-  | AscPat(pat, typ)
+  | [@weight 8] AscPat(pat, typ)
   | EmptyHolePat
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHolePat([@gen not_generated] pat, [@gen not_generated] pat) /* concave grout (the `⧖` marker) */
@@ -573,12 +573,12 @@ and exp =
       ]
       list(exp),
     )
-  | BinExp(exp, bin_op, exp)
+  /* A binary expression draws a family and then one of up to eleven
+     operators. Give those choices room in shallow samples too. */
+  | [@weight 9] BinExp(exp, bin_op, exp)
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   | Theorem(pat, exp, exp)
-  /* Not generated, for the same reason as `ProofOfType`. */
-  | [@weight 0] ProofObject([@gen not_generated] exp)
   /* No name, as in a program a user types: `fun` has no syntax for one, and
      elaboration names a function after its `let` binder. */
   | Fun(pat, exp, [@gen QCheck.Gen.pure(None)] option(string))
@@ -647,14 +647,15 @@ and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  /* The annotation on a nested module needs both this and AscMPat. */
+  | [@weight 4] ModItemModule(mpat, exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
   | InvalidMPat([@gen gen_invalid_token] string)
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
-  | AscMPat(mpat, typ)
+  | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
@@ -676,34 +677,114 @@ let gen_full =
     with_ppx_size(size, st => tree(fuel, st));
 };
 let gen_typ_full = gen_full(gen_typ_sized);
+let gen_pat_full = gen_full(gen_pat_sized);
+/* Exercise both sorts of item without spending the first level of
+   fuel reaching the enclosing module or signature. */
+let gen_module_member =
+  gen_full(n =>
+    QCheck.Gen.map(item => Module([item]), gen_mod_item_sized(n))
+  );
+let gen_signature_member =
+  gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
-let after_angle = (name, label) => {
+let after_angle = (~allow_sum=true, name, label) => {
   open QCheck.Gen;
   let* x = name;
   let* l = label;
   let m = TypAp(Var(x), IntType);
-  oneof_weighted([
+  let pairs = [
     (3, pure(Dot(m, Label(l)))),
     (1, pure(TupleExtension(m, Var(x)))),
     (1, pure(BinExp(m, PolyOp(Equals), Var(x)))),
     (1, pure(BinExp(m, FloatOp(Equals), Var(x)))),
-    (
-      1,
-      pure(
-        BinExp(BinExp(Var(x), IntOp(Plus), m), PolyOp(Equals), Var(x)),
-      ),
+  ];
+  if (allow_sum) {
+    let sum = BinExp(Var(x), IntOp(Plus), m);
+    oneof_weighted(
+      pairs @ [(1, pure(BinExp(sum, PolyOp(Equals), Var(x))))],
+    );
+  } else {
+    oneof_weighted(pairs);
+  };
+};
+let gen_exp_mixed = after_angle => {
+  let all = gen_full(gen_exp_sized);
+  /* Through an arbitrary expression the signature spends its fuel
+     before a binder can draw its annotation. Start at the item. */
+  let signature = {
+    open QCheck.Gen;
+    let* x = Var.gen;
+    let+ t = gen_signature_member(~size=2, ~fuel=2, ());
+    Asc(Var(x), t);
+  };
+  (~size=?, ~fuel=?, ()) =>
+    QCheck.Gen.oneof_weighted([
+      (10, all(~size?, ~fuel?, ())),
+      (1, after_angle(Var.gen, Label.gen)),
+      (2, signature),
+      (2, gen_module_member(~size=2, ~fuel=2, ())),
+    ]);
+};
+
+/* TypAp under a projection or comparison needs two levels. Putting
+   the application in a sum first needs three. */
+let gen_exp_full = {
+  let general = gen_full(gen_exp_sized);
+  let pairs = gen_exp_mixed(after_angle(~allow_sum=false));
+  let triples = gen_exp_mixed(after_angle(~allow_sum=true));
+  (~size=?, ~fuel=full_fuel, ()) => {
+    let gen = fuel < 2 ? general : fuel / 2 < 2 ? pairs : triples;
+    gen(~size?, ~fuel, ());
+  };
+};
+
+/* Draw an item directly. Otherwise a signature member is three draws
+   below an expression, too rare for laws about declarations. */
+let gen_item_exp_full =
+  gen_full(fuel =>
+    QCheck.Gen.(
+      oneof([
+        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(
+          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
+          gen_sig_item_sized(fuel),
+        ),
+      ])
+    )
+  );
+
+/* Forms that the whole grammar has too rarely for a law to meet them: a
+   constructor's name as a label, an ascribed module member, `+ Void`, and a
+   field that is no name with something after it. */
+let rare_forms = (exp, typ) => {
+  open QCheck.Gen;
+  let* e = exp;
+  let* t = typ;
+  let* c = Constructor.gen;
+  oneof_list([
+    TupleExp([TupLabel(Label(c), e)]),
+    Dot(Var("x"), Label(c)),
+    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
+    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
+    Module([ModItemExp(Asc(e, t))]),
+    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
+    Asc(e, SumTyp([BadEntry(VoidType)])),
+    Use(SumTyp([BadEntry(VoidType)]), e),
+    Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
+    ApExp(Dot(Var("x"), e), Var("z")),
+    TyAlias(
+      VarTPat("a"),
+      ProdProjection(TypVar("x"), RecType(VarTPat("b"), t)),
+      e,
     ),
   ]);
 };
-let gen_exp_full = {
-  let all = gen_full(gen_exp_sized);
-  (~size=?, ~fuel=?, ()) =>
-    QCheck.Gen.oneof_weighted([
-      (12, all(~size?, ~fuel?, ())),
-      (1, after_angle(Var.gen, Label.gen)),
-    ]);
-};
+let gen_exp_rare_forms =
+  rare_forms(
+    gen_full(gen_exp_sized, ~size=2, ~fuel=2, ()),
+    gen_typ_full(~size=2, ~fuel=2, ()),
+  );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
  * QCheck's size and so run out of memory on the first draw, and
@@ -1142,8 +1223,8 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             TyAlias(tp, t, e);
           },
           {
-            /* Module literal bound by a let. Members are value and type
-               items, and half of the types name one from before. */
+            /* Module literal bound by a let. Members are of every kind, and
+               half of the types name one from before. */
 
             let* name = gen_ident;
             let* sizes = gen_sized_array((n - 1) / 2);
@@ -1236,6 +1317,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     let gen_constructor_ident = gen_constructor_ident(~minimal_idents);
     let gen_tpat = gen_tpat(~minimal_idents);
     let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
+    let gen_tpat_alias = gen_tpat_alias(~minimal_idents);
     let leaf_nodes =
       oneof([
         return(IntType),
@@ -1356,7 +1438,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               ProdExtension(t1, t2);
             },
             {
-              let* sizes = gen_sized_array(n - 1);
+              let* sizes = gen_non_empty_array(n - 1);
               let+ items =
                 flatten_array(
                   Array.map(
@@ -1368,9 +1450,13 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             SigItemLet(p);
                           },
                           {
-                            let* tp = gen_tpat;
+                            let* tp = gen_tpat_alias;
                             let+ t = self(size);
                             SigItemType(tp, t);
+                          },
+                          {
+                            let+ m = gen_constructor_ident;
+                            SigItemModule(VarMPat(m));
                           },
                         ]),
                     sizes,
@@ -1521,7 +1607,6 @@ let rec standalone_typs = (t: typ): list(typ) =>
   | PolyType(_)
   | TypAbsType(_)
   | RecType(_)
-  | ProofOfType(_)
   | LabelType(_)
   | IndicationTyp(_)
   | ProdProjection(_)
@@ -1675,9 +1760,6 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_pat(p);
             return(Theorem(shrunk, e1, e2));
           }
-        | ProofObject(t) =>
-          let* shrunk = shrink_exp(t);
-          return(ProofObject(shrunk));
         | ForallExp(pat, e) =>
           return(e)
           <+> (
@@ -2266,9 +2348,6 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(RecType(tpat, shrunk));
           }
         | ExplicitNonlabelType => Iter.empty
-        | ProofOfType(e) =>
-          let* shrunk = shrink_exp(e);
-          return(ProofOfType(shrunk));
         | LabelType(x) => shrink_ident(x) >|= ((x: string) => LabelType(x))
         | TupLabelType(t1, t2) =>
           return(t2)
@@ -2356,3 +2435,5 @@ let arb_exp_full = (~size=?, ~fuel=?, ()) =>
     ~shrink=shrink_exp,
     gen_exp_full(~size?, ~fuel?, ()),
   );
+let arb_exp_rare_forms =
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_rare_forms);

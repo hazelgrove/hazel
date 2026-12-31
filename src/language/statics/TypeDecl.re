@@ -6,7 +6,9 @@ type t = {
   def: Typ.t,
   kind: TypKind.t,
   meaning: Typ.alias_def,
+  needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
+  inside: Typ.t,
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -23,11 +25,59 @@ let bind_params = Typ.bind_binders(~skip_base=true);
 let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
   bind_params(
     switch (decl.meaning) {
-    | Plain => bind(~kind=Abstract, ctx, decl)
-    | Recursive(_) => bind(ctx, decl)
+    /* Erasing a bad application can remove the only reference to self.
+       The written callee still needs the alias to explain that error. */
+    | Plain
+        when
+          !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
+      bind(~kind=Abstract, ctx, decl)
+    | Plain
+    | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
     },
     decl.params,
   );
+
+/* Reduce just far enough to know the shape of the definition, while its
+   name is still abstract. Only a demand for its own entries blocks it.
+   In particular, (a=A.b) already has a shape, while (a=A.b).a needs A.
+   A type function has the shape of its body: `type A = abs q -> A(q).b` is
+   `type A(q) = A(q).b`. */
+let needs_entries_of_itself = (ctx, name, body) => {
+  let operands = ref([]);
+  let on_variable = ((x, ty, written)) =>
+    if (TyVar.equal(name, x)) {
+      operands := [(ty, written), ...operands^];
+    };
+  let rec go = (ctx, ty) => {
+    let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | Rec(params, body)
+    | TypAbs(params, body) =>
+      let (ctx, _, body) = Typ.under_binder(ctx, params, body);
+      go(ctx, body);
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Poly(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => ()
+    };
+  };
+  go(ctx, body);
+  operands^;
+};
 
 let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.head_of(tpat)
@@ -69,20 +119,19 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       let body =
-         Kinding.erase_kind_errors(
-           ~any_kind=true,
-           ~own=[name],
-           ctx_def,
-           def,
-         );
+       let (inside, body) =
+         Kinding.recursive_body(ctx_def, binder, params, kind, def);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
-       let typ =
+       let (typ, needs_entries_of_itself) =
          switch (meaning) {
-         | Plain => typ_fun
-         | Recursive(typ_rec) => typ_rec
+         | Plain => (typ_fun, lazy([]))
+         | Recursive(typ_rec) => (
+             typ_rec,
+             lazy(needs_entries_of_itself(ctx_def, name, body)),
+           )
          };
+       let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
          name,
@@ -91,7 +140,15 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          def,
          kind,
          meaning,
-         typ: Typ.unbound_to_unknown(ctx, typ),
+         needs_entries_of_itself,
+         typ,
+         inside:
+           phys_equal(inside, body)
+             ? typ
+             : Typ.unbound_to_unknown(
+                 ctx,
+                 Typ.temp(Rec(binder, Typ.type_function(params, inside))),
+               ),
        };
      });
 
@@ -140,7 +197,6 @@ let constructors =
     | ProdExtension(_)
     | Prod(_)
     | Poly(_)
-    | ProofOf(_)
     | Sig(_)
     | TypTuple(_)
     /* Not reached for Parens and Projector: normalizing has gone through
@@ -157,34 +213,6 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
   | None => ctx
   };
-
-let needs_entries_of_itself = (decl: t): list(Typ.t) => {
-  let rec go = (~taken, ty: Typ.t) =>
-    switch (Typ.term_of(ty)) {
-    | Parens(ty)
-    | Projector(_, ty) => go(~taken, ty)
-    | ProdProjection(ty, _) => go(~taken=true, ty)
-    | ProdExtension(ty1, ty2) => go(~taken=true, ty1) @ go(~taken=true, ty2)
-    | Var(name) => taken && TyVar.equal(name, decl.name) ? [ty] : []
-    | TypParamAp(fn, _) => List.is_empty(go(~taken, fn)) ? [] : [ty]
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | Deferral
-    | List(_)
-    | Arrow(_)
-    | Prod(_)
-    | Sum(_)
-    | Rec(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | Sig(_) => []
-    };
-  go(~taken=false, decl.def);
-};
 
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
   switch (item.term) {

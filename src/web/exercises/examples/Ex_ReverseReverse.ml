@@ -239,7 +239,7 @@ let exercise : Exercise.t =
                 Theorem))(shards(0 1 2))(children(((Secondary((id \
                 aa8ce070-cf13-49b3-bdfa-90b4cf4f0752)(content(Whitespace\" \
                 \"))))(Tile((id 29951d44-4ce5-4364-8e7b-1c928918632a)(form(Tok \
-                rev_rev))(sort Pat)))(Secondary((id \
+                rev_rev))(sort Hyp)))(Secondary((id \
                 bb01c1dd-bf7b-4ed5-89f5-8b402104e137)(content(Whitespace\" \
                 \")))))((Secondary((id \
                 ff682821-22cc-41cf-a838-08f00f6eda26)(content(Whitespace\"\\n\"))))(Secondary((id \

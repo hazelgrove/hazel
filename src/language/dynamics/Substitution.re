@@ -113,9 +113,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
@@ -153,7 +153,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined
         | Module(_)
         | ModuleExp(_) => cont(e)
@@ -202,7 +201,7 @@ and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
 and in_pat =
     (
       avoid: avoid,
-      env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
+      env_outer: Environment.t(Exp.t), // The environment outside the binding form, for ascribed types
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
@@ -276,12 +275,9 @@ and in_pat =
   };
 }
 
-/* Only an expression in the type has anything to substitute for. */
+/* Only an expression in the type has anything to substitute for. Patterns
+   embedded in a type (a signature's SigLet or a malformed MultiHole) do not
+   scope over an outer body, so continue into them to substitute their
+   embedded expressions without renaming their names. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
-    ~f_pat=
-      (_, _) =>
-        failwith("patterns should be handled separately in substitution"),
-    typ,
-  );
+  Typ.map_term(~f_exp=_ => go(avoid, env), typ);

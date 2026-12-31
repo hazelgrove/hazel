@@ -26,7 +26,7 @@ type misfits = {
    variables to ann's and binding them abstractly), while ann and ana agree in
    form and at most one of the parts within has more wrong with it than
    labels. Written-side type variables and aliases, projections, signatures,
-   proof types, and forms that differ are taken whole, and so is a projector,
+   and forms that differ are taken whole, and so is a projector,
    but for the labels in it. ann is read as the type it stands for in statics,
    where a signature is a tuple type and an ill-kinded or unbound part, which
    has a mark of its own, is unknown. With `any_kind`, ann may be a type
@@ -197,17 +197,17 @@ let rec misfits =
     let labels_misfit = (entries: list(TupleEntry.t(Typ.t))) => {
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
+      let taken = TupleEntry.take_repeated_labels(entries);
       let unexpected =
         List.concat_map(
-          entries,
+          taken,
           ~f=
             fun
             | Unlabeled(_) => []
             | Labeled(_, l, _) =>
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
-                /* marked by the type's own statics */
-                ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+                ~is_repeated=false,
                 l,
               )
               |> List.map(~f=mark => (l, mark)),
@@ -217,7 +217,7 @@ let rec misfits =
           ctx,
           ~expected_labels,
           ana,
-          entries,
+          taken,
         );
       let repeats_only =
         LabeledTupleStaticsHelpers.(
@@ -230,7 +230,7 @@ let rec misfits =
         );
       let parts =
         List.map2_exn(matched, tys, ~f=((_, entry), ty) =>
-          go(TupleEntry.value(entry), TupleEntry.value(ty))
+          go(snd(TupleEntry.value(entry)), TupleEntry.value(ty))
         );
       if (labels_only || repeats_only) {
         Some(all(~labels=unexpected, parts));
@@ -276,7 +276,7 @@ let rec misfits =
       | (TypAbs(ann_tp, ann_body), TypAbs(ana_tp, ana_body)) =>
         under_binders((ann_tp, ann_body), (ana_tp, ana_body))
       /* Forms that differ, and written-side type variables/aliases,
-         projections/extensions, signatures, and proof types, are marked
+         projections/extensions, and signatures are marked
          whole. A TypTuple is only ever the arguments of an application, and
          a Deferral one of them. */
       | (
@@ -287,7 +287,6 @@ let rec misfits =
           TypTuple(_) |
           Deferral |
           Label(_) |
-          ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
           Sig(_),
@@ -308,8 +307,6 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
            part: Some((ann, ana)),
          },
        );
-  /* One error per label: a repeated label that is not expected either is
-     marked for that only, as in a tuple (check_label). */
   let m =
     List.fold(labels, ~init=m, ~f=(m, (l, mark)) =>
       StaticsBase.set_marks_label(m, l, [mark])

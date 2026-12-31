@@ -33,6 +33,8 @@ let tests = (
           |> Option.bind(~f=Int.of_string_opt)
           |> Option.value(~default=42);
         let st = Stdlib.Random.State.make([|seed|]);
+        /* Keep the edit sequence reproducible across changes to probing. */
+        let probes = Stdlib.Random.State.make([|seed, 1|]);
         List.iter(
           files,
           ~f=path => {
@@ -49,7 +51,20 @@ let tests = (
                 let edited = ProgramEdits.apply(edit, exp);
                 /* Many programs have no place for some edits. */
                 if (!Exp.fast_equal_with_annotations(exp, edited)) {
+                  /* Probe the same places across the edit. Probing every
+                     node in the larger corpus programs is too expensive. */
+                  let probing = ProgramEdits.gen_probing(probes);
+                  let few = {
+                    ...ProgramEdits.probes_of(exp, probing),
+                    all: false,
+                  };
                   Test_Evaluator_Properties.check_incremental_against_fresh(
+                    ~probes_before=few,
+                    ~probes_after=few,
+                    ~same=
+                      Alcotest.equal(
+                        Test_Evaluator_IncrTypes.testable_as_shown,
+                      ),
                     ~step_limit=200000,
                     ~compared,
                     ~msg=

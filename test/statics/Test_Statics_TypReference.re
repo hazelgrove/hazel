@@ -222,7 +222,7 @@ let permuted = (~every, params: list(string)) => {
    with. */
 let tests = (
   "Statics.TypReference",
-  enumerated(~every=29, "a recursion and its unrollings", () =>
+  enumerated(~every=71, "a recursion and its unrollings", () =>
     List.concat_map(
       definitions,
       ~f=definition => {

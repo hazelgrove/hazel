@@ -9,42 +9,48 @@ let find_exp_id = Exp.find_by_id;
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
    are a `pause` filter directly around a redex and the redex (#2331), or the
    `e : t` that substitution into a mismatched annotation leaves around a copy
-   of `e` (#2790). */
-let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
-  let found = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) => {
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            found := [exp, ...found^];
-          };
-          cont(exp);
-        },
-      e2,
-    );
-  List.rev(found^);
+   of `e` (#2790).
+
+   The first of them that [f] holds of, given its number too, with that number;
+   if there is none, how many there are. */
+let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
+  let index = ref(0);
+  let is_meant = exp =>
+    if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+      let found = f(index^, exp);
+      if (!found) {
+        incr(index);
+      };
+      found;
+    } else {
+      false;
+    };
+  switch (Exp.find_subterm(~f=is_meant, e2)) {
+  | Some(exp) => Ok((index^, exp))
+  | None => Error(index^)
+  };
 };
 
 let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
-  let occurrences = occurrences(e1, e2);
+  let id = Exp.rep_id(e1);
   switch (
-    List.findi(occurrences, ~f=(_, exp) =>
-      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
-    )
+    find_occurrence(e1, e2, ~f=(_, exp) => Id.equal(Exp.rep_id(exp), id))
   ) {
-  | Some((idx, _)) => idx
-  | None =>
+  | Ok((idx, _)) => idx
+  | Error(count) =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(List.length(occurrences))
+      ++ string_of_int(count)
       ++ " matches)",
     )
   };
 };
 
 let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
-  List.nth(occurrences(e1, e2), n);
+  switch (find_occurrence(e1, e2, ~f=(i, _) => i == n)) {
+  | Ok((_, exp)) => Some(exp)
+  | Error(_) => None
+  };
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -90,7 +96,6 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -414,18 +419,6 @@ let rec replace_exp =
             ),
           )
           |> rewrap
-        | Theorem(p, e1, e2) =>
-          if (is_bound(p)) {
-            if (uses_blacklist_var(
-                  exp,
-                  restrict_blacklist(p, blacklist_vars),
-                )) {
-              raise(BlacklistVarFound);
-            };
-            Theorem(p, replace_exp(e1, blacklist_vars), e2) |> rewrap;
-          } else {
-            continue(exp);
-          }
         | Forall(p, e) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(
@@ -450,6 +443,7 @@ let rec replace_exp =
         | MultiHole(_)
         | DynamicErrorHole(_, _)
         | Deferral(_)
+        | Theorem(_)
         | Atom(_)
         | DrvQuote(_, _)
         | ListLit(_)
@@ -478,7 +472,6 @@ let rec replace_exp =
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)
-        | ProofObject(_)
         | Asc(_, _)
         | Module(_)
         | ModuleExp(_) => continue(exp)
@@ -539,17 +532,4 @@ let find_refls = (~info_map, ~env, e) => {
       e,
     );
   refls^;
-};
-
-let strip_theorems = (exp: Exp.t): Exp.t => {
-  Exp.map_term(
-    ~f_exp=
-      (cont, exp) => {
-        switch (exp |> Exp.term_of) {
-        | Theorem(_, _, e2) => cont(e2)
-        | _ => cont(exp)
-        }
-      },
-    exp,
-  );
 };
