@@ -86,6 +86,59 @@ let change = (source, needle, replacement) => {
 };
 module H = Virtual_dom_test_helpers.Node_helpers;
 
+/* Tooltip and accessible name use the same class as the cursor inspector. */
+let inspector_names = () => {
+  let rows =
+    AtOnce.zipper(
+      "module M = {type T = Int; let f(x) = let y = x in y; module N = {let a = 1}} in "
+      ++ "let g(x) = x in theorem a = true in 1; g(2)",
+    )
+    |> Zipper.unselect_and_zip
+    |> Outline.build(Outline.create());
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  let labels =
+    List.map(
+      H.select(node, ~selector=".outline-row"),
+      ~f=
+        fun
+        | Element({ attributes, _ }) => {
+            let get = key =>
+              List.Assoc.find_exn(attributes, key, ~equal=String.equal);
+            let title = get("title");
+            check(string, "screen reader", title, get("aria-label"));
+            title;
+          }
+        | Text(_)
+        | Widget => fail("expected a row"),
+    );
+  check(
+    list(string),
+    "as in the cursor inspector",
+    [
+      Exp.show_cls(ModuleExp) ++ " M",
+      Mod.show_cls(ModType) ++ " T",
+      Mod.show_cls(ModLet) ++ " f",
+      Exp.show_cls(Let) ++ " y",
+      Mod.show_cls(ModuleMod) ++ " N",
+      Mod.show_cls(ModLet) ++ " a",
+      Exp.show_cls(Let) ++ " g",
+      Exp.show_cls(Theorem) ++ " a",
+      Exp.show_cls(Seq),
+      "Result",
+    ],
+    labels,
+  );
+};
+
 let keyboard = () => {
   open Web.OutlineFollow;
   let command = (~closed=false, ~inside=false, marked) =>
@@ -343,9 +396,10 @@ let parameters = () => {
   );
 };
 
-let check_now = (~queue_worker=None, statics, model) =>
+let check_now =
+    (~settings=CoreSettings.on, ~queue_worker=None, statics, model) =>
   Eval.Update.calculate(
-    ~settings=CoreSettings.on,
+    ~settings,
     ~queue_worker,
     ~is_edited=true,
     statics,
@@ -363,13 +417,20 @@ let test_results = (marks, rows) =>
 /* A test whose text changed has no old sign, even when its id survives.
    A timeout cannot borrow an answer from a previous evaluation. */
 let late = () => {
-  let source = seg("test true end; test false end; 0");
+  let source =
+    AtOnce.zipper(
+      "module M = { let one = bad; let two = missing } in test true end; test false end; 0",
+    )
+    |> Zipper.unselect_and_zip;
   let cache = Outline.create();
   let rows = Outline.build(cache, source);
   let paths = EntryPath.update(EntryPath.empty, rows);
   let checked = statics(source);
   let finished = check_now(checked, Eval.Model.init);
-  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let member = List.nth_exn(flatten(rows), 1);
+  let moved =
+    Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), member.id));
+  let syntax = CachedSyntax.init(moved);
   let first =
     request(
       ~syntax,
@@ -378,12 +439,30 @@ let late = () => {
       ~evaluation=finished,
       Tree.empty,
     );
-  let after = change(source, "true", "false");
+  let errors = (name, rows, marks, counts) =>
+    check(
+      list(int),
+      name,
+      counts,
+      List.map(flatten(rows), ~f=Tree.errors(marks, ~folded=false)),
+    );
+  errors("first check", rows, first, [0, 1, 1, 0, 0, 0]);
+  check(
+    list(option(string)),
+    "finished",
+    [Some("Pass"), Some("Fail")],
+    test_results(first, rows),
+  );
+  /* A reload can copy even the pieces the edit leaves alone. */
+  let restored = Segment.t_of_sexp(Segment.sexp_of_t(source));
+  let after = change(change(restored, "bad", "1"), "true", "false");
   let rows = Outline.build(cache, after);
   let paths = EntryPath.update(paths, rows);
   let syntax = CachedSyntax.init(Zipper.unzip(after));
-  let show = (name, expected, checked, evaluation, old) => {
+  let show =
+      (~counts=[0, 0, 1, 0, 0, 0], name, expected, checked, evaluation, old) => {
     let marks = request(~syntax, ~paths, ~statics=checked, ~evaluation, old);
+    errors(name, rows, marks, counts);
     check(list(option(string)), name, expected, test_results(marks, rows));
     marks;
   };
@@ -405,8 +484,33 @@ let late = () => {
   let full = check_now(fresh, Eval.Model.init);
   let ready = delivered(Util.Calc.get_value(full.result));
   ignore(show("timeout", [None, None], fresh, failure, pending));
+  let current =
+    show("new run", [Some("Fail"), Some("Fail")], fresh, ready, pending);
+  /* An explicit stop is final even if the evaluator still holds a result. */
+  let off = {
+    ...CoreSettings.on,
+    dynamics: false,
+  };
+  let muted = check_now(~settings=off, fresh, ready);
+  ignore(show("evaluation disabled", [None, None], fresh, muted, current));
+  let disabled =
+    check_now(
+      ~settings={
+        ...off,
+        statics: false,
+      },
+      CachedStatics.empty,
+      ready,
+    );
   ignore(
-    show("new run", [Some("Fail"), Some("Fail")], fresh, ready, pending),
+    show(
+      ~counts=[0, 0, 0, 0, 0, 0],
+      "checking disabled",
+      [None, None],
+      CachedStatics.empty,
+      disabled,
+      current,
+    ),
   );
 };
 
@@ -749,6 +853,11 @@ let tests = (
       sequence_caret,
     ),
     test_case("structural errors while checking", `Quick, structural),
+    test_case(
+      "the cursor inspector names rows for sight and speech",
+      `Quick,
+      inspector_names,
+    ),
     test_case("focus and navigate the visible rows", `Quick, keyboard),
     test_case("fold and unfold a module in one slide", `Quick, folding),
     test_case("a missing in and a key in the result", `Quick, unfinished(2)),
