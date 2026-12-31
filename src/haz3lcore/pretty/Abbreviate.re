@@ -1188,3 +1188,7 @@ let abbreviate_typ = (~render, ~available=12, t) => {
     shorten(~render=x => render(as_typ(x)), available, Typ(t));
   (as_typ(x), w);
 };
+
+let whole_value = (~show_implicit_quantifiers, ~limit, e) =>
+  whole(~cleanup=cleanup_for(show_implicit_quantifiers), limit, Exp(e))
+  |> Option.map(~f=as_exp);
