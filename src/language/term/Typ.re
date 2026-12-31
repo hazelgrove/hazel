@@ -4498,18 +4498,20 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       : Trampoline.t(list(IdTagged.IdTag.called)) => {
     switch (c.part.form) {
     | Apply(fn, xs) =>
-      let typ_at = part => typ_of(s, Definition.value(s, part, c.env));
-      /* An argument that is not needed is not gone through. */
+      /* Ask the callee at its arguments. Writing it out and reading it back
+         loses its head, so a chain of calls through entries is followed from
+         the start again for every name on the way. */
+      let fn = Definition.value(s, fn, c.env);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=false,
-          ctx,
+          s,
           ~params=List.length(xs),
           ~entry=[],
-          typ_at(fn),
+          fn,
         );
+      /* An argument that is not needed is not gone through. */
       let arg = (i, x) => {
-        let ty = typ_at(x);
+        let ty = typ_of(s, Definition.value(s, x, c.env));
         switch (forms.in_names, List.nth(uses, i)) {
         | (Some(forms), Some(Compatible | Exact)) =>
           Trampoline.Next(() => out(Lazy.force(forms), ctx, ty))
@@ -4526,8 +4528,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
           List.mapi(xs, ~f=Tuple2.create),
         );
       let args = [argument_group(xs), ...args];
-      let { calls, at, _ }: Definition.seen =
-        Definition.look(s, Definition.value(s, fn, c.env));
+      let { calls, at, _ }: Definition.seen = Definition.look(s, fn);
       let itself =
         switch (at) {
         | Closure(at) => [at]
@@ -6079,13 +6080,13 @@ let meet_of =
   and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
     switch (term_of(a), term_of(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
+      let s = Definition.scope(~casts=labels_known, ctx);
       let uses =
         Definition.uses_of_parameters(
-          ~casts=labels_known,
-          ctx,
+          s,
           ~params=0,
           ~entry=[],
-          f,
+          Definition.of_typ(s, f),
         );
       let argument = (i, (x, y)) =>
         switch (List.nth(uses, i)) {

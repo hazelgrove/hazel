@@ -2060,9 +2060,8 @@ type use =
   | Compatible
   | Exact;
 
-let uses_of_parameters = (~casts, ctx, ~params, ~entry, fn: Typ.t): list(use) => {
-  let s = scope(~casts, ctx);
-  let (n, head) = at_new(s, ~params, ~then_=entry, of_typ(s, fn));
+let uses_of_parameters = (s, ~params, ~entry, fn: value): list(use) => {
+  let (n, head) = at_new(s, ~params, ~then_=entry, fn);
   let needs = needs(s, Made(head));
   List.init(n, ~f=i =>
     switch (
