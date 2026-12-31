@@ -846,6 +846,11 @@ let tests = (
       },
     ),
     reports_errors(
+      2,
+      "a label hole keeps the type of an unlabeled sibling",
+      "let t=(true,1) in let (a:String,?=b)=t in b&&true",
+    ),
+    reports_errors(
       1,
       "an unrelated label gives no type to b",
       "let t=(x=1,z=true) in let (x=a:Int,y=b)=t in b+1",

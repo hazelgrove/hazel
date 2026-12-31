@@ -6569,9 +6569,16 @@ and match_within = (~ctx, ~filled, t1, t2) => {
           is_closed(e1) || is_closed(e2),
           Unlabeled(match_synswitch(ty1, ty2)),
         )
-      /* an explicit _ lines up with an unlabeled entry */
+      /* A label hole can also stand for no label. */
       | (
-          Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
+          Labeled(
+            eq,
+            {
+              term: ExplicitNonlabel | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            } as l1,
+            ty1,
+          ),
           Unlabeled(ty2),
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
@@ -6590,14 +6597,7 @@ and match_within = (~ctx, ~filled, t1, t2) => {
         | Some(Internal | Erased(_) | Hole(_))
         | None => e1
         }
-      | (
-          Labeled(
-            _,
-            { term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
-            _,
-          ),
-          Unlabeled(_),
-        ) => e1
+      | (Labeled(_, { term: Label(_), _ }, _), Unlabeled(_)) => e1
       };
     let aligned =
       TupleEntry.arrange(~place=label_claim, ~entry=label_claim, tys1, tys2);
