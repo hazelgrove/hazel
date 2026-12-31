@@ -197,19 +197,22 @@ let later = QuickAndSlow.aim(~minimum=15, "clicks beyond the first sample");
 
 /* The focus records the exact invocation clicked, even for equal values. */
 let clicked_sample = (sample: Sample.t, focus: Sample.Focus.t) => {
-  switch (focus.anchor) {
-  | Some({ probe_id, stack, opened })
-      when
-        Id.equal(probe_id, sample.syntax_id)
-        && CallStack.equal(stack, sample.call_stack)
-        && Poly.equal(opened, Some(sample.step_start))
-        && Poly.equal(
-             focus.step_range,
-             Some((sample.step_start, sample.step_end)),
-           ) =>
-    ()
-  | _ => fail("clicked_sample: the focus lost the clicked invocation")
-  };
+  check(
+    bool,
+    "focus anchors the clicked invocation",
+    true,
+    Option.equal(
+      Sample.equal_span_ref,
+      Some(Sample.ref_of_sample(sample)),
+      focus.anchor,
+    ),
+  );
+  check(
+    option(pair(int, int)),
+    "steps of the clicked invocation",
+    Some((sample.step_start, sample.step_end)),
+    focus.step_range,
+  );
 };
 
 /* Take the steps, and check after each that only value probes choose the
