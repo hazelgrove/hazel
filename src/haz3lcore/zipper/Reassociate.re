@@ -835,6 +835,81 @@ let original_at = (source: Segment.t) => {
   };
 };
 
+/* The opener owns the ID of its form. Where it is missing, the
+   first remaining shard does, even a lone ')' before which '()' is
+   pasted. Only look these up if a later shard actually changed ID. */
+let carries_id = tokens => {
+  let first = lazy({
+    let table = Hashtbl.create((module Id.Key));
+    List.iter(tokens, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => ignore(Hashtbl.find_or_add(table, t.id, ~default=() => t))
+      | Grout(_) | Secondary(_) | Projector(_) => ()
+      }
+    );
+    table;
+  });
+  (t: Tile.t) =>
+    Tile.has_end(Left, t) || phys_equal(t, Hashtbl.find_exn(Lazy.force(first), t.id));
+};
+
+/* Measure the old prefix from the start, the suffix from the end.
+   A name extended on the right of the paste keeps its ID too, even
+   when a previous word briefly took it ('a b' before 'x'). */
+let match_side = (~remember, d: Direction.t, old, now) => {
+  let at = original_at(now);
+  List.iter(old, ~f=p =>
+    switch (p, at(byte_length(p))) {
+    | (Tile(t), Some(u)) when !Id.equal(t.id, u.id) =>
+      let word = Tile.token(t, Tile.l_shard(t));
+      let next = Tile.token(u, Tile.l_shard(u));
+      if (String.equal(word, next)
+          || d == Right && Token.is_potential_operand(next)
+             && String.is_suffix(next, ~suffix=word)) {
+        remember(t, u);
+      };
+    | _ => ()
+    }
+  );
+};
+
+/* A paste is a single edit. Its intermediate keys may have given the ID
+   to another piece ('a(' before 'x') or lost it altogether ('fix ' before
+   'x' in '[x]'). Rename all shards together, leaving probes at their IDs. */
+let paste_ids = (~was: t, z: t): t => {
+  let old = Zipper.zip(was);
+  if (!List.exists(old, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+    z;
+  } else {
+    let old = taken_apart(old);
+    let now = taken_apart(Zipper.zip(z));
+    let (l, r) = List.split_n(old, Relatives.tokens_before(was.relatives));
+    /* A selection already contains both boundary pieces. Without one
+       an inner caret divides its right neighbor. */
+    let r = switch (was.caret, was.selection.content) {
+    | (Inner(_), []) => List.drop(r, 1)
+    | (_, selected) => List.drop(r, Segment.count_tokens(selected))
+    };
+    let changes = Hashtbl.create((module Id.Key));
+    let (before, after) = (carries_id(old), carries_id(now));
+    let remember = (t, u) =>
+      if (before(t) && after(u)) {
+        Hashtbl.set(changes, ~key=u.id, ~data=t.id);
+        /* This ID may still be on a pasted piece. A surviving tile's
+           own assignment takes precedence, in either discovery order. */
+        ignore(Hashtbl.find_or_add(changes, t.id, ~default=Id.mk));
+      };
+    match_side(~remember, Left, l, now);
+    match_side(~remember, Right, List.rev(r), List.rev(now));
+    if (Hashtbl.is_empty(changes)) {
+      z;
+    } else {
+      let rename = id => Option.value(Hashtbl.find(changes, id), ~default=id);
+      Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z);
+    };
+  };
+};
+
 let recut = (sort, run, words) => {
   let original = original_at(run);
   List.map(words, ~f=s =>

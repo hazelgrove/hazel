@@ -2,6 +2,8 @@
 let runs_cut: ref(int);
 type t = ZipperBase.t;
 
+/* Restore the IDs of tokens that survive a paste on either side. */
+let paste_ids: (~was: t, t) => t;
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;
 /* The settled code that typing its tokens from left to right makes,
    or None if that leaves something unfinished */
