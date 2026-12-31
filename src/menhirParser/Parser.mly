@@ -778,6 +778,8 @@ nonAscriptingPat:
        parity, as in exp. *)
     | n = baseTypName { ConstructorPat(n, None) }
     | p = expIdent { VarPat(p) }
+    (* MakeTerm keeps the caret on a livelit binder. *)
+    | l = LIVELIT_IDENT { VarPat(l) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
     | s = STRING { AtomPat (String s)}

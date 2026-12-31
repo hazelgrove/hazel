@@ -289,6 +289,16 @@ let act_reprint = (name, txt) =>
 let tests = (
   "FastParse",
   [
+    verbatim("livelit binder", "let ^tree = { let x = 1 } in ^tree(1)"),
+    semantic("livelit binder", "let ^tree = { let x = 1 } in ^tree(1)"),
+    verbatim(
+      "module livelit binder",
+      "module M = { let ^tree = { let x = 1 } } in 0",
+    ),
+    semantic(
+      "module livelit binder",
+      "module M = { let ^tree = { let x = 1 } } in 0",
+    ),
     verbatim(
       "action syntax: let <- in, a[i], :=, ;",
       "let x <- a[0] in a[1] := x +. 1.; pure(())",
