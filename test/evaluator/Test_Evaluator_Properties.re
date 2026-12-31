@@ -324,6 +324,32 @@ let stepper_laws = {
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
   let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  /* Bind free names outside the generated expression. Include a blocked
+     quantifier reading a binding often enough for the quick law. */
+  let with_bound_vars = exp => {
+    let exp = Exp.map_term(~f_exp=QCheck_Util.strip_error_hole, exp);
+    let builtins = Builtins.ctx_init(None);
+    Exp.free_vars(exp)
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.filter(~f=v => Option.is_none(Ctx.lookup_var(builtins, v)))
+    |> List.fold(~init=exp, ~f=(body, v) =>
+         IdTagged.FreshGrammar.(Exp.let_(Pat.var(v), Exp.int(1), body))
+       );
+  };
+  let all_forms_bound =
+    QCheck.(
+      let forms = QCheck_Util.arb_exp_full(~fuel=2, ());
+      let quantified =
+        map(
+          body =>
+            IdTagged.FreshGrammar.(
+              Exp.forall(Pat.var("x"), Exp.tuple([Exp.var("y"), body]))
+            ),
+          forms,
+        );
+      map(with_bound_vars, oneof_weighted([(4, forms), (1, quantified)]))
+      |> set_print(QCheck_Util.show_core_exp)
+    );
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -334,6 +360,12 @@ let stepper_laws = {
     programs,
   )
   @ stepper_law(~quick=30, ~count=10000, "any expressions", expressions)
+  @ stepper_law(
+      ~quick=25,
+      ~count=2000,
+      "bound surface expressions",
+      all_forms_bound,
+    )
   @ any_step_law(
       ~quick=1,
       ~count=600,
@@ -361,7 +393,7 @@ let known_faults = {
       steps_to_its_value("let y = 1 in theorem _ = y in y")
     ),
     regression("a forall keeps its variables", () =>
-      steps_to_its_value("let y = 1 in forall x -> y")
+      steps_to_its_value("let y = 1 in forall x -> x == y")
     ),
   ];
 };
