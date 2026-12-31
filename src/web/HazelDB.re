@@ -359,7 +359,8 @@ let with_db = (~blocked=() => (), ~unavailable=() => (), f) =>
       switch (AOpt.to_option(r##.error)) {
       | Some(e) when String.equal(to_string(e##.name), "VersionError") =>
         updated()
-      | _ => print_endline("ERROR: HazelDB.open")
+      | Some(_)
+      | None => print_endline("ERROR: HazelDB.open")
       };
       unavailable();
     };
