@@ -43,21 +43,6 @@ module MutationTestingReport: {
     t;
   let percentage: t => percentage;
   let summary_str: (~total: int, ~found: int) => string;
-  let summary_message:
-    (
-      ~globals: Globals.t,
-      ~editing_mut_test_rep: bool,
-      ~select_textbox: Virtual_dom__.Effect.t(unit),
-      ~inject_editing_mut_test_rep: Virtual_dom.Vdom.Effect.t(unit),
-      ~inject_update_mut_test_rep:
-        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
-      ~eval_pending: bool,
-      ~score: (points, points),
-      ~found: int,
-      ~results: list((Language.TestStatus.t, CodeExercise.hint)),
-      ~max_points: int
-    ) =>
-    Virtual_dom.Vdom.Node.t;
   let bar:
     (~inject: 'a, list((Language.TestStatus.t, 'b))) =>
     Virtual_dom.Vdom.Node.t;

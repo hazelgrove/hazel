@@ -1197,6 +1197,7 @@ let rendered_pattern_heading = () => {
           "fun " ++ n ++ " -> ?",
           fun
           | InfoPat({ user_term: { term: Atom(_), _ }, _ }) => true
+          /* Only the argument atom selects the numeric pattern heading. */
           | _ => false,
         );
       let view =
@@ -2019,7 +2020,7 @@ module Number = {
          switch (sort, d.form.id) {
          | (`Exp, Web.ExplainThisForm.IntExp | SIntExp | NatExp | FloatExp)
          | (`Pat, Web.ExplainThisForm.IntPat | SIntPat | FloatPat) => true
-         /* A case also has a numeric scrutinee and numeric branch bodies. */
+         /* Only the requested numeric sort counts. A case also has a numeric scrutinee and branch bodies. */
          | _ => false
          }
        );
@@ -2035,6 +2036,7 @@ module Number = {
          | Web.ExplainThisForm.FunctionExp(Int | SInt | Float)
          | Web.ExplainThisForm.LetExp(Int | SInt | Float) =>
            Some(d.explanation)
+         /* The surrounding binder must name the value independently of its subterms. */
          | _ => None
          }
        );
@@ -2049,6 +2051,7 @@ module Number = {
         Haz3lcore.Sort.equal(t.sort, sort)
         && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
       )
+    /* A literal must have one tile carrying the sort of the entire heading. */
     | _ => Alcotest.fail(label ++ ": heading is not one tile")
     };
   let check_number = (number, expected) => {
@@ -2058,6 +2061,11 @@ module Number = {
       number ++ " exp heading",
       expected,
       form_text(e_doc),
+    );
+    Alcotest.(check(bool))(
+      "expression prose names " ++ number,
+      true,
+      String.is_substring(e_doc.explanation, ~substring="`" ++ number ++ "`"),
     );
     let p_doc = pat_doc(number);
     check_heading(number ++ " pat heading", Pat, p_doc);
@@ -2101,6 +2109,7 @@ module Number = {
         wrapped,
         fun
         | InfoExp({ user_term: { term: Parens(_), _ }, _ }) => true
+        /* Selecting the atom instead would bypass the wrapper. */
         | _ => false,
       );
     switch (doc_of(~docs, outer)) {
