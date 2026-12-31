@@ -321,25 +321,28 @@ let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
   let static_id =
     Statics.Map.lookup(app_id, info_map)
     |> Option.bind(~f=static_callee_body_id(info_map));
-  /* The right hand side of an alias names a function, but its samples
-     belong to the literal captured at this call. A sugared function
-     returning a name still has its own written parameters. */
-  let recorded_alias = {
-    let* id = static_id;
-    let* { user_term, _ } = Statics.Map.lookup_exp(id, info_map);
+  /* A literal or a declaration with written parameters defines the
+     function here. Any other expression can produce a function defined
+     elsewhere, so follow the recording when it points into this editor. */
+  let recorded_definition = {
+    let* id = fn_def_id;
+    let* _ = Statics.Map.lookup_exp(id, info_map);
+    let* static = static_id;
+    let* { user_term, _ } = Statics.Map.lookup_exp(static, info_map);
     switch (Exp.strip_wrappers(user_term).term) {
-    | Var(_)
-    | Dot(_) when List.is_empty(function_sugar_param_anchors(info_map, id)) =>
-      Option.filter(fn_def_id, ~f=id =>
-        Option.is_some(Statics.Map.lookup_exp(id, info_map))
+    | Fun(_) => None
+    /* Only a literal carries its own parameter. All other forms need
+       the declaration to supply written parameters. */
+    | _ =>
+      Option.some_if(
+        List.is_empty(function_sugar_param_anchors(info_map, static)),
+        id,
       )
-    /* Only a reference in place of the definition is an alias. */
-    | _ => None
     };
   };
   let* body_id =
     Option.first_some(
-      recorded_alias,
+      recorded_definition,
       Option.first_some(static_id, fn_def_id),
     );
   let* info = Statics.Map.lookup(body_id, info_map);

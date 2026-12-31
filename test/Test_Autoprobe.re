@@ -591,6 +591,34 @@ let step_into =
 
 let step_into_tests = [
   step_into(
+    ~name="tuple",
+    ~fn="g",
+    ~program="let (f, g) = (fun x -> x, fun y -> y) in (g)(1)",
+    ~recorded=Some("fun y -> y"),
+    ~body="(fun x -> x, fun y -> y)",
+    ~destination=Some("y"),
+    (),
+  ),
+  step_into(
+    ~name="factory",
+    ~fn="g",
+    ~program="let make = fun x -> fun y -> x + y in let g = make(1) in (g)(2)",
+    ~recorded=Some("fun y -> x + y"),
+    ~body="make(1)",
+    ~destination=Some("y"),
+    (),
+  ),
+  step_into(
+    ~name="conditional",
+    ~fn="g",
+    ~program=
+      "module M = { let g = if true then fun a -> a else fun b -> b } in M.g(3)",
+    ~recorded=Some("fun a -> a"),
+    ~body="if true then fun a -> a else fun b -> b",
+    ~destination=Some("a"),
+    (),
+  ),
+  step_into(
     ~name="a module alias with a recorded literal",
     ~fn="g",
     ~program="module M = { let f = fun x -> x + 1; let g = f } in M.g(1)",
