@@ -428,6 +428,14 @@ let few_large_ones_kept =
       };
       check(bool, "after 16 others", false, is_kept(large, of_large));
       check(bool, "a small one, after them", true, is_kept(small, of_small));
+      for (_ in 1 to 63) {
+        ignore(run(program(2)));
+      };
+      check(bool, "after 63 small ones", true, is_kept(small, of_small));
+      for (_ in 1 to 64) {
+        ignore(run(program(2)));
+      };
+      check(bool, "after 64 small ones", false, is_kept(small, of_small));
     },
   );
 
