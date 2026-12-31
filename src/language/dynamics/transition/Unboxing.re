@@ -287,9 +287,15 @@ let select = (d, label) =>
     | None =>
       switch (unbox(LabeledTupleProjection(name), d)) {
       | Matches(Entries(ds)) =>
-        switch (List.filter(ds, ~f=entry =>
-          Option.equal(String.equal, TupleEntry.known_label_name(entry), Some(name))
-        )) {
+        switch (
+          List.filter(ds, ~f=entry =>
+            Option.equal(
+              String.equal,
+              TupleEntry.known_label_name(entry),
+              Some(name),
+            )
+          )
+        ) {
         | [entry] => Selected(TupleEntry.value(entry))
         | _ => Unresolved
         }

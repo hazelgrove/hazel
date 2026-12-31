@@ -537,19 +537,76 @@ let test_labeled_test = () => {
 
 /* A selection beside a whole read, or one that cannot run, is insufficient. */
 let test_selection_limits = () =>
-  List.iter([
-    "module M = { let x = 1; let y = 2 } in (M.x, M)",
-    "module M = { let x = 1; let y = 2 } in (M.x, fun _ -> M.y)",
-    "module M = { let x = 1; let y = 2 } in let make = fun (n : { let x : Int; let y : Int }) -> { let v = n.y } in (M.x, make(M).v)",
-    "module M = { let x = 1; let y = 2; let (a, b) = ?; let x = 4 } in M.x",
-    "module M = { let y = 2; let x = fun _ -> y } in M.x(())",
-    "module M = { let y = 2; let x = y + 1; let y = 4 } in M.x",
-  ], ~f=src => {
-    let exp = AtOnce.exp(src);
-    let edited = Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
-    let none = Test_Evaluator_Prelude.no_probes;
-    check_runs(~require_comparison=true, ~may_diverge=false, [(none,exp), (none,edited)]);
-  });
+  List.iter(
+    [
+      "module M = { let x = 1; let y = 2 } in (M.x, M)",
+      "module M = { let x = 1; let y = 2 } in (M.x, fun _ -> M.y)",
+      "module M = { let x = 1; let y = 2 } in let make = fun (n : { let x : Int; let y : Int }) -> { let v = n.y } in (M.x, make(M).v)",
+      "module M = { let x = 1; let y = 2; let (a, b) = ?; let x = 4 } in M.x",
+      "module M = { let y = 2; let x = fun _ -> y } in M.x(())",
+      "module M = { let y = 2; let x = y + 1; let y = 4 } in M.x",
+    ],
+    ~f=src => {
+      let exp = AtOnce.exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+      let none = Test_Evaluator_Prelude.no_probes;
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(none, exp), (none, edited)],
+      );
+    },
+  );
+
+/* A sample of the selection captures m. A sample beside it does not. */
+let test_selection_probes = () => {
+  let exp = AtOnce.exp("let m = { let x = 1; let y = 2 } in m.x + 0");
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, exp);
+  let (sum_id, read, other) =
+    switch (exp.term) {
+    | Let(_, _, { term: BinOp(_, a, b), _ } as sum) => (
+        Exp.rep_id(sum),
+        a,
+        b,
+      )
+    | _ => Alcotest.fail("expected a sum")
+    };
+  let check = (target, reuse) => {
+    let id = Exp.rep_id(target);
+    let probes: Test_Evaluator_Prelude.probes = {
+      all: false,
+      own: [id],
+    };
+    let on_compared = (_, _, _, state: EvaluatorState.t) => {
+      Alcotest.(
+        check(
+          bool,
+          "the target was sampled",
+          true,
+          Id.Map.mem(state.probes, id),
+        )
+      );
+      Alcotest.(
+        check(
+          bool,
+          "reuse the sum only if the probe cannot see m",
+          reuse,
+          Test_Evaluator_Incremental.directly_reused(sum_id, state.incr_eval),
+        )
+      );
+    };
+    check_runs(
+      ~on_compared,
+      ~require_comparison=true,
+      ~may_diverge=false,
+      [(probes, exp), (probes, edited)],
+    );
+  };
+  check(read, false);
+  check(other, true);
+};
 
 /* After one member edit, reuse gives the fresh result and all the same samples. */
 let same_after_member_edit = (defs, probing) => {
@@ -558,10 +615,17 @@ let same_after_member_edit = (defs, probing) => {
   let probes = ProgramEdits.probes_of(exp, probing);
   /* Even a draw with no other targets samples the changed definition. */
   let id = Exp.rep_id(Test_Evaluator_Incremental.nth_top_level_rhs(0, exp));
-  let probes = {...probes, own: [id, ...probes.own]};
+  let probes = {
+    ...probes,
+    own: [id, ...probes.own],
+  };
   let sampled = (_, _, _, state) =>
-    Alcotest.check(Alcotest.bool, "edited definition sampled", true,
-      Id.Map.mem(EvaluatorState.get_probes(state), id));
+    Alcotest.check(
+      Alcotest.bool,
+      "edited definition sampled",
+      true,
+      Id.Map.mem(EvaluatorState.get_probes(state), id),
+    );
   check_runs(
     ~on_compared=sampled,
     ~require_comparison=true,
@@ -572,23 +636,41 @@ let same_after_member_edit = (defs, probing) => {
 };
 
 let member_edits = {
-  open Test_Evaluator_Incremental.Waiting;
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=300,
-    "a member edit gives the same result and samples with reuse as from scratch",
-    QCheck.pair(
-      QCheck.make(~print=source_of, program(members)),
-      QCheck.make(~print=ProgramEdits.show_probing, ProgramEdits.gen_probing),
-    ),
-    ((defs, probing)) => same_after_member_edit(defs, probing),
+  Test_Evaluator_Incremental.Waiting.(
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=300,
+      "a member edit gives the same result and samples with reuse as from scratch",
+      QCheck.pair(
+        QCheck.make(~print=source_of, program(members)),
+        QCheck.make(
+          ~print=ProgramEdits.show_probing,
+          ProgramEdits.gen_probing,
+        ),
+      ),
+      ((defs, probing)) =>
+      same_after_member_edit(defs, probing)
+    )
   );
 };
 
 let tests = (
   "Evaluator.IncrTypes",
-  [Alcotest.test_case("reads that need the whole module", `Quick, test_selection_limits)]
+  [
+    Alcotest.test_case(
+      "reads that need the whole module",
+      `Quick,
+      test_selection_limits,
+    ),
+  ]
   @ member_edits
+  @ [
+    Alcotest.test_case(
+      "the names a probe sees at a selection",
+      `Quick,
+      test_selection_probes,
+    ),
+  ]
   @ edit_programs(~module_types=false, ~shadows=false, "programs that run")
   @ edit_programs(
       ~module_types=false,

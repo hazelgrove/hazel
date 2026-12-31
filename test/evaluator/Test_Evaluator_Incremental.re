@@ -3703,50 +3703,77 @@ let test_same_value = () => {
 };
 
 let test_member_call = () => {
-  let exp = parse_exp(
-    "let f = fun n -> n in module M = { let x = 2; let y = 3 } in f(M.x)",
-  );
+  let exp =
+    parse_exp(
+      "let f = fun n -> n in module M = { let x = 2; let y = 3 } in f(M.x)",
+    );
   let run = (~prev=IncrEval.empty, e) => {
     let (elab, eval_info) = StandaloneProgram.prepare(e);
-    let call = switch (elab.term) {
-    | Let(_, _, {term: Let(_, _, call), _}) => Exp.rep_id(call)
-    | _ => fail("expected f and M")
-    };
+    let call =
+      switch (elab.term) {
+      | Let(_, _, { term: Let(_, _, call), _ }) => Exp.rep_id(call)
+      | _ => fail("expected f and M")
+      };
     let ((result, state), work) =
-      Evaluator.evaluate_counting_work(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+      Evaluator.evaluate_counting_work(
+        ~prev,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
     (result, state.incr_eval, work, call);
   };
   let (_, prev, _, _) = run(exp);
   let edit = from => run(~prev, replace_int_lit(~from, ~to_=7, exp));
   let (same, reused, less, call) = edit(3);
-  let (changed, dirty, more, _) = edit(2);
-  Printf.printf("work on y %d, on x %d
-%!", less, more);
+  let (changed, dirty, more, after_x) = edit(2);
   check(dhexp_typ, "after editing y", parse_exp("2"), same);
   check(dhexp_typ, "after editing x", parse_exp("7"), changed);
-  check(bool, "x changes the call", false, directly_reused(call, dirty));
-  check(bool, "y leaves f(M.x) reusable", true, directly_reused(call, reused));
-  check(bool, "editing y takes fewer steps", true, less < more);
+  check(bool, "x changes the call", false, directly_reused(after_x, dirty));
+  check(
+    bool,
+    "y leaves f(M.x) reusable",
+    true,
+    directly_reused(call, reused),
+  );
+  if (less >= more) {
+    failf("editing y took %d steps, editing x took %d", less, more);
+  };
 };
 
 /* The third run asks for the receiver itself. Its old y must not have
    travelled with the result of selecting x on the second run. */
 let test_expose_receiver = () => {
-  let exp = parse_exp(
-    "module M = { module N = { let x = 2; let y = 3 } } in (M.N).x",
-  );
+  let exp =
+    parse_exp(
+      "module M = { module N = { let x = 2; let y = 3 } } in (M.N).x",
+    );
   let (_, _, prev) = eval_incr(exp);
   let edited = replace_int_lit(~from=3, ~to_=7, exp);
-  let (receiver, selection) = switch (edited.term) {
-  | ModuleExp(_, _, {term: Dot(receiver, _), _} as selection) =>
-    (receiver, selection)
-  | _ => fail("expected a selection")
-  };
+  let (receiver, selection) =
+    switch (edited.term) {
+    | ModuleExp(_, _, { term: Dot(receiver, _), _ } as selection) => (
+        receiver,
+        selection,
+      )
+    | _ => fail("expected a selection")
+    };
   let (value, _, prev) = eval_incr(~prev, edited);
   check(dhexp_typ, "x", parse_exp("2"), value);
-  check(bool, "the nested selection is reused", true, directly_reused(Exp.rep_id(selection), prev));
-  let exposed = Exp.map_term(~f_exp=(continue, e) =>
-    Id.equal(Exp.rep_id(e), Exp.rep_id(selection)) ? receiver : continue(e), edited);
+  check(
+    bool,
+    "the nested selection is reused",
+    true,
+    directly_reused(Exp.rep_id(selection), prev),
+  );
+  let exposed =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          Id.equal(Exp.rep_id(e), Exp.rep_id(selection))
+            ? receiver : continue(e),
+      edited,
+    );
   let (actual, _, _) = eval_incr(~prev, exposed);
   let (fresh, _, _) = eval_incr(exposed);
   check(dhexp_typ, "the current receiver", fresh, actual);
@@ -4507,8 +4534,8 @@ module Waiting = {
     let* i = int_bound(List.length(defs) + 1);
     switch (List.nth(defs, i)) {
     | None => return((string_of_int(100 + i), false))
-    | Some({changes: Number(read), _}) => return((name(i), read))
-    | Some({changes: Fields(a, b), _}) =>
+    | Some({ changes: Number(read), _ }) => return((name(i), read))
+    | Some({ changes: Fields(a, b), _ }) =>
       oneof_list([(name(i) ++ ".a", a), (name(i) ++ ".b", b)])
     };
   };
@@ -4518,14 +4545,25 @@ module Waiting = {
     let* (a, x) = part(defs);
     let* (b, y) = part(defs);
     oneof_list([
-      {source: a ++ " + " ++ b, changes: Number(x || y)},
-      {source: Printf.sprintf("{ let a = %s; let b = a }", a), changes: Fields(x, x)},
-      {source: Printf.sprintf("{ let a = %s; let b = %s }", a, b), changes: Fields(x, y)},
       {
-        source: Printf.sprintf(
-          "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
-          a, b,
-        ),
+        source: a ++ " + " ++ b,
+        changes: Number(x || y),
+      },
+      {
+        source: Printf.sprintf("{ let a = %s; let b = a }", a),
+        changes: Fields(x, x),
+      },
+      {
+        source: Printf.sprintf("{ let a = %s; let b = %s }", a, b),
+        changes: Fields(x, y),
+      },
+      {
+        source:
+          Printf.sprintf(
+            "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
+            a,
+            b,
+          ),
         changes: Fields(x, x || y),
       },
     ]);
@@ -4535,16 +4573,26 @@ module Waiting = {
   let members = {
     open QCheck.Gen;
     let* first = bool;
-    let (a,b) = first ? ("2","3") : ("3","2");
-    let+ source = oneof_list([
-      Printf.sprintf("{ let a = %s; let b = %s }", a,b),
-      Printf.sprintf("{ let a = 5; let b = %s; let a = %s }", b,a),
-      Printf.sprintf("(a=%s, b=%s)", a,b),
-    ]);
+    let (a, b) = first ? ("2", "3") : ("3", "2");
+    let+ source =
+      oneof_list([
+        Printf.sprintf("{ let a = %s; let b = %s }", a, b),
+        Printf.sprintf("{ let a = 5; let b = %s; let a = %s }", b, a),
+        Printf.sprintf("(a=%s, b=%s)", a, b),
+      ]);
     [
-      {source, changes: Fields(first, !first)},
-      {source: "d0.a", changes: Number(first)},
-      {source: "d0.b", changes: Number(!first)},
+      {
+        source,
+        changes: Fields(first, !first),
+      },
+      {
+        source: "d0.a",
+        changes: Number(first),
+      },
+      {
+        source: "d0.b",
+        changes: Number(!first),
+      },
     ];
   };
 
@@ -4562,33 +4610,52 @@ module Waiting = {
         Printf.sprintf("let %s = %s in ", name(i), source)
       ),
     )
-    ++ "(" ++ String.concat(~sep=", ", List.init(List.length(defs), ~f=name)) ++ ")";
+    ++ "("
+    ++ String.concat(~sep=", ", List.init(List.length(defs), ~f=name))
+    ++ ")";
 
   let edit = before => replace_int_lit(~from=2, ~to_=7, before);
 
   /* Exactly the definitions that read the edit, directly or indirectly, run again. */
   let only_readers_run = (defs, after, incr) => {
     let frozen = IncrEval.frozen_ids(incr);
-    List.iteri(defs, ~f=(i, {changes, _}) => {
-      let rhs = Exp.rep_id(nth_top_level_rhs(i, after));
-      let depends = switch (changes) {
-      | Number(x) => x
-      | Fields(x,y) => x || y
-      };
-      if (Bool.equal(depends, List.mem(frozen, rhs, ~equal=Id.equal))) {
-        QCheck.Test.fail_reportf("only readers run: %s should %s", name(i), depends ? "run" : "be reused");
-      };
-    });
+    List.iteri(
+      defs,
+      ~f=(i, { changes, _ }) => {
+        let rhs = Exp.rep_id(nth_top_level_rhs(i, after));
+        let depends =
+          switch (changes) {
+          | Number(x) => x
+          | Fields(x, y) => x || y
+          };
+        if (Bool.equal(depends, List.mem(frozen, rhs, ~equal=Id.equal))) {
+          QCheck.Test.fail_reportf(
+            "only readers run: %s should %s",
+            name(i),
+            depends ? "run" : "be reused",
+          );
+        };
+      },
+    );
     true;
   };
 
   let law = {
-    let numbers = QCheck.Gen.return([{source:"2", changes:Number(true)}]);
+    let numbers =
+      QCheck.Gen.return([
+        {
+          source: "2",
+          changes: Number(true),
+        },
+      ]);
     QuickAndSlow.law(
       ~quick=7,
       ~count=500,
       "only readers of the edited number or member run again",
-      QCheck.make(~print=source_of, program(QCheck.Gen.oneof([members, numbers]))),
+      QCheck.make(
+        ~print=source_of,
+        program(QCheck.Gen.oneof([members, numbers])),
+      ),
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
@@ -4601,7 +4668,14 @@ module Waiting = {
 
 let tests = (
   "Evaluator.Incremental",
-  [test_case("call on one member", `Quick, test_member_call), test_case("read the receiver after reusing a selection", `Quick, test_expose_receiver)]
+  [
+    test_case("call on one member", `Quick, test_member_call),
+    test_case(
+      "read the receiver after reusing a selection",
+      `Quick,
+      test_expose_receiver,
+    ),
+  ]
   @ module_annotation_edits
   @ [
     test_case(

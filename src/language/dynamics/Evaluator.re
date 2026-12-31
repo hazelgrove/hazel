@@ -118,6 +118,7 @@ let rec evaluate =
           /* Compares terms, and remembers what this evaluation has compared
              (IncrEval.reuse_check). */
           ~same: Equality.equality,
+          ~select: IncrEval.selections,
           ~track_reuse: bool,
           /* What this evaluation leaves for the next one, so far. One for all
              of it: kept in the state of each expression, the entries would be
@@ -151,7 +152,15 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
+    evaluate(
+      ~same,
+      ~select,
+      ~prev,
+      ~track_reuse,
+      ~cache,
+      ~eval_info,
+      ~outbox,
+    );
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -446,6 +455,7 @@ let rec evaluate =
             ~same,
             ~prev,
             ~projected,
+            ~select,
             ~env,
             ~cache=cache^,
             ~program,
@@ -590,6 +600,7 @@ let prepare_evaluation =
   let result =
     evaluate(
       ~same=Equality.syntactic_with_annotations_remembering(),
+      ~select=IncrEval.selections(),
       ~prev,
       ~track_reuse,
       ~eval_info,

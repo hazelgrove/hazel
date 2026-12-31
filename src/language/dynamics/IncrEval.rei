@@ -83,6 +83,10 @@ let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
 let bindings: projected => reuse_map;
 let is_dirty: projected => bool;
 
+/* Shared path prefixes are resolved once per evaluation and scope. */
+type selections;
+let selections: unit => selections;
+
 /* The previous run's entry for an expression, if it still holds,
    with the next cache including the valid descendants. `program` is
    what the program has there now, and `ascribed` the type of the ascription
@@ -104,6 +108,7 @@ let reuse_check:
     ~same: Equality.equality,
     ~prev: t('state),
     ~projected: projected,
+    ~select: selections,
     ~env: Environment.t(Exp.t),
     ~cache: t('state),
     ~program: EvalInfo.entry,

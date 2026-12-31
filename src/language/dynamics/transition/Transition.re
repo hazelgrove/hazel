@@ -1388,32 +1388,31 @@ module Transition = (EV: EV_MODE) => {
           at: None,
         })
       | Rows(name, ds, row) =>
-          /* Each projection gets its own copy of the label, made as
-             generated makes the projection: no two terms share an id */
-          let copy_label = () =>
-            IdTagged.fast_copy(
-              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
-              l,
-            );
-          let mapped =
-            List.map(~f=d => generated(Dot(d, copy_label())), ds);
-          let ty =
-            (
-              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
-              | Entries(entries) => TupleEntry.find(name, entries)
-              | MayBeTuple
-              | NoTuple => None
-              }
-            )
-            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
-          let ls = generated(ListLit((mapped, ty)));
-          Step({
-            expr: ls,
-            side_effects: [],
-            kind: Dot,
-            is_value: false,
-            at: None,
-          });
+        /* Each projection gets its own copy of the label, made as
+           generated makes the projection: no two terms share an id */
+        let copy_label = () =>
+          IdTagged.fast_copy(
+            Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+            l,
+          );
+        let mapped = List.map(~f=d => generated(Dot(d, copy_label())), ds);
+        let ty =
+          (
+            switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+            | Entries(entries) => TupleEntry.find(name, entries)
+            | MayBeTuple
+            | NoTuple => None
+            }
+          )
+          |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+        let ls = generated(ListLit((mapped, ty)));
+        Step({
+          expr: ls,
+          side_effects: [],
+          kind: Dot,
+          is_value: false,
+          at: None,
+        });
       | Unresolved => Indet
       };
     | Tuple(ds) =>
