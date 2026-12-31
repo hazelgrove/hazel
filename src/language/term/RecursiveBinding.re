@@ -107,7 +107,8 @@ let is_fun = (e: TermBase.Exp.t) => {
 let rec has_function = e =>
   switch (definition_head(e).term) {
   | Tuple(es) => List.exists(es, ~f=e => has_function(TupleEntry.value(e)))
-  /* A single definition. */
+  /* Only tuple heads split into entries. The exhaustive is_fun check
+     decides every other head. */
   | _ => is_fun(e)
   };
 
