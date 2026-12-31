@@ -395,6 +395,12 @@ let tests = (
           ),
         );
 
+        let inside = Test_Editing.perform(Test_Editing.parse_with_caret("f¦oo"), [Probe(ToggleManual)]);
+        check(bool, "probe on foo", false, List.is_empty(inside.refractors.manuals));
+        List.iter([cmd_right, pc_end], ~f=key => {
+          check(bool, "inside the last word, go to its end", false, is_probe_focus(CodeEditable.View.dispatch_key(model_of(inside), key)));
+          check_collapses("inside the last word", Test_Editing.perform(inside, Test_Editing.sel_r(1)), key);
+        });
         /* With a selection reaching end of line, Cmd+Right (Mac) and End
          * (PC) must collapse the selection instead of focusing the probe. */
         let z_selected = Test_Editing.perform(z_bare_eol, [Select(All)]);

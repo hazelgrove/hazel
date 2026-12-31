@@ -573,12 +573,7 @@ let act =
      put the user's own code in the part that Clear discards. */
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
-  | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, ByChar))) =>
-    Select.local_by_char(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, BySmart))) =>
-    Select.local_smart(d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, size))) => Select.local(size, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),
@@ -656,7 +651,7 @@ let act =
     | None => Error(Cant_select)
     }
   | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
+  | Select(SetFocus(d)) => ok(Zipper.focus_on(d, z))
   | Destruct(d) =>
     let join =
       switch (d) {
