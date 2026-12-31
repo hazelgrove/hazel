@@ -2213,6 +2213,7 @@ let module_items = (~only_tile, ~sort, seg: Segment.t) => {
             switch (sort, t.form, Tile.r_shard(t)) {
             | (Sort.Sig, Compound(TypeAlias), 1) =>
               Form.label_of(Compound(ModType))
+            /* For every other opener the expansion already names its label. Only type has an abstract alternative distinguished by a written equals sign. */
             | _ => label
             };
           let release =
