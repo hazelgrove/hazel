@@ -4845,6 +4845,46 @@ let projected_sibling =
     )
   );
 
+/* What a type under a module hides depends on the arguments of its signature, and on
+   whether the path to it is open, and not on what was asked of another module of the
+   same signature. */
+let siblings_in_two_modules =
+  Alcotest.test_case(
+    "Hiding through a sibling in each of two modules", `Quick, () =>
+    List.iter(
+      [
+        ("p.T", false, false),
+        ("q.T", true, true),
+        ("(p.T, p.T)", false, false),
+        ("(p.T, q.T)", true, true),
+        ("(q.T, p.T)", true, true),
+        ("c.T", false, false),
+        ("f@<?>.T", false, true),
+        ("(c.T, f@<?>.T)", false, true),
+        ("(f@<?>.T, c.T)", false, true),
+      ],
+      ~f=((it, hides, by_a_hole)) => {
+        let source =
+          "type B(a) = {module K : {type S = a}; type T = {let x : K.S}} in "
+          ++ "type C = {module K : {type S}; type T = {let x : K.S}} in "
+          ++ "fun (p : B(Int)) -> fun (q : B({type U})) -> "
+          ++ "fun (c : C) -> fun (f : poly a -> C) -> let g = fun (it : "
+          ++ it
+          ++ ") -> it in 1";
+        let (ctx, ty) = at_it(clean(source));
+        Alcotest.(check(bool, source, hides, Typ.hides_members(ctx, ty)));
+        Alcotest.(
+          check(
+            bool,
+            source ++ ", once its holes are filled",
+            by_a_hole,
+            Typ.hides_members(~by_a_hole=true, ctx, ty),
+          )
+        );
+      },
+    )
+  );
+
 let tests = {
   Abstract.(
     "Module name laws",
@@ -4861,7 +4901,7 @@ let tests = {
         short_calls,
         computed_signatures,
         signature_clients,
-        [projected_sibling],
+        [projected_sibling, siblings_in_two_modules],
       ],
     ),
   );
