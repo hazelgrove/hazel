@@ -1031,6 +1031,37 @@ let regressions = [
   ),
 ];
 
+/* A fresh page must see the same samples, including captured binding ids,
+   after each edit, even when the binder is replaced by its own name. */
+let same_samples_after_edits = history => play(history);
+
+let probe_edits = extra =>
+  LateHistory.arbitrary(
+    from(
+      {
+        open QCheck.Gen;
+        let* n = int_bound(9);
+        let prefix = "let ";
+        let* body =
+          extra
+            ? oneof_list([
+                "^^probe(x + 2)",
+                "if true then ^^probe(x + 2) else 0",
+              ])
+            : return("^^probe(x + 2)");
+        let suffix = Printf.sprintf(" = %d in %s", n, body);
+        let+ edits =
+          extra
+            ? Edit.block(~slides=false, prefix ++ "x" ++ suffix) : return([]);
+        (
+          Scratch,
+          repaste(~prefix, ~suffix, "x")
+          @ List.concat_map(edits, ~f=k => [Drain, Key(k)]),
+        );
+      },
+    ),
+  );
+
 let tests = (
   "Late results",
   [replay("one history by QCHECK_SEED", `Slow, draw), ...examples]
@@ -1078,5 +1109,14 @@ let tests = (
     replay("All probes on brownGetAcne (history 300884132)", `Slow, _ =>
       draw(300884132)
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~slow_cases=probe_edits(true),
+      ~count=24,
+      ~parts=6,
+      "samples after each edit match a fresh page, including bindings",
+      probe_edits(false),
+      same_samples_after_edits,
+    ),
 );

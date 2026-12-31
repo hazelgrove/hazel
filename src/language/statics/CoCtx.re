@@ -149,6 +149,11 @@ let has_any = (co_ctx: t, vs: list(Var.t)): bool => {
   List.exists(~f=v => VarMap.contains(co_ctx, v), vs);
 };
 
+/* Use the same binding sites for a probe and for reuse of its samples. */
+let bindings = (ctx, co_ctx: t): Binding.s =>
+  VarMap.to_list(co_ctx)
+  |> List.map(~f=((name, _)) => Ctx.binding_of(ctx, name));
+
 let of_bindings = (bindings: Binding.s): t =>
   List.map(
     ~f=

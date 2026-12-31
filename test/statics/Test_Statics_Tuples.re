@@ -656,6 +656,11 @@ module ProbesInLabels = {
       `Quick,
       () => {
         let term = parse_exp("let x = 1 in (x + 1 = 2)");
+        let binder =
+          switch (term.term) {
+          | Let(p, _, _) => Language.Pat.rep_id(p)
+          | _ => fail("expected a let binding")
+          };
         let ctx = Builtins.ctx_init(Some(Int));
         let x_uses =
           Id.Map.fold(
@@ -702,7 +707,14 @@ module ProbesInLabels = {
               info.probe_targets,
               SubexpProbeTargets.add_self(
                 ~is_probed=true,
-                ~captures=() => ["x"],
+                ~captures=
+                  () =>
+                    [
+                      {
+                        name: "x",
+                        id: binder,
+                      },
+                    ],
                 x_id,
                 SubexpProbeTargets.empty,
               ),
