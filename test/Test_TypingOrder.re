@@ -885,6 +885,8 @@ let after_key = (text, i, d: Util.Direction.t): string =>
   | Right => text
   };
 
+let opening_bracket = QCheck.Gen.oneof_list(["(", "[", "{"]);
+
 let closing =
   fun
   | "(" => ")"
@@ -1437,6 +1439,31 @@ let other_after_finishing = (~before, text, z): option(fault) => {
   };
 };
 
+/* The same tile has the same delimiters made of the same characters.
+   A single token has one delimiter. A run like >>> may supply several. */
+let tiles_by_place = (~moved, reading) => {
+  let tiles = (reading: Reading.t) =>
+    reading.tokens
+    |> List.sort_and_group(~compare=(a: Reading.token, b) =>
+         Id.compare(a.tile, b.tile)
+       );
+  /* Replacing a letter inside a delimiter can recreate the same
+     spelling with a new tile. Every character must have survived. */
+  let places = (~moved, form: list(Reading.token)) =>
+    List.map(form, ~f=t =>
+      List.range(t.at, Reading.stop(t))
+      |> List.map(~f=moved)
+      |> Option.all
+      |> Option.map(~f=ats => (ats, t.word, t.shard))
+    )
+    |> Option.all;
+  List.filter_map(tiles(reading), ~f=form =>
+    Option.map(places(~moved, form), ~f=at => (at, form))
+  );
+};
+
+let unchanged = tiles_by_place(~moved=i => Some(i));
+
 /* A form of which the edit changes no delimiter, and which is there again after it,
    is the same: it keeps its id, and with that its probes, its fold and the caret. */
 let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
@@ -1453,29 +1480,12 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     | Wrap(from, until, _) => Some(i < from ? i : i < until ? i + 1 : i + 2)
     | Key(at, Left) => i < at - 1 ? Some(i) : i >= at ? Some(i - 1) : None
     | Key(at, Right) => i < at ? Some(i) : i > at ? Some(i - 1) : None
-    | Copied(_)
+    | Copied(from, until, at) => Some(i < at ? i : i + until - from)
     | Folded(_)
     | Complete(_)
     | Complete_all(_)
     | Suggested(_) => None
     };
-  let forms = (reading: Reading.t) =>
-    List.filter(reading.tokens, ~f=t =>
-      List.length(Form.label_of(t.form)) > 1
-    )
-    |> List.sort_and_group(~compare=(a: Reading.token, b) =>
-         Id.compare(a.tile, b.tile)
-       );
-  /* Replacing a letter inside a delimiter can recreate the same
-     spelling with a new tile. Every character must have survived. */
-  let places = (~moved, form: list(Reading.token)) =>
-    List.map(form, ~f=t =>
-      List.range(t.at, Reading.stop(t))
-      |> List.map(~f=moved)
-      |> Option.all
-      |> Option.map(~f=ats => (ats, t.word, t.shard))
-    )
-    |> Option.all;
   /* Wrapping only part of a form separates the ids of its delimiters
      (Insert.wrap_balanced). */
   let is_split = (form: list(Reading.token)) =>
@@ -1488,12 +1498,7 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
   let before = Zipper.unselect_and_zip(start);
   let code = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let now = reading(code);
-  let now_at =
-    List.filter_map(forms(now), ~f=form =>
-      Option.map(places(~moved=i => Some(i), form), ~f=at =>
-        (at, List.hd_exn(form).tile)
-      )
-    );
+  let now_at = unchanged(now);
   let finished = Reading.is_finished(reading(read_whole(after)));
   let at_edge = (~operator=false, form: list(Reading.token)) =>
     switch (edit) {
@@ -1522,25 +1527,29 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     | Suggested(_) => false
     };
   String.equal(now.text, text_after(text, edit))
-    ? List.find_map(forms(reading(before)), ~f=form =>
-        switch (
-          places(~moved, form)
-          |> Option.bind(~f=List.Assoc.find(now_at, _, ~equal=Poly.equal))
-        ) {
+    ? List.find_map(tiles_by_place(~moved, reading(before)), ~f=((places, form)) => {
+        let first = List.hd_exn(form);
+        let several = List.length(Form.label_of(first.form)) > 1;
+        let pasted = switch (edit) {
+        | Over(Pasted, _, _, _) | Copied(_) => true
+        | _ => false
+        };
+        if (!several && !pasted) { None; } else {
+        switch (List.Assoc.find(now_at, places, ~equal=Poly.equal)) {
         | None when !finished && at_edge(form) =>
           Some(
             Read_otherwise("a symbol took a delimiter from a complete form"),
           )
-        | Some(id)
+        | Some(now)
             when
-              (finished || at_edge(form))
-              && !Id.equal(id, List.hd_exn(form).tile)
+              (pasted || finished || at_edge(form))
+              && !Id.equal(List.hd_exn(now).tile, first.tile)
               && !is_split(form) =>
           Some(
             Read_otherwise(
               Printf.sprintf(
                 "the form of `%s` has another id",
-                List.hd_exn(form).word,
+                first.word,
               ),
             ),
           )
@@ -1558,7 +1567,7 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
           )
         | Some(_)
         | None => None
-        }
+        }}}
       )
     : None;
 };
@@ -1837,7 +1846,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
             >|= (then_ => Folded(from, until, then_));
           },
         ),
-        here(oneof_list(["(", "[", "{"]) >|= (c => Wrap(from, until, c))),
+        here(opening_bracket >|= (c => Wrap(from, until, c))),
         return((text, Cut(from, until))),
         here(
           {
@@ -2131,7 +2140,7 @@ let action_sequence = ((root, text, actions)) => {
    Offsets are those of the current text, so reuse steps and its oracle. */
 let gen_history = {
   open QCheck.Gen;
-  let* bracket = oneof_list(["(", "[", "{"]);
+  let* bracket = opening_bracket;
   let* word = oneof_list(["a", "x", "y"]);
   let* digit = oneof_list(["1", "2", "3"]);
   let* binder = oneof_list(["fun", "fix"]);
@@ -4598,6 +4607,116 @@ let typed_last = [
   ["case x | A =", ">", " 1 end"],
 ];
 
+/* A random caret and a piece of an unrelated program. The two other
+   draws put pieces of delimiters and runs of symbols against one another. */
+let gen_paste = (~size) => {
+  open QCheck.Gen;
+  let anywhere = {
+    let* program = gen_case(~size);
+    let text = text_of(program.tree);
+    let* clipboard = gen_case(~size);
+    let+ (_, s) = oneof_list(pieces(clipboard));
+    (text, at(text, program.retyped), s);
+  };
+  let touching = {
+    let* { symbols, around: (l, r), _ } = gen_run;
+    let+ i = int_bound(List.length(symbols) - 1);
+    let left = l ++ String.concat(List.take(symbols, i));
+    (left ++ String.concat(List.drop(symbols, i + 1)) ++ r,
+     String.length(left), List.nth_exn(symbols, i));
+  };
+  let keyword = {
+    let* word = oneof_list(List.filter(Reading.delimiters, ~f=s =>
+      String.length(s) > 1 && String.for_all(s, ~f=is_word)));
+    let* k = int_range(1, String.length(word) - 1);
+    let+ b = opening_bracket;
+    (b ++ String.drop_prefix(word, k) ++ closing(b), 1, word ++ " ");
+  };
+  oneof_weighted([(4, anywhere), (2, touching), (3, keyword)]);
+};
+
+/* Each tile that survives the paste at its translated position keeps its ID. */
+let pasted_ids = (old: Reading.token, now: Reading.token) =>
+  Id.equal(old.tile, now.tile)
+  || QCheck.Test.fail_reportf(
+       "pasted_ids: %S at %d moved to %d with another ID",
+       old.word, old.at, now.at);
+
+/* A probe on a surviving tile is still attached there, with its model. */
+let pasted_probes = (before: Zipper.t, after: Zipper.t, old: Reading.token, now: Reading.token) => {
+  let probe = (z: Zipper.t, t: Reading.token) =>
+    List.Assoc.find(z.refractors.manuals, t.tile, ~equal=Id.equal);
+  Poly.equal(probe(before, old), probe(after, now))
+  || QCheck.Test.fail_reportf("pasted_probes: %S at %d", old.word, old.at);
+};
+
+let paste_at = (z, s) =>
+  switch (Test_Editing.perform_one(~settings, ~syntax=Lazy.force(syntax),
+          ~statics=CachedStatics.empty, Paste(s), z)) {
+  | Ok(z) => z
+  | Error(_) => QCheck.Test.fail_reportf("paste_at: rejected %S", s)
+  };
+
+let check_paste = (~observe, text, i, s, z) => {
+  let after = paste_at(z, s);
+  let seg = Zipper.zip(after);
+  check_ids(seg);
+  let now = reading(seg);
+  let expected = text_after(text, Over(Pasted, i, i, s));
+  if (!String.equal(now.text, expected)) {
+    QCheck.Test.fail_reportf("paste_at: expected %S, got %S", expected, now.text);
+  };
+  let moved = j => Some(j < i ? j : j + String.length(s));
+  let there = tiles_by_place(~moved, reading(Zipper.zip(z)));
+  let here = unchanged(now);
+  List.for_all(there, ~f=((places, form)) =>
+    switch (List.Assoc.find(here, places, ~equal=Poly.equal)) {
+    | None => true
+    | Some(form') =>
+      let old = List.hd_exn(form);
+      let now = List.hd_exn(form');
+      if (Zipper.has_manual(z, old.tile)) {observe();};
+      pasted_ids(old, now) && pasted_probes(z, after, old, now);
+    }
+  );
+};
+
+/* Make the same paste with and without a probe on the nearest token. */
+let paste_preserves_tiles = (~observe, (text, i, s)) => {
+  let z = move_to(i, Zipper.unzip(read_whole(text)));
+  let before = reading(Zipper.zip(z));
+  if (offset(z) != i || !String.equal(before.text, text)) {
+    QCheck.Test.fail_reportf("paste setup: %S at %d", before.text, offset(z));
+  };
+  let nearest = List.min_elt(before.tokens, ~compare=(a, b) =>
+    Int.compare(Int.abs(a.at - i), Int.abs(b.at - i)));
+  let check = check_paste(~observe, text, i, s);
+  check(z) && Option.for_all(nearest, ~f=t => check(Zipper.add_manual(t.tile, Probe, z)));
+};
+
+let paste_ids = {
+  let cases = size =>
+    QCheck.make(gen_paste(~size), ~print=((text, i, s)) =>
+      show_edit((text, Over(Pasted, i, i, s))));
+  let probed = QuickAndSlow.aim(~minimum=500, "probed tiles that survive");
+  QuickAndSlow.law(
+    ~quick=12, ~count=1500, ~aims=[probed], ~slow_cases=cases(5),
+    "a paste preserves the IDs and probes of surviving tiles",
+    cases(2), paste_preserves_tiles(~observe=() => QuickAndSlow.reach(probed)),
+  );
+};
+
+/* The contexts in #4009, including the incomplete list and the bare name. */
+let paste_examples =
+  Alcotest.test_case("paste a keyword before a probed name", `Quick, () =>
+    List.iter(["[x]", "(x, y)", "f(x)", "x]", "let a = x in a", "x"], ~f=text => {
+      let seen = ref(false);
+      ignore(paste_preserves_tiles(~observe=() => seen := true,
+        (text, String.index_exn(text, 'x'), "fix ")));
+      Alcotest.(check(bool))(text, true, seen^);
+    })
+  );
+
 let probe_term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
 /* Compare two copies of the very same edit, including intermediate
    states such as the unit left when the name in f() is deleted. */
@@ -4641,6 +4760,12 @@ let probe_edit = {
     oneof_list(["let x=1 in", "if(true)then", "if false then 0 else"]);
   oneof_weighted([
     (3, pure((prefix, target, i, actions))),
+    /* A pasted name first joins the probed word, then the bracket
+       separates them again, all in a single edit. */
+    (
+      1,
+      opening_bracket >|= (b => (prefix, atom, 0, [Action.Paste("a" ++ b)])),
+    ),
     (1, pure((keyword, "(" ++ atom ++ ")", 1, keys("a")))),
   ]);
 };
@@ -4672,6 +4797,34 @@ let probe_is_on_operand = (prefix, target, z) => {
   || QCheck.Test.fail_reportf("probe_is_on_operand: %s in %s", now, saved);
 };
 
+/* A bracket at the end of a paste separates the pasted name from the
+   original operand, which keeps its id and so its probe, if it has one. */
+let paste_keeps_operand = (prefix, target, i, actions, id, z) =>
+  switch (i, actions) {
+  | (0, [Action.Paste(s)])
+      when Token.is_opening_bracket(String.suffix(s, 1)) =>
+    let before = prefix ++ s;
+    let now = reading(Zipper.zip(z));
+    String.equal(now.text, before ++ target)
+    && List.exists(now.tokens, ~f=t =>
+         t.at == String.length(before)
+         && String.equal(t.word, target)
+         && Id.equal(t.tile, id)
+       )
+    && List.for_all(z.refractors.manuals, ~f=((probed, _)) =>
+         Id.equal(probed, id)
+       )
+    || QCheck.Test.fail_reportf(
+         "paste_keeps_operand: %s in %s",
+         target,
+         now.text,
+       );
+  /* Only one paste before the operand with a final separating bracket
+     guarantees its identity. Other actions can change the operand itself. */
+  | _ => true
+  };
+
+/* Editing a probed operand gives the same code and keeps the probe on it. */
 let compare_probe_edit = ((prefix, target, i, actions)) => {
   let z = enter(Typed, Zipper.init(), prefix ++ target);
   let id =
@@ -4681,7 +4834,7 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
       Zipper.generalized_neighbor(Left, z) |> Option.value_exn |> Piece.id;
     };
   let z = move_to(String.length(prefix) + i, z);
-  let (_, final) =
+  let (bare, final) =
     List.fold(
       actions,
       ~init=(z, Zipper.add_manual(id, Probe, z)),
@@ -4715,6 +4868,8 @@ let compare_probe_edit = ((prefix, target, i, actions)) => {
          Test_RoundtripFuzz.show_actions(actions),
        )
   )
+  && paste_keeps_operand(prefix, target, i, actions, id, bare)
+  && paste_keeps_operand(prefix, target, i, actions, id, final)
   && probe_is_on_operand(prefix, target, final);
 };
 
@@ -5055,8 +5210,9 @@ let suggestions = {
 let tests = [
   (
     "Typing Order: Probe Edits",
-    probe_edits
+    paste_ids @ probe_edits
     @ [
+      paste_examples,
       Alcotest.test_case(
         "a symbol before a type application keeps its delimiters and probe",
         `Quick,
