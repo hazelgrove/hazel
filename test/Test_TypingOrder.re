@@ -5331,6 +5331,8 @@ let tests = [
           );
           switch (List.last(Zipper.zip(z))) {
           | Some(Projector({ kind: Fold, _ })) => ()
+          /* Only a Fold projector proves expansion. The printed
+             trigger alone cannot establish the kind of the last piece. */
           | _ => Alcotest.fail("expected a fold")
           };
         },
