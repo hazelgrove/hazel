@@ -51,9 +51,8 @@ let view =
 
   // API Key keydown handler (submit on Enter)
   let handle_api_key_keydown = event => {
-    let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
-    switch (key) {
-    | Some("Enter") =>
+    switch (Key.chord(Key.mk(KeyDown, event))) {
+    | Some(([], "Enter")) =>
       // Blur the input after submission
       Js.Opt.iter(
         Dom_html.document##getElementById(Js.string("agent-api-key-input")),

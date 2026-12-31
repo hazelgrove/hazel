@@ -281,8 +281,8 @@ let key_handler =
     ) => {
   open Effect;
   let key = Key.mk(KeyDown, evt);
-  switch (key.key) {
-  | D("ArrowLeft") =>
+  switch (Key.chord(key)) {
+  | Some(([], "ArrowLeft")) =>
     /* Move to shallower level (toward top-level) */
     let new_index = max(-1, index - 1);
     /* follow the indicated sample after the render; only on an actual
@@ -291,14 +291,14 @@ let key_handler =
       SampleAnchor.capture();
     };
     Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
-  | D("ArrowRight") =>
+  | Some(([], "ArrowRight")) =>
     /* Move to deeper level (toward innermost call) */
     let new_index = min(max_index, index + 1);
     if (new_index != index) {
       SampleAnchor.capture();
     };
     Many([set_focus_index(~globals, new_index, evt), Stop_propagation]);
-  | D("Enter") =>
+  | Some(([], "Enter")) =>
     FocusEffect.schedule_editor();
     if (index >= 0 && index < List.length(call_stack)) {
       let target = get_call_site_target(~info_map, ~call_stack, ~index);

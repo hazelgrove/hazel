@@ -50,7 +50,7 @@ module State: {
       ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => 'e,
-      ~handle_key: option(string => option('e))
+      ~handle_key: option(Key.t => option('e))
     ) =>
     (transition, option(unit => 'e));
   /* The effect that closes the open menu, unless it has left the DOM. */
@@ -59,7 +59,7 @@ module State: {
   let close:
     (t('e), ~now: unit => float, ~menu_in_dom: unit => bool) => option('e);
   /* A key press: the open menu's effect for it, if it handles the key. */
-  let key: (t('e), ~menu_in_dom: unit => bool, string) => option('e);
+  let key: (t('e), ~menu_in_dom: unit => bool, Key.t) => option('e);
 };
 
 module type S = {
@@ -70,7 +70,7 @@ module type S = {
       ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
-      ~handle_key: string => option(Effect.t(unit))=?,
+      ~handle_key: Key.t => option(Effect.t(unit))=?,
       unit
     ) =>
     unit;
@@ -84,7 +84,7 @@ module type Page = {
       ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => Effect.t(unit),
-      ~handle_key: option(string => option(Effect.t(unit)))
+      ~handle_key: option(Key.t => option(Effect.t(unit)))
     ) =>
     transition;
 };

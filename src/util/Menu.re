@@ -404,7 +404,7 @@ type key_result('a) =
   | Unhandled;
 
 let handle_key =
-    (~items: list(item('a)), key: Key.key, model: t): key_result('a) =>
+    (~items: list(item('a)), key: Key.t, model: t): key_result('a) =>
   switch (model) {
   | None => Unhandled
   | Some({ selected_idx, path }) =>
@@ -414,21 +414,21 @@ let handle_key =
      * step, so a stale unclamped stored value can't stall ArrowUp/Down. */
     let idx = clamp_visible(vs, selected_idx);
     let selected_item = nth_selectable_visible(vs, idx);
-    switch (key) {
-    | Key.D("Escape") => MenuUpdate(Close)
-    | Key.D("ArrowUp") =>
+    switch (Key.chord(key)) {
+    | Some(([], "Escape")) => MenuUpdate(Close)
+    | Some(([], "ArrowUp")) =>
       n == 0 ? Unhandled : MenuUpdate(SetSelected(max(0, idx - 1)))
-    | Key.D("ArrowDown") =>
+    | Some(([], "ArrowDown")) =>
       n == 0 ? Unhandled : MenuUpdate(SetSelected(min(n - 1, idx + 1)))
-    | Key.D("ArrowRight") =>
+    | Some(([], "ArrowRight")) =>
       switch (selected_item) {
       | Some(VSubmenu({ submenu_name, _ })) =>
         MenuUpdate(EnterSubmenu(submenu_name))
       | _ => Unhandled
       }
-    | Key.D("ArrowLeft") =>
+    | Some(([], "ArrowLeft")) =>
       List.is_empty(path) ? Unhandled : MenuUpdate(BackSubmenu)
-    | Key.D("Enter") =>
+    | Some(([], "Enter")) =>
       switch (selected_item) {
       | Some(VAction({ enabled: true, action, _ })) => RunAction(action)
       | Some(VSubmenu({ submenu_name, _ })) =>
@@ -450,10 +450,10 @@ let key_dispatcher =
       ~dispatch_menu: action => Ui_effect.t(unit),
       ~dispatch_action: 'a => Ui_effect.t(unit),
       model: t,
-      key_str: string,
+      key: Key.t,
     )
     : option(Ui_effect.t(unit)) =>
-  switch (handle_key(~items, Key.D(key_str), model)) {
+  switch (handle_key(~items, key, model)) {
   | MenuUpdate(action) => Some(dispatch_menu(action))
   | RunAction(a) => Some(dispatch_action(a))
   | Unhandled => None

@@ -99,9 +99,8 @@ let key_handler = (id, ~parent, evt) => {
   open Effect;
   let key = Key.mk(KeyDown, evt);
 
-  switch (key.key) {
-  | D(("Backspace" | "Delete") as deletion)
-      when key.meta == Up && key.ctrl == Up && key.alt == Up =>
+  switch (Key.chord(key)) {
+  | Some(([] | [Shift], ("Backspace" | "Delete") as deletion)) =>
     let area = WebUtil.TextArea.get(Id.cls(id));
     let start = area##.selectionStart;
     let finish = area##.selectionEnd;
@@ -117,33 +116,27 @@ let key_handler = (id, ~parent, evt) => {
       ])
     | None => Stop_propagation
     };
-  | D("ArrowRight" | "ArrowDown")
-      when
-        key.shift == Up
-        && key.alt == Up
-        && key.ctrl == Up
-        && key.meta == Up
-        && WebUtil.TextArea.is_last_pos(Id.cls(id)) =>
+  | Some(([], "ArrowRight" | "ArrowDown"))
+      when WebUtil.TextArea.is_last_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Right)), Stop_propagation]);
-  | D("ArrowLeft" | "ArrowUp")
-      when
-        key.shift == Up
-        && key.alt == Up
-        && key.ctrl == Up
-        && key.meta == Up
-        && WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
+  | Some(([], "ArrowLeft" | "ArrowUp"))
+      when WebUtil.TextArea.is_first_pos(Id.cls(id)) =>
     focus_parent_editor(id);
     Many([parent(Escape(Left)), Stop_propagation]);
-  /* Defer to parent editor undo for now */
-  | D("z" | "Z" | "y" | "Y") when Key.ctrl_held(evt) || Key.meta_held(evt) =>
+  /* Defer to parent editor undo for now. Ctrl+Y is the browser's redo, except
+     on a Mac. */
+  | Some(([Meta] | [Meta, Shift], "z")) =>
     FocusEffect.schedule_editor_if_missing(id);
-    Many([Prevent_default]);
-  | D("z" | "Z")
-      when Key.shift_held(evt) && (Key.ctrl_held(evt) || Key.meta_held(evt)) =>
-    Many([Prevent_default])
-  | D("\"") =>
-    /* Hide quotes from both the textarea and parent editor */
+    Prevent_default;
+  | Some(([Meta], "y")) when key.sys == PC =>
+    FocusEffect.schedule_editor_if_missing(id);
+    Prevent_default;
+  /* Hide quotes from both the textarea and parent editor */
+  | Some(([] | [Shift] | [Alt] | [Alt, Shift], "\"")) =>
+    Many([Prevent_default, Stop_propagation])
+  /* AltGr, as Windows may report it */
+  | Some(([Meta, Alt], "\"")) when key.sys == PC =>
     Many([Prevent_default, Stop_propagation])
   | _ => Stop_propagation
   };
