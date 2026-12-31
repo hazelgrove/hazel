@@ -4573,6 +4573,10 @@ let hides_members = (~by_a_hole=?, ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.hides(~by_a_hole?, s, Definition.of_typ(s, ty));
 };
+let labels_end = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.labels_end(s, Definition.of_typ(s, ty));
+};
 let grows = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Question.grows(s, Definition.of_typ(s, ty));

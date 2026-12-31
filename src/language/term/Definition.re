@@ -2088,6 +2088,30 @@ let hides = (~by_a_hole=false, s, v): bool => {
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
+/* RULE (the page, §4, one label). The labels around a value end, if its type is no
+   tuple of one labeled entry, or if those of this one do. */
+let labels_end = (s, v): bool => {
+  let says = ((), { head, _ }: seen) =>
+    switch (head) {
+    | Prod(tuple) =>
+      switch (Lazy.force(tuple.entries)) {
+      | [{ value: Labeled(_, l, v), _ }] =>
+        switch (Label.status(l)) {
+        | Named(_) => [In(None, (), v)]
+        | NoLabel
+        | UnknownLabel => [Here()]
+        }
+      | [{ value: Unlabeled(_), _ }]
+      | []
+      | [_, _, ..._] => [Here()]
+      }
+    /* A value of any other head has no label around it, so they have come to their
+       end. A `?` is one too: no label is known of it. */
+    | _ => [Here()]
+    };
+  Option.is_some(nearest_that_says(s, ~says, (), v));
+};
+
 /* A module that a path goes through is none of this type's. */
 let may_have_module =
   is_in_tree(

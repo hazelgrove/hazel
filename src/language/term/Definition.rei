@@ -333,6 +333,9 @@ let obstacle: (scope, asked, value) => option((list(string), obstacle));
 /* Whether a module or tuple of this type hides a type, at any depth. [by_a_hole]: or
    could, once its holes are filled. */
 let hides: (~by_a_hole: bool=?, scope, value) => bool;
+/* Whether the labels around a value of this type come to an end: they do not in
+   `type R = (x=R)`. */
+let labels_end: (scope, value) => bool;
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
 /* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or

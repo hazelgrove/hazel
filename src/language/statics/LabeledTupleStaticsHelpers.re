@@ -236,49 +236,22 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
-/* How often one recursive type is unrolled on the way through the labels around
-   a value, before they are taken to have no end */
-let max_unrollings = 16;
-
 /* The field of a tuple type with one labeled field, and its label and type.
    A recursive type is what it unrolls to here too. None for one that is
    nothing but labels, as `type R = (x=R)` and its unrolling are: a value would
    take a label more without end. */
-let sole_labeled_field = {
-  let field = (ctx, ty) =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
-    | Entries([entry]) =>
-      Typ.match_tup_label(entry)
-      |> Option.map(~f=((label, ty)) => (entry, label, ty))
-    | Entries([] | [_, _, ..._])
-    | MayBeTuple
-    | NoTuple => None
-    };
-  /* Whether the labels around a value of [ty] end. Other recursive types within
-     one another do, however many, as there are only so many in a type. Without
-     end, one of them comes again and again, perhaps at other arguments, which
-     may grow, so that only its definition is the same. [unrolled] are
-     these, one for each time. */
-  let rec ends = (~unrolled, ctx, ty) =>
-    switch (field(ctx, ty)) {
-    | None => true
-    | Some((_, _, inner)) =>
-      switch (Typ.recursive_site(ctx, ty)) {
-      | None => ends(~unrolled, ctx, inner)
-      | Some(site) =>
-        List.count(unrolled, ~f=Id.equal(site)) < max_unrollings
-        && ends(~unrolled=[site, ...unrolled], ctx, inner)
-      }
-    };
-  (ctx: Ctx.t, ana: Typ.t) => (
-    switch (field(ctx, ana)) {
-    | Some((_, _, inner)) as found when ends(~unrolled=[], ctx, inner) => found
-    | Some(_)
-    | None => None
-    }:
-      option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t))
-  );
-};
+let sole_labeled_field =
+    (ctx: Ctx.t, ana: Typ.t)
+    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  | Entries([entry]) =>
+    Typ.match_tup_label(entry)
+    |> Option.filter(~f=((_, ty)) => Typ.labels_end(ctx, ty))
+    |> Option.map(~f=((label, ty)) => (entry, label, ty))
+  | Entries([] | [_, _, ..._])
+  | MayBeTuple
+  | NoTuple => None
+  };
 
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
