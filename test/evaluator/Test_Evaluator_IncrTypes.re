@@ -571,7 +571,7 @@ let test_selection_probes = () => {
         a,
         b,
       )
-    | _ => Alcotest.fail("expected a sum")
+    | _ => Alcotest.fail("expected a sum") // Only this shape exposes both probe sites.
     };
   let check = (target, reuse) => {
     let id = Exp.rep_id(target);
