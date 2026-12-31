@@ -858,23 +858,36 @@ let carries_id = tokens => {
     || phys_equal(t, Hashtbl.find_exn(Lazy.force(first), t.id));
 };
 
+/* Expansion replaces the invocation to the left of the caret. Its
+   argument travels with its IDs, possibly inside a projector. Once
+   the invocation is gone, even an equal word at the same byte can
+   belong to the paste. Check identity here in case the argument
+   itself starts with an identical invocation. */
+let invocation = (t: Tile.t) => {
+  let word = Tile.token(t, Tile.l_shard(t));
+  Option.is_some(Token.of_projector_invoke(word)) || Token.is_livelit(word);
+};
+
 /* Measure the old prefix from the start, the suffix from the end.
    A name extended on the right of the paste keeps its ID too, even
    when a previous word briefly took it ('a b' before 'x'). */
-let match_side = (~remember, d: Direction.t, old, now) => {
+let match_side = (~remember, side, old, now) => {
   let at = original_at(now);
-  List.iter(old, ~f=p =>
+  List.fold_until(old, ~init=(), ~finish=Fn.id, ~f=((), p) =>
     switch (p, at(byte_length(p))) {
-    | (Tile(t), Some(u)) when !Id.equal(t.id, u.id) =>
+    | (Tile(t), Some(u)) when Id.equal(t.id, u.id) => Continue()
+    | (Tile(t), _) when side == `Prefix && invocation(t) => Stop()
+    | (Tile(t), Some(u)) =>
       let word = Tile.token(t, Tile.l_shard(t));
       let next = Tile.token(u, Tile.l_shard(u));
       if (String.equal(word, next)
-          || d == Right
+          || side == `Suffix
           && Token.is_potential_operand(next)
           && String.is_suffix(next, ~suffix=word)) {
         remember(t, u);
       };
-    | _ => ()
+      Continue();
+    | _ => Continue()
     }
   );
 };
@@ -915,9 +928,9 @@ let preserve_ids = (~was: t, edit, z: t): t => {
            own assignment takes precedence, in either discovery order. */
         ignore(Hashtbl.find_or_add(changes, t.id, ~default=Id.mk));
       };
-    match_side(~remember, Left, l, now);
+    match_side(~remember, edit == `Paste ? `Prefix : `Recut, l, now);
     if (!List.is_empty(r)) {
-      match_side(~remember, Right, List.rev(r), List.rev(now));
+      match_side(~remember, `Suffix, List.rev(r), List.rev(now));
     };
     if (Hashtbl.is_empty(changes)) {
       z;
