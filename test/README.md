@@ -57,7 +57,8 @@ The specialized generators keep inputs or relationships that these laws need.
   expected type, leaving inference without an expected family to examples.
 * A hole cannot make two agreeing types disagree.
   [TypeEquality](statics/Test_Statics_TypeEquality.re) counts the pairs
-  that met before the change. A definite disagreement always fails.
+  that met and how many of those changed when parts became holes.
+  A definite disagreement after agreement always fails.
   A stopped comparison passes only if independent unfolding also runs
   out of room. These cases are counted separately.
 

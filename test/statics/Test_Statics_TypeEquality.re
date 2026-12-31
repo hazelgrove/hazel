@@ -1309,9 +1309,9 @@ let rec with_one_hole = (ty: typ, rs): typ => {
     );
   };
 };
-/* Two types, and the same with one part of a definition, or of one of the two,
-   replaced. */
-let two_and_one_hole = (rs): (case, case) => {
+/* Replace a part of one type, or a part of each payload of a definition.
+   A chosen part can already be a hole. */
+let two_with_less = (rs): (case, case) => {
   let gen =
     pick(
       [
@@ -1347,15 +1347,22 @@ let judgment = case => {
 };
 
 let originally_met = QuickAndSlow.aim(~minimum=1200, "pairs that met");
+let changed = QuickAndSlow.aim(~minimum=1000, "pairs that met and changed");
+let initially_stopped = QuickAndSlow.aim("stopped before adding holes");
 let both_stopped = QuickAndSlow.aim("both searches stopped");
 
-/* Replacing a part by a hole cannot turn agreement into disagreement. */
+/* Replacing parts by holes cannot turn agreement into disagreement. */
 let agreement_survives_a_hole = ((case, less)) =>
   switch (judgment(case)) {
-  | No
-  | Stopped => true
+  | No => true
+  | Stopped =>
+    QuickAndSlow.reach(initially_stopped);
+    true;
   | Yes(_) =>
     QuickAndSlow.reach(originally_met);
+    if (!Poly.equal(case, less)) {
+      QuickAndSlow.reach(changed);
+    };
     switch (judgment(less)) {
     | Yes(_) => true
     | No =>
@@ -1378,9 +1385,9 @@ let still_meets = (~speed_level=`Quick, ~count=12, name) =>
   comparison(
     ~speed_level,
     ~count,
-    ~aims=[originally_met, both_stopped],
+    ~aims=[originally_met, changed, initially_stopped, both_stopped],
     name,
-    QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+    QCheck.make(two_with_less, ~print=((case, less)) =>
       show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
     agreement_survives_a_hole,
