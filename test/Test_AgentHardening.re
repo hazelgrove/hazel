@@ -35,6 +35,7 @@ let capture = send => {
         );
       switch (requests^) {
       | [body] => (result, body)
+      /* Any other request count breaks the one-dispatch contract. */
       | _ => fail("expected one outgoing assistant request")
       };
     },
@@ -152,6 +153,7 @@ let assistant_insert = (agent: Agent.Model.t, cell_editor) => {
     );
   switch (msg.role) {
   | ToolResult({ success: true, after_text: Some(_), _ }) => ()
+  /* Only a successful tool result with a snapshot exercises attribution. */
   | _ => fail("insert failed: " ++ msg.content)
   };
   (AgentUtils.append_message(~chat_id, msg, agent), update.model);

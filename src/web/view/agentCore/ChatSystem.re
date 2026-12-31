@@ -244,6 +244,8 @@ module Update = {
                 ~f=Chat.Utils.after_tool(~before, ~after),
               ),
           })
+        /* Only appending a successful result with both snapshots records a tool
+           write. No other action establishes who changed the source. */
         | _ => Ok(model)
         };
       | Error(error) => Error(error)

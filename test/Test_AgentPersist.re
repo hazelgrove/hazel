@@ -25,9 +25,12 @@ let require_program = () => {
           ~f=
             fun
             | Sexplib.Sexp.List([Atom("program"), _]) => false
+            /* Preserve every other field so only the missing program can cause
+               rejection. */
             | _ => true,
         ),
       )
+    /* Only a field list can represent this saved record. */
     | _ => fail("expected a record")
     };
   check(
@@ -42,6 +45,7 @@ let require_program = () => {
     switch (json) {
     | `Assoc(fields) =>
       `Assoc(List.Assoc.remove(fields, "program", ~equal=String.equal))
+    /* Only an object can represent this exported record. */
     | _ => fail("expected a JSON record")
     };
   check(
