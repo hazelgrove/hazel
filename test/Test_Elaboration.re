@@ -1872,9 +1872,9 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* The same of any program. A random one hardly ever uses a name it
-     declares, so in each one the number and truth value types are written by
-     an alias, and the constructors are those of an alias's sum. */
+  /* The same of any program: as it is, then with the number and truth value
+     types written by an alias and the constructors those of an alias's sum,
+     then that one ascribed to an alias, as a program may hold none of these. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
@@ -1905,38 +1905,45 @@ module RuntimeSafeElaboration = {
             },
       );
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
-    let names_none = e => {
-      let program =
-        E.ty_alias(
-          TP.var("Number"),
-          T.int(),
-          E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
-        );
-      switch (unresolved_type_names(dhexp_of_uexp(program))) {
-      | [] => true
-      | names =>
-        QCheck.Test.fail_reportf("names %s", String.concat(~sep=", ", names))
-      };
-    };
-    let law = (~speed_level, ~count, name, programs) =>
-      QCheck_alcotest.to_alcotest(
-        ~speed_level,
-        QCheck.Test.make(~name, ~count, programs, names_none),
+    let declared = e =>
+      E.ty_alias(
+        TP.var("Number"),
+        T.int(),
+        E.ty_alias(TP.var("Choice"), choice, e),
       );
-    /* The generator of every form takes a second to build. */
+    let names_none = e => {
+      let named = with_aliases(e);
+      let ascribed = Exp.fresh(Asc(named, T.var("Number")));
+      List.for_all([e, declared(named), declared(ascribed)], ~f=program =>
+        switch (unresolved_type_names(dhexp_of_uexp(program))) {
+        | [] => true
+        | names =>
+          QCheck.Test.fail_reportf(
+            "names %s in the elaboration of %s",
+            String.concat(~sep=", ", names),
+            QCheck_Util.show_core_exp(program),
+          )
+        }
+      );
+    };
     [
-      law(
+      QCheck_alcotest.to_alcotest(
         ~speed_level=`Quick,
-        ~count=50,
-        "No type in an elaborated term names an alias",
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+        QCheck.Test.make(
+          ~name="No type in an elaborated term names an alias",
+          ~count=50,
+          QCheck_Util.arb_exp(~minimal_idents=true, 20),
+          names_none,
+        ),
       ),
-      law(
-        ~speed_level=`Slow,
-        ~count=500,
-        "No type in an elaborated term names an alias, of every form",
-        QCheck_Util.arb_exp_full(),
-      ),
+      ...QuickAndSlow.law(
+           ~quick=15,
+           ~count=2000,
+           ~slow_cases=QCheck_Util.arb_exp_full(),
+           "No type in an elaborated term names an alias, of every form",
+           QCheck_Util.arb_exp_full(~fuel=2, ()),
+           names_none,
+         ),
     ];
   };
 
@@ -2032,6 +2039,11 @@ module RuntimeSafeElaboration = {
       ~elaborates_to_itself=false,
       "a fixpoint",
       "type T = Int in fix x : T -> (1 : ?)",
+    ),
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint of a function",
+      "type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)",
     ),
   ];
 

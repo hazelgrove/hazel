@@ -126,7 +126,8 @@ let check_elaboration_preserves_type =
 
 let elaboration_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   let inserted = QuickAndSlow.aim("with a quantifier inserted");
-  let closed = QuickAndSlow.aim("with an open tuple hole closed");
+  let closed =
+    QuickAndSlow.aim(~maximum=count / 100, "with an open tuple hole closed");
   let on_elab = elab =>
     if (Test_ImplicitQuantificationLaws.inserts(elab)) {
       QuickAndSlow.reach(inserted);
@@ -297,10 +298,11 @@ let has_module = (exp: Language.Exp.t): bool => {
 
 let subexp_synthesis_laws = {
   let modules =
-    QuickAndSlow.aim(~minimum=1, "compared a program with modules");
+    QuickAndSlow.aim(~minimum=600, "compared a program with modules");
+  /* The two excuses. About 5 and 2 of the 3000 programs need them. */
   let closed_hole =
-    QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
-  let implicit_poly = QuickAndSlow.aim("with an implicit poly");
+    QuickAndSlow.aim(~maximum=30, "with an open tuple hole closed");
+  let implicit_poly = QuickAndSlow.aim(~maximum=30, "with an implicit poly");
   all_syntax(
     ~quick=15,
     ~count=3000,
@@ -328,29 +330,8 @@ let subexp_synthesis_laws = {
   );
 };
 
-/* Evaluation has no context to resolve aliases, so every type name in
-   the elaboration must be bound there. Include constructor annotations. */
-let elaboration_names_no_alias = exp => {
-  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
-  switch (Test_Elaboration.RuntimeSafeElaboration.unresolved_type_names(elab)) {
-  | [] => true
-  | names =>
-    QCheck.Test.fail_reportf(
-      "free type names %s after elaborating %s to %s",
-      String.concat(~sep=", ", names),
-      QCheck_Util.show_core_exp(exp),
-      QCheck_Util.show_core_exp(elab),
-    )
-  };
-};
-
 let alias = (name, body) =>
   IdTagged.FreshGrammar.(Exp.ty_alias(TPat.var(name), Typ.int(), body));
-
-/* A random name rarely refers to a declaration. Check each draw both
-   as it stands and with an ascription that uses a local alias. */
-let with_alias = exp =>
-  alias("T", Exp.fresh(Asc(exp, IdTagged.FreshGrammar.Typ.var("T"))));
 
 /* Each program under two type aliases of the names it uses, another expression
    as a theorem statement, checked against a type from outside. */
@@ -1067,25 +1048,12 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
         {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
       ],
     ),
-    Alcotest.test_case(
-      "An explicit fixpoint's body cast carries no user alias", `Quick, () =>
-      ignore(
-        elaboration_names_no_alias(
-          parse_exp("type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)"),
-        ),
-      )
-    ),
   ]
   @ all_syntax(
       ~quick=30,
       ~count=3000,
       "Statics does not crash",
       statics_finishes,
-    )
-  @ all_syntax(
-      ~quick=15, ~count=2000, "An elaborated term carries no user alias", exp =>
-      elaboration_names_no_alias(exp)
-      && elaboration_names_no_alias(with_alias(exp))
     )
   @ Programs.hidden_law(
       ~quick=2,
