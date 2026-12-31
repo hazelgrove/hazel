@@ -173,6 +173,13 @@
   background-color: var(--surface-shard-strong);
 }
 
+/* Tint the projector above its opaque contents, leaving it interactive. */
+.color-highlights .projector-highlight {
+  z-index: calc(var(--projector-hover-z) + 1);
+  pointer-events: none;
+  opacity: 0.35;
+}
+
 .highlight-a {
   background-color: var(--surface-highlight-a);
 }

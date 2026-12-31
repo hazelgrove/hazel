@@ -95,6 +95,12 @@ let shown = List.map(~f=term => (term, true));
 let tests = (
   "HighlightProjector",
   [
+    case(
+      "table seen from outside",
+      ~caret_on=tile("let"),
+      "let t = ^^table([(a=1, b=2), (a=3, b=4)]) in t",
+      shown(["^^table([(a=1, b=2), (a=3, b=4)])", "t", "t"]),
+    ),
     case("fold", "let x = ^^fold(1 + 2) in x", hidden(["1", "2"])),
     case(
       "nested fold",

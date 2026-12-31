@@ -114,6 +114,7 @@ type row =
  * its last drawn row keep their tips. */
 let segment_rows =
     (
+      ~on_projector=ignore,
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~shape_init: ShardDec.tip,
@@ -222,32 +223,16 @@ let segment_rows =
   and of_projector = (~start_shape, p: Base.projector): list(option(_)) =>
     switch (Measured.find_pr_opt(p, measured)) {
     | None => failwith("Highlight.of_projector: missing measurement")
-    | Some(_m) =>
+    | Some(m) =>
+      let shard = shard_svg(~start_shape, m, Projector(p));
+      on_projector(shard);
       let shape = ProjectorCore.Shape.Map.lookup(p.id, shape_map);
-      /* Handling this internal to ProjectorsView at the moment because the
-       * commented-out strategy doesn't work well, since the inserted str8-
-       * edged lines vertical edge placement doesn't account for whether
-       * the initial/final rows begin/end as concave/convex, and hence are
-       * of slightly different lengths than is desirable */
-      let num_lb =
-        switch (shape.vertical) {
-        | Inline => 0
-        | Tab(num_lbs) => num_lbs
-        | Block(num_lbs) => num_lbs
-        };
-      if (num_lb == 0) {
-        [
-          Some((
-            shard_svg(
-              ~start_shape,
-              Measured.find_pr(p, measured),
-              Projector(p),
-            ),
-            Content,
-          )),
-        ];
-      } else {
-        List.init(num_lb + 1, ~f=_ => None);
+      switch (shape.vertical) {
+      | Inline
+      | Tab(0)
+      | Block(0) => [Some((shard, Content))]
+      | Tab(n)
+      | Block(n) => List.init(n + 1, ~f=_ => None)
       };
     }
   and of_segment =
@@ -814,8 +799,9 @@ let selection_rows =
 
 /* --- Public API --- */
 
-let of_segment =
+let draw_segment =
     (
+      ~on_projector,
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
       ~font_metrics: FontMetrics.t,
@@ -826,11 +812,14 @@ let of_segment =
     )
     : list(Node.t) => {
   let rows =
-    rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
+    segment_rows(~on_projector, ~measured, ~shape_map, ~shape_init, segment)
+    |> bridge
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
   List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
 };
+
+let of_segment = draw_segment(~on_projector=ignore);
 
 let selection =
     (
@@ -914,8 +903,9 @@ let indicated_refractor =
   );
 };
 
-let color =
+let color_term =
     (
+      ~mark_projectors,
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
@@ -929,18 +919,41 @@ let color =
      piece answers for it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
-    of_segment(
-      ~measured=syntax.measured,
-      ~shape_map=syntax.shape_map,
-      ~font_metrics,
-      ~shape_init=Some(Convex),
-      ~clss,
-      ~sweep,
-      segment,
-    )
+    /* A projector paints over ordinary backings. Use the same shape as
+       its own backing, including the full height of a block. */
+    let overlays = ref([]);
+    let on_projector = ((measurement, tips)) =>
+      if (mark_projectors) {
+        overlays :=
+          [
+            ShardDec.simple(
+              {
+                font_metrics,
+                measurement,
+                tips,
+              },
+              ["projector-highlight", ...clss],
+            ),
+            ...overlays^,
+          ];
+      };
+    let rows =
+      draw_segment(
+        ~on_projector,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss,
+        ~sweep,
+        segment,
+      );
+    List.rev_append(overlays^, rows);
   | Some(_)
   | None => []
   };
+
+let color = color_term(~mark_projectors=true);
 
 let colors =
     (
@@ -1049,6 +1062,7 @@ let incr_eval =
       ~show_active=show_active_eval,
       pending_eval_ids,
     );
+  let color = color_term(~mark_projectors=false);
   div_c(
     "incremental-highlights",
     List.concat_map(
