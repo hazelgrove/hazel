@@ -33,7 +33,6 @@ let neighbors: list('x) => list(('x, 'x));
     second. */
 let map_alt: ('a => 'c, 'b => 'c, list('a), list('b)) => list('c);
 let interleave: (list('a), list('a)) => list('a);
-let map2_opt: (('a, 'b) => 'c, list('a), list('b)) => option(list('c));
 /** Zips to the longer length, padding the shorter list with its default. */
 let zip_defaults: (list('a), list('b), 'a, 'b) => list(('a, 'b));
 /** Out of range is a no-op, unlike `map_nth`. */
