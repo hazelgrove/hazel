@@ -7332,10 +7332,20 @@ let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
     let (a, b) = (normalize(ctx, a), normalize(ctx, b));
     let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
     /* The first is quicker, and does not see one type unfolded differently. */
-    let is_met = ty =>
+    let is_as_met = ty =>
       equal_up_to_aliases(ctx, ty, met)
       || is_more_precise(ctx, ty, met)
       && is_more_precise(ctx, met, ty);
+    /* A name that nothing binds is compared as `?`. One that is in neither of the two
+       is the parameter of a definition, taken out of it. */
+    let is_met = ty => {
+      let known = lazy(free_vars(a) @ free_vars(b));
+      List.for_all(
+        free_vars(ty),
+        ~f=List.mem(Lazy.force(known), ~equal=TyVar.equal),
+      )
+      && is_as_met(ty);
+    };
     is_met(ty)
       ? ty
       : with_shared(
@@ -7373,10 +7383,16 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
     | (Rec(_), _)
     | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
       Option.value(Lazy.force(shorter), ~default=a)
-    | (Rec(tp, _) | Poly(tp, _), Rec(tp', _) | Poly(tp', _))
+    | (
+        Rec(tp, _) | Poly(tp, _) | TypAbs(tp, _),
+        Rec(tp', _) | Poly(tp', _) | TypAbs(tp', _),
+      )
         when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
       together(~visits, ~args, ctx, b, a)
-    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
+    | (
+        Rec(tp, x) | Poly(tp, x) | TypAbs(tp, x),
+        Rec(tp', y) | Poly(tp', y) | TypAbs(tp', y),
+      ) =>
       /* The binder of [a], whatever is called like it around it. */
       let (_, tp, x) = under_binder(ctx, tp, x);
       switch (shared_binders(ctx, tp', y, tp, x)) {
@@ -7388,6 +7404,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         let (term, rewrap) = unwrap(a);
         switch (term) {
         | Rec(_) => rewrap(Rec(shared, body))
+        | TypAbs(_) => rewrap(TypAbs(shared, body))
         /* The only other form with a binder here. */
         | _ => rewrap(Poly(shared, body))
         };
