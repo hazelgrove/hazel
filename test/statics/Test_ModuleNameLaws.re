@@ -2351,6 +2351,8 @@ let member_type = c =>
            Some(inspect(ctx, ty))
          | _ => None
          };
+       /* The fixture deliberately binds x with a module let. No other
+          node, including a declaration of x, is that binding. */
        | _ => None
        }
      )
