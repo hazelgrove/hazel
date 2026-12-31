@@ -62,6 +62,8 @@ let filters_of = (e: Exp.t): list(TermBase.stepper_filter_kind_t) => {
         (cont, e) => {
           switch (Exp.term_of(e)) {
           | Filter(kind, _) => found := [kind, ...found^]
+          /* Only Filter nodes have filter kinds. All nodes are still
+             traversed. */
           | _ => ()
           };
           cont(e);
