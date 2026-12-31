@@ -584,6 +584,9 @@ async function scrollPreview(page, preview) {
   await page.mouse.up();
   await frames(page);
   assert(await preview.isVisible(), "clicking the preview must not close the palette");
+  await page.keyboard.press("Backspace");
+  assert.equal(await page.locator("#ninja-keys-rules #search").inputValue(),
+    "T-LetAn", "typing after a preview click still filters rules");
 }
 
 // Both rules have three premises. At normal size the conclusion should fit.

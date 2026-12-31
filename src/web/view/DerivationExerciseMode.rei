@@ -109,6 +109,7 @@ module Selection: {
     (~selection: t, Model.t) => option(DrvGrading.VerifiedTree.info);
 };
 module NinjaKeys: {
+  let focus_search: unit => unit;
   let active_rule: unit => option(Language.Rule.t);
   let open_command_palette:
     (

@@ -672,6 +672,13 @@ module NinjaKeys = {
     };
   };
 
+  let focus_search = (): unit => {
+    let palette = JsUtil.get_elem_by_id(palette_id);
+    let header =
+      Js.Unsafe.get(Js.Unsafe.get(palette, "_headerRef"), "value");
+    Js.Unsafe.meth_call(header, "focusSearch", [||]);
+  };
+
   let from_rule = (~pos, ~inject, (rule, preview)) => {
     open RuleImage;
     [%js

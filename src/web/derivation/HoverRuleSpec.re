@@ -19,7 +19,14 @@ let preview = (~globals: Globals.t, rule) => {
     let node =
       Node.div(
         ~key=Rule.show(rule),
-        ~attrs=[Attr.class_("hover-rule-spec")],
+        ~attrs=[
+          Attr.class_("hover-rule-spec"),
+          /* The page selection guard suppresses clicks after a drag. */
+          Attr.on_click_js_of_ocaml(_ => {
+            DerivationExerciseMode.NinjaKeys.focus_search();
+            Effect.Ignore;
+          }),
+        ],
         DrvExplainThis.deduction_view(
           ~spec=RuleSpec.of_spec(rule),
           ~rule=Some(RuleImage.to_image(rule)),
