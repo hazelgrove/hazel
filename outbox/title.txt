@@ -1,1 +1,0 @@
-Assign tile IDs by character position after a paste
