@@ -443,7 +443,7 @@ let fuzz_tab =
 
 /* Concrete text, chip payload, and result. Point placement avoids counting
    parser-created grout as a character when locating a multiline caret. */
-let padding_zipper = input => {
+let marked_point = (~root, input) => {
   switch (Util.StringUtil.plain_split(input, "¦")) {
   | [before, after] =>
     let lines = String.split(before, ~on='\n');
@@ -452,12 +452,17 @@ let padding_zipper = input => {
         row: List.length(lines) - 1,
         col: List.length(Token.to_list(List.last_exn(lines))),
       };
-    switch (MarkerParse.of_text(~root=Exp, before ++ after)) {
+    switch (MarkerParse.of_text(~root, before ++ after)) {
     | None => fail("Cannot parse " ++ input)
-    | Some(z) => Test_Editing.perform(z, [Move(Point(point, None))])
+    | Some(z) => (z, point)
     };
   | _ => fail("Expected a caret in " ++ input)
   };
+};
+
+let padding_zipper = input => {
+  let (z, point) = marked_point(~root=Exp, input);
+  Test_Editing.perform(z, [Move(Point(point, None))]);
 };
 
 let padding_case = (input, preview, expected) =>

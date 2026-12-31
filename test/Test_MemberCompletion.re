@@ -400,6 +400,104 @@ let inner_definitions = [
      ),
 ];
 
+/* With the editor's statics Cmd+D grows through a member to the
+   enclosing module. The term of a separator is its member list. */
+let cmd_d = (~root, ~name, ~n, ~init, ~goal) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let (z, point) = Test_TabDispatch.marked_point(~root, init);
+      let settings = Test_Editing.default_settings;
+      let statics =
+        CachedStatics.init(
+          ~settings,
+          ~stitch=Fun.id,
+          ~is_dynamic_term=false,
+          ~root,
+          z,
+        );
+      let step = (z, action) =>
+        Test_Editing.perform_one(~settings, ~root, ~statics, action, z);
+      let must = (z, action) =>
+        switch (step(z, action)) {
+        | Ok(z) => z
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
+        };
+      let start = must(z, Move(Point(point, None)));
+      let press = Action.Select(Term(Current));
+      let before = Fn.apply_n_times(~n=n - 1, must(_, press), start);
+      let result =
+        switch (step(before, press)) {
+        | Error(e) => Action.Failure.show(e)
+        | Ok(z) => Test_Editing.printer(z)
+        };
+      Alcotest.(check(string))(name, goal, result);
+    },
+  );
+
+let counter = (~root) =>
+  "module Counter = {\n  let start = 0;\n  let next = ¦start + 1;\n  let after = next + 1\n}"
+  ++ (Sort.equal(root, Sort.Mod) ? ";\n" : " in\n")
+  ++ "Counter.after";
+
+/* a member grows to its module, as a definition grows to its body */
+let module_select_tests = [
+  cmd_d(
+    ~root=Exp,
+    ~name="Select term at a module member separator",
+    ~n=1,
+    ~init="module M = { let a = 1;¦ let b = 2 } in M.a",
+    ~goal="module M = §{ let a = 1; let b = 2 }¦ in M.a",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Select term at a separator in a file of members",
+    ~n=1,
+    ~init="let a = 1;¦ let b = 2",
+    ~goal="§let a = 1; let b = 2¦",
+  ),
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D (editor statics): member to its module",
+    ~n=4,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦ in\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D (editor statics): module to its definition",
+    ~n=5,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "§module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n} in¦\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: member to its module",
+    ~n=4,
+    ~init=counter(~root=Mod),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦;\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: braces to file",
+    ~n=5,
+    ~init=counter(~root=Mod),
+    ~goal=
+      "§module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n};\nCounter.after¦",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: nothing encloses the program",
+    ~n=6,
+    ~init=counter(~root=Mod),
+    ~goal="Cant_select",
+  ),
+];
+
 let tests = (
   "MemberCompletion",
   [
@@ -575,5 +673,6 @@ let tests = (
       "line-end separators leave member indentation unchanged",
       QCheck.make(layouts),
       same_indentation,
-    ),
+    )
+  @ module_select_tests,
 );
