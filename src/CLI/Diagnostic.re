@@ -57,11 +57,10 @@ let format_diagnostic_with_location =
       ~severity: string,
       ~message: string,
       ~fallback: option(string)=?,
-      ~span=?,
       ~source: string,
       ~path: string,
       measured: Haz3lcore.Measured.t,
-      id: Util.Id.t,
+      (id, span): Haz3lcore.ErrorSites.target,
     )
     : string => {
   let position =
@@ -115,7 +114,7 @@ let format_diagnostic_with_location =
 
 /* Syntax a projector folds away has no position of its own: report it where
    the editor shows it, at the nearest enclosing term that has one. */
-let located_id =
+let target =
     (
       ~coverage=false,
       ~info_map: Language.Statics.Map.t,
@@ -123,8 +122,8 @@ let located_id =
       info: Language.Info.t,
     ) => {
   let id = Language.Info.id_of(info);
-  Haz3lcore.ErrorSites.located(~coverage, ~info_map, ~measured, id)
-  |> Option.value(~default=id);
+  Haz3lcore.ErrorSites.target(~coverage, ~info_map, ~measured, id)
+  |> Option.value(~default=(id, None));
 };
 
 let format_error_with_location =
@@ -145,18 +144,12 @@ let format_error_with_location =
       Some(
         format_diagnostic_with_location(
           ~severity="error",
-          ~span=?
-            Haz3lcore.ErrorSites.case_header(
-              ~info_map,
-              ~measured,
-              Info.id_of(info),
-            ),
           ~message,
           ~fallback,
           ~source,
           ~path,
           measured,
-          located_id(~coverage=true, ~info_map, measured, info),
+          target(~coverage=true, ~info_map, measured, info),
         ),
       );
     }
@@ -184,7 +177,7 @@ let format_warning_with_location =
           ~source,
           ~path,
           measured,
-          located_id(~info_map, measured, info),
+          target(~info_map, measured, info),
         ),
       );
     }

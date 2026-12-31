@@ -1337,19 +1337,39 @@ let pat_marks_err_view =
 
 let pat_view = (~globals, ~show_type_colon=true, info: Info.pat) => {
   let cls = info.cls;
-  let readings = Readings.pat(info);
-  List.is_empty(info.marks)
-    ? div_ok_or_neutral(
-        readings.types,
-        common_ok_view(
-          ~globals,
-          ~show_type_colon,
-          ~inferred_label=info.inferred_label,
-          cls,
-          readings,
-        ),
+  let ok = readings =>
+    common_ok_view(
+      ~globals,
+      ~show_type_colon,
+      ~inferred_label=info.inferred_label,
+      cls,
+      readings,
+    );
+  switch (info.marks) {
+  | [] =>
+    let readings = Readings.pat(info);
+    div_ok_or_neutral(readings.types, ok(readings));
+  /* Indicated borrows this mark from the enclosing binding. Keep the
+     type reading of the unmarked pattern beside the missing example. */
+  | [InexhaustiveMatch(_, example)] =>
+    div_err(
+      ok(
+        Readings.pat({
+          ...info,
+          marks: [],
+        }),
       )
-    : pat_marks_err_view(~globals, ~show_type_colon, cls, info, readings);
+      @ [text(". "), ...inexhaustive_view(~globals, "Pattern", example)],
+    )
+  | _ =>
+    pat_marks_err_view(
+      ~globals,
+      ~show_type_colon,
+      cls,
+      info,
+      Readings.pat(info),
+    )
+  };
 };
 
 let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
@@ -1381,8 +1401,10 @@ let mod_view =
     )
     : Node.t =>
   switch (Mark.highest(marks)) {
-  | Some((BadToken(_) | IsMulti) as mark) =>
-    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(mark))])
+  | Some(BadToken(token)) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(Some(token)))])
+  | Some(IsMulti) =>
+    div_err([text(Haz3lcore.ErrorPrint.module_syntax_error(None))])
   | Some(InexhaustiveMatch(_, example)) =>
     div_err(inexhaustive_view(~globals, Cls.show(cls), example))
   | Some(

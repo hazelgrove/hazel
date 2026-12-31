@@ -34,7 +34,7 @@ let free_path_root_parts: string => list(part);
 /* For a name no type has: a module's says that it is one. */
 let free_type_parts: (~ctx: Language.Ctx.t, string) => option(list(part));
 let tpat_mark_string: Language.Mark.t => string;
-let module_syntax_error: Language.Mark.t => string;
+let module_syntax_error: option(string) => string;
 let sig_mark_string: Language.Mark.t => string;
 let dot_on_type_parts:
   (~ctx: Language.Ctx.t, Language.Typ.t, Language.Label.t) => list(part);

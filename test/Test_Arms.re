@@ -709,7 +709,24 @@ let missing_case = () => {
         )
         |> H.unsafe_convert_exn;
       let count = selector => List.length(H.select(view, ~selector));
-      check(int, "one header", 1, count(".errors svg.shard"));
+      switch (H.select(view, ~selector=".errors svg.shard")) {
+      | [Element(svg)] =>
+        let style =
+          List.Assoc.find_exn(svg.attributes, ~equal=String.equal, "style");
+        check(
+          bool,
+          "case starts at column zero: " ++ style,
+          true,
+          String.is_substring(style, ~substring="left: 0.000000px;"),
+        );
+        check(
+          option(string),
+          "case has four columns",
+          Some("0 0 4 1"),
+          List.Assoc.find(svg.attributes, ~equal=String.equal, "viewBox"),
+        );
+      | _ => fail("expected one case header")
+      };
       check(int, "no arms", 0, count(".errors path.child-line"));
     },
   );

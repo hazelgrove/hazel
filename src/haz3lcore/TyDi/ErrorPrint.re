@@ -642,10 +642,10 @@ let drv_error = (ctx: Ctx.t): (DrvInfo.error => string) =>
       List.map(~f=DrvSort.to_string, actuals) |> String.concat(~sep=", "),
     );
 
-let module_syntax_error = (mark: Mark.t) =>
-  switch (mark) {
-  | BadToken(token) => prn("\"%s\" isn't a valid module item", token)
-  | _ => "Expected a single module item"
+let module_syntax_error = token =>
+  switch (token) {
+  | Some(token) => prn("\"%s\" isn't a valid module item", token)
+  | None => "Expected a single module item"
   };
 
 let inexhaustive = (what, example: Any.t) =>
@@ -1113,9 +1113,10 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoMPat({ ctx, cls, _ })
   | InfoMod({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some((BadToken(_) | IsMulti) as m)
-        when Sort.equal(Info.sort_of(info), Mod) =>
-      module_syntax_error(m)
+    | Some(BadToken(token)) when Sort.equal(Info.sort_of(info), Mod) =>
+      module_syntax_error(Some(token))
+    | Some(IsMulti) when Sort.equal(Info.sort_of(info), Mod) =>
+      module_syntax_error(None)
     | Some(m) =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"

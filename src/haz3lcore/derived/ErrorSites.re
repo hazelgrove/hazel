@@ -3,33 +3,28 @@ open Language;
 /* The witness belongs to the whole form. For static coverage, point to
    the pattern, or the case keyword when no single row is responsible.
    A runtime failure has a value instead and stays on its application. */
-let coverage_site = (~info_map: Statics.Map.t, id: Id.t) =>
-  switch (Statics.Map.lookup(id, info_map)) {
-  | Some(info) =>
-    switch (Mark.highest(Info.marks_of(info)), Info.any_of(info)) {
-    | (Some(InexhaustiveMatch(_, Pat(_))), Some(term)) =>
-      switch (term) {
-      | Exp({ term: Fun(p, _, _, _) | Let(p, _, _), _ }) =>
-        `Binder(Pat.rep_id(p))
-      | Mod(item) =>
-        Mod.binder(item)
-        |> Option.value_map(~default=`Whole, ~f=p => `Binder(Pat.rep_id(p)))
-      | Exp({ term: Match(_), _ }) => `Header
-      | _ => `Whole
-      }
+let coverage_site = info =>
+  switch (Mark.highest(Info.marks_of(info)), Info.any_of(info)) {
+  | (Some(InexhaustiveMatch(_, Pat(_)) as mark), Some(term)) =>
+    let binder = p => `Binder((Pat.rep_id(p), mark));
+    switch (term) {
+    | Exp({ term: Fun(p, _, _, _) | Let(p, _, _), _ }) => binder(p)
+    | Mod(item) =>
+      Option.value_map(Mod.binder(item), ~default=`Whole, ~f=binder)
+    | Exp({ term: Match(_), _ }) => `Header
     | _ => `Whole
-    }
-  | None => `Whole
+    };
+  | _ => `Whole
   };
 
-let case_header = (~info_map, ~measured: Measured.t, id) =>
-  switch (coverage_site(~info_map, id)) {
-  | `Header =>
-    Id.Map.find(measured.tiles, id)
-    |> Option.bind(~f=shards => List.Assoc.find(shards, 0, ~equal=Int.equal))
-  | `Whole
-  | `Binder(_) => None
-  };
+/* The same relation in reverse for the inspector. */
+let binder_mark = (~info_map, id) =>
+  Option.bind(Statics.Map.parent_ci_of(info_map, id), ~f=owner =>
+    switch (coverage_site(owner)) {
+    | `Binder(binder, mark) when Id.equal(id, binder) => Some(mark)
+    | _ => None
+    }
+  );
 
 /* ERRORSITES.re — where the editor shows what statics marked.
 
@@ -38,17 +33,10 @@ let case_header = (~info_map, ~measured: Measured.t, id) =>
    a polymorphic function. Draw its mark on the body, before falling back
    to the enclosing projector for syntax folded away altogether.
 
-   Parentheses
-   around a tuple are drawn as part of it, and a projection's label is drawn by
-   its projection (`.b` as one postfix operator). */
+   Parentheses around a tuple are drawn as part of it, and a projection's
+   label is drawn by its projection (`.b` as one postfix operator). */
 let located =
-    (
-      ~coverage=false,
-      ~info_map: Statics.Map.t,
-      ~measured: Measured.t,
-      id: Id.t,
-    )
-    : option(Id.t) => {
+    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
   let is_measured = id =>
     Option.is_some(Measured.find_opt_by_id(id, measured));
   let rec on_body = e => {
@@ -59,14 +47,7 @@ let located =
     );
   };
   if (is_measured(id)) {
-    if (!coverage) {
-      Some(id);
-    } else {
-      switch (coverage_site(~info_map, id)) {
-      | `Binder(p) when is_measured(p) => Some(p)
-      | _ => Some(id)
-      };
-    };
+    Some(id);
   } else {
     let body =
       Option.bind(Statics.Map.lookup_exp(id, info_map), ~f=info =>
@@ -184,28 +165,58 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
   };
 };
 
-/* The terms whose syntax draws the marks on `ids`, each once. */
-let drawn =
-    (
-      ~coverage=true,
-      ~info_map: Statics.Map.t,
-      ~measured: Measured.t,
-      ids: list(Id.t),
-    )
-    : list(Id.t) =>
+/* The entire term for navigation and warnings, a more precise span for
+   static coverage when the original syntax is visible. */
+type target = (Id.t, option(Measured.measurement));
+let target =
+    (~coverage, ~info_map, ~measured: Measured.t, id): option(target) =>
+  Option.map(located(~info_map, ~measured, id), ~f=shown =>
+    if (coverage && Id.equal(id, shown)) {
+      switch (Option.map(Statics.Map.lookup(id, info_map), ~f=coverage_site)) {
+      | Some(`Binder(p, _))
+          when Option.is_some(Measured.find_opt_by_id(p, measured)) => (
+          p,
+          None,
+        )
+      | Some(`Header) => (
+          id,
+          Id.Map.find(measured.tiles, id)
+          |> Option.bind(~f=shards =>
+               List.Assoc.find(shards, 0, ~equal=Int.equal)
+             ),
+        )
+      | _ => (shown, None)
+      };
+    } else {
+      (shown, None);
+    }
+  );
+
+/* The terms whose syntax draws the marks on ids, each once. */
+let targets = (~coverage=true, ~info_map, ~measured, ids) =>
   List.concat_map(ids, ~f=id =>
-    switch (located(~coverage, ~info_map, ~measured, id)) {
-    | Some(shown) when Id.equal(shown, id) =>
+    switch (target(~coverage, ~info_map, ~measured, id)) {
+    | Some((shown, None)) when Id.equal(shown, id) =>
       switch (enclosing_projection(~info_map, id)) {
       | Some(proj)
           when Option.is_some(Measured.find_opt_by_id(proj, measured)) => [
-          proj,
+          (proj, None),
         ]
       | Some(_)
-      | None => [shown] @ Option.to_list(enclosing_parens(~info_map, id))
+      | None => [
+          (shown, None),
+          ...Option.to_list(
+               Option.map(enclosing_parens(~info_map, id), ~f=p =>
+                 (p, None)
+               ),
+             ),
+        ]
       }
     | Some(shown) => [shown]
     | None => []
     }
   )
-  |> List.dedup_and_sort(~compare=Id.compare);
+  |> List.dedup_and_sort(~compare=((a, _), (b, _)) => Id.compare(a, b));
+
+let drawn = (~info_map, ~measured, ids) =>
+  List.map(targets(~info_map, ~measured, ids), ~f=fst);

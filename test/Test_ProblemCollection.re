@@ -943,12 +943,13 @@ let is_syntax_error_cases = [
     () => {
       List.iter(
         [
-          "type 123 = Int in 1",
-          "type A B = Int in 1",
-          "type T(1) = Int in 1",
-          "typfun 1 -> 2",
+          ("type 123 = Int in 1", Language.Mark.BadToken("123")),
+          ("type A B = Int in 1", IsMulti),
+          ("type T(1) = Int in 1", TPatNotAVar(NotAParameter)),
+          ("typfun 1 -> 2", TPatNotAVar(NotAParameter)),
+          ("typfun a b -> 2", TPatNotAVar(NotAParameter)),
         ],
-        ~f=src => {
+        ~f=((src, expected)) => {
           let (_, problems) = from_string_exn(src);
           /* A gap between two names also has its own structural problem. */
           let marked =
@@ -958,6 +959,22 @@ let is_syntax_error_cases = [
               | _ => false
               }
             );
+          check(
+            bool,
+            src ++ " has the right advice",
+            true,
+            List.exists(marked, ~f=(p: ProblemCollection.problem) =>
+              switch (p.source) {
+              | FromInfo(info) =>
+                List.mem(
+                  Language.Info.marks_of(info),
+                  expected,
+                  ~equal=Test_Statics_Prelude.equal_mark,
+                )
+              | _ => false
+              }
+            ),
+          );
           check(int, src, 1, count_by_category(Syntax, marked));
           check(int, src, 0, count_by_category(Static, problems));
         },

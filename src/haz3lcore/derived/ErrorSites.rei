@@ -3,20 +3,32 @@
    parentheses are drawn alongside the tuple's own mark, and the mark on a
    projection's label is drawn on its projection. */
 
-/* The opening keyword of a case whose rows miss a pattern. */
-let case_header:
-  (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
-  option(Measured.measurement);
+/* At the indicated pattern, the coverage mark on its binding form. */
+let binder_mark:
+  (~info_map: Language.Statics.Map.t, Language.Id.t) =>
+  option(Language.Mark.t);
 
-/* Navigation needs the whole term whose inspector supplies the witness.
-   For display, underline its pattern when it has one. */
-let located:
+/* A measured term, optionally restricted to its opening keyword. */
+type target = (Language.Id.t, option(Measured.measurement));
+let target:
   (
-    ~coverage: bool=?,
+    ~coverage: bool,
     ~info_map: Language.Statics.Map.t,
     ~measured: Measured.t,
     Language.Id.t
   ) =>
+  option(target);
+let targets:
+  (
+    ~coverage: bool=?,
+    ~info_map: Language.Statics.Map.t,
+    ~measured: Measured.t,
+    list(Language.Id.t)
+  ) =>
+  list(target);
+
+let located:
+  (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
   option(Language.Id.t);
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
@@ -26,7 +38,6 @@ let enclosing_parens:
 
 let drawn:
   (
-    ~coverage: bool=?,
     ~info_map: Language.Statics.Map.t,
     ~measured: Measured.t,
     list(Language.Id.t)

@@ -3624,6 +3624,25 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "the indicated binder keeps its type and explains the missing case",
+      `Quick,
+      () =>
+      List.iter(
+        ["fun ¦true -> 1", "let ¦true = true in 1", "{let ¦true = true}"],
+        ~f=code => {
+          let shown = at_caret(code);
+          List.iter(["Bool", "missing pattern", "false"], ~f=substring =>
+            check(
+              bool,
+              code ++ " " ++ shown,
+              true,
+              String.is_substring(shown, ~substring),
+            )
+          );
+        },
+      )
+    ),
     /* Closing the parameter before the label's "=" gives two wrappers of
        x one id. Looking for the declaration of x used to go round them. */
     test_case(

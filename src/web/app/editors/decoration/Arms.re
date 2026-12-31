@@ -661,11 +661,10 @@ module Errors = {
       }
     };
 
-  let of_ids =
+  let of_targets =
       (
         ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
         ~is_warning=false,
-        ~info_map=Language.Statics.Map.empty,
         ~simple_indication=false,
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
@@ -674,12 +673,10 @@ module Errors = {
       ) =>
     div_c(
       is_warning ? "warnings" : "errors",
-      List.map(error_ids, ~f=id =>
+      List.map(error_ids, ~f=((id, span)) =>
         div_c(
           is_warning ? "warnings-piece" : "errors-piece",
-          switch (
-            ErrorSites.case_header(~info_map, ~measured=syntax.measured, id)
-          ) {
+          switch (span) {
           | Some(measurement) => [
               ShardDec.simple(
                 {

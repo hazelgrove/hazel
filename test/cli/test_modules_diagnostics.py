@@ -66,7 +66,13 @@ class ModuleDiagnostics(unittest.TestCase):
                 self.assertIn('Found 1 static error:', result.stderr)
 
     def test_source_locations(self):
-        for name, source, token, _ in CASES:
+        coverage = [
+            ('function', 'fun true -> 1', 'true', None),
+            ('binding', 'let true = false in 1', 'true', None),
+            ('module_binding', '{let true = false}', 'true', None),
+            ('case', 'case true | true => 1 end', 'case', None),
+        ]
+        for name, source, token, _ in CASES + coverage:
             with self.subTest(name=name):
                 result, path = self.analyze(source)
                 column = source.rindex(token)

@@ -343,7 +343,23 @@ let presented = (info_map, ci) => {
     );
   switch (name) {
   | Some(_) => name
-  | None => presented_here(info_map, ci)
+  | None =>
+    switch (presented_here(info_map, ci)) {
+    | Some(Language.Info.InfoPat({ marks: [], _ } as p)) as shown =>
+      switch (
+        ErrorSites.binder_mark(~info_map, Language.Pat.rep_id(p.user_term))
+      ) {
+      | Some(mark) =>
+        Some(
+          InfoPat({
+            ...p,
+            marks: [mark],
+          }),
+        )
+      | None => shown
+      }
+    | shown => shown
+    }
   };
 };
 
