@@ -88,6 +88,7 @@ let add_shared:
     Model.t
   ) =>
   Model.t;
+let read_share: unit => option((string, string));
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
@@ -106,7 +107,7 @@ module Update: {
     | RenameSlide
     | DeleteSlide;
   let export_scratch_slide: Model.t => unit;
-  let share_link: Scratchpad.t => option(ShareLink.t);
+  let share_params: Scratchpad.t => list((string, option(string)));
   let encode_scratch_slide: Model.t => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =

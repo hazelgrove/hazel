@@ -34,13 +34,8 @@ let active_cell_id: string;
 /** Whether an active cell was found to focus. */
 let focus_active_cell: unit => bool;
 let focus_active_editor: unit => unit;
-/** Copies text to the clipboard and reports whether the copy succeeded to
-    `on_result` once the Clipboard API settles or the textarea fallback runs. */
-let copy_text: (~on_result: bool => unit=?, string) => unit;
-/** Shows the toast with this id (by default the assistant's) for two seconds,
-    if the page has it. When `message` is given, updates the element's text
-    so a live status region announces each update, and clears it after fade. */
-let show_copy_toast: (~id: string=?, ~message: string=?, unit) => unit;
+let copy_text: string => unit;
+let show_copy_toast: unit => unit;
 let write_clipboard: string => Ui_effect.t(unit);
 let read_clipboard: unit => Ui_effect.t(string);
 let find_ancestor_with_class:
@@ -114,12 +109,9 @@ let watch_font:
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  /** This page's address with exactly these parameters and no fragment: a
-      link to hand someone else. */
-  let url_with: list((string, string)) => string;
-  /** Takes these parameters out of the address bar, without a new history
-      entry. */
   let remove_params: list(string) => unit;
+  /* `None` removes the param */
+  let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:
   (

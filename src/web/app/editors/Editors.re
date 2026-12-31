@@ -174,18 +174,21 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
+  let has_share = () => Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
+
   let load = (~settings, ~instructor_mode) => {
     /* A link that can be read stays in the address: Main takes it out once
        the scratchpad it opened is saved. */
-    switch (ShareLink.current()) {
-    | Some({ name, text }) =>
+    switch (ScratchMode.read_share()) {
+    | Some((name, text)) =>
       Model.Scratch(
         load_scratch(~settings)
         |> ScratchMode.add_shared(~settings, ~name, ~text),
       )
     | None =>
-      if (ShareLink.in_address()) {
-        ShareLink.clear_address();
+      if (has_share()) {
+        clear_share();
       };
       let mode = StoreMode.load();
       switch (mode) {
@@ -229,9 +232,9 @@ module Store = {
   /* Save before removing the link, so even an immediate reload finds
      the scratchpad it opened. */
   let link_followed = model =>
-    if (ShareLink.in_address()) {
+    if (has_share()) {
       save(model);
-      ShareLink.clear_address();
+      clear_share();
     };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,

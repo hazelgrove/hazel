@@ -355,9 +355,10 @@ let pre_configuration_import_keeps_configuration = () => {
   );
 };
 
-/* Share produces a link only for slides with shareable text. A derivation
-   slide has none, so share_link returns None. */
-let share_link_needs_text = () => {
+/* Share sets `name` only together with `share`. A derivation slide has no
+   text to share, so it removes both: a previously shared slide's link must
+   not survive Share on this one. */
+let share_params_need_text = () => {
   HazelDB.kv_clear();
   /* One slide of each kind. */
   let drv_names = Init.documentation_drv_slide_names();
@@ -379,23 +380,21 @@ let share_link_needs_text = () => {
     };
   let drv_slide = load(drv_slides);
   check(bool, "a derivation slide", true, is_drv(drv_slide));
-  let drv = ScratchMode.Update.share_link(drv_slide);
+  let drv = ScratchMode.Update.share_params(drv_slide);
   check(
-    bool,
-    "derivation slide has no share link",
-    true,
-    Option.is_none(drv),
+    list(pair(string, option(string))),
+    "derivation slide removes both",
+    [("name", None), ("share", None)],
+    drv,
   );
   let code_slide = load(code_slides);
   check(bool, "a code slide", false, is_drv(code_slide));
-  let code = ScratchMode.Update.share_link(code_slide);
+  let code = ScratchMode.Update.share_params(code_slide);
   check(
-    list(string),
-    "code slide sets both name and share",
-    ["name", "share"],
-    Option.value_map(code, ~default=[], ~f=link =>
-      ShareLink.to_params(link) |> List.map(~f=fst)
-    ),
+    list(pair(string, bool)),
+    "code slide sets both",
+    [("name", true), ("share", true)],
+    List.map(~f=((k, v)) => (k, Option.is_some(v)), code),
   );
 };
 
@@ -410,15 +409,16 @@ let with_query = (query, f) => {
 };
 
 let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
-  let link = ScratchMode.Update.share_link(pad) |> Option.value_exn;
-  let query = ShareLink.to_params(link) |> Js_of_ocaml.Url.encode_arguments;
-  with_query(query, () =>
-    switch (ShareLink.current()) {
-    | Some({ name, text }) =>
-      ScratchMode.add_shared(~settings, ~name, ~text, model)
-    | None => model
-    }
-  );
+  let query =
+    ScratchMode.Update.share_params(pad)
+    |> List.filter_map(~f=((k, v)) =>
+         Option.map(v, ~f=value => (k, value))
+       )
+    |> Js_of_ocaml.Url.encode_arguments;
+  with_query(query, () => {
+    let (name, text) = ScratchMode.read_share() |> Option.value_exn;
+    ScratchMode.add_shared(~settings, ~name, ~text, model);
+  });
 };
 
 let share_roundtrip =
@@ -474,18 +474,83 @@ let share_roundtrip =
 
 let truncated_share = () =>
   with_query("name=Bad&share=100%25", () =>
-    check(
-      bool,
-      "truncated share link is ignored",
-      true,
-      Option.is_none(ShareLink.current()),
+    check(option(pair(string, string)), "invalid escape", None, ScratchMode.read_share())
+  );
+
+let with_link = (query, f) => {
+  open Js_of_ocaml;
+  let location = Js.Unsafe.get(FakePage.window, "location");
+  let replace = (_, _, url: Js.t(Js.js_string)) =>
+    Js.Unsafe.set(location, "href", url);
+  let history = Js.Unsafe.obj([|
+    ("replaceState", Js.Unsafe.inject(Js.wrap_callback(replace))),
+  |]);
+  HazelDB.kv_clear();
+  Exn.protect(~finally=HazelDB.kv_clear, ~f=() =>
+    with_query(query, () =>
+      FakePage.with_props(FakePage.window, [("history", history)], () =>
+        f(() => Js.to_string(Js.Unsafe.get(location, "href")))
+      )
     )
   );
+};
+
+let load_pad = () =>
+  switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
+  | Scratch(m) => m
+  | _ => fail("expected scratch mode")
+  };
+
+let save_text = (m: ScratchMode.Model.t, text) => {
+  open Haz3lcore;
+  let seg = FastParse.of_text(~root=Exp, text) |> Option.value_exn;
+  let editor = CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+  let name = List.nth_exn(m.scratchpads, m.current).name;
+  let pad = ScratchMode.Scratchpad.mk_code(~name, ~editor, ());
+  Editors.Store.save(~autosave=true, Scratch({...m, scratchpads: Util.ListUtil.put_nth(m.current, pad, m.scratchpads)}));
+};
+
+let seed = () => save_text({current: 0, scratchpads: [ScratchMode.Scratchpad.dormant_code("Scratchpad 1")]}, "42");
+
+let check_current = (name, text, m: ScratchMode.Model.t) => {
+  let pad = List.nth_exn(m.scratchpads, m.current);
+  check(string, "current name", name, pad.name);
+  switch (pad.kind) {
+  | Code({editor, _}) => check(string, name, text, CellEditor.Model.to_string(editor))
+  | Drv(_) => fail("expected code")
+  };
+};
+
+let reload_share = () =>
+  with_link("name=Scratchpad%201&share=999", address => {
+    let mine = "Scratchpad 1";
+    let shared = mine ++ " (shared)";
+    seed();
+    let opened = load_pad();
+    check_current(shared, "999", opened);
+    Editors.Store.link_followed(Scratch(opened));
+    check(string, "link consumed", "https://hazel.org/", address());
+    check_current(shared, "999", load_pad());
+    save_text(opened, "9991");
+    let reloaded = load_pad();
+    check_current(shared, "9991", reloaded);
+    check_current(mine, "42", ScratchMode.Persist.hydrate_current(
+      ~settings, "scratch", {...reloaded, current: 0}));
+  });
+
+let malformed_share = () =>
+  with_link("x&name=bad&share=%E0%A4%A&y=%20+#frag", address => {
+    seed();
+    check_current("Scratchpad 1", "42", load_pad());
+    check(string, "only link removed", "https://hazel.org/?x&y=%20+#frag", address());
+  });
 
 let tests = (
   "ExportAll",
   share_roundtrip
   @ [
+    test_case("reload keeps edits after opening a link", `Quick, reload_share),
+    test_case("an unreadable link is removed", `Quick, malformed_share),
     test_case(
       "a share link with invalid URL encoding is ignored",
       `Quick,
@@ -537,9 +602,9 @@ let tests = (
       pre_configuration_import_keeps_configuration,
     ),
     test_case(
-      "Share on a derivation slide produces no share link",
+      "Share on a derivation slide removes the share params",
       `Quick,
-      share_link_needs_text,
+      share_params_need_text,
     ),
   ],
 );

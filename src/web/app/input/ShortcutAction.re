@@ -292,7 +292,7 @@ let meta = (a: t): action_meta =>
       default_binding: Unbound,
     }
   | EncodeCurrentScratchpadInUrl => {
-      label: "Copy Link to Current Scratchpad",
+      label: "Encode Current Scratchpad in URL",
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,

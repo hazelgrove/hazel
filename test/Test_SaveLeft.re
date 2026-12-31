@@ -531,13 +531,13 @@ let share_link_keeps_the_scratchpad =
       HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", name))
       |> Option.value(~default="");
     let (first, names) = follow("1 + 2");
-    check(string, "a name of its own", mine ++ " (2)", first);
+    check(string, "a name of its own", mine ++ " (shared)", first);
     check(bool, "mine is kept", true, marked(stored(mine)));
     let (again, names_again) = follow("1 + 2");
     check(string, "the reload opens it", first, again);
     check(list(string), "the reload adds nothing", names, names_again);
     let (other, _) = follow("3 + 4");
-    check(string, "another text", mine ++ " (3)", other);
+    check(string, "another text", mine ++ " (shared 2)", other);
     let conversation = mine ++ ":agent";
     let loaded =
       Editors.Store.load_scratch(~settings)
@@ -545,7 +545,7 @@ let share_link_keeps_the_scratchpad =
     check(
       string,
       "not the key of a conversation",
-      conversation ++ " (2)",
+      conversation ++ " (shared)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
     let loaded =
@@ -554,7 +554,7 @@ let share_link_keeps_the_scratchpad =
     check(
       string,
       "not the key of the slide list",
-      "_meta (2)",
+      "_meta (shared)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
   });
@@ -604,7 +604,7 @@ let share_link_keeps_the_text_at_its_conversation_key =
     check(
       string,
       "another name",
-      name ++ " (2)",
+      name ++ " (shared)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
   });
