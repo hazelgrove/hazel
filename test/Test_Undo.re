@@ -130,12 +130,12 @@ let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
     0,
   );
 
-/* Whether two pages show the same editor, chats and settings, physically. A
+/* Whether two pages show the same editor state, chats and settings, physically. A
    restored page is rebuilt around the present chats, so is not itself the old
    one. */
 let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
   let (x, y) = (scratchpad_of(a), scratchpad_of(b));
-  phys_equal(x.editor, y.editor)
+  phys_equal(x.editor.editor.editor.state, y.editor.editor.editor.state)
   && phys_equal(x.agent, y.agent)
   && phys_equal(a.current.globals.settings, b.current.globals.settings);
 };
@@ -537,7 +537,7 @@ let tests = (
         check(string, "undo restores original text", t0, text_of(m2));
         check(
           bool,
-          "undo restores the exact pre-edit model",
+          "undo restores the pre-edit editor state, chats and settings",
           true,
           same_parts(m2, m0),
         );
@@ -598,7 +598,7 @@ let tests = (
         check(string, "redo restores the edited text", t1, text_of(m3));
         check(
           bool,
-          "redo restores the exact post-edit model",
+          "redo restores the post-edit editor state, chats and settings",
           true,
           same_parts(m3, m1),
         );
@@ -702,12 +702,7 @@ let tests = (
         let m = apply(mk_model(), insert("1"));
         let id = chat_id(m);
         let name = (m, title) =>
-          apply(
-            m,
-            Editors(
-              Scratch(AgentAction(HandleChatNamingResponse(title, id))),
-            ),
-          );
+          apply(m, assistant(HandleChatNamingResponse(title, id)));
         let redone = apply(name(apply(m, undo), "Sum"), redo);
         check(string, "redo edit", text_of(m), text_of(redone));
         check(string, "redo keeps the title", "Sum", title(redone, id));
@@ -845,20 +840,37 @@ let tests = (
         let second = [("Undo", None)];
         let bindings = b => set(SetShortcutOverrides(b));
         let check_bindings = (label, expected, m) =>
-          check(list(pair(string, option(string))), label, expected,
-            settings_of(m).shortcut_overrides);
+          check(
+            list(pair(string, option(string))),
+            label,
+            expected,
+            settings_of(m).shortcut_overrides,
+          );
         let m = mk_model();
-        let config = with_editors(m, Config({current: 0, configs: [(Shortcuts,
-          CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp)))]}));
-        let before = apply(apply(config, MakeActive(Configuration(Cell(MainEditor)))), bindings(first));
-        List.iter([insert("1"), Editors(Configuration(ResetCurrent))], ~f=action => {
-          let after = apply(apply(before, action), bindings(second));
-          check(int, "one edit", 1, undo_len(after));
-          check_bindings("after", second, after);
-          let undone = apply(after, undo);
-          check_bindings("undo", first, undone);
-          check_bindings("redo", second, apply(undone, redo));
-        });
+        let config =
+          with_editors(
+            m,
+            Config({
+              current: 0,
+              configs: [(Shortcuts, scratchpad_of(m).editor)],
+            }),
+          );
+        let before =
+          apply(
+            apply(config, MakeActive(Configuration(Cell(MainEditor)))),
+            bindings(first),
+          );
+        List.iter(
+          [insert("1"), Editors(Configuration(ResetCurrent))],
+          ~f=action => {
+            let after = apply(apply(before, action), bindings(second));
+            check(int, "one edit", 1, undo_len(after));
+            check_bindings("after", second, after);
+            let undone = apply(after, undo);
+            check_bindings("undo", first, undone);
+            check_bindings("redo", second, apply(undone, redo));
+          },
+        );
       },
     ),
     test_case(
@@ -1010,10 +1022,46 @@ let tests = (
             m.current.explain_this.specificity_open,
           );
         };
-        let m = apply(apply(mk_model(), insert("1")), ExplainThis(SpecificityOpen(true)));
+        let m =
+          apply(
+            apply(mk_model(), insert("1")),
+            ExplainThis(SpecificityOpen(true)),
+          );
         let undone = apply(m, undo);
         check_kept("undo", undone);
         check_kept("redo", apply(undone, redo));
+      },
+    ),
+    test_case(
+      "undo never recreates a deleted chat",
+      `Quick,
+      () => {
+        let blank = mk_model();
+        let edited = apply(blank, insert("1"));
+        let old = chat_id(edited);
+        let chat = action => assistant(ChatSystemAction(action));
+        let new_chat = apply(edited, chat(NewChat("system", "notes")));
+        let deleted = apply(new_chat, chat(DeleteChat(old)));
+        let undone = apply(deleted, undo);
+        check(string, "program undone", text_of(blank), text_of(undone));
+        List.iter(
+          [undone, apply(undone, redo)],
+          ~f=page => {
+            let chats = scratchpad_of(page).agent.chat_system;
+            check(
+              bool,
+              "deleted",
+              false,
+              Haz3lcore.Id.Map.mem(chats.chat_map, old),
+            );
+            check(
+              bool,
+              "new chat",
+              true,
+              Haz3lcore.Id.equal(chat_id(new_chat), chats.current),
+            );
+          },
+        );
       },
     ),
     test_case(
@@ -1060,7 +1108,7 @@ let tests = (
         List.iter(
           ~f=
             ((label, a)) => {
-              let after = apply(m, Editors(Scratch(AgentAction(a))));
+              let after = apply(m, assistant(a));
               check(int, label ++ ": no undo entry", 0, undo_len(after));
               check(int, label ++ ": redo kept", 1, redo_len(after));
             },
@@ -1096,49 +1144,45 @@ let tests = (
       `Quick,
       () => {
         module Probes = Test_TutorialProbeSettings;
-        let saved = HazelDB.cache^;
-        Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
-          ~f=
-            () =>
-              Probes.with_settings((_, _) => {
-                Editors.StoreMode.save(Scratch);
-                let m = apply(mk_model(), set(SetAutoprobe(All)));
-                let lesson =
-                  TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    Probes.lesson("Probes / Arithmetic and Holes"),
-                  );
-                let in_lesson =
-                  apply_with_scheduled(
-                    with_editors(
-                      m,
-                      Tutorial({
-                        current: 0,
-                        exercises: [TutorialsMode.Exercise.of_model(lesson)],
-                      }),
-                    ),
-                    Start,
-                  );
-                let json = Test_LivePage.export(Off);
-                let imported =
-                  apply_with_scheduled(
-                    in_lesson,
-                    Globals(FinishImportAll(Some(json))),
-                  );
-                let check_auto = (label, expected, m) =>
-                  check(
-                    bool,
-                    label,
-                    true,
-                    Haz3lcore.AutoProbe.equal(
-                      settings_of(m).autoprobe_mode,
-                      expected,
-                    ),
-                  );
-                check_auto("imported", Off, imported);
-              }),
+        TestStore.with_clean_store(
+          () =>
+            Probes.with_settings((_, _) => {
+              let json = Test_LivePage.export(Off);
+              Editors.StoreMode.save(Scratch);
+              let m = apply(mk_model(), set(SetAutoprobe(All)));
+              let lesson =
+                TutorialMode.Model.of_spec(
+                  ~settings=settings_of(m).core,
+                  ~instructor_mode=false,
+                  Probes.lesson("Probes / Arithmetic and Holes"),
+                );
+              let in_lesson =
+                apply_with_scheduled(
+                  with_editors(
+                    m,
+                    Tutorial({
+                      current: 0,
+                      exercises: [TutorialsMode.Exercise.of_model(lesson)],
+                    }),
+                  ),
+                  Start,
+                );
+              let imported =
+                apply_with_scheduled(
+                  in_lesson,
+                  Globals(FinishImportAll(Some(json))),
+                );
+              check(
+                bool,
+                "imported",
+                true,
+                Haz3lcore.AutoProbe.equal(
+                  settings_of(imported).autoprobe_mode,
+                  Off,
+                ),
+              );
+            }),
+          (),
         );
       },
     ),

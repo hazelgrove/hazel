@@ -43,8 +43,16 @@ module Update = {
   type t = Page.Update.t;
 
   let snapshot = (~focus, ~next: Model.state, state: Model.state): Model.entry => {
-    let (editors, removed) = Editors.Model.snapshot(~next=next.editors, state.editors);
-    {state: {...state, editors}, focus, removed};
+    let (editors, removed) =
+      Editors.Model.snapshot(~next=next.editors, state.editors);
+    {
+      state: {
+        ...state,
+        editors,
+      },
+      focus,
+      removed,
+    };
   };
 
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
@@ -59,7 +67,13 @@ module Update = {
     | [{ model: entry, _ } as x, ...rest] =>
       Haz3lcore.FocusEffect.restore(entry.focus);
       SampleAnchor.restore_focus();
-      let current = Page.Update.restore(~schedule_action, ~from=model.current, ~removed=entry.removed, entry.state);
+      let current =
+        Page.Update.restore(
+          ~schedule_action,
+          ~from=model.current,
+          ~removed=entry.removed,
+          entry.state,
+        );
       let left = snapshot(~focus, ~next=current, model.current);
       let destination = [
         {

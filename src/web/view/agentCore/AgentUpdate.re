@@ -19,7 +19,9 @@ let format_api_error_content = AgentSend.format_api_error_content;
 /* The chat an action is about, if it names one. */
 let chat_of = (action: Action.t): option(Id.t) =>
   switch (action) {
-  | ChatSystemAction(ChatAction(_, chat_id) | SwitchChat(chat_id) | DeleteChat(chat_id))
+  | ChatSystemAction(
+      ChatAction(_, chat_id) | SwitchChat(chat_id) | DeleteChat(chat_id),
+    )
   | SendMessage(_, chat_id)
   | DispatchSend(chat_id)
   | HandleLLMResponse(_, chat_id, _, _)
@@ -39,8 +41,7 @@ let chat_of = (action: Action.t): option(Id.t) =>
   | AppendSlashCommandOutput(chat_id, _)
   | StreamDelta(chat_id, _, _, _) => Some(chat_id)
   | ChatSystemAction(
-      NewChat(_) | SwitchScreen(_) |
-      SaveTextBoxContent(_) |
+      NewChat(_) | SwitchScreen(_) | SaveTextBoxContent(_) |
       SlashMenuAdjustSelection(_),
     )
   | StopAgenticLoop

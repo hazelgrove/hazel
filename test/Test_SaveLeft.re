@@ -939,16 +939,32 @@ module Law = {
     let across_reply = {
       let* change = edit;
       let+ i = int_bound(2);
-      [GoTo(i), change, Reply, GoTo((i + 1) mod 3), Undo, Panel(Sidebar(ToggleShow)), Redo];
+      [
+        GoTo(i),
+        change,
+        Reply,
+        GoTo((i + 1) mod 3),
+        Undo,
+        Panel(Sidebar(ToggleShow)),
+        Redo,
+      ];
+    };
+    /* Deleting the only Scratch slide reuses its name immediately. */
+    let replace_only = {
+      let+ change = edit;
+      [GoToMode(Scratch), change, Reply, Delete, Reply, Undo, Redo, Undo];
     };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      quick ? across_reply : oneof_weighted([
-        (1, across_reply),
-        (2, redo_elsewhere),
-        (1, list_size(int_range(1, 25), step)),
-      ]),
+      quick
+        ? oneof([across_reply, replace_only])
+        : oneof_weighted([
+            (1, replace_only),
+            (1, across_reply),
+            (2, redo_elsewhere),
+            (1, list_size(int_range(1, 25), step)),
+          ]),
     );
   };
 
@@ -1093,8 +1109,10 @@ module Law = {
   let start = steps => {
     HazelDB.kv_clear();
     let visits = mode => List.mem(steps, GoToMode(mode), ~equal=Poly.equal);
-    let documentation = ["One","Two","Three"];
-    List.iteri(documentation, ~f=(i,name) => TestStore.save_code_slide("doc", name, Int.to_string(i)));
+    let documentation = ["One", "Two", "Three"];
+    List.iteri(documentation, ~f=(i, name) =>
+      TestStore.save_code_slide("doc", name, Int.to_string(i))
+    );
     ScratchMode.Persist.save_meta(
       "doc",
       {
@@ -1106,7 +1124,10 @@ module Law = {
       [Slide("scratch", "Scratchpad 1")]
       @ List.map(documentation, ~f=name => Slide("doc", name))
       @ (visits(Tutorial) ? List.init(3, ~f=i => Lesson(i)) : [])
-      @ (visits(Exercises) ? List.map(Lazy.force(exercises), ~f=i => Exercise(i)) : []);
+      @ (
+        visits(Exercises)
+          ? List.map(Lazy.force(exercises), ~f=i => Exercise(i)) : []
+      );
     let page = open_in(Documentation);
     {
       page,
@@ -1188,14 +1209,21 @@ module Law = {
     let after = act(t, action);
     if (!phys_equal(t.page.undo_stack, after.page.undo_stack)
         || !phys_equal(t.page.redo_stack, after.page.redo_stack)) {
-      QCheck.Test.fail_reportf("changed history: %s", Page.Update.show(action));
+      QCheck.Test.fail_reportf(
+        "changed history: %s",
+        Page.Update.show(action),
+      );
     };
     after;
   };
 
   let take = (t: t, step): t =>
     switch (step) {
-    | Edit(n) => act(act(t, cell(t.page)), Globals(ActiveEditor(Paste(Int.to_string(n)))))
+    | Edit(n) =>
+      act(
+        act(t, cell(t.page)),
+        Globals(ActiveEditor(Paste(Int.to_string(n)))),
+      )
     | Undo =>
       switch (t.undo) {
       | [] => t
@@ -1319,21 +1347,14 @@ module Law = {
     );
 
   /* History returns to the same place and the same set of slides. */
-  let same_place = ({ page, now: { seen, here }, _ }: t) => {
-    let on_page = fst(on_screen(page));
+  let same_place = ({ page, now: { seen, here }, _ }: t, on_page) => {
     if (!Poly.equal(on_page, here)) {
       QCheck.Test.fail_reportf("at %s and not %s", key(on_page), key(here));
     };
     switch (here) {
     | Slide(prefix, _) =>
-      let sorted = List.sort(~compare=String.compare);
       let names = ScratchMode.Model.scratchpad_names(scratchpads(page));
-      if (!
-            List.equal(
-              String.equal,
-              sorted(names),
-              sorted(slides_seen(prefix, seen)),
-            )) {
+      if (!List.equal(String.equal, names, slides_seen(prefix, seen))) {
         QCheck.Test.fail_reportf(
           "the slides are %s",
           String.concat(~sep=", ", names),
@@ -1345,8 +1366,7 @@ module Law = {
   };
 
   /* Every program is as last seen at this point in its history. */
-  let same_text = ({ page, now: { seen, here }, _ }: t) => {
-    let text = snd(on_screen(page));
+  let same_text = ({ now: { seen, here }, _ }: t, text) => {
     List.iter(
       seen,
       ~f=({ place, text: last_seen, _ }) => {
@@ -1367,26 +1387,34 @@ module Law = {
   /* Every reply belongs to exactly its own slide, even after name reuse. */
   let same_replies = ({ page, now: { seen, here }, replies, _ }: t) =>
     if (!List.is_empty(replies)) {
-      List.iter(seen, ~f=({number, place, _}) =>
+      List.iter(seen, ~f=({ number, place, _ }) =>
         switch (place) {
         | Slide(prefix, name) =>
           let is_here = Poly.equal(here, place);
-          if (is_here || List.exists(replies, ~f=((slide,_)) => slide == number)) {
-            let contents = chat(page, ~is_here, prefix, name);
-            List.iter(replies, ~f=((slide, substring)) =>
-              if (!Bool.equal(String.is_substring(contents, ~substring), slide == number)) {
-                QCheck.Test.fail_reportf("wrong replies at %s for %s", key(place), substring);
-              }
-            );
-          };
-        | Lesson(_) | Exercise(_) => ()
+          let contents = chat(page, ~is_here, prefix, name);
+          List.iter(replies, ~f=((slide, substring)) =>
+            if (!
+                  Bool.equal(
+                    String.is_substring(contents, ~substring),
+                    slide == number,
+                  )) {
+              QCheck.Test.fail_reportf(
+                "wrong replies at %s for %s",
+                key(place),
+                substring,
+              );
+            }
+          );
+        | Lesson(_)
+        | Exercise(_) => ()
         }
       );
     };
 
-  let check = t => {
-    same_place(t);
-    same_text(t);
+  let check = (t: t) => {
+    let (place, text) = on_screen(t.page);
+    same_place(t, place);
+    same_text(t, text);
     same_replies(t);
   };
 

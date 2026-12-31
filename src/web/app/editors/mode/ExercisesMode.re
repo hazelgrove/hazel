@@ -166,10 +166,14 @@ module Model = {
       };
     };
     /* Exercise lists are in registered order, as in unpersist. */
-    let exercises = switch(live) {
-    | Some(live) => List.map2_exn(restored.exercises, live.exercises, ~f=(e,l) => exercise(e, Some(l)))
-    | None => List.map(restored.exercises, ~f=e => exercise(e, None))
-    };
+    let exercises =
+      switch (live) {
+      | Some(live) =>
+        List.map2_exn(restored.exercises, live.exercises, ~f=(e, l) =>
+          exercise(e, Some(l))
+        )
+      | None => List.map(restored.exercises, ~f=e => exercise(e, None))
+      };
     List.for_all2_exn(exercises, restored.exercises, ~f=phys_equal)
       ? restored
       : {

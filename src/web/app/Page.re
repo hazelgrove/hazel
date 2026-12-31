@@ -297,18 +297,22 @@ module Update = {
           agent_globals_action, model.globals.settings.agent_globals, action =>
           schedule_action(Globals(SetAgentGlobals(action)))
         );
+      let before = model.globals.settings;
+      let* settings =
+        Settings.Update.change(
+          ~before,
+          {
+            ...before,
+            agent_globals,
+          },
+        );
       {
         ...model,
         globals: {
           ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
+          settings,
         },
-      }
-      /* Save the choice without taking an undo step. */
-      |> Updated.return(~scroll=Never, ~historic=false);
+      };
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -394,7 +398,9 @@ module Update = {
          and the range would hide its probes until the scroll position
          caught up. */
       let imported = Store.load();
-      TutorialSlideInit.set_user_autoprobe(imported.globals.settings.autoprobe_mode);
+      TutorialSlideInit.set_user_autoprobe(
+        imported.globals.settings.autoprobe_mode,
+      );
       imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
@@ -589,19 +595,27 @@ module Update = {
      when an entry has been slimmed or recalculated. Imports and recovery
      replace preferences too, so only share Model.keep_environment with them. */
   let restore = (~schedule_action, ~from: Model.t, ~removed, state: Model.t) => {
-    let editors = Editors.Model.restore(~from=from.editors, ~removed, state.editors);
-    let settings = Settings.Model.keep_non_undoable(~from=from.globals.settings, state.globals.settings);
+    let editors =
+      Editors.Model.restore(~from=from.editors, ~removed, state.editors);
+    let settings =
+      Settings.Model.keep_non_undoable(
+        ~from=from.globals.settings,
+        state.globals.settings,
+      );
     let state =
       phys_equal(editors, state.editors)
       && phys_equal(settings, state.globals.settings)
       && phys_equal(from.explain_this, state.explain_this)
-      ? state
-      : {
-        ...state,
-        editors,
-        explain_this: from.explain_this,
-        globals: {...state.globals, settings},
-      };
+        ? state
+        : {
+          ...state,
+          editors,
+          explain_this: from.explain_this,
+          globals: {
+            ...state.globals,
+            settings,
+          },
+        };
     let page = Model.keep_environment(~from, state);
     Editors.Store.save_left(~from=from.editors, page.editors);
     sync_tutorial_settings(~schedule_action, page);

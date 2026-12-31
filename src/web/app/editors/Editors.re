@@ -22,38 +22,54 @@ module Model = {
     | Tutorial(_) => Tutorial;
 
   let slides_of = (~mode, model: t) =>
-    switch(model) {
-    | Scratch(m) | Documentation(m) =>
-      Option.some_if(Poly.equal(mode_of(model), mode), m)
-    | Exercises(_) | Tutorial(_) | Config(_) => None
+    switch (model) {
+    | Scratch(m)
+    | Documentation(m) =>
+      Option.some_if(EditorMode.equal(mode_of(model), mode), m)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => None
     };
 
   let snapshot = (~next, model: t) => {
     let slides = (wrap, m) => {
-      let removed = Option.bind(slides_of(~mode=mode_of(model), next),
-        ~f=next => ScratchMode.Model.removed_chat(~next, m));
+      let removed =
+        Option.bind(slides_of(~mode=mode_of(model), next), ~f=next =>
+          ScratchMode.Model.removed_chat(~next, m)
+        );
       (wrap(ScratchMode.Model.without_chats(m)), removed);
     };
-    switch(model) {
+    switch (model) {
     | Scratch(m) => slides(s => Scratch(s), m)
     | Documentation(m) => slides(s => Documentation(s), m)
-    | Exercises(_) | Tutorial(_) | Config(_) => (model, None)
+    | Exercises(_)
+    | Tutorial(_)
+    | Config(_) => (model, None)
     };
   };
 
   let restore = (~from, ~removed, model: t): t => {
-    let slides = ScratchMode.Persist.restore_chats(~live=slides_of(~mode=mode_of(model), from), ~removed);
-    switch(model) {
+    let slides =
+      ScratchMode.Persist.restore_chats(
+        ~live=slides_of(~mode=mode_of(model), from),
+        ~removed,
+      );
+    switch (model) {
     | Scratch(m) => Scratch(slides("scratch", m))
     | Documentation(m) => Documentation(slides("doc", m))
     | Exercises(m) =>
-      let live = switch (from) {
-      | Exercises(live) => Some(live)
-      | Scratch(_) | Documentation(_) | Tutorial(_) | Config(_) => None
-      };
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
       let restored = ExercisesMode.Model.with_present_editing(~live, m);
       phys_equal(restored, m) ? model : Exercises(restored);
-    | Tutorial(_) | Config(_) => model
+    | Tutorial(_)
+    | Config(_) => model
     };
   };
 

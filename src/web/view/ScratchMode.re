@@ -108,31 +108,45 @@ module Model = {
   let no_chats = lazy(Agent.Utils.init());
   let without_chats = (m: t): t => {
     ...m,
-    scratchpads: List.map(m.scratchpads, ~f=(s: Scratchpad.t) =>
-      switch (s.kind) {
-      | Code(c) => {...s, kind: Code({...c, agent: Lazy.force(no_chats)})}
-      | Drv(_) => s
-      }
-    ),
+    scratchpads:
+      List.map(m.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind) {
+        | Code(c) => {
+            ...s,
+            kind:
+              Code({
+                ...c,
+                agent: Lazy.force(no_chats),
+              }),
+          }
+        | Drv(_) => s
+        }
+      ),
   };
 
   /* A single step can remove one slide (delete or undo an addition).
      Deleting the only slide creates a fresh one, possibly of the same
      name. Its initial chat distinguishes it from an edit or rename. */
   let removed_chat = (~next: t, m: t) => {
-    let removed = switch (m.scratchpads, next.scratchpads) {
-    | ([{kind: Code(a), _} as s], [{kind: Code(b), _}]) =>
-      Option.some_if(!Id.equal(a.agent.chat_system.current, b.agent.chat_system.current), s)
-    | ([{kind: Code(_), _} as s], [{kind: Drv(_), _}]) => Some(s)
-    /* Otherwise a slide can only be missing from a shorter list. */
-    | (before, after) =>
-      if (List.length(before) > List.length(after)) {
-        let names = String.Set.of_list(scratchpad_names(next));
-        List.find(before, ~f=s => !Set.mem(names, s.name));
-      } else {None};
-    };
+    let removed =
+      switch (m.scratchpads, next.scratchpads) {
+      | ([{ kind: Code(a), _ } as s], [{ kind: Code(b), _ }]) =>
+        Option.some_if(
+          !Id.equal(a.agent.chat_system.current, b.agent.chat_system.current),
+          s,
+        )
+      | ([{ kind: Code(_), _ } as s], [{ kind: Drv(_), _ }]) => Some(s)
+      /* Otherwise a slide can only be missing from a shorter list. */
+      | (before, after) =>
+        if (List.length(before) > List.length(after)) {
+          let names = String.Set.of_list(scratchpad_names(next));
+          List.find(before, ~f=s => !Set.mem(names, s.name));
+        } else {
+          None;
+        }
+      };
     Option.bind(removed, ~f=(s: Scratchpad.t) =>
-      switch(s.kind) {
+      switch (s.kind) {
       | Code(c) => Some((s.name, Agent.Persistent.persist(c.agent)))
       | Drv(_) => None
       }
@@ -461,36 +475,59 @@ module Persist = {
 
   /* A rename keeps positions. Adding or deleting a slide keeps names.
      Switching modes stores the chats under the names the slides had then. */
-  let restore_chats = (prefix, ~live: option(Model.t), ~removed, m: Model.t): Model.t => {
-    let present = Option.value_map(live, ~default=[], ~f=(l: Model.t) => l.scratchpads);
+  let restore_chats =
+      (prefix, ~live: option(Model.t), ~removed, m: Model.t): Model.t => {
+    let present =
+      Option.value_map(live, ~default=[], ~f=(l: Model.t) => l.scratchpads);
     let restore = (s: Scratchpad.t, current: option(Scratchpad.t)) =>
       switch (s.dormant, s.kind) {
       | (true, Code(_))
       | (_, Drv(_)) => s
-      | (false, Code({editor, _})) =>
-        let put = agent => Scratchpad.{...s, kind: Code({editor, agent})};
+      | (false, Code({ editor, _ })) =>
+        let put = agent =>
+          Scratchpad.{
+            ...s,
+            kind:
+              Code({
+                editor,
+                agent,
+              }),
+          };
         switch (removed, current) {
         | (Some((name, p)), _) when String.equal(name, s.name) =>
           put(Agent.Persistent.unpersist(p))
-        | (_, Some({kind: Code(c), dormant: false, _} as slide)) =>
+        | (_, Some({ kind: Code(c), dormant: false, _ } as slide)) =>
           /* Reuse the live slide so save_left skips untouched editors. */
           phys_equal(c.editor, editor) && String.equal(s.name, slide.name)
             ? slide : put(c.agent)
-        | (_, Some({kind: Drv(_), _} | {dormant: true, _}) | None) =>
-          put(switch (load_agent(prefix, s.name)) {
-          | Some(p) => Agent.Persistent.unpersist(p)
-          | None => Agent.Utils.init()
-          })
+        | (_, Some({ kind: Drv(_), _ } | { dormant: true, _ }) | None) =>
+          put(
+            switch (load_agent(prefix, s.name)) {
+            | Some(p) => Agent.Persistent.unpersist(p)
+            | None => Agent.Utils.init()
+            },
+          )
         };
       };
     let scratchpads =
       if (List.length(m.scratchpads) == List.length(present)) {
-        List.map2_exn(m.scratchpads, present, ~f=(s, now) => restore(s, Some(now)));
+        List.map2_exn(m.scratchpads, present, ~f=(s, now) =>
+          restore(s, Some(now))
+        );
       } else {
-        let by_name = Map.of_alist_exn((module String), List.map(present, ~f=s => (s.name,s)));
-        List.map(m.scratchpads, ~f=s => restore(s, Map.find(by_name, s.name)));
+        let by_name =
+          Map.of_alist_exn(
+            (module String),
+            List.map(present, ~f=s => (s.name, s)),
+          );
+        List.map(m.scratchpads, ~f=s =>
+          restore(s, Map.find(by_name, s.name))
+        );
       };
-    {...m, scratchpads};
+    {
+      ...m,
+      scratchpads,
+    };
   };
 
   /* Serialize all slides into the monolithic export format. */
