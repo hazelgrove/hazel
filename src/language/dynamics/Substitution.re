@@ -75,10 +75,6 @@ let in_drv_with =
     | DrvQuote(drv, _) => Term(drv)
     | Var(y) =>
       String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
-    /* The evaluator wraps undefined variables in a closure, and a closure
-       may also bind names quoted inside another derivation quotation. What
-       `normalize` gives has no closures. */
-    | Closure(_) => unquoted(normalize(d))
     /* Such a variable keeps the annotation of the name. A derivation term does
        so only where it is not of that type. */
     | Asc(d, _) =>
@@ -88,13 +84,19 @@ let in_drv_with =
       }
     /* Only what is final comes here, as the stepper does not offer to bind a
        quoted name before that (EvaluatorStep.binds_quoted). So any other form
-       is no derivation term and does not become one. */
+       is no derivation term and does not become one. `normalize` leaves no
+       closure. */
     | _ => NoTerm(AbbrNotDrvTerm)
     };
+  /* The evaluator wraps undefined variables in a closure, and a closure may
+     also bind names quoted inside another derivation quotation. So expand
+     closures first. */
   Drv.Any.map_quoted(
     x =>
       Environment.lookup(env, x)
-      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=unquoted),
+      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=value =>
+           unquoted(normalize(value))
+         ),
     drv,
   );
 };
