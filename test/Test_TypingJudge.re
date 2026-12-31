@@ -471,14 +471,19 @@ let show_history = ({ words, _ } as history: history): string => {
 
 /* History words survive edits by name. Within one word, distinguish
    characters by offset, including repeated symbols such as >>>. */
-let forms = (there: list(word), z) => {
+let forms = (~paste, there: list(word), z) => {
   let origins =
     List.concat_map(there, ~f=w =>
       List.init(String.length(w.text), ~f=i => (w.id, i))
-    ) |> Array.of_list;
+    )
+    |> Array.of_list;
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   Order.check_ids(seg);
-  Order.tiles_by_place(~moved=i => Some(origins[i]), Order.reading(seg));
+  Order.tiles_by_place(
+    ~paste,
+    ~moved=i => Some(origins[i]),
+    Order.reading(seg),
+  );
 };
 
 /* A wrap that divides a form requires distinct IDs inside and outside.
@@ -486,7 +491,8 @@ let forms = (there: list(word), z) => {
 let splits_a_form = (after, edit, places) =>
   switch (edit) {
   | Wrap(first, last) =>
-    let inside = List.drop_while(after, ~f=w => w.id != first)
+    let inside =
+      List.drop_while(after, ~f=w => w.id != first)
       |> List.take_while(~f=w => w.id != last);
     let selected = ((chars, _, _)) =>
       List.exists(inside, ~f=w => w.id == fst(List.hd_exn(chars)));
@@ -494,22 +500,39 @@ let splits_a_form = (after, edit, places) =>
   | _ => false
   };
 
-let lost_id = (before, now, after, edit) =>
-  List.find_map(before, ~f=((places, form: list(Reading.token))) => {
-    let old = List.hd_exn(form);
-    switch (List.Assoc.find(now, places, ~equal=Poly.equal)) {
-    | Some([(t: Reading.token), ..._]) when
-        !Id.equal(t.tile, old.tile) && !splits_a_form(after, edit, places) =>
-      Some((old.word, text_of(after)))
-    | _ => None
-    };
-  });
+let lost_id = (before, now, there, after, edit) =>
+  List.find_map(
+    before,
+    ~f=((places, form: list(Reading.token))) => {
+      let old = List.hd_exn(form);
+      switch (List.Assoc.find(now, places, ~equal=Poly.equal)) {
+      | Some(form: list(Reading.token))
+          when
+            !Id.equal(List.hd_exn(form).tile, old.tile)
+            && !splits_a_form(after, edit, places) =>
+        let describe = (token: Reading.token) =>
+          Printf.sprintf(
+            "%S at %d (%s of %s)",
+            token.word,
+            token.at,
+            String.concat(
+              ~sep=",",
+              List.map(token.shards, ~f=Int.to_string),
+            ),
+            String.concat(~sep=" ", Form.label_of(token.form)),
+          );
+        Some((
+          describe(old) ++ " became " ++ describe(List.hd_exn(form)),
+          Printf.sprintf("%S -> %S", text_of(there), text_of(after)),
+        ));
+      | _ => None
+      };
+    },
+  );
 
 /* Compare one editor action at a time. Several typed keys can change a
    token and change it back. Undo restores the earlier snapshot's IDs. */
-let first_lost_id =
-    (~observe=_ => (), history)
-    : option((string, string)) =>
+let first_lost_id = (~observe=_ => (), history): option((string, string)) =>
   List.folding_map(
     stages(history),
     ~init=([], Zipper.init()),
@@ -526,9 +549,20 @@ let first_lost_id =
     /* A quote can cut a stage short. Only the full text has the word
        positions in `after`. */
     | (_, [{ z: z', now }]) when String.equal(now, text_of(after)) =>
-      let now = forms(after, z');
+      let paste =
+        switch (edit) {
+        | Add(Pasted, _)
+        | Over(Pasted, _, _)
+        | Copy(_)
+        | Move(_) => true
+        | _ => false
+        };
+      let now = forms(~paste, after, z');
       observe(List.length(now));
-      ((after, z'), lost_id(forms(there, z), now, after, edit));
+      (
+        (after, z'),
+        lost_id(forms(~paste, there, z), now, there, after, edit),
+      );
     | (_, [_, ..._]) => ((after, List.last_exn(steps).z), None)
     }
   )
@@ -1097,7 +1131,7 @@ let forms_keep_their_ids = (~observe, history): bool =>
     fail(
       "forms_keep_their_ids",
       history,
-      Printf.sprintf("%s has another id in %S", form, text),
+      Printf.sprintf("%s with another ID in %s", form, text),
     )
   };
 
@@ -1980,7 +2014,12 @@ let move_across_a_delimiter =
   Alcotest.test_case(
     "cut and paste check the forms on each side of the cut", `Quick, () =>
     List.iter(
-      [("let", "_=in"), ("fun", "x->x"), ("type", "t=Int in 1")],
+      [
+        ("let", "_=in"),
+        ("fun", "x->x"),
+        ("type", "t=Int in 1"),
+        ("1", "./x"),
+      ],
       ~f=((keyword, body)) => {
         let history = {
           ...typed_in_order([keyword, " ", " ", body]),
@@ -2058,13 +2097,17 @@ let paste_before_form =
         let old_form = ({ after, steps, _ }: stage) => {
           let { z, _ } = List.last_exn(steps);
           let (places, form) =
-            List.find_exn(forms(after, z), ~f=((places, form)) => {
-              let t = List.hd_exn(form);
-              let (chars, _, _) = List.hd_exn(places);
-              fst(List.hd_exn(chars)) == 2
-              && List.length(t.shards) == List.length(Form.label_of(t.form))
-              && List.length(t.shards) > 1;
-            });
+            List.find_exn(
+              forms(~paste=true, after, z),
+              ~f=((places, form)) => {
+                let t = List.hd_exn(form);
+                let (chars, _, _) = List.hd_exn(places);
+                fst(List.hd_exn(chars)) == 2
+                && List.length(t.shards)
+                == List.length(Form.label_of(t.form))
+                && List.length(t.shards) > 1;
+              },
+            );
           (places, List.hd_exn(form).tile);
         };
         let stages = stages(history);
