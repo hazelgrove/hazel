@@ -229,6 +229,50 @@ let tests = (
         check_shown("after undo", ("1", "1"), page);
       })
     ),
+    test_case(
+      "Undo behind a Shortcuts answer restores the bindings and redo",
+      `Slow,
+      () =>
+      with_page((page, ~run as _, ~finish) => {
+        let bindings = () =>
+          history(page).current.globals.settings.shortcut_overrides;
+        act(page, Editors(ShowConfig(Shortcuts)));
+        fire_timer(page);
+        finish();
+        let original = bindings();
+        act(page, Test_SaveLeft.config_cell);
+        check(bool, "built-in bindings", false, List.is_empty(original));
+        act(page, Globals(ActiveEditor(Select(All))));
+        act(page, Globals(ActiveEditor(Paste("2"))));
+        refresh(page);
+        complete(page);
+        Queue.enqueue(page.scheduled, undo);
+        let autosave = ref(false);
+        apply_one(
+          ~on_edit=() => autosave := true,
+          page,
+          Queue.dequeue_exn(page.scheduled),
+        );
+        check(
+          bool,
+          "the answer clears the bindings",
+          true,
+          List.is_empty(bindings()),
+        );
+        check(bool, "save the new bindings", true, autosave^);
+        settle(page);
+        check(
+          list(pair(string, option(string))),
+          "restored bindings",
+          original,
+          bindings(),
+        );
+        check(int, "can redo the paste", 1, redo_len(history(page)));
+        act(page, redo);
+        check(string, "redone program", "2", text_of(history(page)));
+        check(bool, "redone bindings", true, List.is_empty(bindings()));
+      })
+    ),
     /* Leaving a configuration slide while it runs must abandon its request so
        returning to it asks again instead of staying pending forever. */
     test_case(

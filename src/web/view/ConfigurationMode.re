@@ -355,27 +355,6 @@ let apply_color_theme = (model: Model.t, value: Language.Exp.t): unit => {
   applied_theme := Some(value);
 };
 
-let perform_side_effect =
-    (
-      ~schedule_global: Globals.Update.t => unit,
-      model: Model.t,
-      config_type: Model.config_type,
-      value: Language.Exp.t,
-    )
-    : unit => {
-  switch (config_type) {
-  | ColorScheme => apply_color_theme(model, value)
-  | Shortcuts =>
-    schedule_global(
-      Set(
-        SetShortcutOverrides(
-          ShortcutConfiguration.overrides_of_value(value),
-        ),
-      ),
-    )
-  };
-};
-
 module Update = {
   open Updated;
 
@@ -389,7 +368,7 @@ module Update = {
   let update =
       (
         ~schedule_action as _,
-        ~schedule_global: Globals.Update.t => unit,
+        ~apply_settings: Settings.Update.t => unit,
         ~settings: Settings.t,
         action: t,
         model: Model.t,
@@ -397,27 +376,31 @@ module Update = {
       : Updated.t(Model.t) => {
     switch (action) {
     | CellAction(a) =>
+      let (config_type, ed) = Model.get_current_config(model);
+      let* new_ed = CellEditor.Update.update(~settings, a, ed);
+      /* Only an accepted final answer changes the configuration. */
       switch (a) {
-      | CellEditor.Update.ResultAction(
+      | ResultAction(
           Answer(request_id, UpdateResult(ResultOk({ result, _ }))),
-        ) =>
-        let (config_type, ed) = Model.get_current_config(model);
-        if (EvalResult.Model.takes_answer(request_id, ed.result)) {
-          perform_side_effect(~schedule_global, model, config_type, result);
-        };
-      /* Only a new value is applied. Every action, whichever it is, goes on
-         to the normal cell update below. */
+        )
+          when EvalResult.Model.takes_answer(request_id, ed.result) =>
+        switch (config_type) {
+        | ColorScheme => apply_color_theme(model, result)
+        | Shortcuts =>
+          apply_settings(
+            SetShortcutOverrides(
+              ShortcutConfiguration.overrides_of_value(result),
+            ),
+          )
+        }
       | _ => ()
       };
-
-      let (_, ed) = Model.get_current_config(model);
-      let* new_ed = CellEditor.Update.update(~settings, a, ed);
       {
         ...model,
         configs:
           ListUtil.put_nth(
             model.current,
-            (Model.get_current_config_type(model), new_ed),
+            (config_type, new_ed),
             model.configs,
           ),
       };

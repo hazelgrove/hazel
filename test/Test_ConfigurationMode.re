@@ -239,7 +239,7 @@ let the_table_is_only_for_the_committed_slide = () => {
 
 /* ── The theme follows the model, not the event ────────────────────────
 
-   `perform_side_effect` paints the theme when an evaluation ARRIVES. Undo
+   `ConfigurationMode.Update.update` paints the theme when an evaluation ARRIVES. Undo
    installs a whole `Page.Model.t` from the history stack and never replays the
    actions that produced it, so no `UpdateResult` is sent and nothing repaints
    -- the buffer and the printed result went back while the document kept the
@@ -300,7 +300,7 @@ let small_slides = () => (
    slide waits for number `asked`. What is sent to the rest of the page. */
 let handle_answer =
     (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
-    : list(Web.Globals.Update.t) => {
+    : list(Web.Settings.Update.t) => {
   let sent = ref([]);
   let model =
     CM.Model.switch_config(
@@ -317,7 +317,7 @@ let handle_answer =
   let _ =
     CM.Update.update(
       ~schedule_action=_ => (),
-      ~schedule_global=a => sent := [a, ...sent^],
+      ~apply_settings=a => sent := [a, ...sent^],
       ~settings=Web.Settings.Model.init,
       CellAction(
         ResultAction(
