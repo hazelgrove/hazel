@@ -619,6 +619,12 @@ let user_filter = (act, e) =>
 let tests = (
   "StepperBase",
   [
+    stepper_view_test(
+      ~visible=1,
+      "stop at a call when its module argument has finished",
+      "debug eval($e) in let g = fun m -> m.x + 1 in debug stop(g($v)) in g({ let x = 1 + 2 })",
+      "4",
+    ),
     // ============================================================
     // Basic calculation tests
     // ============================================================

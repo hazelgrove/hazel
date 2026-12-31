@@ -120,8 +120,12 @@ let rec is_filter_value = (env: Environment.t(Exp.t), exp: Exp.t): bool =>
   | BinOp(_)
   | Match(_)
   | TupleExtension(_)
-  | Module(_)
   | ModuleExp(_) => false
+  | Module(items) =>
+    /* An early binding can leave work inside an evaluated member. */
+    Option.exists(Mod.value_bindings(items), ~f=bindings =>
+      List.for_all(bindings, ~f=((_, def)) => is_filter_value(env, def))
+    )
   };
 
 let matches_exp = (~denv, d, ~fenv, f) => {
