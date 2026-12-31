@@ -197,10 +197,7 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
 let has_leading_plus = (t: Typ.t): bool =>
   switch (Typ.written_term(t)) {
   | Sum(variants) =>
-    ConstructorMap.has_leading_plus(
-      ~ids=Grammar.written(t).annotation.ids,
-      variants,
-    )
+    ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants)
   /* airtight: a leading plus is a sum type's */
   | _ => false
   };

@@ -80,8 +80,7 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
     Typ.map_term(
       ~f_typ=
         (cont, ty) => {
-          if (List.length(Grammar.written(ty).annotation.ids)
-              < PadIds.necessary_ids(ty)) {
+          if (List.length(Typ.ids(ty)) < PadIds.necessary_ids(ty)) {
             ok := false;
           };
           /* map_term visits the name as a Var. The application tile

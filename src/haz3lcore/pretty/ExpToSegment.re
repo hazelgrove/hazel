@@ -595,11 +595,7 @@ let rec sides = (piece: Any.t): sides => {
     | Arrow(_, t) => before_type(Precedence.type_arrow, t)
     | Sum([]) => closed // the atomic token Void
     | Sum(variants)
-        when
-          ConstructorMap.has_leading_plus(
-            ~ids=Grammar.written(t).annotation.ids,
-            variants,
-          ) =>
+        when ConstructorMap.has_leading_plus(~ids=Typ.ids(t), variants) =>
       prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
     | TypTuple([]) => closed

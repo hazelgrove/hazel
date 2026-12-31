@@ -125,7 +125,7 @@ let pad_typ_ids: Typ.t => Typ.t =
   Typ.map_term(
     ~f_typ=
       (cont, ty) => {
-        let current_ids = Grammar.written(ty).annotation.ids;
+        let current_ids = Typ.ids(ty);
         let needed_ids = necessary_ids(ty);
         let ids =
           current_ids
