@@ -266,7 +266,7 @@ let highest_is_minimum = (marks: list(Mark.t)): bool =>
   switch (Mark.highest(marks)) {
   | None => List.is_empty(marks)
   | Some(best) =>
-    List.exists(marks, ~f=m => Mark.compare(best, m) == 0)
+    List.mem(marks, best, ~equal=Alcotest.equal(mark))
     && List.for_all(marks, ~f=m => Mark.compare(best, m) <= 0)
   };
 
@@ -277,7 +277,12 @@ let highest_law =
     "highest picks the highest-priority mark in any list",
     QCheck.make(
       ~print=ms => String.concat(~sep=", ", List.map(ms, ~f=Mark.show)),
-      QCheck.Gen.(list_size(int_range(1, 8), oneof_list(ordered()))),
+      QCheck.Gen.(
+        list_size(
+          int_range(1, 8),
+          oneof_list([Mark.Free("y"), ...ordered()]),
+        )
+      ),
     ),
     highest_is_minimum,
   );
