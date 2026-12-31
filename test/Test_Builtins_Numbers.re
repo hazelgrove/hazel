@@ -211,12 +211,7 @@ let arithmetic = (kind, make, x, y) => {
   };
   if (y == 0) {
     stopped(name("divide"), args, DivideByZero);
-    let op = name("mod");
-    expect(
-      op,
-      args,
-      Test_Evaluator_DynamicErrors.mod_by_zero(op, make(x), make(y)),
-    );
+    stopped(name("mod"), args, DivideByZero);
   } else {
     let q = int_of_float(Float.of_int(x) /. Float.of_int(y));
     gives("divide", q);
@@ -262,9 +257,59 @@ let small_operations =
     },
   );
 
+/* Completing a partial application or casting the function preserves the
+   direction, and the failed call contains the results of both operands. */
+let failed_application = n => {
+  let input = Int.to_string(n) ++ " + 1";
+  let zero = "1 - 1";
+  let check_call = (dir, fn, arg, expected) => {
+    let source =
+      switch (dir) {
+      | Operators.Forward => fn ++ "(" ++ arg ++ ")"
+      | Reverse => "(" ++ arg ++ ") |> " ++ fn
+      };
+    Alcotest.check(
+      dhexp_typ,
+      source,
+      expected,
+      DHExp.strip_ascriptions(parse_and_evaluate(source)),
+    );
+  };
+  List.iter(
+    [Operators.Forward, Reverse],
+    ~f=dir => {
+      let args = tuple([int(n + 1), int(0)]);
+      let error =
+        dynamic_error_hole(
+          ap(dir, builtin_fun("int_mod"), args),
+          DivideByZero,
+        );
+      check_call(dir, "int_mod", input ++ ", " ++ zero, error);
+      check_call(dir, "int_mod(_, " ++ zero ++ ")", input, error);
+      check_call(
+        dir,
+        "(int_mod : (Int, Int) -> Int)",
+        input ++ ", " ++ zero,
+        error,
+      );
+    },
+  );
+  true;
+};
+
+let applications =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "Failed primitive calls keep direction and evaluated operands through casts and deferrals",
+    QCheck.int_range(0, 100),
+    failed_application,
+  );
+
 let tests = (
   "Builtins.Numbers",
   signed_arithmetic
+  @ applications
   @ small_operations
   @ conversions
   @ QuickAndSlow.law(

@@ -1046,7 +1046,7 @@ module Transition = (EV: EV_MODE) => {
             expr:
               wrap_expr(
                 ap(
-                  Forward,
+                  dir,
                   d3,
                   /* A single argument is a tuple only if something is written
                      for its label, as in f(_=1). */
@@ -1081,7 +1081,7 @@ module Transition = (EV: EV_MODE) => {
             generated(
               Asc(
                 Ap(
-                  Forward,
+                  dir,
                   d1'' |> fast_copy(Id.mk()),
                   generated(Asc(d2', t1)),
                 )

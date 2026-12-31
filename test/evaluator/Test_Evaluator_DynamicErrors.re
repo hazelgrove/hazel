@@ -219,6 +219,20 @@ let piped_hole = (name, args, err) =>
 
 let pipeline_tests = [
   evaluates_to(
+    "7 |> int_mod(_,0)",
+    piped_hole("int_mod", [int(7), int(0)], DivideByZero),
+  ),
+  evaluates_to(
+    {|"a" |> (int_of_string : String -> Int)|},
+    asc(
+      dynamic_error_hole(
+        ap(Reverse, builtin_fun("int_of_string"), string("a")),
+        InvalidOfString,
+      ),
+      Typ.int(),
+    ),
+  ),
+  evaluates_to(
     "(7, 0) |> int_mod",
     piped_hole("int_mod", [int(7), int(0)], DivideByZero),
   ),
