@@ -116,14 +116,29 @@ let unsealed = (scope, names) =>
   | Fact(_) => FreeVars.Names.map(FreeVars.root(scope.aliases), names)
   };
 
+/* The names that come under a binder as plain syntax when `env` goes into a
+   part of the term with free names `names`: those of the values it inserts,
+   and those sealed in the part's closures. */
+let entering = (~memo, ~scope, ~skip=[], env, names: FreeVars.t) =>
+  brought_in(~memo, ~skip, env, names, unsealed(scope, names.sealed));
+
+/* A definition before and after substitution, where it reads back as
+   recursive, so that its binder scopes over it too. A module definition
+   does as a `let` does (Statics). Printing can hide casts around the
+   functions. */
+let recursive_def = (p: Pat.t, def: Exp.t, def': Exp.t) =>
+  Option.is_some(Exp.functions_bound(p, Exp.strip_value_wrappers(def')))
+    ? Some((def, def')) : None;
+
 /* Choose fresh names for the binders in `bound` that would capture a name
-   sealed in `beneath` or free in a value `env` inserts there, run `f` with
-   that renamer, and return its result with `danger` widened by every new
-   name chosen. */
+   entering `beneath`, or entering a definition that they scope over once it
+   is read back. Run `f` with that renamer, and return its result with
+   `danger` widened by every new name chosen. */
 let with_renamer =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       ~scope: scope,
+      ~recursive: option((Exp.t, Exp.t))=?,
       env: Environment.t(Exp.t),
       bound: list(Var.t),
       beneath: FreeVars.t,
@@ -134,18 +149,28 @@ let with_renamer =
       || !List.exists(~f=x => FreeVars.Names.mem(x, scope.danger), bound)) {
     (f(x => x), scope);
   } else {
-    let inserted =
-      brought_in(~memo, ~skip=bound, env, beneath, FreeVars.Names.empty);
-    let captured =
-      FreeVars.Names.union(inserted, unsealed(scope, beneath.sealed));
+    let in_scope = entering(~memo, ~scope, ~skip=bound, env, beneath);
+    let (captured, others) =
+      switch (recursive) {
+      | None => (in_scope, FreeVars.Names.empty)
+      | Some((def, def')) => (
+          FreeVars.Names.union(
+            in_scope,
+            entering(~memo, ~scope, env, FreeVars.exp(~memo, def)),
+          ),
+          FreeVars.all(FreeVars.exp(~memo, def')),
+        )
+      };
     let taken =
       ref(
-        FreeVars.Names.union(
-          FreeVars.all(beneath),
-          FreeVars.Names.union(
+        List.fold(
+          [
             captured,
+            others,
             FreeVars.Names.of_list(bound @ FreeVars.members(beneath)),
-          ),
+          ],
+          ~init=FreeVars.all(beneath),
+          ~f=FreeVars.Names.union,
         ),
       );
     let widened = ref(scope.danger);
@@ -169,50 +194,6 @@ let with_renamer =
         danger: widened^,
       },
     );
-  };
-
-/* A definition with one function per variable can read back as
-   recursive. Printing can hide the casts around those functions. */
-let may_recurse = (p: Pat.t, def: Exp.t): bool =>
-  switch (
-    Pat.get_num_of_vars(p),
-    Exp.get_num_of_functions(Exp.strip_value_wrappers(def)),
-  ) {
-  | (Some(nv), Some(nf)) => nv != 0 && nv == nf
-  | (Some(_), None)
-  | (None, Some(_))
-  | (None, None) => false
-  };
-
-/* Names inserted or unsealed into `def'` that `p` must avoid when
-   `let p = def'` reads back as recursive: `inserted_in_def` goes into
-   `sealed` (forces renaming `p` without renaming inside `def'`), and every
-   name free in `def'` goes into `fixed` (so a fresh name for `p` avoids
-   colliding with existing names in `def'`). */
-let with_rec_def =
-    (
-      memo: FreeVars.Memo.t(FreeVars.t),
-      env: Environment.t(Exp.t),
-      p: Pat.t,
-      def: Exp.t,
-      def': Exp.t,
-      beneath: FreeVars.t,
-    )
-    : FreeVars.t =>
-  if (may_recurse(p, def')) {
-    let def_names = FreeVars.exp(~memo, def);
-    let inserted_in_def = brought_in(~memo, env, def_names, def_names.sealed);
-    {
-      ...beneath,
-      fixed:
-        FreeVars.Names.union(
-          beneath.fixed,
-          FreeVars.all(FreeVars.exp(~memo, def')),
-        ),
-      sealed: FreeVars.Names.union(beneath.sealed, inserted_in_def),
-    };
-  } else {
-    beneath;
   };
 
 /* `scope` holds every name a binder in `exp` could capture: the names sealed
@@ -264,14 +245,28 @@ let rec go =
           expand(memo, normalized, scope, env, FixF(p, e, None) |> rewrap)
         | FixF(p, e, None) =>
           let (env', p', scope') =
-            bind_pat(memo, normalized, ~scope, env, p, e);
+            bind_pat(
+              memo,
+              normalized,
+              ~scope,
+              env,
+              p,
+              FreeVars.exp(~memo, e),
+            );
           FixF(p', go(memo, normalized, ~scope=scope', env', e), None)
           |> rewrap;
 
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(memo, normalized, ~scope, env), t);
           let (env', p', scope') =
-            bind_pat(memo, normalized, ~scope, env, p, e);
+            bind_pat(
+              memo,
+              normalized,
+              ~scope,
+              env,
+              p,
+              FreeVars.exp(~memo, e),
+            );
           Fun(p', go(memo, normalized, ~scope=scope', env', e), t', n)
           |> rewrap;
         /* The binder scopes over the body only, so the definition is
@@ -281,24 +276,36 @@ let rec go =
         | Let(p, e1, e2) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
           let e1' = go(memo, normalized, ~scope, env, e1);
-          let beneath =
-            with_rec_def(memo, env, p, e1, e1', FreeVars.exp(~memo, e2));
           let (env', p', scope') =
-            bind_pat_with(memo, normalized, ~scope, env, p, beneath);
+            bind_pat(
+              memo,
+              normalized,
+              ~scope,
+              ~recursive=?recursive_def(p, e1, e1'),
+              env,
+              p,
+              FreeVars.exp(~memo, e2),
+            );
           Let(p', e1', go(memo, normalized, ~scope=scope', env', e2))
           |> rewrap;
-        /* A module name scopes over the body alone. */
+        /* A module's name scopes as a `let`'s does. */
         | ModuleExp(mp, def, body) =>
           let (mp, def) = SugaredLet.desugar_module(mp, def);
-          let bound = Option.to_list(MPat.name(mp));
+          let def' = go(memo, normalized, ~scope, env, def);
           let ((env', mp'), scope') =
             with_renamer(
-              memo, ~scope, env, bound, FreeVars.exp(~memo, body), rename =>
+              memo,
+              ~scope,
+              ~recursive=?recursive_def(MPat.to_pat(mp), def, def'),
+              env,
+              Option.to_list(MPat.name(mp)),
+              FreeVars.exp(~memo, body),
+              rename =>
               in_mpat(memo, normalized, ~scope, ~rename, env, mp)
             );
           ModuleExp(
             mp',
-            go(memo, normalized, ~scope, env, def),
+            def',
             go(memo, normalized, ~scope=scope', env', body),
           )
           |> rewrap;
@@ -308,14 +315,28 @@ let rec go =
             cases
             |> List.map(~f=((p, e)) => {
                  let (env', p', scope') =
-                   bind_pat(memo, normalized, ~scope, env, p, e);
+                   bind_pat(
+                     memo,
+                     normalized,
+                     ~scope,
+                     env,
+                     p,
+                     FreeVars.exp(~memo, e),
+                   );
                  (p', go(memo, normalized, ~scope=scope', env', e));
                }),
           )
           |> rewrap
         | Forall(p, e) =>
           let (env', p', scope') =
-            bind_pat(memo, normalized, ~scope, env, p, e);
+            bind_pat(
+              memo,
+              normalized,
+              ~scope,
+              env,
+              p,
+              FreeVars.exp(~memo, e),
+            );
           Forall(p', go(memo, normalized, ~scope=scope', env', e)) |> rewrap;
         | Module(items) =>
           Module(go_mod_items(memo, normalized, ~scope, env, items))
@@ -384,7 +405,14 @@ and in_rul =
                   cases,
                   ~f=((p, body)) => {
                     let (env', p', scope') =
-                      bind_pat(memo, normalized, ~scope, env, p, body);
+                      bind_pat(
+                        memo,
+                        normalized,
+                        ~scope,
+                        env,
+                        p,
+                        FreeVars.exp(~memo, body),
+                      );
                     (p', go(memo, normalized, ~scope=scope', env', body));
                   },
                 ),
@@ -413,7 +441,6 @@ and go_mod_items =
   let (_, suffixes) = FreeVars.mod_items_suffixes(~memo, items);
   let binding =
       (
-        ~may_rec,
         env,
         scope,
         item: Mod.t,
@@ -423,10 +450,16 @@ and go_mod_items =
         unrenamed: (Pat.t, Exp.t) => Mod.term,
       ) => {
     let e' = go(memo, normalized, ~scope, env, e);
-    let beneath = may_rec ? with_rec_def(memo, env, p, e, e', after) : after;
     let (env', p', scope') =
-      bind_pat_with(memo, normalized, ~scope, env, p, beneath);
-    let e = e';
+      bind_pat(
+        memo,
+        normalized,
+        ~scope,
+        ~recursive=?recursive_def(p, e, e'),
+        env,
+        p,
+        after,
+      );
     let renamed =
       List.map2_exn(Pat.bound_vars(p), Pat.bound_vars(p'), ~f=(x, x') =>
         (x', Mod.label(item, x))
@@ -434,8 +467,8 @@ and go_mod_items =
       |> List.filter(~f=((x', label)) => !String.equal(x', label));
     let term: Mod.term =
       switch (renamed) {
-      | [] => unrenamed(p', e)
-      | [_, ..._] => ModRenamed(renamed, p', e)
+      | [] => unrenamed(p', e')
+      | [_, ..._] => ModRenamed(renamed, p', e')
       };
     (
       env',
@@ -455,21 +488,11 @@ and go_mod_items =
           switch (SugaredLet.desugar_item(item).term) {
           | ModLet(p, e)
           | ModRenamed(_, p, e) =>
-            binding(~may_rec=true, env, scope, item, p, e, after, (p, e) =>
-              ModLet(p, e)
-            )
+            binding(env, scope, item, p, e, after, (p, e) => ModLet(p, e))
           | ModuleMod(mp, e) =>
             let (_, mp') =
               in_mpat(memo, normalized, ~scope, ~rename=x => x, env, mp);
-            binding(
-              ~may_rec=false,
-              env,
-              scope,
-              item,
-              MPat.to_pat(mp),
-              e,
-              after,
-              (_, e) =>
+            binding(env, scope, item, MPat.to_pat(mp), e, after, (_, e) =>
               ModuleMod(mp', e)
             );
           | ModVal(x, e) => (
@@ -525,33 +548,23 @@ and go_mod_items =
 
 /* The environment for a scope whose free names are `beneath`, `p` with each
    binder renamed that must be, and `scope` with the new names. */
-and bind_pat_with =
+and bind_pat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
       ~scope: scope,
+      ~recursive: option((Exp.t, Exp.t))=?,
       env: Environment.t(Exp.t),
       p: Pat.t,
       beneath: FreeVars.t,
     ) => {
   let bound = Pat.bound_vars(p);
   let ((env', p'), scope') =
-    with_renamer(memo, ~scope, env, bound, beneath, rename =>
+    with_renamer(memo, ~scope, ~recursive?, env, bound, beneath, rename =>
       in_pat(memo, normalized, ~scope, ~rename, env, env, p)
     );
   (env', p', scope');
 }
-
-and bind_pat =
-    (
-      memo: FreeVars.Memo.t(FreeVars.t),
-      normalized: FreeVars.Memo.t(Exp.t),
-      ~scope: scope,
-      env: Environment.t(Exp.t),
-      p: Pat.t,
-      body: Exp.t,
-    ) =>
-  bind_pat_with(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, body))
 
 and in_mpat =
     (

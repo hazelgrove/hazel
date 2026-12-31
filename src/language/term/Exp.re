@@ -1003,6 +1003,15 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | ModuleExp(_) => None
   };
 
+let functions_bound = (p: Pat.t, def: t): option(int) =>
+  switch (Pat.get_num_of_vars(p), get_num_of_functions(def)) {
+  | (Some(vars), Some(functions)) when vars != 0 && vars == functions =>
+    Some(vars)
+  | (Some(_), Some(_))
+  | (None, _)
+  | (_, None) => None
+  };
+
 /* The type stored on a constructor, which `Exp.map_term` does not visit:
    [f_typ] does not see it, so callers that rewrite types must handle it. */
 let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>

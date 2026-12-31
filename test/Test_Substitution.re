@@ -21,6 +21,12 @@ open IdTagged.FreshGrammar;
 
 let type_hole = x => Typ.unknown(Hole(MultiHole([Exp(x)])));
 
+/* Whether `p = def`, as printed, binds `p` in `def` too. */
+let reads_as_recursive = (p, def): bool =>
+  Option.is_some(
+    Language.Exp.functions_bound(p, Language.Exp.strip_value_wrappers(def)),
+  );
+
 /* The rules at the top of FreeVars.re, checked on generated environments and
    terms over a few names (so binders often shadow), and over full Hazel
    syntax (QCheck_Util.arb_exp). */
@@ -104,18 +110,9 @@ module Rules = {
         lazy({
           let in_body = free_names(body);
           switch (def) {
-          | Some(d) =>
-            switch (
-              Language.Pat.get_num_of_vars(q),
-              Language.Exp.get_num_of_functions(
-                Language.Exp.strip_value_wrappers(d),
-              ),
-            ) {
-            | (Some(n), Some(m)) when n > 0 && n == m =>
-              Names.union(in_body, free_names(d))
-            /* Other definitions do not bind recursively on read-back. */
-            | _ => in_body
-            }
+          | Some(d) when reads_as_recursive(q, d) =>
+            Names.union(in_body, free_names(d))
+          | Some(_)
           | None => in_body
           };
         }),
@@ -158,10 +155,11 @@ module Rules = {
       | (ModuleExp(p, d, b), ModuleExp(q, d', b')) =>
         let (p, d) = SugaredLet.desugar_module(p, d);
         let (q, d') = SugaredLet.desugar_module(q, d');
-        record(
-          Option.to_list(Language.MPat.name(p)),
-          Option.to_list(Language.MPat.name(q)),
-          lazy(free_names(b')),
+        pattern(
+          ~def=d',
+          Language.MPat.to_pat(p),
+          Language.MPat.to_pat(q),
+          b',
         );
         walk(d, d');
         walk(b, b');
@@ -182,8 +180,9 @@ module Rules = {
               let def =
                 switch (item'.term) {
                 | ModLet(_, d)
-                | ModRenamed(_, _, d) => Some(d)
-                /* Only let definitions can be recursive here. */
+                | ModRenamed(_, _, d)
+                | ModuleMod(_, d) => Some(d)
+                /* No other item has a binder and a definition. */
                 | _ => None
                 };
               pattern(~def?, p, q, Exp.module_(rest'));
@@ -941,6 +940,46 @@ module Scoping = {
     };
   };
 
+  /* Property: no definition that reads back as recursive holds an inserted
+     marker that carries the name it defines. */
+  let never_captures_on_read_back =
+      (inserted: string, result: Language.Exp.t): unit => {
+    let captures = (p, def) =>
+      reads_as_recursive(p, def)
+      && is_bound(inserted, binders(p))
+      && List.exists(scoped([], def), ~f=((_, e)) =>
+           is_marker(inserted, e)
+         );
+    let captured = ((_, e: Language.Exp.t)) =>
+      switch (e.term) {
+      | Let(p, def, _) => captures(p, def)
+      | ModuleExp(mp, def, _) => captures(Language.MPat.to_pat(mp), def)
+      | Module(items) =>
+        List.exists(items, ~f=(item: Language.Mod.t) =>
+          switch (item.term) {
+          | ModLet(p, def)
+          | ModRenamed(_, p, def) => captures(p, def)
+          | ModuleMod(mp, def) => captures(Language.MPat.to_pat(mp), def)
+          | ModVal(_)
+          | ModExp(_)
+          | ModType(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => false
+          }
+        )
+      /* No other form has a definition that can read back as recursive. */
+      | _ => false
+      };
+    if (List.exists(scoped([], result), ~f=captured)) {
+      QCheck.Test.fail_reportf(
+        "[never_captures_on_read_back] an inserted `%s` reads as recursive in: %s",
+        inserted,
+        QCheck_Util.show_core_exp(result),
+      );
+    };
+  };
+
   /* --- Small-alphabet generator (Matt's generator) --- */
 
   let rec gen_term = (depth: int): QCheck.Gen.t(Language.Exp.t) => {
@@ -969,6 +1008,37 @@ module Scoping = {
           QCheck.Gen.map2((p, body) => Exp.fix_f(p, body, None), pat, sub),
         ),
         (2, QCheck.Gen.map3(Exp.let_, pat, sub, sub)),
+        (
+          1,
+          QCheck.Gen.map3(
+            (x, def, body) => Exp.module_exp(MPat.var(x), def, body),
+            gen_name,
+            sub,
+            sub,
+          ),
+        ),
+        (
+          1,
+          QCheck.Gen.map2(
+            (items, last) =>
+              Exp.module_(items @ [Language.Mod.fresh(ModExp(last))]),
+            QCheck.Gen.list_size(
+              QCheck.Gen.int_range(1, 2),
+              QCheck.Gen.map3(
+                (is_module, x, def) =>
+                  Language.Mod.fresh(
+                    is_module
+                      ? ModuleMod(MPat.var(x), def)
+                      : ModLet(Pat.var(x), def),
+                  ),
+                QCheck.Gen.bool,
+                gen_name,
+                sub,
+              ),
+            ),
+            sub,
+          ),
+        ),
         (
           1,
           QCheck.Gen.map3(
@@ -1034,6 +1104,7 @@ module Scoping = {
     replaces_every_free_target(target, inserted, e, result);
     leaves_no_free_target(target, result);
     never_captures_inserted_name(inserted, result);
+    never_captures_on_read_back(inserted, result);
     true;
   };
 
@@ -2339,6 +2410,80 @@ let tests = (
             "expected ModRenamed keeping label x, got "
             ++ Language.Exp.show(Substitution.in_exp(env, mod_expr)),
           )
+        };
+      },
+    ),
+    /* Statics checks a module definition as a `let`, so a function under a
+       module's name is recursive on read-back too. */
+    test_case(
+      "function-shaped module definitions avoid read-back capture",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("z", Exp.var("F"))]);
+        let fn_z = Exp.fn(Pat.tuple([]), Exp.var("z"), None, None);
+        let written = Exp.module_exp(MPat.var("F"), fn_z, Exp.int(0));
+        switch (Substitution.in_exp(env, written).term) {
+        | ModuleExp({ term: Var(binder), _ }, _, _) =>
+          check(string, "module F = ... in", "F'", binder)
+        /* The binder must still be a name. */
+        | _ => fail("expected a module definition")
+        };
+        let item = Language.Mod.fresh(ModuleMod(MPat.var("F"), fn_z));
+        switch (Substitution.in_exp(env, Exp.module_([item])).term) {
+        | Module([{ term: ModRenamed(labels, _, _), _ }]) =>
+          check(
+            list(pair(string, string)),
+            "the member keeps its label",
+            [("F'", "F")],
+            labels,
+          )
+        /* Any other item still binds F. */
+        | _ => fail("expected a renamed item")
+        };
+      },
+    ),
+    /* The closure below the signature gives q an alias. The q put into the
+       definition is no closure's, so the binder q must still avoid it. */
+    test_case(
+      "an alias for a closure's name hides no read-back capture",
+      `Quick,
+      () => {
+        let sealed =
+          Exp.closure(
+            Environment.of_list([("c", Exp.var("q"))]),
+            Exp.var("c"),
+          );
+        let signature =
+          Exp.asc(
+            Exp.empty_hole(),
+            Typ.sig_([
+              Language.Sig.val_item("q", Typ.int()),
+              Language.Sig.val_item("t", type_hole(sealed)),
+            ]),
+          );
+        let fn_f = Exp.fn(Pat.tuple([]), Exp.var("f"), None, None);
+        let e =
+          Exp.tuple([Exp.let_(Pat.var("q"), fn_f, Exp.int(0)), signature]);
+        let env = Environment.of_list([("f", Exp.var("q"))]);
+        switch (Substitution.in_exp(env, e).term) {
+        | ModuleExp(
+            _,
+            _,
+            {
+              term:
+                Tuple([
+                  Unlabeled({
+                    term: Let({ term: Var(binder), _ }, _, _),
+                    _,
+                  }),
+                  _,
+                ]),
+              _,
+            },
+          ) =>
+          check(string, "let q = fun () -> f", "q'", binder)
+        /* The signature needs one alias around the pair. */
+        | _ => fail("expected an alias around the pair")
         };
       },
     ),
