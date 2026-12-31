@@ -2250,6 +2250,56 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
       ),
     ],
   ),
+  (
+    "paths from a tuple argument",
+    [
+      row(
+        "a labeled projection",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in A.read(f(a=A,b=O))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "projection in the other order",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in O.read(f(b=A,a=O))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "the entry supplied now",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in let g=f(a=A,b=_) in A.read(g(b=O))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the entry supplied later",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.b.start in let g=f(a=A,b=_) in O.read(g(b=O))",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a tuple of paths and a name for the tuple",
+        two
+        ++ "let f=fun (p:(a=Counter,b=Counter)) -> p.a.start in let p=(a=A,b=O) in A.read(f(p))",
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+    ],
+  ),
 ];
 
 let show =

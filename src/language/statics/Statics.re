@@ -1301,6 +1301,24 @@ and uexp_to_info_map_core =
     };
     (ended, m);
   };
+  /* Both complete and deferred applications open the same result.
+     When the argument has no path, the rule for leaving a scope
+     decides exactly which parts are still needed. */
+  let applied =
+      (~at=ctx, ~expected=ana, fn: Info.exp, binder, ty_in, ty_out, argument) =>
+    switch (binder) {
+    | None => (ty_out, [])
+    | Some((x, node)) =>
+      switch (argument) {
+      | Some(path) => (Typ.result_at(at, fn.elab_syn_ty, path), [])
+      | None =>
+        let inner = Typ.under_argument(ctx, x, node, ty_in);
+        let ty = Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty_out);
+        let (ty, lost) =
+          Path.result(~ctx, ~ana, ~expected, ~typ=ty, Known.nothing).typ(ty);
+        (ty, Option.is_some(lost) ? [Mark.TypWantPath] : []);
+      }
+    };
   /* The type of a pattern outside of it. What it asks of its own names nothing
      there can say. */
   let outside_pattern = (~ctx=ctx, ~inner, ty) =>
@@ -3894,29 +3912,7 @@ and uexp_to_info_map_core =
             MatchedTyp.function_parts(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~gives=ty_out, arg, m);
           let argument = Definition.argument(ctx, arg.elab_syn_ty, arg.known);
-          let (ty_out, marks) =
-            switch (binder) {
-            | None => (ty_out, [])
-            | Some((x, node)) =>
-              switch (argument) {
-              | Some(path) => (Typ.result_at(ctx, fn.elab_syn_ty, path), [])
-              | None =>
-                let inner = Typ.under_argument(ctx, x, node, ty_in);
-                let ty = Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty_out);
-                let (ty, lost) =
-                  Path.result(
-                    ~ctx,
-                    ~ana,
-                    ~expected=ana,
-                    ~typ=ty,
-                    Known.nothing,
-                  ).
-                    typ(
-                    ty,
-                  );
-                (ty, Option.is_some(lost) ? [Mark.TypWantPath] : []);
-              }
-            };
+          let (ty_out, marks) = applied(fn, binder, ty_in, ty_out, argument);
           let (arg_elab, m) =
             cast_in_program(
               ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
@@ -4043,7 +4039,8 @@ and uexp_to_info_map_core =
       let (fn, fn_elab, m) =
         go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
-      let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
+      let (binder, ty_in, ty_out) =
+        MatchedTyp.function_parts(ctx, fn.elab_syn_ty);
       /* As for a tuple */
       let taken = TupleEntry.take_repeated_labels(args);
       let expected_labels =
@@ -4216,6 +4213,39 @@ and uexp_to_info_map_core =
                   ]
                   : []
               };
+            let arrow = left =>
+              switch (binder) {
+              | None => (Typ.temp(Arrow(left, ty_out)), [])
+              | Some((x, node)) =>
+                let inner = Typ.under_argument(ctx, x, node, left);
+                let argument =
+                  LabeledTupleStaticsHelpers.deferred_argument(
+                    inner,
+                    ~node,
+                    ~left,
+                    ~input=ty_in,
+                    partial,
+                    args_infos,
+                  );
+                let (body, marks) =
+                  applied(
+                    ~at=inner,
+                    ~expected=snd(MatchedTyp.arrow_tolerant(ctx, ana)),
+                    fn,
+                    binder,
+                    ty_in,
+                    ty_out,
+                    argument,
+                  );
+                let left =
+                  List.mem(Typ.free_vars(body), x, ~equal=TyVar.equal)
+                    ? Typ.domain(node, left) : left;
+                (Typ.temp(Arrow(left, body)), marks);
+              };
+            let (elab_syn_ty, missing) = arrow(partial.left);
+            let from = left =>
+              phys_equal(left, partial.left)
+                ? elab_syn_ty : fst(arrow(left));
             add(
               ~elab_term=
                 DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
@@ -4223,11 +4253,11 @@ and uexp_to_info_map_core =
               ~casts=
                 LabeledTupleStaticsHelpers.ascribe_partial_application(
                   ctx,
-                  ~ty_out,
+                  ~from,
                   partial,
                 ),
-              ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
-              ~marks,
+              ~elab_syn_ty,
+              ~marks=marks @ missing,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([
@@ -4400,6 +4430,16 @@ and uexp_to_info_map_core =
             ~input=p_ty,
             ~typ=elab_syn_ty_fun,
             ~bound,
+            /* A known result may already be A instead of f(x). Ask
+               about the checked callee, even in that case. */
+            ~callee=
+              () =>
+                switch (Exp.strip_wrappers(e.user_term).term) {
+                | Ap(_, fn, _) =>
+                  Map.lookup_exp(Exp.rep_id(fn), m)
+                  |> Option.bind(~f=(info: Info.exp) => info.known.at)
+                | _ => None
+                },
             ~body=e.known,
             returned.known,
           ),

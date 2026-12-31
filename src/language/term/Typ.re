@@ -1213,6 +1213,17 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
+      /* A call can put a tuple of paths at the root of a projection.
+         Keep the entry itself, as Definition.field does for paths. */
+      | Path(Select(owner, ModuleStep, { term: Label(label), _ } as l)) =>
+        let owner = go(owner);
+        let select = () => Path(Select(owner, ModuleStep, l)) |> rewrap;
+        switch (term_of(owner)) {
+        | Prod(entries) =>
+          LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+          |> Option.value_map(~default=select(), ~f=TupleEntry.value)
+        | _ => select()
+        };
       | Path(_) => TypWalk.map_parts(~made, go, ty)
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | Sig(Open(_)) => raise(Sig.OpenSignature)

@@ -883,9 +883,32 @@ let partial_application =
   };
 };
 
+/* The checked arguments are already in field order. Use the number
+   assigned before alignment to project each deferral from the rest.
+   A single bare deferral takes the rest itself. */
+let deferred_argument =
+    (ctx, ~node, ~left, ~input, { placed, takes, _ }, infos) =>
+  switch (takes) {
+  | None => Known.hole.at
+  | Some(_) =>
+    let rest = Known.at(node);
+    let entry = ((field, arg), info: Info.exp) =>
+      switch (Exp.deferral_number(TupleEntry.value(arg))) {
+      | None => info.known
+      | Some(_) when phys_equal(left, TupleEntry.value(field)) => rest
+      | Some(i) => Path.entry(ctx, left, rest, i)
+      };
+    let entries = List.map2_exn(placed, infos, ~f=entry);
+    switch (Typ.term_of(Typ.head(ctx, input)), entries) {
+    | (Prod(_), _) =>
+      Definition.argument(ctx, input, Known.entries(entries))
+    | (_, [one]) => Definition.argument(ctx, input, one)
+    | _ => None
+    };
+  };
+
 let ascribe_partial_application =
-    (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): list(Exp.t) => {
-  let from = (ty: Typ.t) => Arrow(ty, ty_out) |> Typ.temp;
+    (ctx: Ctx.t, ~from, { left, takes, _ }, d: Exp.t): list(Exp.t) => {
   switch (takes) {
   | None => []
   | Some(takes) =>

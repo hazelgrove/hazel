@@ -3635,6 +3635,76 @@ let permuted =
     },
   );
 
+/* An already known result can have a path shorter than the call. */
+let eta_known =
+  Alcotest.test_case(
+    "eta at a result with its own name",
+    `Quick,
+    () => {
+      let test = (arrow, f) => {
+        let source =
+          decl_a0
+          ++ fmt(
+               "let f=%s in fun (h:(%s) -> %s) -> h(f).read(h(fun x -> f(x)).x)",
+               f,
+               arrow,
+               sig0,
+             );
+        ignore(accept(~property="eta at a known result", source));
+      };
+      test("Int -> " ++ sig0, "fun (_:Int) -> A");
+      test("(m:" ++ sig0 ++ ") -> m.T", "fun (m:" ++ sig0 ++ ") -> m.x");
+    },
+  );
+
+/* Expanding functions independently inside a tuple preserves the whole argument. */
+let eta_pair =
+  Alcotest.test_case("eta for functions in a tuple", `Quick, () =>
+    ignore(
+      accept(
+        ~property="eta in a tuple",
+        fmt(
+          "fun (f:Int -> Int,g:Bool -> Bool) -> fun (h:((Int -> Int),(Bool -> Bool)) -> %s) -> h(f,g).read(h((fun x -> f(x)),(fun y -> g(y))).x)",
+          sig0,
+        ),
+      ),
+    )
+  );
+
+/* A projection of a supplied or deferred tuple argument has its own
+   entry's type. Mere consistency would let an unknown pass here. */
+let tuple_result = (d: Laws.draw) => {
+  let (field, call) =
+    switch (d.head) {
+    | Simple => ("a", "f(a=A,b=B)")
+    | Field => ("b", "f(b=B,a=A)")
+    | Apply => ("a", "f(a=A,b=_)(b=B)")
+    | Family => ("b", "f(a=A,b=_)(b=B)")
+    | Member => ("a", "let pair=(a=A,b=B) in f(pair)")
+    | Both => ("b", "f(a=_,b=_)(a=A,b=B)")
+    };
+  let source =
+    decl_a0
+    ++ fmt(
+         "module B:%s=%s in let f=fun (p:(a=%s,b=%s)) -> p.%s.x in let it=%s in it",
+         sig0,
+         mod0,
+         sig0,
+         sig0,
+         field,
+         call,
+       );
+  let (ctx, ty) = Laws.at_it(Laws.clean(source));
+  let want = String.equal(field, "a") ? "A.T" : "B.T";
+  if (!Typ.equal_up_to_aliases(ctx, ty, Laws.Show.read(ctx, want))) {
+    fail_prop(
+      "projected result",
+      source,
+      Typ.pretty_print(ty) ++ " vs " ++ want,
+    );
+  };
+};
+
 /* Renaming the argument leaves its projections bound, and an unused name is optional. */
 let rename_argument = (d: Laws.draw) => {
   let ty = x =>
@@ -3684,7 +3754,8 @@ let dependent_results =
     ),
     results("renaming the parameter preserves the arrow", rename_argument),
     results("an eta expansion is the same argument", eta_argument),
-    [permuted],
+    [permuted, eta_known, eta_pair],
+    results("a result selects the supplied entry", tuple_result),
     results("a named result reads back under shadowing", named_result_reads),
   ]);
 

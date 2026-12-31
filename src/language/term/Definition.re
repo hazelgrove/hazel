@@ -1207,7 +1207,16 @@ and path_of_part = (s, part, env) =>
   | _ => None
   }
 /* A member of a module, or an entry of a tuple by its label. */
-and field = (s, p: path, name) => {
+and field = (s, p: path, name) =>
+  switch (p.root, p.steps) {
+  | (Tuple(entries), []) =>
+    switch (LabeledTuple.find_label(TupleEntry.get_label, entries, name)) {
+    | Some(entry) => TupleEntry.value(entry)
+    | None => selected(s, p, name)
+    }
+  | _ => selected(s, p, name)
+  }
+and selected = (s, p: path, name) => {
   let typ =
     lazy(
       switch (signature_at(s, p)) {

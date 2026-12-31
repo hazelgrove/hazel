@@ -19,6 +19,7 @@ let function_path:
     ~input: Typ.t,
     ~typ: Typ.t,
     ~bound: option(TyVar.t),
+    ~callee: unit => option(Typ.t),
     ~body: Known.t,
     Known.t
   ) =>

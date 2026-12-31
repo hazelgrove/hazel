@@ -50,10 +50,27 @@ let rec parameter = (ctx, pat) =>
 /* A function has the path of the function it calls exactly where the
    two give equal paths at a fresh argument. The callee must be outside. */
 let function_path =
-    (~outer, ~inner, ~pat, ~input, ~typ, ~bound, ~body: Known.t, returned) => {
+    (
+      ~outer,
+      ~inner,
+      ~pat,
+      ~input,
+      ~typ,
+      ~bound,
+      ~callee,
+      ~body: Known.t,
+      returned,
+    ) => {
   let known = Known.result(~parameter=?bound, returned);
-  switch (body.at) {
-  | Some({ term: Path(Call(f, _)), _ } as result) when is_bound(outer, f) =>
+  let candidate =
+    switch (body.at) {
+    | Some({ term: Path(Call(f, _)), _ }) =>
+      Option.first_some(callee(), Some(f))
+    | Some(_) => callee()
+    | None => None
+    };
+  switch (candidate, body.at) {
+  | (Some(f), Some(result)) when is_bound(outer, f) =>
     switch (Definition.argument(inner, input, parameter(inner, pat))) {
     | Some(argument) =>
       switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
