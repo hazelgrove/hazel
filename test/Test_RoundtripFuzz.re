@@ -357,59 +357,6 @@ let rec as_items = (seg: Segment.t): Segment.t =>
     }
   );
 
-/* Completion can close a bracket and put fresh grout on the other
-   side of the newline. Locate each recovered separator beside the
-   same whitespace or comment in the original program. */
-let recovered_items = (terms: TermMap.t, completed, seg: Segment.t) => {
-  let separators = ref(Id.Map.empty);
-  let collect = level => {
-    let pieces = Array.of_list(level);
-    Array.iteri(pieces, ~f=(i, p) =>
-      if (Segment.is_item_gap(pieces, i)) {
-        let id = Piece.id(p);
-        let record = sort => {
-          /* is_item_gap guarantees an adjacent secondary. */
-          let (next, before) =
-            i + 1 < Array.length(pieces) && Piece.is_secondary(pieces[i + 1])
-              ? (pieces[i + 1], true) : (pieces[i - 1], false);
-          let semi =
-            Piece.Tile({
-              id,
-              sort,
-              form: Compound(CellJoin),
-              shards: [0],
-              children: [],
-            });
-          separators :=
-            Id.Map.set(
-              separators^,
-              ~key=Piece.id(next),
-              ~data=(before, semi),
-            );
-        };
-        /* MakeTerm assigns the separator's id to the enclosing term. */
-        switch (Id.Map.find(terms, id)) {
-        | Some(Exp({ term: Module(_), _ })) => record(Mod)
-        | Some(Typ({ term: Sig(_), _ })) => record(Sig)
-        /* Only a module or signature item list can justify adding a
-           separator. Every other gap must survive the walk unchanged. */
-        | _ => ()
-        };
-      }
-    );
-    level;
-  };
-  ignore(Segment.map_deep(collect, completed));
-  let insert = p =>
-    switch (Id.Map.find(separators^, Piece.id(p))) {
-    | Some((true, semi)) => [semi, p]
-    | Some((false, semi)) => [p, semi]
-    | None => [p]
-    };
-  Id.Map.is_empty(separators^)
-    ? seg : Segment.map_deep(List.concat_map(~f=insert), seg);
-};
-
 /* What of a walk does not come back from its term, if anything: each token is
    there, in its order, as the same delimiter, and with the same blanks. Items
    of a module on lines of their own come back with the `;` that they lacked, and
@@ -424,7 +371,9 @@ let lost_in_walk =
   let (masks, completed) = complete(seg);
   let { term, terms, _ }: MakeTerm.t = MakeTerm.go_impl(~masks, completed);
   let back = print(term);
-  let seg = recovered_items(terms, completed, seg);
+  /* An exact print leaves same-line splits as gaps. */
+  let seg =
+    ReadBack.recovered_items(~include_splits=false, terms, completed, seg);
   let (there, came) = (print_g(seg), print_g(back));
   let reading = seg =>
     Reading.of_segment(~print=print_g, Segment.without_owed_spaces(seg)).
