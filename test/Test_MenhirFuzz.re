@@ -36,7 +36,13 @@ let fuzzed = size => {
           QCheck_Util.show_core_typ,
           QCheck_Util.arb_typ(~minimal_idents=false, 2).gen,
         );
-      let* prefix = oneof_list(["type T = ", "use "]);
+      let* (prefix, suffix) =
+        oneof_list([
+          ("type T = ", " in 1"),
+          ("use ", " in 1"),
+          ("module M = {type T = ", "} in 1"),
+          ("module M : {type T = ", "} = {} in 1"),
+        ]);
       let entry = {
         let* label =
           option(MenhirParser.AST.gen_ident(~minimal_idents=true));
@@ -47,7 +53,7 @@ let fuzzed = size => {
         };
       };
       let+ entries = list_size(int_range(2, 5), entry);
-      prefix ++ String.concat(~sep=", ", entries) ++ " in 1";
+      prefix ++ String.concat(~sep=", ", entries) ++ suffix;
     };
     let printed =
       map(

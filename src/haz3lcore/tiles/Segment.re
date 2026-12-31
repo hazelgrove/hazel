@@ -837,14 +837,17 @@ and remold_typ_uni =
           seg,
         )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
-      /* An infix operator, so what comes before it is convex: a type, or
-         the hole a missing one gets. */
+      /* Only an annotation gives a comma back to the surrounding
+         expression or pattern. A type definition in a module or
+         signature runs to the item boundary, including its commas. */
       | Some(t)
           when
-            ends_a_type(
-              ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
-              t,
-            ) => (
+            parent_sorts != [Sort.Mod]
+            && parent_sorts != [Sort.Sig]
+            && ends_a_type(
+                 ~in_exp=List.mem(parent_sorts, Sort.Exp, ~equal=Sort.equal),
+                 t,
+               ) => (
           acc,
           Nib.Shape.Convex,
           seg,
