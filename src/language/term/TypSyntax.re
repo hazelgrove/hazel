@@ -807,12 +807,10 @@ let hole_site = item =>
   Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
 
 let hash_for_cast = {
-  let table = ObjectTable.create();
   let rec go = (ty: t) =>
     !has_hole_item(ty)
       ? TypHash.hash(ty)
-      : ObjectTable.find_or_add(
-          table,
+      : TypHash.remember_cast(
           ty,
           () => {
             let* h = TypHash.hash(ty);
