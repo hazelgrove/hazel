@@ -18,7 +18,7 @@ let builtin_source_satisfies_expected_type = () =>
     0,
     ConfigSlideCheck.error_count(
       ~ana=Web.ShortcutConfiguration.expected_type,
-      Web.ShortcutConfiguration.source,
+      Lazy.force(Web.ShortcutConfiguration.source),
     ),
   );
 
@@ -30,7 +30,7 @@ let analysis_is_engaged = () =>
     true,
     ConfigSlideCheck.error_count(
       ~ana=IdTagged.FreshGrammar.Typ.string(),
-      Web.ShortcutConfiguration.source,
+      Lazy.force(Web.ShortcutConfiguration.source),
     )
     > 0,
   );

@@ -86,7 +86,7 @@ module Model = {
   let default_source = (config_type: config_type): PersistentZipper.t => {
     switch (config_type) {
     | ColorScheme => ColorConfiguration.source
-    | Shortcuts => ShortcutConfiguration.source
+    | Shortcuts => Lazy.force(ShortcutConfiguration.source)
     };
   };
 
@@ -101,10 +101,10 @@ module Model = {
     let against = ct =>
       PersistentZipper.changed_from_source(~root=Exp, default_source(ct));
     let colors = against(ColorScheme);
-    let shortcuts = against(Shortcuts);
+    let shortcuts = lazy(against(Shortcuts));
     fun
     | ColorScheme => colors
-    | Shortcuts => shortcuts;
+    | Shortcuts => Lazy.force(shortcuts);
   };
 
   let persist = (model: t): persistent => (

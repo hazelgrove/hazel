@@ -171,8 +171,8 @@ let handle_key_event =
     switch (key) {
     | "Backspace" => now(Destruct(Local(Left, ByToken)))
     | "Delete" => now(Destruct(Local(Right, ByToken)))
-    | "ArrowLeft" => now(Move(Local(Left, ByToken)))
-    | "ArrowRight" => now(Move(Local(Right, ByToken)))
+    | "ArrowLeft" when Poly.equal(sys, Mac) => now(Move(Local(Left, ByToken)))
+    | "ArrowRight" when Poly.equal(sys, Mac) => now(Move(Local(Right, ByToken)))
     | _ =>
       /* Option on a Mac is for typing characters, unless the user bound the
          chord to a shortcut; Alt elsewhere is not */

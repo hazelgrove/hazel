@@ -72,6 +72,8 @@ type t =
   | Undo
   | Redo
   | TydiAssistant
+  | GoBack
+  | GoForward
   | GoToDefinition
   | GoToPreviousProblem
   | GoToNextProblem
@@ -154,6 +156,18 @@ let meta = (a: t): action_meta =>
       section: General,
       mdIcon: "assistant",
       default_binding: Unbound,
+    }
+  | GoBack => {
+      label: "Go Back",
+      section: Navigation,
+      mdIcon: "arrow_back",
+      default_binding: Util.Os.is_mac^ ? Bound([Ctrl], "-") : Bound([Alt], "left"),
+    }
+  | GoForward => {
+      label: "Go Forward",
+      section: Navigation,
+      mdIcon: "arrow_forward",
+      default_binding: Util.Os.is_mac^ ? Bound([Ctrl, Shift], "-") : Bound([Alt], "right"),
     }
   | GoToDefinition => {
       label: "Go to Definition",
@@ -521,6 +535,8 @@ let works_in_probe = (a: t): bool =>
   | AutoProbe
   | Undo
   | Redo
+  | GoBack
+  | GoForward
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint

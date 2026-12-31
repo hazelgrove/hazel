@@ -90,6 +90,19 @@ from mouse position — do not scroll.** Everything else does:
   - Next/previous problem (`Move(Goal(NextProblem(Right/Left)))`) — Tab key
     or keyboard shortcuts. Jumps to the nearest problem in the given direction.
 
+  - **Go Back** (Alt+Left on Windows and Linux, Control+minus on Mac)
+    returns to the caret you left. **Go Forward** (Alt+Right on Windows
+    and Linux, Control+Shift+minus on Mac) brings you back to the place
+    you left with Back. Ctrl+Left and Ctrl+Right still move by token on PC.
+
+  A definition, problem or outline link, stepping into a call, and switching
+  slides all count as jumps, even within a single line. A new jump clears
+  Forward. Moving, typing, scrolling, Undo and Redo leave the list alone.
+  Returning clears the selection and reveals the caret in its cell. Hazel
+  follows the piece through edits, tries its nearest surviving neighbour
+  if deleted, and skips missing cells and slides. The last 50 stops belong
+  to the open mode and disappear on reload.
+
   Jump commands are the most important case for scroll-to-caret because
   the destination is often completely off-screen. (Note: Cmd+click first
   dispatches `Move(Point(_))` to place the caret at the click site, then

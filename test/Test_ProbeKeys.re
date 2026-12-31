@@ -114,6 +114,10 @@ let probe_leaves_keys = () => {
   is("/ toggles sticky samples", taken, press(probe, "/"));
   is("Ctrl+/ does not", left, press(~ctrl=true, probe, "/"));
   is("an arrow is the probe's", taken, press(probe, "ArrowLeft"));
+  Test_Keyboard.on(PC, () => {
+    is("Back", left, press(~alt=true,probe,"ArrowLeft"));
+    is("Forward", left, press(~alt=true,probe,"ArrowRight"));
+  });
 };
 
 /* What a key pressed in the code editor, or in a probe in it, does to the

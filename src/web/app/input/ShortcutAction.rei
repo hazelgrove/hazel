@@ -18,6 +18,8 @@ type t =
   | Undo
   | Redo
   | TydiAssistant
+  | GoBack
+  | GoForward
   | GoToDefinition
   | GoToPreviousProblem
   | GoToNextProblem

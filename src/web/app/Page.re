@@ -745,6 +745,8 @@ module Selection = {
          /* Undo / Redo */
          of_shortcut(~action=history("undo", Undo), Undo),
          of_shortcut(~action=history("redo", Redo), Redo),
+         of_shortcut(~action=inject(Globals(Navigate(Left))), GoBack),
+         of_shortcut(~action=inject(Globals(Navigate(Right))), GoForward),
          of_shortcut(
            ~action=inject(Globals(Set(AutoprobeMode))),
            AutoProbe,
@@ -907,16 +909,18 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* On the window and before any other handler, since a text field may stop
          its keys and the focus may be outside the page */
-      Attr.Global_listeners.keydown(~phase=Capture, ~f=evt =>
-        keeps_from_printing(
-          ~overrides,
-          Key.mk(
+      Attr.Global_listeners.keydown(~phase=Capture, ~f=evt => {
+        let key = Key.mk(
             KeyDown,
             Js.Unsafe.coerce(evt): Js.t(Dom_html.keyboardEvent),
-          ),
-        )
-          ? Effect.Prevent_default : Effect.Ignore
-      ),
+          );
+        /* The palette runs the active binding. Even if the key is unbound
+           or a field stops propagation, never leave Hazel for browser history. */
+        switch (key) {
+        | {sys:PC,key:D("ArrowLeft"|"ArrowRight"),alt:Down,ctrl:Up,meta:Up,shift:Up,_} => Effect.Prevent_default
+        | _ => keeps_from_printing(~overrides,key) ? Effect.Prevent_default : Effect.Ignore
+        }
+      }),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       /* Focus can also leave for the command palette, which is outside #page:

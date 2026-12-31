@@ -216,11 +216,6 @@ let start = default_model => {
     if (!BuildMeta.is_clean_dev) {
       Dom_html.document##.title := Js.string("hazel · " ++ BuildMeta.label);
     };
-    Os.is_mac :=
-      Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
-        Js.string("MAC"),
-      )
-      >= 0;
     JsUtil.focus_page();
     JsUtil.install_text_selection_guards();
     Haz3lcore.ProbeProj.ResizeCursor.install();
@@ -381,6 +376,11 @@ let boot = (): unit =>
       LoadTimeline.phase("applying theme");
       ConfigurationMode.apply_theme_at_startup();
       LoadTimeline.phase("loading program");
+    Os.is_mac :=
+      Dom_html.window##.navigator##.platform##toUpperCase##indexOf(
+        Js.string("MAC"),
+      )
+      >= 0;
       let model = CrashHandling.Model.load();
       /* Joined with "loading program" rather than marked as type checking:
          is_edited=true makes StaticsDebounce.consume defer statics until

@@ -66,6 +66,7 @@ let press_hotkey = (hotkey: string): Key.t => {
     | "left" => "ArrowLeft"
     | "right" => "ArrowRight"
     | "tab" => "Tab"
+    | "-" when shift => "_"
     | key when shift => String.uppercase(key)
     | key => key
     };
@@ -81,6 +82,8 @@ let press_hotkey = (hotkey: string): Key.t => {
 /* ---- The keys of the actions ---- */
 
 let key_table: list((A.t, string, string)) = [
+  (GoBack, "ctrl+-", "alt+left"),
+  (GoForward, "ctrl+shift+-", "alt+right"),
   (Probe, "cmd+p", "ctrl+p"),
   (AutoProbe, "ctrl+p", "alt+p"),
   (Fold, "ctrl+f", "alt+f"),
@@ -797,7 +800,7 @@ let option_still_moves = () =>
     does(
       "Left",
       Move(Local(Left, ByToken)),
-      press(~alt=true, "ArrowLeft"),
+      press(~alt=Poly.equal(sys,Mac), ~ctrl=Poly.equal(sys,PC), "ArrowLeft"),
     );
     does(
       "Backspace",
@@ -926,7 +929,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"-":189, "_":189, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const target = {tagName:"DIV", closest() { return null; }};
       const event = {type:"keydown", target, key, keyCode, ctrlKey, metaKey,

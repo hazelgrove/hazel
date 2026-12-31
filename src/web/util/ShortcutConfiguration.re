@@ -43,7 +43,8 @@ let shortcut_theme = (): Exp.t => {
   );
 };
 
-let source = {
+/* The navigation defaults depend on the platform, known at startup. */
+let source = lazy({
   open Haz3lcore;
   let exp =
     IdTagged.FreshGrammar.(
@@ -58,7 +59,7 @@ let source = {
   |> PrettySegment.prettify
   |> Zipper.unzip(~direction=Left)
   |> PersistentZipper.persist;
-};
+});
 
 /* The analyzed type, with the same shape: a labeled tuple of sections, each
    a labeled tuple of `Shortcut`. `Shortcut` and `KeyMod` live in the builtin
