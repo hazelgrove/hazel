@@ -2029,10 +2029,10 @@ in f(y)|};
 /* A member's written type is checked when the program runs, as any annotation
    is: a value of unknown type that is not of it stops where it is given, by both
    the evaluator and the stepper. */
-let check_member_annotation = code => {
+let check_member_result = (expected, code) => {
   let e = elaborate(parse_exp(code));
   let check_result = (label, result) =>
-    check(string, label, "true:Int + 1", printed_with_ascriptions(result));
+    check(string, label, expected, printed_with_ascriptions(result));
   check_result(code, evaluate(e));
   switch (full_small_step_reduction(e)) {
   | LimitedCompleted((result, _)) =>
@@ -2040,6 +2040,39 @@ let check_member_annotation = code => {
   | StepLimitExceeded => fail("step limit exceeded for " ++ code)
   };
 };
+
+let check_member_annotation = code =>
+  check_member_result("true:Int + 1", code);
+
+/* Even through a signature that says only ?, both engines stop at the
+   written type of a member whose definition yields a value of the wrong type. */
+let wider_signature_checks_member = ((as_bool, code)) => {
+  let (rhs, typ, use) =
+    as_bool ? ("1 < (" ++ code ++ ")", "Int", " + 1") : (code, "Bool", "");
+  let value = printed_with_ascriptions(parse_and_evaluate(rhs));
+  check_member_result(
+    value ++ ":" ++ typ ++ use,
+    Printf.sprintf(
+      "module M : { let x : ? } = { let x : %s = ((%s) : ?) } in M.x%s",
+      typ,
+      rhs,
+      use,
+    ),
+  );
+  true;
+};
+
+let wider_signature_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=60,
+    "wider_signature_checks_member",
+    QCheck.pair(
+      QCheck.bool,
+      QCheck.make(~print=Fn.id, QCheck_Util.gen_program(~stuck=false)),
+    ),
+    wider_signature_checks_member,
+  );
 
 let test_member_annotation_is_checked =
   test_case("A member's annotation is checked at run time", `Quick, () =>
@@ -2069,7 +2102,6 @@ let test_member_annotation_under_wrappers =
     List.iter(
       ~f=check_member_annotation,
       [
-        {|module M : { let x : ? } = { let x : Int = (true : ?) } in M.x + 1|},
         {|{ let x : Int = (true : ?); let y = x + 1; let x = 2 }.y|},
         {|module M = { let (x : Int) = (true : ?) } in M.x + 1|},
         {|module M : { let x : Int } = { let (x : Int) = (true : ?) } in M.x + 1|},
@@ -2814,6 +2846,7 @@ let tests = (
     ModuleBindingWrittenTypes.functor_annotations,
     ModuleBindingWrittenTypes.lost_result_type,
   ]
+  @ wider_signature_law
   @ ModuleBindingWrittenTypes.laws
   @ retained_module_interfaces,
 );
