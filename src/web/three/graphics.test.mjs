@@ -271,15 +271,15 @@ test("a continuation budget depends only on the initial event and expires after 
   assert.deepEqual(run({c:"toString",v:3}),reply(2));
 });
 
-test("an opted-in build can retry a small timed-out phase without publishing it twice", () => {
+test("an opted-in build or sync can retry a small timed-out phase without publishing it twice", () => {
   const log = [];
-  const device = {continuations:{Build:1,Other:1}, retryEvent:"Build",
+  const device = {continuations:{Build:1,Sync:2,Other:1}, retryEvents:{Build:true,Sync:true},
     Log:{target:{record:n=>log.push(n)}, methods:{record:[Number.isInteger]}}};
   const {install,runtime,bind,pure,host,call} = fixture(new Map([["surface",device]]));
   const op = (name,args) => bind([host("Graphics"), h => call([h,name,args])]);
   let runs = 0, starts = 0;
   const run = install(e => {
-    if (e.c === "Build") {
+    if (e.c === "Build" || e.c === "Sync") {
       starts++;
       return pure({c:"Continue",v:{c:"Append"}});
     }
@@ -290,10 +290,13 @@ test("an opted-in build can retry a small timed-out phase without publishing it 
           return pure(n);
         }])])])]);
   },"surface");
-  assert.equal(run({c:"Build"}),0);
-  assert.equal(starts,1);
-  assert.equal(runs,2);
-  assert.deepEqual(log,[0]);
+  for (const [tag,value] of [["Build",0],["Sync",1]]) {
+    runs = 0;
+    assert.equal(run({c:tag}),value);
+    assert.equal(starts,value+1);
+    assert.equal(runs,2);
+    assert.deepEqual(log,value ? [0,1] : [0]);
+  }
   for (const [tag,fuel,attempts] of [["Build",50000000,2],["Other",50000000,1],
                                     ["Build",-1,1],["Build",1000,1]]) {
     let calls = 0;

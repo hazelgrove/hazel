@@ -144,7 +144,7 @@ let mount = (three, orbit, element, emit, bind_svg, watch_frames) => {
   let bindings =
     obj([|
       ("effectLimit", js(2048)),
-      ("retryEvent", js("Build")),
+      ("retryEvents", obj([|("Build", js(true)), ("Sync", js(true))|])),
       (
         "continuations",
         obj([|("Build", js(6000)), ("Sync", js(2)), ("Tick", js(2))|]),

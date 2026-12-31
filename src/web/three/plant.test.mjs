@@ -29,7 +29,9 @@ const vertices = [0,1,2].map(x => ({x,y:0,z:0,red:0.2158605,green:1.65,blue:0.00
 const part = (a,owner="B1",rows=vertices) => [list(rows),list([{owner,a,b:a+1,c_index:a+2}])];
 
 function fixture() {
-  const runtime = runInNewContext(source,{performance});
+  // These tests exercise validation and rollback. Scheduler delays must
+  // not preempt the invalid row. graphics.test.mjs tests timeouts.
+  const runtime = runInNewContext(source,{performance:{now:()=>0}});
   const {bind,call,host} = runtime.b;
   let result, action;
   const save = data => { result=data; };

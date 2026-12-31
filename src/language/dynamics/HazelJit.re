@@ -415,7 +415,7 @@ const R = {
             limits && typeof tag === "string" && Object.hasOwn(limits,tag) ? limits[tag] : 0;
           remaining = Number.isSafeInteger(count) && count > 0 ? Math.min(count,6000) : 0;
           deadline = performance.now() + 10000;
-          retries = remaining && typeof tag === "string" && devices?.retryEvent === tag ? 3 : 0;
+          retries = remaining && typeof tag === "string" && devices?.retryEvents?.[tag] === true ? 3 : 0;
         } else if (performance.now() >= deadline) R.out();
         const effects = [];
         const tx = transaction(slots, indexes, effects, devices);
