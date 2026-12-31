@@ -162,6 +162,50 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
+
+/* The type with one of its atoms or labels changed, the [n]th if one counts
+   around. Two types drawn apart hardly ever share a key by mistake; a type and
+   its near miss do as soon as the key leaves out that part. None if it has
+   neither. */
+let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
+  let change = place => {
+    let seen = ref(0);
+    let is_here = () => {
+      incr(seen);
+      seen^ == place;
+    };
+    let changed =
+      Typ.map_term(
+        ~f_typ=
+          (go, t: Typ.t) =>
+            switch (t.term) {
+            | Atom(c) when is_here() => {
+                ...t,
+                term: Atom(Atom.equal_cls(c, Int) ? String : Int),
+              }
+            /* A hole's contents are provenance, which a key leaves out. */
+            | Unknown(_) => t
+            /* Look for a place in every part. */
+            | _ => go(t)
+            },
+        ~f_label=
+          (go, l: Label.t) =>
+            switch (l.term) {
+            | Label(name) when is_here() => {
+                ...l,
+                term: Label(name ++ "_"),
+              }
+            /* Any other label has no name to change. */
+            | _ => go(l)
+            },
+        ty,
+      );
+    (changed, seen^);
+  };
+  let (_, places) = change(0);
+  places == 0 ? None : Some(fst(change(1 + n % places)));
+};
+
 /* consistent_by_hash's question, asked with no memo */
 let consistent_directly = (x, y) =>
   Ascriptions.unrolled_consistent(x, Ascriptions.head_of(y));
@@ -223,6 +267,7 @@ let consistency_law = {
   let direct = QuickAndSlow.aim(~minimum=1, "unhashable syntax");
   let deferred = QuickAndSlow.aim("deferred types");
   let compared = QuickAndSlow.aim(~minimum=100, "runtime comparisons");
+  let near = QuickAndSlow.aim(~minimum=100, "types beside their near miss");
   let gen =
     QCheck.Gen.oneof_weighted([
       (2, QCheck_Util.arb_typ(~minimal_idents=true, 5).gen),
@@ -243,10 +288,10 @@ let consistency_law = {
   QuickAndSlow.law(
     ~quick=60,
     ~count=1500,
-    ~aims=[direct, deferred, compared],
+    ~aims=[direct, deferred, compared, near],
     "the remembered consistency answer is the direct one, both ways",
-    QCheck.pair(arb, arb),
-    ((x, y)) => {
+    QCheck.triple(arb, arb, QCheck.nat_small),
+    ((x, y, n)) => {
       let safe = check_key(x) && check_key(y);
       /* Signatures have been closed by the time they reach a cast. */
       let (a, b) = (close(x), close(y));
@@ -256,7 +301,17 @@ let consistency_law = {
         safe;
       } else {
         QuickAndSlow.reach(compared);
-        safe && remembered_is_direct(a, b);
+        safe
+        && remembered_is_direct(a, b)
+        && Option.for_all(
+             near_miss(n, a),
+             ~f=missed => {
+               QuickAndSlow.reach(near);
+               /* The type itself first, so that its answer is there to be
+                  taken for the other's. */
+               remembered_is_direct(a, a) && remembered_is_direct(a, missed);
+             },
+           );
       };
     },
   );
