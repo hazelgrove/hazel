@@ -35,6 +35,7 @@ let tests =
     Test_StepSubstitution.tests,
     Test_Stepper_TypeNames.tests,
     Test_StepperBase.tests,
+    Test_TheoremExercise.tests,
     Test_Evaluator_Properties.tests,
     Test_Evaluator_Performance.tests,
     Test_Evaluator_Modules.tests,

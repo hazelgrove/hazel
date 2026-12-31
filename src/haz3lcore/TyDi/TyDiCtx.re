@@ -28,7 +28,8 @@ let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
        ~f=
          fun
          | Ctx.VarEntry({ name, _ })
-         | ConstructorEntry({ name, _ }) => could_start(~prefix, name)
+         | ConstructorEntry({ name, _ })
+         | TheoremEntry({ name, _ }) => could_start(~prefix, name)
          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name)
          | TVarEntry({ name, _ }) =>
            could_start(~prefix, TyVar.written(name)),
@@ -76,6 +77,7 @@ let bound_variables =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -94,6 +96,7 @@ let bound_livelits =
       | LivelitEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | TVarEntry(_) => None,
     ctx.entries,
   );
@@ -128,13 +131,40 @@ let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
 };
 
+/* Builtin constructors return closed sums (BuiltinsADT.constructors),
+   or stand for arrows into them. Neither fits a scalar, list or product.
+   A closed expected sum must mention the name, even when it selects a
+   different declaration. Leave open sums and uncertain heads to statics. */
+let possible_constructor = (scope, ty) => {
+  let unless_builtin = schema =>
+    switch (Option.bind(Ctx.result_head_name_of(schema), ~f=TyVar.site)) {
+    | Some(Builtin) => false
+    | Some(Binder(_))
+    | None => true
+    };
+  switch (MatchedTyp.head(scope, ty).term) {
+  | Atom(_)
+  | List(_)
+  | Prod(_) => ((_, schema) => unless_builtin(schema))
+  | Sum(entries) when !ConstructorMap.has_bad_entry(entries) => (
+      (name, schema) =>
+        unless_builtin(schema)
+        || Option.is_some(ConstructorMap.get_entry(name, entries))
+    )
+  /* Any other type is left to statics, which is always right and only costs
+     more: an arrow may take a bare constructor, an unknown accepts any. */
+  | _ => ((_, _) => true)
+  };
+};
+
 let bound_constructors =
-    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+  let possible = possible_constructor(position.scope, ty);
   List.filter_map(
     ~f=
       fun
       | Ctx.ConstructorEntry({ typ, name, _ })
-          when ctr_fits(position, name, ty) =>
+          when possible(name, typ) && ctr_fits(position, name, ty) =>
         Some({
           content: name,
           strategy: position.wrap(FromCtx(typ)),
@@ -142,9 +172,11 @@ let bound_constructors =
       | ConstructorEntry(_)
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
+};
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
 let bound_aps =
@@ -168,40 +200,61 @@ let bound_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
 
 /* `C(` is suggested only when applying `C` is what yields the expected type:
    where `C` already fits unapplied, it is suggested as it is. */
+let applied_result = (position: ctr_position, name, ty) => {
+  let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
+  let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
+  switch (typ.term) {
+  | Arrow(_, ty_out)
+      when
+        List.is_empty(marks)
+        && Typ.is_consistent(position.scope, ty, ty_out)
+        && !ctr_fits(position, name, ty) =>
+    Some(ty_out)
+  /* A constructor's type is an arrow exactly when it takes an
+     argument, so any other has nothing to be applied to. */
+  | _ => None
+  };
+};
+
+/* Expose the filter and the unpruned statics checks to the soundness law. */
+module For_testing = {
+  let possible_constructor = possible_constructor;
+  let accepts = (~pattern, scope, name, ty) => {
+    let position = pattern ? pat_position(scope) : exp_position(scope);
+    ctr_fits(position, name, ty)
+    || Option.is_some(applied_result(position, name, ty));
+  };
+};
+
 let bound_constructor_aps =
-    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+  let possible = possible_constructor(position.scope, ty);
   List.filter_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry({ name, _ }) => {
-          let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
-          let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
-          switch (typ.term) {
-          | Arrow(_, ty_out)
-              when
-                List.is_empty(marks)
-                && Typ.is_consistent(position.scope, ty, ty_out)
-                && !ctr_fits(position, name, ty) =>
-            Some({
+      | Ctx.ConstructorEntry({ name, typ, _ }) when possible(name, typ) => {
+          Option.map(applied_result(position, name, ty), ~f=ty_out =>
+            {
               content: name ++ "(",
               strategy: position.wrap(FromCtxAp(ty_out)),
-            })
-          /* A constructor's type is an arrow exactly when it takes an
-             argument, so any other has nothing to be applied to. */
-          | _ => None
-          };
+            }
+          );
         }
+      | ConstructorEntry(_)
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
+};
 
 /* Suggest qualified module member access: for variables with labeled tuple
  * (module) types, suggest Name.label for fields consistent with the expected
@@ -232,7 +285,6 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => []
@@ -255,6 +307,7 @@ let bound_qualified =
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -291,6 +344,7 @@ let bound_qualified_aps =
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -329,19 +383,17 @@ let bound_types =
         }
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
 };
 
-/* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries several times (some 7 passes in suggest_variable, up to
- * some 33 in lookahead, for Bool), comparing types on each. With a prefix,
+/* NOTE(perf): direct and look_ahead each iterate
+ * over ctx.entries several times (some 7 passes in direct, up to
+ * some 33 in look_ahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
-let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = suggestible(~prefix, ctx);
+let direct = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -365,6 +417,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -393,22 +446,19 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
  *
  */
 
-let suggest_lookahead_variable =
-    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+let look_ahead = (~prefix, ~scope, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
   };
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = suggestible(~prefix, ctx);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
-       suggest_variable; a comparison is not. */
+       direct; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (scope_intro, suggestible(~prefix, scope_intro));
+    /* Implicit type binders do not shadow any expression names. */
+    let intro = (scope_intro, ctx);
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
       @ bound_qualified(~scope, ty, ctx)
@@ -462,8 +512,16 @@ let suggest_lookahead_variable =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
   };
+};
+
+let suggest_variable = (~lookahead=false, ~prefix=?, ci: Info.t) => {
+  let scope = Info.ctx_of(ci);
+  let ctx = suggestible(~prefix, scope);
+  let names = direct(~prefix, ~scope, ctx, ci);
+  lookahead ? names @ look_ahead(~prefix, ~scope, ctx, ci) : names;
 };
