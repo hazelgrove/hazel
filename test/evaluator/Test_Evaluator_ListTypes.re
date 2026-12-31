@@ -398,9 +398,6 @@ let keeps_type = (src: string): bool => {
     | [] when is_unsettled(value) => fail("a list has no type yet")
     | [] =>
       switch (value.term, Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
-      /* Stuck on an operand whose cast failed. That operand has the meet of
-         its casts for a type, so it can disagree with the other one. */
-      | (Cons(_) | ListConcat(_), _) => true
       | (_, Some(value_ty))
           when Typ.is_more_precise(Ctx.empty, value_ty, ty) =>
         true
@@ -486,7 +483,8 @@ let keeps_law = (src: string): bool => {
         QCheck_Util.show_core_exp(e),
         src,
       )
-    | [] when fuel == 0 => true
+    | [] when fuel == 0 =>
+      QCheck.Test.fail_reportf("keeps_law exceeded the step limit: %s", src)
     | [] =>
       switch (
         EvaluatorStep.get_status(
@@ -499,7 +497,11 @@ let keeps_law = (src: string): bool => {
       | AvailableSteps([step, ..._]) =>
         switch (EvaluatorStep.take_step(step)) {
         | Some(e) => go(~fuel=fuel - 1, e)
-        | None => true
+        | None =>
+          QCheck.Test.fail_reportf(
+            "keeps_law could not take an offered step: %s",
+            src,
+          )
         }
       | AvailableSteps([]) => true
       }
@@ -507,7 +509,8 @@ let keeps_law = (src: string): bool => {
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
   | [] =>
-    go(~fuel=60, elab) && go(~fuel=0, Test_Evaluator_Prelude.evaluate(elab))
+    go(~fuel=1000, elab)
+    && go(~fuel=1000, Test_Evaluator_Prelude.evaluate(elab))
   };
 };
 
@@ -1033,6 +1036,34 @@ let element_type = source(rs => print_ty(random_ty(rs)));
 let types_and_value =
   QCheck.make(constructed, ~print=((types, src)) => types ++ src);
 
+/* Filling opposite holes in a pair agrees with one complete cast at equality and on the next cast. */
+let complementary_casts = ((a, b, other)) => {
+  let pair = (x, y) => "(" ++ x ++ ", " ++ y ++ ")";
+  let check = (first, second, probe) => {
+    let direct = empty(pair(a, b));
+    let split =
+      Printf.sprintf("let xs : ? = %s in (xs : [%s])", empty(first), second);
+    /* Bind the finished list before asking for another cast. Adjacent
+       casts can coalesce before either one has been applied. */
+    let use = (xs, body) =>
+      Printf.sprintf("let ys : ? = %s in %s", xs, body);
+    let cast = xs => use(xs, "ys : [" ++ probe ++ "]");
+    let equal = xs =>
+      compares(use(xs, "ys == (" ++ empty(probe) ++ " : ?)"));
+    Bool.equal(equal(direct), equal(split))
+    && gives_the_same((direct, split))
+    && gives_the_same((cast(direct), cast(split)))
+    || QCheck.Test.fail_reportf(
+         "complementary_casts: %s then %s against %s",
+         first,
+         second,
+         probe,
+       );
+  };
+  check(pair(a, "?"), pair("?", b), pair(other, b))
+  && check(pair("?", b), pair(a, "?"), pair(a, other));
+};
+
 let law = QuickAndSlow.law;
 
 let cast_result = ((expected, src)) =>
@@ -1091,10 +1122,6 @@ let tests = (
         check("[] == []", "(([] : [Int -> Int]) : ?) == (([] : [?]) : ?)");
         check("false", "let xs = [] in xs == [1]");
         check("[] == []", "(([] : [(?=Int)]) : ?) == (([] : [(a=Int)]) : ?)");
-        check(
-          "[] : [(String, Bool)]",
-          "let xs : [(?, Bool)] = ([] : [(Int, ?)]) in (xs : ?) : [(String, Bool)]",
-        );
         check("true", "(([] : [Int]) : ?) == (([] : [?]) : ?)");
         check("[] == []", "(([] : [Int]) : ?) == (([] : [Bool]) : ?)");
         check("[] == [1]", "(([] : [Bool]) : ?) == (([1] : [?]) : ?)");
@@ -1302,6 +1329,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
   ]
   @ List.concat([
+      law(
+        ~quick=3,
+        ~count=200,
+        "complementary_casts",
+        QCheck.triple(element_type, element_type, element_type),
+        complementary_casts,
+      ),
       law(
         ~quick=4,
         ~count=30,
