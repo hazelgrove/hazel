@@ -411,7 +411,10 @@ let send_message =
       editor,
       schedule_action,
     )
-  | _ => start_send(message, chat_id, model, editor, schedule_action)
+  | User
+  | Agent(_)
+  | ToolResult(_)
+  | System(_) => start_send(message, chat_id, model, editor, schedule_action)
   };
 
 /** Phase 2 of a send (DispatchSend): context refresh + payload + request. */
