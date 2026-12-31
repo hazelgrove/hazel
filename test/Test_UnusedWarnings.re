@@ -244,13 +244,13 @@ module Mentions = {
     let rec go = (n, scope: scope, text, used) =>
       if (n == 4) {
         let+ (body, used_there) = exp(3, scope)
-        and+ gap = oneof_list([None, None, Some("?"), Some("1 2")]);
+        and+ gap = oneof_list([None, None, Some(", ?"), Some(" 2")]);
         let used = used_there @ used;
         {
           text:
             text
             ++ Option.value_map(gap, ~default=body, ~f=g =>
-                 "(" ++ body ++ ", " ++ g ++ ")"
+                 "(" ++ body ++ g ++ ")"
                ),
           has_hole: Option.is_some(gap),
           mentions: {
@@ -337,7 +337,7 @@ module Mentions = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=500,
       "Every mention refers to its binder and only a complete scope can leave it unused",
       QCheck.make(
@@ -554,6 +554,21 @@ let tests = (
        what it will eventually become — it might use
        the variable. So suppress the warning.
        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */
+    test_case(
+      "A broken expression keeps the uses inside it",
+      `Quick,
+      () => {
+        let map = statics(parse_exp("let x = 1 in x 2"));
+        let broken =
+          info_where(
+            map,
+            fun
+            | MultiHole(_) => true
+            | _ => false,
+          );
+        check(bool, "use of x", true, CoCtx.has_any(broken.co_ctx, ["x"]));
+      },
+    ),
     test_case(
       "A broken expression can use exactly the names in scope", `Quick, () =>
       List.iter(

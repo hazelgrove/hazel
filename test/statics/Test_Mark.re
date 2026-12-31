@@ -36,6 +36,7 @@ let ordered = (): list(Mark.t) => [
     name: "a",
     called: "b",
   }),
+  TypWantPath,
   TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),
@@ -162,9 +163,9 @@ let highest_tests = [
 
 /* A higher-priority message such as Redundant cannot hide broken
    syntax in the Problems panel, whichever mark comes first. */
-let syntax_survives_another_mark = (a, b) => {
+let syntax_survives_another_mark = (before, last) => {
   let syntax = Mark.is_syntax_error;
-  Bool.equal(syntax([a, b]), syntax([a]) || syntax([b]));
+  Bool.equal(syntax(before @ [last]), syntax(before) || syntax([last]));
 };
 
 let syntax_error_tests = [
@@ -186,13 +187,19 @@ let syntax_error_tests = [
     `Quick,
     () => {
       let marks = ordered();
-      List.iter(marks, ~f=a =>
-        List.iter(marks, ~f=b =>
-          if (!syntax_survives_another_mark(a, b)) {
+      let prefixes =
+        List.concat_map(marks, ~f=a =>
+          [[a], ...List.map(marks, ~f=b => [a, b])]
+        );
+      List.iter(prefixes, ~f=before =>
+        List.iter(marks, ~f=last =>
+          if (!syntax_survives_another_mark(before, last)) {
             failf(
-              "syntax_survives_another_mark: %s and %s",
-              Mark.show(a),
-              Mark.show(b),
+              "syntax_survives_another_mark: %s",
+              String.concat(
+                ~sep=", ",
+                List.map(before @ [last], ~f=Mark.show),
+              ),
             );
           }
         )

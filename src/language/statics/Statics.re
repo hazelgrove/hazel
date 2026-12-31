@@ -8964,9 +8964,8 @@ and utpat_to_info_map =
      among them is marked, as duplicate pattern variables are. */
   let ids = IdTagged.(own_ids(ids(utpat)));
   let term = IdTagged.term_of(utpat);
-  let status_for_node =
-      (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
-    switch (utpat.term) {
+  let status_for_node = (): (list(Mark.t), option(Message.ok_tpat)) =>
+    switch (term) {
     /* The inner binder supplies the message when it has one. */
     | Parens(_) => ([], Some(Message.Default))
     | EmptyHole => ([], Some(Message.Empty))
@@ -9056,7 +9055,7 @@ and utpat_to_info_map =
   let add = (~co_ctx, ~inner_message=None, m) => {
     let (marks, message) =
       List.is_empty(definition_marks)
-        ? status_for_node(utpat) : (definition_marks, None);
+        ? status_for_node() : (definition_marks, None);
     let info: Info.tpat = {
       cls: Cls.TPat(TPat.cls_of_term(utpat.term)),
       ancestors,

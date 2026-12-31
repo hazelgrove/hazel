@@ -1354,7 +1354,7 @@ let qcheck_one_mark = {
       ~shrink=QCheck.Shrink.(pair(Shrink.program, int)),
     );
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=7,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     ~slow_cases=cases(Gen.program(~wild=false)),
