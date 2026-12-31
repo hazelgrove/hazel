@@ -570,9 +570,34 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
+
+(* A call-argument entry that contains a path literal (directly or inside a
+   nested tuple). Kept disjoint from tupTypeEntry so ordinary tuple/list/type
+   instantiation positions never accept literals while nested tuple arguments
+   such as G((A, 1), h) remain unambiguous in LR(1). *)
+pathLiteralTuple:
+    | OPEN_PAREN; hd = pathLiteralEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: ts)) }
+    | OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = pathLiteralTail; CLOSE_PAREN { ParenTyp(TupleType(hd :: ts)) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = pathLiteralArg; CLOSE_PAREN { TupleType([TupLabelType(typ_label(l), t)]) }
+
+pathLiteralTail:
+    | lit = pathLiteralEntry { [lit] }
+    | lit = pathLiteralEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry) { lit :: ts }
+    | t = tupTypeEntry; COMMA; ts = pathLiteralTail { t :: ts }
+
+pathLiteralArg:
+    | l = pathLiteral { l }
+    | t = pathLiteralTuple { t }
+    | OPEN_PAREN; t = pathLiteralTuple; CLOSE_PAREN { ParenTyp(t) }
+
+pathLiteralEntry:
+    | t = pathLiteralArg { t }
+    | l = label; SINGLE_EQUAL; t = pathLiteralArg { TupLabelType(typ_label(l), t) }
+
+pathArgEntry:
+    | t = tupTypeEntry { t }
+    | t = pathLiteralEntry { t }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -661,9 +686,11 @@ typ_proj:
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)
 %inline pathOrType:
-    | a = typArgs { a }
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
+    | t = typ { t }
+    | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
+    | t = pathLiteralArg { t }
+    | l = label; SINGLE_EQUAL; t = pathLiteralArg { TupleType([TupLabelType(typ_label(l), t)]) }
+    | hd = pathArgEntry; COMMA; ts = separated_nonempty_list(COMMA, pathArgEntry) { TypTuple(hd :: ts) }
 
 pathLiteral:
     | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }

@@ -1737,6 +1737,15 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ["x : A()", "x : A -> B()", "let x : A() = 1 in 2"],
         ),
         gives_up_on_each_test(
+          "a literal outside a call argument in type position",
+          [
+            "let x : (1, Int) = ? in x",
+            "let x : (a=1, Int) = ? in x",
+            "let x : [1, Int] = ? in x",
+            "f@<1, Int>",
+          ],
+        ),
+        gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
           [
             "x : poly t -> t + 1",
