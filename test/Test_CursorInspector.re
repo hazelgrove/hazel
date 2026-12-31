@@ -1352,6 +1352,24 @@ let same_error = (~set_summary, observed) => {
   check(int, "different editor", 3, writes());
 };
 
+let delimiters = (~set_summary, observed) => {
+  let (send, draw, _) = cursor_page(set_summary);
+  send(Edit(Paste("(1, 2)")));
+  ignore(draw());
+  let expect = (move, token, count) => {
+    send(Edit(Move(move)));
+    let summary = draw();
+    check(
+      triple(int, int, string),
+      token,
+      (count, count, token ++ ", " ++ summary),
+      observed(),
+    );
+  };
+  expect(Start, "(", 1);
+  expect(End, ")", 2);
+};
+
 /* Every gap between keys can be a display boundary. Always display the last key. */
 let rec displays = keys =>
   switch (keys) {
@@ -1451,6 +1469,7 @@ let tests = (
       `Quick,
       display_boundaries,
     ),
+    test_case("both ends of one tile", `Quick, () => with_status(delimiters)),
     test_case("equal errors on different terms", `Quick, () =>
       with_status(same_error)
     ),

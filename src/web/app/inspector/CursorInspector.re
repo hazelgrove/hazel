@@ -31,11 +31,26 @@ let write_status = message => {
   );
 };
 
+/* A tile can span several tokens. At a sibling we face its near
+   edge, while inside a parent the zipper knows the adjacent shard. */
+let indicated_token = (cursor: Cursor.cursor(_)) => {
+  open Haz3lcore;
+  open Util.OptUtil.Syntax;
+  let* editor = cursor.editor;
+  let z = editor.state.zipper;
+  let* { piece, side, relation } = Indicated.for_decoration(z);
+  switch (relation, side) {
+  | (Sibling, Left) => Piece.token_of(Piece.r_shard_of(piece))
+  | (Sibling, Right) => Piece.token_of(Piece.l_shard_of(piece))
+  | (Parent, Left | Right) => Zipper.neighbor_token(side, z)
+  };
+};
+
 /* innerText preserves the gaps between flex items and skips hidden content.
    Read it with the other layout reads, only on navigation. */
-let status_text = piece => {
+let status_text = cursor => {
   open Js_of_ocaml;
-  let token = Option.bind(piece, ~f=Haz3lcore.Piece.token_of);
+  let token = indicated_token(cursor);
   let summary =
     Util.JsUtil.get_elem_by_id_opt("cursor-inspector")
     |> Option.map(~f=el => Js.to_string(el##.innerText));
@@ -49,7 +64,7 @@ let announcer = () => {
   let last = ref(None: option(_));
   let announce = (~editor_key, cursor: Cursor.cursor(_), ()) => {
     let id = Cursor.indicated_id(cursor);
-    let text = status_text(cursor.indicated_piece);
+    let text = status_text(cursor);
     () =>
       switch (last^) {
       | Some((key, term, message))
