@@ -563,6 +563,13 @@ let refuses_components = (model, all: Export.all) => {
     )
     |> ScratchMode.Model.sexp_of_persistent
     |> Sexplib.Sexp.to_string;
+  let invalid_selection = (read, write, data, select) =>
+    data
+    |> Sexplib.Sexp.of_string
+    |> read
+    |> select
+    |> write
+    |> Sexplib.Sexp.to_string;
   let config = configuration => (
     "configuration",
     {
@@ -619,6 +626,44 @@ let refuses_components = (model, all: Export.all) => {
         {
           ...all,
           scratch: slides(["A", "A"]),
+        },
+      ),
+      (
+        "unknown lesson",
+        {
+          ...all,
+          tutorial:
+            TutorialsMode.Store.(
+              invalid_selection(
+                exercise_export_of_sexp,
+                sexp_of_exercise_export,
+                all.tutorial,
+                data =>
+                {
+                  ...data,
+                  cur_exercise: Haz3lcore.Id.invalid,
+                }
+              )
+            ),
+        },
+      ),
+      (
+        "unknown exercise",
+        {
+          ...all,
+          exercise:
+            ExercisesMode.Store.(
+              invalid_selection(
+                exercise_export_of_sexp,
+                sexp_of_exercise_export,
+                all.exercise,
+                data =>
+                {
+                  ...data,
+                  cur_exercise: Haz3lcore.Id.invalid,
+                }
+              )
+            ),
         },
       ),
       config(cut(all.configuration)),
@@ -734,6 +779,8 @@ let set_store = ((program, config)) => {
   HazelDB.kv_clear();
   Log.DB.clear_and(() => ());
   Editors.StoreMode.save(Scratch);
+  ExercisesMode.StoreExerciseKey.save(Haz3lcore.Id.invalid);
+  TutorialsMode.StoreTutorialKey.save(Haz3lcore.Id.invalid);
   let but =
     QuickAndSlow.is_quick_run
       ? [] : [List.hd_exn(TutorialSettings.lessons).id];

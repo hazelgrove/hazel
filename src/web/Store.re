@@ -47,17 +47,16 @@ let check_selection = ((current, slides) as saved) => {
   saved;
 };
 
-/* Resolve and prepare every item before saving even the selection. */
+let resolve_item = (~items, ~id, key) =>
+  List.find_exn(items, ~f=item => Haz3lcore.Id.equal(id(item), key));
+
+/* A partial file can omit the selected item's program, but the item must
+   still be one that the mode can open. */
 let prepare_items = (~items, ~id, ~prepare, ~save_selection, current, data) => {
+  let resolve = resolve_item(~items, ~id);
+  ignore(resolve(current));
   let writes =
-    List.map(
-      data,
-      ~f=((key, value)) => {
-        let item =
-          List.find_exn(items, ~f=item => Haz3lcore.Id.equal(id(item), key));
-        prepare(item, value);
-      },
-    );
+    List.map(data, ~f=((key, value)) => prepare(resolve(key), value));
   () => {
     save_selection(current);
     List.iter(writes, ~f=write => write());

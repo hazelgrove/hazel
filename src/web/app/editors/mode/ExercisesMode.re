@@ -182,6 +182,13 @@ module StoreExerciseKey =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
+    let t_of_sexp = sexp =>
+      Store.resolve_item(
+        ~items=ExerciseSettings.exercises,
+        ~id=Exercise.id_of,
+        t_of_sexp(sexp),
+      )
+      |> Exercise.id_of;
     let default = () =>
       List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;

@@ -15,6 +15,8 @@ let key_to_string: key => string;
 let off_screen_unsaved:
   (~from: (int, list('a)), (int, list('a))) => list('a);
 let check_selection: ((int, list('a))) => (int, list('a));
+let resolve_item:
+  (~items: list('a), ~id: 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => 'a;
 let prepare_items:
   (
     ~items: list('a),

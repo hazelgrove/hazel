@@ -94,6 +94,17 @@ module StoreTutorialKey =
   Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
+    let t_of_sexp = sexp => {
+      let key = t_of_sexp(sexp);
+      ignore(
+        Store.resolve_item(
+          ~items=TutorialSettings.lessons,
+          ~id=(lesson: TutorialText.lesson) => lesson.id,
+          key,
+        ),
+      );
+      key;
+    };
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () => List.hd_exn(TutorialSettings.lessons).id;
     let key = Store.CurrentTutorial;
