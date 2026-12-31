@@ -1062,43 +1062,40 @@ let equality_with =
     /* Before name resolution a call is still a TypParamAp. Read
        just this receiver as a call. Its arguments pass through
        receiver again, except for @<...> and the type of a view. */
-    let rec as_call = (p: Typ.t): Typ.t =>
+    let as_call = (p: Typ.t): Typ.t =>
       switch (p.term) {
       | TypParamAp(f, arg) => {
           ...p,
           term: Path(Call(f, arg)),
         }
-      | Parens(x) => {
-          ...p,
-          term: Parens(as_call(x)),
-        }
-      | Projector(data, x) => {
-          ...p,
-          term: Projector(data, as_call(x)),
-        }
+      /* Only the parser's application can stand for an unresolved call. */
       | _ => p
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
       switch (p.term, q.term) {
-      | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
+      /* Syntactic comparison checks the wrapper annotations as well. */
+      | _ when !exp_alpha && !type_alpha => typ'(p, q)
+      | (Parens(x), _) when ignore_parens => receiver(x, q)
+      | (_, Parens(y)) when ignore_parens => receiver(p, y)
+      | (Projector(_, x), _) when ignore_projectors => receiver(x, q)
+      | (_, Projector(_, y)) when ignore_projectors => receiver(p, y)
+      | (Parens(x), Parens(y)) => receiver(x, y)
+      | (Projector(d, x), Projector(e, y)) => d == e && receiver(x, y)
+      | (Prod(xs), Prod(ys)) =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
-      | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
-        List.equal(receiver, xs, ys)
+      | (TypTuple(xs), TypTuple(ys)) => List.equal(receiver, xs, ys)
       | _ =>
         /* In syntactic comparisons both correspondences are identities.
            Do not rebuild the value correspondence for every path on
            every name of a type when checking for evaluation reuse. */
-        if ((exp_alpha || type_alpha)
-            && TypWalk.is_name(p)
-            && TypWalk.is_name(q)) {
+        if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
           let names =
             List.map(alphas_exp, ~f=((x, y)) =>
               (TyVar.of_written(x), TyVar.of_written(y))
             );
           typ_among(TypWalk.visits(), alphas_exp, names, p, q);
         } else {
-          exp_alpha || type_alpha
-            ? typ'(as_call(p), as_call(q)) : typ'(p, q);
+          typ'(as_call(p), as_call(q));
         }
       };
     let under = (bound, t1, t2) =>

@@ -43,6 +43,8 @@ let tests = (
           "module F(N)= (x:f(g(N)).T) in F",
         );
         compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(true, "fun a -> (x:F((a,a)).T)", "fun b -> (x:F((b,b)).T)");
+        compare(false, "fun a -> (x:F((a,a)).T)", "fun b -> (x:F((a,a)).T)");
         compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
         compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
         compare(
