@@ -507,7 +507,8 @@ let hole_alias = (~globals, ~ctx, ty) => {
           [text(" = "), view_definition(~globals, ~ctx, name, body)],
         ),
       ]
-    | _ => []
+    | Some(Singleton(_) | Abstract | Called(_))
+    | None => []
     }
   | None => []
   };
