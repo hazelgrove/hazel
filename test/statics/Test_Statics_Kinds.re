@@ -411,8 +411,9 @@ module Gen = {
     };
   };
 
-  /* `rec R -> abs a -> R` or `R(a) = R`: of its kind there is only known what
-     it is written with, and the rest is unknown. */
+  /* A loop at the name itself, as in type T = abs a -> T, is marked
+     there and reads ?. A parameter list has its own mark, leaving the
+     name its written kind. An inner rec R -> R has its own binder too. */
   let loop = (name, rs): decl => {
     let (params, abs) = (
       params(int_bound(2, rs), rs),
@@ -420,11 +421,14 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
+    let direct = bool(rs);
     {
       name,
       params,
-      def: bool(rs) ? under(Var(name)) : Rec("R", under(Var("R"))),
-      kind: arrows(params, arrows(abs, Unknown)),
+      def: direct ? under(Var(name)) : Rec("R", under(Var("R"))),
+      kind:
+        direct && List.is_empty(params)
+          ? Unknown : arrows(params, arrows(abs, Unknown)),
     };
   };
 
@@ -909,6 +913,14 @@ let recorded = (m: Statics.Map.t): list((string, TypKind.t)) =>
       })
         when !List.mem(['R', 'S'], name.[0], ~equal=Char.equal) => [
         (name, kind),
+        ...kinds,
+      ]
+    | InfoTPat({
+        user_term: { term: Var(_), _ },
+        marks: [TypOnlyItself(name)],
+        _,
+      }) => [
+        (name, TypKind.Unknown),
         ...kinds,
       ]
     /* Only the names of declarations are sought. */
