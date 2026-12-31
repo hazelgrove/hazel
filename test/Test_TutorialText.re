@@ -603,40 +603,54 @@ let jump_destinations = (~instructor_mode, ~marked, ()) => {
 
 /* The report remains visible. A link selects and moves to the test. */
 let report_link = (selector, ~instructor_mode, ~marked, ()) => {
-  let page = lesson_page(~instructor_mode, ~marked, ~code="1", ());
+  let page =
+    lesson_page(~instructor_mode, ~marked, ~code="test false end; 42", ());
   let model = current(page);
   let results =
     Option.value_exn(
       EvalResult.Model.test_results(model.cells.hidden_tests.result),
     );
-  let id = fst(List.hd_exn(results.test_map));
   let sent = ref([]);
   let inject_global = action => {
     sent := [action, ...sent^];
     Ui_effect.Ignore;
   };
   let nodes = render(~inject_global, page);
-  switch (Test_LineNumbers.select(selector, nodes)) {
-  | [Element(el) as row] =>
-    if (instructor_mode) {
-      H.User_actions.click_on(row);
-      switch (sent^) {
-      | [JumpToTile(tile) as action] when Haz3lcore.Id.equal(tile, id) =>
-        check_jump(page, HiddenTests, id, action)
-      /* A click must send exactly one jump and no other action. */
-      | _ => fail("the link did not request the test tile")
+  /* The implementation test runs before the hidden test in the stitched term. */
+  let targets = [
+    (Tutorial.YourImpl, !marked),
+    (Tutorial.HiddenTests, instructor_mode),
+  ];
+  let rows = Test_LineNumbers.select(selector, nodes);
+  check(int, selector, 2, List.length(rows));
+  List.iter2_exn(
+    List.zip_exn(targets, results.test_map),
+    rows,
+    ~f=(((pos, visible), (id, _)), row) => {
+      sent := [];
+      switch (row) {
+      | Element(el) =>
+        if (visible) {
+          H.User_actions.click_on(row);
+          switch (sent^) {
+          | [JumpToTile(tile) as action] when Haz3lcore.Id.equal(tile, id) =>
+            check_jump(page, pos, id, action)
+          /* A click must send exactly one jump and no other action. */
+          | _ => fail("the link did not request the test tile")
+          };
+        } else {
+          check(
+            bool,
+            "no link to a hidden editor",
+            true,
+            List.is_empty(el.handlers),
+          );
+        }
+      /* Only an element can carry the click handler under test. */
+      | _ => fail("expected an element for " ++ selector)
       };
-    } else {
-      check(
-        bool,
-        "no link to hidden tests",
-        true,
-        List.is_empty(el.handlers),
-      );
-    }
-  /* One test must render exactly one element to inspect for a handler. */
-  | _ => fail("expected one " ++ selector)
-  };
+    },
+  );
 };
 
 let visibility_tests =
