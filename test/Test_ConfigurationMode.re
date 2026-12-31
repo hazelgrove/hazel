@@ -546,14 +546,18 @@ let editor_update = (a, m) => {
     model;
 };
 
-let background_worker = (~navigate=false, model, ct, segment) => {
+let background_worker = (~navigate=false, ~undo=false, model, ct, segment) => {
   let m = ref(model);
   let current = CM.Model.get_current_slide(m^) |> snd;
   let rec send = a => {
     m :=
       CM.Update.update(
         ~schedule_action=send,
-        ~schedule_global=_ => (),
+        ~schedule_global=
+          _ =>
+            if (undo) {
+              fail("applied undone settings");
+            },
         ~settings={
           ...Web.Settings.Model.init,
           core: Language.CoreSettings.on,
@@ -564,6 +568,9 @@ let background_worker = (~navigate=false, model, ct, segment) => {
         model;
   };
   send(AgentAction(ct, LoadSegmentIntoEditor(segment)));
+  if (undo) {
+    m := model;
+  };
   if (navigate) {
     ignore(editor_update(ShowConfig(ct), Config(m^)));
   };
@@ -597,18 +604,24 @@ let hidden_colors = () => {
   );
 };
 
-let background_result = () => {
+let background_result = (~undo, ()) => {
   let segment =
     Parser.to_zipper(~root=Exp, "test true end")
     |> Option.value_exn
     |> Zipper.zip;
   let model =
-    background_worker(~navigate=true, config_model(), Shortcuts, segment);
+    background_worker(
+      ~navigate=!undo,
+      ~undo,
+      config_model(),
+      Shortcuts,
+      segment,
+    );
   let ed = CM.Model.get_slide(Shortcuts, model).editor;
   check(
     bool,
-    "result reached Shortcuts",
-    true,
+    "only the live result reached Shortcuts",
+    !undo,
     Web.AgentSend.eval_settled(ed.result),
   );
 };
@@ -775,7 +788,16 @@ let tests = [
       test_case("reply after mode change", `Quick, reply_after_mode_change),
       test_case("hidden Colors repaints", `Slow, hidden_colors),
       test_case("title after undo", `Quick, undo_title),
-      test_case("worker result follows its slide", `Quick, background_result),
+      test_case(
+        "worker result follows its slide",
+        `Quick,
+        background_result(~undo=false),
+      ),
+      test_case(
+        "undo before shortcuts arrive",
+        `Quick,
+        background_result(~undo=true),
+      ),
       test_case("background edit is checked", `Quick, background_edit),
       test_case(
         "agent is available in Configuration",

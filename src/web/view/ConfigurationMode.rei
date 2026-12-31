@@ -64,7 +64,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Model.config_type, EvalResult.Update.t)
+    | SlideResult(Model.config_type, Util.Id.t, EvalResult.Update.t)
     | AgentAction(Model.config_type, Agent.Update.Action.t)
     | SwitchConfig(int)
     | ResetCurrent

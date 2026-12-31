@@ -60,6 +60,7 @@ let calculate_slide =
       ~queue_worker=Some(value => batch := [(key, value), ...batch^]),
       editor,
     );
+  let dispatch = dispatch(editor.result.evaluation_id);
   request(
     batch^,
     ~pos_of_key=Fun.id,

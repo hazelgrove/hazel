@@ -546,7 +546,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Util.Id.t, EvalResult.Update.t)
+    | SlideResult(Util.Id.t, Util.Id.t, EvalResult.Update.t)
     | RefreshStatics
     | AgentAction(Id.t, Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
@@ -691,7 +691,8 @@ module Update = {
   let calculate_slide = (~schedule_action, id) =>
     EvalRequest.calculate_slide(
       ~key=Id.to_string(id),
-      ~dispatch=a => schedule_action(SlideResult(id, a)),
+      ~dispatch=
+        (version, a) => schedule_action(SlideResult(id, version, a)),
       ~ana=?None,
     );
 
@@ -711,10 +712,16 @@ module Update = {
           String.equal(key, Id.to_string(sp.id))
         )
       );
-    let update_code = (i, f) => {
+    let update_code = (~version=?, i, f) => {
       let sp = List.nth_exn(model.scratchpads, i);
       switch (sp.kind) {
       | Drv(_) => model |> return_quiet
+      | Code(code)
+          when
+            Option.exists(version, ~f=v =>
+              !Id.equal(v, code.editor.result.evaluation_id)
+            ) =>
+        return_quiet(model)
       | Code(code) =>
         let* code = f(code);
         {
@@ -735,12 +742,12 @@ module Update = {
       !Id.equal(id, List.nth_exn(model.scratchpads, model.current).id);
     let calculate = id =>
       calculate_slide(~schedule_action, id, ~statics_mode=StaticsMode.Normal);
-    let on_slide = (id, f) =>
+    let on_slide = (~version=?, id, f) =>
       switch (Model.index_of_id(id, model)) {
       | None => model |> return_quiet
       | Some(i) when List.nth_exn(model.scratchpads, i).dormant =>
         model |> return_quiet
-      | Some(i) => update_code(i, f)
+      | Some(i) => update_code(~version?, i, f)
       };
     let update_cell = (a, code: Scratchpad.code) => {
       let* editor = CellEditor.Update.update(~settings, a, code.editor);
@@ -751,8 +758,9 @@ module Update = {
     };
     switch (action) {
     | CellAction(a) => update_code(model.current, update_cell(a))
-    | SlideResult(id, a) =>
+    | SlideResult(id, version, a) =>
       on_slide(
+        ~version,
         id,
         AgentSlide.result(
           ~settings,

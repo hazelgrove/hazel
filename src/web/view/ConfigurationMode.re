@@ -524,7 +524,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
-    | SlideResult(Model.config_type, EvalResult.Update.t)
+    | SlideResult(Model.config_type, Util.Id.t, EvalResult.Update.t)
     /* Routed by slide rather than to the current one: agent replies arrive
        asynchronously, possibly after you switched slides. */
     | AgentAction(Model.config_type, Agent.Update.Action.t)
@@ -535,7 +535,9 @@ module Update = {
   let calculate_slide = (~schedule_action, config_type) =>
     EvalRequest.calculate_slide(
       ~key=Model.persistence_key(config_type),
-      ~dispatch=a => schedule_action(SlideResult(config_type, a)),
+      ~dispatch=
+        (version, a) =>
+          schedule_action(SlideResult(config_type, version, a)),
       ~ana=?Model.expected_type(config_type),
     );
 
@@ -585,7 +587,15 @@ module Update = {
           Model.get_current_config(model) |> snd,
         );
       Model.put_current_editor(editor, model);
-    | SlideResult(ct, a) => update_result(ct, a)
+    | SlideResult(ct, version, a) =>
+      if (Util.Id.equal(
+            version,
+            Model.get_slide(ct, model).editor.result.evaluation_id,
+          )) {
+        update_result(ct, a);
+      } else {
+        return_quiet(model);
+      }
     | AgentAction(ct, _) when AgentStore.dormant(model, ct) =>
       return_quiet(model)
     | AgentAction(ct, a) =>

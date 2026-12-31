@@ -9,7 +9,7 @@ let request:
 let calculate_slide:
   (
     ~key: string,
-    ~dispatch: EvalResult.Update.t => unit,
+    ~dispatch: (Util.Id.t, EvalResult.Update.t) => unit,
     ~settings: Language.CoreSettings.t,
     ~autoprobe_mode: Haz3lcore.AutoProbe.t,
     ~is_edited: bool,

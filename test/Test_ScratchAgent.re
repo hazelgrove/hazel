@@ -217,7 +217,7 @@ let finish_worker = () => {
   );
 };
 
-let hidden_results = () => {
+let hidden_results = (~undo, ()) => {
   let model = ref(scratch_model());
   let asker = List.hd_exn(model^.scratchpads);
   model := update(SwitchSlide(1), model^);
@@ -239,15 +239,39 @@ let hidden_results = () => {
     Haz3lcore.Parser.to_zipper(~root=Exp, "test true end")
     |> Option.value_exn
     |> Haz3lcore.Zipper.zip;
+  if (undo) {
+    let prior =
+      Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 2")
+      |> Option.value_exn
+      |> Haz3lcore.Zipper.zip;
+    send(AgentAction(asker.id, LoadSegmentIntoEditor(prior)));
+    finish_worker();
+  };
+  let before = model^;
   send(AgentAction(asker.id, LoadSegmentIntoEditor(segment)));
-  send(AddSlide);
+  if (undo) {
+    model := before;
+  } else {
+    send(AddSlide);
+  };
   finish_worker();
+  if (undo) {
+    check(
+      bool,
+      "restored slide unchanged",
+      true,
+      phys_equal(
+        List.hd_exn(before.scratchpads),
+        List.hd_exn(model^.scratchpads),
+      ),
+    );
+  };
   switch (List.hd_exn(model^.scratchpads).kind) {
   | Code({ editor, _ }) =>
     check(
       option(int),
       "test count before switching back",
-      Some(1),
+      undo ? Some(0) : Some(1),
       Option.map(Web.EvalResult.Model.test_results(editor.result), ~f=r =>
         r.total
       ),
@@ -279,7 +303,12 @@ let dormant_reply = () => {
 let tests = (
   "ScratchMode.agent",
   [
-    test_case("hidden test results", `Quick, hidden_results),
+    test_case("hidden test results", `Quick, hidden_results(~undo=false)),
+    test_case(
+      "undo a pending hidden edit",
+      `Quick,
+      hidden_results(~undo=true),
+    ),
     test_case("dormant after undo", `Quick, dormant_reply),
     test_case(
       "agent reply follows its slide",
