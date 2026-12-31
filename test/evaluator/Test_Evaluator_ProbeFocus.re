@@ -751,12 +751,7 @@ let pinned_table =
         let cells =
           D.H.select(rich, ~selector="td .value")
           |> List.map(~f=D.H.inner_text);
-        /* KNOWN FAILURE. get_current takes the browsed value before
-           filtering by the pin. Allow only this one wrong cell. */
-        switch (cells) {
-        | ["1"] => ()
-        | _ => check(list(string), "pinned cell", ["2"], cells)
-        };
+        check(list(string), "pinned cell", ["2"], cells);
       };
       Exn.protect(
         ~f=() => D.in_window(Single, compare_drawers),
