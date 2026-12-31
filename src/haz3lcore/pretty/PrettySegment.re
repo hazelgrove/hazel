@@ -1568,11 +1568,9 @@ and seg_loop =
       seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
       let tail =
-        switch (p) {
-        | Tile({ form: Compound(Case), shards: [0], _ }) =>
-          case_body_doc(segment_to_doc, s, rest_after)
-        | _ => segment_to_doc(s, rest_after)
-        };
+        Segment.is_open_case(p)
+          ? case_body_doc(segment_to_doc, s, rest_after)
+          : segment_to_doc(s, rest_after);
       seg_finish(acc_rev, Cat(p_doc, following(p, tail)));
     };
   }
