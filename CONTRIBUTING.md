@@ -185,11 +185,23 @@ after deletions. See the script for the limits of the check.
 The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
-`.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
-in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
-`mm/suggested/**`, `tyvars*`, `small-merge-*`) start neither CI nor a
-preview, so do not open a PR from a branch of this repository with such a name:
-it would never get its required checks. `ci.yml` calls
+`.github/workflows/ci.yml` runs on branch pushes and in the merge queue.
+**Working branches** such as `finish/my-change` get CI and a preview only
+with an open PR in this repository, including a draft. See `branches-ignore`
+in `ci.yml` for the patterns after the merge queue entry.
+On opening, reopening or pushing to that PR, `working-branch.yml`
+dispatches both workflows on the head branch. The checks belong to the head
+commit and the preview uses the branch name. Older branches need to merge
+`dev` to pick up the dispatch triggers in both workflows.
+
+GitHub [doesn't run pull_request workflows during merge conflicts](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
+Push the resolution to start them. A bot pushing with
+[`GITHUB_TOKEN`](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs)
+starts no push workflows, and its PR update needs a writer to approve the
+workflows. Mergemageddon uses its own token, so its merges of `dev` trigger
+the usual runs.
+
+`ci.yml` calls
 `.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
 run in parallel:
 
@@ -228,9 +240,9 @@ On the first run of a push, **Choose runner** in `ci.yml` gives GitHub's runner
 API five seconds to list our machines. It picks the first pool with enough
 online, idle runners for the planned Static and Fast checks, preferring
 `batcat` (ARM64) over `fplab` (X64). If neither pool qualifies or the lookup
-fails, both use GitHub's `ubuntu-24.04-arm`. Fork PRs, merge groups, re-runs,
-Coverage and Full tests always use GitHub. The planner's test command above
-also runs `.github/scripts/choose-runner.test.js`.
+fails, both use GitHub's `ubuntu-24.04-arm`. Dispatches, fork PRs, merge groups,
+re-runs, Coverage and Full tests always use GitHub. The planner's test command
+above also runs `.github/scripts/choose-runner.test.js`.
 
 If a runner disappears during a check, the job can fail early or time out
 45 minutes after it started. GitHub does not move the running job to another
@@ -241,8 +253,8 @@ before it starts. Cancel a stranded run and re-run it on GitHub.
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` runs on **every branch push**, except to the
-working branches above, and builds in
+`.github/workflows/deploy.yml` follows the same branch rules as CI, skips
+the merge queue and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
 [docs/deployment.md](docs/deployment.md)).
 Deliberately not gated on the checks: a red suite should not stop you looking at
