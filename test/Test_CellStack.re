@@ -664,7 +664,10 @@ let frame = (~require_action=false, m) => {
       ~selected=
         switch (m.current.selection) {
         | Scratch(s) => Some(s)
-        | _ => fail("no scratchpad")
+        | Exercises(_)
+        | Tutorial(_)
+        | Configuration(_)
+        | Assistant => fail("no scratchpad")
         },
       switch (m.current.editors) {
       | Scratch(s) => s
