@@ -98,9 +98,10 @@ module Update = {
               },
             },
           };
-          {
-            ...model,
+          Model.{
             current,
+            past_log: [],
+            replay_toggle: false,
             future_log: actions,
             replay_messages: [
               "Imported log entries: " ++ string_of_int(List.length(actions)),

@@ -96,7 +96,10 @@ let transactions = () =>
               getAll: () => request(() => keys().map(k => rows.get(k))),
               getAllKeys: () => request(keys),
               clear: () => request(() => rows.clear()),
-              delete: k => request(() => rows.delete(k)),
+              delete: k => request(() => {
+                if (--fail === 0) aborted = true;
+                else rows.delete(k);
+              }),
               put: (v,k) => write(k,v,false),
               add: (v,k) => write(k,v,true)
             };

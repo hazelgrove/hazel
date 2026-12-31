@@ -156,23 +156,26 @@ let schedule = (~failed, ~aborted=() => (), ~committed, table, queue) => {
   };
 };
 
-let with_import = (~failed, write) => {
-  let before = cache^;
-  collecting := Some([]);
-  let result = Result.try_with(write);
-  let writes = Option.value_exn(collecting^);
-  collecting := None;
-  switch (result) {
-  | Error(exn) =>
-    cache := before;
-    List.iter(writes, ~f=w => w.aborted());
-    raise(exn);
-  | Ok () =>
-    if (!List.is_empty(writes)) {
-      run_writes(~failed, List.rev(writes));
-    }
+let with_import = (~failed, write) =>
+  switch (collecting^) {
+  | Some(_) => write() /* Nested sections join the enclosing transaction. */
+  | None =>
+    let before = cache^;
+    collecting := Some([]);
+    let result = Result.try_with(write);
+    let writes = Option.value_exn(collecting^);
+    collecting := None;
+    switch (result) {
+    | Error(exn) =>
+      cache := before;
+      List.iter(writes, ~f=w => w.aborted());
+      raise(exn);
+    | Ok () =>
+      if (!List.is_empty(writes)) {
+        run_writes(~failed, List.rev(writes));
+      }
+    };
   };
-};
 
 /* Set by clear_all, which every caller follows with a reload: a later
    save (the autosave alarm, the page-leave flush) would undo the reset. */
@@ -435,11 +438,12 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
 let log_entry = (st, index, value) =>
   IDBStore.add(~key=Printf.sprintf("!%010d", index), st, value);
 
+/* Count and append in one read-write transaction. A concurrent append
+   or replacement cannot take this position in between. */
 let log_append = (~failed, ~committed, value) =>
-  schedule(~failed, ~committed, log_table, st
-    /* Count and append in one read-write transaction. A concurrent append
-       or replacement cannot take this position in between. */
-    => IDBStore.count(st, n => log_entry(st, n, value)));
+  schedule(~failed, ~committed, log_table, st =>
+    IDBStore.count(st, n => log_entry(st, n, value))
+  );
 
 let log_replace = (~failed, ~committed, entries) =>
   schedule(

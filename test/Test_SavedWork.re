@@ -399,8 +399,14 @@ let replay_mixed_log = () => {
   let (log, actions) = mixed_log();
   let recovery = "recovery:1:scratch:A";
   HazelDB.kv_save(recovery, "(");
-  let (page, said) =
-    with_alerts(() => replay(file, log, Logged.Model.load()));
+  let playing = {
+    ...Logged.Model.load(),
+    past_log: [(0., Globals(Undo))],
+    replay_toggle: true,
+  };
+  let (page, said) = with_alerts(() => replay(file, log, playing));
+  check_actions([], page.past_log);
+  check(bool, "new replay starts paused", false, page.replay_toggle);
   check(
     option(string),
     "replay keeps recovery copies",
@@ -584,6 +590,21 @@ module Law = {
     };
   };
 
+  let save_chat = (name, dev_notes) => {
+    let agent = Agent.Persistent.persist(Agent.Utils.init());
+    P.save_agent(
+      "scratch",
+      name,
+      {
+        ...agent,
+        prompting: {
+          ...agent.prompting,
+          dev_notes,
+        },
+      },
+    );
+  };
+
   let seed = () => {
     HazelDB.kv_clear();
     Test_ExportAll.leave_out_lessons();
@@ -597,29 +618,8 @@ module Law = {
       },
     );
     save("doc", 0, [("C", "3")]);
-    let agent = Agent.Persistent.persist(Agent.Utils.init());
-    P.save_agent(
-      "scratch",
-      chat_only,
-      {
-        ...agent,
-        prompting: {
-          ...agent.prompting,
-          dev_notes: "notes",
-        },
-      },
-    );
-    P.save_agent(
-      "scratch",
-      "A",
-      {
-        ...agent,
-        prompting: {
-          ...agent.prompting,
-          dev_notes: "4",
-        },
-      },
-    );
+    save_chat(chat_only, "notes");
+    save_chat("A", "4");
     Settings.Store.save({
       ...Settings.Model.init,
       autoprobe_mode: All,
@@ -769,28 +769,27 @@ module Law = {
     };
   };
 
+  let chat_recovered = () => {
+    let deck = Editors.Store.load_scratch(~settings);
+    check(
+      bool,
+      "chat alone identifies the slide",
+      true,
+      List.mem(
+        ScratchMode.Model.scratchpad_names(deck),
+        chat_only,
+        ~equal=String.equal,
+      ),
+    );
+    let saved = P.load_agent("scratch", chat_only) |> Option.value_exn;
+    check(string, "chat without editor", "notes", saved.prompting.dev_notes);
+  };
+
   /* Edits in a lesson, a theorem and a chat survive independently. */
   let edits = faults => {
     let good = intact(faults);
     if (good(only_key)) {
-      let deck = Editors.Store.load_scratch(~settings);
-      check(
-        bool,
-        "chat alone identifies the slide",
-        true,
-        List.mem(
-          ScratchMode.Model.scratchpad_names(deck),
-          chat_only,
-          ~equal=String.equal,
-        ),
-      );
-      let saved = P.load_agent("scratch", chat_only) |> Option.value_exn;
-      check(
-        string,
-        "chat without editor",
-        "notes",
-        saved.prompting.dev_notes,
-      );
+      chat_recovered();
     };
     if (good(chat)) {
       check(
@@ -897,13 +896,12 @@ module Law = {
   };
 
   let chat_without_roster = () => {
-    seed();
+    save_chat(chat_only, "notes");
     HazelDB.kv_save(P.meta_key("scratch"), "(");
-    let faults =
-      List.map(keys(), ~f=key =>
-        (key, String.equal(key, P.meta_key("scratch")) ? Cut : Keep)
-      );
-    round_trip(faults);
+    let data = export("scratch");
+    HazelDB.kv_clear();
+    P.import_all("scratch", data);
+    chat_recovered();
   };
 
   let tests =
@@ -1047,14 +1045,26 @@ let replay_copies = () =>
     HazelDB.kv_save(other, "another tab");
     flush();
     Test_HazelDB.fresh();
-    HazelDB.kv_save(key, "ours");
+    HazelDB.kv_save("scratch:A", "(");
+    ignore(reported("scratch:A", () => P.load_slide_kind("scratch", "A")));
     HazelDB.kv_save("scratch:A", "live");
+    HazelDB.kv_save("scratch:B", "more");
+    flush();
+    Store.clear_live();
+    reported("replay", () => flush(~fail_at=2, ()));
+    check(
+      option(string),
+      "failed reset rolled back",
+      Some("live"),
+      get("scratch:A"),
+    );
+    check(option(string), "copy after failed reset", Some("("), get(key));
     HazelDB.kv_journal(() => HazelDB.kv_save(pending, "pending"));
     Store.clear_live();
     Store.clear_live();
     flush();
     check(option(string), "only live data cleared", None, get("scratch:A"));
-    check(option(string), "cached copy", Some("ours"), get(key));
+    check(option(string), "cached copy", Some("("), get(key));
     check(
       option(string),
       "uncached copy",
