@@ -26,7 +26,12 @@ let type_names = (~params, tp) =>
    the first use of a parameter quantified implicitly. */
 let variable_bindings = variables =>
   List.filter_map(variables, ~f=((x, place)) =>
-    Option.map(place, ~f=id => Binding.{ name: TyVar.written(x), id })
+    Option.map(place, ~f=id =>
+      Binding.{
+        name: TyVar.written(x),
+        id,
+      }
+    )
   );
 
 let bindings = (info: Info.t) => {
@@ -50,7 +55,7 @@ let bindings = (info: Info.t) => {
         )
       @ variable_bindings(own)
       @ annotations(head)
-      @ Option.value_map(ret, ~default=[], ~f=annotation)
+      @ Option.value_map(ret, ~default=[], ~f=annotation);
     | None => Pat.bindings(p) @ annotations(p)
     };
   switch (info) {

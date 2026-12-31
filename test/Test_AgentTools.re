@@ -4525,7 +4525,8 @@ let rename_and_path_safety_tests = (
         "captured type alias",
       )
     ),
-    test_case("annotation parameters follow their argument positions", `Quick, () =>
+    test_case(
+      "annotation parameters follow their argument positions", `Quick, () =>
       check_rendered(
         "swapped quantifiers",
         "let f : poly b, a -> Int -> ? = fun n -> fun (x : b) -> x in f@<String, Bool>(0)",
@@ -4535,7 +4536,8 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
-    test_case("an implicit annotation parameter binds in the definition", `Quick, () =>
+    test_case(
+      "an implicit annotation parameter binds in the definition", `Quick, () =>
       check_rendered(
         "implicit parameter",
         {|let f : b -> ? = fun n -> fun (x : b) -> x in f@<String>("s")|},
@@ -4555,7 +4557,8 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
-    test_case("a function header quantifies its argument annotation", `Quick, () =>
+    test_case(
+      "a function header quantifies its argument annotation", `Quick, () =>
       check_rendered(
         "implicit header",
         {|let f(x : b) = fun (y : b) -> y in f@<String>("s")|},
@@ -4565,7 +4568,8 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
-    test_case("a function's return annotation scopes over its body", `Quick, () =>
+    test_case(
+      "a function's return annotation scopes over its body", `Quick, () =>
       check_rendered(
         "return annotation",
         "let f(n) : poly b -> ? = fun (x : b) -> x in f(0)@<String>",
