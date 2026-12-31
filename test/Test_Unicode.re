@@ -836,7 +836,7 @@ let nfc_tests = [
     "nfc_outside_strings leaves literal contents intact",
     `Quick,
     () => {
-      let go = Unicode.nfc_outside_strings;
+      let go = Token.nfc_outside_strings;
       check(
         string,
         "identifier normalizes",
@@ -857,15 +857,15 @@ let nfc_tests = [
       );
       check(
         string,
-        "unterminated literal runs to end of line",
-        "\"e\xcc\x81\n\xc3\xa9",
-        go("\"e\xcc\x81\ne\xcc\x81"),
+        "a newline stays inside a string",
+        "\"e\xcc\x81\ne\xcc\x81\" ++ \xc3\xa9",
+        go("\"e\xcc\x81\ne\xcc\x81\" ++ e\xcc\x81"),
       );
       check(
         string,
-        "escaped quote stays inside the literal",
-        {|"a\"e|} ++ "\xcc\x81\" x",
-        go({|"a\"e|} ++ "\xcc\x81\" x"),
+        "a backslash does not escape the closing quote",
+        {|"a\" ++ é ++ "|} ++ "e\xcc\x81\"",
+        go({|"a\" ++ |} ++ "e\xcc\x81 ++ \"e\xcc\x81\""),
       );
     },
   ),

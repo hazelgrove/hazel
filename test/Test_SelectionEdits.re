@@ -500,8 +500,7 @@ let outside_unchanged = (src, l, r, action, z) => {
   | Insert("x") when partial(src, l, r) => same(left ++ "x" ++ right, got)
   | Destruct(_) when partial(src, l, r) => same(left ++ right, got)
   | Paste(s) when partial(src, l, r) =>
-    let input =
-      Token.is_string(src) ? s : Util.Unicode.nfc_outside_strings(s);
+    let input = Token.is_string(src) ? s : Token.nfc_outside_strings(s);
     let source = left ++ input ++ right;
     same(
       String.contains(s, src.[0])
@@ -759,7 +758,7 @@ let observe_multiline = (clip, expected, refused) => {
 /* A multiline paste replaces exactly the selected body. Undo restores the range. */
 let multiline_in_order = ((src, l, r, backwards, clip)) => {
   open Test_EditSequence;
-  let src = Util.Unicode.nfc_outside_strings(src);
+  let src = Token.nfc_outside_strings(src);
   let span = backwards ? (at(r), at(l)) : (at(l), at(r));
   let prefix = fst(Token.split_nth(src, max(1, l)));
   let suffix = snd(Token.split_nth(src, min(Token.length(src) - 1, r)));
@@ -971,6 +970,12 @@ let tests = (
         let expected = Token.string_quote("a" ++ accent ++ "b");
         paste({|"a§z¦b"|}, accent, expected);
         paste({|"a¦b"|}, accent, expected);
+        let trailing_slash = {|" ++ "a\" ++ "|};
+        paste(
+          {|"a§z¦b"|},
+          trailing_slash ++ accent,
+          {|"a|} ++ trailing_slash ++ accent ++ {|b"|},
+        );
         let quoted_comment = {|" ++ # " # "|};
         paste(
           {|"a§z¦b"|},

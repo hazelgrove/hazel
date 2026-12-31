@@ -192,6 +192,48 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* Indentation and NFC normalization must agree on which text belongs
+   to a literal. Only its own delimiter closes it, even across lines. */
+let quote_after = (quote, c) =>
+  switch (quote) {
+  | Some(q) => Char.equal(c, q) ? None : quote
+  | None =>
+    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
+      ? Some(c) : None
+  };
+
+/* A clipboard can start inside a token. String contents keep their
+   exact code points, while names on either side use NFC. */
+let nfc_outside_strings = (~inside=?, s) =>
+  if (Unicode.is_simple_ascii(s)) {
+    s;
+  } else {
+    let buf = Buffer.create(String.length(s));
+    let start = ref(0);
+    let quote = ref(inside);
+    let flush = stop => {
+      let run = String.sub(s, ~pos=start^, ~len=stop - start^);
+      Buffer.add_string(
+        buf,
+        Option.equal(Char.equal, quote^, Some('"'))
+          ? run : Unicode.normalize_nfc(run),
+      );
+      start := stop;
+    };
+    String.iteri(
+      s,
+      ~f=(i, c) => {
+        let next = quote_after(quote^, c);
+        if (Char.equal(c, '"') && !Option.equal(Char.equal, next, quote^)) {
+          flush(i);
+        };
+        quote := next;
+      },
+    );
+    flush(String.length(s));
+    Buffer.contents(buf);
+  };
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`, and one of
@@ -227,19 +269,11 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some(q) =>
-            if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
+          let next = quote_after(quote^, c);
+          if (Option.is_none(quote^) && Option.is_some(next)) {
+            comment_cut := line_cut^;
           };
+          quote := next;
         },
     s,
   );

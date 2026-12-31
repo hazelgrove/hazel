@@ -59,6 +59,8 @@ let realign_offset: (~before: t, ~after: t, int) => int;
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace: t => t;
+/* [inside] is the delimiter of a token containing the start of the paste. */
+let nfc_outside_strings: (~inside: char=?, string) => string;
 let true_: string;
 let false_: string;
 let is_bool: string => bool;
