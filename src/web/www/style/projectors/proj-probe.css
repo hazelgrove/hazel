@@ -767,7 +767,7 @@ body.sample-resizing * {
   min-width: var(--code-box-stripe-width, 100%);
   /* The visible stripe starts after the line numbers. The code's
      own padding is already inside it. */
-  --drawer-inset: calc(var(--code-box-origin, var(--code-left-padding, 1em)) - var(--code-left-padding, 1em));
+  --drawer-inset: calc(var(--code-box-origin, var(--editor-gutter, 0px)) - var(--editor-gutter, 0px));
   --drawer-span: calc(var(--drawer-width, 100%) - var(--drawer-inset));
   width: max-content;
   /* Extend the stripe across the editor's gutter without moving its contents. */
@@ -1212,7 +1212,7 @@ body.sample-resizing * {
 .projector.after-code {
   position: relative;
   display: block;
-  margin-left: calc(-1 * var(--code-left-padding, 1em));
+  margin-left: calc(-1 * var(--editor-gutter, 0px));
   margin-right: -1em;
 }
 
