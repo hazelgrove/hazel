@@ -31,7 +31,7 @@ let rows = [
   (
     "04",
     "fun () -> let n = None in ((n : Option(Int)), (n : Option(Bool)))",
-    "a=Bool a=Int",
+    "a=Int a=Bool",
     "",
     "fn",
   ),
@@ -56,7 +56,7 @@ let rows = [
   (
     "11",
     "let x : ? = ? in (x + 1, x ++ \"a\")",
-    "e=? t=?",
+    "t=? e=?",
     "",
     "(?+1,?++\"a\")",
   ),
@@ -140,12 +140,12 @@ let rows = [
     "",
     "0",
   ),
-  ("32", "[L(1),R(true)]", "a=Int a=Int b=Bool b=Bool", "", "[L(1),R(true)]"),
+  ("32", "[L(1),R(true)]", "a=Int b=Bool a=Int b=Bool", "", "[L(1),R(true)]"),
   ("33", "[None,None]", "a=? a=?", "", "[None,None]"),
   (
     "34",
     "let len : [a] -> Int = fun xs -> length(xs) in len([None,None])",
-    "a=? a=? a=Option(?)",
+    "a=Option(?) a=? a=?",
     "",
     "2",
   ),
@@ -182,7 +182,7 @@ let rows = [
     "",
     "[[1]]",
   ),
-  ("50", "let f = fun x -> ? in (f(1),f(true))", "e=? p=?", "", "(?,?)"),
+  ("50", "let f = fun x -> ? in (f(1),f(true))", "p=? e=?", "", "(?,?)"),
   (
     "51",
     "module M = {let id : a -> a = fun x -> x} in M.id(1)",
@@ -222,14 +222,14 @@ let rows = [
   (
     "57",
     "type Q(u) = Int in let f : Q(a) -> [a] = fun _ -> [] in f(1 : Q(Bool))",
-    "a=Bool l=a",
+    "l=a a=Bool",
     "",
     "[]",
   ),
   (
     "58",
     "type Q(u) = Int in let f : Q(a) -> [a] = fun _ -> [] in f(1 : Int)",
-    "a=? l=a",
+    "l=a a=?",
     "",
     "[]",
   ),
@@ -257,7 +257,7 @@ let show = (~explicit=false, exp) =>
             evaluation: {
               ...CoreSettings.on.evaluation,
               project_tables: false,
-              show_ascriptions: false,
+              show_ascriptions: explicit,
             },
           },
         ),
@@ -426,16 +426,80 @@ let check_origins = (map, elab) => {
   );
 };
 
-let row = ((number, src, want, errors, result)) =>
+/* The numbered programs specify the answers by occurrence. Read
+   positions from the segment as in Written.shows_its_variables. */
+let in_source_order = (segment, map) => {
+  let positions =
+    Haz3lcore.Segment.ids(segment)
+    |> List.foldi(~init=Id.Map.empty, ~f=(n, m, id) =>
+         Id.Map.set(m, ~key=id, ~data=n)
+       );
+  let sites =
+    Id.Map.to_alist(map)
+    |> List.filter_map(~f=((id, info)) =>
+         if (Id.equal(Info.id_of(info), id)) {
+           switch (Inference.answers(map, id)) {
+           | [] => None
+           | xs => Some((Id.Map.find_exn(positions, id), info, xs))
+           };
+         } else {
+           None;
+         }
+       )
+    |> List.sort(~compare=((i, _, _), (j, _, _)) => Int.compare(i, j));
+  List.concat_map(sites, ~f=((_, info, xs)) =>
+    List.map(xs, ~f=x => (info, x))
+  );
+};
+
+/* Every argument in [None, None] and len([None, None]) mentions the
+   same single open part, even under Option in the type argument to len. */
+let shared_argument = sites => {
+  let parts = (a: Solver.answer) => {
+    let found = ref([]);
+    ignore(
+      Typ.replace_open(
+        (id, path) => {
+          found := [(id, path), ...found^];
+          Typ.temp(Unknown(Internal));
+        },
+        a.ty,
+      ),
+    );
+    List.dedup_and_sort(found^, ~compare=Poly.compare);
+  };
+  switch (List.map(sites, ~f=((_, x)) => parts(x))) {
+  | [[p], ...rest] => List.for_all(rest, ~f=Poly.equal([p]))
+  /* A gradual hole or several distinct parts would print the same. */
+  | _ => false
+  };
+};
+
+let table_answers = (number, segment, map) => {
+  let sites = in_source_order(segment, map);
+  if (String.equal(number, "33") || String.equal(number, "34")) {
+    check(bool, "one shared open argument", true, shared_argument(sites));
+  };
+  switch (sites) {
+  | [] => "-"
+  | [_, ..._] =>
+    List.map(sites, ~f=((info, a)) => answer(info, a))
+    |> String.concat(~sep=" ")
+  };
+};
+
+let row = (~ordered, (number, src, want, errors, result)) =>
   test_case(
     number ++ " " ++ src,
     `Quick,
     () => {
-      let (map, elab) = checked(AtOnce.exp(src));
+      let (exp, segment) = AtOnce.exp_and_segment(src);
+      let (map, elab) = checked(exp);
       check_origins(map, elab);
       let expected = want ++ " | " ++ errors ++ " | " ++ result;
-      let got =
-        answers(map) ++ " | " ++ ordinary(map) ++ " | " ++ run(elab);
+      let found =
+        ordered ? table_answers(number, segment, map) : answers(map);
+      let got = found ++ " | " ++ ordinary(map) ++ " | " ++ run(elab);
       Option.iter(Stdlib.Sys.getenv_opt("VERDICTS"), ~f=file =>
         Out_channel.with_file(~append=true, file, ~f=ch =>
           Printf.fprintf(
@@ -577,13 +641,13 @@ let uses = (name, types) =>
 let permutation = d => {
   let inspect = ts => {
     let (m, _, _) = observe("fun (x : ?) -> " ++ uses("x", ts));
-    answers(m);
+    (answers(m), Written.marks(m));
   };
   /* A draw like A,B,A is its own reverse. Put equal uses together
      so that any two different demands change order. */
   let types = List.sort(d.types, ~compare=String.compare);
   let a = inspect(types);
-  !String.equal(a, "-") && String.equal(a, inspect(List.rev(types)));
+  !String.equal(fst(a), "-") && Poly.equal(a, inspect(List.rev(types)));
 };
 
 /* The type, elaboration and marks of a function are independent of its clients. */
@@ -689,6 +753,28 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 /* What a program without errors is. */
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  (
+    "open field beside literal",
+    "let x : (?, a=Bool) = ((true, true) : ?) in x",
+    "t=(Bool,a=Bool) t=Bool",
+    "",
+    "(true,a=true)",
+  ),
+  (
+    "open field beside fix",
+    "let x : (a=?, Bool) = fix (p0, a=p1) -> ((true, a=true) : ?) in snd(x)",
+    "t=(a=Bool,Bool) t=Bool",
+    "",
+    "true",
+  ),
+  ("in scope name", "type Z = Int in (None : Option(Z))", "a=Z", "", "None"),
+  (
+    "written at name",
+    "type Z = Int in (None@<?> : Option(Z))",
+    "t=Z",
+    "",
+    "None",
+  ),
   (
     "independent open use",
     "fun () -> let n = ? in (n, (n : Option(Int)), (n : Option(Bool)))",
@@ -1289,7 +1375,7 @@ let sharing = (calls, same) =>
 
 let tests = (
   "Inference",
-  List.map(rows, ~f=row)
+  List.map(rows, ~f=row(~ordered=true))
   @ law("acceptance", acceptance)
   @ law(~aims=[holes, conflicts], "omission", omission)
   @ law("permutation", permutation)
@@ -1299,7 +1385,7 @@ let tests = (
     sharing("(f(1) + 1, !f(true))", true),
     sharing("(!f(1), f(true) + 1)", false),
   ]
-  @ List.map(extra, ~f=row)
+  @ List.map(extra, ~f=row(~ordered=false))
   @ List.map(evidence_examples, ~f=evidence)
   @ QuickAndSlow.law(
       ~quick=2,

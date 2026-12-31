@@ -115,7 +115,13 @@ let evidence = (ctx, a, b, ~on_hole) =>
     ~on_hole=(id, path, s, other: Definition.head, v) => {
       let ty =
         switch (other) {
-        | Atom(_)
+        | Atom(_) =>
+          /* A visible spelling such as MyInt belongs in the answer.
+             A member name can also depend on the frames of a signature.
+             Keep it only where it still denotes this leaf. */
+          let named = typ_of(s, v);
+          let leaf = typ_of_head(s, other);
+          equal_up_to_aliases(ctx, named, leaf) ? named : leaf;
         | Unknown(_) => typ_of_head(s, other)
         /* A compound head can lose its name when read back on its own. */
         | _ => typ_of(s, v)

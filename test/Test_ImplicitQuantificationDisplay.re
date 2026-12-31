@@ -885,8 +885,8 @@ let g : b -> a -> ? = f in g|},
         );
         check(
           string,
-          "a constructor as declared, beside the expected type",
-          ": a ' -> Option ( a ' ) consistent with expected type ( a ~ -> Option ( ? ) )",
+          "the constructor and the solved hole refer to the outer a",
+          ": a ~ -> Option ( a ~ ) equals expected type",
           shown(
             ~show_implicit_quantifiers=false,
             "let f : ((a -> Option(?)) -> Int) -> a -> Int = fun k -> fun x -> type a = Bool in k(Some) in f",

@@ -465,7 +465,7 @@ let reads_back = drawn => {
   true;
 };
 
-/* A module cast through `?` to a signature, with what is wrong between them. */
+/* A module cast through `Any` to a signature, with what is wrong between them. */
 type cast = {
   /* Name and value; the types are what the values are. */
   members: list((string, ty)),
@@ -556,7 +556,7 @@ let cast_program = (~module_, c) => {
 };
 let show_cast = c => {
   let (m, s) = cast_program(~module_=true, c);
-  Printf.sprintf("(%s : ?) : %s", m, s);
+  Printf.sprintf("(%s : Any) : %s", m, s);
 };
 
 /* It goes through where each member is there, after the hole item if there is one,
@@ -755,7 +755,7 @@ let cast_is_as_modeled = c => {
     let all_there =
       List.length(c.members) == List.length(c.sig_members) && fits;
     let through = printed => !String.is_substring(printed, ~substring=":");
-    let tuple = results("((" ++ e ++ " : ?) : " ++ t ++ ")");
+    let tuple = results("((" ++ e ++ " : Any) : " ++ t ++ ")");
     /* A tuple of more entries does not fit; a module of more members does. */
     if (all_there || !fits) {
       check(
@@ -778,7 +778,7 @@ type with_hole = {
   use: string,
   /* What is asked of the module once it is `m`. */
   asked: string,
-  /* Whether it goes through `?` on the way. */
+  /* Whether it goes through `Any` on the way. */
   through_unknown: bool,
 };
 
@@ -844,10 +844,12 @@ let through_unknown_ways_before = [
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [
-  "(fun m -> *)($)",
+  /* An anonymous parameter can now take a type from its argument.
+     Keep the dynamic boundary at the argument for these two forms. */
+  "(fun m -> *)(($ : Any))",
   "(fun (m : Any) -> *)($)",
-  "(fun (u, m) -> *)(0, $)",
-  "(let f = fun m -> * in f($))",
+  "(fun (u, m) -> *)(0, ($ : Any))",
+  "(let f = fun (m : Any) -> * in f($))",
   "(case ([$] : [Any]) | [m] => * | _ => (0 : Any) end)",
   "(case ((0, $) : Any) | (_, m) => * end)",
   "(case (0, $) | ((_, m) : Any) => * end)",
@@ -974,7 +976,7 @@ let fills = [
 
 /* As for a label hole (Test_LabelSoundness): what a program gives that has nothing
    more to wait for, it gives with any item in the hole's place. Where the module
-   does not go through `?`, statics has said what its members are, and the item is
+   does not go through `Any`, statics has said what its members are, and the item is
    one of another name. The items name no others: what they mean is settled in the
    module, whatever becomes of it. */
 /* A hole, a cast or a selection is left. */
@@ -1019,7 +1021,7 @@ let filled_gives_the_same = (checked, drawn) => {
 /* Giving a hole its item kind can settle a selection: a type cannot
    rebind a value. What is settled then must still hold on filling the
    name, and what was already settled for a whole item cannot change.
-   As in filled_gives_the_same, only through ? may a filling shadow a
+   As in filled_gives_the_same, only through Any may a filling shadow a
    name already there. */
 let holes_in_items = [
   ("let ? = 20", ["x", "y", "z"], false),
@@ -1089,7 +1091,7 @@ let fills_a_hole_binder = (checked, drawn) => {
   true;
 };
 
-/* A module without a hole never waits: what is asked of it gives through `?` what it
+/* A module without a hole never waits: what is asked of it gives through `Any` what it
    gives where nothing does. */
 let whole_modules_do_not_wait = (checked, drawn) => {
   let through = without_hole(drawn);
@@ -1948,7 +1950,7 @@ let tests = (
     QuickAndSlow.law(
       ~quick=5,
       ~count=200,
-      "A module cast through ? goes through where it fits",
+      "A module cast through Any goes through where it fits",
       QCheck.make(gen_cast, ~print=show_cast),
       cast_is_as_modeled,
     ),
@@ -2011,7 +2013,7 @@ let tests = (
       ~quick=5,
       ~count=300,
       ~enough=40,
-      "A module without a hole gives through ? what it gives directly",
+      "A module without a hole gives through Any what it gives directly",
       QCheck.make(gen_with_hole, ~print=without_hole),
       whole_modules_do_not_wait,
     ),

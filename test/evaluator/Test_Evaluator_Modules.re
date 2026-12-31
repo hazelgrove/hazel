@@ -1423,16 +1423,16 @@ let test_assumed_type_fillings =
   test_case(
     "A missing type and its fillings keep the guard across unknowns", `Slow, () => {
     /* A missing T is assumed from the signature. Test the assumption
-       and both of its fillings, including a later cast through ?. */
+       and both of its fillings, including a later cast through Any. */
     List.iter(
       [
         (
           "({ type T = ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
-          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : Any) : { type T = Int; let x : Int }).x|},
         ),
         (
           "({ ?; let x = 1; type T = ? }:{ ? }:{ type T = Int; let x:Int }).x",
-          {|let m : { type T = ?; let x : Int; ? } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int; ? } = { ?; let x = 1 } in ((m : Any) : { type T = Int; let x : Int }).x|},
         ),
         (
           "1",
@@ -1440,35 +1440,35 @@ let test_assumed_type_fillings =
         ),
         (
           "1",
-          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = ?; let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : Any) : { type T = ?; let x : Int }).x|},
         ),
         (
           "1",
-          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : Any) : { let x : Int }).x|},
         ),
         (
           "1",
-          {|let m : { type T = Int; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          {|let m : { type T = Int; let x : Int } = { ?; let x = 1 } in ((m : Any) : { type T = Int; let x : Int }).x|},
         ),
         (
           "({ type T = Bool; let x = 1 }:{ type T = Int; let x:Int }).x",
-          {|let m : { type T = ?; let x : Int } = { type T=Bool; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int } = { type T=Bool; let x = 1 } in ((m : Any) : { type T = Int; let x : Int }).x|},
         ),
         (
           "({ type T = (Int, ?); let x = 1 }:{ ? }:{ type T = (Int, Bool); let x:Int }).x",
-          {|let m : { type T = (Int, ?); let x : Int } = { type ? = Bool; let x = 1 } in ((m : ?) : { type T = (Int, Bool); let x : Int }).x|},
+          {|let m : { type T = (Int, ?); let x : Int } = { type ? = Bool; let x = 1 } in ((m : Any) : { type T = (Int, Bool); let x : Int }).x|},
         ),
         (
           "1",
-          {|let m : { type T = (Int, ?); let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = (?, ?); let x : Int }).x|},
+          {|let m : { type T = (Int, ?); let x : Int } = { ?; let x = 1 } in ((m : Any) : { type T = (?, ?); let x : Int }).x|},
         ),
         (
           "({ type T = ?; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
-          {|let m : { type T = ?; let x : Int } = { ?; let x=1 } in let n : {type T=?;let x:Int} = m in ((n:?) : {type T=Bool;let x:Int}).x|},
+          {|let m : { type T = ?; let x : Int } = { ?; let x=1 } in let n : {type T=?;let x:Int} = m in ((n:Any) : {type T=Bool;let x:Int}).x|},
         ),
         (
           "1",
-          {|let m : { type T = ?; let x : Int } = { type T=Int; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+          {|let m : { type T = ?; let x : Int } = { type T=Int; let x = 1 } in ((m : Any) : { type T = Int; let x : Int }).x|},
         ),
       ],
       ~f=((expected, program)) =>
@@ -1482,18 +1482,18 @@ let test_guarded_arguments =
     `Slow,
     () => {
       /* A function's argument travels through the written types in the
-         opposite direction. Only an actual ? on the way forgets x. */
+         opposite direction. An explicit Any on the way forgets x. */
       List.iter(
         [
-          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ let x = 1; ? })|},
-          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ?) in g({ let x = 1; ? })|},
-          {|(((fun (m : { let x : Int }) -> m.x) : ?) : { let x : Int; ? } -> Int)({ let x = 1; ? })|},
-          {|let g = fun (m : { let x : Int }) -> m.x in let f : ? = g in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
-          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f((fun (m : { let x : Int }) -> m.x) : ? -> Int)|},
-          {|let g : ({ let x : Int; ? }, Int) -> Int = ((fun (m : { let x : Int }, n : Int) -> m.x) : ? -> Int) in g({ let x = 1; ? }, 2)|},
-          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : ?) in g({ module M = { let x = 1; ? } })|},
-          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : { module M : ? } -> Int) in g({ module M = { let x = 1; ? } })|},
-          {|let g : [{ let x : Int; ? }] -> Int = ((fun (l : [{ let x : Int }]) -> case l | m :: _ => m.x | [] => 0 end) : ? -> Int) in g([{ let x = 1; ? }])|},
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : Any -> Int) in g({ let x = 1; ? })|},
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : Any) in g({ let x = 1; ? })|},
+          {|(((fun (m : { let x : Int }) -> m.x) : Any) : { let x : Int; ? } -> Int)({ let x = 1; ? })|},
+          {|let g = fun (m : { let x : Int }) -> m.x in let f : Any = g in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f((fun (m : { let x : Int }) -> m.x) : Any -> Int)|},
+          {|let g : ({ let x : Int; ? }, Int) -> Int = ((fun (m : { let x : Int }, n : Int) -> m.x) : Any -> Int) in g({ let x = 1; ? }, 2)|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : Any) in g({ module M = { let x = 1; ? } })|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : { module M : Any } -> Int) in g({ module M = { let x = 1; ? } })|},
+          {|let g : [{ let x : Int; ? }] -> Int = ((fun (l : [{ let x : Int }]) -> case l | m :: _ => m.x | [] => 0 end) : Any -> Int) in g([{ let x = 1; ? }])|},
         ],
         ~f=program => {
           check_results(
@@ -1511,7 +1511,7 @@ let test_guarded_arguments =
       );
       List.iter(
         [
-          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ ?; let x = 1 })|},
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : Any -> Int) in g({ ?; let x = 1 })|},
           {|let g : { let x : Int; ? } -> Int = fun (m : { let x : Int }) -> m.x in g({ let x = 1; ? })|},
           {|let g = fun (m : { let x : Int }) -> m.x in let h : { let x : Int; ? } -> Int = (g : { let x : Int } -> ?) in h({ let x = 1; ? })|},
           {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f(fun (m : { let x : Int }) -> m.x)|},
@@ -1521,13 +1521,13 @@ let test_guarded_arguments =
       );
       check_results(
         ~expected="({ let x = 1; ? }:{ ? }).x:Int",
-        {|let f : ? = fun m -> m.x in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+        {|let f : Any = fun m -> m.x in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
       );
       /* In an argument of an argument the order reverses twice. */
       check_results(
         ~expected=
           "({ let x = 1; ? }:{ ? }:{ let x:Int; ? }:{ let x:Int }).x:Int",
-        {|let f : ({ let x : Int; ? } -> Int) -> Int = ((fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? })) : ?) in f(fun (m : { let x : Int }) -> m.x)|},
+        {|let f : ({ let x : Int; ? } -> Int) -> Int = ((fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? })) : Any) in f(fun (m : { let x : Int }) -> m.x)|},
       );
     },
   );

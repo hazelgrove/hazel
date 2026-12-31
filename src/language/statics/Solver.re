@@ -151,16 +151,49 @@ let shape = (id, path, part: Grammar.type_part) => {
   };
 };
 
-let compare_demands = (queue, a: demand, b: demand) =>
+/* OPEN L. A literal can take a neighbor's labels before its field
+   types are settled. Reuse the matcher's order and the same judgment
+   on labels as Compare.entries. Never overwrite a conflicting label. */
+let at_literal = (ctx, expected, ty) =>
+  switch (Typ.view(ctx, ty)) {
+  | Prod(es) =>
+    switch (MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, expected)) {
+    | (items, Some(fields)) =>
+      switch (
+        TupleEntry.line_up_all(
+          List.map(items, ~f=TupleEntry.term_claim),
+          List.map(fields, ~f=Typ.label_claim),
+        )
+      ) {
+      | Fit(slots)
+      | MayFit(slots) =>
+        let values =
+          List.map2_exn(slots, items, ~f=(slot, item) =>
+            TupleEntry.with_slot(slot, TupleEntry.value(item))
+          );
+        Typ.temp(Prod(values));
+      | Misfit => ty
+      }
+    | (_, None) => ty
+    }
+  /* No other form is a tuple. */
+  | _ => ty
+  };
+
+let compare_demands = (literals, queue, a: demand, b: demand) => {
+  let match_literal = (d: demand, other: demand) =>
+    Id.Set.mem(literals, d.at) && !Id.Set.mem(literals, other.at)
+      ? at_literal(b.ctx, other.ty, d.ty) : d.ty;
   Queue.enqueue(
     queue,
     {
       at: b.at,
       ctx: b.ctx,
-      left: a.ty,
-      right: b.ty,
+      left: match_literal(a, b),
+      right: match_literal(b, a),
     },
   );
+};
 
 /* Named arguments can themselves give evidence. Keep applications
    separate even if the bodies have identical syntax. */
@@ -171,18 +204,18 @@ let slot = variable(Id.invalid);
    and [b], make the comparison link the corresponding references.
    Comparing with one representative then reaches all of them. Keep
    both demands and sites for the final meet and explanations. */
-let compare_open = (queue, c, d: demand) => {
+let compare_open = (compare, c, d: demand) => {
   let skeleton = Typ.replace_open((_, _) => slot, d.ty);
   let same = ((ty, _)) => Typ.equal(skeleton, ty) && !has_name(ty);
   switch (has_name(d.ty) ? None : List.find(c.open_demands, ~f=same)) {
-  | Some((_, other)) => compare_demands(queue, d, other)
+  | Some((_, other)) => compare(d, other)
   | None =>
     c.open_demands = [(skeleton, d), ...c.open_demands];
-    List.iter(c.demands, ~f=compare_demands(queue, d));
+    List.iter(c.demands, ~f=compare(d));
   };
 };
 
-let give = (queue, c, d: demand) => {
+let give = (compare, c, d: demand) => {
   let c = find(c);
   let seen = Id.Map.find(c.seen, d.at) |> Option.value(~default=[]);
   /* Two facts from one expression can mention different references.
@@ -190,24 +223,24 @@ let give = (queue, c, d: demand) => {
   if (!List.exists(seen, ~f=Typ.equal(d.ty))) {
     c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d.ty, ...seen]);
     if (Typ.is_open(d.ty)) {
-      compare_open(queue, c, d);
+      compare_open(compare, c, d);
     } else {
       /* Closed demands never teach each other anything. */
       List.iter(c.open_demands, ~f=((_, other)) =>
-        compare_demands(queue, d, other)
+        compare(other, d)
       );
     };
     c.demands = [d, ...c.demands];
   };
 };
 
-let link = (queue, x, y) => {
+let link = (compare, x, y) => {
   let (x, y) = (find(x), find(y));
   if (!phys_equal(x, y)) {
     let (small, big) = x.size < y.size ? (x, y) : (y, x);
     small.parent = Some(big);
     big.size = big.size + small.size;
-    List.iter(small.demands, ~f=d => give(queue, big, d));
+    List.iter(small.demands, ~f=d => give(compare, big, d));
   };
 };
 
@@ -226,8 +259,9 @@ let family_arguments = (ctx, left, right, ~record) =>
   | [] => ()
   };
 
-let collect = (roots, facts) => {
+let collect = (literals, roots, facts) => {
   let queue = Queue.of_list(facts);
+  let compare = compare_demands(literals, queue);
   let table = Hashtbl.Poly.create();
   let cell = (id, path) =>
     Hashtbl.find_or_add(table, (id, path), ~default=() =>
@@ -264,7 +298,7 @@ let collect = (roots, facts) => {
           Hashtbl.set(shapes, ~key=(id, prefix, key), ~data=());
           Option.iter(shape(id, prefix, part), ~f=ty =>
             give(
-              queue,
+              compare,
               cell(id, prefix),
               {
                 ctx,
@@ -284,12 +318,12 @@ let collect = (roots, facts) => {
         let here = projected(id, path, ctx, at);
         switch (Typ.view(ctx, ty)) {
         | Unknown(Infer(other, parts)) when Id.Map.mem(roots, other) =>
-          link(queue, here, projected(other, parts, ctx, at))
+          link(compare, here, projected(other, parts, ctx, at))
         | Unknown(p) when !Typ.is_dynamic(p) => ()
         /* All concrete heads, including visible names for abstract types. */
         | _ =>
           give(
-            queue,
+            compare,
             here,
             {
               ctx,
@@ -314,11 +348,17 @@ let collect = (roots, facts) => {
    says less might still fit an incoming demand that a refinement rejects,
    so retain it until every demand has been considered. */
 let alternatives = (ctx, tys) => {
+  /* Pick a representative of equal spellings in the same order
+     every time, before eliminating duplicates. */
+  let ordered = ts =>
+    List.sort(ts, ~compare=(a, b) =>
+      String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
+    );
   let add = (set, ty) =>
     List.exists(set, ~f=Typ.equal_up_to_aliases(ctx, ty))
       ? set : [ty, ...set];
   let choices =
-    List.fold(tys, ~init=[], ~f=(acc, ty) =>
+    List.fold(ordered(tys), ~init=[], ~f=(acc, ty) =>
       List.fold(acc, ~init=add(acc, ty), ~f=(next, t) =>
         switch (Typ.meet(ctx, t, ty)) {
         | None => next
@@ -331,10 +371,7 @@ let alternatives = (ctx, tys) => {
       List.exists(choices, ~f=u =>
         !phys_equal(t, u) && Typ.is_more_precise(ctx, u, t)
       );
-  List.filter(choices, ~f=maximal)
-  |> List.sort(~compare=(a, b) =>
-       String.compare(Typ.pretty_print(a), Typ.pretty_print(b))
-     );
+  ordered(List.filter(choices, ~f=maximal));
 };
 
 /* Leaving the scope is the same operation used by a let body. A hidden
@@ -469,40 +506,23 @@ let common = (site, ctx, types) => {
   Typ.is_unknown(ctx, t) ? None : Some(t);
 };
 
-/* OPEN L. Only a literal may take the field order of a value beside it.
-   Use the same entry matcher as the replay with that expectation. Two
-   literals cannot choose an order for one another. */
+/* The final meet uses the same arrangement as the comparisons of
+   the open parts. Another field being open cannot hide a known label. */
 let from_neighbors = (ctx, literals, ds: list(demand)) => {
   let is_literal = (d: demand) => Id.Set.mem(literals, d.at);
   if (List.exists(ds, ~f=is_literal)) {
     let others =
-      List.filter_map(ds, ~f=d =>
-        Option.some_if(!is_literal(d) && !Typ.is_open(d.ty), d.ty)
-      );
+      List.filter_map(ds, ~f=d => Option.some_if(!is_literal(d), d.ty));
     switch (Typ.meet_all(~empty=gradual, ctx, others)) {
-    | Some(expected) when !Typ.is_unknown(ctx, expected) =>
+    | Some(expected) =>
       List.map(ds, ~f=d =>
-        switch (Typ.view(ctx, d.ty)) {
-        | Prod(es) when is_literal(d) =>
-          switch (
-            MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, expected)
-          ) {
-          | (items, Some(fields)) =>
-            let matched =
-              List.map2_exn(items, fields, ~f=(item, field) =>
-                TupleEntry.map(_ => TupleEntry.value(item), field)
-              );
-            {
-              ...d,
-              ty: Typ.temp(Prod(matched)),
-            };
-          | (_, None) => d
+        is_literal(d)
+          ? {
+            ...d,
+            ty: at_literal(ctx, expected, d.ty),
           }
-        /* A computed value or another shape keeps its type. */
-        | _ => d
-        }
+          : d
       )
-    | Some(_)
     | None => ds
     };
   } else {
@@ -685,7 +705,7 @@ let solve =
       roots,
       facts,
     ) => {
-  let get = collect(roots, facts);
+  let get = collect(literals, roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
     | Done(scope, result) when phys_equal(ctx, scope) => result
