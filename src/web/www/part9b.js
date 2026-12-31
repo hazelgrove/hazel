@@ -41,9 +41,22 @@ class HazelTree extends HTMLElement {
     waiting.set(ticket, respond => {
       if (ticket !== this.#ticket || !this.isConnected) return;
       const request = (c, v) => respond({c, v:encode(v)}).v;
-      if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
-      this.#scene.configure(request);
-      this.attributeChangedCallback();
+      // Installation runs in a microtask after connectedCallback has returned.
+      try {
+        if (!this.#scene) {
+          this.shadowRoot.replaceChildren();
+          this.#scene = this.#mount(this.shadowRoot);
+        }
+        this.#scene.configure(request);
+        this.attributeChangedCallback();
+      } catch (error) {
+        this.#scene?.dispose();
+        this.#scene = undefined;
+        this.shadowRoot.textContent = error?.$limit
+          ? "Tree exceeded its time or step limit. Edit the slide to retry."
+          : "Tree unavailable. Check the scene and WebGL 2 support.";
+        console.error(error);
+      }
     });
     field.value = ticket;
     field.dispatchEvent(new Event("input", {bubbles:true}));
