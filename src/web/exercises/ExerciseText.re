@@ -405,7 +405,7 @@ let reloads = (e, rel, src) =>
   | loaded =>
     List.equal(
       (a, b) =>
-        String.equal(program(a), program(b))
+        !PersistentZipper.changed_from_zipper(~original=a, b)
         && HztText.equal_segment(
              Zipper.unselect_and_zip(a),
              Zipper.unselect_and_zip(b),
@@ -419,7 +419,7 @@ let to_file = (~confirm, e: Exercise.t): option((string, string)) => {
   let offer = (rel, src) =>
     if (reloads(e, rel, src)
         || confirm(
-             "Hazel cannot restore every editor exactly from this file. Text, bracket pairing or fold state may change. Download anyway?",
+             "Hazel cannot restore every editor exactly from this file. Text, spacing, bracket pairing, folds or probe settings may change. Download anyway?",
            )) {
       Some((rel, src));
     } else {

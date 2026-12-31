@@ -139,10 +139,17 @@ let tutorials_keep_indentation = (~only, ()) => {
 let tests = (
   "FastParseCorpus",
   [
-    test_case("a lesson keeps escaped continuation lines", `Quick, () => {
-      let source = ("list.hzt", "@code\n[1]\n@@ [2]\n");
-      lesson_keeps_indentation((Lazy.force(Web.TutorialText.lesson_of(0,source).spec), source));
-    }),
+    test_case(
+      "a lesson keeps escaped continuation lines",
+      `Quick,
+      () => {
+        let source = ("list.hzt", "@code\n[1]\n@@ [2]\n");
+        lesson_keeps_indentation((
+          Lazy.force(Web.TutorialText.lesson_of(0, source).spec),
+          source,
+        ));
+      },
+    ),
     /* Slow: it parses every .hz program in the repo */
     test_case(
       "a slide keeps its indentation",

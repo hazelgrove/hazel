@@ -129,4 +129,5 @@ structure of each editor. If it warns that an edit would change, cancel
 and finish the edit before replacing the source. For example, in `[[1]`
 the closing bracket can belong to either list. Text alone cannot say
 which one. Downloading anyway keeps the text and can lose the pairing
-or an expanded fold.
+or an expanded fold. It can also reset a probe display or lose a space
+that would reappear when filling a hole.

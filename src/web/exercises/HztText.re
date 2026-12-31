@@ -42,7 +42,16 @@ let marker_line = line => {
 /* Each body line has a terminator. Exactly one empty line immediately
    before another marker is a separator, if present. Further empty lines,
    and all empty lines at EOF, belong to the body. */
-let sections = (~indented_markers=false, ~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
+let sections =
+    (
+      ~indented_markers=false,
+      ~rel,
+      ~marker_of,
+      ~default,
+      ~repeatable,
+      ~equal,
+      content,
+    ) => {
   let close = (~last, cur, acc) => {
     let lines =
       switch (cur.lines) {
@@ -87,13 +96,20 @@ let sections = (~indented_markers=false, ~rel, ~marker_of, ~default, ~repeatable
            );
            /* Old lessons allowed indentation before a complete marker.
               Other indented lines, including Hazel's @ operator, are content. */
-           let raw = if (indented_markers) {
-             let trimmed = String.strip(raw);
-             if (String.is_prefix(trimmed, ~prefix="@") &&
-                 Option.is_some(marker_of(String.drop_prefix(trimmed, 1), ""))) {
-               trimmed;
-             } else {raw;};
-           } else {raw;};
+           let raw =
+             if (indented_markers) {
+               let trimmed = String.strip(raw);
+               if (String.is_prefix(trimmed, ~prefix="@")
+                   && Option.is_some(
+                        marker_of(String.drop_prefix(trimmed, 1), ""),
+                      )) {
+                 trimmed;
+               } else {
+                 raw;
+               };
+             } else {
+               raw;
+             };
            if (String.is_prefix(raw, ~prefix="@@")) {
              add(String.drop_prefix(raw, 1));
            } else if (String.is_prefix(raw, ~prefix="@")) {
@@ -224,7 +240,8 @@ and equal_piece = (a: Base.piece, b: Base.piece) =>
     && List.equal(equal_segment, t1.children, t2.children)
     && Mold.equal(Tile.mold(t1), Tile.mold(t2))
     && List.equal(Int.equal, t1.shards, t2.shards)
-  | (Grout(g1), Grout(g2)) => Grout.equal_shape(g1.shape, g2.shape) && Int.equal(g1.spaces, g2.spaces)
+  | (Grout(g1), Grout(g2)) =>
+    Grout.equal_shape(g1.shape, g2.shape) && Int.equal(g1.spaces, g2.spaces)
   | (Secondary(s1), Secondary(s2)) =>
     Language.Secondary.equal_secondary_content(s1.content, s2.content)
   | (Projector(p1), Projector(p2)) =>

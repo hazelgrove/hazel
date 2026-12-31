@@ -120,6 +120,23 @@ let exercises_dir = () =>
 let loading_tests =
   [
     test_case(
+      "two files cannot share a saved exercise",
+      `Quick,
+      () => {
+        let (rel, src) = List.hd_exn(ExerciseSettings_base.sources);
+        switch (ExerciseSettings_base.load([(rel, src), ("copy.hzt", src)])) {
+        | exception (Failure(msg)) =>
+          check(
+            bool,
+            msg,
+            true,
+            String.is_prefix(msg, ~prefix="Duplicate exercise ID"),
+          )
+        | _ => fail("accepted duplicate ID")
+        };
+      },
+    ),
+    test_case(
       "every hazel-programs/exercises/*.hzt is listed in ExerciseSettings_base.sources",
       `Quick,
       () => {
@@ -179,17 +196,11 @@ let loading_tests =
   ]
   @ (
     bundled
-    |> List.concat_map(~f=((rel, src, e)) =>
-         [
-           /* The file is what printing its exercise gives: every editor
-              loads as the program written in it, indentation included, and a
-              file exported from the app reads like a committed one. */
-           test_case(rel ++ ": prints back to its source", `Quick, () =>
-             check(string, rel, src, to_text(e))
-           ),
-           /* Text survives a Zipper.t change, so the instructor menus
-              offer "Export Transitionary Exercise Module" only for
-              derivations. */
+    |> List.map(~f=((rel, src, e))
+         /* Text survives a Zipper.t change, so the instructor menus
+            offer "Export Transitionary Exercise Module" only for
+            derivations. */
+         =>
            test_case(
              rel
              ++ ": instructor export is the source, with no transitionary export",
@@ -212,7 +223,18 @@ let loading_tests =
                    ),
                  ),
                );
-               let edited = Test_ResetExercise.edit_exercise(ex);
+               let edited: ExercisesMode.Model.exercise =
+                 switch (Test_ResetExercise.edit_exercise(ex)) {
+                 | Code(c) =>
+                   Code({
+                     ...c,
+                     editors:
+                       CodeExercise.map(c.editors, Fn.id, _ =>
+                         Test_ResetExercise.edited_editor()
+                       ),
+                   })
+                 | (Theorem(_) | Derivation(_)) as other => other
+                 };
                let (filename, contents) =
                  Option.value_exn(
                    ExercisesMode.Model.export_exercise_file(
@@ -248,9 +270,8 @@ let loading_tests =
                  ),
                );
              },
-           ),
-         ]
-       )
+           )
+         )
   );
 
 let fails_to_load = (src: string): bool => {
@@ -372,25 +393,32 @@ let draw_exercise = rs => {
   };
 };
 
-let segments = (e: Exercise.t) =>
-  (
-    switch (e) {
-    | Code(s) => CodeExercise.editors(s)
-    | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
-    | Derivation(_) => fail("no text form")
-    }
-  )
-  |> List.map(~f=z => Zipper.unselect_and_zip(z));
+let editors = (e: Exercise.t) =>
+  switch (e) {
+  | Code(s) => CodeExercise.editors(s)
+  | Theorem(s) => [s.prelude, s.lemmas, s.theorem]
+  | Derivation(_) => fail("no text form")
+  };
+
+/* Compare manual settings in program order, independent of creation order. */
+let same_editor = (a: Zipper.t, b: Zipper.t) => {
+  let segment = z => Zipper.unselect_and_zip(z);
+  let manuals = (z: Zipper.t, seg) =>
+    Segment.IDs.all(seg)
+    |> List.filter_map(~f=id =>
+         List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
+       );
+  let left = segment(a);
+  let right = segment(b);
+  EditingPrelude.equal_segment_with(~spaces=true, left, right)
+  && List.equal(Refractors.equal_entry, manuals(a, left), manuals(b, right));
+};
 
 /* Export followed by reload preserves every field and each program segment. */
 let preserves = (e, rel, src) => {
   let loaded = ExerciseText.of_text(~rel, src);
   String.equal(describe(e), describe(loaded))
-  && List.equal(
-       EditingPrelude.equal_segment,
-       segments(e),
-       segments(loaded),
-     )
+  && List.equal(same_editor, editors(e), editors(loaded))
   || QCheck.Test.fail_reportf(
        "source:\n%s\nloaded:\n%s",
        src,
@@ -416,13 +444,9 @@ let laws =
 let starters = [|"[1]", "test 1 end", "f(x)", "let x = 1 in x"|];
 
 /* After in-place edits every export that needs no warning must round-trip. */
-let edited_export = edits => {
+let edited_export = (programs, action, edits) => {
   let (_, your_impl) =
-    Test_RoundtripFuzz.edited(
-      starters,
-      ~edit=n => [Test_RoundtripFuzz.action_of(n)],
-      edits,
-    );
+    Test_RoundtripFuzz.edited(programs, ~edit=n => [action(n)], edits);
   let e =
     Exercise.Code({
       ...blank,
@@ -445,8 +469,19 @@ let edited_law =
     ~count=100,
     "unwarned export preserves the edited program",
     Test_RoundtripFuzz.edits_of(starters),
-    edited_export,
+    edited_export(starters, Test_RoundtripFuzz.action_of),
   );
+
+let projector_law = {
+  let programs = [|"^^probe(1)", "^^fold(1)"|];
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "unwarned export preserves edits around probes and folds",
+    Test_RoundtripFuzz.edits_of(programs),
+    edited_export(programs, n => Test_RoundtripFuzz.wide_action_of(n)),
+  );
+};
 
 let rejection_tests = {
   let header = "@title\nT\n@flags\nid=3335e34d-d211-4332-91e2-815e9e183885\n";
@@ -559,6 +594,74 @@ let edit_tests = {
       edit("test 1 end", 3, Destruct(Local(Left, ByChar))),
     ),
     check_edit("expand a fold", "^^fold(1)", expanded),
+    check_edit("change manual probe display", "^^probe(1)", () => {
+      let before = Test_Undo.with_probe();
+      let after =
+        Test_Undo.apply(
+          before,
+          Test_Undo.probe_local(before, ToggleAutoRich),
+        );
+      check(
+        bool,
+        "probe changed",
+        false,
+        String.equal(
+          Test_Undo.probe_model(before),
+          Test_Undo.probe_model(after),
+        ),
+      );
+      Page.Update.get_editor(after.current).editor.state.zipper;
+    }),
+    test_case(
+      "a hidden test with an incomplete bracket needs confirmation",
+      `Quick,
+      () => {
+        let tests = edit("[1]", 2, Insert("["), ());
+        let spec =
+          Exercise.Code({
+            ...blank,
+            hidden_tests: {
+              ...blank.hidden_tests,
+              tests,
+            },
+          });
+        check(
+          bool,
+          "hidden tests",
+          true,
+          Option.is_none(ExerciseText.to_file(~confirm=_ => false, spec)),
+        );
+      },
+    ),
+    test_case(
+      "a hole keeps the space it owes or export warns",
+      `Quick,
+      () => {
+        let (_, z) =
+          Test_RoundtripFuzz.edit_program(
+            "ab",
+            ~left=0,
+            [Move(Local(Left, ByChar)), Insert(" ")],
+          );
+        check(
+          string,
+          "fill hole",
+          "a +b",
+          text(Test_RoundtripFuzz.apply(z, Insert("+"))),
+        );
+        let spec =
+          Exercise.Code({
+            ...blank,
+            your_impl: z,
+          });
+        check(
+          bool,
+          "space",
+          true,
+          Option.is_none(ExerciseText.to_file(~confirm=_ => false, spec)),
+        );
+      },
+    ),
   ];
 };
 
@@ -865,7 +968,7 @@ let format_tests = [
           hints: ["", "handles negative input"],
         },
       };
-      let txt = ExerciseText.code_to_text(spec);
+      let txt = to_text(Code(spec));
       switch (ExerciseText.of_text(~rel="blank.hzt", txt)) {
       | Code(loaded) =>
         check(
@@ -884,12 +987,7 @@ let format_tests = [
           hints: ["first", "", "third"],
         },
       };
-      switch (
-        ExerciseText.of_text(
-          ~rel="blank.hzt",
-          ExerciseText.code_to_text(spec2),
-        )
-      ) {
+      switch (ExerciseText.of_text(~rel="blank.hzt", to_text(Code(spec2)))) {
       | Code(loaded) =>
         check(
           list(string),
@@ -907,12 +1005,7 @@ let format_tests = [
           hints: ["", "   "],
         },
       };
-      switch (
-        ExerciseText.of_text(
-          ~rel="blank.hzt",
-          ExerciseText.code_to_text(spec3),
-        )
-      ) {
+      switch (ExerciseText.of_text(~rel="blank.hzt", to_text(Code(spec3)))) {
       | Code(loaded) =>
         check(
           list(string),
@@ -1061,7 +1154,7 @@ let format_tests = [
 
 let tests = [
   ("ExerciseText.format", format_tests @ edit_tests),
-  ("ExerciseText.law", laws @ edited_law),
+  ("ExerciseText.law", laws @ edited_law @ projector_law),
   ("ExerciseText.reject", rejection_tests),
   ("ExerciseText.bundled", loading_tests),
   ("ExerciseText.grading", grading_tests),

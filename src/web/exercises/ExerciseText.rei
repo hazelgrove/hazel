@@ -10,9 +10,6 @@
    the filename, line and expected input. */
 let of_text: (~rel: string, string) => Exercise.t;
 
-/* Printing alone cannot preserve every incomplete edit. */
-let code_to_text: CodeExercise.spec => string;
-
 /* (filename, source) for "Export Exercise Module"; None if cancelled or for a derivation
    exercise, which has no text form. */
 let to_file:

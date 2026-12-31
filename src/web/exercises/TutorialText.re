@@ -71,7 +71,8 @@ let optional = (sections, marker) =>
 
 let program_lines = (~rel, raw) => {
   let sections = parse_sections(~rel, raw);
-  let lines = marker => Option.value_map(get(sections, marker), ~default=[], ~f=s => s.lines);
+  let lines = marker =>
+    Option.value_map(get(sections, marker), ~default=[], ~f=s => s.lines);
   (lines(Code), lines(Solution), lines(Test));
 };
 
@@ -207,7 +208,14 @@ let lesson_of = (i, (rel, raw)): lesson => {
           your_impl:
             Haz3lcore.Zipper.caret_to_start(zipper(Code, body(Code))),
           hidden_tests: {
-            tests: zipper(Test, Option.value(optional(sections, Test), ~default=default_test)),
+            tests:
+              zipper(
+                Test,
+                Option.value(
+                  optional(sections, Test),
+                  ~default=default_test,
+                ),
+              ),
             hints:
               Option.value_map(get(sections, Hints), ~default=[], ~f=s =>
                 s.lines
