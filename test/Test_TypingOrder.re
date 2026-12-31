@@ -1897,10 +1897,10 @@ let gen_edit = (~size) => {
     );
   };
   oneof_weighted([
-    (19, gen_local_edit(~size)),
-    (1, after_annotation),
-    (3, gen_edit_of_member(~size)),
-    (2, gen_case_before_rules(~size)),
+    (38, gen_local_edit(~size)),
+    (2, after_annotation),
+    (5, gen_edit_of_member(~size)),
+    (5, gen_case_before_rules(~size)),
   ]);
 };
 
