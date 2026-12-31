@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   out: Sort.t,
   in_: list(Sort.t),
@@ -132,6 +132,10 @@ let nibs = (~index, mold: t): Nibs.t => {
   (l, r);
 };
 
+/* The sort of the child that follows the shard `shard`. */
+let child_sort = (mold: t, shard: int): Sort.t =>
+  snd(nibs(~index=shard, mold)).sort;
+
 let nib_shapes = (~index, mold: t): Nibs.shapes => {
   let (nib_l, nib_r) = nibs(~index, mold);
   (nib_l.shape, nib_r.shape);
@@ -139,12 +143,12 @@ let nib_shapes = (~index, mold: t): Nibs.shapes => {
 
 let is_infix_op = (mold: t): bool =>
   switch (mold.nibs, mold.in_) {
-  | (({shape: Concave(_), _}, {shape: Concave(_), _}), []) => true
+  | (({ shape: Concave(_), _ }, { shape: Concave(_), _ }), []) => true
   | _ => false
   };
 
 let is_prefix_op = (mold: t): bool =>
   switch (mold.nibs, mold.in_) {
-  | (({shape: Convex, _}, {shape: Concave(_), _}), []) => true
+  | (({ shape: Convex, _ }, { shape: Concave(_), _ }), []) => true
   | _ => false
   };
