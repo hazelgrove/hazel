@@ -489,17 +489,27 @@ let caret_law =
     keeps_caret,
   );
 
+/* Spread a pattern across both the rule and a nested delimiter. */
+let spaced_rule = {
+  open QCheck.Gen;
+  let* a = Test_Printed.Law.pat(0);
+  let* b = Test_Printed.Law.pat(0);
+  let+ n = int_range(2, 5);
+  String.concat(~sep=String.make(n, ' '),
+    ["case x |", "("] @ a @ [","] @ b @ [")", "=> 1 end"]);
+};
+
 let spaces_law = {
   let cases = QCheck.make(~print=Printf.sprintf("%S"));
   QuickAndSlow.law(
     ~quick=7,
     ~count=200,
-    "extra spaces disappear even with an unfinished tile",
+    "extra spaces disappear in patterns and unfinished tiles",
     ~slow_cases=
       cases(
-        QCheck.Gen.oneof_weighted([(4, unfinished), (1, wrapped_items)]),
+        QCheck.Gen.oneof_weighted([(4, unfinished), (1, wrapped_items), (2, spaced_rule)]),
       ),
-    cases(unfinished),
+    cases(QCheck.Gen.oneof([unfinished, spaced_rule])),
     input => {
       let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
       let out = pretty(z);
@@ -796,10 +806,10 @@ let tests = [
         },
       ),
       test_case(
-        "intact tiles count spaces at configured and explicit widths",
+        "rule headers respect configured and explicit widths",
         `Quick,
         () => {
-          let input = "case 1\n| (x          ) => 1\nend";
+          let input = "case 1\n| (longpattern) => 1\nend";
           let seg = Option.value_exn(Parser.to_segment(~root=Exp, input));
           let settings = {
             ...PrettySegment.default_settings,
@@ -810,7 +820,7 @@ let tests = [
           check(
             string,
             "configured width",
-            "case 1\n| (x          ) =>\n  1\nend",
+            "case 1\n| (longpattern) =>\n  1\nend",
             show(once),
           );
           check(
@@ -871,7 +881,7 @@ let tests = [
       example(
         ~auto_indent=false,
         ~expected=
-          "case xs\n| x::\n  # the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\n  rest => 1 + length(rest)\nend",
+          "case xs\n| x\n  ::\n  # the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\n  rest =>\n  1 + length(rest)\nend",
         "indentation inside a pattern does not count toward the width",
         "case xs\n| x::\n# the rest of the list xxxxxxxxxxxxxxxxxxxxxxxx#\nrest => 1 + length(rest)\nend",
       ),
@@ -937,14 +947,6 @@ let tests = [
             )
           );
         },
-      ),
-      /* As on dev. It would take laying out a rule's pattern as a child of
-         its own, which may move the breaks of finished programs. */
-      example(
-        ~auto_indent=false,
-        ~expected="case p\n| (a,   b) => a + b\nend",
-        "KNOWN: the pattern of a rule keeps its extra spaces",
-        "case p\n| (a,   b) => a+b\nend",
       ),
       test_case("a comma already broke before the next partition", `Quick, () =>
         check(bool, "one break", true, keeps_program(("let: ,\nT )", 6)))
