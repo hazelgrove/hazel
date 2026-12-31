@@ -32,6 +32,110 @@ module Update = {
 
   // let sexp = History.Update.sexp_of_t(action);
 
+  /* Worker replies, agent callbacks, and statics refreshes scheduled just
+     before an import can arrive during Reading or Saving. Match every mode
+     exhaustively so new modes or async callbacks cannot be dropped. */
+  let is_deferred_reply = (action: Editors.Update.t): bool => {
+    let cell_reply =
+      fun
+      | CellEditor.Update.ResultAction(
+          UpdateResult(_) | StartStreamingEval | MergeStreamingEval(_),
+        ) =>
+        true
+      | ResultAction(
+          ToggleStepper | StepperAction(_) | EvalEditorAction(_) |
+          TheoremsAction(_),
+        )
+      | MainEditor(_) => false;
+    let drv_reply =
+      fun
+      | DerivationExerciseMode.Update.Editor(_, a) => cell_reply(a)
+      | RefreshStatics => true
+      | MapEditor(_)
+      | Instructor(_)
+      | Refresh => false;
+    switch (action) {
+    | Scratch(
+        AgentAction(
+          SendMessage(_) | DispatchSend(_) | HandleLLMResponse(_) |
+          HandleCompactionLLMReply(_) |
+          HandleChatNamingResponse(_) |
+          ApiErrorResponse(_) |
+          RetryApiError(_) |
+          DoRetryApiSend(_) |
+          RetryEmptyResponse(_) |
+          FlushPendingSend(_) |
+          AppendSlashCommandOutput(_) |
+          StreamDelta(_),
+        ),
+      ) =>
+      true
+    | Scratch(CellAction(a)) => cell_reply(a)
+    | Scratch(DrvAction(a)) => drv_reply(a)
+    | Scratch(RefreshStatics) => true
+    | Scratch(
+        AgentAction(
+          ChatSystemAction(_) | StopAgenticLoop | RequestForcedCompaction(_) |
+          RunSlashCommandHelp(_) |
+          RunSlashCommandCost(_) |
+          RunSlashCommandShowKey(_) |
+          RunSlashCommandFetchCredits(_) |
+          RunSlashCommandFetchUsage(_) |
+          LoadTimelineSegment(_) |
+          RestoreOriginal |
+          LoadSegmentIntoEditor(_) |
+          SetActiveTimelineNode(_) |
+          SetToolEnabled(_) |
+          SetToolsInCategoryEnabled(_) |
+          ToggleToolsViewExpanded(_),
+        ) |
+        SwitchSlide(_) |
+        ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        AddSlide |
+        AddDrvSlide |
+        RenameSlide |
+        DeleteSlide,
+      ) =>
+      false
+    | Configuration(CellAction(a)) => cell_reply(a)
+    | Configuration(RefreshStatics) => true
+    | Configuration(SwitchConfig(_) | ResetCurrent) => false
+    | Tutorial(Tutorial(Editor(_, a))) => cell_reply(a)
+    | Tutorial(Tutorial(RefreshStatics)) => true
+    | Tutorial(
+        SwitchExercise(_) |
+        Tutorial(
+          ResetEditor(_) | ResetTutorial | MoveToNextExercise |
+          MoveToPrevExercise |
+          Change_report_view,
+        ) |
+        ExportModule |
+        ExportSubmission |
+        ExportTransitionary,
+      ) =>
+      false
+    | Exercises(Exercise(Editor(_, a))) => cell_reply(a)
+    | Exercises(Exercise(RefreshStatics)) => true
+    | Exercises(Exercise(ResetEditor(_) | Instructor(_))) => false
+    | Exercises(Derivation(a)) => drv_reply(a)
+    | Exercises(TheoremExercise(Prelude(a) | Lemmas(a) | Theorem(a))) =>
+      cell_reply(a)
+    | Exercises(TheoremExercise(RefreshStatics)) => true
+    | Exercises(TheoremExercise(Instructor(_))) => false
+    | Exercises(
+        SwitchExercise(_) | ResetExercise | ExportModule | ExportSubmission |
+        ExportTransitionary,
+      ) =>
+      false
+    | SwitchMode(_)
+    | ShowConfig(_) => false
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -233,30 +337,20 @@ module Update = {
       };
     /* A reply scheduled just before import can arrive during it. Wait
        with the replies scheduled during import for the same page. */
-    | (
-        Reading | Saving,
-        Editors(
-          Scratch(
-            AgentAction(
-              SendMessage(_) | DispatchSend(_) | HandleLLMResponse(_) |
-              HandleCompactionLLMReply(_) |
-              HandleChatNamingResponse(_) |
-              ApiErrorResponse(_) |
-              RetryApiError(_) |
-              DoRetryApiSend(_) |
-              RetryEmptyResponse(_) |
-              FlushPendingSend(_) |
-              AppendSlashCommandOutput(_) |
-              StreamDelta(_),
-            ) |
-            CellAction(ResultAction(_)),
-          ) as reply,
-        ),
-      ) =>
+    | (Reading | Saving, Editors(reply)) when is_deferred_reply(reply) =>
       Page.Update.schedule_editor(schedule_action, reply);
       return_quiet(model);
-    /* Pause edits until we know which page survives. */
-    | (Reading | Saving, _) => return_quiet(model)
+    /* Pause all other actions until we know which page survives; replies
+       and modifier releases are handled above. */
+    | (
+        Reading | Saving,
+        Globals(_) | Editors(_) | ExplainThis(_) | MakeActive(_) | Benchmark(_) |
+        ImportFinished(_) |
+        Refresh |
+        Start |
+        Save,
+      ) =>
+      return_quiet(model)
     };
 
   let calculate =
