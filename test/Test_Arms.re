@@ -726,6 +726,7 @@ let missing_case = () => {
           Some("0 0 4 1"),
           List.Assoc.find(svg.attributes, ~equal=String.equal, "viewBox"),
         );
+      /* Any other shape lacks the unique element whose geometry we check. */
       | _ => fail("expected one case header")
       };
       check(int, "no arms", 0, count(".errors path.child-line"));
