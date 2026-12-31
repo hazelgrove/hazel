@@ -874,7 +874,8 @@ let match_side = (~remember, side, old, now) => {
   List.fold_until(old, ~init=(), ~finish=Fn.id, ~f=((), p) =>
     switch (p, at(byte_length(p))) {
     | (Tile(t), Some(u)) when Id.equal(t.id, u.id) => Continue()
-    | (Tile(t), _) when side == `Prefix && invocation(t) => Stop()
+    | (Tile(t), Some(_) | None) when side == `Prefix && invocation(t) =>
+      Stop()
     | (Tile(t), Some(u)) =>
       let word = Tile.token(t, Tile.l_shard(t));
       let next = Tile.token(u, Tile.l_shard(u));
@@ -885,7 +886,8 @@ let match_side = (~remember, side, old, now) => {
         remember(t, u);
       };
       Continue();
-    | _ => Continue()
+    | (Tile(_), None)
+    | (Grout(_) | Secondary(_) | Projector(_), Some(_) | None) => Continue()
     }
   );
 };
@@ -897,7 +899,8 @@ let outside_paste = (was: t, old) => {
   let skip =
     switch (was.caret, was.selection.content) {
     | (Inner(_), []) => 1
-    | (_, selected) => Segment.count_tokens(selected)
+    | (Outer, selected)
+    | (Inner(_), [_, ..._] as selected) => Segment.count_tokens(selected)
     };
   (l, List.drop(r, skip));
 };
