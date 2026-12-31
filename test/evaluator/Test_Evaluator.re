@@ -32,6 +32,7 @@ let tests =
     Test_DHExp.tests,
     Test_EvalCtx.tests,
     Test_Stepper.tests,
+    Test_FilterLaws.tests,
     Test_StepSubstitution.tests,
     Test_Stepper_TypeNames.tests,
     Test_StepperBase.tests,
