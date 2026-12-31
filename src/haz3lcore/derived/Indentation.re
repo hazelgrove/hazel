@@ -503,10 +503,10 @@ let level_map =
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
-let level_of = (~target_id: Id.t, seg: Segment.t): int =>
+let level_of = (~opening_indent=?, ~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      ignore(go(~not_top=false, ~target_id, 0, seg));
+      ignore(go(~not_top=false, ~opening_indent?, ~target_id, 0, seg));
       0;
     }
   ) {
@@ -583,6 +583,60 @@ let iter_layout = (~piece, ~shard, seg) => {
       },
     );
   walk(seg);
+};
+
+/* Local edits leave opening lines where the user placed them. Collect
+   their margins in the same walk that observes each line's first token. */
+let opening_indents = (~local=true, ~line=(_, _) => (), seg) => {
+  let indent = ref(0);
+  let leading = ref(true);
+  let openings = ref(Id.Map.empty);
+  let open_lb = ref(None);
+  let see = k => {
+    leading := false;
+    switch (open_lb^) {
+    | Some(id) =>
+      line(id, k);
+      open_lb := None;
+    | None => ()
+    };
+  };
+  let piece = (p: Piece.t) =>
+    switch (p) {
+    | Secondary(w) when Secondary.is_linebreak(w) =>
+      see(None);
+      open_lb := Some(w.id);
+      leading := true;
+      indent := 0;
+    | Secondary(w) when Secondary.is_space(w) =>
+      if (leading^) {
+        incr(indent);
+      }
+    | Grout(_) => ()
+    | Tile(t) =>
+      if (local && Tile.is_multidelimiter(t)) {
+        openings := Id.Map.set(openings^, ~key=t.id, ~data=indent^);
+      }
+    | Secondary({ content: Comment(text), _ }) =>
+      /* An opener after the closing # is on the comment's last row. */
+      Option.iter(String.rsplit2(text, ~on='\n'), ~f=((_, row)) =>
+        indent := Token.leading_spaces(row)
+      );
+      see(None);
+    | Secondary({ content: Whitespace(_), _ })
+    | Projector(_) => see(None)
+    };
+  iter_layout(
+    ~piece,
+    ~shard=
+      (t, index) =>
+        if (leading^) {
+          see(Some((t, index)));
+        },
+    seg,
+  );
+  see(None);
+  (id, level) => Id.Map.find(openings^, id) |> Option.value(~default=level);
 };
 
 /* Walk pieces in textual order tracking the column; at each multiline

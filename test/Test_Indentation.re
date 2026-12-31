@@ -1280,6 +1280,12 @@ let first_expression = (~typed, ~expected, ~completed) =>
 
 let pending_delimiter_tests = [
   typed(
+    ~name="Enter stays inside a manually indented block",
+    ~init="  (\n    1¦",
+    ~typed="\n",
+    ~expected="  (\n    1\n    ¦",
+  ),
+  typed(
     ~name="An opener after a multiline comment uses its last row",
     ~init="  # hi\n      # (\n        1\n        ¦",
     ~typed=")",

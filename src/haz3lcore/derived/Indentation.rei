@@ -1,5 +1,12 @@
-let iter_layout:
-  (~piece: Piece.t => unit, ~shard: (Tile.t, int) => unit, Segment.t) => unit;
+let opening_indents:
+  (
+    ~local: bool=?,
+    ~line: (Id.t, option((Tile.t, int))) => unit=?,
+    Segment.t,
+    Id.t,
+    int
+  ) =>
+  int;
 let is_rule_delimiter: (~pending: Id.Set.t=?, Tile.t) => bool;
 let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);
@@ -10,7 +17,8 @@ let level_map:
     Segment.t
   ) =>
   Id.Map.t(int);
-let level_of: (~target_id: Id.t, Segment.t) => int;
+let level_of:
+  (~opening_indent: (Id.t, int) => int=?, ~target_id: Id.t, Segment.t) => int;
 /* Column of each multiline comment's opening `#` */
 let comment_columns:
   (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);

@@ -27,60 +27,17 @@ let is_delimiter = (t: Tile.t, shard: int): bool =>
   | [_, ..._] => Tile.is_comma(t) || Indentation.is_rule_delimiter(t)
   };
 
-/* Each linebreak's line's first token (textual order through tiles:
-   shard 0, child 0, shard 1, ...). Grout is not typed, so it is
-   skipped; blank lines and lines starting with anything else map to
-   None. Record each opening line's indentation on the same walk. */
-let first_tokens = (~opening=(_, _) => (), seg: Segment.t): Id.Map.t(key) => {
-  let indent = ref(0);
-  let leading = ref(true);
+let first_tokens = (~local=false, seg) => {
   let map = ref(Id.Map.empty);
-  let open_lb = ref(None);
-  let see = (k: key) => {
-    leading := false;
-    switch (open_lb^) {
-    | Some(id) =>
-      map := Id.Map.set(map^, ~key=id, ~data=k);
-      open_lb := None;
-    | None => ()
-    };
-  };
-  let piece = (p: Piece.t) =>
-    switch (p) {
-    | Secondary(w) when Secondary.is_linebreak(w) =>
-      see(None);
-      open_lb := Some(w.id);
-      leading := true;
-      indent := 0;
-    | Secondary(w) when Secondary.is_space(w) =>
-      if (leading^) {
-        incr(indent);
-      }
-    | Grout(_) => ()
-    | Tile(t) =>
-      if (Tile.is_multidelimiter(t) || Tile.is_comma(t)) {
-        opening(t.id, indent^);
-      }
-    | Secondary({ content: Comment(text), _ }) =>
-      /* An opener after the closing # is on the comment's last row. */
-      Option.iter(String.rsplit2(text, ~on='\n'), ~f=((_, row)) =>
-        indent := Token.leading_spaces(row)
+  let line = (id, first) => {
+    let key: key =
+      Option.bind(first, ~f=((t, index)) =>
+        is_delimiter(t, index) ? Some((t.id, index)) : None
       );
-      see(None);
-    | Secondary({ content: Whitespace(_), _ })
-    | Projector(_) => see(None)
-    };
-  Indentation.iter_layout(
-    ~piece,
-    ~shard=
-      (t, index) =>
-        if (leading^) {
-          see(is_delimiter(t, index) ? Some((t.id, index)) : None);
-        },
-    seg,
-  );
-  see(None);
-  map^;
+    map := Id.Map.set(map^, ~key=id, ~data=key);
+  };
+  let opening = Indentation.opening_indents(~local, ~line, seg);
+  (map^, opening);
 };
 
 /* Normal typing inside a token cannot change a leading delimiter.
@@ -188,27 +145,24 @@ let after_edit =
   } else {
     let before = Zipper.unselect_and_zip(before);
     let full = Zipper.unselect_and_zip(z);
-    let openings = ref(Id.Map.empty);
-    let opening = (id, indent) =>
-      if (!enabled) {
-        openings := Id.Map.set(openings^, ~key=id, ~data=indent);
-      };
-    let changed =
+    let (changed, opening_indent) =
       if (!check_leading) {
-        Id.Map.empty;
+        (Id.Map.empty, (_, level) => level);
       } else {
-        let old = first_tokens(before);
-        let current = first_tokens(~opening, full);
-        Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
-          switch (k, Id.Map.find(old, lb)) {
-          | (Some(_), None) when Poly.equal(edit, Paste) => false
-          | (Some(key), was) =>
-            !Poly.equal(was, Some(k))
-            && (!Poly.equal(edit, Deletion) || corrected(z, key))
-          | (None, Some(Some(_))) => true
-          | (None, Some(None) | None) => false
-          }
-        );
+        let (old, _) = first_tokens(before);
+        let (current, opening) = first_tokens(~local=!enabled, full);
+        let changed =
+          Id.Map.filteri(current, ~f=(~key as lb, ~data as k) =>
+            switch (k, Id.Map.find(old, lb)) {
+            | (Some(_), None) when Poly.equal(edit, Paste) => false
+            | (Some(key), was) =>
+              !Poly.equal(was, Some(k))
+              && (!Poly.equal(edit, Deletion) || corrected(z, key))
+            | (None, Some(Some(_))) => true
+            | (None, Some(None) | None) => false
+            }
+          );
+        (changed, opening);
       };
     /* A newly completed form may pair with a closer many rows away. */
     let changed =
@@ -225,8 +179,6 @@ let after_edit =
        temporary indentation cannot be evidence of a sibling partition,
        even when the previous line was the opener itself. */
     let lost = Id.Map.filter(changed, ~f=Option.is_none);
-    let opening_indent = (id, level) =>
-      Id.Map.find(openings^, id) |> Option.value(~default=level);
     let levels =
       lazy(
         Indentation.level_map(
