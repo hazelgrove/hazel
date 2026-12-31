@@ -302,6 +302,7 @@ let check_step_controls =
     switch (action) {
     | Probe(StepInto(stack, frame)) =>
       sent := CallStack.add_entry(stack, frame)
+    /* Observe only StepInto dispatches. Unrelated effects cannot satisfy the frame assertion. */
     | _ => ()
     };
     Ui_effect.Ignore;
