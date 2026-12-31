@@ -79,6 +79,9 @@ let check_probe_targets = (seen, r: Refractors.t) => {
     };
   List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
   Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Util.Id.Map.iter_keys(r.multis.ephemerals, ~f=id => live("ephemeral", id));
+  Util.Id.Map.iter_keys(r.multis.suppressed, ~f=id => live("suppressed", id));
+  List.iter(r.autoprobe_target, ~f=id => live("autoprobe", id));
   Option.iter(
     r.pending_probe_cursor,
     ~f=List.iter(~f=id => live("pending", id)),
