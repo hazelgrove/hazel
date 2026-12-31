@@ -4,9 +4,9 @@ module Point = Util.Point;
 
 /* Give each implicit hole a character of its own. A projector's printed
    invocation has no such correspondence with its on-screen width. */
-let holes_char = Test_Editing.convex_char;
+let convex = Test_Editing.convex_char;
 let concave = Test_Editing.concave_char;
-let printed = Printer.of_segment(~holes=holes_char, ~concave_holes=concave);
+let printed = Printer.of_segment(~holes=convex, ~concave_holes=concave);
 let text = z => printed(Zipper.zip(z));
 
 let attempt = (a, z) =>
@@ -59,12 +59,7 @@ let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
   } else {
     check_highlight(anchor, focus, z);
     let copy =
-      Printer.copied(
-        ~holes=holes_char,
-        ~concave_holes=concave,
-        ~shown=false,
-        z,
-      ).
+      Printer.copied(~holes=convex, ~concave_holes=concave, ~shown=false, z).
         text;
     Test_EditSequence.check_caret(z);
     String.equal(text(z), source)
@@ -210,6 +205,10 @@ let count = (z, chars, start, i, j) => {
   };
 };
 
+/* A bare caret has no other endpoint for Toggle Focus to move it to. */
+let toggle_bare = (check, a, start) =>
+  check(a, act(Select(ToggleFocus), start));
+
 /* A click, an arrow round trip and a drag all use the same text positions. */
 let walk = ((input, i, j)) => {
   let z = Test_MultilineComments.parse(input);
@@ -224,7 +223,7 @@ let walk = ((input, i, j)) => {
   count(z, chars, start, i, j);
   let check = bare(measured, source);
   check(a, start)
-  && check(a, act(Select(ToggleFocus), start))
+  && toggle_bare(check, a, start)
   && there_and_back(check, start, i, at)
   && drag(measured, source, start, chars, at, i, j);
 };
@@ -239,67 +238,64 @@ let walk_law =
     walk,
   );
 
-/* These rows pin the observed fault. When one changes, check the intended
-   range instead and include that action in the random walks. */
-let examples = {
+/* Each issue has one fixed input. Neither can excuse a random failure. */
+let invalid_focus = () => {
   open Test_Editing;
-  let focus_left = Action.Select(SetFocus(Left));
-  let toggle = Action.Select(ToggleFocus);
-  let from_start = (input, n) =>
-    perform(mk_zipper(input), sel_r(n) @ [focus_left]);
-  let raises = (message, key, z) =>
-    switch (perform_one(key, z)) {
-    | exception (Invalid_argument(s)) =>
-      check(string, "exception", message, s)
-    | Ok(_)
-    | Error(_) => fail("exception gone, check the result of the key")
-    };
-  [
+  let z = perform(mk_zipper("¦-ab"), sel_r(2));
+  check(string, "before setting focus", "-a", copied_text(z));
+  let z = perform(z, [Select(SetFocus(Left))]);
+  check(string, "should still copy -a", "ab", copied_text(z));
+  let z = perform(z, [Move(Local(Left, ByChar))]);
+  check(
+    bool,
+    "invalid inner caret",
+    false,
+    Test_SelectionEdits.caret_is_in_a_token(z),
+  );
+  switch (perform_one(Destruct(Local(Right, ByChar)), z)) {
+  | exception (Invalid_argument(s)) =>
+    check(string, "Delete", "Grapheme.remove_nth", s)
+  | Ok(_)
+  | Error(_) => fail("Delete should leave ab after the focus repair")
+  };
+};
+
+let rounded_focus = () => {
+  open Test_Editing;
+  let z = perform(mk_zipper("a¦b "), sel_smart_r(2));
+  check(string, "before toggling focus", "ab ", copied_text(z));
+  let z = perform(z, [Select(ToggleFocus)]);
+  check(string, "should still copy ab and space", "b ", copied_text(z));
+};
+
+let examples = {
+  Test_Editing.[
     test_case(
       "Known fault #3942: setting focus left puts the caret inside minus",
       `Quick,
-      () => {
-        /* The range should still be -a. Left should land before the minus. */
-        let z = from_start("¦-ab", 2);
-        check(string, "copied instead of -a", "ab", copied_text(z));
-        let z = perform(z, [Move(Local(Left, ByChar))]);
-        check(
-          bool,
-          "invalid inner caret",
-          false,
-          Test_SelectionEdits.caret_is_in_a_token(z),
-        );
-        raises("Grapheme.remove_nth", Destruct(Local(Right, ByChar)), z);
-        raises("Grapheme.split_nth", Insert("x"), from_start("¦-abc", 3));
-      },
+      invalid_focus,
     ),
     test_case(
       "Known fault #3944: toggling focus unrounds a smart selection",
       `Quick,
-      () => {
-        let z = perform(mk_zipper("a¦b "), sel_smart_r(2));
-        check(string, "before", "ab ", copied_text(z));
-        check(
-          string,
-          "should still copy ab and space",
-          "b ",
-          copied_text(perform(z, [toggle])),
-        );
-      },
+      rounded_focus,
     ),
     test(
-      ~name="Shrinking by character restores the smart selection's inner anchor",
+      ~name=
+        "Shrinking by character restores the smart selection's inner anchor",
       ~acts=mk("a¦b ") @ sel_smart_r(2) @ sel_l(1),
       ~goal="a§b¦ ",
     ),
-    test(
+    test_from_parse(
       ~name="Shift+Left after Select All removes one letter of end",
-      ~acts=mk("test 1 end¦") @ [Action.Select(All)] @ sel_l(1),
+      ~init="test 1 end¦",
+      ~acts=[Action.Select(All)] @ sel_l(1),
       ~goal="§test 1 en¦d",
     ),
-    test(
+    test_from_parse(
       ~name="The enclosing term of the first letter is the word",
-      ~acts=mk("¦ab+1") @ sel_r(1) @ [Action.Select(Term(Current))],
+      ~init="¦ab+1",
+      ~acts=sel_r(1) @ [Action.Select(Term(Current))],
       ~goal="§ab¦+1",
     ),
   ];

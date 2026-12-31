@@ -567,12 +567,15 @@ let complete_condition = {
     Tab,
   ];
 };
-let cases =
+/* Give the blank row more chances in a short run. In the full run
+   about 100 of the 600 histories cross it. */
+let cases = blank_weight =>
   QCheck.Gen.oneof_weighted([
     (5, plain),
     (4, gestures),
     (2, clicks),
     (1, lines),
+    (blank_weight, through_blank),
     (2, comment_lines),
     (2, complete_condition),
   ]);
@@ -584,18 +587,13 @@ let tests = (
     at_boundary,
     empty_delete,
     ...law(
-         ~cases,
+         ~cases=cases(8),
+         ~slow_cases=cases(3),
+         ~quick=8,
+         ~count=600,
          ~start,
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ]
-  @ law(
-      ~cases=through_blank,
-      ~quick=6,
-      ~count=100,
-      ~start,
-      ~kinds=["text", "selection"],
-      "Line ends and vertical moves across a blank row agree with a text field",
-    ),
+  ],
 );

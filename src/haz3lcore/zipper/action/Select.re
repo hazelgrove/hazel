@@ -247,8 +247,17 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
          under the focus before entering it, as grow_by_char does. */
       let* (edge, rest) = Selection.pop(z.selection);
       let content = Selection.push_raw(edge, rest).content;
-      let selection = { ...z.selection, content };
-      shrink_by_char(d, { ...z, selection });
+      let selection = {
+        ...z.selection,
+        content,
+      };
+      shrink_by_char(
+        d,
+        {
+          ...z,
+          selection,
+        },
+      );
     | Some(p) =>
       switch (piece_max_idx(p)) {
       | None =>
