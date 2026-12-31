@@ -562,7 +562,10 @@ let press_outside_editor = (evt: Js.t(Dom_html.pointerEvent)): bool =>
           )
       };
     }
-  | _ => false
+  | (Some(_), Some(_))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => false
   };
 
 /* The selected cell draws the menu, and no other. */
