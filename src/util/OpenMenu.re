@@ -134,7 +134,8 @@ let update = (owner: owner, action: Menu.action): Effect.t(unit) =>
         | Some(e) when equal_owner(e.owner, owner) =>
           set(~anchor=e.anchor, owner, Menu.update(action, Some(e.state)));
           true;
-        | _ => false
+        | Some(_)
+        | None => false
         }
       },
       (),
