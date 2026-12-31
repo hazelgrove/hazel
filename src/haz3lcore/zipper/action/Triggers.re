@@ -174,6 +174,8 @@ let expand_projector = (z: t): option(t) => {
       let+ piece = invoked_projector(trigger, syntax);
       replace([piece]);
     };
+  /* Invocation requires adjacent tiles for the name and argument.
+     No other pair of pieces can supply those two tiles. */
   | _ => None
   };
 };
