@@ -1966,6 +1966,11 @@ let wide = QuickAndSlow.aim(~minimum=30, "at least three slots");
 let rerouted =
   QuickAndSlow.aim(~minimum=40, "arguments changed by the alias");
 let nested = QuickAndSlow.aim(~minimum=30, "recursive payloads");
+let renamed =
+  QuickAndSlow.aim(
+    ~minimum=20,
+    "arguments changed with a second family name",
+  );
 
 /* The arguments written in the call to P, even when its body does not
    use them. The alias can drop, repeat or permute parameters. */
@@ -1984,11 +1989,14 @@ let family_instance = rs => {
   let expected = List.map(route, ~f=((x, t)) => (x, instantiate(args, t)));
   let params = String.concat(names, ~sep=", ");
   let recursive = Gen.bool(rs);
+  let rename = Gen.bool(rs);
+  let changed = !Poly.equal(args, expected);
   let features =
     List.filter_map(
       [
         (List.length(names) >= 3, wide),
-        (!Poly.equal(args, expected), rerouted),
+        (changed, rerouted),
+        (rename && changed, renamed),
         (recursive, nested),
       ],
       ~f=((yes, aim)) =>
@@ -1999,9 +2007,10 @@ let family_instance = rs => {
       ? " + C(P(" ++ String.concat(List.rev(names), ~sep=", ") ++ "))" : "";
   let prefix =
     Printf.sprintf(
-      "type P(%s) = + N%s in type S(%s) = P(%s) in (",
+      "type P(%s) = + N%s in %stype S(%s) = P(%s) in (",
       params,
       payload,
+      rename ? "type Q = P in " : "",
       params,
       print_typ_args(route),
     );
@@ -2103,7 +2112,7 @@ let tests = (
       ~quick=3,
       ~count=150,
       ~parts=6,
-      ~aims=[wide, rerouted, nested],
+      ~aims=[wide, rerouted, nested, renamed],
       "inserted constructor arguments are those written in the family call",
       QCheck.make(family_instance, ~print=((_, _, p)) => show_pair(p)),
       ((features, recursive, p)) => {
