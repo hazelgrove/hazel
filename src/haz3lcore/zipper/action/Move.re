@@ -324,7 +324,8 @@ let after_completion = (~was, z: t) => {
       let* prev = move(Left, z);
       delimiter(prev);
     | Some((Tile(t), before)) => Some((t, before, z))
-    | _ => None
+    | Some((Projector(_), _))
+    | None => None
     };
   let* (t, before, at_delimiter) = delimiter(z);
   let token = Tile.token(t, Tile.r_shard(t));
