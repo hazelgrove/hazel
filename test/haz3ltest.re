@@ -17,6 +17,7 @@ let suites =
       Test_ItemCompletionLaw.tests,
       Test_DrawingLaw.tests,
       Test_DefinitionEdits.tests,
+      Test_ItemDrawing.tests,
       Test_MemberCompletion.tests,
       Test_MemberLines.tests,
       Test_ProjectorView.tests,
