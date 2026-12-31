@@ -742,10 +742,27 @@ let tests = (
       {|let f = fun x -> x + 1 in f(2)|},
       Some(int()),
     ),
-    Alcotest.test_case("A pattern hole leaves the function recursive", `Quick, () =>
-      Alcotest.check(Alcotest.int,"errors",0,List.length(errors(statics(AtOnce.exp("let (f, ?) = (fun _ -> f, 0) in f")))))),
+    Alcotest.test_case(
+      "A pattern hole leaves the function recursive", `Quick, () =>
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let (f, ?) = (fun _ -> f, 0) in f"))),
+        ),
+      )
+    ),
     Alcotest.test_case("A singleton definition keeps its name", `Quick, () =>
-      Alcotest.check(Alcotest.int,"errors",0,List.length(errors(statics(AtOnce.exp("let f = (a=fun _ -> f) in f")))))),
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        0,
+        List.length(
+          errors(statics(AtOnce.exp("let f = (a=fun _ -> f) in f"))),
+        ),
+      )
+    ),
     Alcotest.test_case(
       "Only the eager call is unbound",
       `Quick,

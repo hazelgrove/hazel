@@ -226,11 +226,11 @@ let rec is_tuple_of_vars = (pat: t) =>
         is_tuple_of_vars(TupleEntry.value(entry))
       )
     /* It stands for an entry as a name does, and binds nothing. */
-    | Wild => true
+    | Wild
+    | EmptyHole
+    | MultiHole(_) => true
     | LabelLit(_)
     | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
     | Atom(_)
     | ListLit(_)
     | Cons(_, _)

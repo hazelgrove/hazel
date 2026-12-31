@@ -355,9 +355,17 @@ let tests = (
   runs_where_open
   @ [
     test_case("A singleton label keeps the recursive call local", `Quick, () =>
-      parse_and_evaluate_test("0","let f = fun _ -> 9 in let (a=f) = fun n -> if n < 1 then 0 else f(n - 1) in f(1)")),
+      parse_and_evaluate_test(
+        "0",
+        "let f = fun _ -> 9 in let (a=f) = fun n -> if n < 1 then 0 else f(n - 1) in f(1)",
+      )
+    ),
     test_case("A lifted plain entry avoids outer sibling", `Quick, () =>
-      parse_and_evaluate_test("7","let sibling = 7 in let (f,x) = (fun n -> if n < 1 then sibling else f(n - 1),1) in f(1)")),
+      parse_and_evaluate_test(
+        "7",
+        "let sibling = 7 in let (f,x) = (fun n -> if n < 1 then sibling else f(n - 1),1) in f(1)",
+      )
+    ),
     Test_Stepper.steps_to_value(
       "The stepper keeps the outer f for a plain entry",
       "let f = fun _ -> 8 in let (f, x) = (fun n -> if n < 1 then 3 else f(n - 1), f(1)) in (f(2), x)",

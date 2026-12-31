@@ -167,21 +167,30 @@ let tests = (
         );
       },
     ),
-    test_case("Written and inferred labels bind the same function", `Quick, () => {
-      let source = "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> f(n)) in f";
-      switch (AtOnce.exp(source).term) {
-      | Let(p,d,_) =>
-        let g = RecursiveBinding.group(p,d);
-        check(list(string),"recursive names",["f"],List.map(g.functions,~f=fst))
-      | _ => fail("expected a let")
-      }
-    }),
+    test_case(
+      "Written and inferred labels bind the same function",
+      `Quick,
+      () => {
+        let source = "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> f(n)) in f";
+        switch (AtOnce.exp(source).term) {
+        | Let(p, d, _) =>
+          let g = RecursiveBinding.group(p, d);
+          check(
+            list(string),
+            "recursive names",
+            ["f"],
+            List.map(g.functions, ~f=fst),
+          );
+        | _ => fail("expected a let")
+        };
+      },
+    ),
     test_case(
       "definition_head selects the projected entry",
       `Quick,
       () => {
         let e = AtOnce.exp("(a=(1, 2), b=3, c=4).a");
-        switch (Exp.definition_head(e).term) {
+        switch (RecursiveBinding.definition_head(e).term) {
         | Tuple([_, _]) => ()
         | _ => fail("expected the pair in a")
         };

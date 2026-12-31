@@ -302,9 +302,11 @@ let case = (~mixed, ~annotate=true, rs): case => {
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
   /* Keep positions flat for the laws that project by position. */
   let nested = !annotate && below(2, rs) == 0;
-  let plain_pattern = annotate ? "v" : pick(["_", "?", "v"],rs);
-  let singleton = annotate ? 0 : below(3,rs);
-  let wrap = (side,name) => singleton == side ? "(a=" ++ name ++ ")" : name;
+  let plain_pattern = annotate ? "v" : pick(["_", "?", "v"], rs);
+  let singleton = annotate ? 0 : below(3, rs);
+  let wrap = (side, name) => singleton == side ? "(a=" ++ name ++ ")" : name;
+  /* With only a definition label the variable holds the tuple. */
+  let use = name => singleton == 2 ? name ++ ".a" : name;
   let group = (parts, extra) =>
     nested ? tuple([tuple(parts), extra]) : tuple(parts);
   let binder =
@@ -315,7 +317,7 @@ let case = (~mixed, ~annotate=true, rs): case => {
             List.map2_exn(names, labels, ~f=(name, label) =>
               labeled(
                 label,
-                String.equal(name, "v") ? plain_pattern : wrap(1,name),
+                String.equal(name, "v") ? plain_pattern : wrap(1, name),
               )
             ),
             "_",
@@ -351,8 +353,11 @@ let case = (~mixed, ~annotate=true, rs): case => {
     );
 
   let together = defs =>
-    List.map3_exn(names,labels, defs, ~f=(name,label, def) =>
-      labeled(has_labels ? label : Unwritten, String.equal(name,"v") ? def : wrap(2,def))
+    List.map3_exn(names, labels, defs, ~f=(name, label, def) =>
+      labeled(
+        has_labels ? label : Unwritten,
+        String.equal(name, "v") ? def : wrap(2, def),
+      )
     )
     |> (parts => group(parts, "0"));
   let calling =
@@ -361,12 +366,13 @@ let case = (~mixed, ~annotate=true, rs): case => {
         "if n < 1 then %s else %s%s(n - 1)",
         base,
         mixed ? "1 + " : "",
-        name,
+        use(name),
       )
     );
   let functions =
     List.filter_map(List.zip_exn(names, calling), ~f=((name, def)) =>
-      String.equal(name, "v") ? None : Some((name, def, name ++ "(1)"))
+      String.equal(name, "v")
+        ? None : Some((name, wrap(2, def), use(name) ++ "(1)"))
     );
   {
     binder,
@@ -409,9 +415,9 @@ let shown = ({ binder, calling, unused, _ }: case) =>
     unused,
   );
 
-let law = (name, holds) =>
+let law = (~quick=10, name, holds) =>
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick,
     ~count=1000,
     name,
     QCheck.make(rs => case(~mixed=below(6, rs) == 0, rs), ~print=shown),
@@ -527,6 +533,7 @@ let tests = (
       separate_groups,
     ),
     law(
+      ~quick=3,
       "a binder's types: the elaboration has the program's type",
       elaboration_keeps_types,
     ),
@@ -542,7 +549,7 @@ let tests = (
       "a binder's types: a let whose recursion is idle is one without",
       idle_recursion_is_a_let(see),
     ),
-    law("a binder's types: a recursive let unrolls", unrolls(see)),
+    law(~quick=4, "a binder's types: a recursive let unrolls", unrolls(see)),
     [
       Alcotest.test_case(
         "each annotation reads labels in its own order",

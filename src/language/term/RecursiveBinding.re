@@ -113,7 +113,7 @@ let rec has_function = e =>
 
 /* A projection evaluates even the fields it discards. Check the same
    leaves here that elaboration will bind outside the fixpoint. */
-let map_eager = (~leaf, ~changed, def) => {
+let map_eager = (~delayed=ignore, ~leaf, ~changed, def) => {
   let edits = ref(0);
   let rec go = (e: TermBase.Exp.t): TermBase.Exp.t => {
     let before = edits^;
@@ -131,7 +131,9 @@ let map_eager = (~leaf, ~changed, def) => {
     | Dot(inner, label) => wrap(Dot(go(inner), label))
     | Tuple(es) => wrap(Tuple(List.map(es, ~f=TupleEntry.map(go))))
     /* Only functions delay their bodies. */
-    | _ when is_fun(e) => e
+    | _ when is_fun(e) =>
+      delayed(e);
+      e;
     | _ =>
       let result = leaf(e);
       if (!phys_equal(e, result)) {
@@ -151,10 +153,44 @@ let possible = (arity, def) =>
   | _ => false
   };
 
+/* Before elaboration a written product can supply missing pattern labels.
+   Reuse tuple matching and never replace a written label. */
+let rec product = (ty: TermBase.Typ.t) =>
+  switch (ty.term) {
+  | Prod(ts) => Some(ts)
+  | Parens(t)
+  | Projector(_, t) => product(t)
+  /* Other written types give no visible entries. */
+  | _ => None
+  };
+
+let labels = (p, ps) =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Asc(_, ty) =>
+    switch (product(ty)) {
+    | Some(ts) when List.length(ts) == List.length(ps) =>
+      let ts =
+        TupleEntry.arrange(
+          ~place=TupleEntry.term_claim,
+          ~entry=TupleEntry.type_claim,
+          ps,
+          ts,
+        );
+      List.map2_exn(ps, ts, ~f=(p, t) =>
+        Option.value_map(TupleEntry.known_label_name(t), ~default=p, ~f=l =>
+          TupleEntry.with_inferred_label(l, p)
+        )
+      );
+    | _ => ps
+    }
+  | _ => ps
+  };
+
 /* Match by the same label claims as tuple checking, at every depth. */
 let rec functions = (p, def) =>
   switch (Pat.unannotated(p).term, definition_head(def).term) {
   | (Tuple(ps), Tuple(es)) when List.length(ps) == List.length(es) =>
+    let ps = labels(p, ps);
     let es =
       TupleEntry.arrange(
         ~place=TupleEntry.term_claim,
@@ -167,6 +203,9 @@ let rec functions = (p, def) =>
         functions(TupleEntry.value(p), TupleEntry.value(e))
       ),
     );
+  /* Either side may be lifted into the other's singleton. */
+  | (Tuple([p]), _) => functions(TupleEntry.value(p), def)
+  | (_, Tuple([e])) => functions(p, TupleEntry.value(e))
   | (Var(x), _) when is_fun(def) => [(x, definition_head(def))]
   /* Wildcards and unmatched or non-function entries bind no recursive name. */
   | _ => []
@@ -175,13 +214,16 @@ let rec functions = (p, def) =>
 type group = {
   functions: list((string, TermBase.Exp.t)),
   plain: list(TermBase.Exp.t),
+  delayed: list(TermBase.Exp.t),
 };
 
 let group = (p, def) => {
   let plain = ref([]);
+  let delayed = ref([]);
   ignore(
     map_eager(
       ~changed=Fn.id,
+      ~delayed=e => delayed := [e, ...delayed^],
       ~leaf=
         e => {
           plain := [e, ...plain^];
@@ -193,12 +235,15 @@ let group = (p, def) => {
   {
     functions: functions(p, def),
     plain: plain^,
+    delayed: delayed^,
   };
 };
 
 let outside = (group, e) => List.mem(group.plain, e, ~equal=phys_equal);
-let binds = (group, x) =>
-  List.exists(group.functions, ~f=((name, _)) => String.equal(name, x));
+let binds = (~except=?, group, x) =>
+  List.exists(group.functions, ~f=((name, fn)) =>
+    String.equal(name, x) && !Option.exists(except, ~f=phys_equal(fn))
+  );
 
 /* Preserve annotations and binder ids in both source and elaborated patterns. */
 let pattern = (group, p) =>

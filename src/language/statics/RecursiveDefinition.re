@@ -2,7 +2,7 @@
    entries in the same label order as the tuple rule. */
 let rec fits = (ctx, e, ty) => {
   let ty = MatchedTyp.head(ctx, ty);
-  switch (Exp.definition_head(e).term, ty.term) {
+  switch (RecursiveBinding.definition_head(e).term, ty.term) {
   | (_, Unknown(_)) => true
   | (Tuple(es), _) when RecursiveBinding.has_function(e) =>
     let (es, tys) =

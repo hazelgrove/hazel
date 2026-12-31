@@ -1568,15 +1568,9 @@ and uexp_to_info_map_core =
     /* `let x : a -> a = …` quantifies the annotation over `a`, and
        `let f = fun (x : a) -> …` the definition. */
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
-    let go_def =
-      go(
-        ~own_tvars,
-        ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
-      );
     let binder_info = binder_info(~ctx, ~ancestors);
     let bound = lazy(Pat.bound_vars(p));
-    let mentions = e => Exp.mentions(Lazy.force(bound), e);
-    let names_binders = lazy(mentions(def));
+    let names_binders = lazy(Exp.mentions(Lazy.force(bound), def));
     let fn_shaped = RecursiveBinding.possible(Pat.get_num_of_vars(p), def);
     let is_recursive = RecursiveDefinition.fits(ctx, def);
     /* The pattern pass has already inferred labels from its annotation.
@@ -1614,7 +1608,12 @@ and uexp_to_info_map_core =
           (ty, probe.ctx, group, rec_pat);
         };
       };
-    let go_def = go_def(~plain_scope=Option.map(group, ~f=g => (ctx, g)));
+    let go_def =
+      go(
+        ~own_tvars,
+        ~plain_scope=Option.map(group, ~f=g => (ctx, g)),
+        ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
+      );
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>
       switch (Exp.strip_wrappers(def).term) {
@@ -1952,10 +1951,10 @@ and uexp_to_info_map_core =
       switch (b.group) {
       | Some(group) when b.is_rec =>
         let calls =
-          List.filter_map(group.functions, ~f=((name, e)) =>
+          List.filter_map(group.delayed, ~f=e =>
             Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
               List.filter(i.co_ctx, ~f=((x, _)) =>
-                !String.equal(name, x) && RecursiveBinding.binds(group, x)
+                RecursiveBinding.binds(~except=e, group, x)
               )
             )
           );

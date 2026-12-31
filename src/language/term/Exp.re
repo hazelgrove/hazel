@@ -341,7 +341,6 @@ let info_ids = (e: t): list(Id.t) =>
   | ModuleExp(_) => IdTagged.ids(e)
   };
 
-let definition_head = RecursiveBinding.definition_head;
 let is_fun = RecursiveBinding.is_fun;
 
 /* The items of a module literal, the form a module value takes (not
