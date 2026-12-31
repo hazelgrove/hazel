@@ -247,6 +247,7 @@ let plus_is_checked = (~doubled, editor) => {
       ~f=
         fun
         | Mark.TypWantConstructorFoundType(_) => true
+        /* Other errors alone cannot tell us whether the parser kept the second plus. */
         | _ => false,
     );
   (doubled ? List.exists(marks, ~f=wrong_variant) : List.is_empty(marks))
