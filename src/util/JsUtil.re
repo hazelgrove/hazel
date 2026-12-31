@@ -976,6 +976,51 @@ module QueryParams = {
          );
        });
   };
+
+  /* Keep the raw page and fragment, including any escapes and the #. */
+  let parts = () => {
+    let href = Js.to_string(Dom_html.window##.location##.href);
+    let (address, fragment) =
+      switch (String.lsplit2(href, ~on='#')) {
+      | Some((address, fragment)) => (address, "#" ++ fragment)
+      | None => (href, "")
+      };
+    switch (String.lsplit2(address, ~on='?')) {
+    | Some((page, query)) => (page, query, fragment)
+    | None => (address, "", fragment)
+    };
+  };
+
+  /* Re-encoding the query would drop bare flags and rewrite escapes. Decode
+     only the keys, just as get_param does. */
+  let remove_params = (names: list(string)): unit => {
+    let (page, query, fragment) = parts();
+    let kept =
+      String.split(query, ~on='&')
+      |> List.filter(~f=param => {
+           let key =
+             switch (String.lsplit2(param, ~on='=')) {
+             | Some((key, _)) => key
+             | None => param
+             };
+           !List.mem(names, Url.urldecode(key), ~equal=String.equal);
+         });
+    let href =
+      page
+      ++ (List.is_empty(kept) ? "" : "?" ++ String.concat(~sep="&", kept))
+      ++ fragment;
+    /* A sandboxed frame may not change its address. */
+    let history = Dom_html.window##.history;
+    try(
+      history##replaceState(
+        history##.state,
+        Js.string(""),
+        Js.some(Js.string(href)),
+      )
+    ) {
+    | Js_error.Exn(_) => ()
+    };
+  };
 };
 
 /* Navigate between the probe elements of a cell in document order.
