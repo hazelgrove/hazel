@@ -5,6 +5,21 @@ let tests = (
   "CsvUtil",
   [
     test_case(
+      "only successful file reads load a CSV, including empty files",
+      `Quick,
+      () => {
+        let loaded = ref([]);
+        let read = result =>
+          Haz3lcore.CSVProjector.load_csv(result, (content, _) =>
+            loaded := [content, ...loaded^]
+          );
+        read(None);
+        check(list(string), "failed read", [], loaded^);
+        read(Some(""));
+        check(list(string), "empty file", [""], loaded^);
+      },
+    ),
+    test_case(
       "Basic csv with header",
       `Quick,
       () => {

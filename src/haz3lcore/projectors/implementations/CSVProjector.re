@@ -4,6 +4,15 @@ open Vdom_input_widgets;
 open ProjectorBase;
 let clss = Attr.classes;
 
+let load_csv = (result, dispatch) => {
+  Option.iter(result, ~f=content =>
+    dispatch(
+      content,
+      CsvUtil.WithHeaders(CsvUtil.parse_csv_with_headers(content)),
+    )
+  );
+};
+
 module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
@@ -174,28 +183,25 @@ module M: Projector = {
               (file: option(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))) => {
               switch (file) {
               | Some(file) =>
-                JsUtil.read_file(
-                  file,
-                  content => {
-                    let filename = file##.name |> Js_of_ocaml.Js.to_string;
-                    let content = Option.value(~default="", content);
-                    let csv_data =
-                      CsvUtil.WithHeaders(
-                        CsvUtil.parse_csv_with_headers(content),
+                JsUtil.read_file(file, result =>
+                  load_csv(
+                    result,
+                    (content, csv_data) => {
+                      let filename = file##.name |> Js_of_ocaml.Js.to_string;
+                      Bonsai.Effect.Expert.handle(
+                        ~on_exn=raise,
+                        Effect.Many([
+                          local(
+                            SetFile({
+                              filename,
+                              content,
+                            }),
+                          ),
+                          parent(SetSyntax(put(info, csv_data))),
+                        ]),
                       );
-                    Bonsai.Effect.Expert.handle(
-                      ~on_exn=raise,
-                      Effect.Many([
-                        local(
-                          SetFile({
-                            filename,
-                            content,
-                          }),
-                        ),
-                        parent(SetSyntax(put(info, csv_data))),
-                      ]),
-                    );
-                  },
+                    },
+                  )
                 );
                 Virtual_dom.Vdom.Effect.Ignore;
               | _ => Virtual_dom.Vdom.Effect.Ignore
