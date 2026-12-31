@@ -1535,6 +1535,32 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "-1 + 2 - 3 / 4 * 5 ** 6 >= 8",
         ),
         full_parser_test("Float", float(1.), "1."),
+        full_parser_test("Int with underscores", int(1000), "1_000"),
+        full_parser_test(
+          "Int with multiple underscores",
+          int(1000000),
+          "1_000_000",
+        ),
+        full_parser_test("Float with exponent", float(1e5), "1e5"),
+        full_parser_test("Float with uppercase exponent", float(1e5), "1E5"),
+        full_parser_test(
+          "Float with decimal and exponent",
+          float(1.5e3),
+          "1.5e3",
+        ),
+        full_parser_test(
+          "Float with trailing dot and exponent",
+          float(1e5),
+          "1.e5",
+        ),
+        menhir_maketerm_equivalent_test(
+          "Int underscore and float exponent in pattern and expression",
+          "case 1_000 | 1_000 => 1e5 | _ => 0.0 end",
+        ),
+        gives_up_on_each_test(
+          "Split exponent and underscored decimal",
+          ["1e-5", "1_000.5"],
+        ),
         full_parser_test(
           "Float Ops",
           bin_op(
@@ -4634,6 +4660,67 @@ let lexed_once =
     })
   );
 
+/* Draw spellings directly. Printing a number loses its separators. */
+let numeric_spelling =
+  QCheck.Gen.(
+    let digits = string_size(~gen=char_range('0', '9'), int_range(1, 3));
+    let separated =
+      map2(
+        (a, b) => a ++ "_" ++ b,
+        digits,
+        oneof([digits, return("_"), return("")]),
+      );
+    let exponent =
+      map3(
+        (e, sign, ds) => e ++ sign ++ ds,
+        oneof_list(["e", "E"]),
+        oneof_list(["", "", "-", "+"]),
+        oneof([digits, return("")]),
+      );
+    let decimal =
+      map2(
+        (a, b) => a ++ "." ++ b,
+        oneof([digits, separated, return("")]),
+        oneof([digits, return("")]),
+      );
+    oneof([
+      separated,
+      decimal,
+      map2((n, e) => n ++ e, oneof([digits, decimal]), exponent),
+    ])
+  );
+
+/* Menhir must read each literal the editor reads and agree on any other
+   spelling it accepts. */
+let same_number = text => {
+  let editor = make_term_parse(text);
+  switch (Haz3lcore.FastParse.parse_program(text)) {
+  | exception (Failure(_)) =>
+    switch (editor.term) {
+    | Atom(Int(_) | Float(_)) => false
+    /* Incomplete and compound terms can fall back to the editor. */
+    | _ => true
+    }
+  | ast =>
+    same_reading(
+      editor,
+      Grammar.map_exp_annotation(
+        _ => IdTagged.IdTag.temp(),
+        Conversion.Exp.of_menhir_ast(ast),
+      ),
+    )
+  };
+};
+
+let numeric_literal_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=2000,
+    "Menhir agrees with MakeTerm on numeric spellings",
+    QCheck.make(~print=Fn.id, numeric_spelling),
+    same_number,
+  );
+
 let tests = [
   ("MenhirParser.Singleton", singleton_tests),
   /* Menhir reads the text as the term given (for full_parser_test, MakeTerm
@@ -4643,7 +4730,7 @@ let tests = [
      disagreement, pinned. */
   (
     "MenhirParser: agrees with MakeTerm",
-    agreement_cases @ label_tests @ found_agreement,
+    numeric_literal_law @ agreement_cases @ label_tests @ found_agreement,
   ),
   /* A term printed by ExpToSegment reads back through Menhir (and MakeTerm)
      as the term printed. */

@@ -1601,6 +1601,11 @@ let shared_piece = (p: Piece.t, q: Piece.t) =>
 let shared = (seg: t, made: t): t =>
   List.equal(shared_piece, seg, made) ? seg : made;
 
+/* A tile child always has two concave boundaries. Remember only the
+   immutable result of deep regrouting. Two uses of the raw input may
+   need holes with different ids. Weak keys let discarded edits go. */
+let grouted: Language.ObjectTable.t(t, unit) = Language.ObjectTable.create();
+
 let rec regrout = (~deep=true, (l, r), seg) => {
   let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
@@ -1621,13 +1626,7 @@ and regrout_affix =
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
-          let made =
-            deep
-              ? Tile.map_children(
-                  regrout(Nib.Shape.(concave(), concave())),
-                  t,
-                )
-              : t;
+          let made = deep ? Tile.map_children(regrout_child, t) : t;
           let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
@@ -1638,7 +1637,16 @@ and regrout_affix =
       (Aba.mk([[]], []), r, empty),
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
-};
+}
+and regrout_child = seg =>
+  switch (Language.ObjectTable.find(grouted, seg)) {
+  | Some () => seg
+  | None =>
+    let child = regrout(Nib.Shape.(concave(), concave()), seg);
+    /* Even an empty input now holds a hole. */
+    Language.ObjectTable.set(grouted, child, ());
+    child;
+  };
 
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(
@@ -1648,7 +1656,7 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   );
 
 let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+  List.map(~f=regrout_child, children);
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */

@@ -277,7 +277,6 @@ module Case = {
     picks: (int, int, int),
   };
 
-  /* The generator of deep programs takes seconds to build, on its first use. */
   let fuel = QuickAndSlow.is_quick_run ? Some(2) : None;
   let texts =
     QCheck.Gen.(
@@ -714,10 +713,64 @@ let law = {
   );
 };
 
+/* Reusing a finished child keeps its identity and gives the same pieces
+   and ids as recomputing the grout between its tiles. */
+let child_is_stable = case => {
+  let children = Case.zipper(case) |> Law.segments |> Segment.inner_regrout;
+  let reused = Segment.inner_regrout(children);
+  let edges = Nib.Shape.(concave(), concave());
+  List.equal(phys_equal, children, reused)
+  && List.for_all(reused, ~f=child =>
+       Law.same(child, Segment.regrout(~deep=false, edges, child))
+     );
+};
+
 let tests = (
   "MapPieceIdentity",
   [
     law,
+    ...QuickAndSlow.law(
+         ~quick=5,
+         ~count=100,
+         "a regrouted child is stable",
+         Case.arb,
+         child_is_stable,
+       ),
+  ]
+  @ [
+    test_case(
+      "only a regrouted child can be reused",
+      `Quick,
+      () => {
+        let inside = child =>
+          switch (
+            Segment.regrout(
+              Nib.Shape.(concave(), concave()),
+              [Piece.mk_tile(Form.parens_form(Exp), [child])],
+            )
+          ) {
+          | [Tile({ children: [child], _ })] => child
+          | _ => fail("expected parentheses")
+          };
+        let hole = child => List.hd_exn(Segment.convex_grout(child)).id;
+        let blank = [Piece.mk_secondary(Id.mk(), Token.space)];
+        let child = inside(blank);
+        check(bool, "same child", true, phys_equal(child, inside(child)));
+        check(
+          bool,
+          "fresh hole",
+          false,
+          Id.equal(hole(child), hole(inside(blank))),
+        );
+        let filled = segment_of("1") @ child;
+        check(
+          int,
+          "hole filled",
+          0,
+          List.length(Segment.convex_grout(inside(filled))),
+        );
+      },
+    ),
     test_case(
       "the generator can delete the head of a list and retype it",
       `Quick,
