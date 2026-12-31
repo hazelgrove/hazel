@@ -5175,19 +5175,6 @@ let rec resolve_vars =
         Sig(Open(resolve_vars_in_items(~in_hole, ~on_line, ctx, items)))
         |> rewrap,
       )
-    /* No item of a closed signature is in scope in another. */
-    | Sig(Closed(items)) =>
-      return(
-        Sig(
-          Closed(
-            ClosedSig.map(
-              Sig.map_typ(resolve_vars(~in_hole, ~on_line, ctx)),
-              items,
-            ),
-          ),
-        )
-        |> rewrap,
-      )
     /* Leaves: no type variables in them. */
     | Deferral
     | Atom(_)
@@ -5208,6 +5195,8 @@ let rec resolve_vars =
           ty,
         ),
       )
+    /* No item of a closed signature is in scope in another, so all are in this one. */
+    | Sig(Closed(_))
     | ProdProjection(_)
     | List(_)
     | Arrow(_)
