@@ -1,18 +1,21 @@
 let transition:
   (~recursive: bool=?, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let transition_multiple: DHExp.t => DHExp.t;
+/* A member visible through all the signatures on this module. */
+let module_member: (DHExp.t, string) => option(DHExp.t);
 let cast: (DHExp.t, Typ.t) => DHExp.t;
 let cast_elements: (list(DHExp.t), ~from: Typ.t, Typ.t) => list(DHExp.t);
+/* Finished data and functions, without going into their bodies. */
+let is_finished: DHExp.t => bool;
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 
-/* [ty] with its recursive structure exposed, as statics finds a sum
-   (Typ.unfold_recursive); None for a self-loop. */
-let unroll: Typ.t => option(Typ.t);
+/* What a type is, as statics finds it (Typ.head). */
+let head_of: Typ.t => Typ.t;
 
-/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
-   unrolling and meets nothing. */
+/* Constructor compatibility, directly after unrolling the first
+   type or remembered by hash. A payload checks its own signature. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 

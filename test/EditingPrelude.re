@@ -5,11 +5,47 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* The tokens of a text and where they start, as Menhir's lexer has them, and a
+   character of which it makes none as it is. */
+let tokens_at = (text: string): list((int, string)) => {
+  open MenhirParser;
+  Lexer.reset();
+  let lexbuf = Lexing.from_string(text);
+  let rec go = tokens =>
+    switch (Lexer.raw_token(lexbuf)) {
+    | EOF => List.rev(tokens)
+    /* Every other token, one added later too, is kept as its text. */
+    | _
+    | exception (Failure(_)) =>
+      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
+    };
+  go([]);
+};
+
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
-let rec holes_first = (seg: Segment.t): Segment.t => {
+let rec holes_first_at = (sort, seg: Segment.t): Segment.t => {
   let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
+  /* Between two items either side of the line break denotes the
+     very same missing semicolon. Keep its shape and all the secondary
+     in order, and compare it before the whole run. */
+  let item_gaps_first = seg =>
+    if ((sort == Sort.Mod || sort == Sort.Sig)
+        && List.exists(seg, ~f=Piece.is_linebreak)) {
+      let pieces = Array.of_list(seg);
+      let boundary = ((i, p)) =>
+        !Piece.is_secondary(p) && !Segment.is_item_gap(pieces, i);
+      List.mapi(seg, ~f=(i, p) => (i, p))
+      |> List.group(~break=(p, q) => boundary(p) || boundary(q))
+      |> List.concat_map(~f=run => {
+           let (gaps, rest) =
+             List.partition_tf(List.map(run, ~f=snd), ~f=Piece.is_grout);
+           gaps @ rest;
+         });
+    } else {
+      seg;
+    };
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -25,6 +61,7 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
        | Projector(_) => [p]
        }
      )
+  |> item_gaps_first
   |> List.group(~break=(p, q) => boundary(p) || boundary(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
@@ -36,7 +73,10 @@ and normalize_piece = (p: Piece.t) =>
   | Tile(t) =>
     Piece.Tile({
       ...t,
-      children: List.map(t.children, ~f=holes_first),
+      children:
+        List.map(Tile.sorted_children(t), ~f=((s, child)) =>
+          holes_first_at(s, child)
+        ),
     })
   | Projector(pr) =>
     Piece.Projector({
@@ -46,6 +86,8 @@ and normalize_piece = (p: Piece.t) =>
   | Grout(_)
   | Secondary(_) => p
   };
+
+let holes_first = holes_first_at(Exp);
 
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {
@@ -86,6 +128,13 @@ let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
       | _ => [],
     seg,
   );
+
+/* What the laws about unfinished programs ask for: operands, names and at most
+   one form's ending may be missing. Where two forms lack a delimiter at once, no
+   print can say which goes where: on one line, `test case 1 => ()` does not tell
+   whether the `case` ends before the `()`. */
+let one_form_lacks_a_delimiter_at_most = (seg: Segment.t): bool =>
+  List.length(find_tiles(t => !Tile.is_complete(t), seg)) <= 1;
 
 /* The invariant of the Label sort, after any edit: a tile molded as a label is
    read as one, and the tiles molded as labels are those that molding the

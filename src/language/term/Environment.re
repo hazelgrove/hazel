@@ -10,6 +10,12 @@ type t('a) =
       binding: binding('a),
       prev_env: t('a),
       cached_search_tree: Maps.StringMap.t('a),
+    })
+  | Fact({
+      id: Id.t,
+      fact: (Id.t, 'a),
+      prev_env: t('a),
+      cached_search_tree: Maps.StringMap.t('a),
     });
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -19,7 +25,18 @@ type serialized_t'('a, 'b) =
       id: Id.t,
       binding: (Var.t, 'a),
       prev_env: 'b,
+    })
+  | FactS({
+      id: Id.t,
+      fact: (Id.t, 'a),
+      prev_env: 'b,
     });
+
+let search_tree =
+  fun
+  | Empty => Maps.StringMap.empty
+  | E({ cached_search_tree, _ })
+  | Fact({ cached_search_tree, _ }) => cached_search_tree;
 
 let extend = (type a, ~id=Id.mk(), env: t(a), (v: Var.t, x: a)): t(a) => {
   E({
@@ -27,16 +44,17 @@ let extend = (type a, ~id=Id.mk(), env: t(a), (v: Var.t, x: a)): t(a) => {
     binding: (v, x),
     prev_env: env,
     cached_search_tree:
-      Maps.StringMap.set(
-        switch (env) {
-        | Empty => Maps.StringMap.empty
-        | E(e) => e.cached_search_tree
-        },
-        ~key=v,
-        ~data=x,
-      ),
+      Maps.StringMap.set(search_tree(env), ~key=v, ~data=x),
   });
 };
+
+let extend_fact = (~id=Id.mk(), env: t('a), fact: (Id.t, 'a)): t('a) =>
+  Fact({
+    id,
+    fact,
+    prev_env: env,
+    cached_search_tree: search_tree(env),
+  });
 
 let sexp_of_serialized_t' = (f_a, f_b, x) =>
   Util.StructureShareSexp.structure_share_sexp_of_t(
@@ -44,6 +62,7 @@ let sexp_of_serialized_t' = (f_a, f_b, x) =>
       switch (x) {
       | EmptyS => Id.invalid
       | ES(e) => e.id
+      | FactS(e) => e.id
       },
     sexp_of_serialized_t'(f_a, f_b),
     x,
@@ -69,6 +88,14 @@ let rec serialized_of_t = (env: t('a)): serialized_t('a) => {
         prev_env: serialized_of_t(e.prev_env),
       }),
     )
+  | Fact(e) =>
+    A(
+      FactS({
+        id: e.id,
+        fact: e.fact,
+        prev_env: serialized_of_t(e.prev_env),
+      }),
+    )
   };
 };
 
@@ -78,6 +105,8 @@ let rec t_of_serialized = (serialized: serialized_t('a)): t('a) => {
   | A(ES(e)) =>
     let (v, x) = e.binding;
     extend(~id=e.id, t_of_serialized(e.prev_env), (v, x));
+  | A(FactS(e)) =>
+    extend_fact(~id=e.id, t_of_serialized(e.prev_env), e.fact)
   };
 };
 
@@ -95,9 +124,13 @@ let t_of_yojson = (a: Yojson.Safe.t => 'a, yojson: Yojson.Safe.t) =>
 let id_equal = (x: t('a), y: t('a)) =>
   switch (x, y) {
   | (Empty, Empty) => true
-  | (E(e1), E(e2)) => Id.equal(e1.id, e2.id)
-  | (Empty, E(_))
-  | (E(_), Empty) => false
+  | (
+      E({ id: id1, _ }) | Fact({ id: id1, _ }),
+      E({ id: id2, _ }) | Fact({ id: id2, _ }),
+    ) =>
+    Id.equal(id1, id2)
+  | (Empty, E(_) | Fact(_))
+  | (E(_) | Fact(_), Empty) => false
   };
 
 let equal = _ => id_equal;
@@ -110,26 +143,46 @@ let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
 let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
   add_bindings(empty, bindings);
 
-let rec map = (f: 'a => 'b, env: t('a)): t('b) =>
-  switch (env) {
-  | Empty => Empty
-  | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
-    extend(~id, map(f, prev_env), (name, f(value)))
-  };
+/* The old id indexes the work already done. A rebuilt node may
+   hold a different value, statement or prefix. Only deserializing
+   an existing node may restore its id. */
+let map = (~once=(_, rebuild) => rebuild(), f: 'a => 'b, env: t('a)): t('b) => {
+  let rec go = env =>
+    switch (env) {
+    | Empty => Empty
+    | E({ id, binding: (name, value), prev_env, _ }) =>
+      once(id, () => extend(go(prev_env), (name, f(value))))
+    | Fact({ id, fact: (name, statement), prev_env, _ }) =>
+      once(id, () => extend_fact(go(prev_env), (name, f(statement))))
+    };
+  go(env);
+};
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>
   switch (env) {
   | Empty => init
   | E({ binding, prev_env, _ }) => fold(f, f(binding, init), prev_env)
+  | Fact({ prev_env, _ }) => fold(f, init, prev_env)
   };
 
-let lookup = (env: t('a), v: Var.t): option('a) => {
+let lookup = (env: t('a), v: Var.t): option('a) =>
   switch (env) {
   | Empty => None
-  | E({ cached_search_tree, _ }) =>
+  | E({ binding: (name, x), cached_search_tree, _ }) =>
+    String.equal(name, v)
+      ? Some(x) : Maps.StringMap.find(cached_search_tree, v)
+  | Fact({ cached_search_tree, _ }) =>
     Maps.StringMap.find(cached_search_tree, v)
   };
-};
+
+let rec lookup_fact = (env: t('a), id: Id.t): option('a) =>
+  switch (env) {
+  | Empty => None
+  | Fact({ fact: (fact, statement), _ }) when Id.equal(fact, id) =>
+    Some(statement)
+  | E({ prev_env, _ })
+  | Fact({ prev_env, _ }) => lookup_fact(prev_env, id)
+  };
 
 let of_list = (type a, lst: list(binding(a))): t(a) =>
   List.fold_left(~f=extend, ~init=empty, lst);

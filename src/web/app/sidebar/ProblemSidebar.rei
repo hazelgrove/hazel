@@ -11,3 +11,6 @@ let view:
     ~collection: Haz3lcore.ProblemCollection.problem_collection
   ) =>
   Util.WebUtil.Node.t;
+/* The status line the problem list shows for a term's info. */
+let problem_status_view:
+  (~globals: Globals.t, Language.Info.t) => Util.WebUtil.Node.t;

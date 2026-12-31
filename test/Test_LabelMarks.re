@@ -1,7 +1,8 @@
 /* Where the error on a tuple's label is marked. An error whose cause is the
-   label itself is one mark, on the label: the editor draws it there, the
-   problems panel lists it once, jumping to the next problem goes there, and
-   the inspector explains it there. */
+   label itself is one mark, on the label: the problems panel lists it once,
+   jumping to the next problem goes there, and the inspector explains it there.
+   The editor draws it on the label alone for an entry, and around `.label` as
+   one postfix operator for a projection. */
 
 open Alcotest;
 open Language;
@@ -34,15 +35,28 @@ let parse_places = (written: string): (string, list((int, int))) => {
   };
 };
 
-/* The columns the editor draws the marks on [ids] at, in order */
+/* The columns of the shards the editor draws the marks on [ids] at, in order */
 let drawn_at =
     (editor: Haz3lcore.Editor.Model.t, ~info_map, ids): list((int, int)) => {
-  let measured = editor.syntax.measured;
+  let { measured, term_data, terms, _ }: Haz3lcore.CachedSyntax.t =
+    editor.syntax;
   Haz3lcore.ErrorSites.drawn(~info_map, ~measured, ids)
-  |> List.map(~f=id =>
-       switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
-       | Some({ origin, last }) => (origin.col, last.col)
-       | None => fail("a mark is drawn where nothing is measured")
+  |> List.concat_map(~f=id =>
+       switch (Haz3lcore.TermData.root_tile(id, term_data)) {
+       | Some(tile) =>
+         Web.Arms.tiles_data(~term_data, ~terms, ~measured, tile)
+         |> List.concat_map(~f=((_, _, shards)) =>
+              List.map(
+                shards,
+                ~f=((_, { origin, last }: Haz3lcore.Measured.measurement)) =>
+                (origin.col, last.col)
+              )
+            )
+       | None =>
+         switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
+         | Some({ origin, last }) => [(origin.col, last.col)]
+         | None => fail("a mark is drawn where nothing is measured")
+         }
        }
      )
   |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b));
@@ -67,6 +81,7 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -171,13 +186,17 @@ let marked = (name: string, written: string, expected: string) =>
         switch (info) {
         | InfoLabel(label) =>
           let shown =
-            Web.CursorInspector.label_info_view(label)
+            Web.CursorInspector.label_info_view(
+              ~globals=
+                Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+              label,
+            )
             |> H.unsafe_convert_exn
             |> H.inner_text;
           List.iter(label.marks, ~f=mark =>
             switch (mark) {
             | InvalidLabel(_, labels)
-            | LabelNotFound(_, _, labels) =>
+            | LabelNotFound(_, labels) =>
               check(
                 bool,
                 "the inspector shows the expected labels in: " ++ shown,
@@ -197,6 +216,7 @@ let marked = (name: string, written: string, expected: string) =>
         | InfoTPat(_)
         | InfoMod(_)
         | InfoSig(_)
+        | InfoHyp(_)
         | InfoMPat(_)
         | Secondary(_) => ()
         }
@@ -290,22 +310,32 @@ let tests = [
       marked("a term that is no label", "(1 ⟦+⟧ 2=1, b=2)", "Invalid label"),
       marked(
         "a label a projection does not find",
-        "let t = (a=1, b=2) in t.⟦c⟧",
-        "Label not found",
+        "let t = (a=1, b=2) in t⟦.c⟧",
+        "Label c not found; the tuple's labels are a, b",
+      ),
+      marked(
+        "a label a module projection does not find",
+        "module M = { let x = 1 } in M⟦.y⟧",
+        "Module has no member y; its members are x",
+      ),
+      marked(
+        "a label a chained projection does not find",
+        "let t = (a=(b=1)) in t.a⟦.c⟧",
+        "Label c not found; the tuple's labels are b",
       ),
       marked(
         "a label a projection from a list does not find",
-        "let t = [(a=1, b=2)] in t.⟦c⟧",
-        "Label not found",
+        "let t = [(a=1, b=2)] in t⟦.c⟧",
+        "Label c not found; the tuple's labels are a, b",
       ),
       marked(
         "a token that is no label in a projection",
-        "let t = (a=1, b=2) in t.⟦1⟧",
+        "let t = (a=1, b=2) in t⟦.1⟧",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "let t = (a=1, b=2) in t.⟦_⟧",
+        "let t = (a=1, b=2) in t⟦._⟧",
         "Invalid label",
       ),
       marked(
@@ -475,17 +505,37 @@ let tests = [
       ),
       marked(
         "a label a projection does not find",
-        "type T = (a=Int, b=Int) in let x : T.⟦c⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..c⟧ = ? in x",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
+        "a type member at the end of a module path",
+        "module M = { type T = Int } in let x : M⟦.U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
+        "a submodule within a type path",
+        "module M = { type T = Int } in let x : M⟦.B⟧.T = ? in x",
+        "Module has no sub-module B",
+      ),
+      marked(
+        "a label selected from the type at a module path",
+        "module M = { type T = (a=Int, b=Int) } in let x : M.T⟦..c⟧ = ? in x",
+        "Unexpected label c; expecting labels a, b",
+      ),
+      marked(
+        "a type member selected from a signature",
+        "type S = { type T = Int } in let x : S⟦..U⟧ = ? in x",
+        "Module has no type member U; its type members are T",
+      ),
+      marked(
         "a token that is no label in a projection",
-        "type T = (a=Int, b=Int) in let x : T.⟦1⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦..1⟧ = ? in x",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "type T = (a=Int, b=Int) in let x : T.⟦_⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦.._⟧ = ? in x",
         "Invalid label",
       ),
       marked(
