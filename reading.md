@@ -143,8 +143,8 @@ I read the change against dev 7b96b20cb7 in the order you gave, and tried what I
 - **About 350 small programs** on signatures, hiding, functors, second names, recursion, parameters, branches, lists and holes: checked and run. Those of the first five groups were also stepped up to 60 steps: the results are those of evaluation.
 - **2,435 variants of them** (a type or module named, an alias taken away, a definition put in its place, lets regrouped, a part made a hole). Four refusals looked wrong at first, and all four follow from the page. Not among the variants was a module in a labeled tuple, so fault 2 came out only later, by hand.
 - **Printing and reading back**: whole programs, and the type shown for each part. The programs read back with the same number of errors. Types that did not read back name a module that has ended, or were put in badly by my runner.
-- **About 1,600 damaged programs** (a token deleted, or the end cut off): no crash. One hangs, on dev too, and without any module.
-- **The editor**: I typed 134 programs token by token. After each token I asked for the completion, and rendered the context, and the problem line and the explanation of the caret's term and of each error; for all 352 finished programs I rendered them for every term. Nothing raised an exception. After `in`, `;`, `=`, `(` and the like, I looked by hand through the kinds of errors for the first 64: each is about something that is really missing there. I did not judge whether each completion offered is a good one.
+- **2,783 damaged programs** (a token deleted, or the end cut off), of which 8 never ran: no crash. One hangs, on dev too, and without any module.
+- **The editor**: I typed 133 programs token by token. After each token I asked for the completion, and rendered the context, and the problem line and the explanation of the caret's term and of each error; for the 352 finished programs I rendered them for every term. Nothing raised an exception but four chains of mine, 100 to 300 modules long, which overflow before that, in the type checker, at lengths where dev overflows too. After `in`, `;`, `=`, `(` and the like, I looked by hand through the kinds of errors for the first 64: each is about something that is really missing there. I did not judge whether each completion offered is a good one.
 - **Sizes**: chains of `let`, modules, aliases and types overflow in the same range on both (100 to 200 long, with the stack I gave them), and nested `if`s are fine.
 
 What I did not try: the page in a browser (mouse, jump by a click, highlighting), the exercises, the agent's tools, the performance tests and the test suite.
@@ -152,8 +152,7 @@ What I did not try: the page in a browser (mouse, jump by a click, highlighting)
 ## Not read
 
 - The tests (53,000 lines), but for places I looked up.
-- `src/web/app/explainthis/data/*`, `src/web/www/style/sidebar.css`, and the small changes (under 20 lines each) in `src/web/view/ShortcutConfiguration`, `editors/code/ContextMenu`, `src/util/Calc.re`, `src/CLI/Diagnostic.re`.
-- `src/language/dynamics/Unboxing.re`; most of the `.rei` files, whose `.re` I read.
-- `src/web/exercises/SyntaxTest.re`: the first 260 lines of its diff only.
+- `src/web/app/explainthis/data/*` and `src/web/www/style/sidebar.css`.
+- Most of the `.rei` files, whose `.re` I read.
 - In part, quickly: `src/haz3lcore/FastParse.re`, `CanonicalCompletion`, `ProbePerform`, `ProbeTargets`, `AutoProbePerform`, `MultiProbe`; `TypHash.re` (the change, not the rest).
 - `CompositionCore/*`, `projectors/*`, `TableCore`, `ExplainThis.re`, `proof/*`, `SyntaxTest` and `docs/parameterized-types.md` I read as a diff, and tried nothing in them.
