@@ -127,9 +127,9 @@ let inner = (~word, d: Direction.t, i, z, ~root) =>
         word
           ? (left ? snd : fst)(Token.split_nth(t, i + 1))
           : Token.rm_nth(t, left ? i : i + 1);
-      /* A suffix such as .234 would split on the next edit, leaving
-         the caret in the wrong piece. Delete the entire token instead. */
-      if (word && !Form.is_potential_token(kept)) {
+      /* Only empty brackets straddle the caret as one unit. Leave
+         other fragments for Insert.read_on during settling. */
+      if (word && (Token.is_empty_tuple(t) || Token.is_empty_list(t) || Token.is_empty_module(t))) {
         remove_neighbor(Right, Caret.set(Outer, z), ~root);
       } else {
         let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;

@@ -61,6 +61,9 @@ let model = (token, pos, d: Direction.t) => {
     d == Left
       ? (String.drop_suffix(l, bytes), r)
       : (l, String.drop_prefix(r, bytes));
+  let (pre, post) =
+    List.mem(["()", "[]", "{}"], token, ~equal=String.equal)
+      ? ("", "") : (pre, post);
   let kept = pre ++ post;
   /* If the seam is inside a new cluster, take its far edge unless
      that would cross the closing quote. */
@@ -130,7 +133,8 @@ let compared = QuickAndSlow.aim(~minimum=900, "word cuts checked");
 let whole = QuickAndSlow.aim(~minimum=10, "whole tokens");
 let empty = QuickAndSlow.aim("empty cuts");
 let retained = QuickAndSlow.aim(~minimum=500, "retained IDs");
-let forms = QuickAndSlow.aim("form and hole comparisons");
+let probed = QuickAndSlow.aim(~minimum=5, "retained manual probes");
+let forms = QuickAndSlow.aim(~minimum=50, "form and hole comparisons");
 
 /* Only a nonempty cut succeeds, leaving the modeled text and caret. */
 let cuts_range = (z, a, n, expected, fail) => {
@@ -215,9 +219,7 @@ let keeps_neighbors =
 };
 
 let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
-  let (prefix, candidate, caret, n) = model(token, pos, d);
-  let (remainder, caret) =
-    Form.is_potential_token(candidate) ? (candidate, caret) : ("", 0);
+  let (prefix, remainder, caret, n) = model(token, pos, d);
   let (text, offset) as before = Test_Editing.text_and_caret(z);
   let at = offset - prefix;
   let expected = (
@@ -242,8 +244,7 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
     List.find_exn(original, ~f=((i, _, _, _)) => i == at);
   let at_cut = ((i, _, t, _)) =>
     i < at + String.length(remainder) && i + String.length(t) > at;
-  /* The candidate must be one token by itself. Normal joins can
-     divide it again, as when > and .. become >. and a single dot. */
+  /* A retained run may split or join its neighbors. */
   let touched = List.filter(result, ~f=at_cut);
   let tokens = List.map(touched, ~f=((_, _, t, _)) => t);
   let merged = remainder != "" && tokens != [remainder];
@@ -270,13 +271,14 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
         && (!merged || Zipper.has_manual(z, cut))
         || Option.exists(reference, ~f=owns);
       let dots = String.for_all(remainder, ~f=c => c == '.');
-      let absorbed = dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
+      let absorbed = !Zipper.has_manual(z, cut) && dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
       if (keep && !absorbed) {
         if (!owns(result)
             || Zipper.has_manual(z, cut) != Zipper.has_manual(after, cut)) {
           fail("lost the remainder, its ID or its probe");
         };
         QuickAndSlow.reach(retained);
+        if (Zipper.has_manual(z, cut)) {QuickAndSlow.reach(probed);};
       };
     };
     if (z.refractors.manuals != after.refractors.manuals) {
@@ -375,7 +377,7 @@ let law =
   QuickAndSlow.law(
     ~quick=8,
     ~count=600,
-    ~aims=[compared, whole, empty, retained, forms],
+    ~aims=[compared, whole, empty, retained, probed, forms],
     "word deletion takes the modeled range and preserves surviving pieces and probes",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -586,7 +588,7 @@ let after_word = (~observe, text, distance, d, follow) => {
   );
 };
 
-let whole_float =
+let split_float =
   Alcotest.test_case(
     "1¦.234, word Backspace, three Rights, two Backspaces",
     `Quick,
@@ -598,8 +600,8 @@ let whole_float =
         ~observe=
           z =>
             Alcotest.(check(string))(
-              "whole float removed",
-              "¦",
+              "suffix survives",
+              "¦.234",
               Test_Editing.text_at_caret(z),
             ),
         "1.234",
@@ -671,27 +673,27 @@ let tests = (
   [
     Alcotest.test_case(
       "word deletion can join two graphemes into one", `Quick, () =>
-      List.iter(["🇦=>>🇧", "ᄀ=>>ᅡ"], ~f=text =>
+      List.iter(["🇦 🇧", "ᄀ ᅡ"], ~f=body =>
         after_word(
           ~observe=
             z => {
               let joined =
-                String.substr_replace_all(text, ~pattern="=>>", ~with_="");
+                String.substr_replace_all(body, ~pattern=" ", ~with_="");
               Alcotest.check(
                 Alcotest.string,
                 "after the joined grapheme",
-                joined ++ "¦",
+                {|"|} ++ joined ++ {|¦"|},
                 Test_Editing.text_at_caret(z),
               );
             },
-          text,
+          {|"|} ++ body ++ {|"|},
           3,
-          Left,
+          Right,
           [Edit(Destruct(Local(Right, ByChar)))],
         )
       )
     ),
-    whole_float,
+    split_float,
     Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
       Array.iter(loaded, ~f=s =>
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
@@ -704,6 +706,7 @@ let tests = (
     successive("test 1 1.22end", [("1.22end", 4, Left)]),
     successive("test 1.xend", [("1.xend", 1, Left)]),
     successive("let a = 1 1.in x", [("1.in", 1, Left)]),
+    successive("let a =^^probe(1.234) in a", [("1.234", 1, Left)]),
     successive("let a =^^probe(1..23) in a", [("1..23", 1, Left)]),
     successive("let a =^^probe(..) in a", [("..", 1, Right)]),
     successive("let a =1.. in a", [("1..", 1, Left)]),

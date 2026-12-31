@@ -96,6 +96,9 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
         },
       );
     switch (Piece.token_of(p)) {
+    /* Like Reassociate.cut_runs, leave a probed piece in place.
+       Retyping its symbols would strand the probe on a retired ID. */
+    | Some(_) when Zipper.has_manual(z, Piece.id(p)) => []
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
     | Some(t) when Token.is_potential_operand(t) => [t]
