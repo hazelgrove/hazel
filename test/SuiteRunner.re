@@ -43,21 +43,48 @@ let cpu_seconds = () => {
   (field("user") +. field("system")) /. 1e6;
 };
 
+/* Keep bench/test_times.py's format. The study's companion file keys
+   each case by its original index, even in a shard. */
+let counters = [|
+  Language.IdTagged.built,
+  Language.TypWalk.work,
+  Language.Trampoline.work,
+  Haz3lcore.TypingWork.total,
+  Haz3lcore.Segment.tiles_remolded,
+  Haz3lcore.Segment.pieces_searched,
+|];
+let rows = ref([]);
+let snapshot = () => Array.map(counters, ~f=r => r^);
+let now = () => Util.JsUtil.precise_timestamp() /. 1000.0;
+
 let note_run = (title, (name, speed, run)) => (
   name,
   speed,
   () => {
     ran_a_case := true;
+    let start = snapshot();
+    let wall = now();
     let before = cpu_seconds();
-    Exn.protect(~f=run, ~finally=() =>
-      times := [(title, name, cpu_seconds() -. before), ...times^]
-    );
+    Exn.protect(~f=run, ~finally=() => {
+      let cpu = cpu_seconds() -. before;
+      let elapsed = now() -. wall;
+      let diff = Array.mapi(snapshot(), ~f=(i, n) => n - start[i]);
+      times := [(title, name, cpu), ...times^];
+      rows := [(title, snd(QuickAndSlow.here^), name, cpu, elapsed, diff), ...rows^];
+    });
   },
 );
 
 /* One line per case: its suite, its name and the seconds, separated by tabs. */
 let write_times = file => {
   let plain = String.map(~f=c => Char.is_whitespace(c) ? ' ' : c);
+  Stdlib.Out_channel.with_open_text(file ++ ".work", out =>
+    List.iter(List.rev(rows^), ~f=((title, i, name, cpu, elapsed, diff)) => {
+      Stdlib.Printf.fprintf(out, "%s\t%d\t%s\t%.9f\t%.9f", plain(title), i, plain(name), cpu, elapsed);
+      Array.iter(diff, ~f=n => Stdlib.Printf.fprintf(out, "\t%d", n));
+      Stdlib.output_char(out, '\n');
+    })
+  );
   Stdlib.Out_channel.with_open_text(file, out =>
     List.iter(List.rev(times^), ~f=((title, name, seconds)) =>
       Stdlib.Printf.fprintf(

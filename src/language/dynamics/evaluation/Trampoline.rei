@@ -1,3 +1,4 @@
+let work: ref(int);
 type t('a) =
   | Bind(t('b), 'b => t('a)): t('a)
   | Next(unit => t('a)): t('a)

@@ -40,15 +40,19 @@ module Syntax = {
 
 // Running the stack machine (without yielding).
 
+/* Study only. Count the same transitions as run_slice, including
+   non-yielding evaluations. A finished Done costs no step. */
+let work = ref(0);
+
 let rec run: type a b. (t(b), callstack(b, a)) => a =
         (t: t(b), callstack: callstack(b, a)) => {
   switch (t) {
-  | Bind(t, f) => run(t, Continue(f, callstack))
-  | Next(f) => run(f(), callstack)
+  | Bind(t, f) => {incr(work); run(t, Continue(f, callstack));}
+  | Next(f) => {incr(work); run(f(), callstack);}
   | Done(x) =>
     switch (callstack) {
     | Finished => x
-    | Continue(f, callstack) => run(f(x), callstack)
+    | Continue(f, callstack) => {incr(work); run(f(x), callstack);}
     }
   };
 };
@@ -125,6 +129,13 @@ module Yielding = {
 
   let run_slice = (~step_budget, continuation) => {
     let Continuation(t, callstack, step_counter) = continuation;
-    run_slice(~step_budget, ~step_counter, ~slice_counter=0, t, callstack);
+    let slice = run_slice(~step_budget, ~step_counter, ~slice_counter=0, t, callstack);
+    let total =
+      switch (slice) {
+      | SliceYielded(Continuation(_, _, total))
+      | SliceDone(_, total) => total
+      };
+    work := work^ + (total - step_counter);
+    slice;
   };
 };
