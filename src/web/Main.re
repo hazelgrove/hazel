@@ -140,6 +140,11 @@ let apply =
           ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
         ];
     };
+    switch (action) {
+    /* Back and Forward reveal a specific caret, even when the slide was
+       scrolled away from it before the jump. */
+    | Globals(Navigate(_)) => pending_scroll_restore := None
+    | _ =>
     let top =
       List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
       |> Option.value(~default=0.);
@@ -151,6 +156,7 @@ let apply =
         },
       );
     scroll_to_caret := false;
+    };
   | (Some(_), None) => pending_scroll_restore := None
   | (Some(_), Some(_))
   | (None, Some(_))

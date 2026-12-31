@@ -25,6 +25,8 @@ module Scratchpad = {
   type t = {
     name: string,
     kind,
+    /* Live identity across rename and deletion of a preceding slide. */
+    session_id: Util.Id.t,
     dormant: bool,
   };
 
@@ -52,7 +54,7 @@ module Scratchpad = {
         editor,
         agent: Agent.Utils.init(),
       }),
-    dormant: false,
+    session_id: Id.mk(), dormant: false,
   };
 
   let blank_code = (name: string): t =>
@@ -77,7 +79,7 @@ module Scratchpad = {
           spec,
         ),
       ),
-    dormant: false,
+    session_id: Id.mk(), dormant: false,
   };
 
   let blank_drv = (~settings, name: string): t =>
@@ -334,7 +336,7 @@ module Persist = {
               |> CellEditor.Model.unpersist(~settings),
             agent: Agent.Persistent.unpersist(agent),
           }),
-        dormant: false,
+        session_id: Id.mk(), dormant: false,
       };
     | Some(DrvPersist(p)) =>
       Scratchpad.{
@@ -348,7 +350,7 @@ module Persist = {
               DerivationExercise.blank_spec(~title=name, ~module_name=name),
             ),
           ),
-        dormant: false,
+        session_id: Id.mk(), dormant: false,
       }
     | None =>
       /* No persisted data for this slide. If the name matches a Drv
@@ -372,7 +374,7 @@ module Persist = {
                 |> CellEditor.Model.unpersist(~settings),
               agent,
             }),
-          dormant: false,
+          session_id: Id.mk(), dormant: false,
         };
       }
     };

@@ -15,6 +15,7 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
+    jumps: JumpHistory.t,
     undo_stack: list(Updated.t(entry)),
     redo_stack: list(Updated.t(entry)),
   };
@@ -23,12 +24,14 @@ module Model = {
 
   let load = () => {
     current: Page.Store.load(),
+    jumps: JumpHistory.empty,
     undo_stack: [],
     redo_stack: [],
   };
 
   let reset = () => {
     current: Page.Model.reset(),
+    jumps: JumpHistory.empty,
     undo_stack: [],
     redo_stack: [],
   };
@@ -47,6 +50,20 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  let navigate = (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
+    switch (JumpHistory.travel(direction,model.current,model.jumps)) {
+    | None => return_quiet(model)
+    | Some(((change,selection,move), jumps)) =>
+      let page = switch (change) {
+      | None => model.current
+      | Some(action) =>
+        Page.Update.update_model(~import_log,~get_log_and,~schedule_action,Editors(action),model.current).model
+      };
+      let moved = Page.Update.update(~import_log,~get_log_and,~schedule_action,Editors(move),{...page,selection});
+      Haz3lcore.FocusEffect.schedule_cell();
+      {...moved, historic:false, jump:false, is_edit:moved.is_edit || Option.is_some(change), scroll:Always, model:{...model,current:moved.model,jumps}};
+    };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -59,6 +76,7 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
+    | Globals(Navigate(direction)) => navigate(~import_log,~get_log_and,~schedule_action,direction,model)
     | Globals(Undo) =>
       switch (model.undo_stack) {
       | [] =>
@@ -69,6 +87,7 @@ module Update = {
         {
           ...x,
           model: {
+            ...model,
             current: restore(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
@@ -95,6 +114,7 @@ module Update = {
         {
           ...x,
           model: {
+            ...model,
             current: restore(~from=model.current, x.model.state),
             undo_stack: [
               {
@@ -128,7 +148,8 @@ module Update = {
         ...current,
         model: {
           current: current.model,
-          undo_stack: [],
+          jumps: JumpHistory.empty,
+    undo_stack: [],
           redo_stack: [],
         },
       };
@@ -141,6 +162,17 @@ module Update = {
           action,
           model.current,
         );
+      let jumps =
+        if (current.jump) {
+          JumpHistory.record(model.current,model.jumps);
+        } else {
+          /* Switching modes unloads the entire set of editors. */
+          switch (action) {
+          | Editors(SwitchMode(_) | ShowConfig(_)) when
+            !Poly.equal(Editors.Model.mode_of(model.current.editors), Editors.Model.mode_of(current.model.editors)) => JumpHistory.empty
+          | _ => model.jumps
+          };
+        };
       if (current.historic) {
         let new_stack = [
           {
@@ -163,6 +195,7 @@ module Update = {
           ...current,
           model: {
             current: current.model,
+            jumps,
             undo_stack,
             redo_stack: [],
           },
@@ -172,6 +205,7 @@ module Update = {
           ...current,
           model: {
             current: current.model,
+            jumps,
             undo_stack: model.undo_stack,
             redo_stack: model.redo_stack,
           },
@@ -198,9 +232,8 @@ module Update = {
       ~redo=model.redo_stack,
     );
     {
+      ...model,
       current,
-      undo_stack: model.undo_stack,
-      redo_stack: model.redo_stack,
     };
   };
 };

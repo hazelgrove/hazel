@@ -480,6 +480,7 @@ module Update = {
         };
       };
     | Log(_)
+    | Navigate(_)
     | Undo
     | Redo
     | RethrowException

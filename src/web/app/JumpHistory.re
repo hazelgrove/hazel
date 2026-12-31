@@ -1,0 +1,111 @@
+open Util;
+open Haz3lcore;
+
+/* The lists of lessons, exercises and configuration slides are fixed for
+   the open page. Scratchpads can move, be renamed or be deleted. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type slide =
+  | Scratchpad(Id.t)
+  | Lesson(int)
+  | Exercise(int)
+  | Config(int);
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type entry = {
+  slide,
+  selection: Editors.Selection.t,
+  relatives: Relatives.t,
+  caret: CaretBase.t,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = {back: list(entry), forward: list(entry)};
+
+let empty = {back: [], forward: []};
+
+let slide = (editors: Editors.Model.t) =>
+  switch (editors) {
+  | Scratch(m)
+  | Documentation(m) => Scratchpad(List.nth_exn(m.scratchpads,m.current).session_id)
+  | Tutorial(m) => Lesson(m.current)
+  | Exercises(m) => Exercise(m.current)
+  | Config(m) => Config(m.current)
+  };
+
+let cursor = (selection, editors) =>
+  Editors.Selection.get_cursor_info(~inject=_ => Ui_effect.Ignore, ~selection, editors);
+
+let here = (page: Page.Model.t) => {
+  let capture = selection =>
+    Option.map(cursor(selection,page.editors).editor, ~f=(editor: Editor.t) => {
+      let z = Zipper.unselect(Zipper.clear_buffer(editor.state.zipper));
+      {slide: slide(page.editors), selection, relatives:z.relatives, caret:z.caret};
+    });
+  switch (capture(page.selection)) {
+  | Some(_) as place => place
+  | None => capture(Editors.Selection.default_selection(page.editors))
+  };
+};
+
+let push = (page, stack) =>
+  switch (here(page)) {
+  | Some(place) => [place, ...List.take(stack,49)]
+  | None => stack
+  };
+
+let record = (page, history) => {back:push(page,history.back), forward:[]};
+
+/* Resolve against the live cell before switching. A removed cell must not
+   cancel evaluation, change the visible slide, or focus a different cell. */
+let on_slide = (slide, editors: Editors.Model.t): option((Editors.Model.t, Editors.Update.t)) => {
+  open OptUtil.Syntax;
+  let scratch = (make, m: ScratchMode.Model.t, id) => {
+    let+ (current,_) = List.findi(m.scratchpads, ~f=(_,sp) => Id.equal(sp.session_id,id));
+    (make({...m,current}), Editors.Update.Scratch(SwitchSlide(current)));
+  };
+  switch (slide,editors) {
+  | (Scratchpad(id), Scratch(m)) => scratch(m => Editors.Model.Scratch(m),m,id)
+  | (Scratchpad(id), Documentation(m)) => scratch(m => Editors.Model.Documentation(m),m,id)
+  | (Lesson(current), Tutorial(m)) when current < List.length(m.exercises) =>
+    Some((Tutorial({...m,current}),Tutorial(SwitchExercise(current))))
+  | (Exercise(current), Exercises(m)) when current < List.length(m.exercises) =>
+    Some((Exercises({...m,current}),Exercises(SwitchExercise(current))))
+  | (Config(current), Config(m)) when current < List.length(m.configs) =>
+    Some((Config({...m,current}),Configuration(SwitchConfig(current))))
+  | _ => None
+  };
+};
+
+let destination = (page: Page.Model.t, place: entry) => {
+  open OptUtil.Syntax;
+  let* (editors, change) = on_slide(place.slide,page.editors);
+  let info = cursor(place.selection, editors);
+  let* editor = info.editor;
+  let* goal = CaretPreserving.return_goal(~before=place.relatives, ~caret=place.caret, editor.state.zipper);
+  let+ move = info.editor_action(Move(Goal(goal)));
+  let switch_slide = Option.some_if(!Poly.equal(slide(page.editors), place.slide), change);
+  (switch_slide,place.selection,move);
+};
+
+let travel = (direction: Direction.t, page, history) => {
+  let (from, to_) = switch (direction) {
+    | Left => (history.back,history.forward)
+    | Right => (history.forward,history.back)
+  };
+  let rec next = stack =>
+    switch (stack) {
+    | [] => None
+    | [place,...rest] =>
+      switch (destination(page,place)) {
+      | None => next(rest)
+      | Some(target) =>
+        let pushed = push(page,to_);
+        let history = switch (direction) {
+        | Left => {back:rest,forward:pushed}
+        | Right => {back:pushed,forward:rest}
+        };
+        Some((target,history));
+      }
+    };
+  next(from);
+};

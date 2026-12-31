@@ -26,7 +26,7 @@ let mk_model = (): History.Model.t => {
   };
   {
     current: page,
-    undo_stack: [],
+    jumps: Web.JumpHistory.empty, undo_stack: [],
     redo_stack: [],
   };
 };
