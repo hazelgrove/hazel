@@ -8,10 +8,7 @@ let menu_of = code => {
   let (map, samples) =
     Test_Evaluator_ProbeCallStack.samples_with_statics(code);
   let sample =
-    switch (samples) {
-    | [s] => s
-    | _ => failf("expected one sample for %s", code)
-    };
+    Test_Evaluator_ProbeCallStack.require_single_sample(code, samples);
   let info: ProjectorBase.info = {
     ...probe([]),
     id: sample.syntax_id,

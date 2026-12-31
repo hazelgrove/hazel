@@ -321,18 +321,20 @@ in m.f(1); m.f(2)|},
 let frame_fn_def_id = (s: Sample.t): option(Id.t) =>
   Option.bind(s.frame, ~f=(f: CallStack.frame) => f.fn_def_id);
 
-let single_sample = (label, code): Sample.t => {
-  let samples = get_all_samples(code);
+let require_single_sample = (label, samples): Sample.t =>
   switch (samples) {
   | [s] => s
-  | _ =>
+  | []
+  | [_, _, ..._] =>
     fail(
       label
       ++ ": expected exactly 1 sample, got "
       ++ string_of_int(List.length(samples)),
     )
   };
-};
+
+let single_sample = (label, code) =>
+  require_single_sample(label, get_all_samples(code));
 
 /* Each sampled call has a definition ID that resolves to a function literal. */
 let deferred_call = (label, expected, code) =>
