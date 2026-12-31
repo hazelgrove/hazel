@@ -4525,6 +4525,56 @@ let rename_and_path_safety_tests = (
         "captured type alias",
       )
     ),
+    test_case("annotation parameters follow their argument positions", `Quick, () =>
+      check_rendered(
+        "swapped quantifiers",
+        "let f : poly b, a -> Int -> ? = fun n -> fun (x : b) -> x in f@<String, Bool>(0)",
+        apply_and_render(
+          "let f : poly a, b -> Int -> ? = fun n -> fun (x : a) -> x in f@<String, Bool>(0)",
+          Update(Pattern, "f", "f : poly b, a -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case("an implicit annotation parameter binds in the definition", `Quick, () =>
+      check_rendered(
+        "implicit parameter",
+        {|let f : b -> ? = fun n -> fun (x : b) -> x in f@<String>("s")|},
+        apply_and_render(
+          {|let f : a -> ? = fun n -> fun (x : a) -> x in f@<String>("s")|},
+          Update(Pattern, "f", "f : b -> ?"),
+        ),
+      )
+    ),
+    test_case("a written typfun has its own parameter", `Quick, () =>
+      check_rendered(
+        "explicit shadow",
+        "let f : poly b -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+        apply_and_render(
+          "let f : poly a -> Int -> ? = typfun a -> fun n -> fun (x : a) -> x in f@<String>(0)",
+          Update(Pattern, "f", "f : poly b -> Int -> ?"),
+        ),
+      )
+    ),
+    test_case("a function header quantifies its argument annotation", `Quick, () =>
+      check_rendered(
+        "implicit header",
+        {|let f(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|let f(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f(x : b)"),
+        ),
+      )
+    ),
+    test_case("a function's return annotation scopes over its body", `Quick, () =>
+      check_rendered(
+        "return annotation",
+        "let f(n) : poly b -> ? = fun (x : b) -> x in f(0)@<String>",
+        apply_and_render(
+          "let f(n) : poly a -> ? = fun (x : a) -> x in f(0)@<String>",
+          Update(Pattern, "f", "f(n) : poly b -> ?"),
+        ),
+      )
+    ),
     test_case("naming a type hole", `Quick, () =>
       check_rendered(
         "type hole",
@@ -6474,38 +6524,50 @@ module RenameLaw = {
     };
   };
 
-  /* Put the parameter at any position. Only its type argument is String,
-     so following a neighbour or the outer Int alias changes the result. */
-  let type_parameter = ((left, right)) => {
+  /* A parameter at any position gets String. Following a neighbour or
+     the outer alias instead gives Bool or Int. */
+  let parameter_case = (~annotation, (left, right)) => {
     let arguments = (here, other) =>
       List.init(left + 1 + right, ~f=i => i == left ? here : other(i))
       |> String.concat(~sep=", ");
-    let pattern = name =>
-      Printf.sprintf(
-        "f@<%s>(x : %s)",
-        arguments(name, i => "t" ++ Int.to_string(i)),
-        name,
-      );
+    let pattern = name => {
+      let names = arguments(name, i => "t" ++ Int.to_string(i));
+      annotation
+        ? Printf.sprintf("f : poly %s -> Int -> ?", names)
+        : Printf.sprintf("f@<%s>(x : %s)", names, name);
+    };
     let program = alias =>
       Printf.sprintf(
-        {|type %s = Int in let %s = fun (y : %s) -> y in f@<%s>("s")|},
+        "type %s = Int in let %s = %sfun (y : %s) -> y in f@<%s>(%s)",
         alias,
         pattern("a"),
+        annotation ? "fun n -> " : "",
         alias,
         arguments("String", _ => "Bool"),
+        annotation ? "0" : {|"s"|},
       );
     let action: Action.Structural.t = Update(Pattern, "f", pattern("b"));
-    expect_failure_mentioning(
-      program("b"),
-      action,
-      ["use"],
-      "alias capture",
-    );
-    let z = mk_zipper(program("a"));
+    (program("a"), program("b"), action);
+  };
+
+  /* Renaming a parameter preserves the definition's uses and its result. */
+  let parameter_preserved = (code, action) => {
+    let z = mk_zipper(code);
     switch (run_agent_action_on(z, action)) {
     | Error(e) => QCheck.Test.fail_report(Action.Failure.show(e))
     | Ok(after) => preserved(Fn.id, z, after)
     };
+  };
+
+  /* A reference to the outer alias must prevent capture. */
+  let alias_protected = (code, action) => {
+    expect_failure_mentioning(code, action, ["use"], "alias capture");
+    true;
+  };
+
+  let type_parameter = (~annotation, positions) => {
+    let (code, capture, action) = parameter_case(~annotation, positions);
+    parameter_preserved(code, action) && alias_protected(capture, action);
   };
 
   let tests = (
@@ -6538,7 +6600,14 @@ module RenameLaw = {
         ~count=16,
         "renaming any type parameter preserves meaning or refuses capture",
         QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
-        type_parameter,
+        type_parameter(~annotation=false),
+      )
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=16,
+        "renaming an annotation parameter preserves meaning or refuses capture",
+        QCheck.pair(QCheck.int_range(0, 3), QCheck.int_range(0, 3)),
+        type_parameter(~annotation=true),
       ),
   );
 };

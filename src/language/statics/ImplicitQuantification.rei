@@ -92,6 +92,10 @@ let enter: (scope, Exp.t) => scope;
 /* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;
 
+/* The outermost quantifiers of an annotation or its tuple entries, in
+   source order, each with the place where its name is written. */
+let annotation_variables: Typ.t => list(variable);
+
 /* The ctx for the body of a written `typfun` that is checked against a `poly`
    with the binders [expected]: a variable of the annotation that the `typfun`
    calls otherwise cannot be named by the annotation's name, which means nothing

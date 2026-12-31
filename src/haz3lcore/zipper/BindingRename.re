@@ -21,10 +21,26 @@ let type_names = (~params, tp) =>
     type_bindings(params ? [head, ...args] : [head])
   };
 
+/* A poly in an annotation and each implicit typfun it introduces have
+   different ids. Pair them by where the parameter was written, including
+   the first use of a parameter quantified implicitly. */
+let variable_bindings = variables =>
+  List.filter_map(variables, ~f=((x, place)) =>
+    Option.map(place, ~f=id => Binding.{ name: TyVar.written(x), id })
+  );
+
 let bindings = (info: Info.t) => {
+  let annotation = t =>
+    variable_bindings(ImplicitQuantification.annotation_variables(t));
+  let annotations = p => annotation(ImplicitQuantification.written_type(p));
   let values = p =>
     switch (SugaredLet.detect(p)) {
-    | Some((f, args, _)) =>
+    | Some((f, args, ret)) =>
+      /* Only the part of the function header in the edit can introduce
+         a new spelling. Leave the original body out of rule 1. */
+      let (_, def) = SugaredLet.desugar(p, Exp.temp(EmptyHole));
+      let (head, own) =
+        ImplicitQuantification.quantify_pat(~ctx=Info.ctx_of(info), ~def, f);
       Pat.bindings(f)
       @ List.concat_map(args, ~f=param =>
           switch (param) {
@@ -32,7 +48,10 @@ let bindings = (info: Info.t) => {
           | Types(tp) => type_bindings(TPat.binders_of(tp))
           }
         )
-    | None => Pat.bindings(p)
+      @ variable_bindings(own)
+      @ annotations(head)
+      @ Option.value_map(ret, ~default=[], ~f=annotation)
+    | None => Pat.bindings(p) @ annotations(p)
     };
   switch (info) {
   | InfoPat({ user_term, _ }) => values(user_term)
@@ -83,7 +102,7 @@ let rewrite = (~before, changes: list(change), z) => {
   let update = (t: Tile.t) => {
     open Util.OptUtil.Syntax;
     let* info = Statics.Map.lookup(t.id, before);
-    let site = Option.value(Info.get_binding_site(info), ~default=t.id);
+    let site = Option.value(Info.written_binding_site(info), ~default=t.id);
     let* (old, name) = Id.Map.find(names, site);
     let* token = Tile.single_token(t);
     String.equal(token, old)
@@ -220,7 +239,7 @@ let member_refusal = (~before, ~after, (old, by): change) => {
    pattern and the exports made by statics can have new ids. */
 let capture = (~before, ~after, (old, by): change) => {
   let refers = (info, id) =>
-    Option.exists(Info.get_binding_site(info), ~f=Id.equal(id));
+    Option.exists(Info.written_binding_site(info), ~f=Id.equal(id));
   Id.Map.existsi(before, ~f=(~key, ~data) =>
     Option.exists(Statics.Map.lookup(key, after), ~f=now =>
       !

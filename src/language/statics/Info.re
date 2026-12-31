@@ -760,7 +760,7 @@ let selection_label = (info: t): option(Label.t) =>
    constructor's name being introduced, not a tvar reference; we
    return `None` there so the `var_highlight_ids` fallback uses the
    declaration's own id as the binding site. */
-let get_binding_site = (info: t): option(Id.t) => {
+let binding_site = (~written, info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
   let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
@@ -842,7 +842,8 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* { id, _ } = Ctx.lookup_var_named(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* id = Ctx.lookup_tvar_id(ctx, name);
+    let* { id, written_at, _ } = Ctx.lookup_tvar_entry(ctx, name);
+    let id = written && Id.is_implicit(id) ? Option.value(written_at, ~default=id) : id;
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoDrv(_)
   /* The binders are not uses, and the other forms are not names. A livelit's
@@ -946,6 +947,9 @@ let get_binding_site = (info: t): option(Id.t) => {
   | Secondary(_) => None
   };
 };
+
+let get_binding_site = binding_site(~written=false);
+let written_binding_site = binding_site(~written=true);
 
 let rec pre_labeled_info = (info: t): t =>
   switch (info) {
