@@ -29,32 +29,6 @@ let shard_svg =
   },
 );
 
-let multiline_shard =
-    (
-      num_lb: int,
-      { origin, last }: Measured.measurement,
-      tips: (option(Nib.Shape.t), option(Nib.Shape.t)),
-    ) =>
-  List.init(num_lb + 1, ~f=i =>
-    [
-      Some((
-        Measured.{
-          origin: {
-            row: origin.row + i,
-            col: origin.col,
-          },
-          last: {
-            row: origin.row + i,
-            col: last.col,
-          },
-        },
-        (i == 0 ? fst(tips) : None, i == num_lb ? snd(tips) : None),
-      )),
-      None,
-    ]
-  )
-  |> List.concat;
-
 /* What a row item is: content (tiles, grout, projectors, comments),
  * whitespace, or the linebreak ending the row (a zero-width mark, so
  * empty rows have a position) */
@@ -62,6 +36,60 @@ type item =
   | Content
   | Space
   | Linebreak;
+
+/* Only comments treat indentation as space. Spaces in a literal are
+   content. The last line shares its row with the next piece. */
+let multiline = (~comment, token, (m: Measured.measurement, (left, right))) => {
+  let lines = String.split(token, ~on='\n');
+  let last = List.length(lines) - 1;
+  /* The first newline can also release deferred projector rows. */
+  let next =
+    Measured.point_in_token(m, token, Token.length(List.hd_exn(lines)) + 1);
+  let shards =
+    List.mapi(
+      lines,
+      ~f=(i, line) => {
+        let origin =
+          i == 0
+            ? m.origin
+            : Point.{
+                ...next,
+                row: next.row + i - 1,
+              };
+        let span = (start, stop, item) =>
+          Some((
+            (
+              Measured.{
+                origin: {
+                  ...origin,
+                  col: origin.col + start,
+                },
+                last: {
+                  ...origin,
+                  col: origin.col + stop,
+                },
+              },
+              (i == 0 ? left : None, i == last ? right : None),
+            ),
+            item,
+          ));
+        let cols = Token.columns(line);
+        let indent =
+          comment && i > 0
+            ? String.length(line)
+              - String.length(String.lstrip(~drop=Char.equal(' '), line))
+            : 0;
+        if (comment && i > 0 && indent == String.length(line)) {
+          [span(0, cols, Space)];
+        } else if (indent == 0) {
+          [span(0, cols, Content)];
+        } else {
+          [span(0, indent, Space), span(indent, cols, Content)];
+        };
+      },
+    );
+  ListUtil.interleave(shards, List.init(last, ~f=_ => [None])) |> List.concat;
+};
 
 /* A row to draw, or a blank row (whitespace only, or empty) inside the
  * segment, whose extent comes from the rows around it */
@@ -134,56 +162,11 @@ let segment_rows =
         }
       | Secondary(w)
           when String.contains(Secondary.get_string(w.content), '\n') =>
-        let token = Secondary.get_string(w.content);
-        let m = find_w(w);
-        let lines = String.split(token, ~on='\n');
-        let span = (origin, cols, item) =>
-          Some((
-            Measured.{
-              origin,
-              last: Point.add(origin, Point.mk(~row=0, ~col=cols)),
-            },
-            (None, None),
-          ))
-          |> tag(item);
-        let (_, shards) =
-          List.fold_mapi(
-            lines,
-            ~init=0,
-            ~f=(i, count, line) => {
-              let origin = Measured.point_in_token(m, token, count);
-              let cols = Token.columns(line);
-              let indent =
-                i == 0
-                  ? 0
-                  : String.length(line)
-                    - String.length(
-                        String.lstrip(~drop=Char.equal(' '), line),
-                      );
-              (
-                count + Token.length(line) + 1,
-                if (indent == String.length(line) && i > 0) {
-                  [span(origin, cols, Space)];
-                } else if (indent == 0) {
-                  [span(origin, cols, Content)];
-                } else {
-                  [
-                    span(origin, indent, Space),
-                    span(
-                      Point.add(origin, Point.mk(~row=0, ~col=indent)),
-                      cols - indent,
-                      Content,
-                    ),
-                  ];
-                },
-              );
-            },
-          );
-        ListUtil.interleave(
-          shards,
-          List.init(List.length(lines) - 1, ~f=_ => [None]),
+        multiline(
+          ~comment=true,
+          Secondary.get_string(w.content),
+          (find_w(w), (None, None)),
         )
-        |> List.concat;
       | Secondary(w) => [
           Some((
             find_w(w),
@@ -213,16 +196,11 @@ let segment_rows =
          )
       |> List.map(~f=((index, m)) => {
            let token = Tile.token(t, index);
-           let shard = Tile.shard_of(t, index);
-           switch (StringUtil.num_linebreaks(token)) {
-           | 0 => [
-               Some(shard_svg(~start_shape, m, Tile(shard)))
-               |> Option.map(~f=x => (x, Content)),
-             ]
-           | num_lb =>
-             multiline_shard(num_lb, m, (Some(Convex), Some(Convex)))
-             |> List.map(~f=Option.map(~f=x => (x, Content)))
-           };
+           let shard =
+             shard_svg(~start_shape, m, Tile(Tile.shard_of(t, index)));
+           String.contains(token, '\n')
+             ? multiline(~comment=false, token, shard)
+             : [Some((shard, Content))];
          });
     let shape_at = index =>
       Some(snd(Mold.nibs(~index, Tile.mold(t))).shape);

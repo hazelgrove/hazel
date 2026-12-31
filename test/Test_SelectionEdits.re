@@ -5,6 +5,7 @@ let programs = [|
   "if x then 1 else 2",
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
+  "let b = \"red\nblue\" in b",
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
