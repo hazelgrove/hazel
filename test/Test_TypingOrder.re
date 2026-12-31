@@ -5065,6 +5065,45 @@ let suggestions = {
   ];
 };
 
+let refractor_names =
+  List.filter(ProjectorKind.all, ~f=ProjectorKind.is_refractor)
+  |> List.map(~f=Token.mk_projector_invoke)
+  |> List.append(_, ["^^probe_table"]);
+
+/* An empty trigger pins its hole, with the same renderer after a reload. */
+let pins_the_hole = (name, z) => {
+  open Alcotest;
+  let expected = name ++ "(¿)";
+  let check_pin = (z: Zipper.t) => {
+    check(int, "one manual pin", 1, List.length(z.refractors.manuals));
+    check(string, "hole and renderer", expected, MarkerParse.to_text(z));
+  };
+  check_pin(z);
+  check_pin(
+    PersistentZipper.from_backup_text(MarkerParse.to_text(z), ~root=Exp),
+  );
+};
+
+/* The last trigger closed on a name wins, both when typed and on fast load. */
+let outer_pin_wins = (prefix, outer, inner) => {
+  open Alcotest;
+  let bind = name => prefix ++ name ++ " = true in ()";
+  let text = bind(outer ++ "(" ++ inner ++ "(t))");
+  let expected = bind(outer ++ "(t)");
+  let check_pin = (how, z: Zipper.t) => {
+    check(int, "one manual pin", 1, List.length(z.refractors.manuals));
+    check(string, how ++ text, expected, MarkerParse.to_text(z));
+  };
+  check_pin(
+    "typed ",
+    MarkerParse.of_text(text, ~root=Exp) |> Option.value_exn,
+  );
+  switch (PersistentZipper.fast_load(~root=Exp, text)) {
+  | Error(why) => fail(why)
+  | Ok((_, z)) => check_pin("loaded ", z)
+  };
+};
+
 let tests = [
   (
     "Typing Order: Probe Edits",
@@ -5244,6 +5283,30 @@ let tests = [
   (
     "Typing Order: Triggers",
     [
+      Alcotest.test_case("empty refractors pin the hole they print", `Quick, () =>
+        List.iter(
+          refractor_names,
+          ~f=name => {
+            let text = name ++ "()";
+            pins_the_hole(
+              name,
+              Test_Editing.perform(
+                Test_Editing.parse_zipper("¦#" ++ text ++ "#"),
+                [Destruct(Local(Right, ByChar))],
+              ),
+            );
+            pins_the_hole(name, enter(Typed, Zipper.init(), text));
+          },
+        )
+      ),
+      Alcotest.test_case(
+        "nested refractors on one name load as typed", `Quick, () =>
+        List.iter(["theorem ", "let "], ~f=prefix =>
+          List.iter(refractor_names, ~f=outer =>
+            List.iter(refractor_names, ~f=outer_pin_wins(prefix, outer))
+          )
+        )
+      ),
       Alcotest.test_case(
         "a livelit before an operand",
         `Quick,

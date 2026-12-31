@@ -487,7 +487,15 @@ let arb_tokens_with = (~often) => {
       map3(
         (arg, sep, rest) =>
           [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
-        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        oneof_list([
+          "a + b",
+          "a +",
+          "f(x)",
+          "let x in a",
+          "a, b",
+          "",
+          "^^statics(a)",
+        ]),
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
       )
