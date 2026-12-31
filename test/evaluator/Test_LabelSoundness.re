@@ -2436,10 +2436,10 @@ let repeated_say_nothing = (marked: string): verdict => {
 };
 
 /* The labels of a tuple of n entries, none of them twice */
-let labels_once = (n: int): Gen.t(list(string)) =>
+let labels_once = (~plain=true, n: int): Gen.t(list(string)) =>
   Gen.map(
     List.take(_, n),
-    Gen.shuffle_list(["", "", "", "", "x=", "y=", "z="]),
+    Gen.shuffle_list((plain ? ["", "", "", ""] : []) @ ["x=", "y=", "z="]),
   );
 
 /* A let asks for a label left open by the type of its value, either
@@ -3374,10 +3374,21 @@ let from_lvs_undoes_to_lvs = (tuple: string): verdict =>
      );
 
 /* PROPERTY. to_lvs gives back the pairs that from_lvs made a tuple of. If a label
-   is in two of them there is no such tuple, and the call has no value. */
+   is in two of them, from_lvs stays unapplied to the original pairs. */
 let to_lvs_undoes_from_lvs = ({ labels, pairs }: label_value_pairs): verdict =>
   if (List.contains_dup(labels, ~compare=String.compare)) {
-    has_no_value("from_lvs(" ++ pairs ++ ")");
+    switch (result("from_lvs(" ++ pairs ++ ")"), result(pairs)) {
+    | (
+        Some({ term: Ap(_, { term: BuiltinFun("from_lvs"), _ }, arg), _ }),
+        Some(input),
+      )
+        when
+          Option.value(same_value(~holes=false, input, arg), ~default=false) =>
+      Holds
+    | (Some(v), _) =>
+      Fails("expected from_lvs on the original pairs, got " ++ show(v))
+    | (None, _) => Fails("from_lvs has static errors")
+    };
   } else {
     gives_value(pairs, Printf.sprintf("to_lvs(from_lvs(%s))", pairs));
   };
@@ -3444,15 +3455,15 @@ let projection: Gen.t(projection) = {
 };
 
 let labeled_tuple: Gen.t(string) = {
-  let* n = Gen.int_range(1, 3);
-  let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+  let* n = Gen.int_range(0, 3);
+  let* names = labels_once(~plain=false, n);
   let* values =
     Gen.list_size(Gen.return(n), pick(["1", "2", "true", "false"]));
-  Gen.return(written(List.zip_exn(List.take(names, n), values)));
+  Gen.return(written(List.zip_exn(names, values)));
 };
 
 let label_value_pairs: Gen.t(label_value_pairs) = {
-  let* n = Gen.int_range(1, 4);
+  let* n = Gen.int_range(0, 4);
   let* labels = Gen.list_size(Gen.return(n), pick(["a", "b", "c", "d"]));
   let pairs =
     List.mapi(labels, ~f=(i, l) =>
