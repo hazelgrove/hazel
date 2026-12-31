@@ -252,7 +252,392 @@ let meets = [
   ),
 ];
 
+/* ==================== Laws on random types ==================== */
+
+/* What two members [a] and [b] of a signature are. One argument is another by its type
+   for some of these: `()` has one value, and `(x=a.x, y=a.y)` is [a] or not. */
+type kind =
+  | Unit
+  | Number
+  | Two_fields
+  | Three_fields;
+type arg =
+  | A
+  | B
+  | Fields_of_a;
+type family =
+  | D
+  | E;
+/* Each `Sig` binds [a], [b] and an abstract [T] of its own. */
+type ty =
+  | Int
+  | Bool
+  | Hole
+  | Own
+  | Made_from(arg)
+  | List(ty)
+  | Pair(ty, ty)
+  | Arrow(ty, ty)
+  | Use(family, ty)
+  | Sig(kind, list(ty));
+
+/* `D(t)` and `E(t)` have their `?` in other places, so their meet is a type of its
+   own, and each comes back at its own abstract type. */
+let families = {
+  let family = (name, p, q) =>
+    fmt(
+      "type %s(t) = {type T; let v : t; let p : %s; let q : %s; let n : () -> %s(T)} in\n",
+      name,
+      p,
+      q,
+      name,
+    );
+  "type S = {type T; let v : T} in\n"
+  ++ "let f : ? -> S = fun u -> {type T = Int; let v = 1} in\n"
+  ++ family("D", "Int", "?")
+  ++ family("E", "?", "Int");
+};
+
+let rec written = ty =>
+  switch (ty) {
+  | Int => "Int"
+  | Bool => "Bool"
+  | Hole => "?"
+  | Own => "T"
+  | Made_from(A) => "f(a).T"
+  | Made_from(B) => "f(b).T"
+  | Made_from(Fields_of_a) => "f((x=a.x, y=a.y)).T"
+  | List(a) => fmt("[%s]", written(a))
+  | Pair(a, b) => fmt("(%s, %s)", written(a), written(b))
+  | Arrow(a, b) => fmt("(%s -> %s)", written(a), written(b))
+  | Use(D, a) => fmt("D(%s)", written(a))
+  | Use(E, a) => fmt("E(%s)", written(a))
+  | Sig(kind, items) =>
+    let kind =
+      switch (kind) {
+      | Unit => "()"
+      | Number => "Int"
+      | Two_fields => "(x=Int, y=Int)"
+      | Three_fields => "(x=Int, y=Int, z=Int)"
+      };
+    let item = (i, ty) => fmt("; let m%d : %s", i, written(ty));
+    fmt(
+      "{ type T; let a : %s; let b : %s%s }",
+      kind,
+      kind,
+      String.concat(List.mapi(items, ~f=item)),
+    );
+  };
+
+let gen_kind = Gen.oneof_list([Unit, Number, Two_fields, Three_fields]);
+let rec gen_ty = (~kind, fuel): Gen.t(ty) => {
+  open Gen;
+  let sub = rs => gen_ty(~kind, fuel - 1, rs);
+  let arg =
+    switch (kind) {
+    | Two_fields
+    | Three_fields => oneof_list([A, B, Fields_of_a])
+    | Unit
+    | Number => oneof_list([A, B])
+    };
+  let leaf =
+    oneof_weighted([
+      (1, oneof_list([Int, Bool, Hole])),
+      (2, return(Own)),
+      (3, map(a => Made_from(a), arg)),
+    ]);
+  fuel == 0
+    ? leaf
+    : oneof_weighted([
+        (2, leaf),
+        (1, map(a => List(a), sub)),
+        (1, map2((a, b) => Pair(a, b), sub, sub)),
+        (1, map2((a, b) => Arrow(a, b), sub, sub)),
+        (3, map2((d, a) => Use(d, a), oneof_list([D, E]), sub)),
+        (2, rs => gen_sig(fuel - 1, rs)),
+      ]);
+}
+and gen_sig = fuel =>
+  Gen.(
+    let* kind = gen_kind;
+    let+ items = list_size(int_range(1, 2), gen_ty(~kind, fuel));
+    Sig(kind, items)
+  );
+
+/* [ty] with [f] of each part of it, those inside first. */
+let rec map_ty = (f, ty) => {
+  let go = map_ty(f);
+  f(
+    switch (ty) {
+    | Int
+    | Bool
+    | Hole
+    | Own
+    | Made_from(_) => ty
+    | List(a) => List(go(a))
+    | Pair(a, b) => Pair(go(a), go(b))
+    | Arrow(a, b) => Arrow(go(a), go(b))
+    | Use(d, a) => Use(d, go(a))
+    | Sig(kind, items) => Sig(kind, List.map(items, ~f=go))
+    },
+  );
+};
+/* A type near [ty]: each part is another with a chance of 1 in 3. */
+let gen_near = (ty): Gen.t(ty) =>
+  rs =>
+    map_ty(
+      part =>
+        Gen.int_bound(2, rs) > 0
+          ? part
+          : (
+            switch (part) {
+            | Made_from(A) => Made_from(B)
+            | Made_from(B | Fields_of_a) => Made_from(A)
+            | Use(D, a) => Use(E, a)
+            | Use(E, a) => Use(D, a)
+            | Int => Hole
+            | Bool
+            | Hole
+            | Own
+            | List(_)
+            | Pair(_)
+            | Arrow(_)
+            | Sig(_) => part
+            }
+          ),
+      ty,
+    );
+/* The same with other kinds, so that what is asked of the two is written alike. A type
+   has no fields that only the kind before had. */
+let at_kind = (kind, ty) => {
+  let has_fields =
+    switch (kind) {
+    | Two_fields
+    | Three_fields => true
+    | Unit
+    | Number => false
+    };
+  map_ty(
+    fun
+    | Sig(_, items) => Sig(kind, items)
+    | Made_from(Fields_of_a) => Made_from(has_fields ? Fields_of_a : B)
+    | (
+        Int | Bool | Hole | Own | Made_from(A | B) | List(_) | Pair(_) |
+        Arrow(_) |
+        Use(_)
+      ) as part => part,
+    ty,
+  );
+};
+
+/* Two types near each other, and the two at another kind. */
+type drawn = {
+  one: (ty, ty),
+  other: (ty, ty),
+};
+let gen_drawn: Gen.t(drawn) =
+  Gen.(
+    let* a = gen_sig(2);
+    let* b = gen_near(a);
+    let+ kind = gen_kind;
+    {
+      one: (a, b),
+      other: (at_kind(kind, a), at_kind(kind, b)),
+    }
+  );
+let print_drawn = ({ one: (a, b), other: (c, d) }) =>
+  families
+  ++ String.concat(
+       List.mapi([a, b, c, d], ~f=(i, ty) =>
+         fmt("type T%d = %s in\n", i, written(ty))
+       ),
+     )
+  ++ "?";
+/* Where the definitions are in scope */
+let in_scope = lazy(fst(Laws.Show.last(families ++ "let it = 1 in it")));
+
+let type_law = (~count, name, holds) =>
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count,
+    ~parts=count / 250,
+    name,
+    QCheck.make(~print=print_drawn, gen_drawn),
+    ({ one: (a, b), other: (c, d) }) => {
+      let ctx = Lazy.force(in_scope);
+      let read = ty => Laws.Show.read(ctx, written(ty));
+      holds(ctx, (read(a), read(b)), (read(c), read(d)));
+    },
+  );
+let consistent = (ctx, a, b) => Typ.is_consistent(ctx, a, b);
+let below = (ctx, a, b) =>
+  switch (Compare.types(More_precise, ctx, a, b)) {
+  | Yes(_) => true
+  | No
+  | Stopped => false
+  };
+
+let type_laws =
+  List.concat([
+    type_law(
+      ~count=1000, "Consistency of types is symmetric", (ctx, (a, b), _) =>
+      Bool.equal(consistent(ctx, a, b), consistent(ctx, b, a))
+    ),
+    type_law(
+      ~count=2000,
+      "Two pairs are consistent just if their parts are, in either order",
+      (ctx, (a, b), (c, d)) => {
+        let pair = (x, y) => Typ.temp(Prod([Unlabeled(x), Unlabeled(y)]));
+        let parts = consistent(ctx, a, b) && consistent(ctx, c, d);
+        Bool.equal(parts, consistent(ctx, pair(a, c), pair(b, d)))
+        && Bool.equal(parts, consistent(ctx, pair(c, a), pair(d, b)));
+      },
+    ),
+    type_law(
+      ~count=2000,
+      "Two consistent types have a meet, which says all that each of them does",
+      (ctx, (a, b), _) =>
+      switch (Typ.meet(ctx, a, b)) {
+      | None => !consistent(ctx, a, b)
+      | Some(met) =>
+        consistent(ctx, a, b)
+        && below(ctx, met, a)
+        && below(ctx, met, b)
+        || QCheck.Test.fail_reportf("the meet is %s", Typ.pretty_print(met))
+      }
+    ),
+  ]);
+
+/* ==================== Random paths that are run ==================== */
+
+/* A module of [S] by any name: [T] is Int or Bool, which a value of it shows only when
+   it is used. */
+type thing = {
+  bindings: string,
+  paths: list(string),
+};
+let start = {
+  bindings:
+    things
+    ++ "module M : S = {type T = Int; let v = 1; let eat = fun x -> x + 1} in\n"
+    ++ "module N : S = {type T = Bool; let v = true; let eat = fun x -> if x then 1 else 0} in\n"
+    ++ fmt(
+         "let of_int : Int -> S = fun i -> %s in\n",
+         int_or_bool("i == 1"),
+       )
+    ++ fmt(
+         "let of_float : Float -> S = fun x -> %s in\n",
+         int_or_bool("x <. 0.12345678901235"),
+       )
+    ++ fmt(
+         "let of_fields : (x=Int, y=Int) -> S = fun p -> %s in\n",
+         int_or_bool("p.x == 1"),
+       )
+    ++ "let same : S -> S = fun m -> m in\n"
+    ++ "let first : (S, S) -> S = fun (m, n) -> m in\n",
+  paths: ["M", "N"],
+};
+/* What each function that gives a module is called with */
+let calls = (paths): list(Gen.t(string)) => {
+  open Gen;
+  let path = oneof_list(paths);
+  let number = oneof_list(["1", "2"]);
+  [
+    map(fmt("of_int(%s)"), number),
+    map(
+      fmt("of_float(%s)"),
+      oneof_list(["0.1", "0.1234567890123", "0.1234567890124"]),
+    ),
+    map2(fmt("of_fields((x=%s, y=%s))"), number, number),
+    map(fmt("same(%s)"), path),
+    map2(fmt("first(%s, %s)"), path, path),
+  ];
+};
+let gen_step = (i, { bindings, paths }): Gen.t(thing) => {
+  open Gen;
+  let path = oneof_list(paths);
+  let z = fmt("z%d", i);
+  let called = oneof(calls(paths));
+  let named = (bound, value, paths') => {
+    bindings: bindings ++ fmt("let %s = %s in\n", bound, value),
+    paths: paths' @ paths,
+  };
+  oneof([
+    map(value => named(z, value, [z]), oneof([path, called, called])),
+    map2(
+      (a, b) =>
+        named(
+          fmt("(%s, %s')", z, z),
+          fmt("(%s, %s)", a, b),
+          [z, z ++ "'"],
+        ),
+      path,
+      oneof([path, called]),
+    ),
+    map3(
+      (c, a, b) => named(z, fmt("if %b then %s else %s", c, a, b), [z]),
+      bool,
+      path,
+      oneof([path, called]),
+    ),
+    map2(
+      (a, b) =>
+        named(
+          z,
+          fmt("{module A = %s; module B = %s}", a, b),
+          [z ++ ".A", z ++ ".B"],
+        ),
+      path,
+      path,
+    ),
+    map(
+      called =>
+        {
+          bindings,
+          paths: [called, ...paths],
+        },
+      called,
+    ),
+  ]);
+};
+let gen_use: Gen.t(string) =
+  Gen.(
+    let* steps = int_range(2, 6);
+    let rec go = (i, thing) =>
+      i == steps ? return(thing) : gen_step(i, thing) >>= go(i + 1);
+    let* { bindings, paths } = go(0, start);
+    let path = oneof_list(paths);
+    /* Any two, or two calls of one function */
+    let+ (p, q) =
+      oneof([
+        pair(path, path),
+        oneof_list(calls(paths)) >>= (call => pair(call, call)),
+      ]);
+    bindings ++ fmt("%s.eat(%s.v)", p, q)
+  );
+let accepted = QuickAndSlow.aim("uses were accepted", ~minimum=200);
+let use_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=1000,
+    ~parts=8,
+    ~aims=[accepted],
+    "A value of a hidden type runs wherever it is accepted",
+    QCheck.make(~print=Fn.id, gen_use),
+    source => {
+      let checked = Laws.check(source);
+      if (List.is_empty(checked.errors)) {
+        QuickAndSlow.reach(accepted);
+        let value = Laws.value(checked);
+        List.mem(["0", "1", "2"], value, ~equal=String.equal)
+        || Laws.fail(source, "gives " ++ value);
+      } else {
+        true;
+      };
+    },
+  );
+
 let tests = (
   "Statics: remembered questions",
-  List.concat([literals, signatures, meets, literal_law]),
+  List.concat([literals, signatures, meets, literal_law, type_laws, use_law]),
 );
