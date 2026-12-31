@@ -1180,6 +1180,17 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       },
     )
   @ [
+    /* V is T of make(A.i), a path that nobody wrote, with a dot in it. */
+    Alcotest.test_case(
+      "A type of a module made from a member is the same when checked again",
+      `Quick,
+      () =>
+      check_subexp_synthesis_agrees(
+        Programs.parse(
+          "let make(n : Int) : {type T; type V = T} = {type T = Int; type V = Int} in module A = {let i = 1} in (? : make(A.i).V)",
+        ),
+      )
+    ),
     /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
        not bound, it looks like the inner alias. */
     Alcotest.test_case(

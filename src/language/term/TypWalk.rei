@@ -72,7 +72,7 @@ let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
 let as_expression:
   (
-    ~dot: t => unit=?,
+    ~dot: (t, IdTagged.IdTag.t) => unit=?,
     ~view: t => bool=?,
     ~root: TyVar.t => string=?,
     ~in_type: t => t=?,
