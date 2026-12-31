@@ -1017,7 +1017,7 @@ let rec list_element_type = (ds, from, ty) => {
         Util.OptUtil.traverse(
           d =>
             switch (DHExp.term_of(d)) {
-            | ListLit((vs, _)) => Some(vs)
+            | ListLit(([_, ..._] as vs, _)) => Some(vs)
             | _ => None
             },
           ds,
