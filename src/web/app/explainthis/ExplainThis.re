@@ -1424,12 +1424,12 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let arg_id = IdTagged.rep_id(arg);
         let basic = group => get_message(group);
-        switch (x.term, Exp.ctr_name(x)) {
-        | (FilterAction(act), _) =>
+        switch (Exp.strip_wrappers(x).term, x.term, Exp.ctr_name(x)) {
+        | (FilterAction(act), _, _) =>
           get_message(FilterExp.filter_action_exps(act))
-        | (_, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
-        | (LivelitName(_), None) => basic(AppExp.livelitaps(~x_id, ~arg_id))
-        | (_, None) => basic(AppExp.funaps(~x_id, ~arg_id))
+        | (_, _, Some(v)) => basic(AppExp.conaps(~name=v, ~x_id, ~arg_id))
+        | (_, LivelitName(_), None) => basic(AppExp.livelitaps(~x_id, ~arg_id))
+        | (_, _, None) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
         /* A partial application's arguments are its own entries, so their
