@@ -31,7 +31,7 @@ function scaling(...args) {
 }
 
 // Compare the very same edit in fresh processes. The first count warms
-// the checker. The second is all of statics for one Insert("2").
+// the checker. The others each count statics for one key.
 const edits = [
   ["let", 500, "first"],
   ["let", 500, "last"],
@@ -42,24 +42,28 @@ const edits = [
 
 function checkEdit(edit, whole, reuse) {
   const counts = (r) => r.output.trim().split("\n").map(Number);
-  const [baseCold, base] = counts(whole);
-  const [cold, work] = counts(reuse);
+  const [baseCold, ...base] = counts(whole);
+  const [cold, ...work] = counts(reuse);
   const name = edit.join(" ");
+  const keys = ["insert 2", "insert 3", "delete 3"];
   if (
     !whole.ok || !reuse.ok ||
-    [baseCold, base, cold, work].some((n) => !Number.isFinite(n) || n <= 0)
+    base.length !== keys.length || work.length !== keys.length ||
+    [baseCold, cold, ...base, ...work].some((n) => !Number.isFinite(n) || n <= 0)
   ) {
     return { ok: false, output: name + "\n" + whole.output + reuse.output };
   }
-  const withinBudget = 100 * work <= 105 * base;
   // A permanently disabled cache would satisfy the upper bound alone.
-  const reused = edit[2] === "first" && edit[0] !== "function" || work < base;
-  const ok = withinBudget && reused;
+  const saving = edit[2] === "last" || edit[0] === "function";
+  const budget = (n, i) =>
+    100 * n <= 105 * base[i] && (!saving || n < base[i]);
   return {
-    ok,
+    ok: work.every(budget),
     output:
-      `${ok ? "OK" : "FAILED"} ${name}: ${work} blocks vs ${base} whole` +
-      ` (cold ${cold} vs ${baseCold})\n`,
+      name + ` (cold ${cold} vs ${baseCold})\n` +
+      work.map((n, i) =>
+        `  ${budget(n, i) ? "OK" : "FAILED"} ${keys[i]}: ${n} blocks vs ${base[i]} whole\n`
+      ).join(""),
   };
 }
 

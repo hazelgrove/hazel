@@ -1112,16 +1112,30 @@ let check_key = (engine, shape, n, side) => {
     };
     cache;
   };
-  let cache = check(None, z);
-  let after = EditorWork.perform(z, [Insert("2")]);
-  let edited =
+  let source = z =>
     Printer.of_segment(
       ~holes="?",
       ~refractors=[],
-      MakeTerm.semantic_source(after),
+      MakeTerm.semantic_source(z),
     );
-  ignore(point_after(~sub=sub ++ "2", edited));
-  ignore(check(cache, after));
+  let start_length = String.length(source(z));
+  let next = ((z, previous), (key, digits)) => {
+    let after = EditorWork.perform(z, [key]);
+    let edited = source(after);
+    if (String.length(edited) != start_length + String.length(digits)) {
+      failwith("unexpected edit length");
+    };
+    ignore(point_after(~sub=sub ++ digits, edited));
+    (after, check(previous, after));
+  };
+  /* A cut on one key must not charge the next key for rebuilding the
+     discarded suffix. Measure each successor against its own whole check. */
+  let keys: list((Action.t, string)) = [
+    (Insert("2"), "2"),
+    (Insert("3"), "23"),
+    (Destruct(Local(Left, ByChar)), "2"),
+  ];
+  ignore(List.fold_left(next, (z, check(None, z)), keys));
 };
 
 let () =
