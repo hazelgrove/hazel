@@ -295,6 +295,7 @@ let explain_this_snippets = () => {
         cursor,
         deduction: None,
         indicated: None,
+        projector: None,
       },
     )
     |> List.return

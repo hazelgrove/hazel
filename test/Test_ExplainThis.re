@@ -40,7 +40,7 @@ let qcheck_explainthis_does_not_crash =
           let _ =
             ET.color_map_of(
               ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
+              ET.decide(~docs, ~indicated=None, ~projector=None, Some(info)),
             );
           ();
         },
@@ -119,12 +119,13 @@ let canonical_id = (info_map, id: Id.t): string =>
 /* Only a `Doc` decision names a group and a form; prose and derivation terms
    carry no colorings to characterize. */
 let doc_of = (~docs, info: Info.t): option(ET.doc) =>
-  switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+  switch (ET.decide(~docs, ~indicated=None, ~projector=None, Some(info))) {
   | ET.Doc(d) => Some(d)
   | ET.NoDoc
   | ET.Prose(_)
   | ET.Markdown(_)
-  | ET.DrvSyntax(_) => None
+  | ET.DrvSyntax(_)
+  | ET.Projected(_) => None
   };
 
 let render_doc = (info_map, d: ET.doc): string => {
@@ -812,12 +813,15 @@ let texts_of_type_names = (src: string): list(string) =>
        | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => None
        | InfoTPat({ user_term: { term: Var(_), _ }, _ })
        | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
-         switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+         switch (
+           ET.decide(~docs, ~indicated=None, ~projector=None, Some(info))
+         ) {
          | Doc(d) => Some(d.explanation)
          | Prose(_)
          | Markdown(_)
          | NoDoc
-         | DrvSyntax(_) => None
+         | DrvSyntax(_)
+         | Projected(_) => None
          }
        /* Only names of types are of interest. */
        | _ => None
@@ -865,12 +869,20 @@ let invalid_type_name =
         |> List.filter_map(~f=(info: Info.t) =>
              switch (info) {
              | InfoTPat(_) =>
-               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               switch (
+                 ET.decide(
+                   ~docs,
+                   ~indicated=None,
+                   ~projector=None,
+                   Some(info),
+                 )
+               ) {
                | Prose(text) => Some(text)
                | Doc(_)
                | Markdown(_)
                | NoDoc
-               | DrvSyntax(_) => None
+               | DrvSyntax(_)
+               | Projected(_) => None
                }
              /* Only the type name is of interest. */
              | _ => None
@@ -898,7 +910,14 @@ let module_name_docs =
                | InfoMPat({ user_term: { term: Var("M"), _ }, _ })
                | InfoPat({ user_term: { term: Var("M"), _ }, _ }) =>
                  Some(
-                   switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+                   switch (
+                     ET.decide(
+                       ~docs,
+                       ~indicated=None,
+                       ~projector=None,
+                       Some(info),
+                     )
+                   ) {
                    | Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
                    | Prose(msg) => msg
                    | _ => "other"
@@ -942,13 +961,21 @@ let signature_module_item =
         |> List.filter_map(~f=(info: Info.t) =>
              switch (info) {
              | InfoSig({ cls: Sig(SigModule), _ }) =>
-               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               switch (
+                 ET.decide(
+                   ~docs,
+                   ~indicated=None,
+                   ~projector=None,
+                   Some(info),
+                 )
+               ) {
                | Doc(d) =>
                  Some(Web.ExplainThisForm.show_group_id(d.group.id))
                | Prose(_)
                | Markdown(_)
                | NoDoc
-               | DrvSyntax(_) => None
+               | DrvSyntax(_)
+               | Projected(_) => None
                }
              /* Only the module item is of interest. */
              | _ => None
@@ -989,9 +1016,9 @@ let reached_groups = () =>
 /* Recorded from the corpus above. Add to this when a new corpus entry reaches a
    new doc; a drop means a doc silently stopped being exercised.
 
-   Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` never appear as a
-   *group*: they name the shared least-specific form, and `decide` always
-   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` and
+   Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` name the shared
+   least-specific form, and are a *group* only for a pattern of which no more is
+   to be said, a folded or an invalid one, which the corpus has none of. `FunctionExp(Tuple)` and
    `LetExp(Tuple)` are only dispatched for tuples of size other than 2 or 3. */
 let expected_groups = [
   "(BinOpExp (Int Plus))",
@@ -1176,7 +1203,9 @@ let parameterized_types_vdom_case =
     () => {
       module H = Virtual_dom_test_helpers.Node_helpers;
       let render_info = (info: Info.t): string =>
-        switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+        switch (
+          ET.decide(~docs, ~indicated=None, ~projector=None, Some(info))
+        ) {
         | ET.Doc({ group, form, explanation, _ }) =>
           let (node, _color_map) =
             ET.mk_explanation(
@@ -1809,6 +1838,7 @@ let labeled_entry_group =
       ET.decide(
         ~docs,
         ~indicated=indicate(TupleEntry.eq_ids(entries)),
+        ~projector=None,
         Some(info),
       )
     ) {
@@ -1816,7 +1846,8 @@ let labeled_entry_group =
     | ET.NoDoc
     | ET.Prose(_)
     | ET.Markdown(_)
-    | ET.DrvSyntax(_) => Alcotest.fail("no doc for the tuple")
+    | ET.DrvSyntax(_)
+    | ET.Projected(_) => Alcotest.fail("no doc for the tuple")
     }
   };
 };
@@ -1837,12 +1868,13 @@ let eq_docs =
   | None => Alcotest.fail("no info with entries")
   | Some((eq_ids, info)) =>
     let group = indicated =>
-      switch (ET.decide(~docs, ~indicated, Some(info))) {
+      switch (ET.decide(~docs, ~indicated, ~projector=None, Some(info))) {
       | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
       | ET.NoDoc
       | ET.Prose(_)
       | ET.Markdown(_)
-      | ET.DrvSyntax(_) => Alcotest.fail("no doc")
+      | ET.DrvSyntax(_)
+      | ET.Projected(_) => Alcotest.fail("no doc")
       };
     (group(List.hd(eq_ids)), group(None));
   };
@@ -2004,21 +2036,26 @@ let tests = (
       },
     ),
     Alcotest.test_case(
-      "A folded binder is explained as a variable", `Quick, () =>
+      "The enclosing form links the fold and leaves out the hidden variable",
+      `Quick,
+      () =>
       List.iter(
         [
-          ("fun ^^fold(x) -> x", "FunctionExp"),
-          ("let ^^fold(x) = 1 in x", "LetExp"),
+          ("fun ^^fold(x) -> x", "FunctionExp", "^^fold(x),x"),
+          ("let ^^fold(x) = 1 in x", "LetExp", "1,^^fold(x)"),
         ],
-        ~f=((src, form)) =>
-        Alcotest.(check(bool))(
-          src,
-          true,
-          String.is_substring(
-            doc_fingerprint(src),
-            ~substring="(" ++ form ++ " Var)",
-          ),
-        )
+        ~f=((src, form, links)) => {
+          let docs = doc_fingerprint(src);
+          Alcotest.(check(bool))(
+            docs,
+            true,
+            String.is_substring(
+              docs,
+              ~substring="(" ++ form ++ " Base) colorings=[" ++ links ++ "]",
+            )
+            && !String.is_substring(docs, ~substring="(" ++ form ++ " Var)"),
+          );
+        },
       )
     ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
