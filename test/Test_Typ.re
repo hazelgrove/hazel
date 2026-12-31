@@ -18,6 +18,68 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "independent choices are enumerated only by a query",
+      `Quick,
+      () => {
+        let ctx = Ctx.empty;
+        let outer = Id.mk();
+        let a = Id.mk();
+        let b = Id.mk();
+        let roots =
+          List.fold([outer, a, b], ~init=Id.Map.empty, ~f=(acc, site) =>
+            Id.Map.set(
+              acc,
+              ~key=site,
+              ~data=
+                Solver.{
+                  ctx,
+                  site,
+                  place: Written,
+                  instances: false,
+                },
+            )
+          );
+        let fact = (site, right) =>
+          Solver.{
+            at: Id.mk(),
+            ctx,
+            left: variable(site),
+            right,
+          };
+        let both = Typ.temp(Arrow(Solver.variable(a), Solver.variable(b)));
+        let m =
+          Solver.solve(
+            roots,
+            [
+              fact(outer, both),
+              fact(a, bool()),
+              fact(a, int()),
+              fact(b, string()),
+              fact(b, int()),
+            ],
+          );
+        let answer = Id.Map.find_exn(m, outer);
+        check(
+          Alcotest.bool,
+          "marked already",
+          true,
+          Option.is_some(answer.conflict),
+        );
+        check(
+          Alcotest.bool,
+          "choices still suspended",
+          false,
+          Stdlib.Lazy.is_val(answer.choices),
+        );
+        check(
+          Alcotest.int,
+          "four distinct arrows",
+          4,
+          List.length(Lazy.force(answer.choices)),
+        );
+      },
+    ),
+    test_case(
       "all distinct refinements with every site",
       `Quick,
       () => {
@@ -45,9 +107,14 @@ let meet_tests = (
           Alcotest.list(typ),
           "three choices",
           [bool(), int(), string()],
-          answer.choices,
+          Lazy.force(answer.choices),
         );
-        check(Alcotest.int, "four sites", 4, List.length(answer.sources));
+        check(
+          Alcotest.int,
+          "four sites",
+          4,
+          List.length(Lazy.force(answer.sources)),
+        );
         let dynamic = unknown(Dynamic);
         let fact: Solver.comparison = {
           at: Id.mk(),

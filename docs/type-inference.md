@@ -66,7 +66,9 @@ shown. Slots run from zero across consecutive groups of arguments. The
 place also distinguishes written holes, missing parameter types, expression
 holes and empty-list elements. Sources pair a type with the syntax id
 where it was demanded. Only a conflict has choices. A cycle or scope
-failure can leave none.
+failure can leave none. Use `Lazy.force(answer.sources)` for the evidence
+and `Lazy.force(answer.choices)` to show alternatives. Checking a program
+does not enumerate combinations of independent conflicts.
 
 * An answer may be partial. In `[None, None]` both elements agree on the
   same fresh, open argument. Nothing forces that argument to have any
@@ -78,7 +80,9 @@ failure can leave none.
   execution. An open part is no reason to report an error.
 
 The comparison queue in `Compare` visits corresponding type parts.
-`Solver` joins references, resolves demands and checks scope. `Inference`
+`Solver` joins references, resolves demands and checks scope.
+All calls through one unknown function share one arrow and its two parts.
+Pattern constructors likewise refer to the same argument of the scrutinee. `Inference`
 owns the collection for a single run and adds the answers to the final
 info map. Only complete checks may be reused across edits. A late change
 in a function can affect an early hole in the same function.

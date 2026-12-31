@@ -29,7 +29,8 @@ type t = {
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
-let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
+let resolve:
+  (~annotation: (Ctx.t, Typ.t) => Typ.t=?, Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* The name is abstract in ctx while its definition is checked. */
 let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));

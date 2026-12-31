@@ -1104,6 +1104,22 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Every call asks for the same argument and result. The solver
+       must not compare a new arrow skeleton with every older one. */
+    name: "calls of an inferred function",
+    text: n =>
+      "fun (f : ?) -> ["
+      ++ String.concat(
+           ", ",
+           List.init(n, i => Printf.sprintf("f(%s)", lit(i))),
+         )
+      ++ "]",
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
     /* Each function has its own parameter hole. An enclosing replay
        must not start another solve and replay for every inner let. */
     name: "nested inferred functions",

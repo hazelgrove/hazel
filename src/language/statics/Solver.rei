@@ -22,9 +22,11 @@ type answer = {
   /* A shared Infer variable here denotes an unconstrained implicit part.
      The elaborator uses [runtime] to erase it. */
   ty: Typ.t,
-  sources: list(Typ.source),
+  sources: lazy_t(list(Typ.source)),
   conflict: option(reason),
-  choices: list(Typ.t),
+  /* Independent conflicts can have exponentially many combinations.
+     They belong to a query at this site, never to checking the program. */
+  choices: lazy_t(list(Typ.t)),
 };
 
 type root = {

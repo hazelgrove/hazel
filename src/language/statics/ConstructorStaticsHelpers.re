@@ -143,7 +143,20 @@ let instantiation_args_for =
     (~allow_poly, ~qualified, ctx: Ctx.t, typ: Typ.t, ana: Typ.t) => {
   let arity = schema_arity(typ);
   let fallback = () =>
-    List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
+    /* A pattern over an open scrutinee projects that same family's
+       arguments. The scrutinee may acquire its head only after solving. */
+    switch (Typ.view(ctx, ana)) {
+    | Unknown(Infer(_)) =>
+      switch (Ctx.result_head_name_of(typ)) {
+      | Some(name) =>
+        List.init(arity, ~f=i =>
+          Typ.part_of_unknown(ctx, Argument(name, i), ana)
+        )
+      | None => List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp)
+      }
+    /* An unrelated or gradual expectation supplies no references. */
+    | _ => List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp)
+    };
   let owner =
     switch (qualified) {
     | None =>

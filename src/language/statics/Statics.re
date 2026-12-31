@@ -293,7 +293,7 @@ let any_fn = Arrow(syn, syn) |> Typ.temp;
 let constructor_head = (ctx, ana, name) =>
   switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
   | Some(ty) => (Typ.written_arrow(ty) ? ty : any_fn, ty)
-  | None => (any_fn, any_fn)
+  | None => (any_fn, Typ.is_open(ana) ? ana : any_fn)
   };
 
 /* A capitalized name may name a variable, as a module's name does. */
@@ -2713,7 +2713,6 @@ and uexp_to_info_map_core =
         switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
         | Some(_) as carried => carried
         | None =>
-          Inference.join(inference, ctx, ids, syn_tys);
           let empty =
             List.is_empty(es)
               ? Inference.root(inference, ctx, Exp.rep_id(uexp), Element)
@@ -2727,7 +2726,11 @@ and uexp_to_info_map_core =
               inner_ana_ty,
             );
           };
-          Typ.meet_all(~empty, ctx, syn_tys);
+          let joined = Typ.meet_all(~empty, ctx, syn_tys);
+          if (Option.is_some(joined)) {
+            Inference.join(inference, ctx, ids, syn_tys);
+          };
+          joined;
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
@@ -2920,13 +2923,15 @@ and uexp_to_info_map_core =
          a non-list constructor type but the result should still be `[?]`). */
       let elem_ty1 = MatchedTyp.list_tolerant(ctx, e1.elab_syn_ty);
       let elem_ty2 = MatchedTyp.list_tolerant(ctx, e2.elab_syn_ty);
-      Inference.join(inference, ctx, ids, [elem_ty1, elem_ty2]);
       let elem_meet =
         Typ.meet_all(
           ~empty=Unknown(Internal) |> Typ.temp,
           ctx,
           [elem_ty1, elem_ty2],
         );
+      if (Option.is_some(elem_meet)) {
+        Inference.join(inference, ctx, ids, [elem_ty1, elem_ty2]);
+      };
       /* As for Cons. */
       let elem_meet =
         Option.first_some(
@@ -3194,7 +3199,6 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all(
             List.map(~f=Info.exp_probe_targets, es),
           );
-        Inference.join(inference, ctx, ids, tys);
         switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)) {
         | None =>
           add(
@@ -3206,6 +3210,7 @@ and uexp_to_info_map_core =
             m,
           )
         | Some(ty) =>
+          Inference.join(inference, ctx, ids, tys);
           add(
             ~elab_term=elab_poly,
             ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
@@ -3228,7 +3233,7 @@ and uexp_to_info_map_core =
             ~co_ctx=co_poly,
             ~probe_targets=probe_targets_poly,
             m,
-          )
+          );
         };
       | Defined(ty1, ty2, ty_out, _) =>
         let ty1 = Atom(Atom.cls_of_kind(ty1)) |> Typ.temp;
@@ -4721,12 +4726,7 @@ and uexp_to_info_map_core =
           ~ana,
           [(cons.elab_syn_ty, cons.known), (alt.elab_syn_ty, alt.known)],
         );
-      Inference.join(
-        inference,
-        ctx,
-        branch_ids,
-        [cons.elab_syn_ty, alt.elab_syn_ty],
-      );
+
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
           ~joining,
@@ -4734,6 +4734,14 @@ and uexp_to_info_map_core =
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
+      if (List.is_empty(cms_if)) {
+        Inference.join(
+          inference,
+          ctx,
+          branch_ids,
+          [cons.elab_syn_ty, alt.elab_syn_ty],
+        );
+      };
       let ascribe_branch = ascribe_branch(ctx, ~marks=cms_if, ~met=syn_if);
       add(
         ~elab_term=
@@ -4815,7 +4823,7 @@ and uexp_to_info_map_core =
           ~ana,
           List.map(es, ~f=(e: Info.exp) => (e.elab_syn_ty, e.known)),
         );
-      Inference.join(inference, ctx, branch_ids, e_syn_tys);
+
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(
           ~joining,
@@ -4823,6 +4831,9 @@ and uexp_to_info_map_core =
           e_syn_tys,
           branch_ids,
         );
+      if (List.is_empty(marks_match)) {
+        Inference.join(inference, ctx, branch_ids, e_syn_tys);
+      };
       let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(List.zip_exn(ps, modules), e_co_ctxs),
@@ -4930,9 +4941,10 @@ and uexp_to_info_map_core =
           ~ancestors=ancestors_inclusive,
           ~decl=
             TypeDecl.resolve(
+              ~annotation=Inference.declaration(inference),
               ctx,
               typat,
-              Inference.annotation(inference, ctx, utyp),
+              utyp,
             ),
           typat,
           utyp,
@@ -5771,7 +5783,13 @@ and uexp_to_info_map_core =
                 ~only_type,
                 ~ctx,
                 ~ancestors,
-                ~decl=TypeDecl.resolve(ctx, tpat, def),
+                ~decl=
+                  TypeDecl.resolve(
+                    ~annotation=Inference.declaration(inference),
+                    ctx,
+                    tpat,
+                    def,
+                  ),
                 tpat,
                 def,
                 m,
@@ -9744,7 +9762,13 @@ and mod_to_info_map =
         ~only_type,
         ~ctx,
         ~ancestors,
-        ~decl=TypeDecl.resolve(ctx, tp, t),
+        ~decl=
+          TypeDecl.resolve(
+            ~annotation=Inference.declaration(inference),
+            ctx,
+            tp,
+            t,
+          ),
         tp,
         t,
         m,
@@ -10024,7 +10048,13 @@ and sig_to_info_map =
     let decl =
       switch (scope) {
       | Some(scope) => scope.decl
-      | None => TypeDecl.resolve(ctx, tp, t)
+      | None =>
+        TypeDecl.resolve(
+          ~annotation=Inference.declaration(inference),
+          ctx,
+          tp,
+          t,
+        )
       };
     let (d, m) =
       type_decl_to_info_map(

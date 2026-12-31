@@ -247,7 +247,8 @@ let rec argument = (ctx: Ctx.t, f, x) => {
    names through a signature, including into each member's definition,
    until the complete definition is available to Kinding. */
 let rec resolve_in =
-        (~scope, ~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
+        (~scope, ~own, ~annotation=?, ctx: Ctx.t, tpat: TPat.t, def: Typ.t)
+        : option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
@@ -298,6 +299,14 @@ let rec resolve_in =
            ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
            def,
          );
+       /* Keep the resolved written definition for its info, in particular
+          the id of each hole. Insert answers in the meaning only, where
+          the parameters of the declaration are in scope. */
+       let closed =
+         switch (annotation) {
+         | None => closed
+         | Some(install) => install(ctx_def, closed)
+         };
        let (inside, body, is_contractive) =
          Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
@@ -539,8 +548,8 @@ and sig_item_scopes_in =
   );
 };
 
-let resolve = (ctx, tp, def) =>
-  resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
+let resolve = (~annotation=?, ctx, tp, def) =>
+  resolve_in(~scope=closing(), ~own=[], ~annotation?, ctx, tp, def);
 let close = (~known=?, ctx, ty) =>
   close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
 let sig_item_scopes = (~known=?, ctx, items) =>

@@ -295,7 +295,11 @@ let answer = (info, a: Solver.answer) => {
         | DiscoveryLimit => ["limit"]
         | Disagreement => []
         };
-      "!" ++ String.concat(prefix @ List.map(a.choices, ~f=text), ~sep="/");
+      "!"
+      ++ String.concat(
+           prefix @ List.map(Lazy.force(a.choices), ~f=text),
+           ~sep="/",
+         );
     }
   );
 };
@@ -548,8 +552,8 @@ let omission = d => {
     && Typ.equal_up_to_aliases(Written.ctx, a.ty, b.ty)
     && List.equal(
          Typ.equal_up_to_aliases(Written.ctx),
-         a.choices,
-         b.choices,
+         Lazy.force(a.choices),
+         Lazy.force(b.choices),
        )
     && same_observations(left, right);
   | _ =>
@@ -628,7 +632,7 @@ let replacement = d => {
 };
 
 let law = (~aims=[], name, holds) =>
-  QuickAndSlow.law(~quick=4, ~count=100, ~aims, name, demands, holds);
+  QuickAndSlow.law(~quick=2, ~count=100, ~aims, name, demands, holds);
 let replacements = QuickAndSlow.aim("definitions replaced");
 let definitions =
   QCheck.make(
@@ -670,7 +674,156 @@ let replace_definition = (p: Programs.typed) => {
   original && check("?");
 };
 
+let id = "let id : a -> a = fun x -> x in ";
+let ap = "let ap : (a -> b, a) -> b = fun (f, x) -> f(x) in ";
+let mk = "let mk : a -> [b] = fun _ -> [] in ";
+
+/* What a program without errors is. */
+let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  (
+    "module signature",
+    "module A : { type T = ?; let start : T } = { type T = Int; let start = 0 } in A.start",
+    "t=Int",
+    "",
+    "0",
+  ),
+  (
+    "named signature",
+    "type C = { type T = ?; let start : T } in module A : C = { type T = Int; let start = 0 } in A.start",
+    "t=Int",
+    "",
+    "0",
+  ),
+  (
+    "signature functions",
+    "type C = { type T = ?; let start : T; let next : T -> T; let read : T -> Int } in module A : C = { type T = Int; let start = 0; let next(n)=n+1; let read(n)=n } in A.read(A.next(A.start))",
+    "t=Int",
+    "",
+    "1",
+  ),
+  /* Older error cases from 458027fc97. A later expected result now
+     contributes evidence in exactly the same way as an argument. */
+  (
+    "nested pair",
+    id ++ pair ++ "pair(id(1),true)",
+    "a!Bool/Int a!Bool/Int",
+    "",
+    "[1,true]",
+  ),
+  (
+    "recursive caller",
+    id
+    ++ "let g = fun n -> if n < 1 then id(1) else g(n - 1) in let b : Bool = g(1) in b",
+    "a=Int p=Int",
+    "g(1)",
+    "1",
+  ),
+  (
+    "list pattern",
+    id ++ {|case id([1]) | x :: _ => id(x) ++ "a" | [] => "" end|},
+    "a!Int/String a![Int]/[String]",
+    "",
+    {|1++"a"|},
+  ),
+  (
+    "constructor case",
+    id
+    ++ "let f = fun (o : Option(Int)) -> (case id(o) | Some(x) => [id(x)] | None => [] end) in let s : [String] = f(None) in s",
+    "a=Int a=Int a=Option(Int) l=Int",
+    "f(None)",
+    "[]",
+  ),
+  (
+    "case demand",
+    id
+    ++ pair
+    ++ "let o : Option(Int) = Some(1) in case id(o) | Some(h) => pair(h,true) | None => [] end",
+    "a!Bool/Int a!Option(Bool)/Option(Int) a=Int l!Bool/Int",
+    "",
+    "[1,true]",
+  ),
+  (
+    "through module",
+    id
+    ++ ap
+    ++ {|ap(fun x -> (module M = {let v=x} in let y=id(M.v) in y ++ "a"),3)|},
+    "a!Int/String a!Int/String b=String",
+    "",
+    {|3++"a"|},
+  ),
+  (
+    "no generalization",
+    "let f = fun x -> x in f@<Int>(1)",
+    "p=?",
+    "f",
+    "^^fold((funx->x))@<Int>(1)",
+  ),
+  (
+    "ascribed result",
+    id ++ "let b : Bool = id(1) in b",
+    "a!Bool/Int",
+    "",
+    "1",
+  ),
+  ("failed join left", "fun (x:?) -> [x,1,true]", "t=?", "[x,1,true]", "fn"),
+  ("failed join right", "fun (x:?) -> [1,true,x]", "t=?", "[1,true,x]", "fn"),
+  (
+    "alias site",
+    "fun () -> type A = ? in fun (x:A) -> x + 1",
+    "t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "named tuple field",
+    "type Id(a) = a in type F0(b) = (?, b=b) in let x : Id(F0(Bool)) = (true, b=true) in x",
+    "t=Bool",
+    "",
+    "(true,b=true)",
+  ),
+  (
+    "two aliases",
+    "fun () -> type A = ? in type B = ? in fun (x:A,y:B) -> (x+1,!y)",
+    "t=Bool t=Int",
+    "",
+    "fn",
+  ),
+  (
+    "named alias under list",
+    "fun () -> type A = [?] in let l:A=[true] in l",
+    "t=Bool",
+    "",
+    "fn",
+  ),
+  (
+    "pair of tuple demands",
+    "let id : a -> a = fun x -> x in let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in pair((1,2),(id(true),3))",
+    "a!((Bool),Int)/((Int),Int) a!Bool/Int",
+    "",
+    "[(1,2),(true,3)]",
+  ),
+  (
+    "field beside conditional",
+    "let id : a -> a = fun x -> x in let p=(a=1,b=2) in let w=(a=p) in id@<[(a=(a=Int,b=Int))]>([(if true then p else p),w])",
+    "-",
+    "",
+    "[(a=(a=1,b=2)),(a=(a=1,b=2))]",
+  ),
+  (
+    "scope through a module",
+    "module X : {type T; let v:T} = {type T = Int; let v = 1} in let id : a -> a = fun x -> x in id@<X.T>(X.v)",
+    "-",
+    "",
+    "1",
+  ),
+  (
+    "shared name",
+    "fun () -> let n = ? in (n(1)+1, n(true) ++ \"hi\")",
+    "e=?->?",
+    "",
+    "fn",
+  ),
   ("dynamic", "fun (x : Any) -> (x + 1, x ++ \"s\")", "-", "", "fn"),
   (
     "dynamic evidence",
@@ -735,11 +888,6 @@ let extra = [
 
 /* Calls through callbacks, labels, modules and partial applications
    from the examples and through_unknown tables in #3804. */
-let id = "let id : a -> a = fun x -> x in ";
-let ap = "let ap : (a -> b, a) -> b = fun (f, x) -> f(x) in ";
-let mk = "let mk : a -> [b] = fun _ -> [] in ";
-
-/* What a program without errors is. */
 let examples = [
   ("(a=1,b=2) :: [(10,3)]", "[(a=1,b=2),(a=10,b=3)]"),
   (
@@ -988,6 +1136,44 @@ let joined_examples = [
   "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
   "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
 ];
+/* The expression that supplied a type stays attached to it across
+   either ordering of a join, and through the result of a call. */
+let evidence = ((src, want)) =>
+  test_case(
+    src,
+    `Quick,
+    () => {
+      let (m, _, _) = observe(src);
+      let facts =
+        at_use(m)
+        |> List.concat_map(~f=(a: Solver.answer) =>
+             Lazy.force(a.sources)
+             |> List.map(~f=(origin: Typ.source) => {
+                  let from =
+                    Option.value_exn(Statics.Map.lookup_exp(origin.id, m));
+                  (show(from.user_term), spell(from.ctx, origin.ty));
+                })
+           );
+      List.iter(want, ~f=pair0 =>
+        check(
+          bool,
+          fst(pair0) ++ " supplies " ++ snd(pair0),
+          true,
+          List.mem(facts, pair0, ~equal=Poly.equal),
+        )
+      );
+    },
+  );
+
+let evidence_examples = [
+  ("fun (x:?) -> [x,1]", [("1", "Int")]),
+  ("fun (x:?) -> [1,x]", [("1", "Int")]),
+  (
+    "let pick : a -> a = fun x -> x in pick(1) ++ \"a\"",
+    [("1", "Int"), ("pick(1)", "String")],
+  ),
+];
+
 let tests = (
   "Inference",
   List.map(rows, ~f=row)
@@ -997,6 +1183,7 @@ let tests = (
   @ law("callers", callers)
   @ law("replacement", replacement)
   @ List.map(extra, ~f=row)
+  @ List.map(evidence_examples, ~f=evidence)
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=100,

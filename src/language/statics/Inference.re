@@ -16,6 +16,7 @@ type book = {
   mutable last: bool,
   detached: bool,
   mutable active: bool,
+  mutable named_holes: bool,
 };
 type t = {
   book,
@@ -39,6 +40,7 @@ let create = () => {
     last: false,
     detached: false,
     active: false,
+    named_holes: false,
   },
   unit_: empty(),
   inside: false,
@@ -64,6 +66,7 @@ let checkpoint = t => {
   let { roots, facts, literals, lifts } = t.unit_;
   let answers = t.book.answers;
   let active = t.book.active;
+  let named_holes = t.book.named_holes;
   let labels = t.book.labels;
   () => {
     t.unit_.roots = roots;
@@ -72,6 +75,7 @@ let checkpoint = t => {
     t.unit_.lifts = lifts;
     t.book.answers = answers;
     t.book.active = active;
+    t.book.named_holes = named_holes;
     t.book.labels = labels;
   };
 };
@@ -129,8 +133,8 @@ let root = (t, ctx, site, place) => {
           site,
           place,
           ty,
-          sources: [],
-          choices: [],
+          sources: lazy([]),
+          choices: lazy([]),
           conflict: Some(DiscoveryLimit),
         },
       );
@@ -235,8 +239,23 @@ let annotation = (t, ctx, ty) =>
         ty,
       );
 
+let declaration = (t, ctx, ty) => {
+  let installed = annotation(t, ctx, ty);
+  if (t.book.active && Typ.is_open(installed)) {
+    t.book.named_holes = true;
+  };
+  installed;
+};
+
+/* A reference to A can lead to a hole inside the definition of A.
+   Inspect aliases only in a program that has such a declaration. */
+let open_in = (t, ctx, ty) =>
+  t.book.named_holes
+    ? StaticsBase.holds_of_definitions(ctx, ~holds=Typ.is_open, ty)
+    : Typ.is_open(ty);
+
 let fits = (~met=None, t, ctx, at, left, right) =>
-  if (t.book.active && (Typ.is_open(left) || Typ.is_open(right))) {
+  if (t.book.active && (open_in(t, ctx, left) || open_in(t, ctx, right))) {
     Option.iter(
       met,
       ~f=ty => {
@@ -255,15 +274,17 @@ let fits = (~met=None, t, ctx, at, left, right) =>
     ];
   };
 
+/* Use a term with an open part for the comparisons. For [1,x]
+   the source of Int is 1, just as it is in [x,1]. A failed join has
+   already recovered at the list or branch and contributes no fact. */
 let join = (t, ctx, ids, tys) =>
-  if (t.book.active && List.exists(tys, ~f=Typ.is_open)) {
-    switch (tys) {
-    | []
-    | [_] => ()
-    | [first, ..._] =>
+  if (t.book.active) {
+    switch (List.find(tys, ~f=open_in(t, ctx))) {
+    | None => ()
+    | Some(open_ty) =>
       List.iter2_exn(ids, tys, ~f=(id, ty) =>
-        if (!phys_equal(first, ty)) {
-          fits(t, ctx, id, first, ty);
+        if (!phys_equal(open_ty, ty)) {
+          fits(t, ctx, id, open_ty, ty);
         }
       )
     };

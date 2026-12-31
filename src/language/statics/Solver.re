@@ -23,9 +23,11 @@ type answer = {
   /* A shared Infer variable here denotes an unconstrained implicit part.
      The elaborator uses [runtime] to erase it. */
   ty: Typ.t,
-  sources: list(Typ.source),
+  sources: lazy_t(list(Typ.source)),
   conflict: option(reason),
-  choices: list(Typ.t),
+  /* Independent conflicts can have exponentially many combinations.
+     They belong to a query at this site, never to checking the program. */
+  choices: lazy_t(list(Typ.t)),
 };
 
 type root = {
@@ -114,8 +116,9 @@ type demand = {
   ty: Typ.t,
 };
 type resolved = {
-  possible: list(Typ.t),
-  sources: list(Typ.source),
+  ty: Typ.t,
+  possible: lazy_t(list(Typ.t)),
+  sources: lazy_t(list(Typ.source)),
   problem: option(reason),
 };
 type state =
@@ -236,22 +239,39 @@ let collect = (roots, facts) => {
         state: Pending,
       }
     );
+  /* A projection requires its skeleton only once. The evidence at every
+     use is still recorded on the child and on the call, with its site.
+     In particular the domain and codomain use one arrow. */
+  let shapes = Hashtbl.Poly.create();
   let projected = (id, path, ctx, at) => {
     let rec go = (prefix, parts) =>
       switch (parts) {
       | [] => cell(id, prefix)
       | [part, ...rest] =>
-        Option.iter(shape(id, prefix, part), ~f=ty =>
-          give(
-            queue,
-            cell(id, prefix),
-            {
-              ctx,
-              at,
-              ty,
-            },
-          )
-        );
+        let key =
+          switch ((part: Grammar.type_part)) {
+          | CodomainPart
+          | DomainPart => Grammar.DomainPart
+          | Entry(_, n) => Entry(0, n)
+          | Element
+          | Field(_)
+          | Argument(_)
+          | Other => part
+          };
+        if (!Hashtbl.mem(shapes, (id, prefix, key))) {
+          Hashtbl.set(shapes, ~key=(id, prefix, key), ~data=());
+          Option.iter(shape(id, prefix, part), ~f=ty =>
+            give(
+              queue,
+              cell(id, prefix),
+              {
+                ctx,
+                at,
+                ty,
+              },
+            )
+          );
+        };
         go(prefix @ [part], rest);
       };
     go([], path);
@@ -332,12 +352,8 @@ let export = (inner, outer, ty) => {
 let combine = (ctx, types) =>
   switch (types) {
   | [] => []
-  | [ty, ...rest] =>
-    switch (
-      List.fold(rest, ~init=Some(ty), ~f=(acc, t) =>
-        Option.bind(acc, ~f=Typ.meet(ctx, t))
-      )
-    ) {
+  | [_, ..._] =>
+    switch (Typ.meet_all(~empty=gradual, ctx, types)) {
     | Some(met) => [met]
     | None => alternatives(ctx, types)
     }
@@ -373,10 +389,9 @@ let common = (site, ctx, types) => {
     let args = (owner, t) =>
       Typ.called_by_family(ctx, ~owner, t)
       |> Option.map(~f=List.concat_map(~f=TypDeferral.slots));
-    switch (combine(ctx, ts)) {
-    | [t] => t
-    | []
-    | [_, _, ..._] =>
+    switch (Typ.meet_all(~empty=gradual, ctx, ts)) {
+    | Some(t) => t
+    | None =>
       let family =
         Typ.find_family(ctx, first, ~f=owner =>
           Option.map(all(args(owner)), ~f=rows => (owner, rows))
@@ -538,162 +553,172 @@ let lifted = (ctx, lifts, ds: list(demand)) =>
         }
       );
 
+/* Give the same reason whatever order the comparisons arrived in. */
+let reason = (a, b) =>
+  switch (a, b) {
+  | (Some(Cycle), _)
+  | (_, Some(Cycle)) => Some(Cycle)
+  | (Some(Escape), _)
+  | (_, Some(Escape)) => Some(Escape)
+  | (Some(DiscoveryLimit), _)
+  | (_, Some(DiscoveryLimit)) => Some(DiscoveryLimit)
+  | (Some(Disagreement), _)
+  | (_, Some(Disagreement)) => Some(Disagreement)
+  | (None, None) => None
+  };
+let solved = (ty, sources): resolved => {
+  ty,
+  sources,
+  possible: lazy([ty]),
+  problem: None,
+};
+let failed = (why, possible, sources): resolved => {
+  ty: gradual,
+  sources,
+  possible,
+  problem: Some(why),
+};
+
+/* Combine the obligations now. Enumerate maximal alternatives and the
+   sources behind shared parts only if an explanation is requested. */
+let settle = (~instances=None, ctx, results: list(resolved)) => {
+  let sources = lazy(List.concat_map(results, ~f=r => Lazy.force(r.sources)));
+  let choices =
+    lazy(
+      List.concat_map(results, ~f=r => Lazy.force(r.possible))
+      |> combine(ctx)
+    );
+  let problem =
+    List.fold(results, ~init=None, ~f=(p, r) => reason(p, r.problem));
+  switch (problem) {
+  | Some(why) => failed(why, choices, sources)
+  | None =>
+    let types = List.map(results, ~f=r => r.ty);
+    switch (Typ.meet_all(~empty=gradual, ctx, types)) {
+    | Some(ty) => solved(ty, sources)
+    | None =>
+      switch (Option.bind(instances, ~f=site => common(site, ctx, types))) {
+      | Some(ty) => solved(ty, sources)
+      | None => failed(Disagreement, choices, sources)
+      }
+    };
+  };
+};
+
+/* A repeated child takes one choice throughout a compound demand.
+   Different demands can disagree without splitting up a single one. */
+let combinations = (get, ty, children) =>
+  List.fold(children, ~init=[ty], ~f=(ts, (child, result: resolved)) =>
+    List.concat_map(ts, ~f=t =>
+      List.map(Lazy.force(result.possible), ~f=option =>
+        replace(
+          (id, path) =>
+            phys_equal(get(id, path), child) ? option : reference(id, path),
+          t,
+        )
+      )
+    )
+  );
+
+let expand = (get, resolve, ctx, d: demand) => {
+  let children = ref([]);
+  let sources = ref([]);
+  let problem = ref(None);
+  let ty =
+    replace(
+      (id, path) => {
+        let child = get(id, path);
+        let result: resolved = resolve(ctx, child);
+        sources := [result.sources, ...sources^];
+        switch (result.problem) {
+        | None => result.ty
+        | Some(_) =>
+          problem := reason(problem^, result.problem);
+          if (!List.Assoc.mem(children^, child, ~equal=phys_equal)) {
+            children := [(child, result), ...children^];
+          };
+          reference(id, path);
+        };
+      },
+      d.ty,
+    );
+  let here = export(d.ctx, ctx, ty);
+  let sources =
+    lazy([
+      Typ.{
+        id: d.at,
+        ty: Option.value(here, ~default=d.ty),
+      },
+      ...List.concat_map(sources^, ~f=Lazy.force),
+    ]);
+  switch (problem^, here) {
+  | (None, Some(t)) => solved(t, sources)
+  | (None, None) => failed(Escape, lazy([]), sources)
+  | (Some(why), _) =>
+    let choices =
+      lazy(
+        combinations(get, ty, children^)
+        |> List.filter_map(~f=export(d.ctx, ctx))
+      );
+    failed(why, choices, sources);
+  };
+};
+
 let solve = (~lifts=Id.Map.empty, ~literals=Id.Set.empty, roots, facts) => {
   let get = collect(roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
-    | Done(scope, answer) when phys_equal(ctx, scope) => answer
-    | Visiting => {
-        possible: [],
-        sources: [],
-        problem: Some(Cycle),
-      }
+    | Done(scope, result) when phys_equal(ctx, scope) => result
+    | Visiting => failed(Cycle, lazy([]), lazy([]))
     | Done(_)
     | Pending =>
       c.state = Visiting;
-      let sources = ref([]);
-      let problem = ref(None);
-      let expand = (d: demand) => {
-        let missing = ref(false);
-        let alternatives = ref([]);
-        let ty =
-          replace(
-            (id, path) => {
-              let child = get(id, path);
-              let result = resolve(ctx, child);
-              sources := result.sources @ sources^;
-              Option.iter(result.problem, ~f=p => problem := Some(p));
-              switch (result.possible) {
-              | [] =>
-                missing := true;
-                gradual;
-              | [t] => t
-              | [_, _, ..._] as options =>
-                if (!List.Assoc.mem(alternatives^, child, ~equal=phys_equal)) {
-                  alternatives := [(child, options), ...alternatives^];
-                };
-                reference(id, path);
-              };
-            },
-            d.ty,
-          );
-        let options =
-          List.fold(alternatives^, ~init=[ty], ~f=(ts, (child, options)) =>
-            List.concat_map(ts, ~f=t =>
-              List.map(options, ~f=option =>
-                replace(
-                  (id, path) =>
-                    phys_equal(get(id, path), child)
-                      ? option : reference(id, path),
-                  t,
-                )
-              )
-            )
-          );
-        missing^
-          ? []
-          : List.filter_map(options, ~f=t =>
-              switch (export(d.ctx, ctx, t)) {
-              | Some(ty) =>
-                sources :=
-                  [
-                    Typ.{
-                      id: d.at,
-                      ty,
-                    },
-                    ...sources^,
-                  ];
-                Some(ty);
-              | None =>
-                problem := Some(Escape);
-                None;
-              }
-            );
-      };
-      let possible =
+      let result =
         switch (c.demands) {
-        | [] => [reference(fst(c.key), snd(c.key))]
+        | [] => solved(reference(fst(c.key), snd(c.key)), lazy([]))
         | [_, ..._] as ds =>
-          combine(
-            ctx,
-            List.concat_map(
-              from_neighbors(
-                ctx,
-                literals,
-                at_head(ctx, lifted(ctx, lifts, ds)),
-              ),
-              ~f=expand,
-            ),
-          )
+          let ds =
+            from_neighbors(
+              ctx,
+              literals,
+              at_head(ctx, lifted(ctx, lifts, ds)),
+            );
+          settle(ctx, List.map(ds, ~f=expand(get, resolve, ctx)));
         };
-      let problem =
-        switch (problem^, possible) {
-        | (None, [_, _, ..._]) => Some(Disagreement)
-        | (p, _) => p
-        };
-      let result = {
-        possible,
-        sources: sources^,
-        problem,
-      };
       c.state = Done(ctx, result);
       result;
     };
-  /* A use of a whole missing definition has its own root. Solve it
-     first, so the input and output of a call stay together. */
-  let instances =
+  /* Each use of a missing definition has its own type. Generalize
+     across completed instances, keeping each call's results with its
+     arguments. A conflict inside one instance remains a conflict. */
+  let uses =
     Id.Map.fold(
       roots, ~init=Id.Map.empty, ~f=(~key as id, ~data as root: root, acc) =>
       root.instances && !Id.equal(root.site, id)
         ? Id.Map.add_multi(acc, ~key=root.site, ~data=id) : acc
     );
-  let for_definition = (ctx, id) =>
-    switch (Id.Map.find(instances, id)) {
-    | None => resolve(ctx, get(id, []))
-    | Some(ids) =>
-      let all = List.map(ids, ~f=key => resolve(ctx, get(key, [])));
-      let possible = List.concat_map(all, ~f=r => r.possible) |> combine(ctx);
-      let problem =
-        switch (List.find_map(all, ~f=r => r.problem), possible) {
-        | (None, [_, _, ..._]) => Some(Disagreement)
-        | (p, _) => p
-        };
-      {
-        possible,
-        problem,
-        sources: List.concat_map(all, ~f=r => r.sources),
-      };
-    };
   Id.Map.mapi(
     roots,
     ~f=(~key as id, ~data as root) => {
-      let { ctx, site, place, instances } = root;
-      let { possible, sources, problem } = for_definition(ctx, id);
-      let solved =
-        switch (problem, possible) {
-        | (None, [t]) => Some(t)
-        | (Some(Disagreement), [_, _, ..._]) when instances =>
-          common(site, ctx, possible)
-        | (Some(_), _)
-        | (None, _) => None
+      let { ctx, site, place, _ }: root = root;
+      let result =
+        switch (Id.Map.find(uses, id)) {
+        | None => resolve(ctx, get(id, []))
+        | Some(ids) =>
+          settle(
+            ~instances=Some(site),
+            ctx,
+            List.map(ids, ~f=i => resolve(ctx, get(i, []))),
+          )
         };
-      switch (solved) {
-      | Some(ty) => {
-          site,
-          place,
-          ty,
-          sources,
-          conflict: None,
-          choices: [],
-        }
-      | None => {
-          site,
-          place,
-          ty: gradual,
-          sources,
-          conflict: problem,
-          choices: possible,
-        }
+      {
+        site,
+        place,
+        ty: result.ty,
+        sources: result.sources,
+        conflict: result.problem,
+        choices:
+          Option.is_some(result.problem) ? result.possible : (lazy([])),
       };
     },
   );

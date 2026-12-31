@@ -574,15 +574,25 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
         switch (on_hole) {
         | None => ()
         | Some(record) =>
-          let at = (head: head, v) =>
+          let at = (head: head, other: head, v) =>
             switch (head) {
             | Unknown(Infer(id, path)) =>
-              record(id, path, TypHead.typ_of(s, v))
+              /* Under a signature a bare member name can stand for
+                 a known leaf or this very reference. Read it before
+                 the comparison leaves the signature. Keep paths to
+                 hidden types and the names of compound families. */
+              let evidence =
+                switch (other) {
+                | Atom(_)
+                | Unknown(_) => TypHead.typ_of_head(s, other)
+                | _ => TypHead.typ_of(s, v)
+                };
+              record(id, path, evidence);
             /* Gradual holes and concrete heads have no variable. */
             | _ => ()
             };
-          at(head1, b);
-          at(head2, a);
+          at(head1, head2, b);
+          at(head2, head1, a);
         };
       };
       switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
