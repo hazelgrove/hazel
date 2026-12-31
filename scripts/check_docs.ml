@@ -460,7 +460,7 @@ let extract_html_ids line =
 let extract_anchors root rel =
   let lines = read_lines root rel in
   let anchors = ref StringSet.empty in
-  let counts = Hashtbl.create 32 in
+  let headings = ref StringSet.empty in
   let fence = ref None in
   List.iter
     (fun line ->
@@ -475,23 +475,25 @@ let extract_anchors root rel =
                 if i < n && line.[i] = '#' then count_h (i + 1) else i
               in
               let h = count_h 0 in
-              if h >= 1 && h <= 6 && h < n && (line.[h] = ' ' || line.[h] = '\t')
-              then (
-                let text = String.sub line (h + 1) (n - h - 1) in
-                let base = github_slug text in
-                let prev =
-                  Option.value (Hashtbl.find_opt counts base) ~default:0
-                in
-                Hashtbl.replace counts base (prev + 1);
-                let slug =
-                  if prev = 0 then base else Printf.sprintf "%s-%d" base prev
-                in
-                anchors := StringSet.add slug !anchors);
-              List.iter
-                (fun id -> anchors := StringSet.add id !anchors)
-                (extract_html_ids line)))
+              (if
+                 h >= 1 && h <= 6 && h < n && (line.[h] = ' ' || line.[h] = '\t')
+               then
+                 let text = String.sub line (h + 1) (n - h - 1) in
+                 let base = github_slug text in
+                 (* A literal "Repeat-1" can occupy the next suffix. *)
+                 let rec unique i =
+                   let slug =
+                     if i = 0 then base else Printf.sprintf "%s-%d" base i
+                   in
+                   if StringSet.mem slug !headings then unique (i + 1) else slug
+                 in
+                 headings := StringSet.add (unique 0) !headings);
+              if String.contains line '<' then
+                List.iter
+                  (fun id -> anchors := StringSet.add id !anchors)
+                  (extract_html_ids (fst (scan_inline_code line)))))
     lines;
-  !anchors
+  StringSet.union !headings !anchors
 
 (* Extract all markdown link targets from a file, returning (lineno, raw_target)
    in document order. Handles multi-line [text\nmore](url), balanced parentheses
@@ -1081,7 +1083,7 @@ let check_repo root =
                          && StringSet.mem resolved all_files
                          && ends_with ~suffix:".md" resolved ->
                       let anchors = anchors_of resolved in
-                      if not (StringSet.mem anchor anchors) then
+                      if not (StringSet.mem (url_decode anchor) anchors) then
                         if raw = "#" ^ anchor then
                           err file lineno
                             "broken anchor `#%s` (heading not found in `%s`)"
@@ -1227,14 +1229,12 @@ let check_repo root =
        constructors and function names such as Model, Update, View, Insert. *)
      let all_src_index =
        lazy
-         (let subs = ref StringSet.empty in
-          let ctors_and_subs = ref StringSet.empty in
+         (let ctors_and_subs = ref StringSet.empty in
           let vals = ref StringSet.empty in
           let sub_to_files = ref StringMap.empty in
           List.iter
             (fun f ->
               let d = decls_of_file f in
-              subs := StringSet.union !subs d.submodules;
               ctors_and_subs :=
                 StringSet.union !ctors_and_subs d.ctors_and_submodules;
               vals := StringSet.union !vals d.values_and_types;
@@ -1248,7 +1248,7 @@ let check_repo root =
                   sub_to_files := StringMap.add s (f :: prev) !sub_to_files)
                 d.submodules)
             src_code_files;
-          (!subs, !ctors_and_subs, !vals, !sub_to_files))
+          (!ctors_and_subs, !vals, !sub_to_files))
      in
      let dir_exists name =
        StringSet.mem name all_dirs
@@ -1303,7 +1303,7 @@ let check_repo root =
                      StringMap.mem single mod_to_files
                      || StringMap.mem single dune.wrapped_libs
                      ||
-                     let _, ctors_and_subs, _, _ = Lazy.force all_src_index in
+                     let ctors_and_subs, _, _ = Lazy.force all_src_index in
                      StringSet.mem single ctors_and_subs
                    in
                    if not found then
@@ -1339,7 +1339,7 @@ let check_repo root =
                                  "module `%s` in `%s` not found in `%s`"
                                  (List.hd rest) tok lib_dir
                            | None -> (
-                               let _, _, _, sub_to_files =
+                               let _, _, sub_to_files =
                                  Lazy.force all_src_index
                                in
                                match StringMap.find_opt first sub_to_files with
@@ -1358,7 +1358,7 @@ let check_repo root =
                || StringSet.mem tok src_file_basenames
                || StringSet.mem tok root_basenames
                ||
-               let _, _, vals, _ = Lazy.force all_src_index in
+               let _, vals, _ = Lazy.force all_src_index in
                StringSet.mem tok vals
              in
              if not found then
@@ -1466,5 +1466,6 @@ let () =
   | errs ->
       List.iter prerr_endline errs;
       prerr_endline
-        "Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.";
+        "Update the listed links, names or diagram to match the tree, then run \
+         `dune exec scripts/check_docs.exe`.";
       exit 1

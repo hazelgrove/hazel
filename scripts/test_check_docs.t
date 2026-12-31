@@ -58,23 +58,18 @@ Build a small valid repository fixture and verify check_docs passes on it.
 
   $ cat > docs/topic.md <<'EOF'
   > # Topic Doc
-  > 
   > ## Details (`foo`)
-  > 
   > ## Repeat
-  > 
+  > ## Repeat-1
   > ## Repeat
   > EOF
 
   $ cat > CONTRIBUTING.md <<'EOF'
   > # Contributing
-  > 
   > See [the overview](docs/overview.md) and
   > [topic details](docs/topic.md#details-foo) and
-  > [second repeat](docs/topic.md#repeat-1).
-  > 
+  > [second repeat](docs/topic.md#repeat%2D2).
   > Inline code `[broken](missing.md)` and fenced blocks are ignored:
-  > 
   > ```md
   > [also broken](does-not-exist.md)
   > ```
@@ -82,13 +77,11 @@ Build a small valid repository fixture and verify check_docs passes on it.
 
   $ cat > README.md <<'EOF'
   > # Repo
-  > 
   > See [contributing](CONTRIBUTING.md#contributing).
   > EOF
 
   $ cat > docs/overview.md <<'EOF'
   > # Overview
-  > 
   > ```mermaid
   > flowchart LR
   >   util --> language
@@ -97,15 +90,12 @@ Build a small valid repository fixture and verify check_docs passes on it.
   >   slides --> web
   >   web --> CLI
   > ```
-  > 
   > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
   > `src/CLI`, `src/ppx_fuse_fun`, `term/`, `www/`.
-  > 
   > Names: `Id.mk`, `Exp.t`, `Language.Evaluator`, `Evaluator.evaluate`,
   > `Constructor*`, `Insert`, `Model`, `Update`, `View`, `update`,
   > `term/TermBase.re`, `Page.re`, `hazel.js`, `ext_dep`, `main`, `cli`,
   > `ppx_fuse_fun`.
-  > 
   > Docs: [topic.md](topic.md#details-foo), [CLI](../src/CLI/).
   > EOF
 
@@ -117,7 +107,7 @@ A broken relative link and a broken heading anchor are reported with file and li
 
   $ cat > README.md <<'EOF'
   > # Repo
-  > 
+  > Example `id="nope"`.
   > Broken file: [gone](no-such-file.md).
   > Broken anchor: [bad](docs/topic.md#no-such-heading).
   > Same-file bad anchor: [self](#nope).
@@ -133,7 +123,6 @@ Restore README.md.
 
   $ cat > README.md <<'EOF'
   > # Repo
-  > 
   > See [contributing](CONTRIBUTING.md#contributing).
   > EOF
 
@@ -143,7 +132,6 @@ function name.
 
   $ cp docs/overview.md overview.md.bak
   $ cat >> docs/overview.md <<'EOF'
-  > 
   > Bad dir: `missing_dir/`.
   > Bad file: `Ghost.re`.
   > Bad module: `NoSuchModule`.
@@ -153,13 +141,13 @@ function name.
   > Bad name: `no_such_lower_fn`.
   > EOF
   $ ./check_docs.exe .
-  docs/overview.md:22: directory `missing_dir/` does not exist
-  docs/overview.md:23: file `Ghost.re` does not exist
-  docs/overview.md:24: module or constructor `NoSuchModule` not found in src/
-  docs/overview.md:25: `no_such_fn` in `Evaluator.no_such_fn` not found in `Evaluator`
-  docs/overview.md:26: module `Ghost` in `Language.Ghost` not found in `src/language`
-  docs/overview.md:27: no module in src/ matches `GhostPrefix*`
-  docs/overview.md:28: name `no_such_lower_fn` not found in src/
+  docs/overview.md:17: directory `missing_dir/` does not exist
+  docs/overview.md:18: file `Ghost.re` does not exist
+  docs/overview.md:19: module or constructor `NoSuchModule` not found in src/
+  docs/overview.md:20: `no_such_fn` in `Evaluator.no_such_fn` not found in `Evaluator`
+  docs/overview.md:21: module `Ghost` in `Language.Ghost` not found in `src/language`
+  docs/overview.md:22: no module in src/ matches `GhostPrefix*`
+  docs/overview.md:23: name `no_such_lower_fn` not found in src/
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv overview.md.bak docs/overview.md
@@ -182,7 +170,6 @@ with their line numbers.
   $ cp docs/overview.md overview.md.bak
   $ cat > docs/overview.md <<'EOF'
   > # Overview
-  > 
   > ```mermaid
   > flowchart LR
   >   util --> language
@@ -193,18 +180,17 @@ with their line numbers.
   >   util --> slides
   >   util --> bogus
   > ```
-  > 
   > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
   > `src/CLI`, `src/ppx_fuse_fun`.
   > Docs: [topic.md](topic.md).
   > EOF
   $ ./check_docs.exe .
-  docs/overview.md:9: `web` does not depend on `CLI` in `src/web/dune`
-  docs/overview.md:10: `slides_a` does not depend on `util` in `src/slides_a/dune`
-  docs/overview.md:10: `slides_b` does not depend on `util` in `src/slides_b/dune`
-  docs/overview.md:11: unknown library `bogus` in dependency diagram
-  docs/overview.md:3: dependency `language --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
-  docs/overview.md:3: dependency `web --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
+  docs/overview.md:8: `web` does not depend on `CLI` in `src/web/dune`
+  docs/overview.md:9: `slides_a` does not depend on `util` in `src/slides_a/dune`
+  docs/overview.md:9: `slides_b` does not depend on `util` in `src/slides_b/dune`
+  docs/overview.md:10: unknown library `bogus` in dependency diagram
+  docs/overview.md:2: dependency `language --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
+  docs/overview.md:2: dependency `web --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
@@ -214,7 +200,6 @@ allowed to be omitted, as in the valid fixture above).
 
   $ cat > docs/overview.md <<'EOF'
   > # Overview
-  > 
   > ```mermaid
   > flowchart LR
   >   util --> language
@@ -222,14 +207,13 @@ allowed to be omitted, as in the valid fixture above).
   >   language --> web
   >   web --> CLI
   > ```
-  > 
   > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
   > `src/CLI`, `src/ppx_fuse_fun`.
   > Docs: [topic.md](topic.md).
   > EOF
   $ ./check_docs.exe .
-  docs/overview.md:3: dependency `slides_a --> web` (from `src/web/dune`) is missing from dependency diagram
-  docs/overview.md:3: dependency `slides_b --> web` (from `src/web/dune`) is missing from dependency diagram
+  docs/overview.md:2: dependency `slides_a --> web` (from `src/web/dune`) is missing from dependency diagram
+  docs/overview.md:2: dependency `slides_b --> web` (from `src/web/dune`) is missing from dependency diagram
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
@@ -243,7 +227,7 @@ libraries field. Both ends of the arrow already occur in the diagram.
 
   $ echo '(library (name slides_a) (implements slides_b))' > src/slides_a/dune
   $ ./check_docs.exe .
-  docs/overview.md:6: `slides_a` does not depend on `language` in `src/slides_a/dune`
-  docs/overview.md:3: dependency `slides_b --> slides_a` (from `src/slides_a/dune`) is missing from dependency diagram
+  docs/overview.md:5: `slides_a` does not depend on `language` in `src/slides_a/dune`
+  docs/overview.md:2: dependency `slides_b --> slides_a` (from `src/slides_a/dune`) is missing from dependency diagram
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
