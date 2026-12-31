@@ -19,7 +19,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -64,6 +63,9 @@ let strip_projectors: t => t;
 let split_wrappers: t => (t, t => t);
 /* The first half of split_wrappers. */
 let strip_wrappers: t => t;
+/* A value can also be under closures, filters and casts. */
+let strip_value_layers: (~casts: bool, t) => t;
+let strip_value_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
 /* The ids e's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas, and a partial application its

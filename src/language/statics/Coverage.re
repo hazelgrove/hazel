@@ -172,7 +172,6 @@ module Ctr = {
           ),
         ),
       )
-    | ProofOf(_) => Infinite
     | List(elt_ty) =>
       Finite(
         Map.of_alist_exn([
@@ -426,7 +425,6 @@ module UnseenPatternList: UnseenPatternList = {
       | TypAbs(_)
       | TypParamAp(_)
       | TypTuple(_)
-      | ProofOf(_)
       | DrvQuoteTy(_)
       | Deferral
       | Var(_)
@@ -545,7 +543,6 @@ module UnseenPatternList: UnseenPatternList = {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
     | Var(_)
@@ -607,7 +604,6 @@ module UnseenPatternList: UnseenPatternList = {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
     | Var(_)

@@ -4,31 +4,36 @@ open Language;
 /* `Statics.mk` memoizes on polymorphic compare, which takes 0.0 and -0.0 as
    equal, so its key also carries the bits of every float literal: in the
    expression, the expected type and the ctx. Each test runs statics twice on
-   the same expression (same ids), changing only a signed zero in a proof type
+   the same expression (same ids), changing only a signed zero in a type hole
    (same ids too), and checks the second run's info shows the new zero rather
    than the cached first run's. */
 
 let bits_testable = testable(Fmt.int64, Int64.equal);
 
-/* `ProofOf(x)`, with the same ids for every `x`. */
-let proof_of: float => Typ.t = {
+/* `type_hole(x)`, with the same ids for every `x`. */
+let type_hole: float => Typ.t = {
   let typ_tag = IdTagged.IdTag.fresh();
   let exp_tag = IdTagged.IdTag.fresh();
   x =>
     IdTagged.FreshGrammar.(
-      Typ.proof_of(~ann=typ_tag, Exp.float(~ann=exp_tag, x))
+      Typ.unknown(
+        ~ann=typ_tag,
+        Hole(MultiHole([Exp(Exp.float(~ann=exp_tag, x))])),
+      )
     );
 };
 
-/* The bits of the literal in `proof_of(x)`. */
-let proof_bits = (t: Typ.t): int64 =>
+/* The bits of the literal in `type_hole(x)`. */
+let hole_bits = (t: Typ.t): int64 =>
   switch (t.term) {
-  | ProofOf({ term: Atom(Float(x)), _ }) => Util.FloatUtil.bits(x)
+  | Unknown(Hole(MultiHole([Exp({ term: Atom(Float(x)), _ })]))) =>
+    Util.FloatUtil.bits(x)
   /* Intentionally fails on any other shape: every type handed in here is
-     the `proof_of(x)` this fixture built (or its copy in the statics info),
+     the `type_hole(x)` this fixture built (or its copy in the statics info),
      so any other shape means statics rewrote it, which is itself a bug the
      test should report rather than read past. */
-  | _ => fail("expected a ProofOf a float literal, got " ++ Typ.show(t))
+  | _ =>
+    fail("expected a type hole holding a float literal, got " ++ Typ.show(t))
   };
 
 let root_info = ((m, _): (Statics.Map.t, Exp.t), e: Exp.t): Info.exp =>
@@ -41,13 +46,13 @@ let ctx_init = () => Builtins.ctx_init(Some(Int));
 
 let ana_signed_zero = (~from, ~to_) =>
   test_case(
-    Printf.sprintf("expected type ProofOf(%h) -> ProofOf(%h)", from, to_),
+    Printf.sprintf("expected type type_hole(%h) -> type_hole(%h)", from, to_),
     `Quick,
     () => {
       let e = IdTagged.FreshGrammar.Exp.empty_hole();
       let run = x =>
         root_info(
-          Statics.mk(~ana=proof_of(x), CoreSettings.on, ctx_init(), e),
+          Statics.mk(~ana=type_hole(x), CoreSettings.on, ctx_init(), e),
           e,
         ).
           ana;
@@ -55,20 +60,24 @@ let ana_signed_zero = (~from, ~to_) =>
         bits_testable,
         "first run",
         Util.FloatUtil.bits(from),
-        proof_bits(run(from)),
+        hole_bits(run(from)),
       );
       check(
         bits_testable,
         "second run",
         Util.FloatUtil.bits(to_),
-        proof_bits(run(to_)),
+        hole_bits(run(to_)),
       );
     },
   );
 
 let ctx_signed_zero = (~from, ~to_) =>
   test_case(
-    Printf.sprintf("ctx binding y : ProofOf(%h) -> ProofOf(%h)", from, to_),
+    Printf.sprintf(
+      "ctx binding y : type_hole(%h) -> type_hole(%h)",
+      from,
+      to_,
+    ),
     `Quick,
     () => {
       let e = IdTagged.FreshGrammar.Exp.var("y");
@@ -79,14 +88,14 @@ let ctx_signed_zero = (~from, ~to_) =>
           VarEntry({
             name: "y",
             id,
-            typ: proof_of(x),
+            typ: type_hole(x),
             custom_statics: None,
           }),
         );
       let run = x => {
         let info = root_info(Statics.mk(CoreSettings.on, ctx(x), e), e);
         switch (Ctx.lookup_var(info.ctx, "y")) {
-        | Some({ typ, _ }) => proof_bits(typ)
+        | Some({ typ, _ }) => hole_bits(typ)
         | None => fail("y is unbound in the root's ctx")
         };
       };
@@ -153,7 +162,7 @@ let signed_zero_in_binders =
       module E = IdTagged.FreshGrammar.Exp;
       let ty = (term: Typ.term) => Typ.fresh(term);
       let tp = (term: TPat.term) => TPat.fresh(term);
-      let zero = ty(ProofOf(E.float(-0.0)));
+      let zero = type_hole(-0.0);
       let int_ = ty(Atom(Int));
       let a = tp(Var(TyVar.of_written("a")));
       let zero_tp = tp(MultiHole([Typ(zero)]));

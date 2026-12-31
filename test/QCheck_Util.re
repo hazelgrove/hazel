@@ -37,31 +37,6 @@ let print_generated = (~settings, e: AST.exp): string =>
   |> ExpToSegment.exp_to_segment(~settings)
   |> Printer.of_segment(~holes="?", ~refractors=[]);
 
-/* Types with each `proof_of` erased to `?`, for properties that compare
-   types. A theorem's binder has a `proof_of` type quoting its proposition,
-   which elaboration and stepping both rewrite, and a join of a `proof_of`
-   with `?` can come out as either, so any generated theorem can make two
-   types differ only there.
-   TODO: drop once proofs are separate from expressions (#2753). */
-let erase_proof_props = (ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        switch (t.term) {
-        | ProofOf(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
-        /* Every other type is kept, with the erasure done inside it: also
-           right for a type former added later. */
-        | _ => continue(t)
-        },
-    ty,
-  );
-
-let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
-
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
    and printed as editable syntax. */
 let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
@@ -328,6 +303,7 @@ module Terms = {
         Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
         Mod(Mod.fresh(EmptyHole)),
         Sig(Sig.fresh(EmptyHole)),
+        Hyp(IdTagged.fresh(EmptyHole: Hyp.term)),
         MPat(MPat.fresh(EmptyHole)),
         Label(IdTagged.fresh(EmptyHole: Label.term)),
         Drv(drv(0, st)),
@@ -385,6 +361,15 @@ module Terms = {
           () => MultiHole(pieces()),
         ]),
       );
+    let hyp = (): Hyp.t =>
+      IdTagged.fresh(
+        pick([
+          () => (Invalid("!"): Hyp.term),
+          () => EmptyHole,
+          () => Var("t"),
+          () => MultiHole(pieces()),
+        ]),
+      );
     let ascribed = () => MPat.fresh(Asc(mp(), product()));
     let item = () =>
       Mod.fresh(
@@ -434,7 +419,6 @@ module Terms = {
           () => Unknown(Hole(MultiHole([Typ(t())]))),
           () => Unknown(Hole(Invalid("!"))),
           () => Projector(projector, t()),
-          () => ProofOf(e()),
           () => Rec(tp(), t()),
           () => Poly(binder(), t()),
           () => TypAbs(binder(), t()),
@@ -482,7 +466,7 @@ module Terms = {
       Exp.fresh(
         pick([
           () => (MultiHole(pieces()): Exp.term),
-          () => ProofObject(e()),
+          () => Theorem(hyp(), e(), e()),
           () => Test(e()),
           () => TyAlias(binder(), t(), e()),
           () => TypFun(binder(), e(), None),
@@ -510,6 +494,7 @@ module Terms = {
       () => Rul(rules()),
       () => Mod(item()),
       () => Sig(signature()),
+      () => Hyp(hyp()),
       () => MPat(ascribed()),
       () => Label(label()),
       () => Drv(drv(2, st)),
