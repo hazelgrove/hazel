@@ -108,7 +108,31 @@ module Update = {
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | _ => false
+    | Probe(RemoveAll)
+    | Buffer(Set(LLM(_)) | Accept | Clear)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | NextProblem(_) | TileId(_)),
+      )
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
