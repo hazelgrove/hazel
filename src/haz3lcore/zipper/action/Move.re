@@ -263,7 +263,8 @@ let rec before_layout = rs =>
   | Some((Secondary(s), rest)) when Secondary.is_space(s) =>
     before_layout(rest)
   | Some((Grout(_), rest)) => before_layout(rest)
-  | _ => Relatives.tokens_before(rs)
+  | Some((Tile(_) | Secondary(_) | Projector(_), _))
+  | None => Relatives.tokens_before(rs)
   };
 
 /* The body after 'in' is a sibling. A written '?' is a tile, so it
