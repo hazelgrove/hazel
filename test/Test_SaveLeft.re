@@ -1836,7 +1836,8 @@ let old_theorem =
         )
       ) {
       | PTheorem(t) => t.title
-      | _ => fail("expected theorem")
+      | PCode(_)
+      | PDerivation(_) => fail("expected theorem")
       };
     check(option(string), "versioned local entry", Some(mark), title());
     let raw =
