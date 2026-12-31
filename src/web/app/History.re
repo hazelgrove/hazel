@@ -194,7 +194,7 @@ module Update = {
         );
       let jumps =
         if (current.jump) {
-          JumpHistory.record(model.current, model.jumps);
+          JumpHistory.record(~from=model.current, current.model, model.jumps);
         } else {
           /* Switching modes unloads the entire set of editors. */
           switch (action) {

@@ -66,16 +66,22 @@ let here = (page: Page.Model.t) => {
   };
 };
 
-let push = (page, stack) =>
-  switch (here(page)) {
-  | Some(place) => [place, ...List.take(stack, 49)]
-  | None => stack
-  };
+let push = (place, stack) => [place, ...List.take(stack, 49)];
 
-let record = (page, history) => {
-  back: push(page, history.back),
-  forward: [],
-};
+/* A failed lookup may just collapse a selection. Compare the two foci in
+   the live cell, including the offset within a token. */
+let same_stop = (a: entry, b: entry) =>
+  Poly.equal(a.slide, b.slide)
+  && Poly.equal(a.selection, b.selection)
+  && CaretBase.equal(a.caret, b.caret)
+  && Relatives.tokens_before(a.relatives) == Relatives.tokens_before(b.relatives);
+
+let record = (~from, page, history) =>
+  switch (here(from), here(page)) {
+  | (Some(origin), Some(target)) when !same_stop(origin,target) =>
+    {back: push(origin, history.back), forward: []}
+  | _ => history
+  };
 
 /* Resolve against the live cell before switching. A removed cell must not
    cancel evaluation, change the visible slide, or focus a different cell. */
@@ -168,7 +174,7 @@ let travel = (direction: Direction.t, page, history) => {
       switch (destination(page, place)) {
       | None => next(rest)
       | Some(target) =>
-        let pushed = push(page, to_);
+        let pushed = Option.value_map(here(page),~default=to_,~f=place => push(place,to_));
         let history =
           switch (direction) {
           | Left => {

@@ -101,10 +101,15 @@ let previous_stop = (m, expected) => {
 let round_trip = (initial, targets) => {
   let (last, previous) =
     List.fold(targets, ~init=(initial, []), ~f=((m, stops), i) =>
-      (jump(m, i), [m, ...stops])
+      {
+        let next = jump(m,i);
+        let moved = !String.equal(Test_Editing.printer(zipper(m)),Test_Editing.printer(zipper(next)));
+        (next, moved ? [m,...stops] : stops);
+      }
     );
   let first = List.fold(previous, ~init=last, ~f=previous_stop);
   let destinations = List.tl_exn(List.rev([last, ...previous]));
+  check(bool,"no repeated Back stops",true,phys_equal(first,apply(first,back)));
   let again =
     List.fold(
       destinations,
@@ -115,7 +120,7 @@ let round_trip = (initial, targets) => {
         m;
       },
     );
-  same_place("n Back then n Forward", last, again);
+  check(bool,"no repeated Forward stops",true,phys_equal(again,apply(again,forward)));
 };
 
 /* Inserting text before the old caret preserves its piece and inner offset. */
@@ -350,18 +355,14 @@ let cells = () => {
   same_place("Forward restores the problem caret", jumped, again);
 };
 
-let step_into = () => {
+let checked = text => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
-  let m =
-    apply(
-      start(Test_Editing.parse_text("let f(x: Int) = x + 1 in f(2)")),
-      edit(Move(End)),
-    )
-    |> History.Update.calculate(
-         ~schedule_action=_ => (),
-         ~is_edited=true,
-         ~dynamics=false,
-       );
+  apply(start(Test_Editing.parse_text(text)),edit(Move(End)))
+  |> History.Update.calculate(~schedule_action=_=>(),~is_edited=true,~dynamics=false);
+};
+
+let step_into = () => {
+  let m = checked("let f(x: Int) = x + 1 in f(2)");
   let info = Page.Update.get_editor(m.current).statics.info_map;
   let id =
     Id.Map.fold(info, ~init=None, ~f=(~key as id, ~data as ci, acc) =>
@@ -504,10 +505,69 @@ let nearest = () => {
   same_place("Back lands after the surviving left space", deleted, returned);
 };
 
+let definition = edit(Move(Goal(BindingSiteOfIndicatedVar)));
+let problem = d => edit(Move(Goal(NextProblem(d))));
+
+/* A failed command may collapse the selection but must leave Forward intact. */
+let missed = action => {
+  let use = checked("let x = 1 in x");
+  let binder = apply(use, definition);
+  let origin = apply(binder,back);
+  same_place("Back after F12", use, origin);
+  let literal = go(origin,[edit(Test_Editing.move_point(~col=8,())),edit(Select(Resize(Local(Right,ByChar))))]);
+  check(bool,"selected 1",false,Selection.is_empty(zipper(literal).selection));
+  let after = apply(literal,action);
+  same_place("miss leaves Forward alone",binder,apply(after,forward));
+};
+
+let repeated_problem = () => {
+  let m = apply(checked("1 +"),edit(Move(Start)));
+  let hole = apply(m,problem(Left));
+  check(bool,"reached the hole",true,Relatives.tokens_before(zipper(hole).relatives)>0);
+  let again = apply(hole,problem(Left));
+  same_place("one hole",hole,again);
+  same_place("one departure",m,apply(again,back));
+};
+
+let created = TestStore.with_clean_store(() => {
+  let m = start(Test_Editing.mk_zipper("1¦"));
+  let fresh = apply(m,Editors(Scratch(AddSlide)));
+  let previous = apply(fresh,back);
+  same_place("Back after creating a scratchpad",m,previous);
+  same_place("Forward to the new slide",fresh,apply(previous,forward));
+});
+
+/* F12 really visits the binder, and Back returns to the use. */
+let from_definition = n => {
+  let text = "let x = " ++ Int.to_string(n) ++ " in x";
+  let use = checked(text);
+  let binder = apply(use,definition);
+  check(string,"F12 reaches the binder", "let ¦x = " ++ Int.to_string(n) ++ " in x",Test_Editing.printer(zipper(binder)));
+  let returned = apply(binder,back);
+  same_place("F12 records the use",use,returned);
+  (binder,returned);
+};
+
+/* Undo can reload the old page, but cannot revive its navigation lists. */
+let mode_reset = ((n, retraced)) => TestStore.with_clean_store(() => {
+  ScratchMode.Persist.import_all("doc", Lazy.force(Test_LivePage.empty_slide));
+  let (binder,returned) = from_definition(n);
+  let (origin,direction) = retraced ? (returned,forward) : (binder,back);
+  let switched = apply(origin,Test_SaveLeft.switch_mode(Documentation));
+  check(string,"switched modes","Documentation",Editors.Model.mode_string(switched.current.editors));
+  let restored = apply(switched,Test_Undo.undo);
+  same_place("Undo restores the old page",origin,restored);
+  check(bool,"mode change cleared navigation",true,phys_equal(restored,apply(restored,direction)));
+  true;
+}, ());
+
+let mode_cases = QCheck.make(~print=QCheck.Print.(pair(int,bool)),QCheck.Gen.(pair(nat_small,bool)));
+
 let bounded = () => {
   let m = start(Test_Editing.mk_zipper("ab¦c + 1"));
   let repeat = (n, f, m) => List.fold(List.range(0, n), ~init=m, ~f);
-  let jumped = repeat(51, (m, i) => jump(m, i), m);
+  let last = List.length(Segment.ids(program(m))) - 1;
+  let jumped = repeat(51, (m, i) => jump(m, i mod 2 == 0 ? 0 : last), m);
   let previous = repeat(50, (m, _) => apply(m, back), jumped);
   same_place("the first stop was dropped", jump(m, 0), previous);
   check(
@@ -530,7 +590,13 @@ let tests = (
     test_case("configuration menu", `Quick, configuration),
     test_case("Back from a call frame", `Quick, step_into),
     test_case("skip a deleted premise", `Quick, deleted_cell),
-    ...QuickAndSlow.law(
+    test_case("failed F12",`Quick,()=>missed(definition)),
+    test_case("no problems",`Quick,()=>missed(problem(Right))),
+    test_case("missing call frame",`Quick,()=>missed(edit(Probe(StepInto([],List.hd_exn(Test_Undo.call_stack)))))),
+    test_case("one problem twice",`Quick,repeated_problem),
+    test_case("new slide",`Quick,created),
+    ...QuickAndSlow.law(~quick=2,~count=10,"Switching modes clears F12 history",mode_cases,mode_reset) @
+    QuickAndSlow.law(
          ~quick=3,
          ~count=60,
          ~slow_cases=large,

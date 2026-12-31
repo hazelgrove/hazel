@@ -139,8 +139,7 @@ module Update = {
         | Error(err) => raise(Action.Failure.Exception(err))
       )
       |> Updated.return(
-           /* Report jumps where palette, sidebar, keyboard and probe
-              actions meet, only after the editor accepts the action. */
+           /* History checks whether the request changed cell or caret. */
            ~jump=
              switch (action) {
              | Move(
