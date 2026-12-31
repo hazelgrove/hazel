@@ -30,7 +30,33 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = History.Update.t;
 
-  // let sexp = History.Update.sexp_of_t(action);
+  /* Import recreates Scratch and Documentation slides with fresh IDs.
+     Direct editor commands came from the panel visible at this step.
+     Replies and worker callbacks must keep their original ownership. */
+  let replay_action = (editors: Editors.Model.t, action: t): t =>
+    switch (editors, action) {
+    | (
+        Scratch(_) | Documentation(_),
+        Editors(
+          Scratch(
+            AgentAction(
+              _,
+              (
+                LoadTimelineSegment(_) | RestoreOriginal |
+                LoadSegmentIntoEditor(_) |
+                SetActiveTimelineNode(_)
+              ) as command,
+            ),
+          ),
+        ),
+      ) =>
+      switch (AgentView.availability(editors)) {
+      | Available(target) => Editors(target.action(command))
+      | Excluded(_) => action
+      }
+    /* Only direct editor commands need a fresh panel address. */
+    | _ => action
+    };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
@@ -126,7 +152,7 @@ module Update = {
                 ~import_log,
                 ~get_log_and,
                 ~schedule_action,
-                next,
+                replay_action(model.current.current.editors, next),
                 model.current,
               );
             {

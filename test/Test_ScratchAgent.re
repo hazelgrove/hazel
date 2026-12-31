@@ -300,9 +300,91 @@ let dormant_reply = () => {
   check(bool, "placeholder left intact", true, phys_equal(restored, after));
 };
 
+/* Import recreates the slides, so the recorded panel has a different ID. */
+let replay_timeline = () => {
+  open Web;
+  let panel = editors =>
+    switch (AgentView.availability(editors)) {
+    | Available(target) => target
+    | Excluded(_) => fail("expected a code slide")
+    };
+  let segment =
+    Haz3lcore.PersistentZipper.of_slide_text("12345")
+    |> Haz3lcore.PersistentZipper.unpersist(~root=Exp)
+    |> Haz3lcore.Zipper.zip;
+  let entries = (time, mode, editors): Log.Entry.s => {
+    let target = panel(editors);
+    [
+      (time, Editors(SwitchMode(mode))),
+      (
+        time +. 1.,
+        Editors(target.action(LoadTimelineSegment(segment, 2))),
+      ),
+      (time +. 2., Editors(target.action(RestoreOriginal))),
+    ];
+  };
+  let actions =
+    entries(1., Scratch, Scratch(scratch_model()))
+    @ entries(4., Documentation, Documentation(scratch_model()));
+  let log = Log.Entry.sexp_of_s(actions) |> Sexplib.Sexp.to_string;
+  let data =
+    Export.export_all(
+      ~settings=Settings.Model.init.core,
+      ~instructor_mode=false,
+      ~log,
+    )
+    |> Yojson.Safe.to_string;
+  let step = (a, m) =>
+    Logged.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      Globals(Log(a)),
+      m,
+    ).
+      model;
+  let replay = step(FinishImport(Some(data)), Logged.Model.load());
+  let check_edit = (mode, m) => {
+    let before = step(NextLog, m);
+    let after = step(NextLog, before);
+    let editors = after.current.current.editors;
+    check(
+      bool,
+      "mode",
+      true,
+      Poly.equal(Editors.Model.mode_of(editors), mode),
+    );
+    let target = panel(editors);
+    check(
+      string,
+      "timeline editor",
+      "12345",
+      CellEditor.Model.to_string(target.editor),
+    );
+    check(
+      option(int),
+      "timeline node",
+      Some(2),
+      target.agent.active_timeline_node,
+    );
+    let restored = step(NextLog, after);
+    let text = (m: Logged.Model.t) =>
+      CellEditor.Model.to_string(panel(m.current.current.editors).editor);
+    check(string, "restore original", text(before), text(restored));
+    restored;
+  };
+  let done_ = replay |> check_edit(Scratch) |> check_edit(Documentation);
+  check(int, "all entries replayed", 0, List.length(done_.future_log));
+};
+
 let tests = (
   "ScratchMode.agent",
   [
+    test_case(
+      "timeline log replay",
+      `Slow,
+      TestStore.with_clean_store(replay_timeline),
+    ),
     test_case("hidden test results", `Quick, hidden_results(~undo=false)),
     test_case(
       "undo a pending hidden edit",
