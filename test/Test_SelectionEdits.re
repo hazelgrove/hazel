@@ -472,7 +472,16 @@ let keeps_both_sides = ((source, l, r, backwards, paste, input)) => {
 let multiline_replacements = {
   open QCheck.Gen;
   let* (source, l, r, backwards) = literal_span;
-  let+ clip = oneof_list(["x\ny", "\n", "\nx", "x\n", "x\ny\nz", "\nx\n\n"]);
+  let+ clip =
+    oneof_list([
+      "x\ny",
+      "\n",
+      "\nx",
+      "x\n",
+      "x\ny\nz",
+      "\nx\n\n",
+      "  x\n    y",
+    ]);
   (source, l, r, backwards, clip);
 };
 
@@ -699,6 +708,22 @@ let tests = (
     paste_opens_probe,
     replacement_examples,
     multiline_example,
+    Alcotest.test_case(
+      "Pasting through a delimiter keeps indentation",
+      `Quick,
+      () => {
+        let clip = "  x\n    y";
+        List.iter(
+          [
+            ("\"abc\"", 0, 3, true, clip),
+            ("\"abc\"", 2, 5, false, clip),
+            ("#abc#", 0, 3, true, clip),
+          ],
+          ~f=example =>
+          ignore(multiline_in_order(example))
+        );
+      },
+    ),
     ...multiline_law @ probe_law @ replacement_law @ wrap_law @ paste_law @ law,
   ]
   @ [

@@ -7,14 +7,25 @@ open Poly;
    reparsing. CodeEditable caches whole selections without probes. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
-/* Clipboard preprocessing must retain indentation in text bodies,
-   including fragments pasted at an existing comment's inner caret. */
-let prepare_clipboard = (z: Zipper.t, text: string): string =>
-  switch (z.caret, Zipper.caret_token(z)) {
-  | (Inner(_), Some(token))
-      when Token.is_comment(token) || Token.is_string(token) => text
-  | _ => Token.trim_leading_code_whitespace(text)
+/* A partial literal keeps its delimiters even when the moving end of
+   the selection is outside. Its pasted indentation is still content. */
+let prepare_clipboard = (z: Zipper.t, text: string): string => {
+  let inside =
+    switch (z.caret, z.selection.content) {
+    | (Inner(_), _) => true
+    | (Outer, [_]) => Zipper.has_char_selection(z)
+    | (Outer, [])
+    | (Outer, [_, _, ..._]) => false
+    };
+  if (inside
+      && Option.exists(Zipper.caret_token(z), ~f=token =>
+           Token.is_comment(token) || Token.is_string(token)
+         )) {
+    text;
+  } else {
+    Token.trim_leading_code_whitespace(text);
   };
+};
 
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
