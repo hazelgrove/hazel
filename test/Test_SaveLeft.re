@@ -1259,30 +1259,27 @@ module Law = {
       | Config(_) => t
       }
     | Add(kind) =>
-      switch (t.page.current.editors) {
-      | Scratch(_) =>
-        act(
-          ~step=true,
-          t,
-          Editors(
-            Scratch(
-              switch (kind) {
-              | NewCode => AddSlide
-              | NewDrv => AddDrvSlide
-              },
-            ),
-          ),
-        )
-      /* there a prompt asks for the name */
-      | Documentation(_)
-      | Tutorial(_)
-      | Exercises(_)
-      | Config(_) => t
-      }
-    | Rename(name) =>
       switch (t.now.here) {
-      | Slide(prefix, _)
-          when !List.exists(t.now.seen, ~f=is_at(Slide(prefix, name))) =>
+      | Slide(_) =>
+        let add: ScratchMode.Update.t =
+          switch (kind) {
+          | NewCode => AddSlide
+          | NewDrv => AddDrvSlide
+          };
+        answering(["New " ++ Int.to_string(t.next)], () =>
+          act(~step=true, t, Editors(Scratch(add)))
+        );
+      | Lesson(_)
+      | Exercise(_) => t
+      }
+    | Rename(first) =>
+      switch (t.now.here) {
+      | Slide(prefix, current) =>
+        /* A name belonging to another slide prompts again. */
+        let taken =
+          !String.equal(first, current)
+          && List.exists(t.now.seen, ~f=is_at(Slide(prefix, first)));
+        let name = taken ? "Retry " ++ Int.to_string(t.next) : first;
         let known =
           List.map(~f=s =>
             is_at(t.now.here, s)
@@ -1292,10 +1289,9 @@ module Law = {
               }
               : s
           );
-        answering([name], () =>
+        answering([first, name], () =>
           act(~known, ~step=true, t, Editors(Scratch(RenameSlide)))
         );
-      | Slide(_)
       | Lesson(_)
       | Exercise(_) => t
       }
@@ -1397,30 +1393,28 @@ module Law = {
 
   /* Every reply belongs to exactly its own slide, even after name reuse. */
   let same_replies = ({ page, now: { seen, here }, replies, _ }: t) =>
-    if (!List.is_empty(replies)) {
-      List.iter(seen, ~f=({ number, place, _ }) =>
-        switch (place) {
-        | Slide(prefix, name) =>
-          let is_here = Poly.equal(here, place);
-          let contents = chat(page, ~is_here, prefix, name);
-          List.iter(replies, ~f=((slide, substring)) =>
-            if (!
-                  Bool.equal(
-                    String.is_substring(contents, ~substring),
-                    slide == number,
-                  )) {
-              QCheck.Test.fail_reportf(
-                "wrong replies at %s for %s",
-                key(place),
-                substring,
-              );
-            }
-          );
-        | Lesson(_)
-        | Exercise(_) => ()
-        }
-      );
-    };
+    List.iter(seen, ~f=({ number, place, _ }) =>
+      switch (place) {
+      | Slide(prefix, name) =>
+        let is_here = Poly.equal(here, place);
+        let contents = chat(page, ~is_here, prefix, name);
+        List.iter(replies, ~f=((slide, substring)) =>
+          if (!
+                Bool.equal(
+                  String.is_substring(contents, ~substring),
+                  slide == number,
+                )) {
+            QCheck.Test.fail_reportf(
+              "wrong replies at %s for %s",
+              key(place),
+              substring,
+            );
+          }
+        );
+      | Lesson(_)
+      | Exercise(_) => ()
+      }
+    );
 
   let check = (t: t) => {
     let (place, text) = on_screen(t.page);
@@ -1544,7 +1538,7 @@ module ConversationLaw = {
   let check = (m: History.Model.t) =>
     List.iter(scratchpads(m).scratchpads, ~f=sp =>
       switch (sp.kind) {
-      | Code({ agent, _ }) when !sp.dormant =>
+      | Code({ agent, _ }) =>
         let held = said(Agent.Persistent.persist(agent));
         let stored =
           ScratchMode.Persist.load_agent("scratch", sp.name)
@@ -1557,7 +1551,6 @@ module ConversationLaw = {
             stored,
           );
         };
-      | Code(_)
       | Drv(_) => ()
       }
     );
