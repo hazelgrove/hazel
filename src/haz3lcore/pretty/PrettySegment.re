@@ -684,11 +684,10 @@ let is_unclosed = (p: Piece.t): bool =>
 let takes_comma = (p: Piece.t) =>
   switch (p) {
   | Tile(t) =>
-    switch (snd(Tile.shapes(t))) {
-    | Concave(left) =>
-      Precedence.right_takes_operand(~left, ~right=Precedence.comma)
-    | Convex => false
-    }
+    Nib.Shape.right_takes_operand(
+      ~right=Precedence.comma,
+      snd(Tile.shapes(t)),
+    )
   | Secondary(_)
   | Grout(_)
   | Projector(_) => false

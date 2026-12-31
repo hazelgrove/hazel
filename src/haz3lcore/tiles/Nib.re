@@ -19,6 +19,13 @@ module Shape = {
     | (Concave(_), Concave(_)) => false
     };
 
+  /* Can an incoming operator take the operand at this right edge? */
+  let right_takes_operand = (~right, shape: t) =>
+    switch (shape) {
+    | Concave(left) => Precedence.right_takes_operand(~left, ~right)
+    | Convex => false
+    };
+
   let flip =
     fun
     | Convex => concave()
