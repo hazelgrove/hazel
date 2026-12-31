@@ -7,10 +7,14 @@ let unzip: (int, Segment.t) => t = ListUtil.split_n;
 let zip = (~sel=Segment.empty, (pre, suf): t) =>
   Segment.concat([pre, sel, suf]);
 
-let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
-  switch (d) {
-  | Left => (l @ seg, r)
-  | Right => (l, seg @ r)
+let prepend = (d: Direction.t, seg: Segment.t, (l, r) as sides: t): t =>
+  if (List.is_empty(seg)) {
+    sides;
+  } else {
+    switch (d) {
+    | Left => (l @ seg, r)
+    | Right => (l, seg @ r)
+    };
   };
 
 let concat = (sibss: list(t)): t =>

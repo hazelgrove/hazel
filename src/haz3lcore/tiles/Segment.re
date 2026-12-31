@@ -2767,9 +2767,11 @@ let settle = (~was, ~settled=?, ~keep_tokens=?, ~joined=?, seg, s) =>
  * label's once the word is `letter`. Should the word be a `let` again, `rescan`
  * finds the `=` by its text. `opened` has the forms around that have their
  * first token, and `sort` is that of the place. The molds are to be right. */
-let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
+let set_free =
+    (~opened: Lazy.t(list(Id.t)), seg: t, sort: Lazy.t(Sort.t)): t => {
   let is_lost = (opened, t: Tile.t) =>
-    !Tile.has_end(Left, t) && !List.mem(opened, t.id, ~equal=Id.equal);
+    !Tile.has_end(Left, t)
+    && !List.mem(Lazy.force(opened), t.id, ~equal=Id.equal);
   let freed = ref(false);
   let rec go = (opened, sort, acc: t, seg: t): t =>
     switch (seg) {
@@ -2813,7 +2815,8 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
       };
     | [Tile(t) as p, ...tl] =>
       go(
-        Tile.is_complete(t) ? opened : [t.id, ...opened],
+        Tile.is_complete(t)
+          ? opened : Lazy.from_val([t.id, ...Lazy.force(opened)]),
         next_sort(sort, t),
         [p, ...acc],
         tl,
@@ -2821,8 +2824,16 @@ let set_free = (~opened: list(Id.t), seg: t, sort: Sort.t): t => {
     | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
       go(opened, sort, [p, ...acc], tl)
     };
-  if (List.exists(tiles(seg), ~f=is_lost(opened))) {
-    let seg' = go(opened, sort, [], seg);
+  /* Only a trailing shard can need the opener and sort from the
+     other side of the caret. Look at this side before asking for either. */
+  if (List.exists(
+        seg,
+        ~f=
+          fun
+          | Tile(t) => is_lost(opened, t)
+          | _ => false,
+      )) {
+    let seg' = go(opened, Lazy.force(sort), [], seg);
     freed^ ? seg' : seg;
   } else {
     seg;

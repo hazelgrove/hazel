@@ -65,7 +65,7 @@ let is_empty_tuple_shaped = (t: t): bool =>
 let is_explicit_hole = (t: t): bool =>
   t.form == Form.Tok(Token.explicit_hole);
 
-let is_multidelimiter = (t: t): bool => List.length(label(t)) > 1;
+let is_multidelimiter = (t: t): bool => arity(t) > 1;
 
 /* Label-shape predicates. These are deliberately label-derived rather
  * than family lists: they cover every form (current or future) whose
