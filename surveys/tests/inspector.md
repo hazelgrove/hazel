@@ -123,3 +123,176 @@ The coordinator's instruction to check for overlapping work arrived after the fi
 * [#3497](https://github.com/hazelgrove/hazel/issues/3497) and [#3622](https://github.com/hazelgrove/hazel/pull/3622) specify that the fold itself should be explained. I first followed the pattern wrapper code and showed the underlying type. That gives an answer about hidden code. I changed the direct type-fold answer and its example. The broader projector work also handles patterns and livelits and should supersede this local wording when integrated.
 * [#3614](https://github.com/hazelgrove/hazel/issues/3614) concerns a page without a caret. My case has a caret and a piece. [#3188](https://github.com/hazelgrove/hazel/pull/3188) concerns missing delimiters. This change does not compute completions.
 * [#2928](https://github.com/hazelgrove/hazel/issues/2928) asks whether dollar names should be bindable at all. The context law records the current hidden-name policy, including for `$y`. A user binding in `let $foo = 1 in $foo` should be visible if the language accepts it as ordinary. A separate decision is needed on the syntax or on marking the origin of these entries. I read the filter and issue, and tested the generated contexts. I did not try that source program in a browser.
+
+### Twenty fresh seeds after the hang repair
+
+I ran the three changed laws and their groups at 401 through 420, one Node process per seed, up to eight at once. All 20 passed. These are the full property counts, excluding their extra quick slices.
+
+| Judge | Draws compared | What they reached |
+| --- | ---: | --- |
+| ExplainThis | 20,000 / 20,000 | 292,340 map entries, 5,860 equals signs, 1,069 partial calls, 4,028 folded types, 5,901 Boolean literals, 12,034 menus, 24,165 saved choices |
+| visible_bindings | 2,000 / 2,000 | 1,263 contexts with a repeated name |
+| InspectorEdits | 800 / 800 | 20,152 caret checks, 95 pieces without Info, 2,061 distinct problems counted per program, 180 selections, 294 unfinished programs, 262 Backspace, 120 Delete and 240 probe actions attempted |
+
+For the quick budget I used SuiteRunner's per-case CPU counts. The eight new or rewritten quick cases in these three groups averaged 0.33 seconds combined. The largest observation of any one was 0.196 seconds. The two Problems examples together took 0.10 seconds in the focused run. That is about 0.43 seconds of quick cases in all, before subtracting the old ExplainThis quick case. I did not isolate the one extra header assertion in the existing warning example. The generated edit walk runs only in the full tests.
+
+I read the final changes with their callers. The saved selection test uses a fresh model per choice. The click recorders start empty for each render. Both ProblemSidebar layouts see the same collection. The latest walk reuses static information and syntax only within one edited state. After the walk, neither cursor nor selection is saved. The tests still do not decide if the editor chose the right neighbour at an ambiguous boundary when both views and statics agree on the same wrong choice. The edit generator can land in module syntax. I did not change that syntax, statics, the evaluator, printing, measurement, the worker, or proof or derivation handling.
+
+## Builder index
+
+<details>
+<summary>Example and the functions in the form data files</summary>
+
+
+I extracted these names from the data files and checked the families against
+the dispatch. This is a lookup list. I read the individual partial call,
+binder, label, type and menu paths and sampled the repeated definitions. I did
+not verify every static example or try every builder separately.
+
+The tests named here apply to each listed function of that kind.
+
+* A coloring function must pair a piece of this very template with the
+  id in the explanation. Check template_links and the corpus pairing case.
+  A missing pair can still pass. The golden for a reached form compares the
+  number of pairs and the spelled targets.
+* A form builder must fill in the term's children and spell the promised
+  construct. Check actual_targets and has_answer. For AppExp check
+  partial_call, for TupLabel check right_entry, for Boolean terminals
+  check same_boolean. For a two-input operator try `x - x` with distinct
+  ids. That swap is still outside the law.
+* A group builder must make its specialized form the default and keep
+  each generalization selectable. Check default_form, menu_order and
+  saved_form. An entirely wrong family can pass all three. Compare the
+  corpus goldens and group coverage. Hole and invalid forms need a
+  nonempty answer even when there is no target.
+* Example's glyph and container functions should make the indicated sort
+  with the right children. For each one try rendering the corresponding
+  form, including all lazy examples. The edit law forces this for the
+  decisions it reaches. It does not compare operator spelling.
+
+* **Example** `mk_tile`, `mk_monotile`, `cons_exp`, `list_concat_exp`, `tuple_extension_exp`,
+  `cons_pat`, `seq`, `operand`, `operator`, `exp`, `pat`, `hyp`, `typ`, `tpat`, `mk_list_exp`,
+  `mk_list_pat`, `mk_list_typ`, `mk_poly`, `mk_rec`, `arrow`, `unary_minus`, `unary_not`, `plus`,
+  `minus`, `times`, `power`, `divide`, `equals`, `not_equals`, `lt`, `lte`, `gt`, `gte`, `fplus`,
+  `fminus`, `ftimes`, `fpower`, `fdivide`, `fequals`, `fnot_equals`, `flt`, `flte`, `fgt`, `fgte`,
+  `sconcat`, `logical_and`, `logical_or`, `comma_exp`, `comma_pat`, `comma_typ`, `pipeline`,
+  `labeled_exp`, `labeled_pat`, `labeled_typ`, `dot_typ`, `ascription_exp`, `deferral`, `typeann`,
+  `mk_typfun`, `mk_typabs`, `mk_ap_typ`, `mk_ap_tpat`, `comma_tpat`, `mk_fun`, `mk_ap_exp_typ`,
+  `mk_fix`, `mk_ap_exp`, `mk_ap_pat`, `mk_let`, `mk_use`, `mk_tyalias`, `mk_if`, `mk_test`,
+  `mk_hinted_test`, `mk_case`, `mk_rule`, `mk_hide`, `mk_eval`, `mk_pause`, `mk_debug`,
+  `mk_theorem`, `mk_forall`, `linebreak`, `space`, `mk_example`, `abbreviate`, `comma_list`,
+  `tpat_list`, `typ_list`, `zip_colorings`, `named_links`, `links`.
+* **AppExp** `funapp_exp_coloring_ids`, `funapp_exp`, `conapp_exp_coloring_ids`, `conapp_exp`,
+  `deferred_funapp_exp`, `funaps`, `conaps`, `deferredaps`, `livelitapp_exp_coloring_ids`,
+  `livelitapp_exp`, `livelitaps`.
+* **AppPat** `conapp_pat_coloring_ids`, `conapp_pat`, `funapp_pat_coloring_ids`, `funapp_pat`,
+  `curried_args_phrase`, `curried_funapp_pat`, `curried_funaps`, `conaps`, `funaps`.
+* **ArrowTyp** `arrow_typ_coloring_ids`, `arrow_typ_explanation`, `arrow_typ`,
+  `arrow3_typ_coloring_ids`, `arrow3_typ`, `arrow`, `arrow3`.
+* **AscExp** `ascription_coloring_ids`, `ascription`, `ascriptions`.
+* **CaseExp** `case_exp_coloring_ids`, `case_exp`, `case`.
+* **DotExp** `dot_coloring_ids`, `dot_exp_form`, `dot_exp`, `module_dot_exp`.
+* **FilterExp** `filter_pause`, `filter_eval`, `filter_hide`, `filter_debug`.
+* **FixFExp** `single`.
+* **FunctionExp** `pat_body_function_exp_coloring_ids`, `function_exp_coloring_ids`,
+  `function_exp_explanation`, `function_exp`, `function_empty_hole_exp_coloring_ids`,
+  `function_empty_hole_exp`, `function_multi_hole_exp_coloring_ids`, `function_multi_hole_exp`,
+  `function_wild_exp_coloring_ids`, `function_wild_exp`, `function_intlit_exp_coloring_ids`,
+  `function_intlit_exp`, `function_sintlit_exp_coloring_ids`, `function_sintlit_exp`,
+  `function_floatlit_exp_coloring_ids`, `function_floatlit_exp`,
+  `function_boollit_exp_coloring_ids`, `function_boollit_exp`, `function_strlit_exp_coloring_ids`,
+  `function_strlit_exp`, `function_triv_exp_coloring_ids`, `function_triv_exp`,
+  `function_listnil_exp_coloring_ids`, `function_listnil_exp`, `function_listlit_exp_coloring_ids`,
+  `function_listlit_exp`, `function_cons_exp_coloring_ids`, `function_cons_exp`,
+  `function_var_exp_coloring_ids`, `function_var_exp`, `function_labeled_exp_coloring_ids`,
+  `function_labeled_exp`, `function_tuple_exp_coloring_ids`, `function_tuple_exp`,
+  `function_tuple2_exp_coloring_ids`, `function_tuple2_exp`, `function_tuple3_exp_coloring_ids`,
+  `function_tuple3_exp`, `function_ctr_exp_coloring_ids`, `function_ctr_exp`,
+  `function_ap_exp_coloring_ids`, `function_ap_exp`, `functions_empty_hole`, `functions_multi_hole`,
+  `functions_wild`, `functions_int`, `functions_sint`, `functions_float`, `functions_bool`,
+  `functions_str`, `functions_triv`, `functions_listnil`, `functions_listlit`, `functions_cons`,
+  `functions_var`, `functions_tuplabel`, `functions_tuple`, `functions_tuple2`, `functions_tuple3`,
+  `functions_ctr`, `functions_ap`.
+* **HintedTestExp** `hinted_test_exp_coloring_ids`, `hinted_test_exp`, `tests`.
+* **HoleTemplate** `empty_hole_template`, `multi_hole_template`.
+* **IfExp** `if_exp_coloring_ids`, `if_exp`, `ifs`.
+* **LabelTerm** `label`, `labels`, `module_member`.
+* **LetExp** `pat_def_body_let_exp_coloring_ids`, `pat_def_let_exp_coloring_ids`,
+  `let_base_exp_coloring_ids`, `let_base_exp_explanation`, `let_base_exp`,
+  `let_empty_hole_exp_coloring_ids`, `let_empty_hole_exp`, `let_multi_hole_exp_coloring_ids`,
+  `let_multi_hole_exp`, `let_wild_exp_coloring_ids`, `let_wild_exp`, `let_int_exp_coloring_ids`,
+  `let_int_exp`, `let_sint_exp_coloring_ids`, `let_sint_exp`, `let_float_exp_coloring_ids`,
+  `let_float_exp`, `let_bool_exp_coloring_ids`, `let_bool_exp`, `let_str_exp_coloring_ids`,
+  `let_str_exp`, `let_triv_exp_coloring_ids`, `let_triv_exp`, `let_listlit_exp_coloring_ids`,
+  `let_listlit_exp`, `let_listnil_exp_coloring_ids`, `let_listnil_exp`, `let_cons_exp_coloring_ids`,
+  `let_cons_exp`, `let_var_exp_coloring_ids`, `let_var_exp`, `let_tuple_exp_coloring_ids`,
+  `let_tuple_exp_explanation`, `let_tuple_exp`, `let_tuple2_exp_coloring_ids`, `let_tuple2_exp`,
+  `let_tuple3_exp_coloring_ids`, `let_tuple3_exp`, `let_ctr_exp_coloring_ids`, `let_ctr_exp`,
+  `let_conap_exp_coloring_ids`, `let_conap_exp`, `let_funap_exp_coloring_ids`, `let_funap_exp`,
+  `let_curried_funap_exp`, `lets_curried_funap`, `lets_emptyhole`, `lets_multihole`, `lets_wild`,
+  `lets_int`, `lets_sint`, `lets_float`, `lets_bool`, `lets_str`, `lets_triv`, `lets_listlit`,
+  `lets_listnil`, `lets_cons`, `lets_var`, `lets_tuple`, `lets_tuple2`, `lets_tuple3`, `lets_ctr`,
+  `lets_conap`, `lets_funap`.
+* **ListExp** `list_exp`, `cons_exp_coloring_ids`, `cons_exp`, `concat_exp_coloring_ids`,
+  `list_concat_exp`, `listlits`, `listcons`, `listconcats`.
+* **ListPat** `listlit_pat`, `cons_base_pat_coloring_ids`, `cons_base_pat_explanation`,
+  `cons_base_pat`, `cons2_pat_coloring_ids`, `cons2_pat`, `listlit`, `cons`, `cons2`.
+* **ListTyp** `list_typ_coloring_ids`, `list_typ`, `list`.
+* **OpExp** `unop_exp_coloring_ids`, `unop_explanation`, `bool_unary_not_exp_coloring_ids`,
+  `bool_unary_not_exp`, `int_unary_minus_exp_coloring_ids`, `int_unary_minus_exp`,
+  `binop_exp_coloring_ids`, `binop_explanation`, `int_plus_exp_coloring_ids`, `int_plus_exp`,
+  `int_minus_exp_coloring_ids`, `int_minus_exp`, `int_times_exp_coloring_ids`, `int_times_exp`,
+  `int_power_exp_coloring_ids`, `int_power_exp`, `int_divide_exp_coloring_ids`, `int_divide_exp`,
+  `int_lt_exp_coloring_ids`, `int_lt_exp`, `int_lte_exp_coloring_ids`, `int_lte_exp`,
+  `int_gt_exp_coloring_ids`, `int_gt_exp`, `int_gte_exp_coloring_ids`, `int_gte_exp`,
+  `poly_eq_exp_coloring_ids`, `poly_eq_exp`, `poly_neq_exp_coloring_ids`, `poly_neq_exp`,
+  `float_plus_exp_coloring_ids`, `float_plus_exp`, `float_minus_exp_coloring_ids`,
+  `float_minus_exp`, `float_times_exp_coloring_ids`, `float_times_exp`,
+  `float_power_exp_coloring_ids`, `float_power_exp`, `float_divide_exp_coloring_ids`,
+  `float_divide_exp`, `float_lt_exp_coloring_ids`, `float_lt_exp`, `float_lte_exp_coloring_ids`,
+  `float_lte_exp`, `float_gt_exp_coloring_ids`, `float_gt_exp`, `float_gte_exp_coloring_ids`,
+  `float_gte_exp`, `float_eq_exp_coloring_ids`, `float_eq_exp`, `float_neq_exp_coloring_ids`,
+  `float_neq_exp`, `bool_and_exp_coloring_ids`, `bool_and_exp`, `bool_or_exp_coloring_ids`,
+  `bool_or_exp`, `str_concat_exp_coloring_ids`, `str_concat_exp`, `bool_un_not`, `int_un_minus`,
+  `int_plus`, `int_minus`, `int_times`, `int_power`, `int_divide`, `int_less_than`,
+  `int_less_than_equal`, `int_greater_than`, `int_greater_than_equal`, `float_plus`, `float_minus`,
+  `float_times`, `float_power`, `float_divide`, `float_less_than`, `float_less_than_equal`,
+  `float_greater_than`, `float_greater_than_equal`, `float_equal`, `float_not_equal`, `bool_and`,
+  `bool_or`, `string_concat`, `poly_equal`, `poly_not_equal`.
+* **ParamTPat** `param_tpat`, `param_tpats`.
+* **PipelineExp** `single`.
+* **PolyTyp** `poly_typ`, `poly`.
+* **RecTyp** `rec_typ_coloring_ids`, `rec_typ`, `rec_`.
+* **SeqExp** `seq_exp_coloring_ids`, `seq_exp`, `seqs`.
+* **SumTyp** `sum_typ_nullary_constructor_def`, `sum_typ_nullary_constructor_defs`.
+* **TerminalExp** `bool_exp`, `bool_exps`, `int_exp`, `int_exps`, `sint_exp`, `sint_exps`,
+  `nat_exp`, `nat_exps`, `float_exp`, `float_exps`, `string_exp`, `string_exps`, `var_exp`,
+  `var_exps`, `livelit_name_exp`, `livelit_name_exps`, `ctr_exp`, `ctr`.
+* **TerminalPat** `sintlit_pat`, `intlit_pat`, `floatlit_pat`, `boollit_pat`, `strlit_pat`,
+  `var_pat`, `ctr_pat`, `intlit`, `sintlit`, `floatlit`, `boollit`, `strlit`, `var`, `ctr`.
+* **TerminalTyp** `var_typ`, `var`.
+* **TestExp** `test_exp_coloring_ids`, `test_exp`, `tests`.
+* **TupLabelExp** `labeled_exps_coloring_ids`, `labeled_exp`, `labeled_exps`.
+* **TupLabelPat** `labeled_pats_coloring_ids`, `labeled_pat`, `labeled_pats`.
+* **TupLabelTyp** `labeled_typs_coloring_ids`, `labeled_typ`, `labeled_typs`.
+* **TupleExp** `tuple_exp_explanation`, `tuple_exp`, `tuple_exp_size2_coloring_ids`,
+  `tuple_exp_size2`, `tuple_exp_size3_coloring_ids`, `tuple_exp_size3`,
+  `tuple_extension_exp_coloring_ids`, `tuple_extension_exp`, `tuple_extensions`, `tuples`,
+  `tuples2`, `tuples3`.
+* **TuplePat** `tuple_pat_explanation`, `tuple_pat`, `tuple_pat_size2_coloring_ids`,
+  `tuple_pat_size2`, `tuple_pat_size3_coloring_ids`, `tuple_pat_size3`, `tuple`, `tuple2`, `tuple3`.
+* **TupleTPat** `tuple_tpat`, `tuple_tpats`.
+* **TupleTyp** `tuple_typ_explanation`, `tuple_typ`, `tuple2_typ_coloring_ids`, `tuple2_typ`,
+  `tuple3_typ_coloring_ids`, `tuple3_typ`, `tuple`, `tuple2`, `tuple3`.
+* **TyAliasExp** `tyalias_base_exp_coloring_ids`, `tyalias_exp`, `tyalias_exps`,
+  `param_tyalias_exp`, `param_tyalias_exps`.
+* **TypAbsTyp** `typabs_typ`, `typabs`.
+* **TypAnnPat** `typann_pat_coloring_ids`, `typann_pat`, `typann`.
+* **TypAppExp** `typfunap_exp`, `typfunaps`.
+* **TypFunctionExp** `typ_fun`, `typ_funs`.
+* **TypParamApTyp** `typ_param_ap`, `typ_param_aps`, `deferred_typ_param_ap`,
+  `deferred_typ_param_aps`, `typ_args`, `typ_argss`.
+* **UseExp** `single`.
+* **VarTPat** `var_typ_pat`, `var_typ_pats`.
+
+</details>
