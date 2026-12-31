@@ -218,6 +218,12 @@ let test_superseded_evaluation = () => {
         ForeignStore.set("superseded", IdTagged.FreshGrammar.Exp.int(5));
         let refresh = calculate(initial, query);
         check(
+          bool,
+          "a store refresh has no pending source decorations",
+          true,
+          List.is_empty(Web.EvalResult.Model.pending_eval_ids(refresh)),
+        );
+        check(
           int,
           "write started another request",
           count + 1,
@@ -235,7 +241,13 @@ let test_superseded_evaluation = () => {
             ~to_=101,
             query,
           );
-        let _ = calculate(refresh, edit);
+        let edited = calculate(refresh, edit);
+        check(
+          bool,
+          "a superseding source edit still has progress decorations",
+          false,
+          List.is_empty(Web.EvalResult.Model.pending_eval_ids(edited)),
+        );
         check(
           int,
           "edit superseded the refresh",
