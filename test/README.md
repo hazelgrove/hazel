@@ -14,10 +14,10 @@ typed programs that end, with options for what a law must leave out or wants
 besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
 a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
-`Test_Statics_Properties` uses `QCheck_Util.arb_exp_full` to draw from the
-whole expression grammar, including ill-typed programs. It checks that
-statics finishes, elaboration preserves the type, the parts synthesize
-their recorded types on their own and no user alias survives elaboration.
+`QCheck_Util.arb_exp_full` draws from the whole expression grammar and `arb_exp`
+larger expressions, most of them ill typed. On both `Test_Statics_Properties`
+checks that statics finishes, that an elaboration has its program's type and
+that each part alone has the type recorded for it.
 
 The specialized generators keep inputs or relationships that these laws need.
 
