@@ -38,6 +38,7 @@ let body_target = (~measured, ~info_map, frame: CallStack.frame) => {
         Statics.Map.lookup(id, info_map)
         |> Option.bind(~f=Info.get_binding_site)
       | Fun(_) => Some(id)
+      /* Without a resolved definition only a direct binding or a literal supplies a local destination. Computed values need a recording. */
       | _ => None
       };
     };
