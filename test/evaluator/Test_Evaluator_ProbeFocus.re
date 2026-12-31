@@ -590,6 +590,55 @@ let external_frames_survive = () => {
   );
 };
 
+/* Removing the outer call must also retire a stack inside it. Mix local
+   and external frames at arbitrary depths on either side of the cut. */
+let stack_survival = {
+  open Haz3lcore;
+  let ed = snd(loaded(calls));
+  let frame = i =>
+    List.hd_exn(click(ed, ed.z, 2, i).refractors.sample_focus.call_stack);
+  let kept = frame(0);
+  let lost = frame(1);
+  let external_frame = Test_SampleSelection.frame(Id.mk());
+  let after =
+    CachedSyntax.init(Test_Editing.perform(ed.z, cut_second(2, 3)));
+  let stacks = {
+    QCheck.Gen.(
+      list_size(int_range(1, 6), oneof_list([kept, lost, external_frame]))
+    );
+  };
+  let stack = QCheck.make(~print=CallStack.show, stacks);
+  let cases = QCheck.pair(stack, stack);
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "a cut retires exactly the stacks containing the removed call",
+    cases,
+    ((browsed, pinned)) => {
+      let z =
+        SampleFocusPerform.update(ed.z, f =>
+          {
+            ...f,
+            call_stack: browsed,
+          }
+        )
+        |> SampleFocusPerform.toggle_pin_call(_, pinned);
+      let cleared =
+        ProbeFocus.after_edit(~before=ed.syntax.terms, ~after=after.terms, z);
+      let survives = stack =>
+        !List.mem(stack, lost, ~equal=CallStack.equal_frame);
+      let focus = cleared.refractors.sample_focus;
+      CallStack.equal(focus.call_stack, survives(browsed) ? browsed : [])
+      && Option.equal(
+           CallStack.equal,
+           focus.pinned_stack,
+           Option.some_if(survives(pinned), pinned),
+         )
+      && Bool.equal(Option.is_some(focus.pinned_span), survives(pinned));
+    },
+  );
+};
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
@@ -712,5 +761,6 @@ let tests = (
       )
     ),
   ]
+  @ stack_survival
   @ only_value_probes_select_law,
 );
