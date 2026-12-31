@@ -747,18 +747,33 @@ let split_at_items = (s: doc_context, child: Segment.t): list(Segment.t) => {
         is_comment(p) && Id.Map.mem(s.trailing, Piece.id(p));
       let (after, comments) =
         List.split_while(List.rev(gap), ~f=p => !is_trailing(p));
-      /* The hole can follow the comment as well as precede it. A
-         standalone comment before the hole belongs on its own line,
-         outside the previous item's right-hand side. Keep the hole
-         and all comments in their original order. */
-      let finish = line =>
-        List.rev_append(line, [hole, ...List.rev(comments)]);
+      /* Print a missing separator with its item, before the first
+         line note. Otherwise the saved marker would be swallowed by
+         the note or become the first token on a standalone line. */
       let (before, item) = List.split_while(line, ~f=Piece.is_secondary);
       let (own, beside) = List.split_while(before, ~f=p => !is_trailing(p));
+      let finish = line =>
+        List.rev_append(line, [hole, ...List.rev(comments)]);
+      let (beside, own) =
+        if (List.exists(before, ~f=Piece.ends_line)) {
+          let finished =
+            List.rev_append(
+              item,
+              [hole, ...List.rev_append(beside, List.rev(comments))],
+            );
+          (finished, List.rev(own));
+        } else if (List.exists(own, ~f=is_comment)) {
+          (
+            /* A marker after a block stays on that side of it. */
+            List.rev_append(item, List.rev(beside)),
+            finish(own),
+          );
+        } else {
+          (finish(line), []);
+        };
       let lines =
         List.exists(own, ~f=is_comment)
-          ? [finish(own), List.rev(beside @ item), ...lines]
-          : [finish(line), ...lines];
+          ? [own, beside, ...lines] : [beside, ...lines];
       go(lines, after, next);
     | [p, ...rest] => go(lines, [p, ...line], rest)
     };
@@ -831,7 +846,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     /* Single trailing hole body: always break onto its own line */
     | [p] when is_trailing_hole(p) => cats([HardBreak, piece_doc(p)])
     | _ when is_binding =>
-      /* keep trailing comments on the `in` line: `... in # 1 #` */
+      /* keep trailing comments on the `in` line: `... in # 1` */
       let (comments, rest_after) = absorb_comments(s.trailing, rest);
       let comment_suffix =
         List.fold_left(
@@ -1022,8 +1037,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
         };
       let let_in_doc = Group(cats([prefix, binding_doc]));
       let in_on_own_line =
-        Language.QuotedText.two_comments^
-        && Option.exists(List.last(binding_content), ~f=Piece.ends_line);
+        Option.exists(List.last(binding_content), ~f=Piece.ends_line);
       Group(cats([let_in_doc, body_doc(~in_on_own_line, true)]));
     | _ => fallback()
     }
@@ -1583,7 +1597,7 @@ and build_infix_chain_doc =
     let is_comma_chain = List.exists(~f=no_fill, operators);
     /* Absorb leading comments from the next operand and keep them
        on the previous line (after the operator/comma). This preserves
-       trailing comment style: `x, # comment #\ny` not `x,\n# comment # y`.
+       trailing comment style: `x, # comment\ny` instead of `x,\n# comment\ny`.
        Each operand's doc is built once: twice would double the work at
        every level of nesting. */
     let steps =

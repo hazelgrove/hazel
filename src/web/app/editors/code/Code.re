@@ -204,9 +204,9 @@ let view =
     | Whitespace(_) => failwith("Code: Unrecognized Secondary")
     | Comment(str)
     | UnclosedComment(str) =>
-      let cls =
-        List.mem(buffer_ids, secondary.id, ~equal=Id.equal)
-          ? "in-unparsed-buffer" : "comment";
+      /* TyDi stores an unparsed suggestion in a Comment too. */
+      let suggestion = List.mem(buffer_ids, secondary.id, ~equal=Id.equal);
+      let cls = suggestion ? "in-unparsed-buffer" : "comment";
       let lines = String.split(str, ~on='\n');
       let nodes =
         List.mapi(lines, ~f=(i, line) =>
@@ -223,7 +223,7 @@ let view =
         )
         |> List.concat;
       let attrs =
-        Language.QuotedText.two_comments^ && !Token.is_block(str)
+        !suggestion && !Token.is_block(str)
           ? [
             Attr.title(
               "This note runs to the end of the line. Use #( … )# to keep code after it on the same line.",

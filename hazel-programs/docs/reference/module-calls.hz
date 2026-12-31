@@ -1,6 +1,6 @@
-# CALLS IN TYPE PATHS #
+# CALLS IN TYPE PATHS 
 
-# A ticket belongs to the counter that issued it. #
+# A ticket belongs to the counter that issued it. 
 type Counter = { let start : Int } in
 module Red = { let start = 1 } in
 module Blue = { let start = 1 } in
@@ -17,10 +17,10 @@ let tickets : poly a -> Counter -> Tickets(a) =
     let number = fun (n, _) -> n
   } in
 
-# Two names for the same counter give the same ticket type. #
+# Two names for the same counter give the same ticket type. 
 module Desk : Counter = Red in
 let r = tickets@<String>(Red) in
 let t : tickets@<String>(Desk).T = r.issue("Ada") in
 
-# Try Blue here. Its start is 1 too, but its tickets are different. #
+# Try Blue here. Its start is 1 too, but its tickets are different. 
 tickets@<String>(Red).number(t)

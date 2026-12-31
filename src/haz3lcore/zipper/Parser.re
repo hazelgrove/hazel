@@ -84,7 +84,7 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   Zipper.insert_segment(Option.value(filled, ~default=z), seg);
 };
 
-/* Look ahead before typing a comment. A later # can close it even
+/* Look ahead before typing a comment. A later )# can close a block even
    across a cut in read_in_pieces. With no partner only its opening
    line belongs to it. Keep the usual key stream for everything else. */
 let keys_of = text => {
@@ -238,16 +238,32 @@ let type_keys =
       cs: list(string),
     ) => {
   let (keys, rest) = next_keys(z, cs);
+  let key = String.concat(keys);
   let z =
     try(
-      Settle.type_text(
-        ~loading,
-        ~auto_indent=false,
-        ~apart=is_apart(~loading, ~last, z, cs),
-        [String.concat(keys)],
-        z,
-        ~root,
-      )
+      /* A raw close can cut off all but the last quote of a literal.
+         Read a bare final quote touching that block as exposed text,
+         both on paste and on load. A separately typed quote pairs. */
+      if (List.is_empty(rest)
+          && Token.is_quote_delim(key)
+          && Token.is_block(last)) {
+        Some(
+          Settle.step(
+            ~was=z,
+            Zipper.insert_segment(z, Zipper.exposed(key, z, ~root)),
+            ~root,
+          ),
+        );
+      } else {
+        Settle.type_text(
+          ~loading,
+          ~auto_indent=false,
+          ~apart=is_apart(~loading, ~last, z, cs),
+          [key],
+          z,
+          ~root,
+        );
+      }
     ) {
     | exn =>
       print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));

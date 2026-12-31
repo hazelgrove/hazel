@@ -1156,8 +1156,7 @@ module Local = {
               switch (List.last(Language.QuotedText.split(m))) {
               | Some(t)
                   when
-                    Language.QuotedText.two_comments^
-                    && Token.is_comment(t)
+                    Token.is_comment(t)
                     && (!Token.is_block(t) || Token.comment_close(t) != "") =>
                 m ++ "\n"
               | _ => m

@@ -492,8 +492,8 @@ let arb_text = (~fuel=?, ()) => {
             "  ",
             "\t",
             "\n\t",
-            " # c # ",
-            "#c#",
+            " #( c )# ",
+            "#c",
           ]),
         ),
       ]);
@@ -502,7 +502,8 @@ let arb_text = (~fuel=?, ()) => {
   };
   /* Give the five reader checks the same comment programs that
      require a fast parse and an independently chosen term. */
-  let comments = map(((text, _)) => [(text, "")], CommentExamples.paired);
+  let comments =
+    map(((text, _)) => [(text, "")], CommentExamples.programs);
   let gen = oneof_weighted([(9, gen), (1, comments)]);
   make(~print=text_of, ~shrink=Shrink.list_spine, gen);
 };
@@ -592,7 +593,7 @@ let found = [
       "case !!true\n\t| true => 1\n\t| false => 2\nend",
       "x=-\"a\tb\"",
       "x=-\"\t\"",
-      "x=-1 #a\tb#",
+      "x=-1 #a\tb",
     ],
   ),
   (
@@ -621,10 +622,10 @@ let found = [
     [
       "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
       "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
-      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c",
       "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
-      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
-      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
+      "{ let x = 0 ⧖ #comment\nlet y = 1 }",
+      "type t = {type T = Int \n #(comment)# ⧖ let x : T} in 1",
     ],
   ),
   (
@@ -765,7 +766,10 @@ let found = [
       "1 : Int ⧖ { let x = 1 }",
     ],
   ),
-  ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
+  (
+    "brackets around a gap",
+    ["[ ]", "{ }", "[ #( c )# ]", "{\n}", "[]", "{}"],
+  ),
   (
     "derivation keywords",
     [
@@ -816,10 +820,10 @@ let found = [
       "x @< Int> . 1",
       "(x). 1e3",
       "x@<Int>.007",
-      "x@<Int>. # c # 1.00",
+      "x@<Int>. #( c )# 1.00",
       "x@<M@<Int>.T>.1e2",
       "x.007",
-      "x . # c # 007",
+      "x . #( c )# 007",
       "x . (007)",
       "x . (1.)",
       "type t = (007 = Int) in 1",
@@ -856,7 +860,7 @@ let agree = [
     [
       "1:{type ^_^; type B}",
       "1:{type ^_^; ?}",
-      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "{ type y = { type#(c)#?_? ; type(o(z)) } }",
       "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
     ],
   ),

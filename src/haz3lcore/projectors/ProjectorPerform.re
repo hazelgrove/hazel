@@ -29,20 +29,14 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
   | _ => None
   };
 
-/* A line note at the end of the argument must not absorb the
-   invocation's closing parenthesis when we print or share it. */
-let before_close = (seg: Segment.t) =>
-  switch (List.find(List.rev(seg), ~f=p => !Piece.is_gap(p))) {
-  | Some(p) when Piece.ends_line(p) =>
-    Segment.snoc(seg, Piece.secondary(Secondary.mk_newline(Id.mk())))
-  | _ => seg
-  };
-
 let projection_value = (kind, seg) => {
   /* A fold stores the whole selection. Only its value, used for
      initialization, excludes leading and trailing layout. */
   let value =
-    ProjectorCore.Kind.equal(kind, Fold) && Language.QuotedText.two_comments^
+    ProjectorCore.Kind.equal(kind, Fold)
+    && List.exists(seg, ~f=p =>
+         Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+       )
       ? seg |> Segment.trim_secondary(Left) |> Segment.trim_secondary(Right)
       : seg;
   List.is_empty(value) ? None : MakeTerm.for_projection(value);
@@ -60,13 +54,7 @@ let init =
     )
     : option(syntax) => {
   let (module P) = ProjectorInit.to_module(kind);
-  /* In the text a projector is an invocation, and an unfinished comment could
-     take in its end: at once, or when a later hash closes it. */
-  let* () =
-    ! Language.QuotedText.two_comments^
-    && Segment.exists_deep(~f=Piece.is_unclosed_comment, seg)
-      ? None : Some();
-  let orig_piece = Segment.parenthesize(before_close(seg));
+  let orig_piece = Segment.parenthesize(Segment.before_close(seg));
   let any = projection_value(kind, seg);
 
   /* Try raw syntax first; for elaborate_syntax projectors, fall back to the

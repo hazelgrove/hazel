@@ -144,9 +144,9 @@ let tests = [
     "QuiverDisplay: bubble order",
     [
       chip_case(
-        ~name="a missing hash rests at the end of its own line",
-        ~input="1 # note\n+ 2",
-        ~expected="(0,8)[#]",
+        ~name="a missing block close rests at the end of its own line",
+        ~input="1 #( note\n+ 2",
+        ~expected="(0,9)[)#]",
       ),
       chip_case(
         ~name="pending rule arrow + end coalesce in engine order",

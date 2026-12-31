@@ -108,6 +108,15 @@ let restores =
     `Quick,
     () => {
       let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      /* Declining the line-comment fallback leaves the selection
+         and both stacks alone. Undo still undoes the paste. */
+      replay([
+        Edit(Paste("x#(")),
+        shift(Point(at(1), Some(ByChar))),
+        Edit(Insert("#")),
+        Undo,
+        Redo,
+      ]);
       let wrap =
         type_keys("if a") @ [Edit(Select(All)), Edit(Insert("("))];
       List.iter([Tab, Edit(ApplyCompletion(All))], ~f=accept =>
@@ -216,6 +225,7 @@ let probe_cursor =
              the empty pair. Only typing supplies that pair. */
           Edit(Paste("1 :")),
           Edit(Insert("#")),
+          Edit(Insert("(")),
           Edit(Probe(ToggleAuto)),
           Edit(Select(All)),
           Edit(Copy),

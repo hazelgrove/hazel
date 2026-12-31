@@ -438,8 +438,8 @@ let arb_tokens_with = (~often) => {
     "`l",
     "`l`",
     "#",
-    "#c#",
-    "#c##d#",
+    "#(c)#",
+    "#(c)##(d)#",
     "^^probe(",
     "^^probe(a +)",
     "^^probe(- a )",
@@ -969,9 +969,14 @@ let tests = (
       `Quick,
       () => {
         let was = with_caret("a 1", 1);
-        let text = "#c# ";
+        let text = "#(c)# ";
         let typed = Test_TypingOrder.enter(Typed, was, text);
         let pasted = Test_TypingOrder.enter(Pasted, was, text);
+        Alcotest.(check(string))(
+          "text",
+          Test_Editing.printer(typed),
+          Test_Editing.printer(pasted),
+        );
         Alcotest.(check(bool))(
           "same hole and caret",
           true,
@@ -1070,7 +1075,10 @@ let tests = (
       ~root=Mod,
       "\"" ++ long('a') ++ "\n ; let y = 2",
     ),
-    same("two comments side by side", "a + # " ++ long('c') ++ " ## d # b"),
+    same(
+      "two comments side by side",
+      "a + #( " ++ long('c') ++ " )##( d )# b",
+    ),
     same(
       "a probe on an unfinished operand",
       "^^probe(" ++ long('a') ++ " +) ; 2",

@@ -12,6 +12,7 @@ type reversal('a) =
       [
         | `Toggle
         | `Paren
+        | `Hash
         | `Close
         | `Half
       ],

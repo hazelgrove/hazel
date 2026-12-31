@@ -1,6 +1,5 @@
 /* Work counter for lookahead, including failed searches. */
 let block_bytes: ref(int);
-let two_comments: ref(bool);
 /* Text after # and the number of missing closes at its line end. */
 let after_hash: Lexing.lexbuf => (string, int);
 /* One span at a time. A quote with no mate stands alone. Empty at EOF. */

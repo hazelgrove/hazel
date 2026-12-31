@@ -168,6 +168,12 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
     let (holes, after) = List.split_while(rest, ~f=Piece.is_gap);
     let sep =
       switch (last_token(p1), after) {
+      /* A materialized shard after a line note would disappear
+         on reload. A hole has no text and needs no such break. */
+      | (_, [p2, ..._]) when Piece.ends_line(p1) && !Piece.is_linebreak(p2) => [
+          Piece.secondary(Secondary.mk_newline(Util.Id.mk())),
+          ...run,
+        ]
       | _ when !List.is_empty(holes) && !List.is_empty(run) => run
       | (Some(a), [p2, ..._]) =>
         switch (first_token(p2)) {
@@ -251,6 +257,7 @@ and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
           && joins(List.nth_exn(shards, i), List.nth_exn(shards, i + 1))
             ? [space(), ...child] : go(~canonicalize, child)
         )
+        |> Segment.before_close
         |> pad(~left=true, i)
         |> List.rev
         |> pad(~left=false, i + 1)

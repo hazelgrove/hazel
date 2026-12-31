@@ -50,7 +50,7 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
            d.text == y
            && d.typed_len == Some(String.length(x))
            && Option.exists(d.of_shard, ~f=names(id))
-           || Token.is_comment_delim(d.text)
+           || Token.is_comment_close(d.text)
            && Util.Id.equal(ins.adjacent_id, id)
            && ins.side == Right
            && y == x
@@ -175,15 +175,15 @@ let check_accept = (model, key, after) => {
         String.concat(~sep=";", observed),
       ),
     );
-  let preserve = () => {
+  let preserve = name => {
     let original = source_words(seg);
     if (!keeps(plan, original, observed)) {
-      fail(show_key(key), List.map(original, ~f=snd));
+      fail(name, List.map(original, ~f=snd));
     };
   };
   switch (key) {
   | Edit(ApplyCompletion(All)) =>
-    preserve();
+    preserve(show_key(key));
     let expected = words(plan.completed_seg);
     if (expected != observed) {
       fail("accept-all plan", expected);
@@ -208,7 +208,7 @@ let check_accept = (model, key, after) => {
         }
       | None =>
         if (z.selection.mode == Normal) {
-          preserve();
+          preserve(name);
         };
         insert_at(name, before, offered, code(actual));
       };
@@ -223,7 +223,7 @@ let check_accept = (model, key, after) => {
             [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
           _,
         }) =>
-        preserve();
+        preserve("opener");
         /* This form's other missing shards can arrive with its opener. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
@@ -237,17 +237,30 @@ let check_accept = (model, key, after) => {
         let offered =
           switch (d.typed_len) {
           | Some(n) => String.drop_prefix(d.text, n)
-          | None => d.text ++ snd(CompletionQuery.padding(z, d))
+          | None =>
+            let (before, after) = CompletionQuery.padding(z, d);
+            /* The preview can put a generated delimiter on a fresh row.
+               The hole glyph still represents no typed character. */
+            String.substr_replace_all(
+              before,
+              ~pattern=Token.implicit_hole_marker,
+              ~with_="",
+            )
+            ++ d.text
+            ++ after;
           };
         insert("chip", offered);
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
+          let prefix =
+            Option.is_some(Zipper.in_comment(Move.unselect_at_focus(z)))
+              ? "\n" : "";
           insert(
             ~put_down=true,
             "put down",
-            Tile.token(t, Tile.l_shard(t)),
+            prefix ++ Tile.token(t, Tile.l_shard(t)),
           );
         } else {
           /* Moving to the next problem is not an edit. */
@@ -283,7 +296,7 @@ let scenarios = {
       "(" ++ word,
       "[" ++ word,
       "{",
-      "x :? # a #)",
+      "x :? #( a )#)",
       "1 # " ++ word,
       "(" ++ word ++ " #",
       "# a #123 + # " ++ word ++ "\n1",
@@ -346,6 +359,27 @@ let close_call = (keys, check) =>
         };
       },
     keys @ [Tab],
+  );
+
+let exposed_bracket =
+  Alcotest.test_case(
+    "Tab keeps the missing opener out of the note before the selected newline",
+    `Quick,
+    () =>
+    close_call(
+      [
+        Edit(Paste("1#\n")),
+        shift(Local(Left, ByChar)),
+        Edit(Insert("[")),
+        left,
+      ],
+      (_, z) =>
+      Alcotest.(check(list(string)))(
+        "the new opener is code",
+        ["1", "#[", "[", "]"],
+        words(segment(z)),
+      )
+    )
   );
 
 let projector =
@@ -456,20 +490,20 @@ let comment_indent =
         words(segment(Test_CompletionScoreboard.build(text)));
       Alcotest.(check(list(string)))(
         "keep the first row, internal and trailing spaces, and string indentation",
-        ["# a\nb  c \nd#", "\"x\n  y\""],
-        tokens("# a\n  b  c \n d# \"x\n  y\""),
+        ["#( a\nb  c \nd)#", "\"x\n  y\""],
+        tokens("#( a\n  b  c \n d)# \"x\n  y\""),
       );
     },
   );
 
 let open_comment =
   Alcotest.test_case(
-    "Only the end of the unfinished comment offers #, accepted once",
+    "Only the end of the unfinished block offers )#, accepted once",
     `Quick,
     () => {
       let check = (left, right) => {
         let text = left ++ right;
-        let expected = left ++ "#" ++ right;
+        let expected = left ++ ")#" ++ right;
         let keys = [Edit(Paste(text)), click(at(String.length(left)))];
         close_call(
           keys,
@@ -510,10 +544,10 @@ let open_comment =
           },
         );
       };
-      check("#", "");
-      check("1 # unfinished ", "");
-      check("# a #123 + # b", "\n1");
-      check("(1 # note", "\n)");
+      check("#(", "");
+      check("1 #( unfinished ", "");
+      check("#( a #123 + # b", "\n1");
+      check("(1 #( note", "\n)");
       let z = Test_Editing.parse_zipper("1 # here\n¦+ 2");
       Alcotest.(check(bool))(
         "no # on next line",
@@ -603,8 +637,8 @@ let materialized_calls =
           play(inside @ [all]);
           /* Repairs on both sides of an intact comment do not expose
              a new invocation. The written call is part of the plan. */
-          play([Edit(Paste("3##+[" ++ prefix ++ " , ])")), all]);
-          play([Edit(Paste("]##+[" ++ prefix ++ " , ])")), all]);
+          play([Edit(Paste("3#()#+[" ++ prefix ++ " , ])")), all]);
+          play([Edit(Paste("]#()#+[" ++ prefix ++ " , ])")), all]);
           play([paste, all, Edit(Move(Line(Right))), all]);
           let z = Test_Editing.mk_zipper(prefix ++ "¦1");
           let t = List.hd_exn(Segment.incomplete_tiles_deep(segment(z)));
@@ -648,6 +682,7 @@ let beside_comments = {
   let bracket = Edit(Insert(opener));
   let wrap = Edit(Insert(quote));
   oneof_list([
+    [Edit(Paste("(#")), Tab],
     [
       Edit(Paste(text ++ "\n")),
       shift(Local(Left, ByChar)),
@@ -685,6 +720,7 @@ let tests = (
     open_comment,
     exposed_spaces,
     materialized_calls,
+    exposed_bracket,
     ...law(
          ~cases,
          ~start,

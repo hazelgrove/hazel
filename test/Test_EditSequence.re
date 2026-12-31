@@ -380,7 +380,7 @@ let starts = [
   "let (a, b) = (3, 4) in a",
   "([1], [2])",
   "{a = 1, b = 2}",
-  "1 #note# + 2",
+  "1 #(note)# + 2",
   "let y = 1 in # a #3 b #\ny",
   "#\nx",
   "# a\nb# + # c",
@@ -535,7 +535,7 @@ let same_forms = [
   ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
   ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
   ["1 2 3", "1 2 3 4"],
-  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
+  ["f(1, 2)\n  #( note )#\n", "\"a\\nb\" ++ `c d`"],
 ];
 
 /* Copying and cutting go with the segment that the page keeps, too, which it
@@ -809,7 +809,7 @@ let hashes = {
       Edit(Insert("#")),
       Edit(Paste("#")),
       Edit(ToggleLineComment),
-      Edit(Paste("x # \"#\" + ^^probe(1)")),
+      Edit(Paste("x #( \")#\" + ^^probe(1)")),
       Edit(Paste("a\n^^fold(2)#")),
     ]);
   let* step =
@@ -1171,7 +1171,7 @@ let multiline =
   Alcotest.test_case(
     "a probe can read every row of a pasted multiline token", `Quick, () =>
     List.iter(
-      ["\"\n", "\"a\nb\"", "#abc\ndef#", "\"a\n\nb\""],
+      ["\"\n", "\"a\nb\"", "#(abc\ndef)#", "\"a\n\nb\""],
       ~f=text => {
         let pasted = Edit(Paste(text));
         let rows = String.split(text, ~on='\n') |> List.length;
@@ -1193,6 +1193,31 @@ let multiline =
           [pasted, Edit(Probe(ToggleAuto)), Undo, Redo],
         );
       },
+    )
+  );
+
+let unsafe_wrap =
+  Alcotest.test_case(
+    "decline the line alternative to an unsafe block", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (before, key, _, after) =>
+          switch (key) {
+          | Edit(Insert("#")) =>
+            Alcotest.(check(bool))(
+              "unbalanced selection",
+              true,
+              Insert.unsafe_comment_wrap(zipper(before)),
+            );
+            Alcotest.(check(bool))(
+              "unchanged selection",
+              true,
+              Zipper.equal(zipper(before), zipper(after)),
+            );
+          | _ => ()
+          },
+      [Edit(Paste(")#")), Edit(Select(All)), Edit(Insert("#"))],
     )
   );
 
@@ -1225,14 +1250,14 @@ let split_comment =
           ],
         );
       play(
-        [Edit(Paste("#f((!  ) f((! )#"))],
-        12,
-        7,
+        [Edit(Paste("#(f((!  ) f((! ))#"))],
+        13,
+        8,
         Left,
         Edit(Destruct(Local(Right, ByChar))),
-        "f((!  #) f((#! )#",
+        "(f((!  #() f(()#! ))#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#(abc)#"), 3, 4, Right, backspace, "#(a#(b)#c)");
     },
   );
 
@@ -1267,7 +1292,7 @@ let recut_ids =
                 );
               | _ => ()
               },
-          [Edit(Paste("#   b#\n(1)(2)"))]
+          [Edit(Paste("#(   b)#\n(1)(2)"))]
           @ selection
           @ [Edit(Insert("\""))],
         );
@@ -1386,13 +1411,11 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      /* The initial paste supplies no missing hash. Wrapping
-         >= therefore closes the first comment and opens another.
-         The cut stays inside the surviving first comment. */
+      /* Wrapping part of a line note stays inside that note. */
       List.iter(quotes, ~f=q =>
         if (Token.is_comment_delim(q)) {
-          play(q, 4, 2, (Inner(1), Some("#ee,=#")), "e,=#>=#]");
-          play(q, 1, 4, (Inner(0), Some("#e,=#")), "e,=#>=#]");
+          play(q, 4, 2, (Inner(1), Some("#ee,=#(>=)#]")), "e,=#(>=)#]");
+          play(q, 1, 4, (Inner(0), Some("#e,=#(>=)#]")), "e,=#(>=)#]");
         } else {
           let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
           play(q, 4, 2, (Inner(0), Some("ee")), after_line);
@@ -1545,7 +1568,7 @@ let livelit_comment =
                 );
                 Alcotest.(check(option(string)))(
                   "inside comment",
-                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Some(Poly.equal(key, Redo) ? "#()#" : "#(x)#"),
                   Zipper.caret_token(z),
                 );
               | _ => ()
@@ -1558,11 +1581,12 @@ let livelit_comment =
           Edit(Paste(name ++ " #")),
           backspace,
           Edit(Insert("#")),
+          Edit(Insert("(")),
         ])
       );
       /* Pasting the same selection back leaves the name in the comment. */
-      let stop = Util.Point.mk(~row=1, ~col=10);
-      let text = "#ab#\n#^slider #\n#c#";
+      let stop = Util.Point.mk(~row=1, ~col=12);
+      let text = "#(ab)#\n#(^slider )#\n#(c)#";
       run(
         ~attempt=_ => (),
         ~observe=
@@ -1572,7 +1596,7 @@ let livelit_comment =
             | Edit(Insert("x")) =>
               Alcotest.(check(string))(
                 "no trigger in a comment",
-                Poly.equal(key, Redo) ? text : "#ab#\n#^slider #x\n#c#",
+                Poly.equal(key, Redo) ? text : "#(ab)#\n#(^slider )#x\n#(c)#",
                 Printer.of_zipper(~holes="", ~concave_holes="", zipper(m)),
               )
             | _ => () /* Check the restored paste and the next keystroke. */
@@ -1641,6 +1665,7 @@ let tests = (
     no_rules,
     across_forms,
     multiline,
+    unsafe_wrap,
     split_comment,
     recut_ids,
     wrap_again,

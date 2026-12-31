@@ -1919,8 +1919,9 @@ let composition_view_print_tests = (
   "CompositionView.print_zipper",
   [
     test_case(
-      "expanded notes are exact and folded definitions hide them", `Quick, () =>
-      CommentExamples.enabled(() => {
+      "expanded notes are exact and folded definitions hide them",
+      `Quick,
+      () => {
         let text = "1 # n\n+ #(why)# 2";
         check(
           string,
@@ -1935,7 +1936,7 @@ let composition_view_print_tests = (
           "let a = ⋱ in a",
           CompositionView.Public.print_zipper(mk_zipper(fold)),
         );
-      })
+      },
     ),
     test_case("hole renders as question mark, not absence", `Quick, () =>
       check_rendered(
@@ -4715,8 +4716,8 @@ let paste_funnel_tests = (
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
-          ("module # c # test = {} in", "test"),
-          ("let # c # eval = 1 in", "eval"),
+          ("module #( c )# test = {} in", "test"),
+          ("let #( c )# eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
         expect_failure_mentioning(
@@ -5382,14 +5383,14 @@ let whitespace_normalization_tests = (
       () => {
         let rendered =
           apply_and_render(
-            "let a = 1 in\n# note #\nlet b = 2 in a",
+            "let a = 1 in\n# note \nlet b = 2 in a",
             Update(Definition, "a", "5"),
           );
         check(
           bool,
           "comment survives",
           true,
-          contains_sub(rendered, "# note #"),
+          contains_sub(rendered, "# note "),
         );
       },
     ),
@@ -5413,8 +5414,10 @@ let oversized_literal = () =>
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
-    test_case("semicolons and keywords in notes stay inert", `Quick, () =>
-      CommentExamples.enabled(() => {
+    test_case(
+      "semicolons and keywords in notes stay inert",
+      `Quick,
+      () => {
         let first = "let x = 1 #( ; #( ; )# ; )#";
         let second = "let y = 2 # ; let eval = 1; ";
         let input = first ++ "; " ++ second;
@@ -5430,7 +5433,7 @@ let module_member_tests = (
           None,
           CompositionGo.Local.PerformUtils.find_reserved_binder(input),
         );
-      })
+      },
     ),
     test_case(
       "expanding a member keeps the route to it open",

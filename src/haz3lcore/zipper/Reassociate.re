@@ -1352,12 +1352,12 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
             let at_edge =
               switch (z.caret, d) {
               | (Outer, Right) => true
-              | (Outer, Left) => String.is_suffix(text, ~suffix="#")
+              | (Outer, Left) => String.is_suffix(text, ~suffix=")#")
               | (Inner(i), Left) => i == 0
               | (Inner(i), Right) =>
                 i
                 + 2 == Token.length(text)
-                && String.is_suffix(text, ~suffix="#")
+                && String.is_suffix(text, ~suffix=")#")
               };
             at_edge && !has_incomplete_multi_deep(Zipper.zip(z));
           }
@@ -1367,12 +1367,6 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
   let target =
     switch (action) {
     | Destruct(Local(d, ByChar | BySmart)) => deleting(d)
-    | Insert("#")
-        when
-          Option.is_some(Zipper.beside_comment(~closed=true, Right, z))
-          || z.caret == Outer
-          && Option.is_some(Zipper.beside_comment(~closed=true, Left, z)) =>
-      None /* a step over an existing comment */
     | _ when writes_hash && !Zipper.within_string_or_label(z) =>
       neighbor(z.caret == Outer ? Left : Right)
     | _ => None
@@ -1499,7 +1493,7 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
       }
     and replace = (start, rest, (n, parts, old)) =>
       if (n <= 1) {
-        /* An unchanged unfinished comment rules out a later hash.
+        /* An unchanged recovered block has no matching close.
            It says nothing about a quote released on a later line.
            Keep looking for its mate, advancing only on a nonempty cut. */
         n == 1
@@ -1532,7 +1526,7 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
           /* In )#( the hash can change sides. A newly closed block may
              release another line note that still needs its suffix. */
           let z =
-            Language.QuotedText.two_comments^ && work != `Row
+            work != `Row
               ? search(
                   ~skip=start + List.length(fresh),
                   z,
@@ -1751,11 +1745,11 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     | Some(Whole(p)) when Piece.is_linebreak(p) => None
     | Some(_) => Some(`Row) /* Text follows the unfinished end. */
     };
+  let text =
+    fun
+    | Whole(p) => Option.value(Piece.token_of(p), ~default="")
+    | Token(_, s) => s;
   let changed_pair = (a, b) => {
-    let text =
-      fun
-      | Whole(p) => Option.value(Piece.token_of(p), ~default="")
-      | Token(_, s) => s;
     let (a, b) = (text(a), text(b));
     let touches = s =>
       String.is_substring(s, ~substring=")#")
@@ -1767,12 +1761,10 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     touches(part(a)) || touches(part(b));
   };
   switch (old, now) {
+  /* A raw pair can also be formed inside what is currently a
+     quoted literal on a later line of a recovered block. */
   | ([a], [b])
-      when
-        Language.QuotedText.two_comments^
-        && comment(a)
-        && comment(b)
-        && changed_pair(a, b) =>
+      when (comment(a) || Token.is_quoted(text(a))) && changed_pair(a, b) =>
     Some(`Pair)
   | ([a], [b])
       when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
@@ -1792,9 +1784,12 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
   | _
       when
         writes_hash
-        || List.exists(now, ~f=closed)
-        || Language.QuotedText.two_comments^
-        && Option.exists(after, ~f=comment)
+        /* Turning a note into a block can also release a new note.
+           The last note need not be the boundary that moved. */
+        || List.exists(now, ~f=i =>
+             closed(i) || unfinished(i) && Token.is_block(text(i))
+           )
+        || Option.exists(after, ~f=comment)
         && (!List.is_empty(old) || !List.is_empty(now)) =>
     Some(`Pair)
   /* A surviving open end with no new close can only grow on its row. */

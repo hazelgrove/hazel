@@ -3047,11 +3047,16 @@ let memo_by_size = (~hash=?, ~is_large, f) =>
 let is_large_seg = Segment.has_more_pieces(~than=1000);
 
 let go_impl = parse_segment(~keep_secondary=true);
-let go =
+/* A source printer needs layout in the term annotations. The syntax
+   cache has the original pieces in term_data and only needs the term
+   map. Share its parse with statics under the same size bound. */
+let unmasked =
   memo_by_size(
-    ~is_large=(seg, _) => is_large_seg(seg),
-    go_impl(~masks=Id.Map.empty),
+    ~is_large=((_, seg), _) => is_large_seg(seg),
+    ((keep_secondary, seg)) => parse_segment(~keep_secondary, seg),
   );
+let go = seg => unmasked((true, seg));
+let for_syntax = seg => unmasked((false, seg));
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
@@ -3163,7 +3168,10 @@ let of_semantic_source =
         && Id.Map.is_empty(masks)
         && Poly.equal(result.completed_seg, seg)
           ? seg : result.completed_seg;
-      let parsed = parse_segment(~keep_secondary=false, ~masks, completed);
+      let parsed =
+        Id.Map.is_empty(masks)
+          ? for_syntax(completed)
+          : parse_segment(~keep_secondary=false, ~masks, completed);
       (
         is_large_seg(seg),
         (

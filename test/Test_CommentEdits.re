@@ -26,6 +26,20 @@ let same = (s, z) => {
   );
 };
 
+/* Printing and reading again must also preserve the full editor reading. */
+let survives_save = after => {
+  let text = PersistentZipper.to_string(after);
+  let again = load(text);
+  check(string, "verbatim save", text, PersistentZipper.to_string(again));
+  check(
+    EditingPrelude.segment,
+    "read after save",
+    reading(after),
+    reading(again),
+  );
+  true;
+};
+
 /* Which terms have a probe, by their places among the pieces */
 let probes = z => {
   let ids = Segment.IDs.all(reading(z));
@@ -40,7 +54,7 @@ let check_probes = (label, expected, z) =>
 let fold = Project(SetIndicated(Specific(Fold)));
 let probe = Probe(ToggleManual);
 
-let example = (name, f) => run(name, () => CommentExamples.enabled(f));
+let example = run;
 let row = (n, text, col, actions, expected) =>
   example(n, () => same(expected, perform(at(text, 0, col), actions)));
 let append = (name, text, actions, expected) =>
@@ -101,6 +115,16 @@ let cases = [
     let z = perform(select("# abc", (0, 2), (0, 4)), [Insert("(")]);
     check(string, "wrap", "# (ab)c", source(z));
     check(string, "selection", "ab", Insert.selected_text("", z));
+  }),
+  example("a generated newline stays outside the selection", () => {
+    let z = perform(parse("# ="), [Select(All), Insert("[")]);
+    same("[# =\n]", z);
+    check(string, "original selection", "# =", Insert.selected_text("", z));
+  }),
+  example("a new bracket can release the end of a note", () => {
+    let z = perform(select("#a##", (0, 1), (0, 2)), [Insert("(")]);
+    same("#(a)##", z);
+    check(string, "still selected", "a", Insert.selected_text("", z));
   }),
   example("26 hash over a selection", () =>
     same(
@@ -232,27 +256,6 @@ let cases = [
       perform(at("1 #(#(#(ab)#)#)# + 2\n+ 3 # tail", 0, 6), [Paste(")")]),
     )
   ),
-  run("01 old reader typed with automatic pairing, without auto-indent", () => {
-    let z = perform(Zipper.init(), type_keys("1 #"));
-    let z =
-      Settle.type_text(
-        ~auto_indent=false,
-        Token.to_list("a\n+ 2"),
-        z,
-        ~root=Exp,
-      )
-      |> Option.value_exn;
-    check(string, "baseline", "1 #a\n+ 2#", source(z));
-  }),
-  run("02 old toggle", () => {
-    let t = "1 + # note # 2";
-    check(
-      string,
-      "unchanged",
-      t,
-      source(perform(parse(t), [ToggleLineComment])),
-    );
-  }),
   example(
     "a pasted close hides a fold and probe until both characters are erased",
     () => {
@@ -296,6 +299,22 @@ let cases = [
     same("1 #(a)#+ 2", z);
     check_point(0, 7, z);
   }),
+  example("a paired opener releases the original probe and fold", () => {
+    let z =
+      perform(load("1 + ^^probe_table(2) + ^^fold(3)"), [Move(Start)]);
+    check(int, "probe", 1, List.length(probes(z)));
+    let line = perform(z, [Insert("#")]);
+    check_probes("hidden", [], line);
+    let paired = perform(line, [Insert("(")]);
+    check(string, "invocations", "#()#" ++ source(z), source(paired));
+    check(
+      bool,
+      "manuals",
+      true,
+      Poly.equal(z.refractors.manuals, paired.refractors.manuals),
+    );
+    check_point(0, 2, paired);
+  }),
   append("05 paste supplies no close", "1 #", [Paste("(")], "1 #("),
   append("06 Tab closes", "1 #(a", [ApplyCompletion(Next)], "1 #(a)#"),
   append(
@@ -303,6 +322,51 @@ let cases = [
     "1 #(a #(",
     [ApplyCompletion(Next)],
     "1 #(a #()#)#",
+  ),
+  example("close a distant opener inside a later literal", () =>
+    List.iter(
+      ["\"", "`"],
+      ~f=q => {
+        let before = "#(a\n" ++ q ++ ") #" ++ q;
+        let block = "#(a\n" ++ q ++ ")#";
+        let z = at(before, 1, 2);
+        check_point(1, 2, z);
+        let after = perform(z, [del]);
+        check(string, "exact cut", block ++ q, source(after));
+        check(
+          list(string),
+          "the exposed quote",
+          [block, q],
+          Test_CommentAgreement.pieces(reading(after)),
+        );
+        check(
+          bool,
+          "stray quote survives saving",
+          true,
+          survives_save(after),
+        );
+        same(block ++ q, perform(Zipper.init(), [Paste(block ++ q)]));
+        /* A hash after the close takes the quote into a line note. */
+        same(
+          block ++ "#" ++ q,
+          perform(at("#(a\n" ++ q ++ ") ##" ++ q, 1, 2), [del]),
+        );
+      },
+    )
+  ),
+  row(
+    "a pasted opener can release a second note",
+    "#a)## + ",
+    1,
+    [Paste("(")],
+    "#(a)## + ",
+  ),
+  row(
+    "a pasted parenthesis borrows the following hash",
+    "#(a) + #123#a + ",
+    11,
+    [Paste(")")],
+    "#(a) + #123)#a + ",
   ),
   example("09 join", () =>
     same("1 # a+2", perform(at("1 # a\n+2", 1, 0), [back]))
@@ -356,41 +420,45 @@ let code_is_unchanged = (before, after) =>
   )
   || QCheck.Test.fail_report("Comment edit changed the surrounding term");
 
-/* Printing and reading again must also preserve the full editor reading. */
-let survives_save = after => {
-  let text = PersistentZipper.to_string(after);
-  let again = load(text);
-  check(string, "verbatim save", text, PersistentZipper.to_string(again));
-  check(
-    EditingPrelude.segment,
-    "read after save",
-    reading(after),
-    reading(again),
-  );
-  true;
-};
-
 let edits = {
   open QCheck.Gen;
+  let* (left, right) = CommentExamples.sites;
+  let* (start, finish) =
+    oneof_list([
+      ("# ", "\n"),
+      ("#( ", "\n"),
+      ("#( #(inner)# ", ")# "),
+      ("#( ", "\n  #(inner)# )# "),
+    ]);
   let* n = int_range(0, 20);
   let* k = int_range(0, n);
-  let* line = bool;
   let* key = oneof_list(["x", " ", "λ", "#", "3", "\"", "`"]);
-  let+ paste = bool;
-  let text =
-    (line ? "1 # " : "1 #( #(inner)# ")
-    ++ String.make(n, 'a')
-    ++ " end"
-    ++ (line ? "\n+ 2" : ")# + 2");
-  (text, (line ? 4 : 15) + k, paste ? Paste(key) : Insert(key));
+  let+ action = oneof_list([Paste(key), Insert(key), del]);
+  let prefix = left ++ start;
+  let text = prefix ++ String.make(n, 'a') ++ " end" ++ finish ++ right;
+  (text, Token.length(prefix) + k, action);
 };
 
-let unchanged = ((text, col, action)) =>
-  CommentExamples.enabled(() => {
-    let before = at(text, 0, col);
-    let after = perform(before, [action]);
-    code_is_unchanged(before, after) && survives_save(after);
-  });
+/* Make the edit at the specified place and require a real change. */
+let changed = (~row=0, (text, col, action)) => {
+  let before = at(text, row, col);
+  check_point(row, col, before);
+  let after = perform(before, [action]);
+  check(
+    bool,
+    "changed text",
+    false,
+    String.equal(source(before), source(after)),
+  );
+  (before, after);
+};
+
+let unchanged = edit => {
+  let (before, after) = changed(edit);
+  let code = z => Test_ParserAgreement.tokens_of(source(z));
+  check(list(string), "live tokens", code(before), code(after));
+  code_is_unchanged(before, after) && survives_save(after);
+};
 
 /* The actual undo stack returns all pieces with their ids and the caret. */
 let undo_restores = () => {
@@ -415,7 +483,8 @@ let undo_restores = () => {
 
 /* Count extra work by the comment repair itself, over the ordinary
    edit of the same program. Do not include initial document loading. */
-let cost = rows => {
+let cost = () => {
+  let rows = 1000;
   let syntax = CachedSyntax.init(Zipper.init());
   let at_point = (z, row, col) =>
     Move.to_point(
@@ -427,8 +496,8 @@ let cost = rows => {
         },
       z,
     )
-    |> Option.value(~default=z);
-  let count = (z, action) => {
+    |> Option.value_exn;
+  let count = (z, key) => {
     let bytes = Language.QuotedText.block_bytes^;
     let work = TypingWork.total^;
     let (p, b) = (Reassociate.comment_pieces^, Reassociate.comment_bytes^);
@@ -436,24 +505,30 @@ let cost = rows => {
       Test_Editing.perform_one(
         ~syntax,
         ~statics=CachedStatics.empty,
-        action,
+        Insert(key),
         z,
       )
     ) {
-    | Ok(_) =>
+    | Ok(after) =>
+      let actual = TypingWork.total^ - work;
       let scan = Language.QuotedText.block_bytes^ - bytes;
-      Printf.printf(
-        "Typing work %d, block lookahead %d\n",
-        TypingWork.total^ - work,
-        scan,
+      Printf.printf("Typing work %d, block lookahead %d\n", actual, scan);
+      check(
+        bool,
+        "key changed the text",
+        false,
+        String.equal(source(z), source(after)),
       );
+      /* Measured against the same two keys on finish/modules-end. */
+      let budget = String.equal(key, "3") ? 125884 : 4015;
+      check(bool, "within original typing work", true, actual <= budget);
       check(bool, "bounded by local token", true, scan < 128);
       (Reassociate.comment_pieces^ - p, Reassociate.comment_bytes^ - b);
     | Error(_) => fail("the measured key must succeed")
     };
   };
   let none = (label, z, key) =>
-    check(pair(int, int), label, (0, 0), count(z, Insert(key)));
+    check(pair(int, int), label, (0, 0), count(z, key));
   let program = (line, n) =>
     String.concat(List.init(n, ~f=_ => line)) ++ "12";
   let z = load(program("1 + #memo\n", rows - 1));
@@ -490,31 +565,25 @@ let outside = {
   open QCheck.Gen;
   let* (program, _) = CommentExamples.programs;
   let* digit = int_range(0, 9);
-  let+ paste = bool;
   let key = Int.to_string(digit);
-  ("12 +\n" ++ program, 1, paste ? Paste(key) : Insert(key));
+  let* start = oneof_list(["# earlier", "#( earlier )#", "# earlier #( "]);
+  let+ action = oneof_list([Paste(key), Insert(key), del, back]);
+  (start ++ "\n12 +\n" ++ program, 1, action);
 };
 
-let outside_edit = ((text, col, action)) =>
-  CommentExamples.enabled(() => {
-    let before = at(text, 0, col);
-    let after = perform(before, [action]);
-    !String.equal(source(before), source(after))
-    && comments_unchanged(before, after)
-    && survives_save(after);
-  });
+let outside_edit = edit => {
+  let (before, after) = changed(~row=1, edit);
+  comments_unchanged(before, after) && survives_save(after);
+};
 
 /* Editing either half of a pair must give the reading of the new text. */
-let fresh_reading = ((text, col, action)) =>
-  CommentExamples.enabled(() => {
-    let before = at(text, 0, col);
-    let z = perform(before, [action]);
-    let out = source(z);
-    let tokens = z => Test_CommentAgreement.pieces(reading(z));
-    check(bool, "changed text", false, String.equal(text, out));
-    check(list(string), "re-read " ++ out, tokens(parse(out)), tokens(z));
-    survives_save(z);
-  });
+let fresh_reading = edit => {
+  let (_, z) = changed(edit);
+  let out = source(z);
+  let tokens = z => Test_CommentAgreement.pieces(reading(z));
+  check(list(string), "re-read " ++ out, tokens(parse(out)), tokens(z));
+  survives_save(z);
+};
 
 let boundary = {
   open QCheck.Gen;
@@ -550,30 +619,28 @@ let edit_law = (name, gen, property) =>
 
 /* Cmd+/ must do something on the first press and return the exact
    selection, piece ids, folds and renderer choices on the second. */
-let toggles = ((text, _)) =>
-  CommentExamples.enabled(() => {
-    let before = perform(parse(text), [Select(All)]);
-    let hidden = perform(before, [ToggleLineComment]);
-    let shown = perform(hidden, [ToggleLineComment]);
-    !String.equal(source(before), source(hidden))
-    && Zipper.equal(before, shown)
-    || QCheck.Test.fail_reportf(
-         "Toggle twice: %S -> %S -> %S",
-         text,
-         source(hidden),
-         source(shown),
-       );
-  });
+let toggles = ((text, _)) => {
+  let before = perform(parse(text), [Select(All)]);
+  let hidden = perform(before, [ToggleLineComment]);
+  let shown = perform(hidden, [ToggleLineComment]);
+  !String.equal(source(before), source(hidden))
+  && Zipper.equal(before, shown)
+  || QCheck.Test.fail_reportf(
+       "Toggle twice: %S -> %S -> %S",
+       text,
+       source(hidden),
+       source(shown),
+     );
+};
 
 /* Require unchanged meaning, ordered comment tokens, reading on
    reload and idempotence, even for an unfinished block. */
-let formats = ((text, _)) =>
-  CommentExamples.enabled(() => {
-    let before = parse(text);
-    let format = z => perform(z, [Format(Pretty)]);
-    Test_FormatReading.formatting_keeps(format, before)
-    && survives_save(format(before));
-  });
+let formats = ((text, _)) => {
+  let before = parse(text);
+  let format = z => perform(z, [Format(Pretty)]);
+  Test_FormatReading.formatting_keeps(format, before)
+  && survives_save(format(before));
+};
 
 let closings = {
   open QCheck.Gen;
@@ -592,29 +659,38 @@ let closings = {
 
 /* Both the history stack and a literal deletion undo a distant
    close, including the probe renderer and its target. */
-let restores = ((text, paste)) =>
-  CommentExamples.enabled(() => {
-    let erase = back;
-    open Test_Undo;
-    let before = apply(mk_model(), edit(Paste(text)));
-    let after = apply(before, edit(paste ? Paste(")#") : Insert("#")));
-    check(bool, "undo entry", true, undo_len(after) > undo_len(before));
-    check(int, "a live probe", 1, List.length(probes(zipper(before))));
-    check_probes("hidden", [], zipper(after));
-    Test_HistoryLaw.expect("undo close", before, apply(after, undo));
-    let z = perform(zipper(after), paste ? [erase, erase] : [erase]);
-    check(bool, "literal inverse", true, Zipper.equal(zipper(before), z));
-    true;
-  });
+let restores = ((text, paste)) => {
+  let erase = back;
+  open Test_Undo;
+  let before = apply(mk_model(), edit(Paste(text)));
+  let after = apply(before, edit(paste ? Paste(")#") : Insert("#")));
+  check(bool, "undo entry", true, undo_len(after) > undo_len(before));
+  check(int, "a live probe", 1, List.length(probes(zipper(before))));
+  check(
+    bool,
+    "table renderer",
+    true,
+    String.is_substring(
+      source(zipper(before)),
+      ~substring="^^probe_table(1)",
+    ),
+  );
+  let has_fold = m => Option.is_some(Test_TypingOrder.fold_of(zipper(m)));
+  check(bool, "a live fold", true, has_fold(before));
+  check_probes("hidden", [], zipper(after));
+  check(bool, "fold hidden", false, has_fold(after));
+  Test_HistoryLaw.expect("undo close", before, apply(after, undo));
+  let z = perform(zipper(after), paste ? [erase, erase] : [erase]);
+  check(bool, "literal inverse", true, Zipper.equal(zipper(before), z));
+  true;
+};
 
 let tests = (
   "Comment Edits",
   cases
   @ [
     example("Undo across a fold and probe", undo_restores),
-    test_case("Work on the first of 1000 rows", `Slow, () =>
-      CommentExamples.enabled(() => cost(1000))
-    ),
+    test_case("Work on the first of 1000 rows", `Slow, cost),
   ]
   @ QuickAndSlow.law(
       ~quick=4,

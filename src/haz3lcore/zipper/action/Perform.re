@@ -43,8 +43,11 @@ let put_down = (z: Zipper.t, ~root) => {
     | None => false
     };
   let space = d => pad(d, z.relatives) ? " " : "";
+  /* The fallback for a missing shard must also keep the delimiter
+     out of a line comment, even across a zero-width hole. */
+  let before = Option.is_some(Zipper.in_comment(z)) ? "\n" : space(Left);
   let after = space(Right);
-  let keys = Token.to_list(space(Left) ++ token(target) ++ after);
+  let keys = Token.to_list(before ++ token(target) ++ after);
   let* z = Settle.type_text(keys, z, ~root);
   /* A blank inserted before the next word goes after the caret. */
   after == "" ? Some(z) : Zipper.move(Left, z);
@@ -1045,50 +1048,101 @@ let perform =
 let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
   let was = state.zipper;
   let apply = () => perform(~settings, ~statics, ~syntax, ~root, a, state);
-  if (! Language.QuotedText.two_comments^) {
-    apply();
-  } else {
-    switch (a, was.reversal) {
-    | (ToggleLineComment, Some((`Toggle, before))) => Ok(before)
-    | _ =>
-      apply()
-      |> Result.map(~f=(after: Zipper.t) => {
-           let keep = (kind, before) => {
-             ...after,
-             reversal: Some((kind, before)),
-           };
-           let before = {
-             ...was,
-             reversal: None,
-           };
-           switch (a, was.reversal) {
-           | (ToggleLineComment, _) => keep(`Toggle, before)
-           | (Insert(")") | Paste(")"), _) => keep(`Paren, before)
-           | (Insert("#") | Paste("#"), Some((`Paren, _))) =>
-             keep(`Close, was)
-           | (Insert("#") | Paste("#") | Paste(")#") | ApplyCompletion(_), _) =>
-             keep(`Close, before)
-           | (Destruct(_), Some((`Close | `Half, original))) =>
-             let source = z =>
-               Printer.of_zipper(~holes="", ~concave_holes="", z);
-             let written = source(after);
-             if (String.equal(source(original), written)) {
-               original;
-             } else {
-               switch (original.reversal) {
-               | Some((`Paren, z)) when String.equal(source(z), written) => z
-               | _ => keep(`Half, original)
-               };
-             };
-           | (Select(_) | Move(_) | Unselect, Some((`Close, original))) =>
-             keep(`Close, original)
-           | _ when Option.is_none(after.reversal) => after
-           | _ => {
-               ...after,
-               reversal: None,
-             }
-           };
-         })
+  switch (a, was.reversal) {
+  | (ToggleLineComment, Some((`Toggle, before))) => Ok(before)
+  | (Insert("("), Some((`Hash, before))) when was.caret == Inner(0) =>
+    /* The # just took the suffix into a line note. Put down the
+       complete block at that same gap so the released code keeps
+       its holes, targets and renderer settings. */
+    let paired = {
+      open OptUtil.Syntax;
+      let* z =
+        perform(
+          ~settings,
+          ~statics,
+          ~syntax,
+          ~root,
+          Paste("#()#"),
+          {
+            ...state,
+            zipper: before,
+          },
+        )
+        |> Result.ok;
+      let* z = Zipper.move(Left, z);
+      Zipper.neighbor_token(Right, z) == Some("#()#")
+        ? Some({
+            ...z,
+            caret: Inner(1),
+            reversal: None,
+          })
+        : None;
     };
+    switch (paired) {
+    | Some(z) => Ok(z)
+    | None =>
+      apply()
+      |> Result.map(~f=(z: Zipper.t) =>
+           {
+             ...z,
+             reversal: None,
+           }
+         )
+    };
+  | _ =>
+    apply()
+    |> Result.map(~f=(after: Zipper.t) => {
+         let keep = (kind, before) => {
+           ...after,
+           reversal: Some((kind, before)),
+         };
+         let before = {
+           ...was,
+           reversal: None,
+         };
+         switch (a, was.reversal) {
+         | (ToggleLineComment, _) => keep(`Toggle, before)
+         | (Insert(")") | Paste(")"), _) => keep(`Paren, before)
+         | (Insert("#") | Paste("#"), _)
+             when
+               after.caret == Inner(0)
+               && Selection.is_empty(was.selection)
+               && Option.exists(Zipper.caret_token(after), ~f=t =>
+                    Token.is_comment(t) && !Token.is_block(t)
+                  ) =>
+           keep(`Hash, before)
+         | (Insert("#") | Paste("#"), Some((`Paren, _))) =>
+           keep(`Close, was)
+         | (Insert("#") | Paste("#") | Paste(")#") | ApplyCompletion(_), _) =>
+           keep(`Close, before)
+         | (Destruct(_), Some((`Hash | `Close | `Half, original))) =>
+           let source = z =>
+             Printer.of_zipper(~holes="", ~concave_holes="", z);
+           let written = source(after);
+           if (String.equal(source(original), written)) {
+             original;
+           } else {
+             switch (original.reversal) {
+             | Some((`Paren, z)) when String.equal(source(z), written) => z
+             | _
+                 when
+                   String.length(written) == String.length(source(original))
+                   + 1 =>
+               keep(`Half, original)
+             | _ => {
+                 ...after,
+                 reversal: None,
+               }
+             };
+           };
+         | (Select(_) | Move(_) | Unselect, Some((`Close | `Hash, original))) =>
+           keep(`Close, original)
+         | _ when Option.is_none(after.reversal) => after
+         | _ => {
+             ...after,
+             reversal: None,
+           }
+         };
+       })
   };
 };

@@ -40,38 +40,41 @@ let same_pieces = ((text, _)) => {
   let typed = Option.value_exn(Parser.to_segment(text, ~root=Exp));
   let woven = Option.value_exn(FastParse.of_text(text, ~root=Exp));
   List.equal(String.equal, pieces(typed), pieces(woven))
+  && String.equal(Test_FastParse.print_seg(typed), text)
   && String.equal(Test_FastParse.print_seg(woven), text)
+  && String.equal(
+       MarkerParse.seg_to_text(typed),
+       MarkerParse.seg_to_text(woven),
+     )
   || QCheck.Test.fail_reportf("token boundaries or spelling in %S", text);
 };
 
 /* A known boundary must give back each token, even in an incomplete term. */
 let boundaries = () =>
-  CommentExamples.enabled(() =>
-    List.iter(
-      [
-        ["#(a"],
-        ["1", " ", "#(", "\n", "+", "2"],
-        ["1", " ", "#(a)#", " ", "+", "?"],
-        ["1", " ", "# a # b", "\n", "+", "2"],
-        ["#( a #( b", "\n", ")", "#"],
-        ["#( a #( b\n)#)#"],
-        ["#( \"#(\" )#", "\n", "2"],
-        ["#( # note )#", " ", "2", "\n", ")", "#"],
-        ["f", "(", "x", ")", "#note"],
-        ["\"#\"", " ", "#text"],
-      ],
-      ~f=want => {
-        let source = String.concat(want);
-        let typed = Option.value_exn(Parser.to_segment(source, ~root=Exp));
-        Alcotest.(check(list(string)))(source, want, pieces(typed));
-        let code = List.filter(want, ~f=t => !Token.is_secondary(t));
-        Alcotest.(check(list(string)))(
-          source,
-          code,
-          Test_ParserAgreement.tokens_of(source),
-        );
-      },
-    )
+  List.iter(
+    [
+      ["#(a"],
+      ["1", " ", "#(", "\n", "+", "2"],
+      ["1", " ", "#(a)#", " ", "+", "?"],
+      ["1", " ", "# a # b", "\n", "+", "2"],
+      ["#( a #( b", "\n", ")", "#"],
+      ["#( a #( b\n)#)#"],
+      ["#( \"#(\" )#", "\n", "2"],
+      ["#( # note )#", " ", "2", "\n", ")", "#"],
+      ["f", "(", "x", ")", "#note"],
+      ["\"#\"", " ", "#text"],
+    ],
+    ~f=want => {
+      let source = String.concat(want);
+      let typed = Option.value_exn(Parser.to_segment(source, ~root=Exp));
+      Alcotest.(check(list(string)))(source, want, pieces(typed));
+      let code = List.filter(want, ~f=t => !Token.is_secondary(t));
+      Alcotest.(check(list(string)))(
+        source,
+        code,
+        Test_ParserAgreement.tokens_of(source),
+      );
+    },
   );
 
 let tests = (
@@ -83,8 +86,6 @@ let tests = (
       "All readers preserve the code and comment tokens",
       CommentExamples.arb,
       input =>
-      CommentExamples.enabled(() =>
-        same_meaning(input) && same_pieces(input)
-      )
+      same_meaning(input) && same_pieces(input)
     ),
 );

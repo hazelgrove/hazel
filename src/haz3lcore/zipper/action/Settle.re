@@ -413,13 +413,10 @@ let type_text =
                | Some(UnclosedComment(_) | Comment(_))
                    when
                      Option.is_some(Zipper.in_comment(z'))
+                     && !loading
                      && (
-                       ! Language.QuotedText.two_comments^
-                       || !loading
-                       && (
-                         !List.is_empty(snd(z'.relatives.siblings))
-                         || Token.is_comment_delim(c)
-                       )
+                       !List.is_empty(snd(z'.relatives.siblings))
+                       || Token.is_comment_delim(c)
                      ) =>
                  Reassociate.comments(~root, z')
                | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))

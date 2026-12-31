@@ -609,12 +609,14 @@ let retype = (side: Util.Direction.t, text, i, z) =>
     : z
       |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
       |> perform(_, Destruct(Local(side, ByChar)))
-      /* Here we need exactly the removed character. A keyboard #
+      /* Here we need exactly the removed character. Delimiter keys
          can supply a pair or step over an existing close. */
       |> perform(
            _,
-           Char.equal(text.[i], '#')
-             ? Paste("#") : Insert(String.of_char(text.[i])),
+           String.contains(text, '#')
+           && List.mem(['#', '(', ')'], text.[i], ~equal=Char.equal)
+             ? Paste(String.of_char(text.[i]))
+             : Insert(String.of_char(text.[i])),
          );
 
 /* What follows from an edit that raises names the edit, as any other fault. */
@@ -1350,10 +1352,8 @@ let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) =>
 };
 
 let hashes = {
-  /* A cut can leave an odd number of hashes. The keyboard pairs
-     a new opener, so use literal insertion for each standalone
-     hash in a character-by-character entry. Check keyboard pairs
-     independently against the plain field. */
+  /* Enter delimiter characters literally. A keyboard opener
+     supplies its own closer and may step over an existing one. */
   let enter = (entry, z, text) =>
     switch (entry) {
     | Pasted => enter(Pasted, z, text)
@@ -1361,7 +1361,8 @@ let hashes = {
       String.fold(text, ~init=z, ~f=(z, c) =>
         perform(
           z,
-          Char.equal(c, '#') ? Paste("#") : Insert(String.of_char(c)),
+          List.mem(['#', '(', ')'], c, ~equal=Char.equal)
+            ? Paste(String.of_char(c)) : Insert(String.of_char(c)),
         )
       )
     };
@@ -1373,7 +1374,7 @@ let hashes = {
   QuickAndSlow.law(
     ~quick=8,
     ~count=200,
-    "Hashes entered in any order pair as in the text",
+    "Comments entered in any order agree with the text",
     QCheck.make(~print=show_case, gen_case(~size=3, tree)),
     typed_in_any_order(
       ~enter,
@@ -4288,11 +4289,13 @@ let combining_in_text =
     List.iter(
       [
         ("\"e\"", "\"e\xcc\x81xy\"", "\"e\xcc\x81\""),
-        ("#e#", "#e\xcc\x81xy#", "#e\xcc\x81#"),
+        ("#(e)#", "#(e\xcc\x81xy)#", "#(e\xcc\x81)#"),
         ("`e`", "`e\xcc\x81xy`", "`e\xcc\x81`"),
       ],
       ~f=((init_text, after_y, after_bs)) => {
-        let z0 = enter(Typed, Zipper.init(), init_text) |> move_to(2);
+        let z0 =
+          enter(Typed, Zipper.init(), init_text)
+          |> move_to(Token.is_block(init_text) ? 3 : 2);
         let zp = perform(z0, Paste("\xcc\x81x"));
         let z_kbk =
           Settle.type_text(
@@ -4412,7 +4415,7 @@ let agent_expression = {
   | "if" =>
     flag
       ? {|if true then "let if" else ""|}
-      : "# let if # if true then " ++ left ++ " else " ++ right
+      : "#( let if )# if true then " ++ left ++ " else " ++ right
   | _ => left ++ op ++ right
   };
 };
@@ -4842,10 +4845,7 @@ let layout = {
     | ToggleLineComment =>
       let lines = List.take(String.split(text, ~on='\n'), 2);
       String.equal(selected(z), String.concat(~sep="\n", lines))
-      && List.for_all(lines, ~f=s =>
-           String.is_prefix(s, ~prefix="#")
-           && String.is_suffix(s, ~suffix="#")
-         );
+      && List.for_all(lines, ~f=s => String.is_prefix(s, ~prefix="# "));
     | _ => Option.is_none(difference(text, read_whole(text), z))
     };
   };
@@ -4969,7 +4969,7 @@ let range_tests = {
       `Quick,
       () => {
         let z = Test_Editing.parse_zipper("let abcdef§gh¦");
-        let z = perform(z, Paste("#p\n q#\n1"));
+        let z = perform(z, Paste("#(p\n q)#\n1"));
         let line =
           List.nth_exn(
             String.split(print(Zipper.unselect_and_zip(z)), ~on='\n'),
@@ -5005,7 +5005,7 @@ let range_tests = {
       },
     ),
     check("i§f x then y els¦e z", [Insert("{")], "f x then y els"),
-    check("§#a\n #¦", [Insert("{")], "#a\n #"),
+    check("§#(a\n )#¦", [Insert("{")], "#(a\n )#"),
     check("let x §=¦ 1 in x", [Insert("(")], "="),
     check(
       "let§ x =\n  1 in¦\nx",
@@ -5018,23 +5018,17 @@ let range_tests = {
       [ToggleLineComment, ToggleLineComment],
       "1 in\nx",
     ),
-    Alcotest.test_case(
-      "refuse a nested comment across lines",
-      `Quick,
-      () => {
-        let z = Test_Editing.parse_zipper("§let x = \"#\" in\nx¦");
-        switch (Test_Editing.perform_one(ToggleLineComment, z)) {
-        | Error(Cant_destruct) => ()
-        | _ => Alcotest.fail("comment contains a delimiter")
-        };
-      },
+    check(
+      "§let x = \"#\" in\nx¦",
+      [ToggleLineComment],
+      "# let x = \"#\" in\n# x",
     ),
     check(
       "case x§\n| 1 =¦> 2\n| y => 3\nend",
       [ToggleLineComment],
-      "#case x#\n#| 1 => 2#",
+      "# case x\n# | 1 => 2",
     ),
-    check("ab¦c +\n§x", [ToggleLineComment], "#abc +#\n#x#"),
+    check("ab¦c +\n§x", [ToggleLineComment], "# abc +"),
     Alcotest.test_case(
       "wrap a displaced closer, then remove the wrapper",
       `Quick,
@@ -5755,7 +5749,7 @@ let tests = [
         ("if a then (b else c)", Over(Pasted, 13, 13, "+ d ")),
       ),
       edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a\r\nb"))),
-      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #c# b"))),
+      edit_case(`Quick, ("x", Over(Pasted, 0, 0, "a #(c)# b"))),
       edit_case(`Quick, ("ax", Type(1, "\n"))),
       edit_case(`Quick, ("casex || 1 => 2 end", Cut(4, 7))),
       edit_case(`Quick, ("x : M.fun T -> 1", Cut(6, 10))),
@@ -5887,7 +5881,7 @@ let tests = [
             {| [] >= ["b",_]|},
             Insert("\n"),
           );
-          edit(Exp, "let x = 1 in", " 1", Paste("#c#"));
+          edit(Exp, "let x = 1 in", " 1", Paste("#(c)#"));
         },
       ),
       Alcotest.test_case(
@@ -5896,12 +5890,11 @@ let tests = [
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
           let check = (root, text, edits, left, right, comment) => {
-            /* The first quote now belongs to the comment. The selected
-               hash closes it. No additional hash is inserted. */
+            /* Quote the last character of a balanced block. The first
+               quote is raw prose and breaks the closing pair. */
             let actions =
-              Test_Editing.string_to_ltr_actions(text)
-              @ [
-                Action.ToggleLineComment,
+              [
+                Action.Paste("#(" ++ text ++ ")#"),
                 Select(Resize(Local(Left, ByChar))),
                 Insert("\""),
               ]
@@ -5931,27 +5924,8 @@ let tests = [
               ),
             );
           };
-          check(
-            Exp,
-            "f()",
-            [
-              Select(Resize(Line(Left))),
-              Select(Resize(Local(Right, ByToken))),
-              Insert("["),
-              back,
-            ],
-            "#f()\"#[",
-            "]",
-            "#f()\"#",
-          );
-          check(
-            Mod,
-            "(??=of_alfa_typ (? -> 1) end)",
-            [Move(Local(Left, ByChar)), back, Insert("\n")],
-            "#(??=of_alfa_typ (? -> 1) end)\"\n",
-            "\"",
-            "#(??=of_alfa_typ (? -> 1) end)\"",
-          );
+          check(Exp, "f()", [], "#(f())\"#\"", "", "#(f())\"#\"");
+          check(Mod, "1", [back], "#(1)\"#", "", "#(1)\"#");
         },
       ),
       Alcotest.test_case(
@@ -6148,7 +6122,7 @@ let tests = [
           "\"a\"\xcc\x81b\"",
           "`a`\xcc\x81b`",
           "\"a\r\xcc\x81b\" + 1",
-          "#a\r\xcc\x81b# + 1",
+          "#(a\r\xcc\x81b)# + 1",
         ],
       )
     @ [combining_in_text]

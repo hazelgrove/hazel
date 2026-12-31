@@ -317,7 +317,7 @@ let tests = (
           Alcotest.(check(list(string)))("all deletions", [], faults(z));
         };
         check(
-          "#a#l",
+          "#(a)#l",
           [
             Move(End),
             probe,
@@ -325,7 +325,7 @@ let tests = (
             extend(Left, ByToken),
             extend(Right, ByChar),
           ],
-          "a#",
+          "(a)#",
           "#^^probe(l)",
           false,
         );
@@ -337,9 +337,9 @@ let tests = (
           true,
         );
         check(
-          "a#b#3",
+          "a#(b)#3",
           [Move(End), probe, left, left, extend(Left, ByToken)],
-          "#b#",
+          "#(b)#",
           "a^^probe(3)",
           true,
         );
@@ -406,14 +406,14 @@ let tests = (
       `Quick,
       () => {
         let z =
-          Test_Editing.parse_zipper("#ab¦c§#")
+          Test_Editing.parse_zipper("#(ab¦c§)#")
           |> Test_Editing.perform(
                _,
                [Select(Resize(Local(Left, ByToken)))],
              );
         Alcotest.(check(string))(
           "range",
-          "#abc",
+          "#(abc",
           Printer.copied(~shown=false, z).text,
         );
         Alcotest.(check(list(string)))("caret", [], faults(z));

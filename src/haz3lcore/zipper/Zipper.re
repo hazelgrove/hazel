@@ -1228,12 +1228,11 @@ let caret_token = (z: t): option(Token.t) =>
 
 /* Holes at the same column contribute no characters. Look across
    them for a comment edge before deciding what a hash does. */
-let rec beside_comment = (~closed, d, z: t) =>
-  switch (Siblings.neighbor(d, z.relatives.siblings)) {
-  | Some(Secondary({ content: Comment(_), _ })) when closed => Some(z)
-  | Some(p) when !closed && Piece.ends_line(p) => Some(z)
+let rec after_note = (z: t) =>
+  switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+  | Some(p) when Piece.ends_line(p) => Some(z)
   | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
-    Option.bind(move(d, z), ~f=beside_comment(~closed, d))
+    Option.bind(move(Left, z), ~f=after_note)
   | Some(_) /* An actual character intervenes. */
   | None => None
   };
@@ -1242,7 +1241,7 @@ let in_comment = (z: t) =>
   switch (z.caret) {
   | Inner(_) =>
     Option.exists(caret_token(z), ~f=Token.is_comment) ? Some(z) : None
-  | Outer => beside_comment(~closed=false, Left, z)
+  | Outer => after_note(z)
   };
 
 /* Caret (and any selection) within one string or quoted label, where an

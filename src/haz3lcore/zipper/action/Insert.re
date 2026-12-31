@@ -697,15 +697,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     List.map(
       ~f=
         fun
-        /* A wrap that includes the opening hash puts its new closer
-           in code. Close the comment too if no text separates them. */
-        | Piece.Secondary({ id, content: UnclosedComment(text) }) as p
-            when
-              Option.exists(
-                List.find(List.rev(content), ~f=q => !Piece.is_gap(q)),
-                ~f=phys_equal(p),
-              ) =>
-          Piece.mk_secondary(id, text ++ Token.comment_delim)
         | Piece.Tile(t)
             when
               !Tile.is_complete(t)
@@ -739,11 +730,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
         siblings,
     );
   {
+    /* Keep the protective newline outside the selected text. */
+
     ...z,
     caret: Outer,
     selection: Selection.mk(~focus=Right, content),
     relatives: {
-      siblings: ([], []),
+      siblings: ([], Segment.closing_padding(content)),
       ancestors: [(ancestor, outside.siblings), ...outside.ancestors],
     },
   };
@@ -767,7 +760,7 @@ let selected_text = (delim, z) => fst(quote_selection(delim, z));
 /* Check if text is valid for wrapping in the given delimiter.
  * Comments allow linebreaks; strings and labels remain single-line. */
 let wrapped_text = (delim, text) =>
-  Token.is_comment_delim(delim) && Language.QuotedText.two_comments^
+  Token.is_comment_delim(delim)
     ? "#(" ++ text ++ ")#" : delim ++ text ++ delim;
 
 let is_valid_quote_content = (delim: string, text: string): bool =>
@@ -779,8 +772,7 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
     : !String.contains(text, '\n') && !String.contains(text, delim.[0]);
 
 let unsafe_comment_wrap = (z: t) =>
-  Language.QuotedText.two_comments^
-  && !Selection.is_empty(z.selection)
+  !Selection.is_empty(z.selection)
   && !Selection.is_buffer(z.selection)
   && !is_valid_quote_content("#", selected_text("#", z));
 
@@ -825,8 +817,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   let original = z;
   let (text, z) = quote_selection(char, z);
   if (!is_valid_quote_content(char, text)) {
-    Language.QuotedText.two_comments^ && Token.is_comment_delim(char)
-      ? Some(original) : None;
+    Token.is_comment_delim(char) ? Some(original) : None;
   } else {
     /* Delete exactly the selected characters. For a char-level selection
      * this splits the boundary tokens and keeps their exterior, leaving the
@@ -863,7 +854,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* Brackets within an unfinished comment are text, as they would
+/* Brackets within a comment are text, as they would
    be if typed separately. Preserve the two selection endpoints in
    that same secondary, including a selection up to the end of line. */
 let wrap_brackets = (char, z: t, ~root) =>
@@ -880,20 +871,30 @@ let wrap_brackets = (char, z: t, ~root) =>
     let close = List.last_exn(delimiter_label(char));
     let opened = before ++ char;
     let end_ = Token.length(opened ++ body);
-    let wrapped = Piece.mk_secondary(id, opened ++ body ++ close ++ after);
-    /* A combining mark that begins the body is one character with the
-       bracket now, which is selected with it. */
-    let is_joined = end_ < Token.length(opened) + Token.length(body);
-    let start = Token.length(is_joined ? before : opened);
-    {
-      ...z,
-      selection:
-        Selection.mk(
-          ~focus=Right,
-          ~anchor_caret=Inner(start - 1),
-          [wrapped],
-        ),
-      caret: Inner(end_ - 1),
+    /* An inserted bracket can form a raw pair with a neighboring
+       hash. Return any released suffix to the code on the right. */
+    switch (Language.QuotedText.split(opened ++ body ++ close ++ after)) {
+    | [note, ...rest]
+        when Token.is_comment(note) && Token.length(note) > end_ =>
+      let wrapped = Piece.mk_secondary(id, note);
+      let suffix =
+        Zipper.exposed_pieces(Form.exposed_tokens(rest), z, ~root);
+      /* A combining mark that begins the body is one character with the
+         bracket now, which is selected with it. */
+      let is_joined = end_ < Token.length(opened) + Token.length(body);
+      let start = Token.length(is_joined ? before : opened);
+      {
+        ...z,
+        relatives: Relatives.prepend(Right, suffix, z.relatives),
+        selection:
+          Selection.mk(
+            ~focus=Right,
+            ~anchor_caret=Inner(start - 1),
+            [wrapped],
+          ),
+        caret: Inner(end_ - 1),
+      };
+    | _ => z /* A raw close would split the selected text itself. */
     };
   | _ => wrap_balanced(char, z, ~root) /* A selection of code wraps as a form. */
   };
@@ -917,7 +918,7 @@ let closed_comment = t =>
   | None => false
   };
 
-let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
+let go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -929,25 +930,11 @@ let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
     let z =
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
-    let legacy = ! Language.QuotedText.two_comments^;
-    let hash = legacy && keyboard && Token.is_comment_delim(char);
-    let z =
-      if (hash && z.caret == Outer) {
-        let at_close = d => Zipper.beside_comment(~closed=true, d, z);
-        switch (at_close(Right)) {
-        | Some(z) => z
-        | None => Option.value(at_close(Left), ~default=z)
-        };
-      } else {
-        z;
-      };
-    let closes = t =>
-      Token.closing_quote(char, t) || hash && closed_comment(t);
+    let closes = t => Token.closing_quote(char, t);
     switch (z.caret, neighbor_tokens(z)) {
     | (Inner(idx), (_, Some(t)))
         when
           keyboard
-          && !legacy
           && closed_comment(t)
           && Token.is_block(t)
           && (char == ")" || char == "#")
@@ -961,37 +948,25 @@ let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
     | (Inner(0), (_, Some(t)))
         when
           keyboard
-          && !legacy
           && char == "("
           && Token.is_comment(t)
           && !Token.is_block(t) =>
       let* z = insert_inside(~auto_indent, z, "()#", 1, t, ~root);
       let+ z = Zipper.move(Left, z);
       Caret.set(Inner(1), z);
-    | (Outer, (Some("#"), _)) when keyboard && !legacy && char == "(" =>
+    | (Outer, (Some("#"), _)) when keyboard && char == "(" =>
       let* z = replace_shard(Left, "#()#", z, ~root);
       let+ z = Zipper.move(Left, z);
       Caret.set(Inner(1), z);
     | (_, (_, Some(t))) when closes(t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
     | (Outer, (Some(t), _)) when !apart && closes(t) => Some(z)
-    /* Only the keyboard supplies a partner. Inside text, insert literally. */
-    | (Outer | Inner(_), _)
-        when
-          hash
-          && Option.is_none(Zipper.in_comment(z))
-          && !Zipper.within_string_or_label(z) =>
-      let* z =
-        go(~auto_indent, ~apart, ~keyboard=false, char ++ char, z, ~root);
-      let+ z = Zipper.move(Left, z);
-      Caret.set(Inner(0), z);
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =
         /* Only continuation rows take the comment's indentation.
            Enter ends an unfinished comment and returns to code. */
-        if (!legacy
-            && keyboard
+        if (keyboard
             && char == "\n"
             && Token.is_comment(t)
             && !Token.is_block(t)) {
@@ -999,7 +974,7 @@ let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
         } else if (auto_indent
                    && char == "\n"
                    && closed_comment(t)
-                   && (legacy || Token.is_block(t))) {
+                   && Token.is_block(t)) {
           let (prefix, _) = Token.split_nth(t, idx);
           let lines = String.split(prefix, ~on='\n');
           let indent =

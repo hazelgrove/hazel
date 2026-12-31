@@ -1,15 +1,15 @@
-# MODULES #
+# MODULES 
 
-# Separate items inside braces with semicolons. A final `;` #
-# leaves a hole for another item, as in { let x = 1; }. #
-# Module names and parameters on a module may be capitalized. #
-# In a let or fun pattern, use a lowercase name. #
-# Modules are first-class values; their types are signatures. #
+# Separate items inside braces with semicolons. A final `;` 
+# leaves a hole for another item, as in { let x = 1; }. 
+# Module names and parameters on a module may be capitalized. 
+# In a let or fun pattern, use a lowercase name. 
+# Modules are first-class values; their types are signatures. 
 
 
-# A. MODULE CONSTRUCTION AND ACCESS #
+# A. MODULE CONSTRUCTION AND ACCESS 
 
-# 1. Defining and accessing a module #
+# 1. Defining and accessing a module 
 module Geometry = {
   type Point = (Int, Int);
   type Distance = Int;
@@ -21,10 +21,10 @@ module Geometry = {
 let pt : Geometry.Point = (3, 4) in
 let dist : Geometry.Distance = Geometry.manhattan(pt) in
 
-# 2. Empty module #
+# 2. Empty module 
 module Empty = {} in
 
-# 3. Lowercase `let` works too #
+# 3. Lowercase `let` works too 
 let colors = {
   let red = 1;
   let green = 2;
@@ -32,35 +32,35 @@ let colors = {
 } in
 let r = colors.red in
 
-# 4. Later bindings can reference earlier ones #
+# 4. Later bindings can reference earlier ones 
 module Counter = {
   let start = 0;
   let next = start + 1;
   let after = next + 1
 } in
 
-# 5. Shadowing: last binding wins #
+# 5. Shadowing: last binding wins 
 module M = {
   let x = 1;
   let x = "hello"
 } in
 
-# 6. Test assertion inside a module #
+# 6. Test assertion inside a module 
 module M = {
   test 1 + 1 == 2 end;
   let result = 99
 } in
 
-# 6a. Give a module a type and a module that uses it. #
-# The first argument chooses the type of both values in the pair. #
+# 6a. Give a module a type and a module that uses it. 
+# The first argument chooses the type of both values in the pair. 
 type Source(a) = { let value : a } in
 module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
 module One = { let value = 1 } in
 test Twice@<Int>(One).pair == (1, 1) end;
 
-# B. QUALIFIED TYPE ACCESS #
+# B. QUALIFIED TYPE ACCESS 
 
-# 7. Type aliases are accessible via dot notation in types #
+# 7. Type aliases are accessible via dot notation in types 
 module Units = {
   type Meters = Int;
   type Seconds = Int
@@ -68,7 +68,7 @@ module Units = {
 let height : Units.Meters = 170 in
 let duration : Units.Seconds = 60 in
 
-# 8. Nested modules and nested type access #
+# 8. Nested modules and nested type access 
 module Outer = {
   module Inner = {
     type T = Bool;
@@ -77,7 +77,7 @@ module Outer = {
 } in
 let b : Outer.Inner.T = Outer.Inner.value in
 
-# 9. Module aliasing propagates type exports #
+# 9. Module aliasing propagates type exports 
 module Base = {
   type Id = Int
 } in
@@ -88,42 +88,42 @@ module App = {
 let uid : App.Db.Id = 42 in
 let uid2 : App.UserId = uid in
 
-# 10. Variable aliasing propagates type exports too #
+# 10. Variable aliasing propagates type exports too 
 module M = {
   type T = Int
 } in
 let n = M in
 let x : n.T = 5 in
 
-# 10a. Shape exports Circle and Dot along with its sum T. #
+# 10a. Shape exports Circle and Dot along with its sum T. 
 module Shape = { type T = + Circle(Int) + Dot } in
 let s = Shape.Circle(1) in
 
-# 10b. The expected type also tells Hazel where to find a bare Dot. #
+# 10b. The expected type also tells Hazel where to find a bare Dot. 
 let point : Shape.T = Dot in
 
-# 10c. The same names work in patterns. #
+# 10c. The same names work in patterns. 
 let code = case s
   | Shape.Circle(n) => n
   | Shape.Dot => 0
 end in
 
-# 11. Error: nonexistent type member #
+# 11. Error: nonexistent type member 
 module M = {
   type Real = Int
 } in
 let bad : M.Fake = 1 in
 
-# 11a. Error: a type member is not a value #
+# 11a. Error: a type member is not a value 
 let bad2 = M.Real in
 
-# 11b. Error: this module has no type members #
+# 11b. Error: this module has no type members 
 let bad3 : Empty.T = 1 in
 
-# 11c. Error: only modules and tuples have members #
+# 11c. Error: only modules and tuples have members 
 let n = 1 in
 let bad4 = n.x in
 
-# 11d. Error: a value that is not a module cannot start a type path #
+# 11d. Error: a value that is not a module cannot start a type path 
 let bad5 : n.T = 1 in
 ¿

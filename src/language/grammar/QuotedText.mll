@@ -1,6 +1,5 @@
 {
 open Lexing
-let two_comments = ref false
 let block_bytes = ref 0
 }
 
@@ -16,10 +15,7 @@ rule block depth first = parse
 and line = parse
   | [^ '\n' '\r']* { Lexing.lexeme lexbuf }
 
-and legacy = parse
-  | [^ '#']* '#' | [^ '#' '\r' '\n']* { Lexing.lexeme lexbuf }
-
-and body = parse
+and after_hash = parse
   | '(' {
       (* Both readers scan strings. Speculate on a copy of the cursor so
          an unmatched opener never consumes the next line. *)
@@ -33,9 +29,6 @@ and body = parse
       end else ("(" ^ line lexbuf, missing)
     }
   | "" { (line lexbuf, 0) }
-
-and after_hash = parse
-  | "" { if !two_comments then body lexbuf else (legacy lexbuf, 0) }
 
 and next = parse
   | '#' { "#" ^ fst (after_hash lexbuf) }

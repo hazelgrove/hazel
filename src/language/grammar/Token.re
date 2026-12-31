@@ -54,11 +54,7 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     let (body, missing) = QuotedText.after_hash(Lexing.from_string(rest));
     if (!String.equal(rest, body)) {
       None;
-    } else if (missing == 0
-               && (
-                 QuotedText.two_comments^
-                 || String.is_suffix(body, ~suffix=comment_delim)
-               )) {
+    } else if (missing == 0) {
       Some(Comment(t));
     } else {
       Some(UnclosedComment(t));
@@ -68,12 +64,9 @@ let is_block = t => String.is_prefix(t, ~prefix="#(");
 let comment_close = t => {
   let (_, missing) =
     QuotedText.after_hash(Lexing.from_string(String.drop_prefix(t, 1)));
-  QuotedText.two_comments^
-    ? String.concat(List.init(missing, ~f=_ => ")#")) : comment_delim;
+  String.concat(List.init(missing, ~f=_ => ")#"));
 };
-let is_comment_close = t =>
-  QuotedText.two_comments^
-    ? String.is_prefix(t, ~prefix=")#") : is_comment_delim(t);
+let is_comment_close = t => String.is_prefix(t, ~prefix=")#");
 let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);

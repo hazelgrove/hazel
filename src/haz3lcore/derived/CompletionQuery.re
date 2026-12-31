@@ -288,6 +288,7 @@ let padding =
     };
   let before =
     switch (beside(Left, relatives)) {
+    | Some(p) when Piece.ends_line(p) && !Token.is_comment_close(d.text) => "\n"
     | Some(Piece.Secondary(_))
     | None => ""
     | Some(p) =>

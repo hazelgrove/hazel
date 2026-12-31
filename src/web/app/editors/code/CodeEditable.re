@@ -192,7 +192,8 @@ module Update = {
       JsUtil.confirm(
         "The delimiters inside this selection would change where the block ends. Comment whole lines instead (Cmd/Ctrl+/)?",
       )
-        ? perform(ToggleLineComment, model) : Updated.return_quiet(model)
+        ? perform(ToggleLineComment, model)
+        : Updated.raise_invalid_action(model)
     | Perform(action) =>
       /* Rapid input snaps instead of gliding: every qualifying action
          starts a fresh 125ms caret translate, so under key repeat the

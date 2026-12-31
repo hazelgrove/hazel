@@ -3151,6 +3151,22 @@ let prev_content =
 let take_while_secondary = (seg: t): (t, t) =>
   List.split_while(seg, ~f=skip_secondary);
 
+/* A line note at the end of the argument must not absorb the
+   closing delimiter when we print or share it. */
+let closing_padding = (seg: t): t =>
+  switch (List.find(List.rev(seg), ~f=p => !Piece.is_gap(p))) {
+  | Some(p) when Piece.ends_line(p) => [
+      Piece.secondary(Secondary.mk_newline(Id.mk())),
+    ]
+  | _ => []
+  };
+
+let before_close = (seg: t) =>
+  switch (closing_padding(seg)) {
+  | [] => seg
+  | padding => seg @ padding
+  };
+
 let padding_of = (seg: t): (t, t) => {
   let (left, rest) = take_while_secondary(seg);
   let (right, _) = take_while_secondary(List.rev(rest));

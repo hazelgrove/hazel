@@ -120,36 +120,6 @@ module Field = {
     range(s, word(s, Left, r), word(s, Right, l));
   };
 
-  /* In this alphabet hashes occur only as comment delimiters. */
-  let in_comment = (s, i) =>
-    String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
-
-  /* A typed opener supplies a pair. Within an existing pair the
-     same key moves past its end. Inside an unfinished line it
-     writes one character. This depends only on the visible field. */
-  let hash = f => {
-    let (s, i) = (f.text, f.focus);
-    let pair = () => at(replace(f, "##").text, i + 1);
-    if (!in_comment(s, i)) {
-      let closing =
-        i < String.length(s) && s.[i] == '#'
-          ? String.index_from(s, i + 1, '#') : None;
-      switch (closing) {
-      | Some(j) => at(s, j + 1)
-      | None when i > 0 && s.[i - 1] == '#' => f
-      | None => pair()
-      };
-    } else {
-      switch (String.index_from(s, i, '#')) {
-      | Some(j) => at(s, j + 1)
-      | None =>
-        let here =
-          String.prefix(s, i) |> String.split(~on='\n') |> List.last_exn;
-        String.contains(here, '#') ? replace(f, "#") : pair();
-      };
-    };
-  };
-
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -181,10 +151,10 @@ module Field = {
     let (lo, _) = bounds(span);
     if (a == Line(Left)
         && f.anchor == i
-        && String.contains(selected(span), '#')
-        && in_comment(s, lo)) {
-      let kept = replace(span, "#");
-      at(kept.text, s.[lo] == '#' ? lo + 1 : lo);
+        && String.is_prefix(s, ~prefix="#(")
+        && String.is_substring(selected(span), ~substring=")#")) {
+      let kept = replace(span, ")#");
+      at(kept.text, s.[lo] == ')' ? lo + 2 : lo);
     } else {
       replace(span, "");
     };
@@ -242,7 +212,6 @@ module Field = {
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
-      | Edit(Insert("#")) => edit(hash(f))
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -535,8 +504,8 @@ let comment_lines = {
   let* first = oneof_list([" first", "note", " xyz"]);
   let* last = oneof_list(["", "second ", "  "]);
   let* tail = oneof_list([" + 2", " x", " + abc"]);
-  let s = "#" ++ first ++ "\n" ++ last ++ "#" ++ tail;
-  let* enter = oneof_list([[Edit(Paste(s))], type_keys(s)]);
+  let s = "#(" ++ first ++ "\n" ++ last ++ ")#" ++ tail;
+  let enter = [Edit(Paste(s))];
   let+ move = oneof_list([[], [left]]);
   enter @ move @ [Edit(Destruct(Line(Left))), Undo, Redo];
 };
@@ -548,11 +517,14 @@ let erase_hashes = {
   /* A space always has text before it on its line, so clipboard
      dedent and indentation backspace do not change the keystrokes. */
   let* text = CommentExamples.fragments_with(["a ", "\n"]);
-  /* In a pair, Enter copies the comment's column. Insert line
-     breaks literally here to compare against the unindented field. */
+  /* Enter and brackets can add characters. Paste those literally
+     here so we can check an arbitrary fragment against plain text. */
   let keys =
     Token.to_list(text)
-    |> List.map(~f=c => c == "\n" ? Edit(Paste(c)) : Edit(Insert(c)));
+    |> List.map(~f=c =>
+         List.mem(["\n", "(", ")", "#"], c, ~equal=String.equal)
+           ? Edit(Paste(c)) : Edit(Insert(c))
+       );
   let* prefix = oneof_list([keys, [Edit(Paste(text))]]);
   let* n = int_range(1, String.length(text));
   let+ side = bool;
@@ -571,19 +543,19 @@ let inside = {
   let* a = oneof_list(["", "see ", "1 + ", "a"]);
   let* b = oneof_list(["", " b", "x", "123"]);
   let* tail = oneof_list(["", " x", " #c# #d", "\ny", "##2#3#"]);
-  let text = "#" ++ a ++ b ++ "#" ++ tail;
-  let* enter = oneof_list([type_keys(text), [Edit(Paste(text))]]);
+  let* (opening, closing) = oneof_list([("#", ""), ("#(", ")#")]);
+  let text = opening ++ a ++ b ++ closing ++ tail;
+  let enter = [Edit(Paste(text))];
   let* issue = oneof_list(["#", "#3", "#123"]);
   let+ keys = oneof_list([type_keys(issue), [Edit(Paste(issue))]]);
   enter
-  @ [click(at(1 + String.length(a)))]
+  @ [click(at(String.length(opening) + String.length(a)))]
   @ keys
   @ List.init(String.length(issue), ~f=_ => backspace)
   @ [Undo, Redo];
 };
 
-/* The next key obeys the ordinary pairing rule. Pasting a single
-   delimiter is the literal inverse, even at a new comment boundary. */
+/* Erase and restore a single hash at arbitrary comment boundaries. */
 let retype_hash = {
   open QCheck.Gen;
   /* A screen column is a source offset up to the first operand.
@@ -591,7 +563,7 @@ let retype_hash = {
      no corresponding character in the field. Aim at a delimiter in
      the leading comments, with arbitrary fragments to its right. */
   let* pairs =
-    list_size(int_range(0, 3), oneof_list(["##", "#a# ", "#123#"]));
+    list_size(int_range(0, 3), oneof_list(["#()#", "#(a)# ", "#(123)#"]));
   let* partial = oneof_list(["", "#", "# a ", "#123"]);
   let before = String.concat(pairs) ++ partial;
   let* rest = CommentExamples.fragments_with(["a "]);

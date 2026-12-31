@@ -150,8 +150,7 @@ let is_unclosed_comment: t => bool =
 /* A note and a recovered opener both extend up to a hard line break. */
 let ends_line: t => bool =
   fun
-  | Secondary({ content: Comment(text), _ }) =>
-    Language.QuotedText.two_comments^ && !Token.is_block(text)
+  | Secondary({ content: Comment(text), _ }) => !Token.is_block(text)
   | p => is_unclosed_comment(p);
 
 let is_grout: t => bool =
