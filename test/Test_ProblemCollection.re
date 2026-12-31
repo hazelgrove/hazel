@@ -957,6 +957,7 @@ let is_syntax_error_cases = [
             List.filter(problems, ~f=(p: ProblemCollection.problem) =>
               switch (p.source) {
               | FromInfo(Language.Info.InfoTPat(_)) => true
+              /* Only type pattern info can carry the binder diagnostic. Other sources cannot carry a binder mark. */
               | _ => false
               }
             );
