@@ -170,7 +170,8 @@ let keeps_neighbors = (z: Zipper.t, a, after) => {
              ) =>
       QuickAndSlow.reach(neighbors);
       projector_is_kept(pr, after);
-    | _ => true
+    | Some(Base.Projector(_) | Tile(_) | Grout(_) | Secondary(_))
+    | None => true
     };
   let (left, right) = z.relatives.siblings;
   kept(List.last(left), Right) && kept(List.hd(right), Left);

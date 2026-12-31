@@ -20,6 +20,7 @@ let project = (kind, source) => {
         z,
         p,
       )
+    /* Any other piece count or piece kind fails this assertion. */
     | _ => fail("places the requested projector", source)
     }
   | Error(_) => fail("accepts its operand", source)
@@ -48,7 +49,9 @@ let replaced_operand = () => {
         ...wrapper,
         children: [replacement],
       })
-    | _ => Alcotest.fail("expected storage parentheses")
+    | Projector(_)
+    | Grout(_)
+    | Secondary(_) => Alcotest.fail("expected storage parentheses")
     };
   let changed = {
     ...p,
@@ -145,8 +148,8 @@ let rejects_foreign_edits = (z, kind, model, source) => {
   let apply = Test_Editing.perform_from(z);
   let refused = a =>
     switch (apply(Project(a))) {
-    | Error(Cant_project) => true
-    | _ => false
+    | Error(err) => Action.Failure.equal(err, Cant_project)
+    | Ok(_) => false
     };
   refused(SetSyntax(0, kind, Zipper.zip(AtOnce.zipper(source))))
   && refused(SetModel(0, kind, model))
@@ -194,6 +197,7 @@ let matching_csv_edits = () => {
       true,
       keeps_the_operand(rows, after),
     )
+  /* Any other piece count or piece kind fails this assertion. */
   | _ => Alcotest.fail("lost the CSV projector")
   };
 };
@@ -251,7 +255,13 @@ let with_area = (z, p: Base.projector, ~send, text, range, f) => {
   let parent = action => {
     switch (action) {
     | ProjectorBase.SetSyntax(seg) => send(seg)
-    | _ => Alcotest.fail("expected a text edit")
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => Alcotest.fail("expected a text edit")
     };
     Ui_effect.Ignore;
   };
@@ -308,6 +318,7 @@ let edit_area = (z, seg) => {
     Test_Editing.perform(z, [Project(SetSyntax(0, TextArea, seg))]);
   switch (Zipper.zip(edited)) {
   | [Projector(p)] when draws_the_operand(p, view_info(edited, p)) => ()
+  /* Any other piece count or piece kind fails this assertion. */
   | _ => Alcotest.fail("lost the text area")
   };
   PersistentZipper.to_string(edited);
@@ -389,6 +400,7 @@ let before_redraw = rejected => {
   let p =
     switch (Zipper.zip(z)) {
     | [Projector(p)] when ProjectorKind.equal(p.kind, TextArea) => p
+    /* Any other piece count or piece kind fails this assertion. */
     | _ => Alcotest.fail("expected an empty text area")
     };
   let send = seg =>
@@ -426,6 +438,7 @@ let revalidate = () => {
   let only = (seg: Base.segment) =>
     switch (seg) {
     | [Projector(p)] => p
+    /* Any other piece count or piece kind fails this assertion. */
     | _ => Alcotest.fail("expected one projector")
     };
   let outer = only(Zipper.zip(original));
