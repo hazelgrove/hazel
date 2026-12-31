@@ -108,10 +108,6 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
-/* Also report the fixed labels above each written module path in a
-   signature, with the root when it is free. */
-let free_vars_with_paths:
-  (~path: (list(Var.t), option(Var.t)) => unit, t) => list(Var.t);
 
 /* The types stored on constructors, which map_term leaves out. */
 let map_constructor_typ: (Typ.t => Typ.t, t) => t;

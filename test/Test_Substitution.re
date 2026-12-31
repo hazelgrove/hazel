@@ -241,6 +241,22 @@ module Rules = {
     };
   };
 
+  /* Property: in a term without closures, the open names FreeVars finds
+     are those of Exp.free_vars, which statics and the stepper use. */
+  let free_vars_agree = (show, result: Language.Exp.t): unit => {
+    let names = FreeVars.exp(result);
+    let expected = Names.of_list(Language.Exp.free_vars(result));
+    let actual = Names.union(names.vars, names.roots);
+    if (!Names.equal(expected, actual)) {
+      QCheck.Test.fail_reportf(
+        "[free_vars_agree] %s: FreeVars finds {%s}, Exp.free_vars {%s}",
+        show(result),
+        show_names(actual),
+        show_names(expected),
+      );
+    };
+  };
+
   /* Property: substitution renames a binder only when its name is sealed
      beneath it or free in a value inserted beneath it. */
   let renames_only_to_avoid_capture = (show, e, result: Language.Exp.t): bool => {
@@ -387,6 +403,7 @@ module Rules = {
     let result = Substitution.in_exp(env, e);
     no_closures_remain(show, result);
     preserves_free_names(show, env, e, result);
+    free_vars_agree(show, result);
     if (renames_only_to_avoid_capture(show, e, result)) {
       QuickAndSlow.reach(renamed);
     };

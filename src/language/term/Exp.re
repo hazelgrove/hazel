@@ -1057,18 +1057,12 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars_with_paths = (~path, e: t): list(Var.t) => {
+let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
-  let find = (~members=[], bound, x) => {
-    let free =
-      !List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x));
-    if (free) {
+  let find = (bound, x) =>
+    if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
       found := [x, ...found^];
     };
-    if (!List.is_empty(members)) {
-      path(members, Option.some_if(free, x));
-    };
-  };
   let rec f_exp = (bound: Binding.s, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
@@ -1184,34 +1178,30 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
   and f_typ = (bound, _, t) =>
     Typ.map_values(
       ~bind=
-        ((bound, members), x) =>
-          (
-            [
-              {
-                Binding.name: x,
-                id: Id.invalid,
-              },
-              ...bound,
-            ],
-            [x, ...members],
-          ),
+        (bound, x) =>
+          [
+            {
+              Binding.name: x,
+              id: Id.invalid,
+            },
+            ...bound,
+          ],
       ~root=
-        ((bound, members), x) => {
-          find(~members, bound, x);
+        (bound, x) => {
+          find(bound, x);
           x;
         },
       ~expression=
-        ((bound, _), e) => {
+        (bound, e) => {
           go(bound, e);
           e;
         },
-      (bound, []),
+      bound,
       t,
     );
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
-let free_vars = free_vars_with_paths(~path=(_, _) => ());
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
