@@ -613,7 +613,7 @@ let open_failed = () => {
 };
 
 /* A rejected put leaves the transaction free to complete with no writes. */
-let rejected_put = () => {
+let rejected_put = (hidden, ()) => {
   open Js_of_ocaml;
   let db = Js.Unsafe.eval_string("({result: {}})");
   let tx =
@@ -637,6 +637,9 @@ let rejected_put = () => {
       () => {
         HazelDB.kv_save("k", "work");
         fire(db, "onsuccess");
+        if (hidden) {
+          HazelDB.kv_journal(() => HazelDB.kv_save("k", "latest"));
+        };
         fire(Js.Unsafe.get(tx, "request"), "onerror");
         fire(tx, "oncomplete");
         check(
@@ -654,7 +657,9 @@ let rejected_put = () => {
         check(
           option(string),
           "journal kept",
-          Some(HazelDB.journal_entry(~base=None, "work")),
+          Some(
+            HazelDB.journal_entry(~base=None, hidden ? "latest" : "work"),
+          ),
           get_item(HazelDB.journal_prefix ++ "k"),
         );
       },
@@ -666,7 +671,8 @@ let tests = [
   (
     "HazelDB.open",
     [
-      test_case("rejected put", `Quick, rejected_put),
+      test_case("rejected put", `Quick, rejected_put(false)),
+      test_case("rejected after hiding", `Quick, rejected_put(true)),
       test_case("opening fails", `Quick, open_failed),
     ],
   ),

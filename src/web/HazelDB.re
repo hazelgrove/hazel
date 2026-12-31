@@ -286,10 +286,14 @@ let kv_save = (key: string, value: string): unit =>
     let failed = () => {
       pend(key, -1);
       warn(WriteFailed);
-      Option.iter(
-        Util.Maps.StringMap.find(cache^, key),
-        ~f=journal_set(key),
-      );
+      /* A page-leave flush can already hold a newer edit than the cache.
+         A normal save drops that entry before starting its write. */
+      if (!Util.Maps.StringMap.mem(journaled^, key)) {
+        Option.iter(
+          Util.Maps.StringMap.find(cache^, key),
+          ~f=journal_set(key),
+        );
+      };
     };
     with_store(
       ~failed,
