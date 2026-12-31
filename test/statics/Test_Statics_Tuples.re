@@ -1261,29 +1261,26 @@ let tests = (
         );
       },
     ),
-    /* Each lift analyzes the value once, so nesting is linear. */
-    test_case(
-      "Nested lifts take time linear in their depth",
-      `Quick,
-      () => {
-        let depth = 20;
+    /* Each label lifts the same list one level further. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built,
+      ~n=10,
+      ~growth=3,
+      "Nested lifts of a list grow linearly in depth",
+      depth => {
         let typ =
           List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
             "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
           );
         let values =
           String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
-        let start = Stdlib.Sys.time();
-        ignore(
-          statics(
-            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
-          ),
-        );
+        let exp =
+          AtOnce.exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0");
         check(
-          Alcotest.bool,
-          "under 10 s",
-          true,
-          Float.(Stdlib.Sys.time() - start < 10.0),
+          Alcotest.int,
+          "no errors",
+          0,
+          List.length(errors(statics(exp))),
         );
       },
     ),
