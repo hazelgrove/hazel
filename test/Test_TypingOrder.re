@@ -4831,23 +4831,39 @@ let joined_names =
 
 let probe_atom = QCheck.Gen.oneof_list(["x", "abc", "1", "12"]);
 
-/* Close an invocation with equal words on both sides of the old
-   argument's offset, either in the argument itself or after it. */
+/* Close an invocation either at the end of the program (with equal words on
+   both sides of the old argument's offset) or before a surviving suffix token
+   (with or without an existing probe on that suffix). */
+type trigger_paste =
+  | At_end(string, string, string)
+  | Before_suffix(string, string, string, bool);
+
 let gen_trigger_paste = {
   open QCheck.Gen;
   let* atom = probe_atom;
+  let* arg = oneof_list(["y", "foo", "2"]);
   let* inner = bool;
-  let+ fold = bool;
-  let trigger = fold ? "^^fold(" : "^^probe(";
-  if (inner && !fold) {
-    (trigger, atom ++ "+2+3+4+" ++ atom, ")");
+  let* fold = bool;
+  let* before_suffix = bool;
+  let* pin_suffix = bool;
+  let* statics = bool;
+  if (before_suffix) {
+    let trigger = fold ? "^^fold(" : statics ? "^^statics(" : "^^probe(";
+    pure(Before_suffix(trigger, arg, atom, pin_suffix));
   } else {
-    let width = String.length(trigger) - (fold ? 0 : String.length(atom));
-    (
-      trigger,
-      atom,
-      ")+" ++ String.prefix("12345", width - 2) ++ "+" ++ atom,
-    );
+    let trigger = fold ? "^^fold(" : "^^probe(";
+    if (inner && !fold) {
+      pure(At_end(trigger, atom ++ "+2+3+4+" ++ atom, ")"));
+    } else {
+      let width = String.length(trigger) - (fold ? 0 : String.length(atom));
+      pure(
+        At_end(
+          trigger,
+          atom,
+          ")+" ++ String.prefix("12345", width - 2) ++ "+" ++ atom,
+        ),
+      );
+    };
   };
 };
 
@@ -4856,44 +4872,85 @@ let trigger_argument_ids = (old, now) =>
   List.length(old) == List.length(now)
   && List.for_all2_exn(old, now, ~f=pasted_ids);
 
-let closing_trigger = ((trigger, body, s)) => {
-  let before = trigger ++ body;
-  let z = enter(Typed, Zipper.init(), before);
-  let old = reading(Zipper.zip(z));
-  let argument =
-    List.filter(old.tokens, ~f=t => t.at >= String.length(trigger));
-  if (!String.equal(old.text, before) || List.is_empty(argument)) {
-    QCheck.Test.fail_reportf("trigger setup: %S", old.text);
-  };
-  let after = paste_at(z, s);
-  let saved = MarkerParse.to_text(after);
-  let seg = Zipper.zip(after);
-  check_ids(seg);
-  let now =
-    switch (fold_of(after), after.refractors.manuals) {
-    | (Some({ kind: Fold, syntax, _ }), []) => Piece.unparenthesize(syntax)
-    | (None, [_]) => seg
-    | _ => QCheck.Test.fail_reportf("trigger did not expand: %S", saved)
+let closing_trigger =
+  fun
+  | At_end(trigger, body, s) => {
+      let before = trigger ++ body;
+      let z = enter(Typed, Zipper.init(), before);
+      let old = reading(Zipper.zip(z));
+      let argument =
+        List.filter(old.tokens, ~f=t => t.at >= String.length(trigger));
+      if (!String.equal(old.text, before) || List.is_empty(argument)) {
+        QCheck.Test.fail_reportf("trigger setup: %S", old.text);
+      };
+      let after = paste_at(z, s);
+      let saved = MarkerParse.to_text(after);
+      let seg = Zipper.zip(after);
+      check_ids(seg);
+      let now =
+        switch (fold_of(after), after.refractors.manuals) {
+        | (Some({ kind: Fold, syntax, _ }), []) =>
+          Piece.unparenthesize(syntax)
+        | (None, [_]) => seg
+        | _ => QCheck.Test.fail_reportf("trigger did not expand: %S", saved)
+        };
+      String.equal(saved, before ++ s)
+      && trigger_argument_ids(
+           argument,
+           List.take(reading(now).tokens, List.length(argument)),
+         )
+      || QCheck.Test.fail_reportf(
+           "closing_trigger: expected %S, got %S",
+           before ++ s,
+           saved,
+         );
+    }
+  | Before_suffix(trigger, arg, suffix, pin_suffix) => {
+      let before = trigger ++ suffix;
+      let z =
+        move_to(
+          String.length(trigger),
+          enter(Typed, Zipper.init(), before),
+        );
+      let suffix_tok = List.last_exn(reading(Zipper.zip(z)).tokens);
+      let z = pin_suffix ? Zipper.add_manual(suffix_tok.tile, Probe, z) : z;
+      let paste = arg ++ ")+";
+      let after = paste_at(z, paste);
+      let saved = MarkerParse.to_text(after);
+      let seg = Zipper.zip(after);
+      check_ids(seg);
+      let now_suffix = List.last_exn(reading(seg).tokens);
+      let expected_suffix = pin_suffix ? "^^probe(" ++ suffix ++ ")" : suffix;
+      let expected = trigger ++ arg ++ ")+" ++ expected_suffix;
+      String.equal(saved, expected)
+      && Id.equal(suffix_tok.tile, now_suffix.tile)
+      && Bool.equal(pin_suffix, Zipper.has_manual(after, suffix_tok.tile))
+      || QCheck.Test.fail_reportf(
+           "closing_trigger: expected %S, got %S",
+           expected,
+           saved,
+         );
     };
-  String.equal(saved, before ++ s)
-  && trigger_argument_ids(
-       argument,
-       List.take(reading(now).tokens, List.length(argument)),
-     )
-  || QCheck.Test.fail_reportf(
-       "closing_trigger: expected %S, got %S",
-       before ++ s,
-       saved,
-     );
-};
 
 let trigger_pastes =
   QuickAndSlow.law(
-    ~quick=4,
-    ~count=60,
+    ~quick=8,
+    ~count=80,
     "closing a trigger preserves the original argument and probe owner",
-    QCheck.make(gen_trigger_paste, ~print=((trigger, body, s)) =>
-      Printf.sprintf("paste %S after %S", s, trigger ++ body)
+    QCheck.make(
+      gen_trigger_paste,
+      ~print=
+        fun
+        | At_end(trigger, body, s) =>
+          Printf.sprintf("paste %S after %S", s, trigger ++ body)
+        | Before_suffix(trigger, arg, suffix, pin) =>
+          Printf.sprintf(
+            "paste %S before %s%S in %S",
+            arg ++ ")+",
+            pin ? "probed " : "",
+            suffix,
+            trigger ++ suffix,
+          ),
     ),
     closing_trigger,
   );
