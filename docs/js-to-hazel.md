@@ -219,13 +219,16 @@ lines.set(child, {stroke,hit});
 hit.dataset.pick = target;
 ```
 
-**After** — `Svg.connector` keeps both paths in a labeled tuple. The
-`child` identifies the end of the animated curve. `Pick(e.target)` names
-the branch a click selects. Those IDs can differ.
+**After** — `Svg.connector` keeps both paths in a labeled tuple.
+`Svg.names(g.id)(false)` supplies the animation keys for the two paths.
+`Pick(e.target)` names the branch a click selects. Both halves of a
+branch can move independently and still select the same branch.
 
 ```hazel
+type Connector = (stroke = Element, hit = Element);
+type Edge = (target = String, color = String, hit_width = Int);
 let connector = fun e : Edge ->
-  ((child = e.child, stroke = shape(Path, [Fill("none"), Stroke(e.color)]),
+  ((stroke = shape(Path, [Fill("none"), Stroke(e.color)]),
     hit = shape(Path, [Fill("none"), Stroke("transparent"), StrokeWidth(float_of_int(e.hit_width)),
       Pick(e.target), ValueTag(e.target)])) : Connector)
 ```
@@ -1200,6 +1203,15 @@ message observed before the result changes. Check `requests` and
 interval from `send` to `lastMessage` includes queueing, transfer and
 main-thread delays. It does not measure evaluator CPU time.
 
+For startup, time fresh contexts on alternating builds after compilation
+finishes. Check the work before the panel mounts. On Tree the JIT spent
+time checking the same shared type annotations for holes. A successful
+check can be reused by immutable object identity after checking every
+child. Keep a nested hole as a regression case. The browser profile also
+showed exceptions on common paths such as formatting a float without an
+exponent. Look for these costs in the editor even when the scene draws
+quickly.
+
 When the handler is fast but the next frame is late, profile the main
 thread between those events. For Tree, even clearing a nonexistent
 completion could invalidate syntax. Matching probe selectors against the
@@ -1237,6 +1249,20 @@ A decoded program cache still lets a full program cross the worker boundary
 on every click. Inspect the requests after the first one. For an unchanged
 single cell, the client and worker can agree on the previous request ID and
 send only the new store and request metadata. Require identical elaboration
-and probe information, and start with an empty evaluation cache. Send a full
-request after an edit, a new worker, or a change of batch. Test all of these
-with a query whose answer changes on every write.
+and probe information. Send a full request after an edit, a new worker,
+or a change of batch. Test all of these with a query whose answer changes
+on every write.
+
+A store refresh can reuse pure work in the worker. Keep the last completed
+cache for one cell that queried the store. A read marks the enclosing
+computations as dependent even through a function call or when the key
+is missing and the reference supplies its initial value. Rerun those
+computations and their dependent bindings. A useful regression test starts
+with a missing key, writes two different values, then removes the key.
+Check the live result and a test whose pass status depends on the value.
+
+Measure the cost of reuse too. On Tree, copying every nested cache entry
+walked the bodies of large functions on each click. For cheap store
+refreshes the worker keeps the reused roots and skips that walk. An edit
+still takes the normal source path. Keep tests and probes in the stream
+even for expressions that cannot be reused.

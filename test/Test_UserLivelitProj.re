@@ -1702,6 +1702,22 @@ let jit_tests = {
   };
   [
     test_case(
+      "a failed nested type check is never memoized as a success",
+      `Quick,
+      () => {
+        let hole = Typ.fresh(Unknown(Hole(EmptyHole)));
+        let annotation = Typ.fresh(List(Typ.fresh(List(hole))));
+        let term = Exp.fresh(Asc(P.parse_exp("[[1]]"), annotation));
+        for (_attempt in 1 to 2) {
+          switch (HazelJit.try_compile(~env=Builtins.env_init, term)) {
+          | Error(reason) =>
+            check(string, "fallback reason", "a type hole", reason)
+          | Ok(_) => fail("compiled an annotation with a hole")
+          };
+        };
+      },
+    ),
+    test_case(
       "a click that only modifies foreign data sends no syntax edit",
       `Quick,
       () =>

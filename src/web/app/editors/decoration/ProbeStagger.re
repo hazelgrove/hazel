@@ -165,9 +165,15 @@ let solve_container =
 };
 
 let update = (~font_metrics: FontMetrics.t): unit => {
-  let containers =
-    Dom_html.document##querySelectorAll(Js.string(".code-container"));
-  for (i in 0 to containers##.length - 1) {
-    Js.Opt.iter(containers##item(i), solve_container(~font_metrics));
+  /* A live collection can answer the common empty case without
+     matching selectors throughout every editor on each frame. The
+     solver changes positions only, so membership stays fixed. */
+  let doc = Dom_html.document;
+  if (doc##getElementsByClassName(Js.string("offside-wrapper"))##.length > 0) {
+    let containers =
+      doc##getElementsByClassName(Js.string("code-container"));
+    for (i in 0 to containers##.length - 1) {
+      Js.Opt.iter(containers##item(i), solve_container(~font_metrics));
+    };
   };
 };

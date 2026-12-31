@@ -341,6 +341,26 @@ let model_at =
     pr.model;
   };
 
+/* Repeated writes to a foreign store keep the same immutable zipper.
+   Remember its last successful lookup. A change of model or syntax
+   makes a new zipper, even before the next syntax calculation. */
+let livelit_model_matches = {
+  module Table = Language.ObjectTable;
+  let last: Table.t(Zipper.t, (Id.t, string)) = Table.create();
+  (z, id, expected) =>
+    switch (Table.find(last, z)) {
+    | Some((key, model)) when Id.equal(key, id) =>
+      String.equal(model, expected)
+    | _ =>
+      switch (Segment.find_ctx(Zipper.unselect_and_zip(z), id)) {
+      | Some((_, _, Projector(pr))) =>
+        Table.set(last, z, (id, pr.model));
+        String.equal(pr.model, expected);
+      | _ => false
+      }
+    };
+};
+
 let rec go =
         (
           term_data: TermData.t,
@@ -597,12 +617,7 @@ let rec go =
     | Some(id)
         when
           switch (kind) {
-          | Livelit =>
-            switch (Segment.find_ctx(Zipper.unselect_and_zip(z), id)) {
-            | Some((_, _, Projector(pr))) =>
-              String.equal(pr.model, new_model)
-            | _ => false
-            }
+          | Livelit => livelit_model_matches(z, id, new_model)
           | _ => false
           } =>
       Ok(z)
