@@ -527,6 +527,11 @@ let free_vars_of_ended = (entry): list(TyVar.t) =>
 let (substitution_vars, _) = names_by(~in_arguments=true, ());
 let (mentioned_vars_in_all, mentioned_vars_in_known) =
   names_by(~in_names=true, ());
+let mentioned_vars_in_parts = parts =>
+  mentioned_vars_in_known({
+    at: None,
+    parts,
+  });
 let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
   unbound(~bound, mentioned_vars_in_all(ty));
 
