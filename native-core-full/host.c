@@ -1,0 +1,85 @@
+#include <JavaScriptCore/JavaScript.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <caml/alloc.h>
+#include <caml/fail.h>
+#include <caml/memory.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static JSGlobalContextRef ctx;
+static JSObjectRef handle;
+
+CAMLprim value hazel_strings_init(value program) {
+  CAMLparam1(program);
+  ctx = JSGlobalContextCreate(NULL);
+  JSStringRef code = JSStringCreateWithUTF8CString(String_val(program));
+  JSValueRef error = NULL;
+  JSValueRef fn = JSEvaluateScript(ctx, code, NULL, NULL, 1, &error);
+  JSStringRelease(code);
+  if (error || !fn) caml_failwith("JavaScriptCore initialization");
+  handle = JSValueToObject(ctx, fn, NULL);
+  JSValueProtect(ctx, handle);
+  CAMLreturn(Val_unit);
+}
+
+/* Preserve embedded zeroes in both directions. */
+static JSValueRef argument(value s) {
+  CFStringRef cf = CFStringCreateWithBytes(NULL, Bytes_val(s),
+      caml_string_length(s), kCFStringEncodingUTF8, false);
+  if (!cf) caml_failwith("expected UTF-8 in JavaScriptCore adapter");
+  JSStringRef js = JSStringCreateWithCFString(cf);
+  CFRelease(cf);
+  JSValueRef v = JSValueMakeString(ctx, js);
+  JSStringRelease(js);
+  return v;
+}
+
+CAMLprim value hazel_string_call(value op, value x, value y, value z) {
+  CAMLparam4(op,x,y,z);
+  CAMLlocal1(result);
+  JSValueRef args[] = {argument(op),argument(x),argument(y),argument(z)};
+  JSValueRef error = NULL;
+  JSValueRef v = JSObjectCallAsFunction(ctx, handle, NULL, 4, args, &error);
+  if (error || !v) caml_failwith("JavaScriptCore operation failed");
+  JSStringRef s = JSValueToStringCopy(ctx,v,NULL);
+  size_t size = JSStringGetMaximumUTF8CStringSize(s);
+  char *buf = malloc(size);
+  if (!buf) caml_raise_out_of_memory();
+  size_t bytes = JSStringGetUTF8CString(s,buf,size);
+  JSStringRelease(s);
+  if (!bytes) {
+    free(buf);
+    caml_failwith("JavaScriptCore UTF-8 conversion");
+  }
+  result = caml_alloc_initialized_string(bytes-1,buf);
+  free(buf);
+  CAMLreturn(result);
+}
+
+/* Libraries with both views and models register browser globals at link
+   startup. Count these reads. Once the runner starts, a browser operation
+   aborts the experiment, even if a test catches all OCaml exceptions. */
+static int started, registrations;
+CAMLprim value hazel_no_browser(value unit) {
+  fprintf(stderr, "Browser primitives at module initialization: %d\n", registrations);
+  started = 1;
+  return Val_unit;
+}
+#define REGISTER(name) CAMLprim value name(value ignored, ...) { \
+  if (started) { fprintf(stderr, "UNSUPPORTED %s\n", #name); exit(87); } \
+  registrations++; return Val_unit; }
+REGISTER(caml_pure_js_expr)
+REGISTER(caml_js_expr)
+REGISTER(caml_js_get)
+REGISTER(caml_js_set)
+REGISTER(caml_js_eval_string)
+REGISTER(caml_js_new)
+REGISTER(caml_js_fun_call)
+REGISTER(caml_js_meth_call)
+REGISTER(caml_js_object)
+REGISTER(caml_jsstring_of_string)
+REGISTER(caml_js_from_bool)
+REGISTER(caml_js_from_float)
+REGISTER(caml_js_wrap_callback)
+REGISTER(caml_js_wrap_callback_strict)
+REGISTER(caml_js_wrap_callback_unsafe)

@@ -1,0 +1,59 @@
+(* Platform operations go to macOS JavaScriptCore. The script is constant.
+   User text and patterns are always values. No browser or Node process. *)
+external init : string -> unit = "hazel_strings_init"
+external call : string -> string -> string -> string -> string = "hazel_string_call"
+external guard : unit -> unit = "hazel_no_browser"
+
+let () = init {|
+(() => {
+  const segment = new Intl.Segmenter(undefined, {granularity:"grapheme"});
+  const fixed = new Map();
+  function compile(pattern,flags) {
+    try {return new RegExp(pattern, flags+"u")}
+    catch (e) {return new RegExp(pattern, flags)}
+  }
+  function predicate(pattern) {
+    if (!fixed.has(pattern)) fixed.set(pattern, compile(pattern,""));
+    return fixed.get(pattern)
+  }
+  return function(op, x, y, z) {
+    switch(op) {
+      case "test": return predicate(x).test(y);
+      case "clusters": return JSON.stringify(Array.from(segment.segment(x), r => r.segment));
+      case "upper": return x.toUpperCase();
+      case "lower": return x.toLowerCase();
+      case "trim": return x.trim();
+      case "length": return x.length;
+      case "normalize": return x.normalize("NFC");
+      case "encode": return encodeURIComponent(x);
+      case "decode": return decodeURIComponent(x);
+      case "split": return JSON.stringify(x.split(y));
+      case "reject":
+        try {new RegExp(x,y); return false} catch(e) {
+          if(e instanceof SyntaxError) return true;
+          throw e
+        }
+      default: {
+        let p;
+        try {p=compile(x,"g")} catch(e) {
+          if(e instanceof SyntaxError) return "";
+          throw e
+        }
+        if (op==="matches") return "+"+p.test(y);
+        if (op==="replace") return "+"+y.replace(p,()=>z);
+        if (op!=="search") throw Error(op);
+        p.lastIndex=Number(z);
+        return "+"+(p.exec(y)?.index ?? -1)
+      }
+    }
+  }
+})()
+|}
+
+let unary op s = call op s "" ""
+let strings s =
+  Yojson.Safe.Util.(to_list (Yojson.Safe.from_string s) |> List.map ~f:to_string)
+let regex op pattern text arg =
+  match call op pattern text arg with
+  | "" -> None
+  | s -> Some (String.drop_prefix s 1)

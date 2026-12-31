@@ -1,0 +1,23 @@
+(* Each instantiation of the public table type pins one key type. Store
+   opaque keys, never cast them back. All keys are immutable OCaml blocks. *)
+module E = Stdlib.Ephemeron.K1.Make(struct
+  type t = Stdlib.Obj.t
+  let equal = phys_equal
+  let hash = Stdlib.Hashtbl.hash_param 12 48
+end)
+
+type ('key, 'v) t = 'v E.t Lazy.t
+let create () = lazy (E.create 64)
+let clear t = if Lazy.is_val t then E.clear (Lazy.force t)
+let find t k = E.find_opt (Lazy.force t) (Stdlib.Obj.repr k)
+let set t k v = E.replace (Lazy.force t) (Stdlib.Obj.repr k) v
+
+let lookup t k compute =
+  if Stdlib.Obj.is_int (Stdlib.Obj.repr k) then compute ()
+  else
+    match find t k with
+    | Some v -> v
+    | None ->
+        let v = compute () in
+        set t k v;
+        v
