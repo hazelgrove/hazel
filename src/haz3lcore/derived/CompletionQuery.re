@@ -385,7 +385,8 @@ let padding =
         /* In `) )` the first closer need not be the partner. */
         switch (d.of_shard) {
         | Some((id, 0)) when Id.equal(id, Piece.id(p)) => " "
-        | _ => ""
+        | Some(_)
+        | None => ""
         }
       | Some(t) => SpaceNormalize.needs_space(d.text, t) || word ? " " : ""
       | None => word ? " " : ""
