@@ -42,6 +42,8 @@ let branches:
 let under: (t, list(TPat.t), list(TPat.t)) => unit;
 let close: (t, t) => unit;
 let export_type: (t, t, Ctx.t, Typ.t) => Typ.t;
+/* Reading a missing definition is independent of inserting arguments. */
+let instance: (t, Ctx.t, Exp.t, Typ.t) => option(Typ.t);
 let instantiate:
   (
     t,

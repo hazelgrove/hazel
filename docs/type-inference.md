@@ -78,8 +78,10 @@ A bare polymorphic definition keeps its quantifiers. In
 `let n = None in ((n : Option(Int)), (n : Option(Bool)))` each use
 gets a fresh argument. Writing `None@<?>` in a local binding shares one
 argument. The special case of an expression hole as the entire definition
-of an unannotated variable gives each use an instance. The hole gets the
-common shape of its uses, sharing repeated differences. For the two uses
+of an unannotated variable gives each use an instance. This includes
+the name in `n@<Bool>` and `n.a`, where implicit type application is
+suppressed. The hole gets the common shape of its uses, sharing
+repeated differences. For the two uses
 above that shape is `Option(a)`. If the uses demand `Int` and `String`
 the common shape would be a bare variable. Report the conflict there.
 

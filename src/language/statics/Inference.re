@@ -674,10 +674,7 @@ let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => 
          )) {
     t.unit_.literals = Id.Set.add(t.unit_.literals, Exp.rep_id(e));
   };
-  switch (instance(t, ctx, e, syn)) {
-  | Some(ty) => Some(([], ty))
-  | None => implicit(t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch)
-  };
+  implicit(t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch);
 };
 /* The outermost application has the id of the expression, so that a probe there
    sees the instance. What is inserted has an implicit id at its type arguments,

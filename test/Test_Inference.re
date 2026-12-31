@@ -790,6 +790,56 @@ let replacement = d => {
   List.is_empty(errors("None")) && List.is_empty(errors("?"));
 };
 
+/* Use a definition directly and under a type application or a
+   selection. Vary which occurrence is first and which is wrapped. */
+let mixed_uses = {
+  let gen = rs => {
+    module Gen = QCheck.Gen;
+    let d = QCheck.gen(demands, rs);
+    let name = Gen.bool(rs) ? "(n)" : "n";
+    let (def, use, head) =
+      if (Gen.bool(rs)) {
+        (
+          "None",
+          "(n : Option(" ++ List.hd_exn(d.types) ++ "))",
+          name ++ "@<" ++ List.nth_exn(d.types, 1) ++ ">",
+        );
+      } else {
+        let a = List.hd_exn(d.values);
+        let b = List.nth_exn(d.values, 1);
+        let label = Gen.bool(rs) ? ".a" : ".b";
+        (
+          "(a=" ++ a ++ ",b=" ++ b ++ ")",
+          "[n,(" ++ a ++ "," ++ b ++ ")]",
+          name ++ label,
+        );
+      };
+    let (x, y) = Gen.bool(rs) ? (head, use) : (use, head);
+    (def, "(" ++ x ++ "," ++ y ++ ")");
+  };
+  QCheck.make(gen, ~print=((def, body)) =>
+    "let n=" ++ def ++ " in " ++ body
+  );
+};
+
+/* Replacing the definition keeps every use free of errors, including
+   the head of an explicit type application or a projection. */
+let replacing_mixed = ((def, body)) => {
+  let succeeds = term => {
+    let (m, _, _) = observe("fun () -> let n=" ++ term ++ " in " ++ body);
+    switch (messages(m)) {
+    | [] => true
+    | errors =>
+      QCheck.Test.fail_reportf(
+        "%s: %s",
+        term,
+        String.concat(errors, ~sep=", "),
+      )
+    };
+  };
+  succeeds(def) && succeeds("?");
+};
+
 /* Replacing a polymorphic definition preserves the common product
    head even when its instances recur by different names. */
 let recursive_instances = d => {
@@ -1656,6 +1706,23 @@ let tests = (
   @ law("captured argument", captured_argument)
   @ law(~quick=1, "member scope", member_scope)
   @ law("replacement", replacement)
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "replacement at mixed uses",
+      mixed_uses,
+      replacing_mixed,
+    )
+  @ List.map(
+      [
+        ("None", "((n:Option(Int)),n@<Bool>)"),
+        ("(a=1,b=2)", "([n,(1,2)],n.a)"),
+      ],
+      ~f=((_, body) as sample) =>
+      test_case("replace before " ++ body, `Quick, () =>
+        check(bool, body, true, replacing_mixed(sample))
+      )
+    )
   @ law(
       ~quick=1,
       "common product of recursive instances",

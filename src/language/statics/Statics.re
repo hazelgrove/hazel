@@ -269,6 +269,11 @@ type application =
   | Direct(Typ.t)
   | Deferred(Typ.t);
 
+/* An explicit application accepts a head of any arity. For a
+   missing definition its fresh instance is the result of this use. */
+let type_application_head = body =>
+  Poly(EmptyHole |> TPat.fresh, body) |> Typ.temp;
+
 let directly_applied =
   fun
   | TypeArgument(_)
@@ -1095,52 +1100,73 @@ and uexp_to_info_map_core =
           casts,
         )
       | TypeArgument(_)
-      | BeforeDot => (program_term, elab_syn_ty, syn_ty, met, casts)
+      | BeforeDot
       | Direct(_)
       | Deferred(_)
       | Unapplied =>
-        let constructor =
-          switch (cls) {
-          | Cls.Exp(Constructor) => true
-          /* Capitalized variables have already been distinguished here. */
-          | _ => false
-          };
         switch (
-          Inference.instantiate(
-            inference,
-            ctx,
-            user_term,
-            ~applied=directly_applied(ap_head),
-            ~constructor,
-            ~ana,
-            ~syn=elab_syn_ty,
-            ~mismatch=Option.is_none(met),
-          )
+          Inference.instance(inference, ctx, user_term, elab_syn_ty),
+          ap_head,
         ) {
-        | None => (program_term, elab_syn_ty, syn_ty, met, casts)
-        | Some(([], ty)) =>
+        | (Some(ty), head) =>
+          let ty =
+            switch (head) {
+            | TypeArgument(_) => type_application_head(ty)
+            | BeforeDot
+            | Direct(_)
+            | Deferred(_)
+            | Unapplied => ty
+            };
           let cast = d =>
             add_cast(ascribe(ctx, Some(ty), _, elab_syn_ty), d, casts(d));
           (program_term, ty, ty, Typ.meet(ctx, ana, ty), cast);
-        | Some((groups, ty)) =>
-          let args =
-            List.map(
-              groups,
-              ~f=
-                List.map(~f=arg =>
-                  Kinding.erase_kind_errors(ctx, arg)
-                  |> embedded_typ(ctx)
-                  |> Typ.all_ids_temp
-                ),
-            );
-          (
-            Inference.apply(~user_term, program_term, args),
-            ty,
-            ty,
-            Typ.meet(ctx, ana, ty),
+        | (None, TypeArgument(_) | BeforeDot) => (
+            program_term,
+            elab_syn_ty,
+            syn_ty,
+            met,
             casts,
-          );
-        };
+          )
+        | (None, Direct(_) | Deferred(_) | Unapplied) =>
+          let constructor =
+            switch (cls) {
+            | Cls.Exp(Constructor) => true
+            /* Capitalized variables have already been distinguished here. */
+            | _ => false
+            };
+          switch (
+            Inference.instantiate(
+              inference,
+              ctx,
+              user_term,
+              ~applied=directly_applied(ap_head),
+              ~constructor,
+              ~ana,
+              ~syn=elab_syn_ty,
+              ~mismatch=Option.is_none(met),
+            )
+          ) {
+          | None => (program_term, elab_syn_ty, syn_ty, met, casts)
+          | Some((groups, ty)) =>
+            let args =
+              List.map(
+                groups,
+                ~f=
+                  List.map(~f=arg =>
+                    Kinding.erase_kind_errors(ctx, arg)
+                    |> embedded_typ(ctx)
+                    |> Typ.all_ids_temp
+                  ),
+              );
+            (
+              Inference.apply(~user_term, program_term, args),
+              ty,
+              ty,
+              Typ.meet(ctx, ana, ty),
+              casts,
+            );
+          };
+        }
       };
     if (Inference.active(inference)
         && List.is_empty(marks)
@@ -4155,7 +4181,7 @@ and uexp_to_info_map_core =
         };
       }
     | TypAp(fn, utyp) =>
-      let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
+      let typfn_ana = type_application_head(syn);
       let (fn, fn_elab, m) =
         go(
           ~ana=typfn_ana,
