@@ -419,6 +419,71 @@ let test_incomplete_extension = () => {
   );
 };
 
+/* Filling an annotation must still leave exactly the required body context. */
+let test_blank_annotation = () => {
+  let step = (rule, conclusion, definition, context, expected) => {
+    let concl = parse_jdmt(~holes=true, "[] |- " ++ conclusion ++ " => Num");
+    let prems = [
+      jdmt("[] |- " ++ definition),
+      jdmt(context ++ " |- x => Num"),
+    ];
+    let result = RuleVerify.verify(RuleSpec.of_spec(rule), (concl, prems));
+    check(bool, conclusion ++ context, true, grade(result) == expected);
+  };
+  let pair =
+    step(
+      S_LetPair,
+      "let (x : , y) = (1, True) in x",
+      "(1, True) => Num * Bool",
+    );
+  pair("[(x : Num), (y : Bool)]", `Partial);
+  pair("[(z : Num), (y : Bool)]", `Wrong);
+  let single = step(S_Let, "(let (x : ) = 1 in x)", "1 => Num");
+  single("[x : Num]", `Partial);
+  single("[y : Num]", `Wrong);
+};
+
+/* A missing outer key may name the binder or survive as a different key. */
+let test_shadowing = () => {
+  let step = (key, body, expected) => {
+    let premise = text =>
+      parse_jdmt(
+        ~holes=String.is_empty(key),
+        "[" ++ key ++ " : Bool] |- " ++ text,
+      );
+    let result =
+      RuleVerify.verify(
+        RuleSpec.of_spec(T_Let),
+        (
+          premise("(let x = 1 in x) : Num"),
+          [premise("1 : Num"), jdmt(body ++ " |- x : Num")],
+        ),
+      );
+    check(bool, key ++ body, true, grade(result) == expected);
+  };
+  step("x", "[x : Num]", `Full);
+  step("y", "[x : Num]", `Wrong);
+  step("", "[x : Num]", `Partial);
+  step("", "[(y : Bool), (x : Num)]", `Partial);
+  step("", "[(x : Bool), (x : Num)]", `Wrong);
+  step("", "[y : Num]", `Wrong);
+  /* Adding a proposition with no binding key cannot erase A. */
+  let e = Drv.Exp.fresh;
+  let concl =
+    e(
+      Entail(
+        e(Ctx([e(Var("A"))])),
+        e(Impl(e(Hole(EmptyHole)), e(Var("B")))),
+      ),
+    );
+  let result =
+    RuleVerify.verify(
+      RuleSpec.of_spec(Implies_I),
+      (concl, [jdmt("[C] |- B")]),
+    );
+  check(bool, "fixed assumption", true, grade(result) == `Wrong);
+};
+
 let test_missing_binder = () => {
   let argument = jdmt("|- 1 : Num");
   let step = (concl, prem) =>
@@ -496,6 +561,9 @@ let context_order = ((left, right)) => {
   && common_context(left, right);
 };
 
+let context_prefix = st =>
+  List.init(QCheck.Gen.int_range(1, 8, st), ~f=i => "P" ++ string_of_int(i));
+
 let context_law =
   QuickAndSlow.law(
     ~quick=20,
@@ -505,16 +573,53 @@ let context_law =
       ~print=
         QCheck.Print.pair(String.concat(~sep=","), String.concat(~sep=",")),
       st => {
-        let n = QCheck.Gen.int_range(1, 8, st);
-        let shuffle =
-          QCheck.Gen.shuffle_list(
-            List.init(n, ~f=i => "P" ++ string_of_int(i)),
-          );
+        let shuffle = QCheck.Gen.shuffle_list(context_prefix(st));
         (shuffle(st), shuffle(st));
       },
     ),
     context_order,
   );
+
+let incomplete_contexts = st => {
+  let prefix = context_prefix(st);
+  let draw = () => {
+    let extra = QCheck.Gen.oneof_list(["A", "B", "C"], st);
+    (extra, QCheck.Gen.shuffle_list(["", extra, ...prefix], st));
+  };
+  (draw(), draw(), draw());
+};
+
+/* With one extra assumption and one blank per context, at most two
+   different extras can fit alongside the shared hypotheses. */
+let common_filling = (extra, ((a, xs), (b, ys), (c, zs))) => {
+  let context =
+    List.map(~f=name => {
+      let e = Drv.Exp.fresh;
+      switch (name) {
+      | "" => e(Hole(EmptyHole))
+      | "A"
+      | "B"
+      | "C" => extra(e(Var(name)))
+      | _ => e(Var(name))
+      };
+    });
+  let expected = a == b || a == c || b == c ? `Partial : `Wrong;
+  and_step(context(xs), context(ys), context(zs)) == expected;
+};
+
+let incomplete_law = (name, extra) => {
+  let show = ((_, xs)) => String.concat(~sep=",", xs);
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=100,
+    name,
+    QCheck.make(
+      ~print=QCheck.Print.triple(show, show, show),
+      incomplete_contexts,
+    ),
+    common_filling(extra),
+  );
+};
 
 /* A context with a hole is partly correct if some way to fill the hole makes
    it the right one, wherever the hole is. */
@@ -971,6 +1076,12 @@ let test_parentheses = () => {
 let tests = (
   "DerivationRules",
   [
+    test_case(
+      "a blank annotation still checks the body",
+      `Quick,
+      test_blank_annotation,
+    ),
+    test_case("shadowing a missing key", `Quick, test_shadowing),
     test_case("case binders", `Quick, test_case_binders),
     test_case(
       "the unused case arm must bind a variable",
@@ -1054,5 +1165,12 @@ let tests = (
     ),
   ]
   @ substitution_law
-  @ context_law,
+  @ context_law
+  @ incomplete_law("three incomplete contexts must fit the same names", x =>
+      x
+    )
+  @ incomplete_law(
+      "three incomplete contexts must fit the same conjunctions", x =>
+      Drv.Exp.fresh(And(x, Drv.Exp.fresh(Hole(EmptyHole))))
+    ),
 );

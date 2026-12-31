@@ -246,6 +246,7 @@ and Exp: {
   let subset_ctx: (list(t), list(t)) => bool;
 
   let eq_ctx: (list(t), list(t)) => bool;
+  let eq_key: (~skip_hole: bool, t, t) => bool;
   let cons_ctx: (list(t), t) => list(t);
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -675,26 +676,28 @@ and Exp: {
   let eq_ctx = (ctx1, ctx2) =>
     subset_ctx(ctx1, ctx2) && subset_ctx(ctx2, ctx1);
 
+  let eq_key = (~skip_hole, p, p') => {
+    let key = eq(~skip_hole);
+    switch (IdTagged.term_of(p): term, IdTagged.term_of(p'): term) {
+    | (HasType(a, _), HasType(b, _)) => key(a, b)
+    | (Syn(a, _), Syn(b, _)) => key(a, b)
+    | (Ana(a, _), Ana(b, _)) => key(a, b)
+    /* Other hypotheses have no separate key. Only an equal hypothesis
+       replaces one already in the set. */
+    | _ => eq(~skip_hole=false, p, p')
+    };
+  };
+
   /* Add [p] to the context [ctx], in place of what [ctx] says about the same
      expression. The place it gets is only for display: a context is a set. */
   let cons_ctx = (ctx, p) => {
     let cmp = p' => show(p) < show(p');
-    let eq = eq(~skip_hole=false);
-    let eq_key = p' =>
-      switch (IdTagged.term_of(p): term, IdTagged.term_of(p'): term) {
-      | (HasType(a, _), HasType(b, _)) => eq(a, b)
-      | (Syn(a, _), Syn(b, _)) => eq(a, b)
-      | (Ana(a, _), Ana(b, _)) => eq(a, b)
-      /* Other hypotheses have no separate key. Only an equal hypothesis
-         replaces one already in the set. */
-      | _ => eq(p, p')
-      };
     let rec insert =
       fun
       | [] => [p]
       | [hd, ...tl] when cmp(hd) => [p, hd, ...tl]
       | [hd, ...tl] => [hd, ...insert(tl)];
-    ctx |> List.filter(~f=p' => !eq_key(p')) |> insert;
+    ctx |> List.filter(~f=p' => !eq_key(~skip_hole=false, p, p')) |> insert;
   };
 }
 and Pat: {

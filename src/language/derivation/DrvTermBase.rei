@@ -69,6 +69,7 @@ and Exp: {
   let mem_ctx: (t, list(t)) => bool;
   let subset_ctx: (list(t), list(t)) => bool;
   let eq_ctx: (list(t), list(t)) => bool;
+  let eq_key: (~skip_hole: bool, t, t) => bool;
   let cons_ctx: (list(t), t) => list(t);
 }
 

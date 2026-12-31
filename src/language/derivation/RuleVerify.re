@@ -86,7 +86,8 @@ let distinct = (ctx: list(Drv.Exp.t)) =>
    A yes is always right. A no is right unless both contexts have hypotheses
    with holes; then two of one context might be filled to be the same as one
    with a hole in the other, as in [?, ?] and [?], and this says no. */
-let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+let fillable_ctx =
+    (~added, ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
   let fits = Drv.Exp.eq(~skip_hole=true);
   let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
   let fits_in = (ctx, ctx') => {
@@ -95,46 +96,119 @@ let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
     |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
     |> each_has_own(~fits, _, ctx');
   };
-  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
+  /* An outer assumption can disappear by taking a newly bound key.
+     It remains available for matching a different key in the body.
+     Only the new binding can supply a body entry at its own key. */
+  let shadowed = (~skip_hole, p) =>
+    List.exists(added, ~f=q => Drv.Exp.eq_key(~skip_hole, q, p));
+  let required =
+    List.filter(ctx2, ~f=p =>
+      is_complete(p)
+      || !shadowed(~skip_hole=true, p)
+      || shadowed(~skip_hole=false, p)
+    );
+  List.for_all(ctx1, ~f=p =>
+    !shadowed(~skip_hole=false, p) || List.exists(added, ~f=fits(p))
+  )
+  && fits_in(ctx1, ctx2)
+  && fits_in(required, ctx1);
+};
+
+/* A slot represents one hypothesis of the common set. Record which
+   contexts already supply it. A whole blank can supply any missing slot,
+   but a structured hypothesis must agree with every member of its slot. */
+let common_slots = (contexts, required) => {
+  let blank = p => DrvTerm.Any.is_hole(Exp(p));
+  let blanks = List.map(contexts, ~f=List.count(~f=blank));
+  let slots =
+    List.map(
+      required,
+      ~f=p => {
+        let present =
+          List.filter_mapi(contexts, ~f=(i, ctx) =>
+            Drv.Exp.mem_ctx(p, ctx) ? Some(i) : None
+          );
+        ([p], present);
+      },
+    );
+  let partial =
+    List.concat_mapi(contexts, ~f=(i, ctx) =>
+      List.filter_map(ctx, ~f=p =>
+        is_complete(p) || blank(p) ? None : Some((i, p))
+      )
+    );
+  /* Once we have assigned all structured entries of a context, only its
+     whole blanks can supply further slots. Prune impossible assignments. */
+  let covered = (slots, through) =>
+    List.for_alli(blanks, ~f=(i, n) =>
+      i >= through
+      || List.count(slots, ~f=((_, seen)) =>
+           !List.mem(seen, i, ~equal=Int.equal)
+         )
+      <= n
+    );
+  let rec place = (slots, remaining) =>
+    switch (remaining) {
+    | [] => covered(slots, List.length(contexts))
+    | [(i, p), ...rest] =>
+      let rec choose = (before, after) =>
+        switch (after) {
+        | [] =>
+          List.for_all(contexts, ~f=ctx =>
+            List.length(slots) < List.length(ctx)
+          )
+          && place([([p], [i]), ...slots], rest)
+        | [(members, seen) as slot, ...others] =>
+          List.for_all(members, ~f=Drv.Exp.eq(~skip_hole=true, p))
+          && place(
+               [
+                 ([p, ...members], [i, ...seen]),
+                 ...List.rev_append(before, others),
+               ],
+               rest,
+             )
+          || choose([slot, ...before], others)
+        };
+      covered(slots, i) && choose([], slots);
+    };
+  place(slots, partial);
 };
 
 /* With three or more incomplete occurrences, different pairs can use
-   the same blank for different hypotheses. Every complete hypothesis
-   anywhere in the group needs its own place in every occurrence. */
-let conflicting_context = (group: list(specced)) =>
-  switch (group) {
-  | [_, _, _, ..._] =>
-    let contexts =
-      List.filter_map(
-        group,
-        ~f=
-          fun
-          | (_, Exp({ term: Ctx(ctx), _ })) as matched =>
-            Some((matched, ctx))
-          /* Only concrete context lists constrain the available slots. */
-          | _ => None,
-      );
-    let required =
-      List.concat_map(contexts, ~f=((_, ctx)) =>
-        List.filter(ctx, ~f=is_complete)
-      )
-      |> distinct;
-    List.find_map(contexts, ~f=((matched, ctx)) =>
-      each_has_own(~fits=Drv.Exp.eq(~skip_hole=true), required, ctx)
-        ? None : Some(FailMatch(matched))
+   the same blank for different hypotheses. Check the whole group. */
+let conflicting_context = (group: list(specced)) => {
+  let contexts =
+    List.filter_map(
+      group,
+      ~f=
+        fun
+        | (_, Exp({ term: Ctx(ctx), _ })) as matched => Some((matched, ctx))
+        /* Only concrete context lists constrain the available slots. */
+        | _ => None,
     );
+  switch (contexts) {
+  | [(matched, _), _, _, ..._] =>
+    let contexts = List.map(contexts, ~f=snd);
+    let required =
+      List.concat_map(contexts, ~f=List.filter(~f=is_complete)) |> distinct;
+    let fits = Drv.Exp.eq(~skip_hole=true);
+    List.for_all(contexts, ~f=each_has_own(~fits, required))
+    && common_slots(contexts, required)
+      ? None : Some(FailMatch(matched));
   | []
   | [_]
   | [_, _] => None
   };
+};
 
-let agree_ctx = (~skip_hole) => skip_hole ? fillable_ctx : Drv.Exp.eq_ctx;
+let agree_ctx = (~skip_hole, ~added, a, b) =>
+  skip_hole ? fillable_ctx(~added, a, b) : Drv.Exp.eq_ctx(a, b);
 
 /* Whether two occurrences of a spec-side variable matched the same thing. */
 let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
   switch (syntax, syntax') {
   | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
-    agree_ctx(~skip_hole, ctx, ctx')
+    agree_ctx(~skip_hole, ~added=[], ctx, ctx')
   | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
     Drv.Any.eq(syntax, syntax', ~skip_hole)
   };
@@ -478,7 +552,7 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
         switch (mode) {
         | `Plain => raise(Failure(FailUnbox(lookup(x), Pat(Var))))
         | `Check =>
-          if (!Drv.Typ.eq(ann, typ, ~skip_hole=false)) {
+          if (!Drv.Typ.eq(ann, typ, ~skip_hole)) {
             raise(Failure(NotEqual((spec, Typ(ann)), expected)));
           }
         };
@@ -491,7 +565,7 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
     | SubstPair((v1, v2), (x, y), e) =>
       Drv.Exp.subst_pair((go(v1), go(v2)), (go(x), go(y)), go(e))
     | Ctx(e) => Ctx(go(e)) |> Drv.Exp.fresh
-    | Cons(e, ctx) => Drv.Exp.cons_ctx(go(ctx), go(e))
+    | Cons(_) => fst(extension(formula))
     | Neg(e) => Bigint.neg(go(e))
     | Plus(e1, e2) => Bigint.(go(e1) + go(e2))
     | Minus(e1, e2) => Bigint.(go(e1) - go(e2))
@@ -508,17 +582,46 @@ let check_test = (~skip_hole, map: map, test: test): option(failure) => {
     | NotLt(a, b) => Bigint.(go(a) >= go(b))
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) => agree_ctx(~skip_hole, go(a), go(b))
+    | EqCtx(a, b) =>
+      let (ctx, added) = extension(b);
+      agree_ctx(~skip_hole, ~added, go(a), ctx);
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
+    }
+  and extension
+      : RuleFormula.t(RuleFormula.ctx_t) =>
+        (RuleFormula.ctx_t, RuleFormula.ctx_t) =
+      formula =>
+    switch (formula.term) {
+    | Cons(e, rest) =>
+      let (ctx, added) = extension(rest);
+      let binding = go(e);
+      (Drv.Exp.cons_ctx(ctx, binding), Drv.Exp.cons_ctx(added, binding));
+    | UnboxCtx(_) => (go(formula), [])
+    | UnboxNumLit(_)
+    | Neg(_)
+    | Plus(_)
+    | Minus(_)
+    | Times(_) => raise(Unreachable)
     };
   try(go(test) ? None : Some(FailTest(map, test))) {
   | Failure(failure) => Some(failure)
   };
 };
 
-let go_test = check_test(~skip_hole=false);
+/* An annotation mismatch can interrupt EqCtx before it reaches the body.
+   Retry with blanks allowed. Preserve the annotation failure for the editor
+   unless another failure prevents even partial credit. */
+let go_test = (map, test: test) =>
+  switch (check_test(~skip_hole=false, map, test), test.term) {
+  | (Some(NotEqual(_, _)) as mismatch, EqCtx(_)) =>
+    switch (check_test(~skip_hole=true, map, test)) {
+    | None => mismatch
+    | Some(_) as failure => failure
+    }
+  | (result, _) => result
+  };
 
 type res = list(failure);
 
