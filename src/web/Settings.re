@@ -9,7 +9,7 @@ module CompletionDisplay = {
 };
 
 module Model = {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -26,6 +26,7 @@ module Model = {
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
+    [@equal phys_equal]
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
@@ -152,8 +153,56 @@ module Model = {
     state.show
     && panel_available(~tutorial_reference_available, settings, state.panel);
 
+  /* A hovered span belongs to the current rendering. Its id can disappear
+     on a history restore, and has no meaning across sessions. */
+  let without_hover = (settings: t): t =>
+    switch (settings.explainThis.highlight) {
+    | One(_) => {
+        ...settings,
+        explainThis: {
+          ...settings.explainThis,
+          highlight: NoHighlight,
+        },
+      }
+    | NoHighlight
+    | All => settings
+    };
+
+  /* `settings`, from the undo history, with the live value of each field that
+     undo leaves alone: panel, navigation and view state, and all agent
+     settings. This is also what makes an action an undo step or not
+     (Update.return_for), so listing a field here is all it takes.
+     shortcut_overrides is not here: it is derived from the Shortcuts config
+     slide, so undo and redo must restore it with the slide. Returns `settings`
+     itself when nothing differs. */
+  let keep_non_undoable = (~from: t, settings: t): t => {
+    let from = without_hover(from);
+    let kept = {
+      ...settings,
+      core: {
+        ...settings.core,
+        evaluation: {
+          ...settings.core.evaluation,
+          show_settings: from.core.evaluation.show_settings,
+        },
+      },
+      sidebar: from.sidebar,
+      explainThis: from.explainThis,
+      show_log_panel: from.show_log_panel,
+      show_debug_panel: from.show_debug_panel,
+      benchmark: from.benchmark,
+      cap_undo_stack: from.cap_undo_stack,
+      autoprobe_mode: from.autoprobe_mode,
+      agent_globals: from.agent_globals,
+    };
+    equal(kept, settings) ? settings : kept;
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
+
+  /* An autosave can run while the mouse is over a span. */
+  let sexp_of_persistent = settings => sexp_of_t(without_hover(settings));
 };
 
 module Store =
@@ -216,6 +265,38 @@ module Update = {
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication;
+
+  let equal_shortcut_overrides =
+    List.equal(((a, x), (b, y)) =>
+      String.equal(a, b) && Option.equal(String.equal, x, y)
+    );
+
+  let return_for =
+      (~before: Model.t, action: t, after: Model.t): Updated.t(Model.t) =>
+    switch (action) {
+    /* The mouse passes over an ExplainThis span: nothing to save or log. */
+    | ExplainThis(SetHighlight(Hover(_) | UnsetHover)) =>
+      Updated.return_quiet(after)
+    /* Sent after every evaluation of the Shortcuts config slide, so the edit
+       to the slide is the undo step, and there may be nothing new. */
+    | SetShortcutOverrides(_) =>
+      phys_equal(before, after)
+        ? Updated.return_quiet(after)
+        : Updated.return(~scroll=Never, ~historic=false, after)
+    /* Sent along with a proof step (MissingStep.re), not chosen by the user. */
+    | Evaluation(ForceShowRecord) =>
+      Updated.return(~scroll=Never, ~historic=false, after)
+    /* The actions above are sent by the program and not chosen by the user.
+       Any other, also one added later, is an undo step exactly if undo would
+       take back something of it. */
+    | _ =>
+      Updated.return(~scroll=Never, after)
+      |> Updated.step_if_changed(
+           Model.equal,
+           Model.keep_non_undoable(~from=after, before),
+           Model.without_hover(after),
+         )
+    };
 
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
@@ -618,24 +699,20 @@ module Update = {
           ...settings,
           show_incremental_deco: !settings.show_incremental_deco,
         }
-      | SetShortcutOverrides(overrides) => {
-          ...settings,
-          shortcut_overrides: overrides,
-        }
+      | SetShortcutOverrides(overrides) =>
+        equal_shortcut_overrides(overrides, settings.shortcut_overrides)
+          ? settings
+          : {
+            ...settings,
+            shortcut_overrides: overrides,
+          }
       | SimpleIndication => {
           ...settings,
           simple_indication: !settings.simple_indication,
         }
       }
     )
-    |> Updated.return(
-         ~scroll=Never,
-         ~historic=
-           switch (action) {
-           | Evaluation(ShowSettings) => false
-           | _ => true
-           },
-       );
+    |> return_for(~before=settings, action);
   };
 };
 

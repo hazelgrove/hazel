@@ -307,7 +307,8 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Save the choice without taking an undo step. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -392,7 +393,9 @@ module Update = {
       /* Not the live culling range: the imported program may be shorter,
          and the range would hide its probes until the scroll position
          caught up. */
-      Store.load()
+      let imported = Store.load();
+      TutorialSlideInit.set_user_autoprobe(imported.globals.settings.autoprobe_mode);
+      imported
       |> Model.keep_environment(~live_rows=false, ~from=model)
       |> return;
     | ExportForInit =>
@@ -564,6 +567,44 @@ module Update = {
     };
   };
 
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
+  };
+
+  /* Undo restores the program. Keep the current panels and assistant, even
+     when an entry has been slimmed or recalculated. Imports and recovery
+     replace preferences too, so only share Model.keep_environment with them. */
+  let restore = (~schedule_action, ~from: Model.t, state: Model.t) => {
+    let settings = Settings.Model.keep_non_undoable(~from=from.globals.settings, state.globals.settings);
+    let state =
+      phys_equal(settings, state.globals.settings)
+      && phys_equal(from.explain_this, state.explain_this)
+      ? state
+      : {
+        ...state,
+        explain_this: from.explain_this,
+        globals: {...state.globals, settings},
+      };
+    let page = Model.keep_environment(~from, state);
+    Editors.Store.save_left(~from=from.editors, page.editors);
+    sync_tutorial_settings(~schedule_action, page);
+    page;
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -580,18 +621,7 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 

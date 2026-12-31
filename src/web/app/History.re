@@ -37,13 +37,6 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. */
-  let restore = (~from: Model.state, state: Model.state): Model.state => {
-    SampleAnchor.restore_focus();
-    Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
-  };
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
@@ -58,6 +51,10 @@ module Update = {
       )
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
+    let restore = entry => {
+      SampleAnchor.restore_focus();
+      Page.Update.restore(~schedule_action, ~from=model.current, entry);
+    };
     switch (action) {
     | Globals(Undo) =>
       switch (model.undo_stack) {
@@ -69,7 +66,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
+            current: restore(x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
@@ -95,7 +92,7 @@ module Update = {
         {
           ...x,
           model: {
-            current: restore(~from=model.current, x.model.state),
+            current: restore(x.model.state),
             undo_stack: [
               {
                 ...x,
