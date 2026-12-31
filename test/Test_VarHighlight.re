@@ -613,63 +613,96 @@ let test_ctr_at_result_type = (name, program) =>
 let read_repo = (rel: string): string =>
   In_channel.read_all(Test_BrowserCheck.repo_path(rel));
 
-/* The classes sorts.css binds all of its roles for, each to a color the theme
-   defines: read from the two stylesheets themselves. */
-let sort_classes_bound: Lazy.t(list(string)) =
-  lazy({
-    let theme = read_repo("src/web/www/style/theme-generated.css");
-    let defined = (value: string) =>
-      switch (
-        Option.bind(
-          String.chop_prefix(value, ~prefix="var("),
-          ~f=String.chop_suffix(~suffix=")"),
-        )
-      ) {
-      | Some(name) =>
-        String.is_substring(theme, ~substring=" " ++ name ++ ": ")
-      | None => false
-      };
-    let binds_every_role = (body: string) => {
-      let props =
-        String.split(body, ~on=';')
-        |> List.filter_map(~f=String.lsplit2(~on=':'))
-        |> List.map(~f=((name, value)) =>
-             (String.strip(name), String.strip(value))
-           );
-      List.for_all(["--sort-token", "--sort-shard", "--sort-line"], ~f=role =>
-        List.Assoc.find(props, role, ~equal=String.equal)
-        |> Option.exists(~f=defined)
+/* Read the simple class rules used for sort colors, including shared selectors. */
+let css = file =>
+  read_repo("src/web/www/" ++ file)
+  |> Str.global_replace(Str.regexp("/\\*\\([^*]\\|\\*+[^*/]\\)*\\*+/"), "");
+
+let css_rules = file =>
+  css(file)
+  |> String.split(~on='}')
+  |> List.filter_map(~f=String.lsplit2(~on='{'))
+  |> List.concat_map(~f=((selector, body)) => {
+       let props =
+         String.split(body, ~on=';')
+         |> List.filter_map(~f=String.lsplit2(~on=':'))
+         |> List.map(~f=((name, value)) =>
+              (String.strip(name), String.strip(value))
+            );
+       String.split(selector, ~on=',')
+       |> List.map(~f=s => (String.strip(s), props));
+     });
+
+let lookup = (entries, name) =>
+  List.Assoc.find_exn(entries, name, ~equal=String.equal);
+
+/* Every sort uses its own token color, except hypotheses which share Pat's. */
+let check_sort_colors = (rules, theme, sort) => {
+  let cls = Sort.class_of(sort);
+  let props = lookup(rules, "." ++ cls);
+  let token = cls == "Hyp" ? "pat" : String.lowercase(cls);
+  check(
+    string,
+    cls ++ " token",
+    "var(--token-" ++ token ++ ")",
+    lookup(props, "--sort-token"),
+  );
+  List.iter(
+    ["--sort-token", "--sort-shard", "--sort-line"],
+    ~f=role => {
+      let value = lookup(props, role);
+      let name =
+        String.chop_prefix_exn(value, ~prefix="var(")
+        |> String.chop_suffix_exn(~suffix=")");
+      check(
+        bool,
+        cls ++ " " ++ role ++ " uses " ++ name,
+        true,
+        String.is_substring(theme, ~substring=" " ++ name ++ ": "),
       );
-    };
-    read_repo("src/web/www/style/sorts.css")
-    |> Str.global_replace(
-         Str.regexp("/\\*\\([^*]\\|\\*+[^*/]\\)*\\*+/"),
-         "",
-       )
-    |> String.split(~on='}')
-    |> List.filter_map(~f=String.lsplit2(~on='{'))
-    |> List.concat_map(~f=((selector, body)) =>
-         binds_every_role(body)
-           ? String.split(selector, ~on=',')
-             |> List.filter_map(~f=s =>
-                  String.chop_prefix(String.strip(s), ~prefix=".")
-                )
-           : []
-       );
-  });
+    },
+  );
+};
 
-let is_bound = (cls: string): bool =>
-  List.mem(Lazy.force(sort_classes_bound), cls, ~equal=String.equal);
-
+/* Follow the highlight border from the imported editor rule to the theme. */
 let test_every_sort_is_bound =
-  test_case("sorts.css binds every role of every sort", `Quick, () =>
-    check(
-      list(string),
-      "classes without all their colors",
-      [],
-      List.map(Sort.all, ~f=Sort.class_of)
-      |> List.filter(~f=cls => !is_bound(cls)),
-    )
+  test_case(
+    "Highlight borders use each sort's token color",
+    `Quick,
+    () => {
+      let imports =
+        css("style.css")
+        |> String.split(~on=';')
+        |> List.map(~f=String.strip);
+      List.iter(["style/sorts.css", "style/editor.css"], ~f=file =>
+        check(
+          bool,
+          "imports " ++ file,
+          true,
+          List.mem(
+            imports,
+            "@import \"" ++ file ++ "\"",
+            ~equal=String.equal,
+          ),
+        )
+      );
+      let highlight =
+        lookup(css_rules("style/editor.css"), ".var-highlight");
+      check(
+        string,
+        "highlight border",
+        "var(--sort-token)",
+        lookup(highlight, "border-bottom-color"),
+      );
+      List.iter(
+        Sort.all,
+        ~f=
+          check_sort_colors(
+            css_rules("style/sorts.css"),
+            css("style/theme-generated.css"),
+          ),
+      );
+    },
   );
 
 /* The info a comment or whitespace gets from its neighbour, of sort [sort]. */
