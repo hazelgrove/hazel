@@ -254,7 +254,8 @@ module Update = {
     switch (Option.bind(projection^, ~f=e => E.query(e, info_map))) {
     | Some((all, value: EvalInfo.t))
         when probe_all == all && phys_equal(value.targets, targets) => value
-    | _ =>
+    | Some(_)
+    | None =>
       let value = EvalInfo.of_info_map(~targets, ~probe_all, info_map);
       projection := Some(E.make(info_map, (probe_all, value)));
       value;
