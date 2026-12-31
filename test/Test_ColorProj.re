@@ -107,21 +107,30 @@ let wrapped_colors = {
     ~print=Fun.id,
     QCheck.Gen.(
       map(
-        ((rgb, a, b, (c, d, e))) => {
+        (((rgb, slider), a, b, (c, d, e))) => {
           let (name, x, y, z) =
             rgb ? ("Rgb", "1", "2", "3") : ("Oklch", "40.0", "0.2", "60.0");
+          let channel = (i, n, v) =>
+            wrap(
+              n,
+              rgb && Int.equal(i, slider) ? "^^slider(" ++ v ++ ")" : v,
+            );
           wrap(
             a,
             name
             ++ wrap(
                  b,
-                 wrap(c, x) ++ "," ++ wrap(d, y) ++ "," ++ wrap(e, z),
+                 channel(1, c, x)
+                 ++ ","
+                 ++ channel(2, d, y)
+                 ++ ","
+                 ++ channel(3, e, z),
                ),
           );
         },
         quad(
-          bool,
-          int_range(1, 3),
+          pair(bool, int_bound(3)),
+          int_bound(3),
           int_range(1, 3),
           triple(int_bound(3), int_bound(3), int_bound(3)),
         ),
@@ -132,7 +141,8 @@ let wrapped_colors = {
 
 /* Reading a wrapped color after a pick returns exactly the chosen channels. */
 let read_after_pick = text => {
-  let info = info_of_text(text);
+  let info =
+    Test_ProjectorEdits.parse(text) |> Zipper.unselect_and_zip |> info_of_seg;
   Option.is_some(read(info.syntax))
   && List.for_all(
        ~f=

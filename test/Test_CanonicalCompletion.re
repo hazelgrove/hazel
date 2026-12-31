@@ -966,6 +966,12 @@ let frontier_tests = [
    sort-legal junctions; closers excluded; ambiguity falls back) === */
 let trailing_junction_tests = [
   test_sep(
+    ~name="semicolon on the outside of an unfinished test",
+    ~input="test 1 == 1 ;\n2",
+    ~expected="test 1 == 1 end ;\n2",
+    ~expected_no_sep="test 1 == 1end ;\n2",
+  ),
+  test_sep(
     ~name="deleted else restored at junction",
     ~input="if true then 1 2",
     ~expected="if true then 1 else 2",
@@ -2359,74 +2365,49 @@ let project_token = (token: string, seg: Segment.t): Segment.t => {
   );
 };
 
-let projected_content_test = (~name, ~input, ~projected, ~expected) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let seg = project_token(projected, must_parse(input));
-      check(
-        bool,
-        "fixture has a projector",
-        true,
-        Segment.exists_deep(
-          ~f=
-            fun
-            | Piece.Projector(_) => true
-            | Tile(_)
-            | Grout(_)
-            | Secondary(_) => false,
-          seg,
-        ),
-      );
-      let result =
-        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
-      check(
-        string_testable,
-        name,
-        expected,
-        print_seg(result.completed_seg),
-      );
-      check(
-        Alcotest.int,
-        "no incomplete",
-        0,
-        count_incomplete_deep(result.completed_seg),
-      );
-    },
-  );
+let projected_junctions = {
+  let inputs =
+    List.map(junction_tests @ trailing_junction_tests, ~f=t => t.input);
+  let gen = rs => {
+    let input = Programs.pick(inputs, rs);
+    let token =
+      String.contains(input, '2') && QCheck.Gen.bool(rs) ? "2" : "1";
+    (
+      token,
+      QCheck_Util.fuzz_whitespace(QCheck_Util.gen_whitespace(rs), input),
+    );
+  };
+  QCheck.make(~print=QCheck.Print.(pair(string, string)), gen);
+};
 
-let projected_content_tests = [
-  edit_case(
-    ~name="deleted first bar follows a projected scrutinee",
-    ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
-    ~expected="case ^^slider(1) | 2 => 3 end",
-  ),
-  projected_content_test(
-    ~name="a projected next line keeps the semicolon outside the test",
-    ~input="test 1 == 1 ;\n2",
-    ~projected="2",
-    ~expected="test 1 == 1end ;\n^^slider(2)",
-  ),
-  projected_content_test(
-    ~name="let missing equals drops before a projected definition",
-    ~input="let x 1 in 2",
-    ~projected="1",
-    ~expected="let x =^^slider(1) in 2",
-  ),
-  projected_content_test(
-    ~name="if missing then drops before a projected branch",
-    ~input="if true 1 else 2",
-    ~projected="1",
-    ~expected="if true then^^slider(1) else 2",
-  ),
-  projected_content_test(
-    ~name="deleted else restored before a projected branch",
-    ~input="if true then 1 2",
-    ~projected="2",
-    ~expected="if true then 1 else^^slider(2)",
-  ),
-];
+/* Putting a slider on an operand commutes with completing the delimiters. */
+let projection_commutes_with_completion = ((token, input)) => {
+  let seg = must_parse(input);
+  let project = project_token(token);
+  let complete = seg =>
+    CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg).
+      completed_seg;
+  let projected = project(seg);
+  let observe = seg => (print_seg(seg), count_incomplete_deep(seg));
+  print_seg(projected) != print_seg(seg)
+  && observe(complete(projected)) == observe(project(complete(seg)));
+};
+
+let projected_content_tests =
+  [
+    edit_case(
+      ~name="deleted first bar follows a projected scrutinee",
+      ~acts=Test_Editing.mk("case ^^slider(1) |¦ 2 => 3 end") @ [destruct_l],
+      ~expected="case ^^slider(1) | 2 => 3 end",
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=1000,
+      "projecting an operand commutes with completion",
+      projected_junctions,
+      projection_commutes_with_completion,
+    );
 
 let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: projected-content", projected_content_tests),
