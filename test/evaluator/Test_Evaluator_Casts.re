@@ -741,7 +741,8 @@ let mixed_tuple = (~in_list, rs) => {
 let same_as_direct = (direct, through) =>
   switch (outcome_of(direct)) {
   | Some(Value(_)) => Exp.fast_equal(direct, through)
-  | _ => false
+  | Some(Failed)
+  | None => false
   };
 
 /* A missing destination label must keep the cast waiting. */
