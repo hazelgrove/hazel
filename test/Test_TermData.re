@@ -311,6 +311,55 @@ let incomplete_span = () => {
   );
 };
 
+let click_in_selection_measurements = () => {
+  let (syntax, _, first, last) = sum_endpoints();
+  let selection = syntax.segment;
+  let measured = syntax.measured;
+  let hit = (~selection=selection, measured, col) =>
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured,
+      {
+        row: 0,
+        col,
+      },
+    );
+  check(bool, "empty", false, hit(~selection=[], measured, 0));
+  check(bool, "inside", true, hit(measured, 2));
+  check(bool, "outside", false, hit(measured, 20));
+  List.iter(
+    [[first], [last], [first, last]],
+    ~f=missing => {
+      let tiles = List.fold(missing, ~init=measured.tiles, ~f=Id.Map.remove);
+      check(
+        bool,
+        "unmeasured selection",
+        false,
+        hit(
+          {
+            ...measured,
+            tiles,
+          },
+          2,
+        ),
+      );
+    },
+  );
+  let tiles = Id.Map.set(measured.tiles, ~key=first, ~data=[]);
+  check(
+    bool,
+    "inconsistent selection",
+    false,
+    hit(
+      {
+        ...measured,
+        tiles,
+      },
+      2,
+    ),
+  );
+};
+
 let missing_lookup_error_messages = () => {
   let syntax = syntax_from_string("1 + 2");
   let id = term_id_of_label(["+"], syntax);
@@ -425,6 +474,11 @@ let tests = (
       "drawing skips inconsistent shards and required lookup reports them",
       `Quick,
       incomplete_span,
+    ),
+    test_case(
+      "click_in_selection handles missing pieces and inconsistent shards",
+      `Quick,
+      click_in_selection_measurements,
     ),
     test_case(
       "missing lookup failure messages avoid double spaces",

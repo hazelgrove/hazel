@@ -147,6 +147,13 @@ module View: {
     | Action(Update.t)
     | Ignore;
   let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let click_in_selection:
+    (
+      ~selection: Haz3lcore.Segment.t,
+      ~measured: Haz3lcore.Measured.t,
+      Util.Point.t
+    ) =>
+    bool;
   let view:
     (
       ~globals: Globals.t,
