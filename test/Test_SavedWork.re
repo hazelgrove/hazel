@@ -337,7 +337,7 @@ let check_actions = (expected, entries) =>
     Log.Entry.show_s(entries),
   );
 
-let stored_actions = (~flush: (~fail_at: int=?, unit) => unit, expected) => {
+let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   let data = ref(None);
   Log.get_and(log => data := Some(log));
   flush();
@@ -444,6 +444,11 @@ let nested_log = () => {
   check_actions(actions @ [last], Result.ok_or_failwith(parsed));
 };
 
+let stored_value = f =>
+  List.exists(HazelDB.kv_keys(), ~f=key =>
+    Option.exists(HazelDB.kv_get(key), ~f)
+  );
+
 /* A settings record cut off just after the API key. Keep this fixture
    independent of whether a newer writer still serializes that field. */
 let private_settings = () => {
@@ -457,10 +462,7 @@ let private_settings = () => {
     bool,
     "no copy of the key anywhere",
     false,
-    Util.Maps.StringMap.exists(
-      HazelDB.cache^,
-      ~f=String.is_substring(~substring=marker),
-    ),
+    stored_value(String.is_substring(~substring=marker)),
   );
   check(list(string), "quiet settings recovery", [], messages);
 };
@@ -498,12 +500,7 @@ let kept_originals = () => {
   HazelDB.kv_save(key, "((cut");
   edit();
   List.iter(["(", "((cut"], ~f=text =>
-    check(
-      bool,
-      "original " ++ text,
-      true,
-      Util.Maps.StringMap.exists(HazelDB.cache^, ~f=String.equal(text)),
-    )
+    check(bool, "original " ++ text, true, stored_value(String.equal(text)))
   );
 };
 
@@ -984,6 +981,80 @@ let log_transactions = () =>
     stored_actions(~flush, actions @ [next, next]);
   });
 
+let failed_slide = (~fail_open, ()) =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    open Test_SaveLeft;
+    save("scratch", 0, [("A", "1"), ("B", "2")]);
+    let page = open_in(Scratch);
+    flush();
+    let key = P.slide_key("scratch", "A");
+    let old = get(key);
+    let left = run_all(page, [paste, slide(1)]);
+    check(int, "now on B", 1, scratchpads(left).current);
+    let edited = HazelDB.kv_get(key);
+    check(bool, "edited A", true, marked(read("scratch", "A")));
+    flush(~fail_open, ~fail_at=fail_open ? 0 : 1, ());
+    check(option(string), "disk still has old A", old, get(key));
+    check(
+      bool,
+      "no save pending",
+      true,
+      Util.Maps.StringMap.is_empty(HazelDB.pending^),
+    );
+    HazelDB.kv_journal(() => Page.Store.save(left.current));
+    Test_HazelDB.reload(flush);
+    check(option(string), "replayed A committed", edited, get(key));
+    check(bool, "can reopen edited A", true, marked(read("scratch", "A")));
+  });
+
+let leave_after_refusal = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    open Test_SaveLeft;
+    let file = Test_LivePage.small_export(Off);
+    save("scratch", 0, [("A", "1")]);
+    let page = run(open_in(Scratch), paste);
+    flush();
+    let scheduled = ref([]);
+    let imported =
+      History.Update.update(
+        ~import_log=Log.import,
+        ~get_log_and=Log.get_and,
+        ~schedule_action=a => scheduled := [a, ...scheduled^],
+        Globals(FinishImportAll(Some(log_file(file, file.log)))),
+        page,
+      ).
+        model;
+    let names = page =>
+      ScratchMode.Model.scratchpad_names(scratchpads(page));
+    check(list(string), "opened file", ["empty"], names(imported));
+    reported("Could not save", () => flush(~fail_open=true, ()));
+    let rollback = List.rev(scheduled^);
+    let after = run_all(imported, rollback);
+    let edited = run_all(run(imported, paste), rollback);
+    check(int, "later edit still undoable", 1, Test_Undo.undo_len(edited));
+    check(list(string), "still editing preview", ["empty"], names(edited));
+    HazelDB.kv_journal(() => Page.Store.save(after.current));
+    Test_HazelDB.reload(flush);
+    check(
+      list(string),
+      "previous roster",
+      ["A"],
+      names(History.Model.load()),
+    );
+    check(
+      bool,
+      "previous unsaved edit",
+      true,
+      marked(read("scratch", "A")),
+    );
+    check(
+      option(string),
+      "no refused editor",
+      None,
+      get(P.slide_key("scratch", "empty")),
+    );
+  });
+
 let failed_file = () =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
     let file = Test_LivePage.small_export(Off);
@@ -1003,8 +1074,24 @@ let failed_file = () =>
       Option.equal(String.equal, before, Some(file.settings)),
     );
     import(~import_log=Log.import, file);
+    HazelDB.kv_journal(() => ());
     reported("Could not save", () => flush(~fail_at=2, ()));
+    check(
+      option(string),
+      "rolled back settings",
+      before,
+      HazelDB.kv_get(key),
+    );
     check(option(string), "kept settings", before, get(key));
+    HazelDB.kv_journal(() => ());
+    Test_HazelDB.reload(flush);
+    check(option(string), "rejected settings stay out", before, get(key));
+    check(
+      option(string),
+      "no imported deck",
+      None,
+      get(P.meta_key("scratch")),
+    );
     stored_actions(~flush, old);
     import(~import_log=Log.import, file);
     flush();
@@ -1140,6 +1227,18 @@ let tests = (
     row("Import All stores exactly the readable actions", file_log),
     row("replay never deletes recovery data", replay_copies),
     row("a failed file write commits neither work nor log", failed_file),
+    row(
+      "off-screen slide survives a failed database open",
+      failed_slide(~fail_open=true),
+    ),
+    row(
+      "off-screen slide survives an aborted save",
+      failed_slide(~fail_open=false),
+    ),
+    row(
+      "leaving after a refused file keeps the previous edits",
+      leave_after_refusal,
+    ),
     row("conflicting slide keys reject the entire file", conflicting_names),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),

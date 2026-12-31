@@ -111,6 +111,13 @@ module Update = {
           },
         };
       }
+    | ReloadAfterImportFailure
+        when
+          !List.is_empty(model.undo_stack)
+          || !List.is_empty(model.redo_stack) =>
+      /* The import cleared history. A new edit has since been made, so
+         leave it on screen for the user to export. */
+      return_quiet(model)
     /* An undo entry holds the page, not what the store has for the other
        modes and the slides not opened, all of which an import replaces. So
        what came before it cannot be brought back. */

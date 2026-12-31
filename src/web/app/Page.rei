@@ -39,6 +39,7 @@ module Update: {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
+    | ReloadAfterImportFailure
     | Refresh
     | Start
     | Save;

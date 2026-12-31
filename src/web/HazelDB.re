@@ -53,7 +53,31 @@ let with_db = (~error=() => print_endline("ERROR: HazelDB.open"), f): unit => {
 
 /* === In-memory cache (private) === */
 
-let cache: ref(Util.Maps.StringMap.t(string)) =
+/* An import shows its values before the database responds. A second
+   import can replace them in the meantime. Its rollback must skip any
+   values from an earlier import that has since failed. Only a pending import
+   holds the previous binding. Ordinary saves need no rollback history. */
+type binding = {
+  value: string,
+  mutable status,
+}
+and status =
+  | Current
+  | Refused(option(binding));
+
+let binding = value => {
+  value,
+  status: Current,
+};
+
+let rec surviving = previous =>
+  switch (previous) {
+  | Some({ status: Refused(older), _ }) => surviving(older)
+  | Some({ status: Current, _ })
+  | None => previous
+  };
+
+let cache: ref(Util.Maps.StringMap.t(binding)) =
   ref(Util.Maps.StringMap.empty);
 
 /* What the database holds, as far as this tab knows: the values loaded,
@@ -82,6 +106,15 @@ let pend = (key: string, d: int): unit =>
 
 let settled = (key: string): bool =>
   pending_clears^ == 0 && !Util.Maps.StringMap.mem(pending^, key);
+
+/* A matching value is safe only when no older write or clear can
+   still replace it. A failed save differs even after the queue drains. */
+let known_committed = (key, value) =>
+  settled(key)
+  && Option.exists(
+       Util.Maps.StringMap.find(committed^, key),
+       ~f=String.equal(value),
+     );
 
 /* `committed` runs once the transaction commits; `aborted` if it fails. */
 let on_settle =
@@ -160,14 +193,12 @@ let with_import = (~failed, write) =>
   switch (collecting^) {
   | Some(_) => write() /* Nested sections join the enclosing transaction. */
   | None =>
-    let before = cache^;
     collecting := Some([]);
     let result = Result.try_with(write);
     let writes = Option.value_exn(collecting^);
     collecting := None;
     switch (result) {
     | Error(exn) =>
-      cache := before;
       List.iter(writes, ~f=w => w.aborted());
       raise(exn);
     | Ok () =>
@@ -256,17 +287,24 @@ let journal_drop = (key: string): unit =>
     );
   };
 
+/* A live undo or a completed write can make an older entry obsolete. */
+let journal_update = (key, value) =>
+  if (known_committed(key, value)) {
+    journal_drop(key);
+  } else {
+    journal_set(key, value);
+  };
+
 /* A write of `key` committed: rebase its journal entry, if any, onto the
    new value, or drop it once the database holds the journaled value and no
    later write or clear can still replace it. */
 let kv_committed = (key: string, value: string): unit => {
   pend(key, -1);
   committed := Util.Maps.StringMap.set(committed^, ~key, ~data=value);
-  switch (Util.Maps.StringMap.find(journaled^, key)) {
-  | Some(v) when String.equal(v, value) && settled(key) => journal_drop(key)
-  | Some(v) => journal_set(key, v)
-  | None => ()
-  };
+  Option.iter(
+    Util.Maps.StringMap.find(journaled^, key),
+    ~f=journal_update(key),
+  );
 };
 
 /* Rebase journal entries written during a clear onto what it kept. */
@@ -278,54 +316,65 @@ let kv_cleared = (~keep=_ => false, ()) => {
   );
 };
 
+/* Only an import is refused as a whole. Restore its previous value
+   unless a subsequent save or clear has already superseded it. The page
+   may have been hidden while the transaction was still pending. */
+let undo_import = (key, entry, previous) => {
+  entry.status = Refused(previous);
+  if (Option.exists(
+        Util.Maps.StringMap.find(cache^, key),
+        ~f=phys_equal(entry),
+      )) {
+    let previous = surviving(previous);
+    cache := Util.Maps.StringMap.change(cache^, key, ~f=_ => previous);
+    if (Util.Maps.StringMap.mem(journaled^, key)) {
+      switch (previous) {
+      | Some({ value, _ }) => journal_update(key, value)
+      | None => journal_drop(key)
+      };
+    };
+  };
+};
+
 /* === KV operations === */
 
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
   } else if (journaling^) {
-    let same = m =>
-      Option.equal(
-        String.equal,
-        Util.Maps.StringMap.find(m^, key),
-        Some(value),
-      );
-    /* Committed, with no other write pending: nothing to journal, and an
-       entry from an earlier leave would replay an undone edit. */
-    if (same(committed) && same(cache) && settled(key)) {
-      journal_drop(key);
-    } else {
-      journal_set(key, value);
-    };
+    journal_update(key, value);
   } else {
-    cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
+    let previous =
+      Option.map(collecting^, ~f=_ => Util.Maps.StringMap.find(cache^, key));
+    let entry = binding(value);
+    cache := Util.Maps.StringMap.set(cache^, ~key, ~data=entry);
     journal_drop(key);
     pend(key, 1);
     schedule(
       ~failed=() => print_endline("Could not save " ++ key),
-      ~aborted=() => pend(key, -1),
+      ~aborted=
+        () => {
+          pend(key, -1);
+          Option.iter(previous, ~f=undo_import(key, entry));
+        },
       ~committed=() => kv_committed(key, value),
       kv_table,
       st => IDBStore.put(~key, st, value),
     );
   };
 
-/* Runs `save` (which calls kv_save) with its writes going to the journal.
-   Writes still on their way to the database go there first: the unload may
-   drop them, and `save` need not cover their keys (it saves what is on
-   screen, not a slide left just before). */
-let kv_journal = (save: unit => unit): unit => {
-  journaling := true;
-  Fun.protect(
-    () => {
-      Util.Maps.StringMap.iter_keys(pending^, ~f=key =>
-        Option.iter(Util.Maps.StringMap.find(cache^, key), ~f=kv_save(key))
-      );
-      save();
-    },
-    ~finally=() => journaling := false,
-  );
-};
+/* Include off-screen edits even after a failed save. The live page goes
+   last because it may have changed again since the last cached save. */
+let kv_journal = (save: unit => unit): unit =>
+  if (! saves_suspended^) {
+    Util.Maps.StringMap.iteri(cache^, ~f=(~key, ~data) =>
+      if (!known_committed(key, data.value)) {
+        journal_set(key, data.value);
+      }
+    );
+    journaling := true;
+    Fun.protect(save, ~finally=() => journaling := false);
+  };
 
 /* This build's journal entries, as localStorage keys. A snapshot: removing
    items shifts localStorage indices. */
@@ -364,7 +413,7 @@ let recover_journal = (): unit =>
 let kv_keys = () => Util.Maps.StringMap.keys(cache^);
 
 let kv_get = (key: string): option(string) =>
-  Util.Maps.StringMap.find(cache^, key);
+  Util.Maps.StringMap.find(cache^, key) |> Option.map(~f=entry => entry.value);
 
 let kv_clear =
     (
@@ -422,11 +471,16 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
       (key, value, acc) => [(key, value), ...acc],
       [],
       pairs => {
-        cache := Util.Maps.StringMap.of_list(pairs);
-        committed := cache^;
+        committed := Util.Maps.StringMap.of_list(pairs);
+        cache := Util.Maps.StringMap.map(committed^, ~f=binding);
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.to_alist(cache^));
+        callback(
+          Util.Maps.StringMap.fold_right(
+            cache^, ~init=[], ~f=(~key, ~data, acc) =>
+            [(key, data.value), ...acc]
+          ),
+        );
       },
     );
   });

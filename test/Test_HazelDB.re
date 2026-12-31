@@ -47,8 +47,7 @@ let fake_storage = () =>
 /* The journal tests share HazelDB's global state, so each starts from a
    fresh one: a test that fails midway (say between kv_clear and
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
-let fresh = () => {
-  fake_storage();
+let reset_memory = () => {
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
@@ -56,6 +55,11 @@ let fresh = () => {
   HazelDB.journaled := Util.Maps.StringMap.empty;
   HazelDB.journaling := false;
   HazelDB.saves_suspended := false;
+};
+
+let fresh = () => {
+  fake_storage();
+  reset_memory();
 };
 
 /* Drain opens in order, with all requests from one transaction working
@@ -95,6 +99,19 @@ let transactions = () =>
               count: () => request(() => rows.size),
               getAll: () => request(() => keys().map(k => rows.get(k))),
               getAllKeys: () => request(keys),
+              openCursor() {
+                const r = {}, iterator = keys().values();
+                const next = () => {
+                  const k = iterator.next();
+                  r.result = k.done ? null : {
+                    key: k.value, value: rows.get(k.value),
+                    continue() { requests.push(next); }
+                  };
+                  r.onsuccess();
+                };
+                requests.push(next);
+                return r;
+              },
               clear: () => request(() => rows.clear()),
               delete: k => request(() => {
                 if (--fail === 0) aborted = true;
@@ -121,21 +138,39 @@ let transactions = () =>
             pending.push(tx);
             return tx;
           }}};
-          opens.push(() => { r.onsuccess(); pending.forEach(tx => tx.finish()); });
+          opens.push(failOpen => {
+            if (failOpen) return r.onerror();
+            r.onsuccess();
+            pending.forEach(tx => tx.finish());
+          });
           return r;
         },
         get(k) { return tables.kv.get(k); },
-        flush(n) { fail = n; while (opens.length) opens.shift()(); }
+        flush(n, failOpen) { fail = n; while (opens.length) opens.shift()(failOpen); }
       };
     })()
     |},
   );
 
+type flush = (~fail_at: int=?, ~fail_open: bool=?, unit) => unit;
+
+let reload = (flush: flush) => {
+  reset_memory();
+  let loaded = ref(false);
+  HazelDB.kv_load_all(_ => loaded := true);
+  flush();
+  check(bool, "read database on reload", true, loaded^);
+};
+
 let with_transactions = f => {
   open Js_of_ocaml;
   let db = transactions();
-  let flush = (~fail_at=0, ()): unit =>
-    Js.Unsafe.meth_call(db, "flush", [|Js.Unsafe.inject(fail_at)|]);
+  let flush = (~fail_at=0, ~fail_open=false, ()): unit =>
+    Js.Unsafe.meth_call(
+      db,
+      "flush",
+      [|Js.Unsafe.inject(fail_at), Js.Unsafe.inject(Js.bool(fail_open))|],
+    );
   let get = key =>
     Js.Optdef.to_option(
       Js.Unsafe.meth_call(db, "get", [|Js.Unsafe.inject(Js.string(key))|]),
@@ -209,6 +244,29 @@ let saved = (k: string, v: string): unit => {
 };
 
 let journal_tests = [
+  test_case(
+    "overlapping refused imports preserve earlier and later edits", `Quick, () =>
+    with_transactions((~flush, ~get) => {
+      let save = HazelDB.kv_save;
+      let load = value =>
+        HazelDB.with_import(
+          ~failed=() => (),
+          () => {
+            save("A", value);
+            save("B", value);
+          },
+        );
+      save("A", "earlier edit");
+      load("first");
+      load("second");
+      save("B", "later edit");
+      flush(~fail_open=true, ());
+      HazelDB.kv_journal(() => ());
+      reload(flush);
+      check(option(string), "before both", Some("earlier edit"), get("A"));
+      check(option(string), "after both", Some("later edit"), get("B"));
+    })
+  ),
   test_case(
     "journal keys are scoped to this build's database",
     `Quick,
@@ -432,7 +490,7 @@ let journal_tests = [
       saved("round-trip", "v1");
       HazelDB.kv_save("round-trip", "v2");
       HazelDB.kv_save("round-trip", "v1");
-      HazelDB.kv_journal(() => HazelDB.kv_save("round-trip", "v1"));
+      HazelDB.kv_journal(() => ());
       /* v2 commits; the write of v1 is lost */
       HazelDB.kv_committed("round-trip", "v2");
       check(
@@ -449,11 +507,13 @@ let journal_tests = [
     () => {
       fresh();
       saved("re-saved", "v1");
+      HazelDB.kv_save("re-saved", "v2");
       /* as in Editors.Store.reset */
       HazelDB.kv_clear();
       HazelDB.kv_save("re-saved", "v1");
-      HazelDB.kv_journal(() => HazelDB.kv_save("re-saved", "v1"));
-      /* the clear commits; the write of v1 is lost */
+      HazelDB.kv_journal(() => ());
+      /* v2 and the clear commit, the write of v1 is lost */
+      HazelDB.kv_committed("re-saved", "v2");
       HazelDB.kv_cleared();
       check(
         option(string),

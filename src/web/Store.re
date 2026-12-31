@@ -124,14 +124,16 @@ let accept = result =>
     None;
   };
 
-let accept_import = (writes: prepared) =>
+let accept_import = (~on_abort=() => (), writes: prepared) =>
   Option.map(accept(writes), ~f=(write, ()) =>
     HazelDB.with_import(
       ~failed=
-        () =>
+        () => {
+          on_abort();
           report(
-            "Could not save the import. The previous data remains in the database. Export your open work before reloading.",
-          ),
+            "Could not save the import. The previous data remains in the database. Export any new edits before reloading.",
+          );
+        },
       write,
     )
   );

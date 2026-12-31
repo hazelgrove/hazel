@@ -214,11 +214,19 @@ module Update = {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
+    | ReloadAfterImportFailure
     | Refresh
     | Start
     | Save;
 
   let equal = phys_equal;
+
+  /* Both the preview and a rollback change the theme. A shorter program
+     needs its own visible range or its probes can remain hidden. */
+  let load_import = model => {
+    ConfigurationMode.apply_theme_at_startup();
+    Store.load() |> Model.keep_environment(~live_rows=false, ~from=model);
+  };
 
   let update_global =
       (
@@ -386,21 +394,16 @@ module Update = {
           ~exercise_specs=ExerciseSettings.exercises,
           ~tutorial_lessons=TutorialSettings.lessons,
         )
-        |> accept_import
+        |> accept_import(~on_abort=() =>
+             schedule_action(ReloadAfterImportFailure)
+           )
       ) {
       | None => model |> return_quiet
       | Some(write) =>
         /* A file need not replace everything that is open. */
         Store.save(model);
         write();
-        /* the imported color scheme: the theme is applied at startup, not
-           by whichever mode is open */
-        ConfigurationMode.apply_theme_at_startup();
-        /* Not the live culling range: the imported program may be shorter,
-           and the range would hide its probes until the scroll position
-           caught up. */
-        Store.load()
-        |> Model.keep_environment(~live_rows=false, ~from=model)
+        load_import(model)
         /* The file supplied the replacement log. Appending this action
            would also copy the entire file back into its own history. */
         |> return(~logged=false);
@@ -565,6 +568,8 @@ module Update = {
     | Benchmark(Finish) =>
       Benchmark.finish();
       model |> Updated.return_quiet;
+    | ReloadAfterImportFailure =>
+      load_import(model) |> return_quiet(~recalculate=true)
     | Refresh => model |> Updated.return_quiet(~recalculate=true)
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>

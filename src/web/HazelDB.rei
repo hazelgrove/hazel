@@ -332,10 +332,11 @@ let kv_clear:
   unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal,
-   after those still on their way to the database. */
+   after cached values whose writes failed or could still be lost. */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
-let cache: ref(Util.Maps.StringMap.t(string));
+type binding;
+let cache: ref(Util.Maps.StringMap.t(binding));
 /* What the database holds, as far as this tab knows; exposed so tests can
    reset it. */
 let committed: ref(Util.Maps.StringMap.t(string));
