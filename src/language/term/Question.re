@@ -193,7 +193,8 @@ and key_of_argument = (s, x: argument) =>
     p.path_key = Some((search.settling ? search.round : for_good, key));
     key;
   }
-and key_of_head = (s, head) => key_of_parts(s, parts_of(s, head))
+and key_of_head = (s, head) =>
+  key_of_parts(s, parts_of(~casts=s.casts, head))
 and key_of_parts = (s, (text, parts)) =>
   made_of(
     text,
@@ -226,7 +227,7 @@ and calls = (s, v: value): list(closure) => {
   let rec of_value = v =>
     switch (v) {
     | Unknown_type(_) => ()
-    | Made(head) => of_parts(snd(parts_of(s, head)))
+    | Made(head) => of_parts(snd(parts_of(~casts=s.casts, head)))
     | Closure(c) =>
       if (!List.mem(seen^, c, ~equal=phys_equal)) {
         seen := [c, ...seen^];
@@ -356,10 +357,7 @@ and comes_back = (s, body: Part.t): bool =>
             phys_equal(p, part) ? None : Some(p)
           );
         waiting := [(part, seen), ...waiting^];
-        lead(
-          part,
-          on_the_way @ arguments(s, seen) @ parts_in(s, seen.head),
-        );
+        lead(part, on_the_way @ arguments(s, seen) @ parts_in(seen.head));
       }
     and lead = (part: Part.t, parts) => {
       let (_, before) = Hashtbl.find_exn(below, part.id);
@@ -407,9 +405,11 @@ and arguments = (s, seen: seen): list(Part.t) =>
     | _ => []
     }
   )
-and parts_in = (s, head): list(Part.t) =>
+/* Typ.normalize retains the types of signature holes even when static
+   comparison ignores them. A call can return through just such a type. */
+and parts_in = (head): list(Part.t) =>
   List.concat_map(
-    snd(parts_of(s, head)),
+    snd(parts_of(~casts=true, head)),
     ~f=
       fun
       | Value(Closure({ part, _ }))
@@ -417,7 +417,7 @@ and parts_in = (s, head): list(Part.t) =>
       | Under(part, _)
       | In_a_hole(part, _) => [part]
       | Value(Made(head))
-      | In_a_path(Made(head)) => parts_in(s, head)
+      | In_a_path(Made(head)) => parts_in(head)
       | Value(Unknown_type(_))
       | In_a_path(Unknown_type(_))
       /* The path of an abstract type stays as it is. */

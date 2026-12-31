@@ -253,8 +253,9 @@ type child =
   | In_a_hole(Part.t, env);
 
 /* What a head, or a path, is but for its parts, and these. Two that are written
-   alike have one text, with their parts in one order. */
-let parts_of: (scope, head) => (string, list(child));
+   alike have one text, with their parts in one order. With [casts], include
+   the sites and types of signature holes that a cast must retain. */
+let parts_of: (~casts: bool, head) => (string, list(child));
 let parts_of_path: path => (string, list(child));
 
 /* The members of a signature in one order, a value apart from a type of its
