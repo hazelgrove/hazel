@@ -227,7 +227,10 @@ let check = ((kind, source)) => {
   if (ProjectorKind.equal(kind, Fold) && !fold_opens_and_closes(p, info)) {
     fail("fold_opens_and_closes", source);
   };
-  if (!rejects_foreign_edits(z, Csv, "NoFile", "[]")) {
+  let (foreign_kind, foreign_model, foreign_source) =
+    ProjectorKind.equal(kind, Csv)
+      ? (ProjectorKind.Checkbox, "()", "true") : (Csv, "NoFile", "[]");
+  if (!rejects_foreign_edits(z, foreign_kind, foreign_model, foreign_source)) {
     fail("rejects_foreign_edits", source);
   };
   if (!gives_the_program_back(original, z)) {
