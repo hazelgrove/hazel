@@ -644,7 +644,7 @@ let reload = () =>
   );
 
 /* Keep the old key listeners through a click and the following keys. */
-let frame = m => {
+let frame = (~require_action=false, m) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   open Js_of_ocaml;
   let sent = ref([]);
@@ -696,39 +696,46 @@ let frame = m => {
         ("stopPropagation", ignore),
       ],
     );
+    if (require_action && List.is_empty(sent^)) {
+      QCheck.Test.fail_reportf("no key listener handled %s", key);
+    };
     List.fold(List.rev(sent^), ~init=m, ~f=step);
   };
 };
 
+/* Plain editing keys must dispatch an action. A clipboard listener can
+   instead finish its work by writing straight to the clipboard. */
 let press = (m, k) => {
-  let send = frame(m);
+  let send = frame(~require_action=true, m);
   send(m, k);
 };
 
 /* Up and down keep the requested column through a short line and
    across cells. Typing supplies a new one. */
+let columns = "let f = fun x ->\n  x + 100000\n  + 2 in\nlet y = f(1) + 22222 in\ny";
 let column = () =>
   with_slide(
-    "let f = fun x ->\n  x + 100000\n  + 2 in\nlet y = f(1) + 22222 in\ny",
+    columns,
     (m, rows) => {
-    let f = List.hd_exn(rows).id;
-    let y = List.nth_exn(rows, 1).id;
-    let both = show(show(m, y), f);
-    let at = (m, id, row, col) => {
-      let local = pane(m, id).editor;
-      let p = Zipper.Caret.point(local.syntax.measured, local.state.zipper);
-      check(bool, "current", true, CellStack.active(stack(m), id));
-      check(pair(int, int), "local caret", (row, col), (p.row, p.col));
-    };
-    let edited = press(press(click(both, f, 0, 3), "ArrowDown"), "1");
-    at(edited, f, 1, 4);
-    at(press(edited, "ArrowDown"), f, 2, 4);
-    let short = press(click(both, f, 1, 12), "ArrowDown");
-    at(short, f, 2, 8);
-    let down = press(short, "ArrowDown");
-    at(down, y, 0, 12);
-    at(press(press(down, "ArrowUp"), "ArrowUp"), f, 1, 12);
-  });
+      let f = List.hd_exn(rows).id;
+      let y = List.nth_exn(rows, 1).id;
+      let both = show(show(m, y), f);
+      let at = (m, id, row, col) => {
+        let local = pane(m, id).editor;
+        let p = Zipper.Caret.point(local.syntax.measured, local.state.zipper);
+        check(bool, "current", true, CellStack.active(stack(m), id));
+        check(pair(int, int), "local caret", (row, col), (p.row, p.col));
+      };
+      let edited = press(press(click(both, f, 0, 3), "ArrowDown"), "1");
+      at(edited, f, 1, 4);
+      at(press(edited, "ArrowDown"), f, 2, 4);
+      let short = press(click(both, f, 1, 12), "ArrowDown");
+      at(short, f, 2, 8);
+      let down = press(short, "ArrowDown");
+      at(down, y, 0, 12);
+      at(press(press(down, "ArrowUp"), "ArrowUp"), f, 1, 12);
+    },
+  );
 
 /* The caret and scroll origin belong to the current copy even if an
    intervening definition is closed. */
@@ -939,8 +946,10 @@ let same_editor = (~past=([], []), label, source, whole, cell) => {
     };
   if (!String.is_empty(field)) {
     QCheck.Test.fail_reportf(
-      "different %s after %s\nwhole %s\ncell %s",
+      "different %s (whole %s, cell %s) after %s\nwhole %s\ncell %s",
       field,
+      Util.Point.show(fst(site(whole))),
+      Util.Point.show(fst(site(cell))),
       label,
       OutlineHarness.text(Zipper.zip(zipper(whole))),
       OutlineHarness.text(Zipper.zip(zipper(cell))),
@@ -1096,12 +1105,14 @@ let direct =
 
 /* Keep both refusals observable. In particular, a refused whole-program
    key does not excuse a different refusal in a pane. */
-let attempt = (m, a) =>
-  switch (Frames.update(m, a)) {
+let tried = f =>
+  switch (f()) {
   | exception Updated.InvalidAction => Error("invalid action")
   | exception (Action.Failure.Exception(e)) => Error(Action.Failure.show(e))
-  | update => Ok(Frames.finish(update))
+  | update => Ok(update)
   };
+let attempt = (m, a) =>
+  Result.map(tried(() => Frames.update(m, a)), ~f=u => Frames.finish(u));
 
 /* A second slide starts with the same written pieces. It never opens a
    pane. Keep the intended address separately so that a bad placement
@@ -1371,9 +1382,30 @@ module Mixed = {
       |> Id.Set.of_list;
     };
 
-  /* Address the next visible item by the first or last written
-     piece on the plain slide. A shared column still changes pane. */
-  let across = (v, hidden, d) => {
+  /* Project the requested local column onto the target line of the
+     plain slide. Neighbours may share a line or be many lines apart. */
+  let landing = (v, forward, pieces, col) => {
+    let span = piece =>
+      Measured.find_p(piece, editor(v.plain).editor.syntax.measured);
+    let start = span(List.hd_exn(pieces)).origin;
+    let last = span(List.last_exn(pieces)).last;
+    let at = forward ? start : last;
+    let target =
+      switch (col) {
+      | None => at
+      | Some(n) =>
+        let goal = n + (at.row == start.row ? start.col : 0);
+        {
+          ...at,
+          col: at.row == last.row ? min(goal, last.col) : goal,
+        };
+      };
+    let plain = key(v.plain, Move(Point(target, None)));
+    Option.is_some(col) ? relocated(v, zipper(plain), col) : plain;
+  };
+
+  /* At a shared edge a change of pane can leave the point unchanged. */
+  let across = (~col=?, v, hidden, d) => {
     let (p, _) = cut(v);
     let forward = Util.Direction.equal(d, Right);
     let cells = Program.cells(~keep=(id, _) => !Id.Set.mem(hidden, id), p);
@@ -1384,19 +1416,35 @@ module Mixed = {
     ) {
     | [_, c, ..._] =>
       let (_, pieces, _) = Program.editor(p, c);
-      let piece = forward ? List.hd_exn(pieces) : List.last_exn(pieces);
-      let span =
-        Measured.find_p(piece, editor(v.plain).editor.syntax.measured);
-      let pos = forward ? span.origin : span.last;
-      {
+      Some({
         ...v,
-        plain: key(v.plain, Move(Point(pos, None))),
+        plain: landing(v, forward, pieces, col),
         focus: Some(c.id),
-      };
-    | [_] => v
+      });
+    | [_] => Option.is_some(col) ? None : Some(v)
     | [] => QCheck.Test.fail_report("missing source pane")
     };
   };
+
+  let handoff = (v, hidden, a: Action.t) =>
+    switch (v.focus, a) {
+    | (Some(_), Move(Local(d, _))) =>
+      let (z, _, _) = active(v);
+      edge(z, d) ? across(v, hidden, d) : None;
+    | (Some(_), Move(Vertical(dir, ByChar))) =>
+      let (z, segment, _) = active(v);
+      let layout = measured(v, segment);
+      let point = Zipper.Caret.point(layout, z);
+      let col = Option.value(snd(site(v.plain)), ~default=point.col);
+      switch (dir) {
+      | _ when !Selection.is_empty(z.selection) => None
+      | Up when point.row == 0 => across(~col, v, hidden, Left)
+      | Down when point.row + 1 == Measured.total_rows(layout) =>
+        across(~col, v, hidden, Right)
+      | _ => None
+      };
+    | _ => None
+    };
 
   type state = {
     want: view,
@@ -1498,20 +1546,22 @@ module Mixed = {
     };
 
   /* Check both addresses after every action, including a refusal. */
-  let advance = (c, source, state, a) => {
+  let advance =
+      (
+        ~send=(m, a) => attempt(m, Globals(ActiveEditor(a))),
+        c,
+        source,
+        state,
+        a,
+      ) => {
     let { want, actual, past, _ } = state;
     let label = Action.show(a);
     let reference =
-      switch (want.focus, a) {
-      | (Some(_), Move(Local(d, _)))
-          when {
-            let (z, _, _) = active(want);
-            edge(z, d);
-          } =>
-        Ok(across(want, state.hidden, d))
-      | _ => Result.map(expected(want, a), ~f=destination(want))
+      switch (handoff(want, state.hidden, a)) {
+      | Some(next) => Ok(next)
+      | None => Result.map(expected(want, a), ~f=destination(want))
       };
-    switch (reference, attempt(actual, Globals(ActiveEditor(a)))) {
+    switch (reference, send(actual, a)) {
     | (Ok(next), Ok(after)) => succeeded(c, source, state, a, next, after)
     | (Error(x), Error(y)) when String.equal(x, y) && !required(want, a) =>
       QuickAndSlow.reach(c.refused);
@@ -1587,6 +1637,94 @@ let history = {
           ~f=Mixed.advance(counts, source),
         );
       Mixed.check_history(counts, source, after);
+      true;
+    },
+  );
+};
+
+let key_cases = length => {
+  let openers = [
+    columns,
+    "let a = 1 in\n\n#between#\nlet b = a in\nb",
+    "let a = ^^slider(42) in\nlet b = ^^fold(a) in\nb",
+    "module M = {\n  let a = 1\n  let b = 2\n} in M.b",
+    ...Test_Program.fragments(~root=Exp),
+  ];
+  let names = [
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowDown",
+    "Home",
+    "End",
+    "Backspace",
+    "Delete",
+    "1",
+    "x",
+    " ",
+    "Enter",
+    "(",
+    "n",
+    "+",
+  ];
+  QCheck.(
+    triple(
+      oneof_list(openers),
+      int_bound(16),
+      list_size(Gen.int_range(1, length), oneof_list(names)),
+    )
+  )
+  |> QCheck.set_print(((text, col, keys)) =>
+       Printf.sprintf(
+         "%s at %d with %s",
+         text,
+         col,
+         String.concat(~sep=",", keys),
+       )
+     );
+};
+
+let rendered_key = (counts, source, state: Mixed.state, name) => {
+  let send = (m, _) => tried(() => press(m, name));
+  let k = Test_ArrowEscape.plain_key(name);
+  switch (
+    CodeEditable.Selection.handle_key_event(
+      ~selection=(),
+      editor(state.want.plain),
+      k,
+    )
+  ) {
+  | Some(Perform(a)) => Mixed.advance(~send, counts, source, state, a)
+  | _ => QCheck.Test.fail_reportf("no editor action for %s", name)
+  };
+};
+
+let first_click = (source, col) => {
+  let id = List.hd_exn(Outline.build(Outline.create(), source)).id;
+  /* A click exactly halfway across a projector rounds in the
+     direction of travel. Start both visits at the same binding. */
+  let at = key(page(source), Move(Goal(TileId(id))));
+  let plain = key(at, Move(Point(Util.Point.mk(~row=0, ~col), None)));
+  let here = click(show(page(source), id), id, 0, col);
+  Mixed.initial(source, id, plain, here);
+};
+
+/* A key sent to the rendered editor must land where the same action
+   does on the control slide, including at a pane's boundary. */
+let key_law = {
+  let c = Mixed.counts();
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=80,
+    ~slow_cases=key_cases(8),
+    ~aims=Mixed.aims(c),
+    "keys in the rendered pane reach the control caret",
+    key_cases(2),
+    ((text, col, keys)) => {
+      let source = OutlineHarness.seg(text);
+      let first = first_click(source, col);
+      let last = List.fold(keys, ~init=first, ~f=rendered_key(c, source));
+      Mixed.check_history(c, source, last);
       true;
     },
   );
@@ -2220,6 +2358,7 @@ let tests = (
   @ direct
   @ history
   @ reversal
+  @ key_law
   @ [
     test_case("cross a border before the next frame", `Quick, across),
     test_case("a mark inside a fold", `Quick, mark),
