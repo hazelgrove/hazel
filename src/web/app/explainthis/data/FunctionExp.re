@@ -84,8 +84,8 @@ let tuple3_fun_ex = {
 };
 let tuplabel_fun_ex = {
   sub_id: Fun(TupLabel),
-  term: mk_example("(fun x=y, y=z -> y)\n(1, 2)"),
-  message: "When given a 2-tuple of elements, the function evaluates to the first element (not the second).",
+  term: mk_example("let f = fun (a=x) -> x in f(1)"),
+  message: "The function expects a field labeled a. Hazel infers the label in f(1), so x is bound to 1 and the call evaluates to 1.",
 };
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
@@ -474,7 +474,7 @@ let function_labeled_exp =
     Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
   explanation:
     sprintf(
-      "A function with one *labeled argument*. Only arguments matching the [*label*](%s) are accepted, and are bound to the [*parameter*](%s) in the function [*body*](%s).",
+      "A function with one *labeled argument*. Hazel can infer the [*label*](%s) when it is omitted. The field value must match the [*argument pattern*](%s). The [*body*](%s) can use the variables bound by that pattern.",
       Id.to_string(label_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),

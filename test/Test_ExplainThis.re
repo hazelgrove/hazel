@@ -2365,6 +2365,24 @@ let function_labeled_markdown = () => {
       | _ => false,
     )
     |> render_info;
+  Alcotest.(check(bool))(
+    text,
+    true,
+    String.is_substring(text, ~substring="infer"),
+  );
+  let id = Id.mk();
+  let group =
+    Web.FunctionExp.functions_tuplabel(
+      ~label_id=id,
+      ~label_pat_id=id,
+      ~pat_id=id,
+      ~body_id=id,
+    );
+  Alcotest.(check(list(pair(int, string))))(
+    "the single labeled argument example works with an inferred label",
+    [(0, "1")],
+    List.map(List.hd_exn(group.forms).examples, ~f=eval_example),
+  );
   List.iter(["[", "]", "'x'", "'y'"], ~f=substring =>
     Alcotest.(check(bool))(
       text,
