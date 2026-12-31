@@ -710,6 +710,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                List.exists(values, ~f=Known.is_a_hole)
                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
              );
+        /* Only products have rows to transpose. All other paths go through
+           the ordinary join, which checks their shape. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
