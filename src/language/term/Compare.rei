@@ -16,7 +16,9 @@ type used_a_hole = Lazy.t(bool);
 type answer =
   | Yes(used_a_hole)
   | No
-  /* Neither: a definition that grows went on for too long (Compare.run). */
+  /* Neither: a definition that grows went on for too long (Compare.run). Of
+     Typ.compare also: the two are consistent, but there is no room for their meet
+     (Typ.meet_of). */
   | Stopped;
 
 /* [casts]: while a program runs, for which every answer has to hold however its
