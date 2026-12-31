@@ -1,7 +1,6 @@
-# Working branches never start CI or Deploy on push. A PR starts both on
-# its head instead. This workflow must not report any required check names:
-# GitHub counts even a skipped job as passing.
-name: Working branch PR
+# Working branches get previews under their own name. CI handles the same
+# PR events independently, so failed checks cannot block deployment.
+name: Working branch preview
 
 on:
   pull_request:
@@ -9,7 +8,7 @@ on:
 
 jobs:
   dispatch:
-    name: Start CI and preview for working branches
+    name: Start preview for working branches
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -29,4 +28,4 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            await require('./.github/scripts/plan-checks.js').dispatchWorkingBranch({ github, context });
+            await require('./.github/scripts/plan-checks.js').dispatchPreview({ github, context });

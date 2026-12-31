@@ -4,11 +4,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { latestVerdicts, planChecks, run, WORKING_BRANCHES, dispatchWorkingBranch } = require('./plan-checks.js');
+const { latestVerdicts, planChecks, run, runCoverage, WORKING_BRANCHES, dispatchPreview } = require('./plan-checks.js');
 // Required here so that the one file Static checks names runs these too.
-require('./choose-runner.test.js');
+const { workflow, workflowJob } = require('./choose-runner.test.js');
 require('./report-extended.test.js');
 require('./cancel-superseded.test.js');
 
@@ -294,8 +292,6 @@ test('run(): a re-run still looks up the PR for Coverage', async () => {
 for (const { name, eventName, ref, pulls, error, want, asked } of [
   { name: 'dev push', eventName: 'push', ref: 'refs/heads/dev', want: 'true', asked: 0 },
   { name: 'branch with a PR into dev', eventName: 'push', ref: 'refs/heads/a/b', pulls: [{}], want: 'true', asked: 1 },
-  { name: 'dispatched PR into dev', eventName: 'workflow_dispatch', ref: 'refs/heads/finish/a', pulls: [{}], want: 'true', asked: 1 },
-  { name: 'dispatch without a PR into dev', eventName: 'workflow_dispatch', ref: 'refs/heads/finish/a', pulls: [], want: 'false', asked: 1 },
   { name: 'branch without one', eventName: 'push', ref: 'refs/heads/a/b', pulls: [], want: 'false', asked: 1 },
   { name: 'PR lookup fails', eventName: 'push', ref: 'refs/heads/a/b', error: new Error('no'), want: 'true', asked: 1 },
   { name: 'merge queue', eventName: 'merge_group', ref: 'refs/heads/gh-readonly-queue/dev/pr-1', want: 'false', asked: 0 },
@@ -317,7 +313,7 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
       assert.deepEqual(queries[0], {
         owner: 'o',
         repo: 'r',
-        head: `o:${ref.slice('refs/heads/'.length)}`,
+        head: 'o:a/b',
         base: 'dev',
         state: 'open',
         per_page: 1,
@@ -326,7 +322,7 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
   });
 }
 
-// run() on a pull_request event, which coverage-pr.yml asks about.
+// The separate planner entry point used by coverage-pr.yml.
 async function onPullRequest({
   action = 'opened',
   changes,
@@ -359,7 +355,7 @@ async function onPullRequest({
     },
   };
   const env = { GITHUB_RUN_ATTEMPT: attempt };
-  await run({ ...f, context, env });
+  await runCoverage({ ...f, context, env });
   assert.deepEqual(Object.keys(f.outputs), ['run-coverage']);
   return { ...f, wanted: f.outputs['run-coverage'] };
 }
@@ -387,30 +383,41 @@ for (const { name, input, want } of [
   { name: 'runs cannot be listed', input: { listError: new Error('no') }, want: 'true' },
   { name: 're-run', input: { attempt: '2', checkRuns: [cr(COVERAGE, 'success', 1)] }, want: 'true' },
 ]) {
-  test(`run(): pull request, ${name}: ${want}`, async () => {
+  test(`runCoverage(): ${name}: ${want}`, async () => {
     assert.equal((await onPullRequest(input)).wanted, want);
   });
 }
 
-test('run(): pull request, an event it ignores asks GitHub nothing', async () => {
+test('runCoverage(): an event it ignores asks GitHub nothing', async () => {
   const f = await onPullRequest({ action: 'edited', changes: { body: {} } });
   assert.equal(f.calls.length, 0);
 });
 
-const workflow = (file) => fs.readFileSync(path.join(__dirname, '../workflows', file), 'utf8');
+test('CI and preview take the same PR events and restrict planning and dispatch to this repository', () => {
+  for (const file of ['ci.yml', 'working-branch.yml']) {
+    const yml = workflow(file);
+    assert.match(yml, /^  pull_request:\s+types: \[opened, synchronize, reopened\]$/m);
+    assert.match(yml, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+    assert.doesNotMatch(yml, /pull_request_target/);
+  }
+  assert.doesNotMatch(workflow('working-branch.yml'), /secrets/);
+  assert.match(workflow('deploy.yml'), /^  workflow_dispatch: *$/m);
+});
 
-test('only same-repository PR events can start the dispatch job', () => {
-  const yml = workflow('working-branch.yml');
-  assert.match(yml, /^  pull_request:\s+types: \[opened, synchronize, reopened\]$/m);
-  assert.match(yml, /^    if: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}$/m);
-  assert.doesNotMatch(yml, /secrets|pull_request_target/);
+test('CI passes the PR head to both checks and Coverage', () => {
+  assert.match(workflowJob('ci.yml', 'plan'), /working: \$\{\{ steps\.plan\.outputs\.working \}\}/);
+  for (const job of ['checks', 'coverage']) {
+    assert.match(workflowJob('ci.yml', job), /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/);
+  }
+  for (const job of ['Static', 'Fast']) {
+    assert.match(workflowJob('checks.yml', job), /checkout@\S+\s+with:\s+ref: \$\{\{ inputs\.ref \}\}/);
+  }
 });
 
 // Every branch ignored on push except the merge queue must get both workflows on a PR.
 for (const file of ['ci.yml', 'deploy.yml']) {
-  test(`${file} accepts dispatch and ignores exactly the queue and working branches`, () => {
+  test(`${file} ignores exactly the queue and working branches`, () => {
     const yml = workflow(file);
-    assert.match(yml, /^  workflow_dispatch: *$/m);
     const block = yml.split(/^    branches-ignore:\s*$/m)[1].split(/^  \S/m)[0];
     const patterns = block.split('\n').map((line) => line.trim())
       .filter((line) => line && !line.startsWith('#'))
@@ -419,64 +426,87 @@ for (const file of ['ci.yml', 'deploy.yml']) {
   });
 }
 
-async function dispatch(ref, repo, calls, failCI = false, current = {}) {
-  const context = {
-    repo: { owner: 'o', repo: 'r' },
-    ref: 'refs/pull/12/merge',
-    payload: { pull_request: { number: 12, head: { ref, repo, sha: 'head1' } } },
-  };
-  const actions = {
-    createWorkflowDispatch: async (params) => {
-      calls.push(params);
-      if (failCI && params.workflow_id === 'ci.yml') throw new Error('CI unavailable');
-    },
-  };
-  const pulls = {
-    get: async (params) => {
-      assert.deepEqual(params, { owner: 'o', repo: 'r', pull_number: 12 });
-      return { data: { state: 'open', ...context.payload.pull_request, ...current } };
-    },
-  };
-  await dispatchWorkingBranch({ context, github: { rest: { actions, pulls } } });
+// The guard must skip the call itself. GitHub then reports only "checks";
+// skipping inside checks.yml would pass both required names on an untested head.
+function callsChecks(event_name, outputs) {
+  const job = workflowJob('ci.yml', 'checks');
+  assert.match(job, /uses: \.\/\.github\/workflows\/checks.yml/);
+  const condition = job.match(/if: \$\{\{([^}]+)\}\}/)[1];
+  const guard = new Function('github', 'needs', 'cancelled', `return (${condition})`);
+  return guard({ event_name }, { plan: { outputs } }, () => false);
 }
 
 const local = { full_name: 'o/r' };
+async function workingPR(ref, { repo = local, current, runs = [], base = 'dev', error } = {}) {
+  const f = fakes({ runs, error });
+  const pr = { number: 12, head: { ref, repo, sha: 'head1' }, base: { ref: base } };
+  f.context.eventName = 'pull_request';
+  f.context.ref = 'refs/pull/12/merge';
+  f.context.payload = { pull_request: pr };
+  const dispatches = [];
+  f.github.rest.actions = { createWorkflowDispatch: async (params) => dispatches.push(params) };
+  f.github.rest.pulls = {
+    get: async (params) => {
+      assert.deepEqual(params, { owner: 'o', repo: 'r', pull_number: 12 });
+      return { data: { state: 'open', ...pr, ...current } };
+    },
+  };
+  await run({ ...f, env: {} });
+  await dispatchPreview(f);
+  return { ...f, dispatches, checks: callsChecks('pull_request', f.outputs) };
+}
+
 for (const ref of ['finish/a/b', 'topic/a.partial-1', 'mm/suggested/a/b', 'tyvars', 'small-merge-2']) {
-  test(`dispatches CI and preview for the PR head ${ref}`, async () => {
-    const calls = [];
-    await dispatch(ref, local, calls);
-    assert.deepEqual(calls, [
-      { owner: 'o', repo: 'r', workflow_id: 'ci.yml', ref },
-      { owner: 'o', repo: 'r', workflow_id: 'deploy.yml', ref },
-    ]);
+  test(`checks the PR head and dispatches only its preview for ${ref}`, async () => {
+    const f = await workingPR(ref);
+    assert.equal(f.checks, true);
+    assert.equal(f.calls[0].params.ref, 'head1');
+    assert.deepEqual(f.outputs, { ...BRANCH_ALL, 'run-coverage': 'true', working: 'true' });
+    assert.deepEqual(f.dispatches, [{ owner: 'o', repo: 'r', workflow_id: 'deploy.yml', ref }]);
   });
 }
 
-test('no dispatch for ordinary branches, queue branches, forks or deleted heads', async () => {
-  const calls = [];
+test('working PR outside dev reuses only real passes on its head and omits Coverage', async () => {
+  const f = await workingPR('finish/a', {
+    base: 'feature', runs: [cr(STATIC, 'success', 1), cr(FAST, 'skipped', 2)],
+  });
+  assert.deepEqual(f.outputs, { ...BRANCH_ALL, 'run-static': 'false', working: 'true' });
+});
+
+test('working PR still runs both checks if listing verdicts fails', async () => {
+  const f = await workingPR('finish/a', { error: new Error('rate limited') });
+  assert.deepEqual(f.outputs, { ...BRANCH_ALL, 'run-coverage': 'true', working: 'true' });
+});
+
+test('without a plan only pushes and the queue can call checks.yml', () => {
+  assert.equal(callsChecks('pull_request', {}), false);
+  assert.equal(callsChecks('push', {}), true);
+  assert.equal(callsChecks('merge_group', {}), true);
+});
+
+async function ignored(ref, options) {
+  const f = await workingPR(ref, options);
+  assert.equal(f.checks, false, ref);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.dispatches, []);
+  assert.deepEqual(f.outputs, {});
+}
+
+test('ordinary branches, queue branches, forks and deleted heads get no such call or preview', async () => {
   for (const ref of ['try/a', 'finish', 'Finish/a', 'x.partial-a/b', 'xpartial-y',
     'mm/suggested', 'tyvars/a', 'small-merge-a/b', 'gh-readonly-queue/dev/a.partial-1']) {
-    await dispatch(ref, local, calls);
+    await ignored(ref);
   }
-  await dispatch('finish/a', { full_name: 'fork/r' }, calls);
-  await dispatch('finish/a', null, calls);
-  assert.deepEqual(calls, []);
+  await ignored('finish/a', { repo: { full_name: 'fork/r' } });
+  await ignored('finish/a', { repo: null });
 });
 
-test('a rejected CI dispatch fails the job but still tries the preview', async () => {
-  const calls = [];
-  await assert.rejects(dispatch('finish/a', local, calls, true), /CI unavailable/);
-  assert.equal(calls[1].workflow_id, 'deploy.yml');
-});
-
-test('a delayed PR event cannot dispatch a closed or superseded head', async () => {
-  const calls = [];
+test('a delayed PR event cannot check or deploy a closed or superseded head', async () => {
   for (const current of [
     { state: 'closed' },
     { head: { ref: 'finish/a', sha: 'head2' } },
     { head: { ref: 'finish/b', sha: 'head1' } },
   ]) {
-    await dispatch('finish/a', local, calls, false, current);
+    await ignored('finish/a', { current });
   }
-  assert.deepEqual(calls, []);
 });

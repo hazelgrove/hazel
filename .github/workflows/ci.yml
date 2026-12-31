@@ -1,5 +1,5 @@
-# Checks branch pushes and every merge-queue entry. Working branches get
-# dispatched by working-branch.yml on a PR. Fork PRs go through fork-ci.yml.
+# Checks ordinary branch pushes, working-branch PRs and every merge-queue
+# entry. Fork PRs go through fork-ci.yml.
 # The queue reports checks only from `merge_group` runs, so its pushed
 # gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
 # of a PR must report the required checks, or it stalls. For ordinary branches,
@@ -16,7 +16,8 @@ on:
       - "mm/suggested/**"
       - "tyvars*"
       - "small-merge-*"
-  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
   merge_group:
 
 concurrency:
@@ -40,6 +41,7 @@ jobs:
   # .github/scripts/plan-checks.js, tested by Static checks.
   plan:
     name: Plan checks
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -47,6 +49,7 @@ jobs:
       checks: read
       pull-requests: read
     outputs:
+      working: ${{ steps.plan.outputs.working }}
       run-static: ${{ steps.plan.outputs.run-static }}
       run-fast: ${{ steps.plan.outputs.run-fast }}
       run-full: ${{ steps.plan.outputs.run-full }}
@@ -75,7 +78,10 @@ jobs:
   # for some minutes. That is better than ever stopping the wrong one.
   cancel-superseded:
     name: Cancel full tests of older commits
-    if: ${{ github.event_name != 'merge_group' && github.ref_type == 'branch' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
+    needs: plan
+    if: >-
+      ${{ !cancelled() && github.run_attempt == 1 &&
+          (github.event_name == 'push' && github.ref != 'refs/heads/dev' || needs.plan.outputs.working == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -204,17 +210,16 @@ jobs:
               core.setOutput('runs-on', fallback);
             }
 
-  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
-  # tests". Always called, even when the plan reuses every check, so every run's
-  # check suite carries all three names; reused checks show as skipped. If `plan`
-  # fails, every wanted check runs; if `choose-runner` fails, Static and Fast run
-  # on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full tests` on demand
-  # under the same name.
+  # Guard the call, not the individual checks. A skipped call reports only
+  # "checks". Skipping inside checks.yml would give an ordinary PR two
+  # passing required names even if its push never ran. On a planner failure
+  # pushes and the queue still run both checks, but a PR must opt in.
   checks:
     needs: [plan, choose-runner]
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.plan.outputs.working == 'true') }}
     uses: ./.github/workflows/checks.yml
     with:
+      ref: ${{ github.event.pull_request.head.sha }}
       run-static: ${{ needs.plan.outputs.run-static != 'false' }}
       run-fast: ${{ needs.plan.outputs.run-fast != 'false' }}
       run-full: >-
@@ -223,7 +228,8 @@ jobs:
         needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
         }}
       runs-on: ${{ needs.choose-runner.result == 'success' && needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
-    secrets: inherit
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # Reports "checks / Coverage", or `checks` alone when skipped. If `plan` fails
   # it runs only on dev, as the PR lookup is the plan's.
@@ -237,7 +243,10 @@ jobs:
       needs.plan.result != 'success' && github.ref == 'refs/heads/dev')
       }}
     uses: ./.github/workflows/coverage.yml
-    secrets: inherit
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # What the quick tests cost beside dev's stored numbers (docs/performance.md,
   # "Test times"): a check run of its own, which is never red. A job of its own,
@@ -245,7 +254,7 @@ jobs:
   test-times:
     name: Compare test times
     needs: checks
-    if: ${{ !cancelled() && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.checks.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

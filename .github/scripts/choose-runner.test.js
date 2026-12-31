@@ -8,12 +8,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const workflow = (file) => fs.readFileSync(path.join(__dirname, '../workflows', file), 'utf8');
+
 function workflowJob(file, name) {
-  const yml = fs.readFileSync(path.join(__dirname, '../workflows', file), 'utf8');
+  const yml = workflow(file);
   const job = yml.split(new RegExp(`^  ${name}:\\r?$`, 'm'))[1];
   assert.ok(job, `${file} has no ${name} job`);
   return job.split(/^  \S/m)[0];
 }
+
+module.exports = { workflow, workflowJob };
 
 // The `script: |` block of the choose-runner job.
 function chooseRunnerScript() {
@@ -53,7 +57,6 @@ test('only a first push can query or use a self-hosted pool', () => {
     ['push', '1', true],
     ['push', '2', false],
     ['merge_group', '1', false],
-    ['workflow_dispatch', '1', false],
     ['pull_request', '1', false],
   ]) {
     const github = { event_name, run_attempt };
