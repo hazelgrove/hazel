@@ -348,10 +348,8 @@ let defs_of_rows = (fam: family): list(def) => {
      });
 };
 
-/* Priority between families that share a label. Four labels each
- * belong to two families — ["(", ")"] to Parens/Ap, ["-"] to
- * Minus/UnaryMinus, ["+"] to Plus/SumSingle, ["|-"] to
- * Entail/UnaryEntail. Where both families have a row at the same out
+/* Priority between families that share a label.
+ * Where both families have a row at the same out
  * sort, classify_label stores the lower-ranked family and remold
  * offers candidates in rank order (ties keep family declaration
  * order); the intended orders are pinned in
