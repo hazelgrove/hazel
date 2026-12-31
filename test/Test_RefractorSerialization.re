@@ -211,6 +211,7 @@ let run = (z: Zipper.t): (Language.Exp.t, Language.Sample.Map.t) => {
 let int_value = (e: Language.Exp.t): option(int) =>
   switch (e.term) {
   | Atom(Int(n)) => Util.Bigint.to_int(n)
+  /* Only a literal integer can satisfy the result and sample checks. */
   | _ => None
   };
 
