@@ -2203,20 +2203,22 @@ let show =
   | Gives({ ty, value }) => [ty, value]
   | Errors(errors) => errors;
 
+let observations = (exp, value): gives =>
+  Gives({
+    ty:
+      Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+      |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
+      |> on_one_line,
+    value,
+  });
+
 let given = (program: string): gives => {
   let exp = read(program);
   switch (outcome_of(~around_a_hole=false, exp)) {
   | Unread(errors)
   | Errors(errors) => Errors(errors)
   | Runs(value)
-  | Runs_around_a_hole(value) =>
-    Gives({
-      ty:
-        Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
-        |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
-        |> on_one_line,
-      value,
-    })
+  | Runs_around_a_hole(value) => observations(exp, value)
   };
 };
 

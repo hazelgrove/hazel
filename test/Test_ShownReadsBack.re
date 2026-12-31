@@ -414,7 +414,8 @@ let result_of = text =>
     at(Finished, StandaloneProgram.statics_and_elab(AtOnce.exp(text))),
   );
 
-let module_elaboration = (~show_ascriptions=true, name, src) =>
+let module_elaboration =
+    (~show_ascriptions=true, ~quantifiers=false, name, src) =>
   test_case(
     name,
     `Quick,
@@ -427,7 +428,7 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
         0,
         List.length(Test_Statics_Prelude.errors(info)),
       );
-      let display = shown_with(~casts=show_ascriptions, ());
+      let display = shown_with(~casts=show_ascriptions, ~quantifiers, ());
       ignore(hides_only_what_is_switched_off(display, elab));
       ignore(reads_back(display, elab));
     },
@@ -866,6 +867,11 @@ let examples = [
     ~show_ascriptions=false,
     "Hiding casts keeps the type of a signature member",
     "{ type T = { let y : Int } }",
+  ),
+  module_elaboration(
+    ~quantifiers=true,
+    "A single inferred type argument keeps the parentheses of a labeled tuple",
+    "type O(t) = + Got(t) in let x : O((a=Int)) = Got(1) in x",
   ),
   module_elaboration(
     "A constructor applied at a named type",

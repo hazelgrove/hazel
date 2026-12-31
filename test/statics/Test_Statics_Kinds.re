@@ -989,9 +989,19 @@ let judged = (info: Info.typ) => {
 /* No reduction of a hole-free type with no error introduces a hole. */
 let no_silent_unknown = (info: Info.typ) => {
   let t = judged(info);
-  !Typ.has_unknown(Typ.head(info.ctx, t))
-  && !Typ.has_unknown(Typ.normalize(info.ctx, t))
-  || says(info, "reduced to a type containing ?");
+  if (TypDeferral.is_deferral(info.user_term)) {
+    /* The inspector also records the slot itself. In isolation it has
+       the head of an empty hole (#3972). Check the application as usual. */
+    switch (Typ.view(info.ctx, t)) {
+    | Unknown(Hole(EmptyHole)) => true
+    /* No other head represents a deferred slot outside the application. */
+    | _ => says(info, "a lone deferral did not read as an empty hole")
+    };
+  } else {
+    !Typ.has_unknown(Typ.head(info.ctx, t))
+    && !Typ.has_unknown(Typ.normalize(info.ctx, t))
+    || says(info, "reduced to a type containing ?");
+  };
 };
 
 /* A normal form is its own normal form. */

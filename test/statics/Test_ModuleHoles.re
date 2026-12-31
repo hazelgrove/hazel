@@ -264,6 +264,29 @@ let one_thing_or_two = (first, second) =>
   ++ ").x else ("
   ++ m0
   ++ "M.x)";
+let nested_branch =
+  s0
+  ++ "let c = true in (if c then (if c then ("
+  ++ m0
+  ++ "(M.x, M.read)) else ("
+  ++ n0
+  ++ "(?, N.read))) else (module K : S = { type T = Int; let x = 1; let read(n) = n } in (K.x, K.read)))";
+/* The failed suggestion does not change the type or the result
+   of evaluating the branch which the program selects. */
+let around_escape = () => {
+  let exp = read(nested_branch);
+  let got =
+    Test_HiddenTypesDesign.observations(
+      exp,
+      Test_ModuleDesign.value_of(exp),
+    );
+  Alcotest.(check(list(string)))(
+    nested_branch,
+    ["((?), (K.T) -> Int)", "(1, fun n:T:Int -> n:Int)"],
+    Test_HiddenTypesDesign.show(got),
+  );
+};
+
 let says =
   Test_HiddenTypesDesign.[
     /* A choice among members (the page on holes, §4). */
@@ -361,12 +384,7 @@ let says =
     ),
     row(
       "a hole in a branch of a branch",
-      s0
-      ++ "let c = true in (if c then (if c then ("
-      ++ m0
-      ++ "(M.x, M.read)) else ("
-      ++ n0
-      ++ "(?, N.read))) else (module K : S = { type T = Int; let x = 1; let read(n) = n } in (K.x, K.read)))",
+      nested_branch,
       Errors([": This expression hole would need a type outside its scope"]),
     ),
     row(
@@ -698,6 +716,13 @@ let law = {
 let tests = (
   "Module holes",
   List.map(rows @ by_a_name, ~f=test_row)
+  @ [
+    Alcotest.test_case(
+      "recover around an escaping type",
+      `Quick,
+      around_escape,
+    ),
+  ]
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
   @ law,

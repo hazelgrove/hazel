@@ -2299,6 +2299,11 @@ and parenthesize_typ =
       |> paren_typ_at(Precedence.min);
     TypParamAp(callee(t1), tuple_arg ? Parens(t2) |> Typ.fresh : t2)
     |> rewrap;
+  | TypTuple([slot]) =>
+    /* Inference keeps a group around even one argument for its implicit
+       id. There is no comma to make a labeled argument a bare entry.
+       Print the slot exactly as the reader's single type argument. */
+    TypTuple([parenthesize_typ(slot)]) |> rewrap
   | TypTuple(ts) =>
     /* A tuple of one label is written bare, `T(a=Int, b)`: it reads as that
        tuple without parentheses of its own (MakeTerm.typ_args). */
