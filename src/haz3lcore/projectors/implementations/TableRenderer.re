@@ -374,6 +374,16 @@ let render =
       }
     );
   let menu_of = column_menu(info.id, ~scope);
+  /* These controls act on click. Opening the sample menu on Alt-press
+     would put it under the pointer before the control gets the release. */
+  let keep_alt_click =
+    Attr.on_pointerdown_js_of_ocaml(evt =>
+      if (evt##.button == 0 && Js_of_ocaml.Js.to_bool(evt##.altKey)) {
+        Effect.Stop_propagation;
+      } else {
+        Effect.Ignore;
+      }
+    );
   let make_menu_button = i =>
     Node.div(
       ~attrs=[
@@ -382,6 +392,7 @@ let render =
          * through the toggle. */
         Attr.classes(["icon", "closure-nav-button", "menu-trigger"]),
         Attr.on_click_js_of_ocaml(_ => OpenMenu.toggle(menu_of(i))),
+        keep_alt_click,
         Attr.title("Column options"),
       ],
       [Node.text("⋮")],
@@ -498,6 +509,7 @@ let render =
         Node.th(
           ~attrs=[
             Attr.classes(["add-column-header"]),
+            keep_alt_click,
             Attr.on_click_js_of_ocaml(_ =>
               switch (to_segment(info, [add_column()])) {
               | Some(seg) => parent(SetSyntax(seg))

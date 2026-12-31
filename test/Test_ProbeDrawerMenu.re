@@ -229,6 +229,24 @@ let tests = (
         );
       })
     }),
+    test_case(
+      "Column controls keep Alt-click but pass right-click", `Quick, () => {
+      with_table((_, _, table, _, _) =>
+        List.iter(
+          [".menu-trigger", ".add-column-header"],
+          ~f=selector => {
+            let control = H.select_first_exn(table(), ~selector);
+            let bubbles = button => {
+              let stopped = ref(false);
+              pointerdown(~button, ~alt=true, ~stopped, control);
+              ! stopped^;
+            };
+            check(bool, selector ++ " keeps Alt-click", false, bubbles(0));
+            check(bool, selector ++ " passes right-click", true, bubbles(2));
+          },
+        )
+      )
+    }),
     test_case("Alt + left-click on a rich drawer opens the menu", `Quick, () => {
       with_table((_, menu, table, _, _) => {
         pointerdown(~button=0, ~alt=true, table());
