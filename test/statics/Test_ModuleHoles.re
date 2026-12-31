@@ -752,6 +752,9 @@ let known_inputs =
       check("f(a=1,b=2).T", "f(1,2).T", Some(true));
       check("f(a=1,1,2).T", "f(1,2,1).T", Some(true));
       check("f(1).T", "f(2).T", None);
+      check("f(1,2).T", "f(2,1).T", None);
+      check("f(a=1,b=2).T", "f(b=1,a=2).T", None);
+      check("f(a=1,b=2).T", "f(1).T", None);
       check("f(a).T", "f(b).T", None);
       check("f(a).T", "f(2,1).T", None);
       check("f(t).T", "f((),()).T", None);

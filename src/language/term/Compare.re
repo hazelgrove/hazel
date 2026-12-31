@@ -82,39 +82,6 @@ let unique = (s, inputs, p: path, q: path) => {
   };
 };
 
-/* With no known slots, common names must meet. Each remaining name
-   takes one positional entry from the other side. The unused positions
-   must still agree in order. Equal values can occur more than once. */
-let line_up = (~matches, xs, ys) => {
-  let named = List.filter_map(~f=TupleEntry.get_label);
-  let positional =
-    List.filter(~f=e => Option.is_none(TupleEntry.known_label_name(e)));
-  let same = (x, y) => matches(TupleEntry.value(x), TupleEntry.value(y));
-  let take = (x, entries, next) => {
-    let rec pick = (before, after) =>
-      switch (after) {
-      | [] => false
-      | [y, ...rest] =>
-        TupleEntry.may_line_up(
-          TupleEntry.term_claim(x),
-          TupleEntry.term_claim(y),
-        )
-        && same(x, y)
-        && next(List.rev_append(before, rest))
-        || pick([y, ...before], rest)
-      };
-    pick([], entries);
-  };
-  let rec go = (names, xs, ys) =>
-    switch (names) {
-    | [] => List.equal(same, xs, ys)
-    | [(_, `Both(x, y)), ...rest] => same(x, y) && go(rest, xs, ys)
-    | [(_, `Left(x)), ...rest] => take(x, ys, go(rest, xs))
-    | [(_, `Right(y)), ...rest] => take(y, xs, xs => go(rest, xs, ys))
-    };
-  go(by_name(named(xs), named(ys)), positional(xs), positional(ys));
-};
-
 /* Each known product contributes a constraint at every position. Keep an
    erased input for the next layer too, where more labels can be inferred. */
 let argument_slots = (s, ~used, types, n) => {
@@ -186,7 +153,7 @@ let projection = (s, q, (place, types), x: TupleEntry.t(path)) => {
 };
 
 /* Each comparison consumes one written layer, even for a recursive type. */
-let tuple_argument = (s, ~used, ~matches, types, xs, q: path) => {
+let tuple_argument = (s, ~used, types, xs, q: path) => {
   let n = List.length(xs);
   let compare = (slots, xs, ys) => {
     let entry = ((place, types), (x, y)) => {
@@ -209,7 +176,30 @@ let tuple_argument = (s, ~used, ~matches, types, xs, q: path) => {
       && List.for_all(slots, ~f=((c, _)) => Poly.equal(c, TupleEntry.Open));
     switch (q.root) {
     | Tuple(ys) when List.length(ys) != n => None
-    | Tuple(ys) when open_ => when_(line_up(~matches, xs, ys), [])
+    | Tuple(ys) when open_ =>
+      /* With no parameter order, only common names fix a pairing,
+         unless both tuples are entirely positional. */
+      let named = List.filter_map(~f=TupleEntry.get_label);
+      switch (by_name(named(xs), named(ys))) {
+      | [] => compare(slots, xs, ys)
+      | names =>
+        Some(
+          List.filter_map(
+            names,
+            ~f=
+              fun
+              | (_, `Both(x, y)) =>
+                Some(
+                  Paths(
+                    TupleEntry.value(x),
+                    TupleEntry.value(y),
+                    [Made(Unknown(Internal))],
+                  ),
+                )
+              | (_, `Left(_) | `Right(_)) => None,
+          ),
+        )
+      };
     | Tuple(ys) => compare(slots, arrange(xs), arrange(ys))
     | _ =>
       switch (xs, Option.map(Lazy.force(q.typ), ~f=head_of(s))) {
@@ -223,8 +213,9 @@ let tuple_argument = (s, ~used, ~matches, types, xs, q: path) => {
   };
 };
 
-/* The label around a single argument can be implicit. Erasing either
-   annotation can hide that p.a supplies the whole argument p. */
+/* With P=(a=Int), fun (f:P -> {type T;let x:T},p:P) ->
+   let _:f(p).T=f(p.a).x in 0 uses an implicit label. Erasing either
+   occurrence of P must still allow p.a to supply all of p. */
 let sole_field = (s, inputs, parent: path, child: path) =>
   switch (child.steps, Lazy.force(parent.typ)) {
   | ([Field(l), ..._], Some(t)) when !s.casts =>
@@ -649,8 +640,7 @@ let form = (judgment, a: key, b: key) => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let rec run = (~of_branches=_ => false, ~orders=ref(0), s, question): answer => {
-  exception Limit;
+let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.Poly.create();
   let next = ref(0);
@@ -732,32 +722,10 @@ let rec run = (~of_branches=_ => false, ~orders=ref(0), s, question): answer => 
       if (equal_key(key1, key2) || !is_new(~inputs=types, Equal, key1, key2)) {
         go();
       } else {
-        /* A choice of order is already by a hole. Its alternatives share
-           the comparison limit but no answers that depend on that choice. */
-        let matches = (x, y) => {
-          incr(orders);
-          if (orders^ > max_uses_again) {
-            raise(Limit);
-          };
-          switch (
-            run(
-              ~of_branches,
-              ~orders,
-              s,
-              Paths(x, y, [Made(Unknown(Internal))]),
-            )
-          ) {
-          | Yes(_) => true
-          | No => false
-          | Stopped => raise(Limit)
-          };
-        };
         let questions =
           switch (p.root, q.root) {
-          | (Tuple(xs), _) =>
-            tuple_argument(s, ~used, ~matches, types, xs, q)
-          | (_, Tuple(ys)) =>
-            tuple_argument(s, ~used, ~matches, types, ys, p)
+          | (Tuple(xs), _) => tuple_argument(s, ~used, types, xs, q)
+          | (_, Tuple(ys)) => tuple_argument(s, ~used, types, ys, p)
           | _ =>
             switch (unique(s, inputs, p, q)) {
             | Some(_) as yes => yes
@@ -831,9 +799,7 @@ let rec run = (~of_branches=_ => false, ~orders=ref(0), s, question): answer => 
       };
     };
   };
-  try(go()) {
-  | Limit => Stopped
-  };
+  go();
 };
 
 /* Most questions are settled by the two heads as they are written: `?` is compared
