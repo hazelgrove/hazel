@@ -66,7 +66,8 @@
  *   deleting the second `let` of a chain must not absorb the first
  *   definition), a SORT CLAMP (a clippable interior slot shrinks to
  *   a fitting span: `let a = 1 in let b = 2 in b` with the second
- *   `let` deleted restores at `b`), and unmatched-opener crossing.
+ *   `let` deleted restores at `b`), the sort after a closer, and
+ *   unmatched-opener crossing.
  * - RULE MACHINERY (the variadic-emulation family — dissolves if
  *   case ever becomes one n-ary form): a NAKED rule tile only exists
  *   once a case is broken, so rules wall placement for shards whose
@@ -765,6 +766,36 @@ let opener_schedule =
         }
       };
     };
+    /* A closer ends the sort changes inside its brackets. Restart the
+       frontier at the wrapped operand's sort: in `x : Int) -> Int`,
+       the arrow continues a type but cannot continue a pattern.
+       Try each sort once, keeping the maximal span if none fits. */
+    let clamp_continuation = (t: Tile.t, at, idx) =>
+      switch (snd(Tile.shapes(t))) {
+      | Concave(_) => at
+      | Convex =>
+        let first = skip_space(idx, at);
+        let after = lazy(ListUtil.split_n(idx + 1, subseg) |> snd);
+        let rec fit = (j, rejected) =>
+          if (j >= idx) {
+            at;
+          } else {
+            switch (pieces[j]) {
+            | Tile(o) when j == first || !operand_to_left(pieces, j) =>
+              let s = Tile.mold(o).out;
+              if (List.mem(rejected, s, ~equal=Sort.equal)) {
+                fit(j + 1, rejected);
+              } else if (!clippable_sort(s)
+                         || span_fits_sort(Lazy.force(after), s)) {
+                j == first ? at : j;
+              } else {
+                fit(j + 1, [s, ...rejected]);
+              };
+            | _ => j == first ? at : fit(j + 1, rejected)
+            };
+          };
+        fit(first, []);
+      };
     /* Leading junction drops: a CONCAVE-LEFT leading shard (rules —
        bin-molded tiles) is shape-qualified to fill an operator hole,
        so it takes a unique sort-legal junction within its span over
@@ -925,6 +956,7 @@ let opener_schedule =
                   ),
                   idx,
                 );
+              let at = clamp_continuation(t, at, idx);
               switch (witness_for(t, at, idx)) {
               | Some((j, sp)) => (j, idx, t, ReplaceWitness(sp))
               | None =>
