@@ -936,24 +936,30 @@ let lawful = src =>
     Alcotest.(check(bool, "keeps the law", true, keeps_law(src)))
   );
 
-/* Empty lists compare exactly when None at the same two types compares. */
-let empty_like_none = ((left, right)) => {
-  let compares = wrap => {
-    let operand = ty => "(" ++ wrap(ty) ++ " : ?)";
-    let src = operand(left) ++ " == " ++ operand(right);
-    let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
-    if (!List.is_empty(Haz3lcore.ErrorPrint.all(map))) {
-      QCheck.Test.fail_reportf("ill-typed: %s", src);
-    };
-    switch (Test_Evaluator_Prelude.evaluate(elab).term) {
-    | Atom(Bool(true)) => true
-    | BinOp(Poly(Equals), _, _) => false
-    | _ => QCheck.Test.fail_reportf("expected equality or true: %s", src)
-    };
+/* An equality either stops or gives the answer dictated by the lengths. */
+let compares = (~equal=true, src) => {
+  let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  if (!List.is_empty(Haz3lcore.ErrorPrint.all(map))) {
+    QCheck.Test.fail_reportf("ill-typed: %s", src);
   };
-  let none = compares(ty => "None@<" ++ ty ++ ">");
-  let list = compares(ty => "([] : [" ++ ty ++ "])");
-  let weakened = compares(ty => "(([] : [" ++ ty ++ "]) : [?])");
+  switch (Test_Evaluator_Prelude.evaluate(elab).term) {
+  | Atom(Bool(b)) when Bool.equal(b, equal) => true
+  | BinOp(Poly(Equals), _, _) => false
+  | _ => QCheck.Test.fail_reportf("unexpected comparison result: %s", src)
+  };
+};
+
+let empty = ty => "([] : [" ++ ty ++ "])";
+let compare_pair = (~prefix="", wrap, (left, right)) => {
+  let operand = ty => "(" ++ wrap(ty) ++ " : ?)";
+  compares(prefix ++ operand(left) ++ " == " ++ operand(right));
+};
+
+/* Empty lists compare exactly when None at the same two types compares. */
+let empty_like_none = pair => {
+  let none = compare_pair(ty => "None@<" ++ ty ++ ">", pair);
+  let list = compare_pair(empty, pair);
+  let weakened = compare_pair(ty => "(" ++ empty(ty) ++ " : [?])", pair);
   Bool.equal(list, none)
   && Bool.equal(weakened, none)
   || QCheck.Test.fail_reportf(
@@ -961,6 +967,34 @@ let empty_like_none = ((left, right)) => {
        none,
        list,
        weakened,
+     );
+};
+
+/* An unknown payload and an earlier matching pair cannot hide a conflict. */
+let nested_comparison = ((left, right) as pair) => {
+  let direct = compare_pair(empty, pair);
+  let applied =
+    compare_pair(
+      ~prefix="type S = + A(?) in ",
+      ty => "A(Some(" ++ empty(ty) ++ "))",
+      pair,
+    );
+  let three =
+    compares(
+      ~equal=false,
+      Printf.sprintf(
+        "let a : ? = %s in let b : ? = %s in [a, a] == [b]",
+        empty(left),
+        empty(right),
+      ),
+    );
+  Bool.equal(direct, applied)
+  && Bool.equal(direct, three)
+  || QCheck.Test.fail_reportf(
+       "direct: %b, A(Some([])): %b, three inner lists: %b",
+       direct,
+       applied,
+       three,
      );
 };
 
@@ -974,9 +1008,45 @@ let types_and_value =
 
 let law = QuickAndSlow.law;
 
+let cast_result = ((expected, src)) =>
+  Alcotest.test_case(
+    src,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      Alcotest.(
+        check(
+          int,
+          "static errors",
+          0,
+          List.length(Haz3lcore.ErrorPrint.all(info)),
+        )
+      );
+      Test_Evaluator_Prelude.stepper_agrees(src);
+      Test_Evaluator_Prelude.evaluation_test(
+        src,
+        AtOnce.exp(expected),
+        elab,
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.List: random lists keep their types",
-  [
+  List.map(
+    ~f=cast_result,
+    [
+      ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
+      ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
+      ("[(b=2,a=1)]", "([(a=1,b=2)]:?):[(b=Int,a=Int)]"),
+      (
+        "[(b=true,a=1)] : [(b=Int,a=Int)]",
+        "let x : ? = [(a=1,b=true)] in let y : ? = x : [(b=?,a=Int)] in y : [(b=Int,a=Int)]",
+      ),
+    ],
+  )
+  @ [
     Alcotest.test_case(
       "List casts keep evidence through holes",
       `Quick,
@@ -1207,6 +1277,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         "empty lists and None agree on equality through holes",
         QCheck.pair(element_type, element_type),
         empty_like_none,
+      ),
+      law(
+        ~quick=4,
+        ~count=100,
+        "nested comparisons see the same list types",
+        QCheck.pair(element_type, element_type),
+        nested_comparison,
       ),
       law(
         ~quick=25,

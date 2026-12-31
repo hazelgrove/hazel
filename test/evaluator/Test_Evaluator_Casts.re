@@ -112,6 +112,22 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
   };
 };
 
+let compatible = (~defs, left, right) =>
+  switch (
+    reference(
+      ~limit=300,
+      {
+        defs,
+        left,
+        right,
+      },
+    )
+  ) {
+  | Same => true
+  | Differ
+  | Not_found => false
+  };
+
 /* The generated functions return constant values. These can give a
    list a more precise type than the written one. Check them on the
    way in. In the outcome functions are opaque until called. */
@@ -124,17 +140,7 @@ let rec fits = (~defs, ~source=false, ~in_list=false, v: value, ty: typ): bool =
   | (Fun(left, body), Arrow(right, result)) =>
     !source
     || !in_list
-    || Poly.equal(
-         reference(
-           ~limit=300,
-           {
-             defs,
-             left,
-             right,
-           },
-         ),
-         Same,
-       )
+    || compatible(~defs, left, right)
     && part(body, result)
   | (List(vs), List(ty)) =>
     List.for_all(vs, ~f=fits(~defs, ~source, ~in_list=true, _, ty))
@@ -626,20 +632,7 @@ let holds = (p: program): bool => {
     && List.for_all(types, ~f=fits(~defs=p.defs, ~source=true, p.value))
     && List.for_all(
          List.cartesian_product(types, types), ~f=((left, right)) =>
-         switch (
-           reference(
-             ~limit=300,
-             {
-               defs: p.defs,
-               left,
-               right,
-             },
-           )
-         ) {
-         | Same => true
-         | Differ
-         | Not_found => false
-         }
+         compatible(~defs=p.defs, left, right)
        );
   switch (outcome_of(result)) {
   | None => QCheck.Test.fail_reportf("no value: %s", shown())

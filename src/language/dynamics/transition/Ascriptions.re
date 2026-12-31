@@ -966,7 +966,13 @@ let refined_type = (own, change) =>
 /* A signature with a hole must guard the payload even when the
    stored type fills that hole. */
 let payload_type = (written, stored) =>
-  Typ.has_hole_item(written) ? written : stored;
+  Typ.has_hole_item(written)
+    ? Typ.guarded_payload(
+        with_variables([written, stored]),
+        written,
+        stored,
+      )
+    : Some(stored);
 
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
@@ -979,27 +985,39 @@ let same_cast = (a, b) =>
   || Typ.fast_equal(a, b)
   && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
 
-/* If the cast wraps each element in a new field, its old type
-   describes the field's contents. A lift needs actual values. There
-   is nothing to lift in an empty list. As in transition, only a
-   finite chain of single labels can be added. */
-let rec list_element_type = (ds, from, ty) =>
-  switch (refinement(from, ty)) {
-  | Some(change) =>
-    /* A signature guard can hide a member present in the meet. */
-    Some(payload_type(ty, refined_type(from, change)))
-  | None =>
-    let* (field, _, inner) =
-      LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty);
-    let* () =
-      Option.some_if(
-        !List.is_empty(ds) && List.for_all(ds, ~f=is_value_of_field(field)),
-        (),
-      );
-    let+ stored = list_element_type(ds, from, inner);
-    same_cast(inner, stored)
-      ? ty : Typ.temp(Prod([TupleEntry.map(_ => stored, field)]));
+/* A record cast can move fields or wrap an element in a field.
+   Refine the old constraints at their new positions. With no values
+   to transform, a conflict in the stored type stops the cast. */
+let rec list_element_type = (ds, from, ty) => {
+  let at = from => {
+    let* change = refinement(from, ty);
+    payload_type(ty, refined_type(from, change));
   };
+  switch (at(from)) {
+  | Some(_) as stored => stored
+  | None when List.is_empty(ds) => None
+  | None =>
+    switch (Typ.term_of(head_of(from)), Typ.term_of(head_of(ty))) {
+    | (Prod(entries), Prod([_, _, ..._] as fields)) =>
+      let* ordered =
+        TupleEntry.in_order_of_names(
+          ~place=Typ.label_claim,
+          ~entry=Typ.label_claim,
+          fields,
+          entries,
+        );
+      at(Typ.temp(Prod(ordered)));
+    | _ =>
+      let* (field, _, inner) =
+        LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty);
+      let* () =
+        Option.some_if(List.for_all(ds, ~f=is_value_of_field(field)), ());
+      let+ stored = list_element_type(ds, from, inner);
+      same_cast(inner, stored)
+        ? ty : Typ.temp(Prod([TupleEntry.map(_ => stored, field)]));
+    }
+  };
+};
 
 /* Whether all elements already satisfy the cast. A label hole can
    still block it, and a module may have an item to seal. Only cons
@@ -1432,8 +1450,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           payload,
         ),
         Sum(_),
-      )
-        when consistent_by_hash(sumt, t) =>
+      ) =>
       let* refinement = refinement(sumt, t);
       switch (refinement) {
       /* The type of a module does not say whether it has a hole item, and so has
@@ -1449,11 +1466,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         let* m = Typ.get_sum_constructors(Ctx.empty, result);
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let ty_payload =
+          let* ty_payload =
             switch (ConstructorMap.get_entry(c, ascribed)) {
             | Some(Some(ty)) => payload_type(ty, t')
             | Some(None)
-            | None => t'
+            | None => Some(t')
             };
           /* The result keeps all the evidence from the two sums.
              The input records the cast the stored argument actually
