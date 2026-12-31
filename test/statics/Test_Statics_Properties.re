@@ -1,13 +1,5 @@
 open Language;
 open Test_Statics_Prelude;
-open Poly;
-
-let is_known_statics_failure = msg =>
-  List.exists(~f=(==)(msg), ["Recursion limit exceeded in all_ctrs_of_typ"])
-  || String.is_prefix(
-       msg,
-       ~prefix="all_ctrs_of_type called with a non-normalized type:",
-     );
 
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
@@ -18,25 +10,13 @@ let qcheck_statics_does_not_crash =
     switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
-let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(CoreSettings.on, ctx, exp)) {
+let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
+  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
-  | exception (Failure(f) as e) =>
-    if (is_known_statics_failure(f)) {
-      `Skip;
-    } else {
-      raise(e);
-    }
   };
 };
 
@@ -75,65 +55,129 @@ let elab_type_of =
   | None => None
   };
 
-/* Property: running statics on the elaborated expression yields the same type
-   as the original expression. */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(m_user, elab) =>
-    switch (elab_type_of(m_user, exp)) {
-    | None => ()
-    | Some(user_ty) =>
-      switch (safe_statics(elab)) {
-      | `Skip => ()
-      | `Ok(m_elab, _) =>
-        switch (elab_type_of(m_elab, elab)) {
-        | None => ()
-        | Some(elab_ty) =>
-          Alcotest.check(
-            testable_typ,
-            "the elaborated term synthesizes the user term's type",
-            user_ty,
-            elab_ty,
-          )
-        }
-      }
-    }
-  };
+/* Property: running statics on the elaborated expression yields a type
+   consistent with that of the original expression. It is often another, as one
+   of the two says `?` for a part that the other knows. For example,
+   `let f = fun x -> f in f` gives `? -> ?` and `?`.
 
-let qcheck_elaboration_preserves_type =
-  QCheck.Test.make(
-    ~name="Elaboration preserves type",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+   With `exactly` they are to be the same. Gives whether there were two types to
+   compare. */
+let check_elaboration_preserves_type =
+    (~exactly=false, exp: Language.Exp.t): bool => {
+  /* An elaboration is read as evaluation reads it, with no kind of number
+     around it: that would decide the kind of each operator anew, and the
+     operand of `use Float in - ?` does not say Float. */
+  let mk = kind => Statics.mk(CoreSettings.on, Builtins.ctx_init(kind));
+  let (m_user, elab) = mk(Some(Int), exp);
+  switch (elab_type_of(m_user, exp)) {
+  | None => false
+  | Some(user_ty) =>
+    let (m_elab, _) = mk(None, elab);
+    switch (elab_type_of(m_elab, elab)) {
+    | None => false
+    | Some(elab_ty) =>
+      let holds =
+        exactly
+          ? Alcotest.equal(testable_typ, user_ty, elab_ty)
+          : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
+      if (!holds) {
+        Alcotest.failf(
+          "the program has the type %s, its elaboration %s",
+          QCheck_Util.show_core_typ(user_ty),
+          QCheck_Util.show_core_typ(elab_ty),
+        );
+      };
+      true;
+    };
+  };
+};
+
+let elaboration_law = (~quick, ~count, name, programs) => {
+  let left_out = QuickAndSlow.aim("compared with a quantifier left out");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[left_out],
+    "Elaboration preserves type: " ++ name,
+    programs,
     exp => {
-      check_elaboration_preserves_type(exp);
+      check_elaboration_preserves_type(exp)
+        ? {
+          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+            QuickAndSlow.reach(left_out);
+          };
+        }
+        : Alcotest.fail(
+            "missing root information for the program or its elaboration",
+          );
       true;
     },
   );
+};
 
-/* Disabled: a `let`-bound module ascribed by name synthesizes a different type
-   before and after elaboration -- under QCHECK_SEED=1 the user term gives
-   `Unknown(Hole(Invalid "y"))` where its elaboration gives `(x = + B, y = ())`.
-   Seed-dependent, and did not reduce to a short program: most seeds pass. */
-let qcheck_elaboration_preserves_type_disabled =
-  Alcotest.test_case("Elaboration preserves type (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type));
-    }
-  });
+let elaboration_laws =
+  elaboration_law(
+    ~quick=2,
+    ~count=1000,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+    }),
+  )
+  @ elaboration_law(
+      ~quick=30,
+      ~count=1000,
+      "any expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    );
 
-/* Property: for each user sub-expression, the parent-recorded `elab_syn_ty`
-   agrees with the `elab_syn_ty` a fresh statics run produces for that sub's
-   `elab_term`. Comparing against the elaborated sub rather than re-analyzing
-   the user sub means the ana-driven rewrites already baked into `elab_term` --
-   number-literal replacement, constructor ADT resolution, label inference --
-   agree on both sides.
+/* Strip the outer `poly` layers an implicit `typfun` added around a term
+   (`Statics.uexp_to_info_map`): their binders are the type variables `ctx`
+   introduces over `typ_ctx`. */
+let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  if (phys_equal(ctx, typ_ctx)) {
+    ty;
+  } else {
+    let added = Ctx.added_bindings(ctx, typ_ctx);
+    let rec strip = (ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(tp, body)
+          when
+            !List.is_empty(TPat.tyvars_of(tp))
+            && List.for_all(TPat.tyvars_of(tp), ~f=tv =>
+                 Option.is_some(Ctx.lookup_tvar(added, tv))
+               ) =>
+        strip(body)
+      /* Only `poly` binders introduced between `typ_ctx` and `ctx` are
+         implicit; any other type form is kept as is. */
+      | _ => ty
+      };
+    strip(ty);
+  };
 
-   Bare labels are skipped: a bare label has no type outside its enclosing
-   product type. */
+/* Property: checking any sub-expression's elaboration on its own in its
+   context produces the type recorded for it in the whole program.
+
+   What is compared:
+   - `elab_term` is re-checked in `ctx` with `use_mode = None`, because
+     literals, operators, and unlabeled tuple entries in an elaborated term
+     already have their kinds and label status decided.
+   - Types are normalized in their contexts and compared up to aliases and
+     equi-recursive unfolding (`Typ.equal_up_to_aliases`).
+
+   What is left out and why:
+   - Programs containing a module (`{ … }` as a module, `module`, or a
+     signature): modules are compared once #3705 has landed.
+   - An open unlabeled `?` tuple entry recorded before elaboration (`(?, 1)`)
+     may become closed (`((?), 1)`) when its elaboration is re-checked, never
+     the reverse: only an editable empty hole before elaboration can still
+     acquire a label.
+   - Outer `poly` layers added by an implicit `typfun` around a term that
+     does not write one (`() : (poly x -> x)`): statics records the `poly`
+     wrapper's type on the term while keeping the body as `elab_term`, with
+     the wrapper's binders added to `ctx` over `typ_ctx`. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -148,53 +192,81 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
     QCheck_Util.show_core_typ(fresh_ty),
   );
 
-let syn_and_elab_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t)
-    : option((Typ.t, Ctx.t, Language.Exp.t)) =>
-  switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-  | Some({ elab_syn_ty, ctx, elab_term, _ }) =>
-    Some((elab_syn_ty, ctx, elab_term))
-  | None => None
-  };
+let close_open_entries =
+  Typ.map_term(~f_typ=(cont, ty) =>
+    switch (ty.term) {
+    | Prod(entries) =>
+      cont({
+        ...ty,
+        term: Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
+      })
+    /* Only product entries can be open; every other type form is unchanged. */
+    | _ => cont(ty)
+    }
+  );
 
-let is_bare_label = (e: Language.Exp.t): bool =>
-  switch (Exp.term_of(e)) {
-  | LabelLit(_) => true
-  | _ => false
-  };
-
+/* Every sub-expression of `exp` whose recorded `elab_syn_ty` differs from a
+   fresh synthesis of its `elab_term`. */
 let differing_subs =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(syn_disagreement) => {
+    (
+      ~on_compare=() => (),
+      ~on_closed_hole=() => (),
+      ~on_implicit_poly=() => (),
+      info_map: Statics.Map.t,
+      exp: Language.Exp.t,
+    )
+    : list(syn_disagreement) => {
   let results = ref([]);
   let _ =
     Exp.map_term(
       ~f_exp=
         (cont, sub) => {
-          if (!is_bare_label(sub)) {
-            switch (syn_and_elab_of(info_map, sub)) {
-            | None => ()
-            | Some((recorded_ty, ctx, elab_term)) =>
-              let parent_ty =
-                recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
-              switch (safe_statics(~ctx, elab_term)) {
-              | `Skip => ()
-              | `Ok(m_elab, _) =>
-                switch (
-                  Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
-                ) {
-                | None => ()
-                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
-                  let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                  if (!Typ.fast_equal(parent_ty, fresh_ty)) {
-                    let disagreement = {
-                      sub,
-                      parent_ty,
-                      fresh_ty,
-                    };
-                    results := [disagreement, ...results^];
-                  };
-                }
+          switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
+          | None => ()
+          | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
+            let recorded_ty =
+              without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
+            if (!phys_equal(recorded_ty, elab_syn_ty)) {
+              on_implicit_poly();
+            };
+            let parent_norm = Typ.normalize(ctx, recorded_ty);
+            let (m_elab, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Ctx.set_use_mode(ctx, None),
+                elab_term,
+              );
+            switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
+            | None =>
+              Alcotest.fail(
+                "missing root info when re-checking sub-expression elaboration",
+              )
+            | Some({ elab_syn_ty: fresh_syn, ctx: elab_ctx, _ }) =>
+              on_compare();
+              let fresh_norm = Typ.normalize(elab_ctx, fresh_syn);
+              let parent_ty = Typ.all_ids_temp(parent_norm);
+              let fresh_ty = Typ.all_ids_temp(fresh_norm);
+              let agrees =
+                if (Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
+                  true;
+                } else if (Typ.is_more_precise(ctx, fresh_ty, parent_ty)
+                           && Typ.equal_up_to_aliases(
+                                ctx,
+                                close_open_entries(parent_ty),
+                                close_open_entries(fresh_ty),
+                              )) {
+                  on_closed_hole();
+                  true;
+                } else {
+                  false;
+                };
+              if (!agrees) {
+                let disagreement = {
+                  sub,
+                  parent_ty,
+                  fresh_ty,
+                };
+                results := [disagreement, ...results^];
               };
             };
           };
@@ -205,36 +277,98 @@ let differing_subs =
   results^;
 };
 
-let qcheck_subexp_synthesis_agrees =
-  QCheck.Test.make(
-    ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-      check_no_violations(
-        ~violations=differing_subs,
-        ~show=show_syn_disagreement,
-        ~msg=
-          "every sub-expression's recorded elab_syn_ty agrees with a fresh synthesis",
+let check_subexp_synthesis_agrees =
+    (
+      ~on_compare=?,
+      ~on_closed_hole=?,
+      ~on_implicit_poly=?,
+      exp: Language.Exp.t,
+    )
+    : unit => {
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  Alcotest.(
+    check(
+      list(string),
+      "Sub-expression synthesis agrees with a fresh run",
+      [],
+      differing_subs(
+        ~on_compare?,
+        ~on_closed_hole?,
+        ~on_implicit_poly?,
+        info_map,
         exp,
-      );
+      )
+      |> List.map(~f=show_syn_disagreement),
+    )
+  );
+};
+
+/* Modules are compared once #3705 has landed. */
+let has_module = (exp: Language.Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Module(_)
+    | ModuleExp(_) => found := true
+    /* Only module expressions are looked for. */
+    | _ => ()
+    };
+    found^ ? e : continue(e);
+  };
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sig(_) => found := true
+    /* Only signatures are looked for. */
+    | _ => ()
+    };
+    found^ ? t : continue(t);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_typ, exp));
+  found^;
+};
+
+let subexp_synthesis_laws = {
+  let compared = QuickAndSlow.aim(~minimum=1500, "compared");
+  let left_out_modules = QuickAndSlow.aim("left out for modules");
+  /* About 19 of 3000 programs have one. */
+  let closed_hole =
+    QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
+  let implicit_poly = QuickAndSlow.aim("with an implicit poly");
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=3000,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    ~aims=[compared, left_out_modules, closed_hole, implicit_poly],
+    "Sub-expression synthesis agrees with a fresh run",
+    QCheck_Util.arb_exp_full(~fuel=2, ()),
+    exp => {
+      if (has_module(exp)) {
+        QuickAndSlow.reach(left_out_modules);
+      } else {
+        let did_compare = ref(false);
+        let did_closed_hole = ref(false);
+        let did_poly = ref(false);
+        check_subexp_synthesis_agrees(
+          ~on_compare=() => did_compare := true,
+          ~on_closed_hole=() => did_closed_hole := true,
+          ~on_implicit_poly=() => did_poly := true,
+          exp,
+        );
+        if (did_compare^) {
+          QuickAndSlow.reach(compared);
+        };
+        if (did_closed_hole^) {
+          QuickAndSlow.reach(closed_hole);
+        };
+        if (did_poly^) {
+          QuickAndSlow.reach(implicit_poly);
+        };
+      };
       true;
     },
   );
-
-/* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
-   two sides disagree -- `(()) +. - []` reports parent Float, fresh Int.
-   Module member types are a second witness class. Fails on ~0.3% of generated
-   programs. */
-let qcheck_subexp_synthesis_agrees_disabled =
-  Alcotest.test_case(
-    "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_subexp_synthesis_agrees));
-    }
-  });
+};
 
 /* Property (weak form): every `InfoExp`'s stored `elab_term` is rooted at the
    id of some sub-expression of the user term. The strict form -- elab id ==
@@ -313,12 +447,327 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
+/* Each program under two type aliases of the names it uses, another expression
+   as a theorem statement, checked against a type from outside. */
+let qcheck_types_resolved = (~name, ~count) =>
+  QCheck.Test.make(
+    ~name,
+    ~count,
+    QCheck.pair(
+      QCheck_Util.arb_exp(~minimal_idents=true, 40),
+      QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    ),
+    ((exp, prop)) => {
+      let alias = (name, body) =>
+        Exp.fresh(
+          TyAlias(
+            IdTagged.FreshGrammar.TPat.var(name),
+            IdTagged.FreshGrammar.Typ.int(),
+            body,
+          ),
+        );
+      let program =
+        alias(
+          "x",
+          alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
+        );
+      switch (
+        safe_statics(
+          ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          program,
+        )
+      ) {
+      | `Skip => true
+      | `Ok(info_map, _) =>
+        switch (unresolved_types(info_map)) {
+        | [] => true
+        | unresolved =>
+          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
+        }
+      };
+    },
+  );
+
+/* Property: a constructor that nothing declares is marked where it stands,
+   whatever is expected there. Its one mark is another in `{ let A }`, a
+   signature that needs a name there. Declared are the constructors of the sums written
+   anywhere in the program, and what the context has at the place itself: the
+   builtins' constructors, and variables such as modules. Returns the names of
+   the constructors that are neither declared nor marked. */
+let unmarked_undeclared =
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+  let declared = ref(String.Set.empty);
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sum(variants) =>
+      List.iter(
+        variants,
+        ~f=
+          fun
+          | Variant(name, _, _) => declared := Set.add(declared^, name)
+          | BadEntry(_) => (),
+      )
+    /* only sums declare constructors */
+    | _ => ()
+    };
+    continue(t);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_typ, exp);
+  let unmarked = ref([]);
+  let look = (~may_be_variable, name, id) =>
+    switch (Statics.Map.lookup(id, info_map)) {
+    | None => ()
+    | Some(info) =>
+      let ctx = Info.ctx_of(info);
+      /* Under an inserted label, the marks are on what the label is put on. */
+      let marks = Info.marks_of(Info.pre_labeled_info(info));
+      let is_declared =
+        Set.mem(declared^, name)
+        || Option.is_some(Ctx.lookup_ctr(ctx, name))
+        || may_be_variable
+        && Option.is_some(Ctx.lookup_var(ctx, name));
+      let is_marked =
+        List.exists(
+          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+          List.mem(marks, mark, ~equal=equal_mark)
+        );
+      if (!is_declared && !is_marked) {
+        unmarked := [name, ...unmarked^];
+      };
+    };
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=true, name, Exp.rep_id(e))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Language.Pat.t) => {
+    switch (p.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=false, name, Pat.rep_id(p))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(p);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_exp, ~f_pat, exp);
+  unmarked^;
+};
+
+let qcheck_undeclared_constructors_are_marked =
+  QCheck.Test.make(
+    ~name="Every constructor that nothing declares is marked where it stands",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+      check_no_violations(
+        ~violations=unmarked_undeclared,
+        ~show=Fn.id,
+        ~msg="no undeclared constructor is without a mark",
+        exp,
+      );
+      true;
+    },
+  );
+
+/* The elaboration of `exp`, checked again, has just the type recorded. */
+let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
+  Alcotest.(check(bool))(
+    "there are two types to compare",
+    true,
+    check_elaboration_preserves_type(~exactly=true, exp),
+  );
+
 let tests = (
   "Statics.Properties",
   [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names",
+        ~count=15,
+      ),
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      qcheck_types_resolved(
+        ~name="Statics resolves every type to the bindings it names, more",
+        ~count=3000,
+      ),
+    ),
+    Alcotest.test_case(
+      "A negation keeps the kind that `use` gave it when elaborated",
+      `Quick,
+      () =>
+      List.iter(["use Float in - ^y", "use Float in - ?"], ~f=program =>
+        Alcotest.(
+          check(
+            bool,
+            program,
+            true,
+            check_elaboration_preserves_type(
+              ~exactly=true,
+              parse_exp(program),
+            ),
+          )
+        )
+      )
+    ),
+    /* `fix` types itself from its binder, so the fixpoint a recursive
+       `let` elaborates to must carry the function's type there. */
+    Alcotest.test_case(
+      "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
+      check_elaboration_has_type(parse_exp("let f = fun x -> f(x) in f"))
+    ),
+    /* A type written on the binder can say less than the definition's, which is
+       the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and
+       the fixpoint is of type `Int -> ?`. */
+    Alcotest.test_case(
+      "A recursive definition's elaboration re-checks at the type recorded",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          /* 2892/F14, F15 */
+          "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+        ],
+        ~f=program => {
+          let exp = parse_exp(program);
+          Alcotest.(
+            check(
+              list(string),
+              program,
+              [],
+              differing_subs(statics(exp), exp)
+              |> List.map(~f=show_syn_disagreement),
+            )
+          );
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "Mutually recursive functions' fixpoint re-checks at their types",
+      `Quick,
+      () =>
+      check_elaboration_has_type(
+        parse_exp(
+          {|let (even, odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)) in
+(even, odd)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "A partly annotated recursive let's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_has_type(
+          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+        );
+        check_elaboration_has_type(
+          parse_exp(
+            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+(f, g)|},
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A polymorphic recursive function's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_has_type(
+          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+        );
+        check_elaboration_has_type(
+          parse_exp(
+            {|let f : poly A -> A -> Int =
+  typfun A -> fun x -> f@<[A]>([x]) in
+f|},
+          ),
+        );
+      },
+    ),
+    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Elaboration preserves type: a label written twice", `Quick, () =>
+      Alcotest.(check(bool))(
+        "holds",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("fix (y=false, y=_, 0, ?) -> ()"),
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "An unlabeled tuple entry keeps its closed slot after elaboration",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(?, 1)",
+          "(_=?, 1)",
+          "((type x = A in ?), `x`)",
+          "(use Int in ?, 1)",
+          "(_, 1)",
+          "(_, y=y) ... { let h = _ }",
+        ],
+        ~f=src =>
+        check_subexp_synthesis_agrees(parse_exp(src))
+      )
+    ),
+    Alcotest.test_case(
+      "An already-elaborated numeric negation keeps its kind when re-checked",
+      `Quick,
+      () => {
+        List.iter(
+          ["use Float in - B", "use SInt in - B", "use Nat in - 82"], ~f=src =>
+          check_elaboration_has_type(parse_exp(src))
+        );
+        List.iter(
+          [
+            "(- B) : Float",
+            "(- (3 : Int)) : Float",
+            "() <= - 0.000002",
+            "use Float in (1 : Int)",
+          ],
+          ~f=src =>
+          check_subexp_synthesis_agrees(parse_exp(src))
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
-    qcheck_elaboration_preserves_type_disabled,
-    qcheck_subexp_synthesis_agrees_disabled,
+    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elab_term_ids_in_user_term_disabled,
+  ]
+  @ subexp_synthesis_laws
+  @ elaboration_laws
+  @ [
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a theorem statement",
+      `Quick,
+      () => {
+        let exp = parse_exp("theorem t = ((type y = ? in ?) : y.x) in ()");
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
+      },
+    ),
   ],
 );

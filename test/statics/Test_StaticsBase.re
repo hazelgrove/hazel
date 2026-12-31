@@ -20,6 +20,7 @@ let labeled_tuple = (map: Statics.Map.t): (Any.t, list(Id.t)) =>
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => found
       }
@@ -66,6 +67,7 @@ let type_pattern = (map: Statics.Map.t): TPat.t =>
       | InfoDrv(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => found
       }

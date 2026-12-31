@@ -15,7 +15,6 @@ module Rows: {
   };
   type t = Util.IntMap.t(shape);
   let min_content_start: (list(Util.Point.row), t) => int;
-  let max_content_end: (list(Util.Point.row), t) => int;
 };
 module Shards: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -34,12 +33,18 @@ type t = {
 };
 let empty: t;
 let total_rows: t => int;
+/* Each row's line number, from the top. None for a row that a projector
+   above it runs on into: it takes no number. */
+let line_numbers: t => list(option(int));
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
 let find_pr: (~msg: string=?, Base.projector, t) => measurement;
 let find_pr_opt: (Base.projector, t) => option(measurement);
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
+/* Whether the piece has a place on screen. The syntax inside a projector has
+   none, and then `find_p` and the like raise. */
+let is_laid_out: (Piece.t, t) => bool;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
 type row_content_ = {
