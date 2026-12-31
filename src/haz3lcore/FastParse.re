@@ -470,9 +470,7 @@ let weave =
           | [Tile(t), ..._] =>
             t.sort == Sort.Typ
             && Tile.is_explicit_hole(t)
-            && List.for_all(inner, ~f=p =>
-                 Piece.is_grout(p) || Piece.is_secondary(p)
-               )
+            && List.for_all(inner, ~f=Segment.skip_secondary_and_grout)
           | []
           | [Grout(_), ..._]
           | [Secondary(_), ..._]
