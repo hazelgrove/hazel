@@ -21,7 +21,6 @@ let of_list: list(string) => string;
 let empty: string;
 let space: string;
 let linebreak: string;
-let comment_delim: string;
 let comment: t => option(Secondary.secondary_content);
 let is_block: t => bool;
 /* Only a matched block lets code follow on the same line. */
