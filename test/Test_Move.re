@@ -182,18 +182,13 @@ let extreme_matches_walk = (z: Zipper.t): option(string) => {
       if (Poly.equal(direct, expected)) {
         None;
       } else {
-        let show_z = (z: Zipper.t) =>
-          Zipper.show({
-            ...z,
-            refractors: Refractors.init,
-          });
         Some(
           Printf.sprintf(
             "extreme_matches_walk (%s): `%s`\n direct: %s\n walked: %s",
             Action.show(action),
             Test_Editing.printer(z),
-            show_z(direct),
-            show_z(expected),
+            Zipper.show(direct),
+            Zipper.show(expected),
           ),
         );
       };
