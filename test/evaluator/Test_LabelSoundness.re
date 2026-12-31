@@ -498,10 +498,12 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
 
 /* The value of a program without errors, whatever its form; None if it has
    some */
-let result = (src: string): option(Exp.t) => {
-  let (map, elab) = statics(parse_exp(src));
+let result_of_exp = exp => {
+  let (map, elab) = statics(exp);
   has_errors(map) ? None : Some(evaluate(elab));
 };
+
+let result = src => result_of_exp(parse_exp(src));
 
 /* Whether the second program gives the same value as the first gave, if it has
    no errors. */
@@ -560,7 +562,9 @@ let parse_failed = (map: Statics.Map.t): bool =>
 
 /* `as_typed` is the program with each tuple written as its unknown types have
    it, if they have it in another way (see Precision above). */
-let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
+let precision =
+    (~as_typed=?, ~stops=false, ~except=(_, _, _) => false, raw: string)
+    : verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
   switch (finished_result(~holes=false, more)) {
@@ -583,6 +587,7 @@ let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
     | Some(v') =>
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
+      | Some(false) when except(less, v, v') => SaysNothing
       | Some(false) => fails("gives " ++ show(v'))
       | None =>
         shows_why(v') || stops && stops_at_a_pattern(v')
@@ -678,42 +683,45 @@ let known_filling_fault = (src, filled: Exp.t) =>
   | _ => false
   };
 
-/* A program whose value is another one where a type in braces is not known */
-let precision_fault = (name, raw) =>
-  Test_Evaluator_Prelude.known_fault(name, () =>
-    switch (precision(raw)) {
-    | Fails(_) => false
-    | Holds => true
-    | SaysNothing => fail("the law says nothing of the program")
-    }
-  );
-
-let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
-
-/* Whether the fixpoint of a program, as `... = fix p -> e in ...`, has the entries
-   of its body `e` in another order: its pattern put them there. */
-let fixpoint_reorders = (src: string): bool => {
-  let names_of = src =>
-    switch (Option.map(result(src), ~f=v => Exp.strip_wrappers(v).term)) {
-    | Some(Tuple(es)) => Some(List.map(es, ~f=TupleEntry.known_label_name))
-    /* no tuple, so it has no entries */
-    | _ => None
+/* Generated fixpoints have closed tuple bodies. Excuse a different value
+   only if the fixpoint permutes whole entries and substituting the two
+   orders for the fixpoint reproduces both answers. */
+let fixpoint_reorders = (src, expected, actual) => {
+  let exp = parse_exp(src);
+  switch (exp.term) {
+  | Let(p, { term: FixF(_, body, _), _ } as fix, rest) =>
+    let gives = (value, answer) =>
+      Option.exists(
+        result_of_exp({
+          ...exp,
+          term: Let(p, value, rest),
+        }),
+        ~f=Exp.fast_equal(answer),
+      );
+    let sorted = entries =>
+      List.sort(entries, ~compare=(a, b) =>
+        Option.compare(
+          String.compare,
+          TupleEntry.known_label_name(a),
+          TupleEntry.known_label_name(b),
+        )
+      )
+      |> Exp.to_tuple;
+    switch (result_of_exp(body), result_of_exp(fix)) {
+    | (
+        Some({ term: Tuple(es), _ } as before),
+        Some({ term: Tuple(fs), _ } as after),
+      ) =>
+      !Exp.fast_equal(before, after)
+      && Exp.fast_equal(sorted(es), sorted(fs))
+      && gives(before, expected)
+      && gives(after, actual)
+    /* Only a permutation of two tuples can account for this failure. */
+    | _ => false
     };
-  let reorders = {
-    let ( let* ) = Option.(>>=);
-    let* start = String.substr_index(src, ~pattern="fix ");
-    let* end_ = String.substr_index(src, ~pos=start, ~pattern=" in ");
-    let fixpoint = between(src, start, end_);
-    let* arrow = String.substr_index(fixpoint, ~pattern=" -> ");
-    let* names = names_of(fixpoint);
-    let* names' = names_of(String.drop_prefix(fixpoint, arrow + 4));
-    let sorted = List.sort(~compare=Option.compare(String.compare));
-    Some(
-      !Poly.equal(names, names')
-      && Poly.equal(sorted(names), sorted(names')),
-    );
+  /* The generator binds every fixpoint directly in a let. */
+  | _ => false
   };
-  Option.value(reorders, ~default=false);
 };
 
 let filling_fault = (name, src) =>
@@ -1444,6 +1452,8 @@ let raw_binding: Gen.t(string) = {
     ]);
   Gen.return(Printf.sprintf("let x : %s = %s in %s", ty, written(es), use));
 };
+
+let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
 
 /* The place after the parenthesis that closes the one at [i] */
 let after_group = (src: string, i: int): int => {
@@ -3663,12 +3673,18 @@ let tests = (
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_program,
       ((raw, as_typed)) =>
-        switch (precision(~as_typed, raw)) {
-        | Fails(_) when fixpoint_reorders(with_unknowns(as_typed)) =>
-          QuickAndSlow.reach(reordered_by_fixpoint);
-          SaysNothing;
-        | (Holds | SaysNothing | Fails(_)) as verdict => verdict
-        },
+        precision(
+          ~as_typed,
+          ~except=
+            (src, expected, actual) => {
+              let known = fixpoint_reorders(src, expected, actual);
+              if (known) {
+                QuickAndSlow.reach(reordered_by_fixpoint);
+              };
+              known;
+            },
+          raw,
+        ),
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
@@ -4755,9 +4771,32 @@ let tests = (
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
     /* It gives (b=2, a=1), and (a=1, b=2) with the type known. */
-    precision_fault(
+    Test_Evaluator_Prelude.known_fault(
       "a fixpoint's pattern puts the entries of its body in its own order",
-      "let x : {(a=Int, b=Int)} = fix (p, a=q) -> (a=1, b=2) in x",
+      () => {
+        let raw = "let x : {(a=Int, b=Int)} = fix (p, a=q) -> (a=1, b=2) in x";
+        let less = with_unknowns(raw);
+        switch (result(without_unknowns(raw)), result(less)) {
+        | (Some(expected), Some(actual))
+            when String.equal(show(expected), "(a=1, b=2)") =>
+          if (Exp.fast_equal(expected, actual)) {
+            true;
+          } else {
+            check(
+              bool,
+              show(actual),
+              true,
+              fixpoint_reorders(less, expected, actual),
+            );
+            false;
+          }
+        /* A missing value or a wrong baseline would hide a regression. */
+        | _ =>
+          fail(
+            "expected the original tuple with the type known and a value without it",
+          )
+        };
+      },
     ),
     filling_fault(
       "a label filled in a fixpoint pattern can stop a cast",
