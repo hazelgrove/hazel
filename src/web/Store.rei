@@ -18,6 +18,7 @@ type key =
 let key_to_string: key => string;
 let decode: (string, string => 'a, string) => Result.t('a, string);
 let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
+let clear_live: unit => unit;
 let report: string => unit;
 let read:
   (

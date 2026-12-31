@@ -215,7 +215,7 @@ module Store = {
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
-    HazelDB.kv_clear();
+    Store.clear_live();
     let _ = TutorialsMode.Store.reset(~settings, ~instructor_mode);
     let _ = ExercisesMode.Store.reset(~settings, ~instructor_mode);
     load(~settings, ~instructor_mode);

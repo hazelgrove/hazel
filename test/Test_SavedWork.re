@@ -376,8 +376,16 @@ let import_mixed_log = () => {
 let replay_mixed_log = () => {
   let file = Test_LivePage.small_export(Off);
   let (log, actions) = mixed_log();
+  let recovery = "recovery:1:scratch:A";
+  HazelDB.kv_save(recovery, "(");
   let (page, said) =
     with_alerts(() => replay(file, log, Logged.Model.load()));
+  check(
+    option(string),
+    "replay keeps recovery copies",
+    Some("("),
+    HazelDB.kv_get(recovery),
+  );
   check(list(string), "one omission on replay", one_omission, said);
   check_actions(actions, page.future_log);
 };

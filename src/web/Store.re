@@ -72,9 +72,13 @@ let report = message => {
 /* Autosave (also the unload journal) must be free to save edits to a
    replacement. Keep the exact original outside the live key space first.
    A later failure of the same key must not overwrite an earlier copy. */
+let recovery_prefix = "recovery:";
+let clear_live = () =>
+  HazelDB.kv_clear(~keep=String.is_prefix(~prefix=recovery_prefix), ());
+
 let preserve = (key, data, reason) => {
   let rec keep = n => {
-    let backup = "recovery:" ++ Int.to_string(n) ++ ":" ++ key;
+    let backup = recovery_prefix ++ Int.to_string(n) ++ ":" ++ key;
     switch (HazelDB.kv_get(backup)) {
     | Some(previous) =>
       if (!String.equal(previous, data)) {

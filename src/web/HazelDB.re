@@ -186,11 +186,10 @@ let kv_committed = (key: string, value: string): unit => {
   };
 };
 
-/* A clear committed: entries journaled since it began were based on the
-   values it removed, so rebase them onto the empty store. */
-let kv_cleared = (): unit => {
+/* Rebase journal entries written during a clear onto what it kept. */
+let kv_cleared = (~kept=Util.Maps.StringMap.empty, ()) => {
   decr(pending_clears);
-  committed := Util.Maps.StringMap.empty;
+  committed := kept;
   Util.Maps.StringMap.iteri(journaled^, ~f=(~key, ~data) =>
     journal_set(key, data)
   );
@@ -284,7 +283,7 @@ let recover_journal = (): unit =>
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
 
-let kv_clear = (~callback=() => (), ()): unit => {
+let kv_clear = (~callback=() => (), ~keep=_ => false, ()): unit => {
   /* Any tab's pending entries would replay into the cleared store */
   Option.iter(local_storage(), ~f=ls =>
     List.iter(journal_items(ls), ~f=k =>
@@ -292,13 +291,19 @@ let kv_clear = (~callback=() => (), ()): unit => {
     )
   );
   journaled := Util.Maps.StringMap.empty;
-  cache := Util.Maps.StringMap.empty;
+  let kept = Util.Maps.StringMap.filter_keys(cache^, ~f=keep);
+  cache := kept;
   incr(pending_clears);
   let error = _ => print_endline("ERROR: HazelDB.kv_clear");
   with_db(db => {
     let st = kv_store(db);
-    on_settle(st, ~aborted=() => decr(pending_clears), kv_cleared);
+    on_settle(st, ~aborted=() => decr(pending_clears), kv_cleared(~kept));
     IDBStore.clear(~error, ~callback, st);
+    /* Restore the retained keys in the same transaction so that a reload
+       during replay initialization cannot lose recovery copies. */
+    Util.Maps.StringMap.iteri(kept, ~f=(~key, ~data) =>
+      IDBStore.put(~key, ~callback=_ => (), st, data)
+    );
   });
 };
 
