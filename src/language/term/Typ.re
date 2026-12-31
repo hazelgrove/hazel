@@ -6333,9 +6333,7 @@ let meet_of =
       switch (joining) {
       | None => a
       | Some({ of_branches, _ } as joining) =>
-        switch (
-          Compare.types(~on_misfit?, ~of_branches, Consistent, ctx, a, b)
-        ) {
+        switch (Compare.types(~of_branches, Consistent, ctx, a, b)) {
         | Yes(by_a_hole) when Lazy.force(by_a_hole) =>
           temp(Unknown(Internal))
         | Yes(_) => join_paths(~part, ~joining, ctx, a, b)
@@ -7426,42 +7424,28 @@ let mismatched_labels = (ctx, tys) =>
       || !all_consistent(ctx, List.map(tys, ~f=as_shown))) {
     (String.Set.empty, String.Set.empty);
   } else {
-    let fits = accept => {
-      let on_misfit = (es1, es2) => {
-        let claim = (side, e: TupleEntry.claim, other) =>
-          switch (e, TupleEntry.claimed_name(other)) {
-          | (Closed, Some(name)) when accept(side(name)) => TupleEntry.Open
-          /* Only a closed entry can look open. Leave every other claim alone. */
-          | (Closed | Open | Written(_), _) => e
-          };
-        /* all_consistent compares the next type (es1) with the meet of the
-           earlier ones (es2). The name comes from across the closed entry. */
-        List.length(es1) != List.length(es2)
-          ? TupleEntry.Misfit
-          : TupleEntry.line_up_all(
-              List.map2_exn(es1, es2, ~f=claim(name => Either.First(name))),
-              List.map2_exn(es2, es1, ~f=claim(name => Either.Second(name))),
-            );
-      };
-      all_consistent_with(~on_misfit, ctx, tys);
-    };
-    /* A recursive entry can be compared first by its whole definition and
-       then by the entry alone. Keep only names that matter on their own. */
-    let seen = ref([]);
-    let record = label => {
-      seen := [label, ...seen^];
-      true;
-    };
-    ignore(fits(record));
-    let names = List.stable_dedup(seen^, ~compare=Poly.compare);
-    let refused =
-      List.length(names) <= 1
-        ? names
-        : List.filter(names, ~f=label =>
-            !fits(other => !Poly.equal(label, other))
+    let earlier = ref(String.Set.empty);
+    let later = ref(String.Set.empty);
+    let on_misfit = (next, previous) => {
+      /* A name on the opposite side of a closed entry is refused. Let
+         this diagnostic meet continue so later elements see the other slots. */
+      let claim = (opposite, entry: TupleEntry.claim, other) =>
+        switch (entry, TupleEntry.claimed_name(other)) {
+        | (Closed, Some(name)) =>
+          opposite := Set.add(opposite^, name);
+          TupleEntry.Open;
+        | (Closed, None)
+        | (Open | Written(_), _) => entry
+        };
+      List.length(next) != List.length(previous)
+        ? TupleEntry.Misfit
+        : TupleEntry.line_up_all(
+            List.map2_exn(next, previous, ~f=claim(earlier)),
+            List.map2_exn(previous, next, ~f=claim(later)),
           );
-    let (left, right) = List.partition_map(refused, ~f=Fn.id);
-    (String.Set.of_list(left), String.Set.of_list(right));
+    };
+    ignore(all_consistent_with(~on_misfit, ctx, tys));
+    (earlier^, later^);
   };
 
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
