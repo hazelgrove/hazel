@@ -8,7 +8,7 @@ type is_equiv =
   | Equiv
   | NotEquiv;
 
-// Note[Matt]: Thomas told me to do this
+/* Stop at the innermost binding of either name. */
 let rec are_alpha_equiv =
         (~equal: ('a, 'a) => bool, x: 'a, y: 'a, alphas: t('a)): is_equiv =>
   switch (alphas) {

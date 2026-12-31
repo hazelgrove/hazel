@@ -421,7 +421,8 @@ let go_test = (map: map, test: test): option(failure) => {
       let specced = lookup(s);
       switch (Drv.TPat.term_of(tpat_of_specced(specced))) {
       | Var(s) => s
-      | Hole(_) | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
+      | Hole(_)
+      | Quote(_) => raise(Failure(FailUnbox(specced, TPat(Var))))
       };
     | ExpVar(s) => Var(go(s)) |> Drv.Exp.fresh
     | HasType(e, t) => HasType(go(e), go(t)) |> Drv.Exp.fresh

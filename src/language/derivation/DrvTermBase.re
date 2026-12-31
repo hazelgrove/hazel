@@ -403,20 +403,14 @@ and Exp: {
     };
   };
 
-  /* Include bound names when choosing a name fresh even under nested
-     binders. Otherwise collect only free variables. */
-  let rec vars = (~include_bound=false, e) => {
+  let rec free_vars = e => {
     let names = ref(String.Set.empty);
     let var = (x, e) => {
       names := Set.add(names^, x);
       e;
     };
     let under = (p, body) => {
-      let inner = vars(~include_bound, body);
-      let bound = bound_vars(p);
-      let scoped =
-        include_bound ? Set.union(inner, bound) : Set.diff(inner, bound);
-      names := Set.union(names^, scoped);
+      names := Set.union(names^, Set.diff(free_vars(body), bound_vars(p)));
       (p, body);
     };
     let _ = map_vars(~var, ~under, e);
@@ -462,29 +456,37 @@ and Exp: {
       };
     let under = (p, body) => {
       let bound = bound_vars(p);
-      let reaching = Set.diff(vars(body), bound);
+      let reaching = Set.diff(free_vars(body), bound);
       let map = Map.filter_keys(map, ~f=Set.mem(reaching));
       let free =
         Map.data(map)
         |> List.map(~f=({ free, _ }) => free)
         |> Set.union_list((module String));
-      let taken =
-        Set.union_list(
-          (module String),
-          [bound, free, vars(~include_bound=true, body)],
-        );
-      /* Carry renamings down with the substitution. No fresh name occurs
-         under this binder, even as the name of a nested binder. */
+      let taken = Set.union_list((module String), [bound, free, reaching]);
+      /* A renaming travels with the other substitutions. Its new name
+         stays free in the replacement, so even a nested binder with that
+         name cannot capture it. */
       let rename = ((p, map, taken), y) => {
         let name = Var.free_name(y, taken);
         let renamed = {
-          by: e => {...e, term: Var(name)},
+          by: e => {
+            ...e,
+            term: Var(name),
+          },
           free: String.Set.singleton(name),
         };
-        (rename_pat(p, y, name), Map.set(map, ~key=y, ~data=renamed), [name, ...taken]);
+        (
+          rename_pat(p, y, name),
+          Map.set(map, ~key=y, ~data=renamed),
+          [name, ...taken],
+        );
       };
       let (p, map, _) =
-        Set.fold(Set.inter(bound, free), ~init=(p, map, Set.to_list(taken)), ~f=rename);
+        Set.fold(
+          Set.inter(bound, free),
+          ~init=(p, map, Set.to_list(taken)),
+          ~f=rename,
+        );
       (p, Map.is_empty(map) ? body : replace(map, body));
     };
     map_vars(~var, ~under, e);
@@ -492,7 +494,7 @@ and Exp: {
 
   let replace_with = (v: t): replacement => {
     by: _ => v,
-    free: vars(v),
+    free: free_vars(v),
   };
 
   let subst = (v: t, x: string, e: t): t =>
@@ -520,8 +522,7 @@ and Exp: {
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) =>
-      Alphas.same_name(bound, v1, v2)
+    | (Var(v1), Var(v2)) => Alphas.same_name(bound, v1, v2)
     | (Var(_), _) => false
     | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
@@ -940,7 +941,11 @@ and Typ: {
     } else if (!Set.mem(free_vars(b2), a1)) {
       (a1, a2, subst(fresh(Var(a1)), b1, b2));
     } else {
-      let rep = Var.free_name(a1, Set.union(free_vars(a2), free_vars(b2)) |> Set.to_list);
+      let rep =
+        Var.free_name(
+          a1,
+          Set.union(free_vars(a2), free_vars(b2)) |> Set.to_list,
+        );
       let rep_var = fresh(Var(rep));
       (rep, subst(rep_var, a1, a2), subst(rep_var, b1, b2));
     };

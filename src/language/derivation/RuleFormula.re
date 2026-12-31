@@ -42,7 +42,15 @@ module M =
     /* The hypothesis [x : t] that a binder [x] of type [t] adds to the
        context. [Plain] reserves annotations for a separate rule.
        [Check] accepts a binder annotated with [t]. */
-    | Binds([`Plain | `Check], t(pat_t, 'b), t(typ_t, 'b)): term(exp_t, 'b)
+    | Binds(
+        [
+          | `Plain
+          | `Check
+        ],
+        t(pat_t, 'b),
+        t(typ_t, 'b),
+      )
+      : term(exp_t, 'b)
     | Type(t(typ_t, 'b)): term(exp_t, 'b)
     | Fix(t(pat_t, 'b), t(exp_t, 'b)): term(exp_t, 'b)
     | Subst(t(exp_t, 'b), t(Var.t, 'b), t(exp_t, 'b)): term(exp_t, 'b)

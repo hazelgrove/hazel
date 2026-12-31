@@ -5,18 +5,19 @@ open Language;
 /* ----------------------- judgements as text ----------------------- */
 
 /* Text that is no judgement, whatever it is instead, fails the test. */
-let jdmt = (code: string): Drv.Exp.t =>
-  switch (Parser.to_zipper(~root=Drv(Exp), code)) {
-  | None => failf("could not parse %S", code)
-  | Some(z) =>
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Drv(Exp)).term;
-    let resolved =
-      ValueChecker.CV.drv_transition(Environment.empty, term) |> Exp.term_of;
-    switch (resolved) {
-    | DrvQuote(Exp(d), _) when !DrvTerm.Any.contains_hole(Exp(d)) => d
-    | _ => failf("%S is not a judgement", code)
+let jdmt = (code: string): Drv.Exp.t => {
+  let term =
+    switch (Parser.to_term(~root=Drv(Exp), code)) {
+    | Some(term) => term
+    | None => failf("could not parse %S", code)
     };
+  switch (
+    ValueChecker.CV.drv_transition(Environment.empty, term) |> Exp.term_of
+  ) {
+  | DrvQuote(Exp(d), _) when !DrvTerm.Any.contains_hole(Exp(d)) => d
+  | _ => failf("%S is not a judgement", code)
   };
+};
 
 let accepts = (rule: Rule.t, (concl, prems)): bool =>
   RuleVerify.verify(RuleSpec.of_spec(rule), (concl, prems)) |> List.is_empty;
@@ -113,6 +114,10 @@ let test_bound_names = () => {
     },
   );
 
+  /* A name chosen to avoid capture must also avoid an inner binder. */
+  step(correct, "(fix y -> fun y' -> x + y)", "(fix z -> fun u -> y + z)");
+  step(wrong, "(fix y -> fun y' -> x + y)", "(fix z -> fun u -> y + u)");
+
   /* The same between a premise and the conclusion. */
   let applied = f =>
     check_step(
@@ -161,7 +166,10 @@ let let_step = (body, answer) => {
   let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
   let y = Drv.Exp.fresh(Var("y"));
   let program = Drv.Exp.fresh(Let(Drv.Pat.fresh(Var("x")), y, body));
-  accepts(E_Let, (eval(program, answer), [eval(y, y), eval(answer, answer)]));
+  accepts(
+    E_Let,
+    (eval(program, answer), [eval(y, y), eval(answer, answer)]),
+  );
 };
 
 /* Renaming the binders before substituting y for x or in the answer
@@ -171,7 +179,12 @@ let renaming_preserves_grade = layers => {
   let original = body(~binder=_ => "y");
   let renamed = body(~binder=i => "a" ++ string_of_int(i));
   let grade = (leaf, expected) => {
-    let answer = Scopes.under_scopes(layers, ~binder=i => "b" ++ string_of_int(i), ~leaf);
+    let answer =
+      Scopes.under_scopes(
+        layers,
+        ~binder=i => "b" ++ string_of_int(i),
+        ~leaf,
+      );
     Bool.equal(let_step(original, answer), expected)
     && Bool.equal(let_step(renamed, answer), expected);
   };
@@ -183,7 +196,14 @@ let substitution_law =
     ~quick=40,
     ~count=500,
     "renaming before or after substitution preserves the grade",
-    QCheck.make(~print=layers => show_jdmt(Scopes.under_scopes(layers, ~binder=_ => "y", ~leaf="x")), Scopes.scopes(6)),
+    QCheck.make(
+      ~print=
+        layers =>
+          show_jdmt(
+            Scopes.under_scopes(layers, ~binder=_ => "y", ~leaf="x"),
+          ),
+      Scopes.scopes(6),
+    ),
     renaming_preserves_grade,
   );
 
@@ -192,13 +212,48 @@ let test_case_binders = () => {
   let left = "case L(2) | L(x) => x | R(y) => x end";
   let right = "case R(2) | L(x) => y | R(y) => y end";
   let step = (verdict, rule, inj, l, r, result) =>
-    verdict(rule, "case p | L(x) => " ++ l ++ " | R(y) => " ++ r ++ " end \\=/ 2",
-      ["p \\=/ " ++ inj ++ "(1)", result ++ " \\=/ 2"]);
-  step(correct, E_Case_L, "L", left, "r", "case L(2) | L(x) => x | R(y) => 1 end");
-  step(wrong, E_Case_L, "L", left, "r", "case L(2) | L(x) => 1 | R(y) => 1 end");
-  step(correct, E_Case_R, "R", "l", right, "case R(2) | L(x) => 1 | R(y) => y end");
-  wrong(E_Case_L, "case p | L(x) => x | R((y,w)) => r end \\=/ 1", ["p \\=/ L(1)", "1 \\=/ 1"]);
-  wrong(E_Case_R, "case p | L((x,w)) => l | R(y) => y end \\=/ 1", ["p \\=/ R(1)", "1 \\=/ 1"]);
+    verdict(
+      rule,
+      "case p | L(x) => " ++ l ++ " | R(y) => " ++ r ++ " end \\=/ 2",
+      ["p \\=/ " ++ inj ++ "(1)", result ++ " \\=/ 2"],
+    );
+  step(
+    correct,
+    E_Case_L,
+    "L",
+    left,
+    "r",
+    "case L(2) | L(x) => x | R(y) => 1 end",
+  );
+  step(
+    wrong,
+    E_Case_L,
+    "L",
+    left,
+    "r",
+    "case L(2) | L(x) => 1 | R(y) => 1 end",
+  );
+  step(
+    correct,
+    E_Case_R,
+    "R",
+    "l",
+    right,
+    "case R(2) | L(x) => 1 | R(y) => y end",
+  );
+};
+
+let test_unused_binder = () => {
+  wrong(
+    E_Case_L,
+    "case p | L(x) => x | R((y,w)) => r end \\=/ 1",
+    ["p \\=/ L(1)", "1 \\=/ 1"],
+  );
+  wrong(
+    E_Case_R,
+    "case p | L((x,w)) => l | R(y) => y end \\=/ 1",
+    ["p \\=/ R(1)", "1 \\=/ 1"],
+  );
 };
 
 let test_contexts = () => {
@@ -234,7 +289,10 @@ let and_step = (context, premise) => {
   let entails = (ctx, p) => e(Entail(e(Ctx(ctx)), p));
   RuleVerify.verify(
     RuleSpec.of_spec(And_I),
-    (entails(context, e(And(a, b))), [entails(premise, a), entails(context, b)]),
+    (
+      entails(context, e(And(a, b))),
+      [entails(premise, a), entails(context, b)],
+    ),
   );
 };
 
@@ -247,8 +305,10 @@ let context_order = names => {
   let partial = grade([Drv.Exp.fresh(Hole(EmptyHole)), ...rest]);
   let missing = grade(rest);
   List.is_empty(grade(vars(names)))
-  && !List.is_empty(partial) && Option.is_some(RuleVerify.all_partial_correct(partial))
-  && !List.is_empty(missing) && Option.is_none(RuleVerify.all_partial_correct(missing));
+  && !List.is_empty(partial)
+  && Option.is_some(RuleVerify.all_partial_correct(partial))
+  && !List.is_empty(missing)
+  && Option.is_none(RuleVerify.all_partial_correct(missing));
 };
 
 let context_law =
@@ -256,11 +316,16 @@ let context_law =
     ~quick=20,
     ~count=120,
     "context order preserves grades and a blank differs from a deletion",
-    QCheck.make(~print=String.concat(~sep=","),
+    QCheck.make(
+      ~print=String.concat(~sep=","),
       st => {
         let n = QCheck.Gen.int_range(2, 8, st);
-        QCheck.Gen.shuffle_list(List.init(n, ~f=i => "P" ++ string_of_int(i)), st);
-      }),
+        QCheck.Gen.shuffle_list(
+          List.init(n, ~f=i => "P" ++ string_of_int(i)),
+          st,
+        );
+      },
+    ),
     context_order,
   );
 
@@ -333,7 +398,6 @@ let test_contexts_with_holes = () => {
   is_partial(true, "30 hypotheses, 30 holes", many, holes(30));
 };
 
-
 let test_s_if_gt = () => {
   let prems = arrow => [
     "|- b <= Bool",
@@ -352,8 +416,10 @@ let test_roll_open_type = () => {
   wrong(T_Roll, "|- roll(z) : " ++ t, ["|- z : " ++ unrolled("c")]);
   correct(T_Unroll, "|- unroll(z) : " ++ unrolled("d"), ["|- z : " ++ t]);
   wrong(T_Unroll, "|- unroll(z) : " ++ unrolled("c"), ["|- z : " ++ t]);
+};
 
-  /* Unrolling replaces the variable in every form of type. */
+let test_unroll_products = () => {
+  /* Unrolling also replaces variables under products and arrows. */
   List.iter(
     [
       (a => "(" ++ a ++ " -> Num)", "(Num -> Num)"),
@@ -376,15 +442,21 @@ let test_roll_open_type = () => {
 
 let test_recursive_glb = () => {
   let check_bound = (a, b, result) =>
-    correct(S_If_GT, "|- (if c then p else q) => " ++ result,
-      ["|- c <= Bool", "|- p => " ++ a, "|- q => " ++ b]);
+    correct(
+      S_If_GT,
+      "|- (if c then p else q) => " ++ result,
+      ["|- c <= Bool", "|- p => " ++ a, "|- q => " ++ b],
+    );
   let left = "(rec a -> (a + ?))";
   let right = "(rec a -> (a + Num))";
   check_bound(left, right, right);
   check_bound(left, "(rec b -> (b + Num))", right);
   check_bound(left, "(rec b -> (b + a))", "(rec c -> (c + a))");
-  wrong(S_If_GT, "|- (if c then p else q) => (rec a -> (a + a))",
-    ["|- c <= Bool", "|- p => " ++ left, "|- q => (rec b -> (b + a))"]);
+  wrong(
+    S_If_GT,
+    "|- (if c then p else q) => (rec a -> (a + a))",
+    ["|- c <= Bool", "|- p => " ++ left, "|- q => (rec b -> (b + a))"],
+  );
 };
 
 let t_fresh = (t: Drv.Typ.term): Drv.Typ.t => Drv.Typ.fresh(t);
@@ -430,7 +502,6 @@ let test_glb_parens = () => {
   );
 };
 
-
 let test_binder_annotations = () => {
   /* A pair binding has no separate annotated rule. */
   let let_pair = ann => "[] |- let (x : " ++ ann ++ ", y) = (1, True) in x";
@@ -448,7 +519,9 @@ let test_binder_annotations = () => {
   ];
   wrong(S_LetPair_GT, let_pair("Bool") ++ " => Num", prems);
   correct(S_LetPair_GT, let_pair("Num") ++ " => Num", prems);
+};
 
+let test_annotation_rules = () => {
   let prems = ["[] |- 1 : Num", "[x : Num] |- x : Num"];
   wrong(T_Let, "[] |- (let (x : Bool) = 1 in x) : Num", prems);
   correct(T_LetAnn, "[] |- (let (x : Num) = 1 in x) : Num", prems);
@@ -528,6 +601,11 @@ let test_e_let_pair = () => {
     );
   step("(fun u -> x)", correct);
   step("(fun u -> 1)", wrong);
+  correct(
+    E_LetPair,
+    "(let (x, y) = p in fun u -> x + y) \\=/ f",
+    ["p \\=/ (u, x)", "(fun z -> u + x) \\=/ f"],
+  );
   /* Neither value changes the other, in either order. */
   correct(
     E_LetPair,
@@ -562,13 +640,38 @@ let test_binding_side_condition = () =>
     list(string),
     "side condition",
     ["gamma'=(x:t_def)::gamma"],
-    RuleSpec.of_spec(T_Let).tests
+    RuleSpec.of_spec(T_LetAnn).tests
     |> List.map(~f=test =>
          ExpToSegment.drv_formula_to_pretty(test, Jdmt)
          |> Printer.of_segment(~holes="?", _)
          |> String.filter(~f=c => !Char.equal(c, ' '))
        ),
   );
+
+/* The types are checked in a context that can be any part of the step's. */
+let test_type_validity_context = () => {
+  let check = (rule, concl, last) => {
+    let step = (verdict, gamma, delta) =>
+      verdict(
+        rule,
+        gamma ++ " |- " ++ concl,
+        [delta ++ " |- valid a end"] @ last(gamma),
+      );
+    let gamma = "[valid a end, (z : a)]";
+    step(correct, gamma, "[valid a end]");
+    step(correct, gamma, gamma);
+    step(correct, gamma, "[(z : a), valid a end]");
+    step(wrong, "[(z : a)]", "[valid a end]");
+  };
+  let under_x = (e, gamma) => [
+    "(x : a) :: " ++ gamma ++ " |- " ++ e ++ " : a",
+  ];
+  check(T_FunAnn_TV, "(fun (x : a) -> x) : (a -> a)", under_x("x"));
+  check(T_FixAnn_TV, "(fix (x : a) -> x) : a", under_x("x"));
+  check(T_LetAnn_TV, "(let x : a = z in x) : a", gamma =>
+    [gamma ++ " |- z : a"] @ under_x("x", gamma)
+  );
+};
 
 /* An annotation needs its own rule even if the type happens to agree.
    In RecursiveALFA that rule also asks for a validity premise. */
@@ -577,7 +680,11 @@ let test_annotated_rules = () => {
   let body = "[x : b] |- x : b";
   wrong(T_Fun, id, [body]);
   wrong(T_FunAnn_TV, id, [body]);
-  correct(T_FunAnn_TV, id, ["[] |- valid b end", body]);
+  correct(
+    T_FunAnn_TV,
+    "[] |- (fun (x : Num) -> x) : (Num -> Num)",
+    ["[] |- valid Num end", "[x : Num] |- x : Num"],
+  );
   wrong(T_Fix, "[] |- (fix (x : b) -> x) : b", [body]);
   wrong(T_Let, "[] |- (let (x : b) = p in x) : b", ["[] |- p : b", body]);
 };
@@ -588,37 +695,143 @@ let test_documentation = () => {
   module V = Web.DrvGrading.VerifiedTree;
   let slides = Web.Init.documentation_drv_slides;
   check(bool, "derivation slides loaded", false, List.is_empty(slides));
-  List.iter(slides, ~f=((title, spec)) => {
-    let editors = D.mapi(spec, (pos, z) => Editor.Model.mk(z, ~root=D.root_of_pos(pos)));
-    let results = D.map_stitched(
-      (pos, item: D.TermItem.t) => switch (pos) {
-      | Prelude | Setup => None
-      | Trees(_) => Some(Test_Evaluator_Prelude.(evaluate(elaborate(item.term))))
-      },
-      D.stitch_term(editors));
-    let nodes = V.mk(editors, ~stitched_results=results) |> List.concat_map(~f=Util.Tree.flatten);
-    check(bool, title, false, List.is_empty(nodes));
-    List.iteri(nodes, ~f=(i, node: V.info) =>
-      check(string, title ++ " node " ++ string_of_int(i), V.show_res(Correct), V.show_res(node.res))
-    );
-  });
+  List.iter(
+    slides,
+    ~f=((title, spec)) => {
+      let editors =
+        D.mapi(spec, (pos, z) =>
+          Editor.Model.mk(z, ~root=D.root_of_pos(pos))
+        );
+      let results =
+        D.map_stitched(
+          (pos, item: D.TermItem.t) =>
+            switch (pos) {
+            | Prelude
+            | Setup => None
+            | Trees(_) =>
+              Some(Test_Evaluator_Prelude.(evaluate(elaborate(item.term))))
+            },
+          D.stitch_term(editors),
+        );
+      let nodes =
+        V.mk(editors, ~stitched_results=results)
+        |> List.concat_map(~f=Util.Tree.flatten);
+      check(bool, title, false, List.is_empty(nodes));
+      List.iteri(nodes, ~f=(i, node: V.info) =>
+        check(
+          string,
+          title ++ " node " ++ string_of_int(i),
+          V.show_res(Correct),
+          V.show_res(node.res),
+        )
+      );
+    },
+  );
+};
+
+/* The editor usually removes parentheses before verification. Direct
+   callers can still supply them around a binder or a variable. */
+let test_parentheses = () => {
+  let e = Drv.Exp.fresh;
+  let x = e(Var("x"));
+  let p = Drv.Pat.fresh(Parens(Drv.Pat.fresh(Var("x"))));
+  let f = e(Fun(p, x));
+  let v = e(True);
+  let eval = (a, b) => e(Eval(a, b));
+  check(
+    bool,
+    "shadowing under parentheses",
+    true,
+    Drv.Exp.eq(Drv.Exp.subst(v, "x", f), f, ~skip_hole=false),
+  );
+  check(
+    bool,
+    "E_Let",
+    true,
+    accepts(
+      E_Let,
+      (eval(e(Let(p, v, x)), v), [eval(v, v), eval(v, v)]),
+    ),
+  );
+  let has = a => e(HasType(a, Drv.Typ.fresh(Num)));
+  let context = e(Ctx([has(x)]));
+  check(
+    bool,
+    "T_Var",
+    true,
+    accepts(T_Var, (e(Entail(context, has(e(Parens(x))))), [])),
+  );
 };
 
 let tests = (
   "DerivationRules",
-  [test_case("case binders", `Quick, test_case_binders),test_case("names of bound variables", `Slow, test_bound_names),test_case("contexts are sets of hypotheses", `Quick, test_contexts),
-test_case("contexts with holes are partly correct", `Quick, test_contexts_with_holes),
-test_case("unrolling preserves free type variables", `Quick, test_roll_open_type),
-test_case("S_If_GT synthesizes both branches", `Quick, test_s_if_gt),
-test_case("recursive branch types agree up to bound names", `Quick, test_recursive_glb),
-test_case("glb looks through parentheses", `Quick, test_glb_parens),
-test_case("check binder annotations", `Quick, test_binder_annotations),
-test_case("check annotated let contexts", `Quick, test_let_ann),
-test_case("check annotated fix contexts", `Quick, test_fix_ann),
-test_case("both branches must analyze at the case type", `Quick, test_a_case_gt),
-test_case("substitute a pair simultaneously", `Quick, test_e_let_pair),
-test_case("display the extended context", `Quick, test_binding_side_condition),
-test_case("require annotated typing rules", `Quick, test_annotated_rules),
-test_case("documentation derivations earn full credit", `Slow, test_documentation),
-] @ substitution_law @ context_law,
+  [
+    test_case("case binders", `Quick, test_case_binders),
+    test_case(
+      "the unused case arm must bind a variable",
+      `Quick,
+      test_unused_binder,
+    ),
+    test_case("names of bound variables", `Slow, test_bound_names),
+    test_case("contexts are sets of hypotheses", `Quick, test_contexts),
+    test_case(
+      "contexts with holes are partly correct",
+      `Quick,
+      test_contexts_with_holes,
+    ),
+    test_case(
+      "unrolling preserves free type variables",
+      `Quick,
+      test_roll_open_type,
+    ),
+    test_case(
+      "unroll inside products and arrows",
+      `Slow,
+      test_unroll_products,
+    ),
+    test_case("S_If_GT synthesizes both branches", `Quick, test_s_if_gt),
+    test_case(
+      "recursive branch types agree up to bound names",
+      `Quick,
+      test_recursive_glb,
+    ),
+    test_case("glb looks through parentheses", `Quick, test_glb_parens),
+    test_case("check binder annotations", `Quick, test_binder_annotations),
+    test_case(
+      "annotations in typing and evaluation",
+      `Quick,
+      test_annotation_rules,
+    ),
+    test_case("check annotated let contexts", `Quick, test_let_ann),
+    test_case("check annotated fix contexts", `Quick, test_fix_ann),
+    test_case(
+      "both branches must analyze at the case type",
+      `Quick,
+      test_a_case_gt,
+    ),
+    test_case("substitute a pair simultaneously", `Quick, test_e_let_pair),
+    test_case(
+      "display the extended context",
+      `Quick,
+      test_binding_side_condition,
+    ),
+    test_case(
+      "validity contexts allow reordered subsets",
+      `Slow,
+      test_type_validity_context,
+    ),
+    test_case("require annotated typing rules", `Quick, test_annotated_rules),
+    test_case(
+      "documentation derivations earn full credit",
+      `Slow,
+      test_documentation,
+    ),
+    test_case(
+      "parenthesized binders and variables",
+      `Quick,
+      test_parentheses,
+    ),
+  ]
+  @ substitution_law
+  @ context_law,
 );
