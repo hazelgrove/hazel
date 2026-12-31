@@ -313,6 +313,15 @@ let stepper_laws = {
       shadows: true,
       size: 2,
     });
+  /* A result that waits for a value keeps the variables of what is left. Among
+     expressions of every form such a part seldom reads a bound name. */
+  let stuck_programs =
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      stuck: true,
+      size: 2,
+    });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
   let expressions = QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ());
   let deep_expressions = QCheck_Util.arb_exp_full();
@@ -325,6 +334,12 @@ let stepper_laws = {
     "programs that run",
     programs,
   )
+  @ stepper_law(
+      ~quick=1,
+      ~count=300,
+      "programs with parts that get no value",
+      stuck_programs,
+    )
   @ stepper_law(
       ~quick=30,
       ~count=1000,
@@ -408,17 +423,19 @@ type pattern_equivalence = {
   let_result: Evaluator.limited_result,
 };
 
-/* Evaluate `e : T` and `let x : T = e in x`, for an x not free in e. A let
+/* Evaluate `e : T` and `let x : T = e in x`, for an x not free in e, each
+   where `around` puts it, below the definitions that T reads. A let
    whose definition is function-shaped (e.g. `(fun ...). (...)`) at an
    arrow-like or unknown type is recursive, so binding a name e mentions would
    turn e's free reference into a self-reference: the let form then loops where
    the ascription stops on the free variable (#3339). */
-let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence => {
+let evaluate_pattern_equivalence =
+    (~around=Fn.id, e: Exp.t, typ: Typ.t): pattern_equivalence => {
   let x = Var.free_name("x", Exp.free_vars(e));
   let (ascription, let_form) =
     IdTagged.FreshGrammar.(
-      Exp.asc(e, typ),
-      Exp.let_(Pat.asc(Pat.var(x), typ), e, Exp.var(x)),
+      around(Exp.asc(e, typ)),
+      around(Exp.let_(Pat.asc(Pat.var(x), typ), e, Exp.var(x))),
     );
   // The let-bound form only needs a constant number of extra steps over
   // the ascription, so the second evaluation gets the first's limit plus
@@ -471,10 +488,16 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
    forms run out of steps there is nothing to compare, which
    `require_comparison` makes a failure too. */
 let check_pattern_equivalence =
-    (~on_limit=() => (), ~require_comparison: bool, e: Exp.t, typ: Typ.t)
+    (
+      ~on_limit=() => (),
+      ~around=?,
+      ~require_comparison: bool,
+      e: Exp.t,
+      typ: Typ.t,
+    )
     : unit => {
   let { ascription, let_form, ascription_result, let_result } =
-    evaluate_pattern_equivalence(e, typ);
+    evaluate_pattern_equivalence(~around?, e, typ);
   let inputs =
     Printf.sprintf(
       "`%s` and `%s`",
@@ -554,6 +577,51 @@ let qcheck_pattern_equivalence_test = {
     },
   );
 };
+
+/* An arbitrary type seldom fits an arbitrary expression, and then the cast to it
+   has little to do. Here the type is one of the value's, by an alias or not. */
+let typed_pattern_equivalence =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=300,
+    "Pattern equivalence: typed values",
+    QCheck.make(
+      ~print=
+        ({ types, typ, value, _ }: Programs.typed) =>
+          types ++ value ++ " : " ++ typ,
+      Programs.gen_typed({
+        ...Programs.running,
+        shadows: true,
+        quantifiers: false,
+      }),
+    ),
+    ({ types, typ, value, _ }) => {
+      let here = "here";
+      let around = form =>
+        Exp.map_term(
+          ~f_exp=
+            (continue, e) =>
+              switch (e.term) {
+              | Var(x) when String.equal(x, here) => form
+              /* Every other expression is one of the definitions. */
+              | _ => continue(e)
+              },
+          Programs.parse(types ++ here),
+        );
+      switch (Programs.parse("? : " ++ typ).term) {
+      | Asc(_, typ) =>
+        check_pattern_equivalence(
+          ~around,
+          ~require_comparison=true,
+          Programs.parse(value),
+          typ,
+        )
+      /* The text is an ascription. */
+      | _ => fail("no type in " ++ typ)
+      };
+      true;
+    },
+  );
 
 /* #3339: the definition is function-shaped and mentions `x`, so a let binding
    `x` itself would capture it and loop. */
@@ -991,7 +1059,7 @@ let check_incremental_runs =
           on_limit();
           no_comparison("only the run that reuses results finished");
         | (LimitedCompleted(_), StepLimitExceeded) =>
-          failf("%s: only one evaluation finished after the edit", msg)
+          failf("%s: only the run from scratch finished", msg)
         }
       };
     };
@@ -1020,6 +1088,31 @@ let check_incremental_against_fresh =
     ~require_comparison,
     [(probes_before, exp), (probes_after, edited)],
   );
+
+/* The limit is one step less than the edited program takes from scratch. */
+let reuse_ends_within_the_limit = () => {
+  let exp =
+    parse_exp(
+      "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(8) + f(3)",
+    );
+  let edited = replace_int_lit(~from=3, ~to_=7, exp);
+  let work =
+    Evaluator.evaluate_counting_work_limited(
+      ~step_limit=10_000,
+      ~env=Builtins.env_init,
+      elaborate(edited),
+    )
+    |> Option.value_map(~default=0, ~f=snd);
+  let limited = ref(0);
+  check_incremental_runs(
+    ~step_limit=work - 1,
+    ~msg="a run that reuses results",
+    ~require_comparison=false,
+    ~on_limit=() => incr(limited),
+    [(no_probes, exp), (no_probes, edited)],
+  );
+  check(int, "stopped at the limit once", 1, limited^);
+};
 
 /* Recursive lets, where incremental reuse needs the most care: a recursive definition's own name
    is bound by its fixpoint, while every other name it reads must still be
@@ -1088,31 +1181,6 @@ let incremental_recursive_lets_tests =
       )
     )
   );
-
-/* The limit is one step less than the edited program takes from scratch. */
-let reuse_ends_within_the_limit = () => {
-  let exp =
-    parse_exp(
-      "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(8) + f(3)",
-    );
-  let edited = replace_int_lit(~from=3, ~to_=7, exp);
-  let work =
-    Evaluator.evaluate_counting_work_limited(
-      ~step_limit=10_000,
-      ~env=Builtins.env_init,
-      elaborate(edited),
-    )
-    |> Option.value_map(~default=0, ~f=snd);
-  let limited = ref(0);
-  check_incremental_runs(
-    ~step_limit=work - 1,
-    ~msg="a run that reuses results",
-    ~require_comparison=false,
-    ~on_limit=() => incr(limited),
-    [(no_probes, exp), (no_probes, edited)],
-  );
-  check(int, "stopped at the limit once", 1, limited^);
-};
 
 let literal_edit_test = (name, src, ~from) =>
   test_case(
@@ -1460,6 +1528,11 @@ let tests = (
   "Evaluator.Properties",
   [
     test_case(
+      "Reuse may end within a limit that a run from scratch does not",
+      `Quick,
+      reuse_ends_within_the_limit,
+    ),
+    test_case(
       "A dynamic error hole keeps bindings that its contents mention",
       `Quick,
       () => {
@@ -1515,6 +1588,7 @@ let tests = (
   ]
   @ qcheck_evaluator_does_not_crash_test
   @ qcheck_pattern_equivalence_test
+  @ typed_pattern_equivalence
   @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
@@ -1527,11 +1601,6 @@ let tests = (
   @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
-    test_case(
-      "Reuse may end within a limit that a run from scratch does not",
-      `Quick,
-      reuse_ends_within_the_limit,
-    ),
   @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
