@@ -5205,13 +5205,14 @@ and uexp_to_info_map_core =
             m,
           ))
         | [(item, exports), ...rest] =>
-          let go_rest = (~view=view, ~changes=?, ~ctx, ~siblings, m) =>
+          let go_rest = (~view=view, ~changes=?, ~ctx, ~siblings, m) => {
+            let resume = redefined => Trampoline.Next(
+                () => go_items(~view, ~ctx, ~siblings, ~redefined, rest, m),
+              );
             switch (changes) {
             | None
             | Some((_, [])) =>
-              Trampoline.Next(
-                () => go_items(~view, ~ctx, ~siblings, ~redefined, rest, m),
-              )
+              resume(redefined)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5233,9 +5234,7 @@ and uexp_to_info_map_core =
                   }
                 );
               let.checked (c, m) =
-                Trampoline.Next(
-                  () => go_items(~view, ~ctx, ~siblings, ~redefined, rest, m),
-                );
+                resume(redefined);
               (
                 {
                   ...c,
@@ -5244,6 +5243,7 @@ and uexp_to_info_map_core =
                 m,
               );
             };
+          };
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           let item = Mod.token_as_exp(item);
           switch (item.term) {
@@ -6021,49 +6021,28 @@ and uexp_to_info_map_core =
         };
       let.checked (body, body_elab, m) = next(~ctx=ctx', body, m);
       let co_ctx = CoCtx.union([typ.co_ctx, body.co_ctx]);
-      switch (use_mode) {
-      | Some(_) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      | None =>
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[
-            InvalidUseMode({
+      let marks =
+        switch (use_mode) {
+        | Some(_) => []
+        | None when Typ.is_unknown(Typ.head(ctx, typ.ty)) => []
+        | None => [
+            Mark.InvalidUseMode({
               bad_typ: typ.user_term,
               inner_typ: body.elab_syn_ty,
             }),
-          ],
-          ~co_ctx,
-          ~probe_targets=body.probe_targets,
-          m,
-        )
-      };
+          ]
+        };
+      add(
+        ~elab_term=body_elab,
+        ~elab_syn_ty=body.elab_syn_ty,
+        ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
+        ~known=body.known,
+        ~marks,
+        ~co_ctx,
+        ~probe_targets=body.probe_targets,
+        m,
+      );
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body. */
       let pat = MPat.to_pat(mp);
