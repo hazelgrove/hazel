@@ -365,6 +365,7 @@ let curated = [
         switch (CompletionQuery.tab_action(z)) {
         | Some(ApplyCompletion(Next)) => true
         | _ => false
+        /* This assertion tests the exact dispatched action. Every other result must fail it. */
         },
       );
       /* On one line, the first offered `(` pairs with the outer (second) `)`. */
