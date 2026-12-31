@@ -191,10 +191,15 @@
 
 (rule
  (alias test-quick)
- (targets junit_small_quick.xml)
+ (targets junit_tests_small_quick.xml)
  (deps
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_SHARD)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_FRESH)
   (env_var QCHECK_SEED)
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
@@ -218,10 +223,15 @@
 
 (rule
  (alias test-small-stack)
- (targets junit_small.xml)
+ (targets junit_tests_small.xml)
  (deps
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_SHARD)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS)
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_FRESH)
   (env_var QCHECK_SEED)
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
@@ -277,7 +287,7 @@
 ; machine. The script tests under scripts/ also run with @scripts/runtest.
 
 (alias
- (name test-support)
+ (name test-quick-support)
  (deps
   (alias test-linkage)
   (alias test-run-node)
@@ -286,7 +296,7 @@
 (alias
  (name test-quick)
  (deps
-  (alias test-support)
+  (alias test-quick-support)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -316,8 +326,15 @@
      %{dep:runner_standin.bc.js}
      (run node --test --test-reporter=dot %{dep:test_run_node.js}))))))
 
+; The full CI matrix runs test-support directly, without the runtest alias.
+
+(alias
+ (name test-support)
+ (deps
+  (alias test-quick-support)
+  (alias test-small-stack)))
+
 (alias
  (name runtest)
  (deps
-  (alias test-support)
-  (alias test-small-stack)))
+  (alias test-support)))
