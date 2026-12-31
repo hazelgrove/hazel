@@ -397,65 +397,185 @@ let pages =
     history,
   );
 
-/* A new type check or a change of display settings can recolour the
-   same syntax. Only a drawing with the same answers may be reused. */
+let draw_code =
+    (
+      ~refine_sort=(_, x) => x,
+      ~buffer_ids=[],
+      ~settings=Web.Settings.Model.init,
+      s: CachedSyntax.t,
+      measured,
+    ) =>
+  Web.Code.view(
+    ~refine_sort,
+    ~settings,
+    ~measured,
+    ~buffer_ids,
+    ~term_data=s.term_data,
+    ~font_metrics=Web.FontMetrics.init,
+    ~shape_map=s.shape_map,
+    ~refractor_rows=s.refractor_rows,
+    s.segment,
+  );
+
+let span = n => H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n));
+let flatten = List.concat_map(~f=n => visible(H.unsafe_convert_exn(n)));
+
+/* Every transition changes the displayed text or its classes. The
+   cached lines agree with drawing the same request without any lines. */
+let pictures = (what, s: CachedSyntax.t, states, draw) => {
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  let step = (prior, state) => {
+    let now = draw(state, s.measured);
+    require(what ++ " exercises a reusable line", List.exists(now, ~f=span));
+    let actual = flatten(now);
+    require(
+      what ++ " matches a whole drawing",
+      Poly.equal(actual, flatten(draw(state, whole))),
+    );
+    require(
+      what ++ " visibly changed the line",
+      Option.for_all(prior, ~f=before => !Poly.equal(before, actual)),
+    );
+    Some(actual);
+  };
+  ignore(List.fold(states, ~init=None, ~f=step));
+};
+
 let recolour = () => {
-  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\nx");
-  let s = CachedSyntax.init(z);
+  let s = CachedSyntax.init(AtOnce.zipper("let x = 0 in\n1 +\nx"));
   let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
-  let draw =
-      (
-        ~refine_sort=(_, x) => x,
-        ~buffer_ids=[],
-        ~settings=Web.Settings.Model.init,
-        measured,
-      ) =>
-    Web.Code.view(
-      ~refine_sort,
-      ~settings,
-      ~measured,
-      ~buffer_ids,
-      ~term_data=s.term_data,
-      ~font_metrics=Web.FontMetrics.init,
-      ~shape_map=s.shape_map,
-      ~refractor_rows=s.refractor_rows,
-      s.segment,
-    );
-  let find =
-    List.find_exn(~f=n =>
-      H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n))
-    );
-  let old = find(draw(s.measured));
-  Alcotest.(
-    check(
-      bool,
-      "one cached span",
-      true,
-      phys_equal(old, find(draw(s.measured))),
+  let node = () => List.find_exn(draw_code(s, s.measured), ~f=span);
+  let saved = node();
+  require("one cached span", phys_equal(saved, node()));
+  pictures("sort from the caller", s, [false, true, false], (use, m) =>
+    draw_code(
+      ~refine_sort=(k, sort) => use && Id.equal(k, id) ? Sort.Pat : sort,
+      s,
+      m,
     )
   );
-  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
-  let compare = (claim, render) => {
-    let original = draw(s.measured);
-    let now = render(s.measured);
-    let flatten = List.concat_map(~f=n => visible(H.unsafe_convert_exn(n)));
-    require(
-      claim ++ " visibly changed the line",
-      !Poly.equal(flatten(original), flatten(now)),
-    );
-    require(claim, Poly.equal(flatten(now), flatten(render(whole))));
-  };
-  compare("sort from the caller", m =>
-    draw(~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Pat : sort, m)
+  pictures("unparsed buffer", s, [[], [id], []], (buffer_ids, m) =>
+    draw_code(~buffer_ids, s, m)
   );
-  compare("unparsed buffer", m => draw(~buffer_ids=[id], m));
   let settings = Web.Settings.Model.init;
-  compare("whitespace", m =>
-    draw(
+  pictures("whitespace", s, [true, false, true], (secondary_icons, m) =>
+    draw_code(
       ~settings={
         ...settings,
-        secondary_icons: !settings.secondary_icons,
+        secondary_icons,
       },
+      s,
+      m,
+    )
+  );
+};
+
+let separator = () => {
+  let s =
+    CachedSyntax.init(
+      AtOnce.zipper("module A = {\n  let a = 1;\n  let b = 2\n} in\nA.b"),
+    );
+  let id = Test_HighlightProjector.tile(";", s.segment) |> Option.value_exn;
+  let old = Id.Map.find_exn(s.term_data, id);
+  let changed =
+    Id.Map.set(
+      s.term_data,
+      ~key=id,
+      ~data={
+        ...old,
+        sort: Pat,
+      },
+    );
+  pictures(
+    "separator sort", s, [s.term_data, changed, s.term_data], (term_data, m) =>
+    draw_code(
+      {
+        ...s,
+        term_data,
+      },
+      m,
+    )
+  );
+};
+
+let suggestion = () => {
+  let s =
+    CachedSyntax.init(AtOnce.zipper("let a = 1 in\nlet b = 2 in\na + b"));
+  let items = List.group(s.segment, ~break=(p, _) => Segment.ends_item(p));
+  Alcotest.(check(int, "three items", 3, List.length(items)));
+  pictures(
+    "suggestion range",
+    s,
+    [3, 2, 1, 2, 3, 0, 3],
+    (n, m) => {
+      let buffer_ids = Segment.ids(List.concat(List.take(items, n)));
+      draw_code(~buffer_ids, s, m);
+    },
+  );
+};
+
+/* Force a complete line between two real breaks so these settings
+   reach the cache even for a one-line term. */
+let on_line = seg =>
+  CachedSyntax.init(
+    Zipper.unzip(
+      [Piece.mk_secondary(Id.mk(), "\n"), ...seg]
+      @ [Piece.mk_secondary(Id.mk(), "\n")],
+    ),
+  );
+
+let refinement = () => {
+  let root = Sort.Drv(Exp);
+  let z = Order.typed_zipper(~root, "[] |- A /\\ B") |> Option.value_exn;
+  let s = on_line(MakeTerm.semantic_source(z));
+  let info =
+    Test_Statics_Prelude.statics(MakeTerm.from_zip_for_sem(z, ~root).term);
+  pictures(
+    "refined judgement", s, [Id.Map.empty, info, Id.Map.empty], (info_map, m) =>
+    draw_code(
+      ~refine_sort=
+        (id, out) =>
+          Language.Info.refine_sort_from_mold(~info_map, ~id, out),
+      s,
+      m,
+    )
+  );
+};
+
+let quantifiers = () => {
+  let s =
+    AtOnce.zipper("let id : poly a -> a -> a = fun x -> x in id")
+    |> MakeTerm.semantic_source
+    |> Zipper.MapPiece.of_segment(
+         fun
+         | Tile({ form: Compound(Poly), _ } as t) => [
+             Tile({
+               ...t,
+               id: Id.mk_implicit(),
+             }),
+           ]
+         | p => [p],
+       )
+    |> on_line;
+  require(
+    "implicit tile",
+    List.exists(Segment.ids(s.segment), ~f=Id.is_implicit),
+  );
+  let settings = Web.Settings.Model.init;
+  pictures(
+    "implicit quantifier",
+    s,
+    [true, false, true],
+    (show_implicit_quantifiers, m) =>
+    draw_code(
+      ~settings={
+        ...settings,
+        core: {
+          ...settings.core,
+          show_implicit_quantifiers,
+        },
+      },
+      s,
       m,
     )
   );
@@ -661,6 +781,22 @@ let tests = (
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),
+    Alcotest.test_case("a nested separator changes sort", `Quick, separator),
+    Alcotest.test_case(
+      "a suggestion shrinks and grows back",
+      `Quick,
+      suggestion,
+    ),
+    Alcotest.test_case(
+      "statics refines the colour of a judgement",
+      `Quick,
+      refinement,
+    ),
+    Alcotest.test_case(
+      "the implicit poly setting changes",
+      `Quick,
+      quantifiers,
+    ),
     Alcotest.test_case("a shifted line is measured once", `Quick, shifted),
     Alcotest.test_case(
       "folds and probe rows invalidate their own lines",
