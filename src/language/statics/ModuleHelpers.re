@@ -14,7 +14,14 @@ let is_module_dot = (m, id) =>
    A seal creates a new owner, even if the sealed module has a name. */
 let as_expression = (ctx, path: Typ.t) => {
   let dots = ref([]);
-  let dot = p => dots := [p, ...dots^];
+  /* In a normalized path such as f(a.i).T the call and its argument
+     can both have the temporary id. Give the dot a place of its own
+     or the call overwrites the entry that invalid_dot reads. */
+  let dot = p => {
+    let p = IdTagged.replace_temp(p);
+    dots := [p, ...dots^];
+    p;
+  };
   let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
   /* After a module has stepped, an earlier item binds a path root
      only. Make it available to the expression checker just for this

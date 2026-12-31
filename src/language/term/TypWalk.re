@@ -243,7 +243,7 @@ let map_path_types = (f, p) =>
    printing, use the spellings of the values and types in scope. */
 let as_expression =
     (
-      ~dot=_ => (),
+      ~dot=Fn.id,
       ~view=_ => true,
       ~root=TyVar.written,
       ~in_type=Fn.id,
@@ -251,8 +251,8 @@ let as_expression =
       path,
     ) => {
   let rec go = (p: t): result(TermBase.Exp.t, t) => {
-    let wrap = (term): TermBase.Exp.t => {
-      annotation: annotation(p),
+    let wrap = (~at=p, term): TermBase.Exp.t => {
+      annotation: annotation(at),
       term,
     };
     let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
@@ -264,8 +264,8 @@ let as_expression =
     | Parens(p) => map(p, e => Parens(e))
     | Projector(d, p) => map(p, e => Projector(d, e))
     | Path(Select(m, ModuleStep, l)) =>
-      dot(p);
-      map(m, e => Dot(e, l));
+      let at = dot(p);
+      Result.map(go(m), ~f=e => wrap(~at, Dot(e, l)));
     | Path(Call(f, x)) =>
       Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
     | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))

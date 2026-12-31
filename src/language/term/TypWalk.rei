@@ -70,9 +70,10 @@ let parts: t => list(t);
    [written] reads applications in a receiver before name resolution. */
 let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
+/* [dot] chooses the node whose annotation a module selection receives. */
 let as_expression:
   (
-    ~dot: t => unit=?,
+    ~dot: t => t=?,
     ~view: t => bool=?,
     ~root: TyVar.t => string=?,
     ~in_type: t => t=?,
