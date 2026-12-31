@@ -105,20 +105,29 @@ let cells_that_go = {
 let tests = (
   "Undo during a run",
   [
-    /* An import cancels what runs only once the file is read. */
-    test_case("An unreadable import leaves the run alone", `Quick, () =>
+    test_case(
+      "Revert after an unreadable import can finish the run",
+      `Quick,
+      () =>
       with_page((page, ~run as _, ~finish) => {
         type_(page, "1 + 1");
         refresh(page);
         let in_flight = () => Option.is_some(WorkerClient.latest_request^);
         check(bool, "in flight before", true, in_flight());
-        switch (act(page, Globals(FinishImportAll(Some("("))))) {
-        | () => fail("read a file that is none")
-        | exception (Crashed(_)) => ()
-        };
+        let on_error_screen = action =>
+          switch (apply_one(page, action)) {
+          | () => fail("expected the import error screen")
+          | exception (Crashed(_)) => ()
+          };
+        on_error_screen(Globals(FinishImportAll(Some("("))));
         check(bool, "in flight after", true, in_flight());
+        complete(page);
+        on_error_screen(Queue.dequeue_exn(page.scheduled));
+        check(bool, "worker finished", false, in_flight());
+        check_shown("answer dropped", ("1 + 1", "pending"), page);
+        act(page, Globals(ClearException));
         finish();
-        check_shown("finished", ("1 + 1", "2"), page);
+        check_shown("after revert", ("1 + 1", "2"), page);
       })
     ),
     test_case(

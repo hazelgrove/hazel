@@ -51,7 +51,6 @@ let apply_one =
   switch (CrashHandling.current_exception^) {
   | None => ()
   | Some(Update(msg) | Calculate(msg) | View(msg)) =>
-    CrashHandling.current_exception := None;
     raise(Crashed(msg));
   };
 };
@@ -193,6 +192,7 @@ let with_page = f =>
         Js.wrap_callback(on_request),
       );
       let saved = CrashHandling.last_known_good^;
+      let saved_exception = CrashHandling.current_exception^;
       let page = {
         model: Test_LivePage.wrap(mk_model().current),
         scheduled: Queue.create(),
@@ -211,6 +211,7 @@ let with_page = f =>
         ~finally=
           () => {
             CrashHandling.last_known_good := saved;
+            CrashHandling.current_exception := saved_exception;
             WorkerClient.cancel();
             Js.Unsafe.set(
               Js.Unsafe.global,
