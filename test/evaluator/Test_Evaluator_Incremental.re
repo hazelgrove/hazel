@@ -4791,6 +4791,7 @@ let closure_edits = {
                 ...e,
                 term: Parens(inner),
               }
+            /* Only the projector is replaced by parentheses in this edit. */
             | _ => continue(e)
             },
         exp,
