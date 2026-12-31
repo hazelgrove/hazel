@@ -620,9 +620,13 @@ let read =
     ) => {
   /* The first letters of a paste can briefly join the word to its right. */
   let right_token =
-    switch (z.caret, skip_gaps(snd(z.relatives.siblings))) {
-    | (Outer, [Tile(t), ..._]) when Tile.arity(t) == 1 => Some(t)
-    | _ => None
+    switch (z.caret) {
+    | Inner(_) => None
+    | Outer =>
+      skip_gaps(snd(z.relatives.siblings))
+      |> List.hd
+      |> Option.bind(~f=Piece.is_tile)
+      |> Option.filter(~f=t => Tile.arity(t) == 1)
     };
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
