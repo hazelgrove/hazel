@@ -2028,6 +2028,10 @@ let filter_docs_case =
             "debug stop($e) in 1",
             Web.ExplainThisForm.FilterExp((Step, One)),
           ),
+          (
+            "debug ^^fold(hide($e)) in 1",
+            Web.ExplainThisForm.FilterExp((Eval, One)),
+          ),
           ("debug foo(1) in 2", Web.ExplainThisForm.FilterUnresolved),
           ("debug ? in 2", Web.ExplainThisForm.FilterUnresolved),
         ],

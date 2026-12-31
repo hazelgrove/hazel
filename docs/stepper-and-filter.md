@@ -12,7 +12,7 @@ The outer filter runs everything silently. The inner one shows additions whose o
 
 ## Writing a filter
 
-Write `debug action(pattern) in body`. Only `debug` opens a filter. The action names can be ordinary variables elsewhere. Write the action directly after `debug`, without parentheses around the whole condition.
+Write `debug action(pattern) in body`. Only `debug` opens a filter. The action names can be ordinary variables elsewhere. Write the action directly after `debug`, without parentheses around the whole condition. You can fold the call or its head without changing which steps are shown.
 
 | Action | When an expression matches | After the expression changes |
 | --- | --- | --- |
@@ -21,12 +21,12 @@ Write `debug action(pattern) in body`. Only `debug` opens a filter. The action n
 | `step(p)` | Offer the step | Keep showing steps until this expression finishes |
 | `eval(p)` | Take the step automatically | Keep running until this expression finishes |
 
-For a program written with the older four keywords, change `pause p in`, `hide p in`, `debug p in` and `eval p in` to `debug stop(p) in`, `debug hide(p) in`, `debug step(p) in` and `debug eval(p) in` respectively. Replace any `?` intended to match everything with `$e`.
+For a program written with the older four keywords, change `pause p in`, `hide p in`, `debug p in` and `eval p in` to `debug stop(p) in`, `debug hide(p) in`, `debug step(p) in` and `debug eval(p) in` respectively. Replace any `?` intended to match everything with `$e`. You can now use `pause`, `hide` and `eval` as variable names. The keyword `debug` stays reserved. Rename any variables called `$e` or `$v` before migrating. These names now stand for wildcards and cannot refer to a binding.
 
 Patterns use expression syntax. The two wildcards are independent at each occurrence.
 
 - `$e` matches any expression, including one that still has steps.
-- `$v` matches a value. It accepts `Some(3)` and a finished module. It rejects `Some(1 + 2)`, a variable, a hole and a computation stuck inside a compound value.
+- `$v` matches a value. It accepts `Some(3)` and a finished module. It rejects `Some(1 + 2)`, a variable, a hole and a list with a hole such as `[?]`.
 - `?` remains a hole. For example, `debug hide(?) in 1 + 2` still offers the addition.
 - A name in a pattern refers to its binding where the filter is written. Matching respects renaming of bound variables and looks through presentation wrappers such as parentheses and ascriptions.
 

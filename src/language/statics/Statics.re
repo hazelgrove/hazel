@@ -3779,19 +3779,12 @@ and uexp_to_info_map_core =
         | Unresolved(cond) =>
           let (info, elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
           let (kind, m): (TermBase.stepper_filter_kind_t, _) =
-            switch (cond.term, elab.term) {
-            | (
-                Ap(Forward, { term: FilterAction(act), annotation: ids }, _),
-                Ap(Forward, _, pat),
-              ) => (
-                Filter({
-                  act,
-                  ids,
-                  pat,
-                }),
-                m,
-              )
-            | (EmptyHole, _) => (Unresolved(elab), m)
+            switch (
+              Exp.filter_of_condition(elab),
+              Exp.strip_wrappers(cond).term,
+            ) {
+            | (Some(f), _) => (Filter(f), m)
+            | (None, EmptyHole) => (Unresolved(elab), m)
             /* Every other condition needs an action unless statics has
                already marked it or one of its parts, including bad tokens
                and multi-holes. */
@@ -3821,7 +3814,8 @@ and uexp_to_info_map_core =
             };
           (kind, info.co_ctx, info.probe_targets, m);
         };
-      let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
+      let (body, body_elab, m) =
+        go(~result, ~guide, ~ana, ~ana_written, ~ap_head, body, m);
       add(
         ~elab_term=Filter(kind, body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
@@ -6966,6 +6960,10 @@ and upat_to_info_map =
             Option.to_list(mark),
           );
         };
+      /* A use of either spelling reads as a wildcard, never this binder. */
+      let marks =
+        Option.is_some(Wildcard.of_token(name))
+          ? [Mark.WildcardOutsidePattern, ...marks] : marks;
       let (ctx_bound, bound) =
         Typ.bind_local(
           ctx,

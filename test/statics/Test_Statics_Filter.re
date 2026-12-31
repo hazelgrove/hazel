@@ -100,6 +100,30 @@ let no_static_errors = (name, src) =>
 let tests = (
   "Statics.Filter",
   [
+    no_static_errors(
+      "a written signature can hide members through a filter",
+      "let w = {let x=1} in ((debug hide($e) in w) : {})",
+    ),
+    no_static_errors("folded filter call", "debug ^^fold(hide($e)) in 1+2"),
+    no_static_errors("folded action name", "debug ^^fold(hide)($e) in 1+2"),
+    no_static_errors("folded empty condition", "debug ^^fold(?) in 1"),
+    info_map_preserves_ids(
+      "folded filter ids",
+      "debug ^^fold(^^fold(hide)($e)) in 1+2",
+    ),
+    test_case("wildcard spellings cannot bind variables", `Quick, () =>
+      List.iter(["let $e = 1 in 0", "fun $v -> 0"], ~f=src =>
+        check(
+          bool,
+          src,
+          true,
+          parse_exp(src)
+          |> statics
+          |> Haz3lcore.ErrorPrint.all
+          |> List.exists(~f=String.is_substring(~substring="variable name")),
+        )
+      )
+    ),
     test_case("an erroneous condition keeps just its own error", `Quick, () =>
       List.iter(
         ["1 2", "unknown", "1 + true"],

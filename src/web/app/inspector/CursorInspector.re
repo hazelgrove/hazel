@@ -357,6 +357,7 @@ let core_mark_err_view =
       ]
     | IsMulti => [text("Broken expression")]
 
+    | WildcardOutsidePattern => [text(Haz3lcore.ErrorPrint.wildcard_binder)]
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => duplicate_label_view(name)
     | CompareFun(c) =>
@@ -428,7 +429,6 @@ let core_mark_err_view =
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | WildcardOutsidePattern
     | InvalidFilter
     | Redundant
     | ExpectedConstructor

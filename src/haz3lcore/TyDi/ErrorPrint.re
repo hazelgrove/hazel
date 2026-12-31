@@ -520,6 +520,8 @@ let hidden_type = (error: Mark.hidden_error) =>
     )
   };
 
+let wildcard_binder = "$e and $v are wildcards. Choose a different variable name.";
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
@@ -541,6 +543,7 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
+  | WildcardOutsidePattern => wildcard_binder
   | ExpectedSignatureName => "Expected a variable name in a signature"
   | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
@@ -620,7 +623,6 @@ let core_mark_string =
   | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
-  | WildcardOutsidePattern
   | InvalidFilter
   | ExpectedStringLiteral => "(static error)"
   };

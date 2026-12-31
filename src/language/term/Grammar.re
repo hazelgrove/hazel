@@ -336,29 +336,39 @@ and filter('a) = {
   ids: 'a,
 };
 
-/* An action name is special only at the head of a direct call in the
-   condition of debug. Keep both the application's and the head's tags. */
-let filter_condition = (cond: exp_t('a)): exp_t('a) =>
-  switch (cond.term) {
-  | Ap(Forward, { term: Var(name), annotation }, pat) =>
-    switch (FilterAction.t_of_string(name)) {
-    | Some(act) => {
-        ...cond,
-        term:
-          Ap(
-            Forward,
-            {
-              term: FilterAction(act),
-              annotation,
-            },
-            pat,
-          ),
+/* Only a direct action call is special after debug. A projector can
+   cover the call or its head. Keep each source node and annotation. */
+let filter_condition = (cond: exp_t('a)): exp_t('a) => {
+  let rec under_projectors = (e: exp_t('a), f) =>
+    switch (e.term) {
+    | Projector(data, inner) => {
+        ...e,
+        term: Projector(data, under_projectors(inner, f)),
       }
-    | None => cond
+    | _ => f(e)
+    };
+  let promote = (head: exp_t('a)) =>
+    switch (head.term) {
+    | Var(name) =>
+      switch (FilterAction.t_of_string(name)) {
+      | Some(act) => {
+          ...head,
+          term: FilterAction(act),
+        }
+      | None => head
+      }
+    | _ => head
+    };
+  under_projectors(cond, call =>
+    switch (call.term) {
+    | Ap(Forward, head, pat) => {
+        ...call,
+        term: Ap(Forward, under_projectors(head, promote), pat),
+      }
+    | _ => call
     }
-  /* All other shapes stay ordinary expressions for statics to check. */
-  | _ => cond
-  };
+  );
+};
 
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {

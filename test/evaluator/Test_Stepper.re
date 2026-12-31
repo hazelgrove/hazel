@@ -358,6 +358,18 @@ let tests = (
   "Evaluator.Stepper",
   [
     filter_trace_test(
+      "folding the condition keeps hide active",
+      "debug ^^fold(hide($e)) in 1+2",
+      [],
+      "3",
+    ),
+    filter_trace_test(
+      "folding the action keeps hide active",
+      "debug ^^fold(hide)($e) in 1+2",
+      [],
+      "3",
+    ),
+    filter_trace_test(
       "outer eval resumes when the stepped operand finishes (#3115 F18)",
       "debug eval((5 - 1) + (1 + 2 + 3)) in debug step(1 + 2 + 3) in (5 - 1) + (1 + 2 + 3)",
       ["1 + 2", "3 + 3"],

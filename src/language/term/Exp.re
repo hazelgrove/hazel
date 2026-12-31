@@ -184,6 +184,23 @@ let strip_value_layers = (~casts, e) =>
 let strip_value_wrappers = e => strip_value_layers(~casts=true, e);
 let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
+/* Only the reader promotes a name to FilterAction. Statics and help
+   see the same call, even when the user folded it or its head. */
+let filter_of_condition = (cond): option(TermBase.filter) =>
+  switch (strip_wrappers(cond).term) {
+  | Ap(Forward, head, pat) =>
+    switch (strip_wrappers(head)) {
+    | { term: FilterAction(act), annotation: ids } =>
+      Some({
+        act,
+        ids,
+        pat,
+      })
+    | _ => None
+    }
+  | _ => None
+  };
+
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   fun
   | Invalid(_) => Invalid

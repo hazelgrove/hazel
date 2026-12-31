@@ -1,3 +1,4 @@
+let wildcard_binder: string;
 let only_itself: string => string;
 let comparison_stopped: string;
 /* Whether the comparison of two of these types was stopped. */
