@@ -822,7 +822,7 @@ class CompareIncr(unittest.TestCase):
                 self.assertEqual(pr.summary(rep), "⚠️ Worse: 1, better: 0 — "
                                  "incremental re-evaluation (❌ wrong results in 1 program)")
                 text = pr.render(rep, full=False)
-                self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
+                self.assertIn("**❌ Wrong results on the head: after an edit, 1 program gives ", text)
                 self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
                               "`` test 8, run 1 is Fail from scratch", text)
                 self.assertEqual("(on the base too)" in text, too)

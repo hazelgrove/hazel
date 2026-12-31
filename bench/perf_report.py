@@ -924,8 +924,9 @@ def render_stale(stale, lines):
     head, base = stale["head"], stale["base"]
     if head:
         known = {s["program"] for s in base}
+        verb = "gives" if len(head) == 1 else "give"
         lines.append(f"**❌ Wrong results on the head: after an edit, {n_programs(len(head))} "
-                     "give another result with the cache than from scratch.** "
+                     f"{verb} another result with the cache than from scratch.** "
                      "`make test-perf`, a step of the required `Fast checks`, fails on this.")
         lines.append("")
         for s in head:
