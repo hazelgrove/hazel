@@ -305,7 +305,9 @@ let rec of_js =
     | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
     | Some(Atom(Int)) => G.Exp.big_int(n)
     /* Int and Nat share the JS BigInt representation. Without a recognized
-       expected type, only the interpreter can recover which one to store. */
+       expected type, only the interpreter can recover which one to store.
+       Any future type also needs an explicit decoder before foreign writes
+       can use it. Ordinary models retain the untyped BigInt rule. */
     | _ when foreign => unsupported("foreign number needs its Hazel type")
     | _ => G.Exp.big_int(n)
     };
