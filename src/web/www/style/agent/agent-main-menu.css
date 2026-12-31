@@ -75,6 +75,10 @@
   white-space: nowrap;
 }
 
+.agent-api-key-refused:empty {
+  display: none;
+}
+
 .agent-api-key-refused {
   font-size: 0.75em;
   color: var(--text-error);

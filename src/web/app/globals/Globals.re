@@ -178,7 +178,6 @@ module Model = {
     let agent_globals = {
       ...settings.agent_globals,
       api_key: ApiKeyStore.load(),
-      key_refusal: None,
     };
     init(
       ~settings={

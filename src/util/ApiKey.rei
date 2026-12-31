@@ -10,7 +10,7 @@ type t;
 /* Why text can't be a key: it has characters that don't belong in an HTTP
    header. The browser's error for those can quote the header, key and all,
    and the crash screen would show it. A refusal keeps none of the text. */
-[@deriving (show, sexp, yojson)]
+[@deriving show]
 type refusal =
   | HasSpace
   | HasUnusableCharacter;

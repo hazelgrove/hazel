@@ -1,6 +1,6 @@
 type t = string;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving show({ with_path: false })]
 type refusal =
   | HasSpace
   | HasUnusableCharacter;

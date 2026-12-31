@@ -27,45 +27,43 @@ let view =
   let inject_agent = (action: AgentGlobals.Update.action) =>
     globals.inject_global(Globals.Action.SetAgentGlobals(action));
 
-  /* The key field is left to the browser: nothing renders into it, so what is
-     being typed survives renders and is never written into the page. */
-  let with_key_field = (~default, f) =>
-    Js.Opt.case(
-      Dom_html.document##getElementById(Js.string("agent-api-key-input")),
-      () => default,
-      el =>
-        switch (Js.Opt.to_option(Dom_html.CoerceTo.input(el))) {
-        | Some(field) => f(field)
-        | None => default
-        },
+  let refusal_message = (refusal: ApiKey.refusal): string =>
+    switch (refusal) {
+    | HasSpace => "Key not saved: it has a space or a line break inside it."
+    | HasUnusableCharacter => "Key not saved: it has a character that keys can't have, such as é or a curly quote."
+    };
+
+  /* The browser owns both the unsubmitted text and the message about it.
+     Leaving the menu discards them together, even if the saved key stays. */
+  let field_id = "agent-api-key-input";
+  let error_id = "agent-api-key-error";
+  let key_error = message =>
+    Option.iter(JsUtil.get_elem_by_id_opt(error_id), ~f=el =>
+      el##.textContent := Js.some(Js.string(message))
     );
 
-  // API Key submit: the Enter button, or the Enter key in the field
   let submit_api_key = _ =>
-    with_key_field(
-      ~default=Effect.Ignore,
-      field => {
-        let empty_field = () => {
-          field##.value := Js.string("");
-          field##blur;
-        };
-        let action =
-          switch (ApiKey.read_input(Js.to_string(field##.value))) {
-          /* Nothing new to save */
-          | Blank =>
-            empty_field();
-            AgentGlobals.Update.ReloadModels;
-          | Key(key) =>
-            empty_field();
-            SetApiKey(Some(key));
-          | Refused(refusal) =>
-            /* Whatever is typed or pasted next replaces the refused text */
-            field##select;
-            SetKeyRefusal(Some(refusal));
-          };
+    switch (
+      JsUtil.get_elem_by_id_opt(field_id)
+      |> Option.bind(~f=el => Js.Opt.to_option(Dom_html.CoerceTo.input(el)))
+    ) {
+    | None => Effect.Ignore
+    | Some(field) =>
+      let submit = action => {
+        key_error("");
+        field##.value := Js.string("");
+        field##blur;
         Effect.Many([inject_agent(action), Effect.Stop_propagation]);
-      },
-    );
+      };
+      switch (ApiKey.read_input(Js.to_string(field##.value))) {
+      | Blank => submit(ReloadModels)
+      | Key(key) => submit(SetApiKey(Some(key)))
+      | Refused(refusal) =>
+        key_error(refusal_message(refusal));
+        field##select;
+        Effect.Stop_propagation;
+      };
+    };
 
   // API Key keydown handler (submit on Enter)
   let handle_api_key_keydown = event => {
@@ -87,12 +85,6 @@ let view =
       ],
       [text(label)],
     );
-
-  let refusal_message = (refusal: ApiKey.refusal): string =>
-    switch (refusal) {
-    | HasSpace => "Key not saved: it has a space or a line break inside it."
-    | HasUnusableCharacter => "Key not saved: it has a character that keys can't have, such as é or a curly quote."
-    };
 
   // LLM selection handler — also routes back to the chat so the picker
   // doubles as the "change model" target from the in-chat shortcut.
@@ -184,7 +176,8 @@ let view =
             [
               input(
                 ~attrs=[
-                  Attr.id("agent-api-key-input"),
+                  Attr.id(field_id),
+                  Attr.create("aria-describedby", error_id),
                   clss(["agent-api-key-input"]),
                   Attr.placeholder(
                     switch (agent_globals.api_key) {
@@ -209,10 +202,10 @@ let view =
                     ])
                   }),
                   Attr.on_keydown_js_of_ocaml(handle_api_key_keydown),
-                  Attr.on_input_js_of_ocaml((_, _) =>
-                    Option.is_some(agent_globals.key_refusal)
-                      ? inject_agent(SetKeyRefusal(None)) : Effect.Ignore
-                  ),
+                  Attr.on_input_js_of_ocaml((_, _) => {
+                    key_error("");
+                    Effect.Ignore;
+                  }),
                   Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
                   Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
@@ -240,18 +233,16 @@ let view =
                 : []
             ),
           ),
-        ]
-        @ Option.to_list(
-            Option.map(agent_globals.key_refusal, ~f=refusal =>
-              div(
-                ~attrs=[
-                  clss(["agent-api-key-refused"]),
-                  Attr.create("role", "alert"),
-                ],
-                [text(refusal_message(refusal))],
-              )
-            ),
+          Node.output(
+            ~attrs=[
+              Attr.id(error_id),
+              Attr.create("for", field_id),
+              clss(["agent-api-key-refused"]),
+              Attr.create("role", "alert"),
+            ],
+            [],
           ),
+        ],
       ),
       // LLM Model Selection Section
       div_c(

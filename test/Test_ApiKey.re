@@ -206,7 +206,7 @@ let hint = "…7Q2x";
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* The menu as rendered, with `key` set if there is one */
-let menu = (~key_refusal=?, api_key: ApiKey.slot): H.t => {
+let menu = (api_key: ApiKey.slot): H.t => {
   let settings = Settings.Model.init;
   let globals =
     Globals.Model.init(
@@ -215,7 +215,6 @@ let menu = (~key_refusal=?, api_key: ApiKey.slot): H.t => {
         agent_globals: {
           ...settings.agent_globals,
           api_key,
-          key_refusal,
         },
       },
       (),
@@ -230,7 +229,7 @@ let count = (view: H.t, selectors: list(string)): list(int) =>
 let menu_parts = [
   "[data-testid=\"remove-api-key-btn\"]",
   "[data-testid=\"reload-models-btn\"]",
-  ".agent-api-key-refused",
+  "output[role=alert]",
 ];
 
 /* === Text from earlier versions === */
@@ -256,7 +255,6 @@ let old_settings = (~key=key, ()): string =>
       show_thinking: false,
     },
   })
-  |> String.substr_replace_first(~pattern="(key_refusal())", ~with_="")
   |> String.substr_replace_first(
        ~pattern="(api_key())",
        ~with_="(api_key(" ++ key ++ "))",
@@ -719,18 +717,17 @@ let tests = (
             ["#agent-api-key-input", "input[value]#agent-api-key-input"],
           ),
         );
-        check(list(int), "buttons", [1, 1, 0], count(view, menu_parts));
         check(
           list(int),
-          "without a key",
-          [0, 0, 0],
-          count(menu(None), menu_parts),
+          "buttons and alert",
+          [1, 1, 1],
+          count(view, menu_parts),
         );
         check(
           list(int),
-          "with a refusal",
+          "without a key",
           [0, 0, 1],
-          count(menu(~key_refusal=HasSpace, None), menu_parts),
+          count(menu(None), menu_parts),
         );
       },
     ),
@@ -840,33 +837,70 @@ let tests = (
         check_key("the newer key stays", Some(other_key), key_of(reload()));
       })
     ),
-    test_case("a refusal is told, and not kept", `Quick, () =>
-      in_browser(() => {
-        let refusal = (model: Logged.Model.t) =>
-          model.current.current.globals.settings.agent_globals.key_refusal;
-        let refused = model =>
-          Option.map(refusal(model), ~f=ApiKey.show_refusal);
-        let refuse: Page.Update.t =
-          Globals(
-            SetAgentGlobals(SetKeyRefusal(Some(HasUnusableCharacter))),
+    test_case(
+      "a refusal stays with the field",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let field =
+          Js.Unsafe.eval_string(
+            {|({tagName:"INPUT", value:"one two", select() {}})|},
           );
-        let model = reload() |> apply(_, set_key(key)) |> apply(_, refuse);
-        check(
-          option(string),
-          "told",
-          Some("HasUnusableCharacter"),
-          refused(model),
+        let alert = Js.Unsafe.obj([||]);
+        let find =
+          Js.wrap_callback(id =>
+            switch (Js.to_string(id)) {
+            | "agent-api-key-input" => field
+            | "agent-api-key-error" => alert
+            | _ => Js.null
+            }
+          );
+        FakePage.with_props(
+          FakePage.document(),
+          [("getElementById", Js.Unsafe.inject(find))],
+          () => {
+            let view = menu(ApiKey.of_input(key));
+            let message = () =>
+              Js.to_string(Js.Unsafe.get(alert, "textContent"));
+            view
+            |> H.select_first_exn(
+                 ~selector="[data-testid=update-api-key-btn]",
+               )
+            |> H.trigger(
+                 ~event_name="onclick",
+                 ~extra_fields=[
+                   (
+                     "stopPropagation",
+                     Js.Unsafe.inject(Js.wrap_callback(() => ())),
+                   ),
+                 ],
+               );
+            check(
+              bool,
+              "the field explains the space",
+              true,
+              String.is_substring(message(), ~substring="space"),
+            );
+            Js.Unsafe.set(field, "value", Js.string("new"));
+            view
+            |> H.select_first_exn(~selector="#agent-api-key-input")
+            |> H.trigger(
+                 ~event_name="oninput",
+                 ~extra_fields=[("target", Js.Unsafe.inject(field))],
+               );
+            check(string, "typing clears the message", "", message());
+            check(
+              bool,
+              "no error on reopening",
+              false,
+              String.is_substring(
+                H.to_string_html(menu(ApiKey.of_input(key))),
+                ~substring="Key not saved",
+              ),
+            );
+          },
         );
-        check_key("the key that was set stays", Some(key), key_of(model));
-        check(
-          option(string),
-          "gone once a key is saved",
-          None,
-          refused(apply(model, set_key(other_key))),
-        );
-        let _ = apply(model, Save);
-        check(option(string), "nor kept", None, refused(reload()));
-      })
+      },
     ),
     test_case("what earlier versions saved exports clean", `Quick, () =>
       in_browser(() => {
