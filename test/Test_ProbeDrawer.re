@@ -253,9 +253,36 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+let click_fold = (view, key) => {
+  module Js = Js_of_ocaml.Js;
+  let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  view
+  |> H.select_first_exn(
+       ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
+     )
+  |> H.trigger(
+       ~event_name="onclick",
+       ~extra_fields=[
+         (
+           "currentTarget",
+           Js.Unsafe.inject(
+             Js.Unsafe.obj([|
+               ("closest", Js.Unsafe.inject(Js.wrap_callback(_ => Js.null))),
+             |]),
+           ),
+         ),
+         ("altKey", Js.Unsafe.inject(Js._false)),
+         ("metaKey", Js.Unsafe.inject(Js._false)),
+         ("shiftKey", Js.Unsafe.inject(Js._false)),
+         ("ctrlKey", Js.Unsafe.inject(Js._false)),
+         ("stopPropagation", nothing),
+         ("preventDefault", nothing),
+       ],
+     );
+};
+
 /* A fold changes the actual drawer and the height reserved for it together. */
 let fold_and_measure = () => {
-  module Js = Js_of_ocaml.Js;
   let small = probe([G.module_([Mod.fresh(ModVal("x", G.int(7)))])]);
   let short = plain |> update(small, SetDrawerMode(true));
   check(
@@ -268,35 +295,7 @@ let fold_and_measure = () => {
     G.module_([Mod.fresh(ModVal("x", G.string(String.make(88, 'x'))))]);
   let info = probe([G.module_([Mod.fresh(ModVal("N", inner))])]);
   let model = plain |> update(info, SetDrawerMode(true));
-  let click = key => {
-    let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
-    drawer(info, model)
-    |> H.select_first_exn(
-         ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
-       )
-    |> H.trigger(
-         ~event_name="onclick",
-         ~extra_fields=[
-           (
-             "currentTarget",
-             Js.Unsafe.inject(
-               Js.Unsafe.obj([|
-                 (
-                   "closest",
-                   Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
-                 ),
-               |]),
-             ),
-           ),
-           ("altKey", Js.Unsafe.inject(Js._false)),
-           ("metaKey", Js.Unsafe.inject(Js._false)),
-           ("shiftKey", Js.Unsafe.inject(Js._false)),
-           ("ctrlKey", Js.Unsafe.inject(Js._false)),
-           ("stopPropagation", nothing),
-           ("preventDefault", nothing),
-         ],
-       );
-  };
+  let click = key => click_fold(drawer(info, model), key);
   let height = expected => {
     check(int, "rows reserved", expected, drawer_rows(info, model));
     check(

@@ -45,18 +45,15 @@ let dimensions = (globals: Globals.t, place) => {
     Js.Optdef.get(Js.Unsafe.get(Dom_html.window, "innerWidth"), _ => 1024.);
   let columns =
     Int.of_float(px /. Float.max(1., globals.live.font_metrics.col_width));
+  let line = max(20, columns - 28);
   switch (place) {
-  | Bar => ("cursor", max(20, columns - 28), 1)
+  | Bar => ("cursor", line, 1)
   | Context(id) => (
       "context:" ++ Id.to_string(id),
       max(20, min(55, columns - 24)),
       5,
     )
-  | Probe(id) => (
-      "probe:" ++ Id.to_string(id),
-      max(20, min(72, columns - 15)),
-      8,
-    )
+  | Probe(id) => ("probe:" ++ Id.to_string(id), line, 8)
   | Panel(key, width, rows) => (key, width, rows)
   };
 };
@@ -101,7 +98,7 @@ let mk =
         Attr.create("role", "button"),
         Attr.tabindex(0),
         Attr.create("aria-expanded", Bool.to_string(opened)),
-        Attr.title("Show or hide this definition"),
+        Attr.create("aria-description", "Show or hide this definition"),
         Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
         Attr.on_click(_ => toggle()),
         Attr.on_keydown_js_of_ocaml(evt =>
@@ -122,6 +119,13 @@ let mk =
       ];
     };
     let view_inline = view_inline(~activate);
+    /* A type projector starts with the same one-line reading as the
+       bar. Its disclosure opens the extra rows in place. */
+    let rows =
+      switch (place) {
+      | Probe(_) when !ValueOutline.root_open(state.folds) => 1
+      | _ => rows
+      };
     let layout =
       OutlineType.make(~settings, ~ctx, ty)
       |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
