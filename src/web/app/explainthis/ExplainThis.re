@@ -2070,10 +2070,15 @@ let view =
       ~inject,
       ~docs=explainThisModel,
       ~info=info_cursor,
-      switch (info_cursor, info.indicated) {
-      | (None, Some(_)) =>
-        Prose("No type information is available for this piece.")
-      | _ =>
+      switch (info_cursor) {
+      | None =>
+        switch (info.indicated) {
+        | Some(Grout(_) | Projector(_) | Tile(_)) =>
+          Prose("No type information is available for this piece.")
+        | None
+        | Some(Secondary(_)) => NoDoc
+        }
+      | Some(_) =>
         decide(
           ~docs=explainThisModel,
           ~indicated=Option.map(info.indicated, ~f=Piece.id),
