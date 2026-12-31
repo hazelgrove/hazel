@@ -39,7 +39,9 @@ let rec last_lb_in_seg = (seg: Segment.t): option(Id.t) =>
           | Some(id) => Some(id)
           | None => acc
           }
-        | _ => acc
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => acc
         },
     ~init=None,
     seg,
