@@ -8,8 +8,6 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  /* absent from exports that predate it */
-  [@default ""]
   configuration: string,
   log: string,
 };

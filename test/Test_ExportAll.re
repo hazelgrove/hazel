@@ -311,42 +311,11 @@ let untouched_configuration_stays_untouched = () => {
   );
 };
 
-let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
-  switch (json) {
-  | `Assoc(fields) =>
-    `Assoc(
-      List.filter(
-        ~f=((k, _)) => !String.equal(k, "configuration"),
-        fields,
-      ),
-    )
-  | _ => fail("export is not a JSON object")
-  };
-
-/* exports made before the configuration field existed still import */
-let pre_configuration_export_imports = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let all =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
-  check(string, "configuration defaults to empty", "", all.configuration);
-};
-
-/* ...and leave the Configuration already stored alone */
-let pre_configuration_import_keeps_configuration = () => {
-  HazelDB.kv_clear();
-  leave_out_lessons();
-  let old_export =
-    export()
-    |> Export.yojson_of_all
-    |> drop_configuration
-    |> Export.all_of_yojson;
+let empty_configuration_keeps_edits = () => {
+  let file = Test_LivePage.small_export(Off);
   let edited = edited_config();
   CM.StoreConfig.save(edited);
-  import(old_export);
+  import(file);
   check(
     string,
     "stored configuration is unchanged",
@@ -527,14 +496,9 @@ let tests = (
       untouched_configuration_stays_untouched,
     ),
     test_case(
-      "exports without a configuration field still parse",
+      "an explicit empty configuration section keeps the stored one",
       `Quick,
-      pre_configuration_export_imports,
-    ),
-    test_case(
-      "importing an export without configuration keeps the stored one",
-      `Quick,
-      pre_configuration_import_keeps_configuration,
+      empty_configuration_keeps_edits,
     ),
     test_case(
       "Share on a derivation slide removes the share params",

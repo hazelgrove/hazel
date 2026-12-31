@@ -6,7 +6,6 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  [@default ""]
   configuration: string,
   log: string,
 };
