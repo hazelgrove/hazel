@@ -1264,6 +1264,7 @@ module ConversationLaw = {
         when
           String.equal(title(agent), expected)
           && phys_equal(conversation(away), conversation(after)) => after
+    /* Only a code slide satisfying both checks can witness this law. */
     | _ => QCheck.Test.fail_report("reply_follows_asker")
     };
   };
