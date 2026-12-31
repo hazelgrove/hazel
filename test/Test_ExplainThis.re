@@ -1244,23 +1244,25 @@ let label_tile = name => {
   && displays(Web.LabelTerm.module_member(name, ~what="member"));
 };
 
+let explanation_text = (group_id, form_id, explanation) =>
+  ET.mk_explanation(
+    ~globals,
+    ~inject=_ => Ui_effect.Ignore,
+    group_id,
+    form_id,
+    explanation,
+    docs,
+  )
+  |> fst
+  |> H.unsafe_convert_exn
+  |> H.inner_text;
+
 /* The rendered code span preserves the whole string, including its quotes. */
 let string_pattern = s => {
   let id = Id.mk_str("q");
   let shows = (g: Web.ExplainThisForm.group) => {
     let form = List.hd_exn(g.forms);
-    let text =
-      ET.mk_explanation(
-        ~globals,
-        ~inject=_ => Ui_effect.Ignore,
-        g.id,
-        form.id,
-        form.explanation,
-        docs,
-      )
-      |> fst
-      |> H.unsafe_convert_exn
-      |> H.inner_text;
+    let text = explanation_text(g.id, form.id, form.explanation);
     String.is_substring(text, ~substring=Token.string_quote(s));
   };
   shows(Web.TerminalPat.strlit(s))
@@ -1301,16 +1303,7 @@ let golden_case = ((name, src)) =>
 let render_info = (info: Info.t): string =>
   switch (ET.decide(~docs, ~indicated=None, Some(info))) {
   | ET.Doc({ group, form, explanation, _ }) =>
-    let (node, _color_map) =
-      ET.mk_explanation(
-        ~globals,
-        ~inject=_ => Ui_effect.Ignore,
-        group.id,
-        form.id,
-        explanation,
-        docs,
-      );
-    node |> H.unsafe_convert_exn |> H.inner_text;
+    explanation_text(group.id, form.id, explanation)
   /* The test reads rendered documentation, so any decision without it is
      a failure. */
   | _ => Alcotest.fail("expected ExplainThis Doc decision")
