@@ -60,23 +60,28 @@ let tuples = (n: int): list(list(string)) => {
     |> (!)
   );
 };
-/* Each of these with each of as many labels, up to three. Of the pairs of three,
-   up to 46,656, only one in [every], but each tuple is in some. */
-let each_pair = (~every, tuples: int => list(list(string)), check) =>
-  List.iter(
-    [1, 2, 3],
-    ~f=n => {
-      let every = n == 3 ? every : 1;
-      let tuples = tuples(n);
-      List.iteri(tuples, ~f=(i, places) =>
-        List.iteri(tuples, ~f=(j, entries) =>
-          if ((i + j) % every == 0) {
-            check(places, entries);
-          }
-        )
-      );
-    },
+/* Arrangement needs equal lengths. Extension also takes unequal lengths
+   and empty tuples. Sample only the pairs with a side of length three. */
+let each_pair =
+    (~every, ~same_length=true, tuples: int => list(list(string)), check) => {
+  let sizes = same_length ? [1, 2, 3] : [0, 1, 2, 3];
+  List.iter(sizes, ~f=n =>
+    List.iter(
+      same_length ? [n] : sizes,
+      ~f=m => {
+        let every = max(n, m) == 3 ? every : 1;
+        let right = tuples(m);
+        List.iteri(tuples(n), ~f=(i, places) =>
+          List.iteri(right, ~f=(j, entries) =>
+            if ((i + j) % every == 0) {
+              check(places, entries);
+            }
+          )
+        );
+      },
+    )
   );
+};
 let written = String.concat(~sep=", ");
 
 let line_up_all =
@@ -324,9 +329,6 @@ let random_arrange_once_is_enough = {
   );
 };
 
-/* Filling the label holes changes no answer but "not known yet", and that one
-   is given only where some fill fits. With `shared_holes`, two holes at one
-   place are filled alike. */
 let fills = (labels: list(string)): list(list(string)) => {
   let rec go = (used, labels) =>
     switch (labels) {
@@ -344,6 +346,9 @@ let fills = (labels: list(string)): list(list(string)) => {
   go(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
 };
 
+/* Filling the label holes changes no answer but "not known yet", and that one
+   is given only where some fill fits. With `shared_holes`, two holes at one
+   place are filled alike. */
 let fills_keep_the_answer = (~shared_holes, every) => {
   let check = (places, entries) => {
     let filled =
@@ -430,6 +435,14 @@ let drop_explicit_nonlabel_law = () =>
        };
      });
 
+/* Distinct names and plain entries, as option(string) represents them. */
+let named = n =>
+  List.filter(
+    tuples(n),
+    ~f=
+      List.for_all(~f=l => List.mem(["", "a", "b"], l, ~equal=String.equal)),
+  );
+
 /* PROPERTY. Label inference says that a tuple is reordered exactly if arranging it
    moved an entry, and lists the labels that its entries got, in their order. */
 let says_what_changed = (~order, ~inferred, info): bool =>
@@ -440,14 +453,6 @@ let says_what_changed = (~order, ~inferred, info): bool =>
   | SingletonLabelInference(_) => false
   };
 let label_inference_law = every => {
-  let named = n =>
-    List.filter(
-      tuples(n),
-      ~f=
-        List.for_all(~f=l =>
-          List.mem(["", "a", "b"], l, ~equal=String.equal)
-        ),
-    );
   let name = l => String.is_empty(l) ? None : Some(l);
   let check = (places, entries) => {
     let arranged =
@@ -493,6 +498,7 @@ let may_come_to_share = (left: list(string), right: list(string)): bool => {
 let extension_may_collide_law = every =>
   each_pair(
     ~every,
+    ~same_length=false,
     n =>
       List.filter(tuples(n), ~f=ls =>
         !List.mem(ls, any, ~equal=String.equal)
@@ -533,20 +539,13 @@ let is_extension = (~left, ~right, out: list((option(string), int))) => {
   );
 };
 let extension_law = every => {
-  let named = n =>
-    List.filter(
-      tuples(n),
-      ~f=
-        List.for_all(~f=l =>
-          List.mem(["", "a", "b"], l, ~equal=String.equal)
-        ),
-    );
   let numbered = (~from) =>
     List.mapi(~f=(i, l) =>
       (String.is_empty(l) ? None : Some(l), from + i)
     );
   each_pair(
     ~every,
+    ~same_length=false,
     named,
     (left, right) => {
       let (l, r) = (numbered(~from=0, left), numbered(~from=10, right));
