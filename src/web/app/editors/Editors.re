@@ -231,12 +231,21 @@ module Store = {
     };
   };
 
-  /* Save before removing the link, so even an immediate reload finds
-     the scratchpad it opened. */
+  /* Keep the link available for retry until the mode, roster and program
+     commit together. A later link may already have replaced this one. */
   let link_followed = model =>
     if (has_share()) {
-      save(model);
-      clear_share();
+      open Js_of_ocaml;
+      let address = () => Js.to_string(Dom_html.window##.location##.href);
+      let original = address();
+      HazelDB.kv_transaction(
+        ~on_commit=
+          () =>
+            if (String.equal(original, address())) {
+              clear_share();
+            },
+        () => save(model),
+      );
     };
 
   /* What leaves the screen is saved. Autosave covers only what is on screen,

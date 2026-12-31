@@ -621,6 +621,32 @@ let check_current = (name, text, m: ScratchMode.Model.t) => {
   check(string, name, text, pad_text(pad));
 };
 
+/* Node has no IndexedDB. Drive the open and transaction events separately
+   so a queued write cannot masquerade as a committed import. */
+let pending_link = opened => {
+  open Js_of_ocaml;
+  let request = Js.Unsafe.eval_string("({result: {}})");
+  let tx =
+    Js.Unsafe.eval_string(
+      {|({objectStore() { return {transaction: this, put() { return {}; }}; }})|},
+    );
+  Js.Unsafe.set(
+    Js.Unsafe.get(request, "result"),
+    "transaction",
+    Js.wrap_callback(_ => tx),
+  );
+  let fire = (obj, event): unit =>
+    Js.Unsafe.meth_call(obj, event, [|Js.Unsafe.inject(Js.null)|]);
+  FakePage.with_props(
+    Js.Unsafe.eval_string("indexedDB"),
+    [("open", Js.Unsafe.inject(Js.wrap_callback(_ => request)))],
+    () =>
+    Editors.Store.link_followed(Scratch(opened))
+  );
+  fire(request, "onsuccess");
+  event => fire(tx, event);
+};
+
 let reload_share = () =>
   with_link("name=Scratchpad%201&share=3%3A999", address => {
     let mine = "Scratchpad 1";
@@ -633,7 +659,10 @@ let reload_share = () =>
       "https://hazel.org/?name=Scratchpad%201&share=3%3A999",
       address(),
     );
-    Editors.Store.link_followed(Scratch(opened));
+    let original = address();
+    let settle = pending_link(opened);
+    check(string, "still retryable", original, address());
+    settle("oncomplete");
     check(string, "link consumed", "https://hazel.org/", address());
     check_current(shared, "999", load_pad());
     save_text(opened, "9991");
@@ -653,6 +682,19 @@ let reload_share = () =>
     );
   });
 
+let retry_share = () =>
+  with_link("share=3:321&name=Lost", address => {
+    let original = address();
+    pending_link(load_pad(), "onabort");
+    check(string, "abort keeps the link", original, address());
+    let settle = pending_link(load_pad());
+    with_query("share=1:8&name=New", () => {
+      let next = address();
+      settle("oncomplete");
+      check(string, "new link survives the earlier commit", next, address());
+    });
+  });
+
 let share_utf8 = () => {
   with_link("share=3:%E4%B8%AD&name=Example", _ =>
     check_current("Example", "中", load_pad())
@@ -669,7 +711,7 @@ let truncated_name = () =>
   with_link("share=1:8&name=%E4", _ => {
     let opened = load_pad();
     check_current("Unknown Share", "8", opened);
-    Editors.Store.link_followed(Scratch(opened));
+    pending_link(opened, "oncomplete");
     check_current("Unknown Share", "8", load_pad());
   });
 
@@ -720,6 +762,11 @@ let tests = (
       "reload keeps edits after opening a link",
       `Quick,
       reload_share,
+    ),
+    test_case(
+      "only a committed import clears its own link",
+      `Quick,
+      retry_share,
     ),
     test_case(
       "a cut UTF-8 sequence cannot become a replacement character",

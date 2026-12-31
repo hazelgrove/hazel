@@ -320,6 +320,9 @@ module IDBStore: {
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
+/* Group the kv_save calls in save into one transaction. Run on_commit
+   only after a nonempty group has committed to IndexedDB. */
+let kv_transaction: (~on_commit: unit => unit, unit => unit) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;

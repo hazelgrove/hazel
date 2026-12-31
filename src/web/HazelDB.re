@@ -198,6 +198,41 @@ let kv_cleared = (): unit => {
 
 /* === KV operations === */
 
+/* A group of related keys needs one commit. Keep the synchronous cache
+   and unload journal paths in kv_save, including for grouped writes. */
+let put_all = (writes, ~on_commit) => {
+  List.iter(writes, ~f=((key, _)) => pend(key, 1));
+  with_db(db => {
+    let st = kv_store(db);
+    on_settle(
+      st,
+      ~aborted=() => List.iter(writes, ~f=((key, _)) => pend(key, -1)),
+      () => {
+        List.iter(writes, ~f=((key, value)) => kv_committed(key, value));
+        on_commit();
+      },
+    );
+    /* Request errors abort the transaction. A synchronous exception
+       while queuing a put must also roll back the preceding puts. */
+    try(
+      List.iter(writes, ~f=((key, value)) =>
+        IDBStore.put(~key, ~callback=_ => (), st, value)
+      )
+    ) {
+    | Js_of_ocaml.Js_error.Exn(_) => st##.transaction##abort
+    };
+  });
+};
+
+let batch = ref(None);
+let kv_transaction = (~on_commit, save) => {
+  let writes = ref([]);
+  Ref.set_temporarily(batch, Some(writes), ~f=save);
+  if (!List.is_empty(writes^)) {
+    put_all(List.rev(writes^), ~on_commit);
+  };
+};
+
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
@@ -218,16 +253,10 @@ let kv_save = (key: string, value: string): unit =>
   } else {
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
-    pend(key, 1);
-    with_db(db => {
-      let st = kv_store(db);
-      on_settle(
-        st,
-        ~aborted=() => pend(key, -1),
-        () => kv_committed(key, value),
-      );
-      IDBStore.put(~key, ~callback=_ => (), st, value);
-    });
+    switch (batch^) {
+    | Some(writes) => writes := [(key, value), ...writes^]
+    | None => put_all([(key, value)], ~on_commit=() => ())
+    };
   };
 
 /* Runs `save` (which calls kv_save) with its writes going to the journal.
