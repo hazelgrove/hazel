@@ -267,12 +267,16 @@ let check_drawer = (text, m) => {
     Option.is_some(shown_value(m)),
   );
   let node = with_fake_dom(() => H.unsafe_convert_exn(page(m)));
-  let count = selector => List.length(H.select(node, ~selector));
+  /* Each selector indexes its whole input. Find the wrapper once, then
+     check its contents, including the separate stopped message. */
+  let drawers = H.select(node, ~selector=".below-wrapper.program-value");
+  Alcotest.(check(int))("one drawer for " ++ text, 1, List.length(drawers));
+  let drawer = List.hd_exn(drawers);
+  let count = selector => List.length(H.select(drawer, ~selector));
   Alcotest.(check(int))(
-    "one drawer for " ++ text,
+    "one answer for " ++ text,
     1,
-    count(".program-value .sample")
-    + count(".program-value .value-stopped-code"),
+    count(".sample") + count(".value-stopped-code"),
   );
 };
 
@@ -1520,17 +1524,10 @@ let point_before_function =
     )
   );
 
-/* A result can show one thing of the program several times. */
-let shown_twice =
-  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
-    List.iter(
-      [
-        "let f = fun x -> x in (f, f)",
-        "let x = ? in (x, x)",
-        "let x = 1 2 3 in (x, x)",
-        "let t = (1, 2, 3) in (t, t)",
-      ],
-      ~f=text =>
+/* Each paste checks the selectable result and the drawer on the page. */
+let pasted_results = (name, examples) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(examples, ~f=text =>
       run(
         ~evaluate=evaluate_drawer,
         ~attempt=_ => (),
@@ -1538,6 +1535,18 @@ let shown_twice =
         [Edit(Paste(text))],
       )
     )
+  );
+
+let shown_twice =
+  pasted_results(
+    "a result that shows one thing twice",
+    ["let f = fun x -> x in (f, f)", "let t = (1, 2, 3) in (t, t)"],
+  );
+
+let holes_twice =
+  pasted_results(
+    "a result that shows the same hole twice",
+    ["let x = ? in (x, x)", "let x = 1 2 3 in (x, x)"],
   );
 
 /* The paste both expands a livelit and opens a comment after it.
@@ -1607,21 +1616,12 @@ let select_across_pastes =
    ended. A card reads its constructors as text, and the declaration is new
    syntax, which has ids of its own. */
 let shows_ended_constructors =
-  Alcotest.test_case(
-    "a result with constructors whose declarations have ended", `Quick, () =>
-    List.iter(
-      [
-        ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
-        "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
-      ],
-      ~f=text =>
-      run(
-        ~evaluate=evaluate_drawer,
-        ~attempt=_ => (),
-        ~observe=(_, _, _, m) => check_drawer(text, m),
-        [Edit(Paste(text))],
-      )
-    )
+  pasted_results(
+    "a result with constructors whose declarations have ended",
+    [
+      ")) in\nlet card: (+Spades, +Jack) = ^^card((Spades, Jack)) in",
+      "let (bad, Result) = (type t = Error(?) + Ok(?) in Ok)(1) in ?",
+    ],
   );
 
 /* A fold may share the id of the outer function. Even a second function
@@ -1686,5 +1686,5 @@ let tests = (
          "No sequence of edits raises",
        ),
   ]
-  @ [fold_identity],
+  @ [fold_identity, holes_twice],
 );
