@@ -27,11 +27,12 @@ let forget_tokens = (ty: t): t =>
   map_term(
     ~f_typ=
       TypWalk.once((continue, ty: t) =>
-        switch (ty.term) {
-        | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) => {
-            ...ty,
+        switch (written_term(ty)) {
+        | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) =>
+          Grammar.typ({
+            ...Grammar.written(ty),
             term: Unknown(Internal),
-          }
+          })
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_))) => ty
         | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
@@ -269,16 +270,19 @@ let shadows = (ctx: Ctx.t, tp: TPat.t, body: t): bool =>
     switch (Ctx.lookup_tvar(ctx, name)) {
     | None => false
     | Some(Abstract | Called(_)) => true
-    | Some(Singleton({ term: Rec(_, definition), _ })) =>
-      !
-        Option.equal(
-          Id.equal,
-          Ctx.lookup_tvar_id(ctx, name),
-          Some(TPat.rep_id(tp)),
-        )
-      || !(phys_equal(definition, body) || equal(definition, body))
-    /* The alias of a type of any other form is not recursive. */
-    | Some(Singleton(_)) => true
+    | Some(Singleton(def)) =>
+      switch (written_term(def)) {
+      | Rec(_, definition) =>
+        !
+          Option.equal(
+            Id.equal,
+            Ctx.lookup_tvar_id(ctx, name),
+            Some(TPat.rep_id(tp)),
+          )
+        || !(phys_equal(definition, body) || equal(definition, body))
+      /* The alias of a type of any other form is not recursive. */
+      | _ => true
+      }
     }
   };
 
@@ -942,7 +946,7 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   };
 
 let at_this = (this: t, path: t): t =>
-  switch (path.term) {
+  switch (written_term(path)) {
   | Path(This) => this
   | _ => path
   };
@@ -971,7 +975,7 @@ let aliases_of: Ctx.var_entry => list((t, t)) = {
 /* The other module that is at the place [path] of a name. */
 let alias_at = ({ name, known, _ }: Ctx.var_entry, path): option(t) => {
   let rec go = (path: t): option(Known.t) =>
-    switch (path.term) {
+    switch (written_term(path)) {
     | Var(x) => Option.some_if(TyVar.equal(x, name), known)
     | Path(Select(p, ModuleStep, { term: Label(member), _ })) =>
       Option.map(go(p), ~f=Known.member(_, member))
@@ -1006,7 +1010,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
           switch (entry) {
           | VarEntry(entry) =>
             List.find_map(aliases_of(entry), ~f=((place, path)) =>
-              switch (path.term) {
+              switch (written_term(path)) {
               | Path(Hidden({ name, _ })) when TyVar.equal(name, h) =>
                 Some(place)
               | _ => None
@@ -1024,7 +1028,7 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
 };
 let hidden_in_scope = ctx =>
   TypWalk.map_roots(path =>
-    switch (path.term) {
+    switch (written_term(path)) {
     | Path(Hidden({ name, _ })) =>
       Option.value(place_in_scope(ctx, name), ~default=path)
     | _ => path
@@ -1040,15 +1044,17 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
     /* A hole can stand for either of two different things. It gives neither
        another name, even if both M and M.x have it as their path. */
     | Some(alias) when Known.is_a_hole(alias) => p
-    | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
-      written_spelling(at, alias)
-    | Some(alias) => alias
+    | Some(alias) =>
+      switch (written_term(alias)) {
+      | Path(Call(_) | Instantiate(_)) => written_spelling(at, alias)
+      | _ => alias
+      }
     | None => p
     };
   TypWalk.map_value_path(
     (below, p) => {
       let p = below(p);
-      switch (p.term) {
+      switch (written_term(p)) {
       | Parens(p)
       | Projector(_, p) => p
       /* A view is required at an argument. Adding it at the root
@@ -1058,10 +1064,10 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
         let arg = written_spelling(at, x);
         phys_equal(x, arg)
           ? p
-          : {
-            ...p,
-            term: Path(Call(f, arg)),
-          };
+          : Grammar.typ({
+              ...Grammar.written(p),
+              term: Path(Call(f, arg)),
+            });
       | Var(x) when resolve(x) =>
         Ctx.lookup_var_named(ctx, x)
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)

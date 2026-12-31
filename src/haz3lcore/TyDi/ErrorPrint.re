@@ -312,14 +312,14 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   ];
   /* A second dot helps only if this type supplies the requested
      entry. In particular a type variable need not be a tuple. */
-  switch (Typ.head(ctx, left), Label.name(label)) {
-  | ({ term: Prod(entries), _ }, Some(x))
+  switch (Typ.view(ctx, left), Label.name(label)) {
+  | (Prod(entries), Some(x))
       when Option.is_some(Typ.project_type(entries, x)) => [
       Code(name),
       Text(" is a type. Use "),
       projected,
     ]
-  | ({ term: Sig(s), _ }, Some(x)) =>
+  | (Sig(s), Some(x)) =>
     let members = Typ.sig_members(~ctx, s);
     let hidden = Typ.hidden_by(ctx, left, x);
     switch (Typ.signature_selection(None, members, x)) {
@@ -571,7 +571,7 @@ let core_mark_string =
     switch (Typ.meet(ctx, ana, syn)) {
     | Some(_) => "(static error)"
     | None =>
-      switch (ana.term, syn.term) {
+      switch (Grammar.written(ana).term, Grammar.written(syn).term) {
       | (Label(_), _) => "Invalid label"
       /* Only a label has a message of its own. The general one shows the
          two types, whatever their forms. */

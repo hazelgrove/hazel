@@ -72,7 +72,7 @@ let may_have_module = (ctx, ty) => {
    under shadowing. Inspecting what a signature hides always takes a scope. */
 let has_module_ref =
   somewhere(~in_names=true, ty =>
-    switch (ty.term) {
+    switch (written_term(ty)) {
     | TypeMember({ root: ValueRoot(_), _ }) => true
     | _ => false
     }
@@ -144,14 +144,14 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
        or, if independent of that owner, at the signature itself. */
     let rec select = (parent, left: t, path): t => {
       let projection = (): t =>
-        switch (source.term) {
+        switch (written_term(source)) {
         | Path(Select(_, TypeStep, label)) =>
           let parent =
             project(~last=ModuleStep, left, List.drop_last_exn(path));
-          {
-            ...source,
+          Grammar.typ({
+            ...Grammar.written(source),
             term: ProdProjection(parent, label),
-          };
+          });
         | _ => source
         };
       switch (path) {
@@ -206,12 +206,15 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
         switch (lookup(TypeRoot(name))) {
         | Abstract(_)
         | Missing => source
-        | Manifest({ term: ProdProjection(_), _ } as ty)
-            when IdTagged.is_temp(ty) => {
-            ...here(ty),
-            annotation: source.annotation,
+        | Manifest(ty) =>
+          switch (written_term(ty)) {
+          | ProdProjection(_) when IdTagged.is_temp(Grammar.written(ty)) =>
+            Grammar.typ({
+              ...Grammar.written(here(ty)),
+              annotation: Grammar.written(source).annotation,
+            })
+          | _ => here(ty)
           }
-        | Manifest(ty) => here(ty)
         }
       }
     | [name, ...path] =>
@@ -370,7 +373,7 @@ let may_read_root = {
       found :=
         found^
         || ObjectTable.find_or_add(table, t, () =>
-             switch (t.term) {
+             switch (written_term(t)) {
              | Path(_)
              | Unknown(Erased(_)) => true
              | _ =>

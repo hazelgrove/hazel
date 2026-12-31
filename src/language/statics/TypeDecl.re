@@ -187,14 +187,20 @@ let close_recursive =
     let id = TPat.rep_id(binder);
     switch (Id.Map.find(scope.kinds, id)) {
     | Some((annotation, kind))
-        when independent && phys_equal(annotation, def.annotation) =>
+        when
+          independent
+          && phys_equal(annotation, Grammar.written(def).annotation) =>
       at(kind)
     | _ =>
       let first = read(bind(TypKind.Unknown));
       let kind = kind_of(first);
       if (independent) {
         scope.kinds =
-          Id.Map.set(scope.kinds, ~key=id, ~data=(def.annotation, kind));
+          Id.Map.set(
+            scope.kinds,
+            ~key=id,
+            ~data=(Grammar.written(def).annotation, kind),
+          );
       };
       TypKind.equal(kind, Unknown)
       || !
@@ -211,7 +217,7 @@ let close_recursive =
    member of this signature. Name resolution only binds its site. */
 let needs_closing =
   TypWalk.somewhere(t =>
-    switch (t.term) {
+    switch (Grammar.written(t).term) {
     | Sig(Open(_))
     | Path(Literal(Int(_))) => true
     | _ => false

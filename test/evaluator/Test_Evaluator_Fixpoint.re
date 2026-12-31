@@ -141,11 +141,11 @@ let stops_at_the_cast = {
             ~f_exp=
               (continue, e: Language.Exp.t) => {
                 switch (e.term) {
-                | Asc(
-                    { term: Atom(String("bad")), _ },
-                    { term: Atom(Int), _ },
-                  ) =>
-                  failed := true
+                | Asc({ term: Atom(String("bad")), _ }, ty) =>
+                  switch (Language.Typ.written_term(ty)) {
+                  | Atom(Int) => failed := true
+                  | _ => ()
+                  }
                 /* Intentionally a wildcard: only that cast is looked for. */
                 | _ => ()
                 };

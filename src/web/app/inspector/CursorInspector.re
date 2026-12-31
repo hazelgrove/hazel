@@ -303,7 +303,11 @@ let core_mark_err_view =
     |> Option.map(~f=parts_view(~view_type));
   let expectation_view =
       (~written_size: option(int), ~is_undecided, ~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
+    switch (
+      shape_mismatch(~written_size, ~ana, ~syn),
+      Grammar.written(syn).term,
+      Grammar.written(ana).term,
+    ) {
     | (Some(message), _, _) =>
       message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
     | (None, Label(syn_l), Label(an_label)) => [
@@ -391,7 +395,7 @@ let core_mark_err_view =
       switch (Typ.meet(ctx, ana, syn)) {
       | Some(_) => [text("Type error")]
       | None =>
-        switch (ana.term, syn.term) {
+        switch (Grammar.written(ana).term, Grammar.written(syn).term) {
         | (Label(_), _) => [
             text("Malformed label: "),
             view_any(Typ(Typ.as_shown(syn))),
@@ -516,7 +520,7 @@ let common_ok_view =
         view_type(ana),
       ]
     | (_, Self({ typ, of_constructor })) =>
-      switch (typ.term) {
+      switch (Grammar.written(typ).term) {
       | Label(l) => [label_view(l)]
       | _ =>
         colon_prefix(show_type_colon)
@@ -526,7 +530,7 @@ let common_ok_view =
     | (_, Expected(ana)) =>
       colon_prefix(show_type_colon) @ [view_type(ana)]
     | (_, Equal(syn)) =>
-      switch (syn.term) {
+      switch (Grammar.written(syn).term) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       /* Every type but a label is shown as a type. */
       | _ =>
@@ -555,7 +559,7 @@ let common_ok_view =
         introduced_labels_parts(~prefix="by", introduced_labels)
         @ (reordered ? [text(" after reordering by labels")] : []);
       (
-        switch (syn.term) {
+        switch (Grammar.written(syn).term) {
         | Label(l) => [span([label_view(l), text(" is a valid label")])]
         /* Every type but a label is shown as a type. */
         | _ =>

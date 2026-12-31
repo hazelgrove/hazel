@@ -186,20 +186,18 @@ let bound_aps =
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({
-          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
-          name,
-          _,
-        })
-          when
-            Typ.is_consistent(scope, ty_expect, ty_out)
-            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
+      | Ctx.VarEntry({ typ: ty_arr, name, _ }) =>
+        switch (Typ.written_term(ty_arr)) {
+        | Arrow(_, ty_out)
+            when
+              Typ.is_consistent(scope, ty_expect, ty_out)
+              && !Typ.is_consistent(scope, ty_expect, ty_arr) =>
           Some({
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
-          });
+          })
+        | _ => None
         }
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | TheoremEntry(_)
@@ -212,7 +210,7 @@ let bound_aps =
 let applied_result = (position: ctr_position, name, ty) => {
   let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
   let (typ, marks) = position.ctr_typ(~is_ap_head=true, name, ana);
-  switch (typ.term) {
+  switch (Grammar.written(typ).term) {
   | Arrow(_, ty_out)
       when
         List.is_empty(marks)
@@ -340,25 +338,24 @@ let bound_qualified_aps =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
-        List.filter_map(
-          members(scope, name, typ),
-          ~f=
-            fun
-            | (label, { term: Arrow(_, ty_out), _ } as field_ty)
-                when
-                  Typ.is_consistent(scope, ty_expect, ty_out)
-                  && !Typ.is_consistent(scope, ty_expect, field_ty) =>
-              Some({
-                content:
-                  TyVar.written(name)
-                  ++ "."
-                  ++ Token.quote_label_when_necessary(label)
-                  ++ "(",
-                strategy: Exp(Common(FromCtxAp(ty_out))),
-              })
-            /* Only a function is applied, and only an arrow is a function's
-               type. */
-            | (_, _) => None,
+        List.filter_map(members(scope, name, typ), ~f=((label, field_ty)) =>
+          switch (Typ.written_term(field_ty)) {
+          | Arrow(_, ty_out)
+              when
+                Typ.is_consistent(scope, ty_expect, ty_out)
+                && !Typ.is_consistent(scope, ty_expect, field_ty) =>
+            Some({
+              content:
+                TyVar.written(name)
+                ++ "."
+                ++ Token.quote_label_when_necessary(label)
+                ++ "(",
+              strategy: Exp(Common(FromCtxAp(ty_out))),
+            })
+          /* Only a function is applied, and only an arrow is a function's
+             type. */
+          | _ => None
+          }
         )
       | ConstructorEntry(_)
       | TVarEntry(_)

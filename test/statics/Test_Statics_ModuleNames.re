@@ -245,7 +245,10 @@ let note_tests = [
         bool,
         "B.T is disputed",
         true,
-        Option.exists(Sig.find_type_def(members, "T"), ~f=Typ.written_unknown),
+        Option.exists(
+          Sig.find_type_def(members, "T"),
+          ~f=Typ.written_unknown,
+        ),
       );
       check(
         bool,

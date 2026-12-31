@@ -153,11 +153,12 @@ let twin = (ty: Typ.t): Typ.t =>
   Typ.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Unknown(_) => {
-            ...t,
+        switch (Grammar.written(t).term) {
+        | Unknown(_) =>
+          Grammar.typ({
+            ...Grammar.written(t),
             term: Unknown(Internal),
-          }
+          })
         | _ => continue(t)
         },
     ty,

@@ -744,9 +744,12 @@ let tests = (
       () => {
         let map = statics(parse_exp("let x : Int = (? : (Int, Int)) in x"));
         switch (marked(map)) {
-        | [
-            InfoTyp({ user_term: { term: Prod(_), _ } as tuple, _ } as info),
-          ] =>
+        | [InfoTyp({ user_term: tuple, _ } as info)]
+            when
+              switch (Typ.written_term(tuple)) {
+              | Prod(_) => true
+              | _ => false
+              } =>
           check(
             string,
             "message",
@@ -1080,12 +1083,12 @@ let tests = (
         switch (marked(map)) {
         | [
             InfoTyp({
-              user_term: { term: Atom(String), _ },
+              user_term,
               marks:
                 [
                   ExpectationMismatch({
-                    ana: { term: Var(ana_var), _ },
-                    syn: { term: Atom(String), _ },
+                    ana,
+                    syn,
                     written_size: None,
                     is_undecided: false,
                   }),
@@ -1093,7 +1096,15 @@ let tests = (
               _,
             }),
           ] =>
-          check(string, "expected alias", "t", TyVar.written(ana_var))
+          switch (
+            Typ.written_term(user_term),
+            Typ.written_term(ana),
+            Typ.written_term(syn),
+          ) {
+          | (Atom(String), Var(ana_var), Atom(String)) =>
+            check(string, "expected alias", "t", TyVar.written(ana_var))
+          | _ => fail("expected String marked against t")
+          }
         /* The mark must name t, not the Int it stands for, and be the only
            one. No other list of marked nodes will do, whatever sorts, types
            and marks are added. */
@@ -1255,7 +1266,11 @@ let tests = (
       "A shadowing type alias's syn type keeps the outer alias it does not bind",
       "type T = Int in let a : T = 1 in let x : T = (type T = String in a) in x",
       fun
-      | TyAlias(_, { term: Atom(String), _ }, _) => true
+      | TyAlias(_, t, _) =>
+        switch (Typ.written_term(t)) {
+        | Atom(String) => true
+        | _ => false
+        }
       | _ => false,
       ~syn=T.var("T"),
       ~elab_syn=T.var("T"),
@@ -1866,13 +1881,15 @@ let tests = (
       "let x : (Int, Int) = (1, 2) in x",
       ~tuple=(info: Info.t) =>
       switch (info) {
-      | InfoTyp({
-          user_term:
-            { term: Parens({ term: Prod(_), _ } as inner), _ } as outer,
-          _,
-        }) =>
-        Some((Typ.rep_id(outer), Typ.rep_id(inner)))
-      | InfoTyp(_)
+      | InfoTyp({ user_term: outer, _ }) =>
+        switch (Typ.written_term(outer)) {
+        | Parens(inner) =>
+          switch (Typ.written_term(inner)) {
+          | Prod(_) => Some((Typ.rep_id(outer), Typ.rep_id(inner)))
+          | _ => None
+          }
+        | _ => None
+        }
       | InfoExp(_)
       | InfoPat(_)
       | InfoDrv(_)

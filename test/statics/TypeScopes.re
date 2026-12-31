@@ -73,7 +73,7 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
               1,
               map(
                 t =>
-                  IdTagged.fresh(
+                  Typ.fresh(
                     Sig(
                       Open([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))]),
                     ): Typ.term,

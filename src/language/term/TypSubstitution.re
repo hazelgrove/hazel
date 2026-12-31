@@ -277,7 +277,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
         }
       )
     and within = (ty: t): t => {
-      let (term, rewrap) = Annotated.unwrap(ty);
+      let (term, rewrap) = unwrap_written(ty);
       switch (term) {
       | Prod(_)
       | Sum(_)
@@ -400,7 +400,9 @@ let rec project =
     let step =
       Path(Select(ty, kind, Label.temp(Label(name))))
       |> temp
-      |> IdTagged.checked_selection;
+      |> Grammar.written
+      |> IdTagged.checked_selection
+      |> Grammar.typ;
     project(~last, step, more);
   };
 
@@ -431,7 +433,9 @@ let member_as_written =
     | TypeRoot(name) => name
     };
   let ty = Var(TyVar.of_written(name)) |> temp;
-  Option.value_map(id, ~default=ty, ~f=id => IdTagged.fast_copy(id, ty));
+  Option.value_map(id, ~default=ty, ~f=id =>
+    Grammar.typ(IdTagged.fast_copy(id, Grammar.written(ty)))
+  );
 };
 
 /* [ty], the type of an item of a signature, with each mention of a member in
@@ -525,13 +529,13 @@ let to_member_refs = (~siblings) => bind_members(~siblings, ());
 /* An exported value can depend on a module exported alongside it.
    Keep a reference relative to this signature even inside another. */
 let bind_paths = (~siblings, ty: t): t =>
-  switch (ty.term) {
+  switch (written_term(ty)) {
   | Sig(Closed(items)) =>
     let close = bind_members(~siblings, ());
-    {
-      ...ty,
+    Grammar.typ({
+      ...Grammar.written(ty),
       term: Sig(Closed(ClosedSig.map(Sig.map_typ(close), items))),
-    };
+    });
   | _ => ty
   };
 
@@ -556,14 +560,14 @@ let leave_signature = (~here) =>
     ~f=
       (~out, { up, root }, ty) =>
         if (out > 0) {
-          {
-            ...ty,
+          Grammar.typ({
+            ...Grammar.written(ty),
             term:
               TypeMember({
                 up: up - 1,
                 root,
               }),
-          };
+          });
         } else {
           here(up, root, ty);
         },

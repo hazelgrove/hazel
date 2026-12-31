@@ -628,7 +628,7 @@ let show_vars_in_displayed =
       map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=f,
+        ~f_typ=map_written(f),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_hyp=f,
@@ -640,7 +640,7 @@ let show_vars_in_displayed =
          of one is made of has no ids. */
       |> members_as_vars
       |> map_term(
-           ~f_typ=(go, t) => f(go, WrittenNames.projection(t)),
+           ~f_typ=(go, t) => map_written(f, go, WrittenNames.projection(t)),
            ~f_label=f,
          )
       |> uniquify_ids;
@@ -784,7 +784,13 @@ and apply_written_abs_in = (ty: t): t =>
         let (term, rewrap) = unwrap_written(ty);
         switch (term) {
         | TypParamAp(fn, arg) when headed_by_abs(fn) =>
-          switch (TypDeferral.expand(~annotation=ty.annotation, fn, arg)) {
+          switch (
+            TypDeferral.expand(
+              ~annotation=Grammar.written(ty).annotation,
+              fn,
+              arg,
+            )
+          ) {
           /* `fn(String, _)` is `abs d -> fn(String, d)`, where nothing
              is deferred. */
           | Some(abs) => apply_written_abs(abs)

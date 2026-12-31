@@ -784,7 +784,7 @@ let numbers_are_decided_once_test =
                 },
             ~f_typ=
               (continue, ty) =>
-                switch (ty.term) {
+                switch (Grammar.written(ty).term) {
                 | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
                 /* any other type is kept */
                 | _ => continue(ty)

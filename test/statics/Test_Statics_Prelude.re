@@ -274,7 +274,7 @@ let testable_issue: testable(issue) =
 /* Whether a type has a name in it, free or bound. */
 let has_names: Typ.t => bool =
   TypWalk.somewhere((ty: Typ.t) =>
-    switch (ty.term) {
+    switch (Grammar.written(ty).term) {
     | Var(_)
     | TypeMember(_)
     | Poly(_)
@@ -327,7 +327,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       Typ.map_term(
         ~f_typ=
           TypWalk.once((go, t) =>
-            switch (t.term) {
+            switch (Grammar.written(t).term) {
             | Path(Select(owner, TypeStep, _)) when declared_hidden(map, t) =>
               /* Visit the root of each type argument too. It can
                  be a selection with its own departing binder. */
@@ -382,12 +382,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
         @ acc
       | InfoTyp({
           ctx,
-          user_term: { term: Var(x), _ } as ty,
+          user_term: ty,
           expects: TypeExpected | AnyKindExpected,
           marks: [],
           _,
         })
-          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          when
+            Option.exists(Typ.var_of(ty), ~f=x =>
+              Option.is_none(Ctx.lookup_tvar(ctx, x))
+            ) => [
           "a name with no error: " ++ Typ.show(ty),
           ...acc,
         ]
@@ -748,7 +751,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       Language.Typ.map_term(
         ~f_typ=
           (continue, t: Language.Typ.t) =>
-            switch (t.term) {
+            switch (Grammar.written(t).term) {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);

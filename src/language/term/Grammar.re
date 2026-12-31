@@ -332,6 +332,9 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
+let typ = node => node;
+let written = ty => ty;
+
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {
   at: Option.map(~f, at),

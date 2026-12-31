@@ -33,7 +33,7 @@ let drv_view = (~globals, status: DrvInfo.t) => {
         },
     );
   let view_type = (typ: Typ.t) =>
-    switch (typ.term) {
+    switch (Language.Typ.written_term(typ)) {
     | DrvQuoteTy(t) => text(DrvSort.to_string(t))
     /* A type of derivations is shown by its sort; every other as in the
        program. */

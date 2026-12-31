@@ -33,7 +33,7 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    two checks combine, even if the other check says the same thing. */
 let private_name = (ty: Typ.t) =>
   List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
-    switch (name.term) {
+    switch (Grammar.written(name).term) {
     | TypeMember(_) => true
     | Path(Select(_, TypeStep, _)) => Option.is_some(Typ.dependency(name))
     | _ => false
@@ -58,19 +58,20 @@ let published = (declared, checked) =>
             let (head, args) = Typ.head_and_args(ty);
             switch (private_name(head)) {
             | None => continue(ty)
-            | Some(
-                { name: { term: TypeMember({ up: 0, _ }), _ }, _ } as called,
-              ) =>
-              IdTagged.with_called(
-                [
-                  {
-                    ...called,
-                    args: called.args @ List.map(args, ~f=continue),
-                  },
-                ],
-                Typ.temp(Unknown(Internal)),
-              )
-            | Some(_) => Typ.temp(Unknown(Internal))
+            | Some(called) =>
+              switch (Typ.written_term(called.name)) {
+              | TypeMember({ up: 0, _ }) =>
+                IdTagged.with_called(
+                  [
+                    {
+                      ...called,
+                      args: called.args @ List.map(args, ~f=continue),
+                    },
+                  ],
+                  Typ.temp(Unknown(Internal)),
+                )
+              | _ => Typ.temp(Unknown(Internal))
+              }
             };
           }),
         declared,
@@ -247,8 +248,8 @@ let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
   | Asc(d, ty) =>
     let* tp =
-      switch (DHExp.constructor_type(d)) {
-      | Some({ term: Poly(tp, _), _ }) => Some(tp)
+      switch (Option.map(DHExp.constructor_type(d), ~f=Typ.written_term)) {
+      | Some(Poly(tp, _)) => Some(tp)
       /* It may be under another cast. */
       | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
       };
@@ -394,9 +395,13 @@ and is_function = (d: DHExp.t): bool =>
    the one to its own type. */
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_with_payload(own, ty)) && says_all(own, ty)
-  | Some(_)
+  | Some(own) =>
+    switch (Typ.written_term(own)) {
+    | Arrow(_)
+    | Poly(_) =>
+      Option.is_some(meet_with_payload(own, ty)) && says_all(own, ty)
+    | _ => false
+    }
   | None => false
   };
 
@@ -418,7 +423,7 @@ let rec is_finished = (d: DHExp.t): bool =>
    left by [seal] still states their full types, even for members after
    the last hole, and does not cast them a second time. */
 let guard = (ty: Typ.t) =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Sig(Closed(s)) =>
     switch (ClosedSig.guard(s)) {
     | Some(_) as guard => guard
@@ -434,10 +439,14 @@ let guarded = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(
       { term: Module(items) | Closure(_, { term: Module(items), _ }), _ } as e,
-      { term: Sig(s), _ } as ty,
+      ty,
     ) =>
-    let+ assumed = guard(ty);
-    (e, items, Sig.members(Sig.items(s)), assumed);
+    switch (Typ.written_term(ty)) {
+    | Sig(s) =>
+      let+ assumed = guard(ty);
+      (e, items, Sig.members(Sig.items(s)), assumed);
+    | _ => None
+    }
   | _ => None
   };
 
@@ -476,12 +485,16 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    how many parameters the member takes. Read that declaration when
    checking another view, including a cast through unknown. */
 let hidden_kind = (name, ty: Typ.t) =>
-  switch (ty.term) {
-  | Unknown(Erased({ term: Sig(s), _ })) =>
-    switch (Sig.lookup(Sig.members(Sig.items(s)), TypeRoot(name))) {
-    | Abstract(_, _, params) => Some(Sig.hidden_kind(params))
-    | Manifest(_)
-    | Missing => None
+  switch (Grammar.written(ty).term) {
+  | Unknown(Erased(public)) =>
+    switch (Typ.written_term(public)) {
+    | Sig(s) =>
+      switch (Sig.lookup(Sig.members(Sig.items(s)), TypeRoot(name))) {
+      | Abstract(_, _, params) => Some(Sig.hidden_kind(params))
+      | Manifest(_)
+      | Missing => None
+      }
+    | _ => None
     }
   | _ => None
   };
@@ -1086,7 +1099,8 @@ let leaves_as_is = {
          explicitly to the same type can still seal a pending item. */
       joining || !Typ.knows_a_module(from);
     } else {
-      !Typ.knows_a_module(from) && (Typ.written_unknown(ty) || compare(from, ty));
+      !Typ.knows_a_module(from)
+      && (Typ.written_unknown(ty) || compare(from, ty));
     };
 };
 
@@ -1259,18 +1273,11 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) =>
     same_cast(ty0, ty) && !has_label_hole(ty) && !Typ.knows_a_module(ty)
-  | (
-      Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(_, sumt), _ }))),
-          _,
-        },
-        _,
-      ),
-      _,
-    ) =>
-    same_cast(sumt, t) && !Typ.knows_a_module(sumt)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, sumt) => same_cast(sumt, t) && !Typ.knows_a_module(sumt)
+    | _ => false
+    }
   /* Not plain. */
   | _ => false
   };
@@ -1289,7 +1296,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
      module. Only a real unknown can make the module forget members. */
-  | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
+  | Asc(e, ty) when Typ.is_syn_switch(ty) => Some(e)
   | Asc(e, t) =>
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.written_term(t_head)) {
@@ -1519,16 +1526,17 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           dir,
-          {
-            term:
-              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
-            _,
-          } as con,
+          { term: Constructor(c, Some(Some(schema))), _ } as con,
           payload,
         ),
         Sum(_),
-      )
-        when consistent_by_hash(sumt, t) =>
+      ) =>
+      let* (input, sumt) =
+        switch (Typ.written_term(schema)) {
+        | Arrow(input, sumt) when consistent_by_hash(sumt, t) =>
+          Some((input, sumt))
+        | _ => None
+        };
       let* refinement = refinement(sumt, t);
       switch (refinement) {
       /* The type of a module does not say whether it has a hole item, and so has

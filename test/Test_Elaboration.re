@@ -1542,7 +1542,7 @@ module EmbeddedTypes = {
   let sums_with = (ctr, exp: Exp.t): list(Typ.t) => {
     let found = ref([]);
     let f_typ = (continue, ty: Typ.t) => {
-      switch (ty.term) {
+      switch (Grammar.written(ty).term) {
       | Sum(variants)
           when
             List.exists(
@@ -1897,7 +1897,7 @@ module RuntimeSafeElaboration = {
             },
         ~f_typ=
           (continue, ty) =>
-            switch (ty.term) {
+            switch (Grammar.written(ty).term) {
             | Atom(Int) => T.var("Number")
             | Atom(Bool) => T.var("Choice")
             /* any other type is kept, with those in it named */

@@ -21,7 +21,7 @@ let has_projection: t => bool = {
       }
     );
   ty =>
-    switch (ty.term, ty.annotation.called) {
+    switch (written_term(ty), Grammar.written(ty).annotation.called) {
     /* These leaves have no parts or arguments. A hole can hold a type. */
     | (
         Atom(_) | Unknown(Internal | SynSwitch | Erased(_)) | Var(_) | Deferral |
@@ -60,10 +60,12 @@ let erased_member = (ctx, signature, name, args) => {
                   ),
                 )
               );
-            continue({
-              ...ty,
-              term: Sig(Closed(ClosedSig.of_items(items))),
-            });
+            continue(
+              Grammar.typ({
+                ...Grammar.written(ty),
+                term: Sig(Closed(ClosedSig.of_items(items))),
+              }),
+            );
           | _ => continue(ty)
           }
         ),
@@ -234,10 +236,11 @@ let leave_scope =
   let first_names = Hashtbl.Poly.create();
   /* A path by its first names, at the front of a type. */
   let rec by_first_names = (~inner, ty: t): t => {
-    let with_ = (term): t => {
-      ...ty,
-      term,
-    };
+    let with_ = (term): t =>
+      Grammar.typ({
+        ...Grammar.written(ty),
+        term,
+      });
     switch (written_term(ty)) {
     | Path(Select(owner, TypeStep, name)) =>
       let owner = canonical_path(inner, owner);
@@ -247,10 +250,11 @@ let leave_scope =
     | ProdProjection(owner, name) =>
       with_(ProdProjection(by_first_names(~inner, owner), name))
     | TypParamAp(fn, arg) =>
-      switch (by_first_names(~inner, fn)) {
-      | { term: Unknown(_), _ } as unknown => unknown
-      | fn => with_(TypParamAp(fn, arg))
-      }
+      let fn = by_first_names(~inner, fn);
+      switch (written_term(fn)) {
+      | Unknown(_) => fn
+      | _ => with_(TypParamAp(fn, arg))
+      };
     /* Nothing else starts with the name of a module. */
     | _ => ty
     };
@@ -342,7 +346,11 @@ let leave_scope =
         } else if (List.is_empty(args)) {
           let it = head(inner, ty);
           let definition = path_definition(inner, ty);
-          switch (written_term(it), written_term(definition), folded(inner, ty)) {
+          switch (
+            written_term(it),
+            written_term(definition),
+            folded(inner, ty),
+          ) {
           /* It is asked of a variable, as `S(Q)..J..F` is in `rec Q -> …` for
              `type S(a) = {module J : a; …}`: it is what the
              last call asks, `Q..F`, and not `?`. */
@@ -366,29 +374,33 @@ let leave_scope =
         } else {
           written_out(ty, folded_head(inner, ty));
         };
-      | Prod(entries) => {
-          ...ty,
+      | Prod(entries) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term: Prod(map_entries(go, entries)),
-        }
+        })
       /* A name that is bound here is no name of [inner], as the `B` below `rec B -> …`,
          which is what `type B = (A, [B])` stands for where `A` ends. */
-      | Rec(tp, body) when shadows(tp) => {
-          ...ty,
+      | Rec(tp, body) when shadows(tp) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term: Rec(tp, below(tp, body)),
-        }
-      | Poly(tp, body) when shadows(tp) => {
-          ...ty,
+        })
+      | Poly(tp, body) when shadows(tp) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term: Poly(tp, below(tp, body)),
-        }
-      | TypAbs(tp, body) when shadows(tp) => {
-          ...ty,
+        })
+      | TypAbs(tp, body) when shadows(tp) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term: TypAbs(tp, below(tp, body)),
-        }
+        })
       /* It is an entry, wherever it is written. */
       | Path(Hidden({ name, typ, known })) =>
         ObjectTable.find_or_add(entries, ty, (): t =>
-          {
-            ...ty,
+          Grammar.typ({
+            ...Grammar.written(ty),
             term:
               Path(
                 Hidden({
@@ -397,7 +409,7 @@ let leave_scope =
                   known: in_what_is_known(known),
                 }),
               ),
-          }
+          })
         )
       | _ => continue(ty)
       };

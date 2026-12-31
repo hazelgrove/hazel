@@ -456,10 +456,11 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
       | ModuleRef => var("M")
-      | ModuleProjection => {
+      | ModuleProjection =>
+        Language.Grammar.typ({
           term: Path(Select(var("M"), TypeStep, Label.label("T"))),
           annotation: (),
-        }
+        })
       | ModuleMember => label("T")
       | Projector =>
         projector(
@@ -509,7 +510,11 @@ module SavedLists = {
           "still a list of Int",
           true,
           switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
-          | ListLit(([], { term: Atom(Int), _ })) => true
+          | ListLit(([], ty)) =>
+            switch (Language.Typ.written_term(ty)) {
+            | Atom(Int) => true
+            | _ => false
+            }
           /* Intentionally a wildcard: only an empty list of Int will do, so
              any other term, of whatever form, fails. */
           | _ => false
@@ -657,7 +662,7 @@ let tests = (
                   cls_testable,
                   Typ.show_cls(cls) ++ " Equivalency",
                   cls,
-                  Typ.cls_of_term(sample_type(cls).term),
+                  Typ.cls_of_term(Grammar.written(sample_type(cls)).term),
                 )
               }
             },

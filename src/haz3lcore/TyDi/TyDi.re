@@ -38,8 +38,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
 let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
   | InfoExp({ ana, _ })
-  | InfoPat({ ana, _ }) =>
-    Typ.is_unknown(Info.typ_ctx_of(ci), ana)
+  | InfoPat({ ana, _ }) => Typ.is_unknown(Info.typ_ctx_of(ci), ana)
   /* Whether nothing is known: any type but ? says something. */
   | _ => false
   };

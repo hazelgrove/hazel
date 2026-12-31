@@ -1357,26 +1357,30 @@ let shown_type = (program: (string => string) => string): option(string) =>
    name: they are others, which nobody can see. */
 let names_of_later_members = (shown: string): list(string) =>
   switch (parse_exp("(? : " ++ shown ++ ")") |> Exp.strip_wrappers) {
-  | { term: Asc(_, { term: Sig(s), _ }), _ } =>
-    let items = Sig.items(s);
-    let declares = (item: Sig.t) =>
-      switch (item.term) {
-      | SigType(tp, _) =>
-        TPat.alias_head(tp)
-        |> Option.map(~f=((x, _, _)) => TyVar.written(x))
-      | _ => None
-      };
-    List.concat_mapi(
-      items,
-      ~f=(i, item) => {
-        let later = List.filter_map(List.drop(items, i + 1), ~f=declares);
-        Sig.typ_of_item(item)
-        |> Option.value_map(~default=[], ~f=Typ.free_vars)
-        |> List.map(~f=TyVar.written)
-        |> List.filter(~f=List.mem(later, ~equal=String.equal));
-      },
-    );
-  | _ => fail("not a signature: " ++ shown)
+  | { term: Asc(_, ty), _ } =>
+    switch (Typ.written_term(ty)) {
+    | Sig(s) =>
+      let items = Sig.items(s);
+      let declares = (item: Sig.t) =>
+        switch (item.term) {
+        | SigType(tp, _) =>
+          TPat.alias_head(tp)
+          |> Option.map(~f=((x, _, _)) => TyVar.written(x))
+        | _ => None
+        };
+      List.concat_mapi(
+        items,
+        ~f=(i, item) => {
+          let later = List.filter_map(List.drop(items, i + 1), ~f=declares);
+          Sig.typ_of_item(item)
+          |> Option.value_map(~default=[], ~f=Typ.free_vars)
+          |> List.map(~f=TyVar.written)
+          |> List.filter(~f=List.mem(later, ~equal=String.equal));
+        },
+      );
+    | _ => fail("not a signature: " ++ shown)
+    }
+  | _ => fail("not an ascription: " ++ shown)
   };
 
 /* What is wrong with the declarations, and what is odd, is said of each wherever

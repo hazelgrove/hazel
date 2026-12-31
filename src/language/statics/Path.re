@@ -19,7 +19,7 @@ let relative = (~this: TyVar.t) =>
         ),
     ~f=
       TypWalk.map_roots(path =>
-        switch (path.term) {
+        switch (Grammar.written(path).term) {
         | Var(x) when TyVar.equal(x, this) => Typ.temp(Path(This))
         | _ => path
         }
@@ -256,7 +256,7 @@ let speaks_of = (own, ty) =>
 
 /* Whether a path is made from others. */
 let rec is_made = (path: Typ.t) =>
-  switch (path.term) {
+  switch (Grammar.written(path).term) {
   | Path(Call(_) | Instantiate(_)) => true
   | Path(Select(p, _, _)) => is_made(p)
   /* A name. */
@@ -590,7 +590,7 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
     };
   /* Those that a path speaks of, which can be first ones that say nothing. */
   let rec place_of = (path: Typ.t): option(place) =>
-    switch (path.term) {
+    switch (Grammar.written(path).term) {
     | Var(x) when TyVar.equal(x, self) => Some([])
     | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
       Option.map(place_of(p), ~f=place => place @ [name])
@@ -659,14 +659,14 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
       List.exists(parts, ~f=Known.is_a_hole) ? hole : Typ.temp(Path(step));
     let calls =
       step(p =>
-        switch (p.term) {
+        switch (Grammar.written(p).term) {
         | Path(Call(f, x)) => Some((f, x))
         | _ => None
         }
       );
     let members =
       step(p =>
-        switch (p.term) {
+        switch (Grammar.written(p).term) {
         | Path(Select(p, kind, { term: Label(l), _ } as name)) =>
           Some((p, (kind, name, l)))
         | _ => None
@@ -774,12 +774,12 @@ let rec forget = (ctx, own, ty: Typ.t): Typ.t => {
   if (!speaks_of(own, ty)) {
     ty;
   } else {
-    switch (Typ.head_and_args(ty)) {
-    | ({ term: Path(_), _ } as path, _) when speaks_of(own, path) =>
-      Typ.temp(Unknown(Internal))
+    let (path, args) = Typ.head_and_args(ty);
+    switch (Typ.written_term(path), args) {
+    | (Path(_), _) when speaks_of(own, path) => Typ.temp(Unknown(Internal))
     /* What is made of it can have a head that has nothing of it. */
     | (_, [_, ..._])
-    | ({ term: ProdExtension(_) | ProdProjection(_), _ }, []) =>
+    | (ProdExtension(_) | ProdProjection(_), []) =>
       let head = Typ.folded_head(ctx, ty);
       Typ.fast_equal(head, ty) ? TypWalk.map_parts(go, ty) : go(head);
     | (_, []) => TypWalk.map_parts(go, ty)
@@ -856,9 +856,7 @@ let bind = (~ctx, ~scope, names) =>
    members stand for these. */
 let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
   let head_at = (part, place) =>
-    Option.map(typ_in(part, place), ~f=ty =>
-      Typ.view(part.scope, ty)
-    );
+    Option.map(typ_in(part, place), ~f=ty => Typ.view(part.scope, ty));
   let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(ctx));
   /* Whether what is known at a place is the thing. One that is `•` can be it. */
   let is_thing = (path, p): choice =>
@@ -888,7 +886,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       Option.value_map(known.at, ~default=Is_not, ~f=p =>
         is_thing(path, by_first_name(ctx, p))
       );
-    switch (itself, path.term, way) {
+    switch (itself, Grammar.written(path).term, way) {
     | (
         Is_not,
         Path(Select(p, ModuleStep, { term: Label(name), _ })),
@@ -926,7 +924,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       List.exists(Lazy.force(things), ~f=it => Option.is_some(is_there(it)))
         ? Sequence.filter_map(places, ~f=is_there) : Sequence.empty;
     let below =
-      switch (path.term) {
+      switch (Grammar.written(path).term) {
       | Path(Select(p, ModuleStep, { term: Label(name), _ })) =>
         let members =
           Sequence.filter_map(places_of(namer, p), ~f=((below, is)) =>
@@ -1041,7 +1039,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
           ~f=in_type(~found, around, None),
           ty,
         );
-      switch (ty.term) {
+      switch (Grammar.written(ty).term) {
       | Path(Select(owner, TypeStep, { term: Label(name), _ }))
           when speaks_of(own, thing(owner)) =>
         let owner = thing(owner);
@@ -1073,15 +1071,16 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
             };
           Sig.map_typ(in_type(~found, around, spot), item);
         };
-        {
-          ...ty,
+        Grammar.typ({
+          ...Grammar.written(ty),
           term: Sig(Closed(ClosedSig.map(of_item, items))),
-        };
+        });
       | Parens(_)
       | Projector(_) => TypWalk.map_parts(in_type(~found, around, spot), ty)
       /* The parts that a thing of this type has: in them it goes on. */
-      | Arrow(argument, result) => {
-          ...ty,
+      | Arrow(argument, result) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term:
             Arrow(
               in_type(~found, around, None, argument),
@@ -1094,9 +1093,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 result,
               ),
             ),
-        }
-      | Poly(params, result) => {
-          ...ty,
+        })
+      | Poly(params, result) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term:
             Poly(
               params,
@@ -1109,9 +1109,10 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 result,
               ),
             ),
-        }
-      | List(element) => {
-          ...ty,
+        })
+      | List(element) =>
+        Grammar.typ({
+          ...Grammar.written(ty),
           term:
             List(
               in_part(
@@ -1123,15 +1124,15 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 element,
               ),
             ),
-        }
+        })
       | Prod(entries) =>
         let of_entry = i =>
           in_part(~found, around, spot, entry_in(i), Known.entry(_, i));
-        {
-          ...ty,
+        Grammar.typ({
+          ...Grammar.written(ty),
           term:
             Prod(List.mapi(entries, ~f=i => TupleEntry.map(of_entry(i)))),
-        };
+        });
       /* No thing of another type has a part with a type that is written in it. */
       | _ => TypWalk.map_parts(in_type(~found, around, None), ty)
       };
@@ -1155,17 +1156,17 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
       near,
       is_open
         ? hole
-        : {
-          ...path,
-          term: Path(step),
-        },
+        : Grammar.typ({
+            ...Grammar.written(path),
+            term: Path(step),
+          }),
     );
     if (!speaks_of(own, path)) {
       (not_named, path);
     } else {
       nearer(
         Option.bind(takes, ~f=is => nearest(around, ~is, path)),
-        switch (path.term) {
+        switch (Grammar.written(path).term) {
         /* A member of what has a place itself was looked at already. */
         | Path(Select(p, kind, name)) =>
           let (near, p) = go(~takes=None, p);
@@ -1207,7 +1208,7 @@ let of_members = (ctx, ~siblings, k: Known.t, ty) => {
     List.exists(Typ.free_vars(ty), ~f=Ctx.TyVarMap.mem(siblings))
       ? TypWalk.map_roots(
           path =>
-            switch (path.term) {
+            switch (Grammar.written(path).term) {
             | Var(x) =>
               switch (Ctx.TyVarMap.find(siblings, x)) {
               | Some(Grammar.ValueRoot(label)) =>

@@ -12,7 +12,7 @@ let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
    an expression, the type's own head for a pattern.
    Used by ContextMenu to show/hide the Introduce action. */
 let can_introduce_exp_type = (ty: Typ.t): bool =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Arrow(_, _)
   | Prod(_)
   | List(_)
@@ -23,7 +23,7 @@ let can_introduce_exp_type = (ty: Typ.t): bool =>
   };
 
 let can_introduce_pat_type = (ty: Typ.t): bool =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Prod(_) => true
   | Sum([_]) => true /* Single-variant sum only */
   | _ => false
@@ -64,7 +64,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
     (
       IdTagged.FreshGrammar.(
         Pat.(
-          switch (ty.term) {
+          switch (Grammar.written(ty).term) {
           | Prod([]) =>
             Some(
               tuple([]) |> (pat => (pat, List.hd_exn(pat.annotation.ids))),
@@ -154,7 +154,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
   let introduce = (ty: Typ.t) =>
     IdTagged.FreshGrammar.(
       Exp.(
-        switch (ty.term) {
+        switch (Grammar.written(ty).term) {
         | Arrow(_, _) =>
           let cursor_pat = Pat.empty_hole();
           Some((

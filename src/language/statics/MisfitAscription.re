@@ -235,7 +235,7 @@ let rec misfits =
       };
     };
     let within =
-      switch (ann.term, Typ.view(ctx, ana)) {
+      switch (Grammar.written(ann).term, Typ.view(ctx, ana)) {
       | (Parens(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */
@@ -265,7 +265,7 @@ let rec misfits =
       | (Rec(ann_tp, ann_body), _) =>
         let written =
           List.find_map([ana, ...Typ.calls(ctx, ana)], ~f=ty =>
-            switch (Typ.strip_wrappers(ty).term) {
+            switch (Grammar.written(Typ.strip_wrappers(ty)).term) {
             | Rec(tp, body) => Some((tp, body))
             /* No other form is a recursive type. */
             | _ => None
@@ -341,7 +341,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
                      ctx,
                    ),
               written_size:
-                switch (Typ.strip_wrappers(part).term) {
+                switch (Grammar.written(Typ.strip_wrappers(part)).term) {
                 | Prod(entries) => Some(List.length(entries))
                 /* Only a Prod is written with entries. For any other form, one
                    added later too, the message counts the type it stands

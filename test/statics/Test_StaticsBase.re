@@ -10,11 +10,14 @@ let labeled_tuple = (map: Statics.Map.t): (Any.t, list(Id.t)) =>
       switch (info) {
       | InfoPat({ user_term: { term: Tuple(entries), _ } as p, _ }) =>
         Some((Pat(p): Any.t, TupleEntry.eq_ids(entries)))
-      | InfoTyp({ user_term: { term: Prod(entries), _ } as t, _ }) =>
-        Some((Typ(t): Any.t, TupleEntry.eq_ids(entries)))
+      | InfoTyp({ user_term: t, _ }) =>
+        switch (Language.Typ.written_term(t)) {
+        | Prod(entries) =>
+          Some((Typ(t): Any.t, TupleEntry.eq_ids(entries)))
+        | _ => found
+        }
       | InfoExp(_)
       | InfoPat(_)
-      | InfoTyp(_)
       | InfoLabel(_)
       | InfoDrv(_)
       | InfoTPat(_)

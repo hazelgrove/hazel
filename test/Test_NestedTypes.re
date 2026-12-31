@@ -983,7 +983,7 @@ let walks = [
       };
       let ty = Typ.fresh(Unknown(Hole(MultiHole([Hyp(name)]))));
       let name_in = (ty: Typ.t) =>
-        switch (ty.term) {
+        switch (Grammar.written(ty).term) {
         | Unknown(Hole(MultiHole([Hyp(h)]))) => h
         | _ => fail("lost the type hole")
         };

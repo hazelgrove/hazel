@@ -519,24 +519,21 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
   | (
-      Ap(
-        _,
-        {
-          term: Constructor(c, Some(Some({ term: Arrow(_, kept), _ }))),
-          _,
-        },
-        e,
-      ),
+      Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, e),
       Sum(entries),
     ) =>
-    precise(kept)
-    && (
-      switch (ConstructorMap.get_entry(c, entries)) {
-      | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None) => false
-      | None => ConstructorMap.has_bad_entry(entries)
-      }
-    )
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, kept) =>
+      precise(kept)
+      && (
+        switch (ConstructorMap.get_entry(c, entries)) {
+        | Some(Some(ty)) => keeps_type(e, ty)
+        | Some(None) => false
+        | None => ConstructorMap.has_bad_entry(entries)
+        }
+      )
+    | _ => true
+    }
   | (ListLit((es, _)), List(ty)) => List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Prod(tys)) =>
     List.length(es) == List.length(tys)

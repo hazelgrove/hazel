@@ -290,7 +290,10 @@ let classification_tests = [
         bool,
         n,
         true,
-        String.length(Typ.show_cls(Typ.cls_of_term(ty.term))) > 0,
+        String.length(
+          Typ.show_cls(Typ.cls_of_term(Grammar.written(ty).term)),
+        )
+        > 0,
       )
     )
   ),
@@ -419,7 +422,12 @@ let law_tests = [
   test_case("an alias preserves the view, including its parts", `Quick, () =>
     each((n, ty) => {
       let (ctx, alias) = through_alias(ty);
-      check(bool, n, true, Poly.equal(Typ.view(ctx, ty), Typ.view(ctx, alias)));
+      check(
+        bool,
+        n,
+        true,
+        Poly.equal(Typ.view(ctx, ty), Typ.view(ctx, alias)),
+      );
     })
   ),
   test_case("reducing is stable on its own result", `Quick, () =>
@@ -595,8 +603,8 @@ let constructor_tests = [
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
       let payload = (ctr, name) => {
         let ctx = ctx_in(trees);
-        switch (Typ.head(ctx, Typ.resolve_vars(ctx, var(name)))) {
-        | { term: Sum(sm), _ } =>
+        switch (Typ.view(ctx, Typ.resolve_vars(ctx, var(name)))) {
+        | Sum(sm) =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
         /* Each of these is a sum. */
@@ -721,7 +729,12 @@ let constructor_tests = [
         ConstructorStaticsHelpers.wrap_typ_param_aps(ctor, args).term;
       check(bool, "none", true, Stdlib.(wrap([]) == ctor.term));
       switch (wrap([int_()]), wrap([int_(), bool_()])) {
-      | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
+      | (TypAp(_, one), TypAp(_, args)) =>
+        let two =
+          switch (Typ.written_term(args)) {
+          | TypTuple(ts) => ts
+          | _ => fail("expected a type tuple")
+          };
         same("one", int_(), one);
         check(int, "two", 2, List.length(two));
       /* A wildcard on purpose: any shape but the two applications means the
@@ -771,7 +784,11 @@ let shape_tests = [
       each((n, ty) => {
         let expands = arg =>
           Option.is_some(
-            TypDeferral.expand(~annotation=ty.annotation, var("F"), arg),
+            TypDeferral.expand(
+              ~annotation=Grammar.written(ty).annotation,
+              var("F"),
+              arg,
+            ),
           );
         check(bool, n, TypDeferral.has_deferral(ty), expands(ty));
         /* A group with one deferred slot binds one argument. */
@@ -786,7 +803,11 @@ let shape_tests = [
         ignore(TypDeferral.expand_ap(t(TypParamAp(ty, deferred()))));
         /* The binder is named apart from whatever the type mentions. */
         ignore(
-          TypDeferral.expand(~annotation=ty.annotation, ty, deferred()),
+          TypDeferral.expand(
+            ~annotation=Grammar.written(ty).annotation,
+            ty,
+            deferred(),
+          ),
         );
       });
     },

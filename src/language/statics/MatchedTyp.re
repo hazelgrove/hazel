@@ -44,10 +44,10 @@ let poly_pair_tolerant = (ctx, ty) =>
 /* The elements arranged as the product's fields are, by what each says about
    its label (TupleEntry.arrange), and the fields */
 let prod_strict
-        : type a.
-            (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
-            (list(a), option(list(TupleEntry.t(Typ.t)))) =
-        (ctx: Ctx.t, es, claim, ty: Typ.t) => {
+    : type a.
+        (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
+        (list(a), option(list(TupleEntry.t(Typ.t)))) =
+    (ctx: Ctx.t, es, claim, ty: Typ.t) => {
   switch (view(ctx, ty)) {
   | Prod(tys) =>
     if (List.length(es) != List.length(tys)) {

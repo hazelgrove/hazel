@@ -160,7 +160,9 @@ let free_tvars =
   |> List.filter_map(~f=((x, use)) =>
        TyVar.as_written(x)
        |> Option.filter(~f=is_free(ctx))
-       |> Option.map(~f=name => (name, IdTagged.place(use)))
+       |> Option.map(~f=name =>
+            (name, IdTagged.place(Grammar.written(use)))
+          )
      )
   |> ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y));
 
@@ -364,9 +366,11 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
   | Asc(inner, t) =>
     let seed = Typ.rep_id(t);
     let poly: Typ.t =
-      IdTagged.mk_internal(
-        [Id.derive_implicit(~salt="implicit-poly", seed)],
-        Poly(mk_tpat(~seed, variables), t): Typ.term,
+      Grammar.typ(
+        IdTagged.mk_internal(
+          [Id.derive_implicit(~salt="implicit-poly", seed)],
+          Poly(mk_tpat(~seed, variables), t): Typ.term,
+        ),
       );
     {
       ...p,
@@ -432,7 +436,7 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
    means one that statics has renamed, as in the terms that the stepper shows,
    or one with the name of a base type, which is marked in the annotation. */
 let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
-  switch (Typ.strip_wrappers(ty).term) {
+  switch (Grammar.written(Typ.strip_wrappers(ty)).term) {
   | Poly(tp, body) =>
     List.filter_map(TPat.binders_of(tp), ~f=b =>
       TPat.tyvar_of_utpat(b)
@@ -474,7 +478,10 @@ let rec written_type = (p: Pat.t): Typ.t =>
    name: the entries, if both are written as tuples, matched as statics does. */
 let rec annotated_parts =
         (ty: Typ.t, def: Exp.t): list((Exp.t, list((TyVar.t, Id.t)))) =>
-  switch (Typ.strip_wrappers(ty).term, Exp.strip_wrappers(def).term) {
+  switch (
+    Grammar.written(Typ.strip_wrappers(ty)).term,
+    Exp.strip_wrappers(def).term,
+  ) {
   | (Prod(tys), Tuple(es)) when List.length(tys) <= List.length(es) =>
     /* Those too many, by their labels if they have any, come last. */
     let too_many = List.length(es) - List.length(tys);
@@ -620,7 +627,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     e;
   };
   let f_typ = (continue, t: Typ.t) => {
-    switch (t.term) {
+    switch (Grammar.written(t).term) {
     | Var(x) => add(Names.singleton(x))
     | Path(Select(base, _, _)) =>
       List.iter(TypWalk.path_types(base), ~f=t => add(names_in(Typ(t))))
@@ -1184,7 +1191,7 @@ let wrap_exp =
 
 /* Looks through parentheses and projectors. */
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Parens(t)
   | Projector(_, t) => split_implicit_poly(t)
   | Poly(tp, body) when is_implicit_tpat(tp) => Some((tp, body))

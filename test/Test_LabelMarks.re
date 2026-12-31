@@ -72,11 +72,13 @@ let eq_ids = (info: Info.t): list(Id.t) =>
     TupleEntry.eq_ids(entries)
   | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
     TupleEntry.eq_ids(entries)
-  | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
-    TupleEntry.eq_ids(entries)
+  | InfoTyp({ user_term: t, _ }) =>
+    switch (Language.Typ.written_term(t)) {
+    | Prod(entries) => TupleEntry.eq_ids(entries)
+    | _ => []
+    }
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)

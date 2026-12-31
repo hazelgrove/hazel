@@ -66,7 +66,11 @@ let levels = [
       around: ty => t(List(t(Arrow(int_ty, ty)))),
       inside: ty =>
         switch (Typ.written_term(ty)) {
-        | List({ term: Arrow(_, ty), _ }) => Some(ty)
+        | List(inner) =>
+          switch (Typ.written_term(inner)) {
+          | Arrow(_, ty) => Some(ty)
+          | _ => None
+          }
         | _ => None
         },
     },

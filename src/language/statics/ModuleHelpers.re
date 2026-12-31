@@ -18,7 +18,7 @@ let as_expression = (ctx, path: Typ.t) => {
      can both have the temporary id. Give the dot a place of its own
      or the call overwrites the entry that invalid_dot reads. */
   let dot = p => {
-    let p = IdTagged.replace_temp(p);
+    let p = Grammar.typ(IdTagged.replace_temp(Grammar.written(p)));
     dots := [p, ...dots^];
     p;
   };
@@ -314,7 +314,7 @@ let left_in =
 /* Narrowing and the cast that implements it follow the same finite
    signature. Leave recursive references folded in its members. */
 let sig_inside = (ctx, ty) =>
-  switch (Typ.folded_head(ctx, ty).term) {
+  switch (Grammar.written(Typ.folded_head(ctx, ty)).term) {
   | Sig(s) => Some(s)
   | _ => None
   };
@@ -700,7 +700,7 @@ let at_members = (items, ~below) => {
 let disputed_type = (ctx, ~declared, actual) => {
   let rec recover = (ctx, declared: Typ.t, actual: Typ.t) => {
     Util.OptUtil.Syntax.(
-      switch (declared.term, actual.term) {
+      switch (Grammar.written(declared).term, Grammar.written(actual).term) {
       | (TypAbs(p, t), TypAbs(q, u)) =>
         let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
         let ctx = Typ.bind_apart(ctx, p);
@@ -843,7 +843,8 @@ let join_disputes = (ctx, ds, ty) => {
             Option.both(project(a), project(b))
           ),
         );
-      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.written_unknown(b))) {
+      if (!is_value
+          || List.exists(pairs, ~f=((_, b)) => Typ.written_unknown(b))) {
         let actual =
           Typ.meet_all(
             ~empty=Typ.temp(Unknown(Internal)),

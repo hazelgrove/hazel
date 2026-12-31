@@ -158,17 +158,20 @@ let term_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
   | Exp({ term: EmptyHole | MultiHole(_), _ })
   | Pat({ term: EmptyHole | MultiHole(_), _ })
-  | Typ({ term: Unknown(Hole(EmptyHole | MultiHole(_))), _ })
   | TPat({ term: EmptyHole | MultiHole(_), _ })
   | MPat({ term: EmptyHole | MultiHole(_), _ })
   | Label({ term: EmptyHole | MultiHole(_), _ })
   /* A MultiHole of items is a sequence of them. */
   | Mod({ term: EmptyHole, _ })
   | Sig({ term: EmptyHole, _ }) => true
+  | Typ(ty) =>
+    switch (Language.Typ.written_term(ty)) {
+    | Unknown(Hole(EmptyHole | MultiHole(_))) => true
+    | _ => false
+    }
   /* Whatever has another form is no hole, in each of the sorts. */
   | Exp(_)
   | Pat(_)
-  | Typ(_)
   | TPat(_)
   | Hyp(_)
   | MPat(_)
@@ -183,8 +186,12 @@ let term_is_hole = (term: Language.Any.t): bool =>
 let term_is_parens = (term: Language.Any.t): bool =>
   switch (term) {
   | Exp({ term: Parens(_), _ })
-  | Pat({ term: Parens(_), _ })
-  | Typ({ term: Parens(_), _ }) => true
+  | Pat({ term: Parens(_), _ }) => true
+  | Typ(ty) =>
+    switch (Language.Typ.written_term(ty)) {
+    | Parens(_) => true
+    | _ => false
+    }
   /* Whether the term is itself in parentheses: no other form is. */
   | _ => false
   };

@@ -43,10 +43,6 @@ include (module type of {
   include TermBase.Typ;
 });
 
-let written_term: t => term;
-
-let unwrap_written: t => (term, term => t);
-
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
    member can bind a root. Resolved names are already bound by site. */
@@ -59,10 +55,6 @@ let map_values:
     t
   ) =>
   t;
-
-let rep_id: t => Id.t;
-
-let fresh: term => t;
 
 let fresh_atom: Atom.cls => t;
 
@@ -443,7 +435,14 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
 /* Whether it is the type of a function, or can be, also below `poly`s. */
-let function_form: (Ctx.t, t) => option([ | `Arrow | `Unknown]);
+let function_form:
+  (Ctx.t, t) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */

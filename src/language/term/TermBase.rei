@@ -144,6 +144,22 @@ and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
   type sum_map = ConstructorMap.t(t);
+  let written_term: t => term;
+
+  let unwrap_written: t => (term, term => t);
+
+  let rep_id: t => Util.Id.t;
+  let fresh: term => t;
+  /* Adapt a generic annotation walk to types. */
+  let map_written:
+    (
+      (IdTagged.t(term) => IdTagged.t(term), IdTagged.t(term)) =>
+      IdTagged.t(term),
+      t => t,
+      t
+    ) =>
+    t;
+
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,

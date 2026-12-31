@@ -68,10 +68,10 @@ let with_shadowing = (e: Any.t, seed: int): Any.t => {
     ~f_typ=
       (continue, t) =>
         Option.is_some(Language.Typ.var_of(t))
-          ? {
-            ...t,
-            term: Var(draw()),
-          }
+          ? Grammar.typ({
+              ...Grammar.written(t),
+              term: Var(draw()),
+            })
           : continue(t),
     ~f_tpat=
       (continue, tp) =>
@@ -287,11 +287,13 @@ module Law = {
           },
         ~f_typ=
           (continue, t) => {
-            switch (t.term) {
-            | Unknown(Hole(EmptyHole | MultiHole(_))) => hole(t.annotation)
+            switch (Grammar.written(t).term) {
+            | Unknown(Hole(EmptyHole | MultiHole(_))) =>
+              hole(Grammar.written(t).annotation)
             /* As in an expression. */
-            | Parens(_) => postfix(~parens=true, t.annotation)
-            | _ => postfix(~parens=false, t.annotation)
+            | Parens(_) =>
+              postfix(~parens=true, Grammar.written(t).annotation)
+            | _ => postfix(~parens=false, Grammar.written(t).annotation)
             };
             continue(t);
           },
@@ -705,20 +707,22 @@ module Law = {
              Evaluation can put one there, as it substitutes in the expressions
              in a type, so the law does not cover all that it makes. */
           let t =
-            switch (t.term) {
+            switch (Grammar.written(t).term) {
             | Unknown(Hole(MultiHole(_))) => t
             /* Any other form, a new one too, can hold types to disguise. */
             | _ => continue(t)
             };
-          switch (t.term) {
+          switch (Grammar.written(t).term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
-          | Prod([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
-              ...t,
+          | Prod([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) =>
+            Grammar.typ({
+              ...Grammar.written(t),
               term: Prod([Unlabeled(v)]),
-            }
-          | Sum(variants) => {
-              ...t,
+            })
+          | Sum(variants) =>
+            Grammar.typ({
+              ...Grammar.written(t),
               term:
                 Sum(
                   List.map(variants, ~f=v =>
@@ -730,7 +734,7 @@ module Law = {
                     }
                   ),
                 ),
-            }
+            })
           /* No other form is changed. */
           | _ => t
           };
@@ -902,8 +906,8 @@ module Law = {
     switch (piece) {
     | Exp({ annotation, _ })
     | Pat({ annotation, _ })
-    | Typ({ annotation, _ })
     | TPat({ annotation, _ }) => IdTagged.IdTag.is_hole_parens(annotation)
+    | Typ(t) => IdTagged.IdTag.is_hole_parens(Grammar.written(t).annotation)
     /* No other sort has parentheses. */
     | _ => false
     };
@@ -939,9 +943,9 @@ module Law = {
           },
         ~f_typ=
           (continue, t) => {
-            switch (t.term) {
+            switch (Grammar.written(t).term) {
             | Unknown(Hole(MultiHole(pieces))) =>
-              hole(t.annotation, pieces)
+              hole(Grammar.written(t).annotation, pieces)
             /* As in an expression. */
             | _ => ()
             };
@@ -973,10 +977,14 @@ module Law = {
         | Exp(e) => ends_in_ascription(e)
         | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
         /* A hole that ends in such a piece, as in `) - : () th` */
-        | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
-          switch (List.last(pieces)) {
-          | Some(Exp(e)) => ends_in_ascription(e)
-          /* Any other last piece keeps its sort in parentheses. */
+        | Typ(t) =>
+          switch (Language.Typ.written_term(t)) {
+          | Unknown(Hole(MultiHole(pieces))) =>
+            switch (List.last(pieces)) {
+            | Some(Exp(e)) => ends_in_ascription(e)
+            /* Any other last piece keeps its sort in parentheses. */
+            | _ => false
+            }
           | _ => false
           }
         /* Any other piece keeps its sort in parentheses. */
@@ -1677,18 +1685,22 @@ let calls_in_a_label =
       let read_as = read("x : 1()");
       let call: Language.Exp.t =
         switch (read_as.term) {
-        | Asc(x, { term: Unknown(Hole(MultiHole(pieces))), annotation }) => {
-            ...read_as,
-            term:
-              Dot(
-                x,
-                {
-                  term: MultiHole(pieces),
-                  annotation,
-                },
-              ),
+        | Asc(x, ty) =>
+          switch (Grammar.written(ty)) {
+          | { term: Unknown(Hole(MultiHole(pieces))), annotation } => {
+              ...read_as,
+              term:
+                Dot(
+                  x,
+                  {
+                    term: MultiHole(pieces),
+                    annotation,
+                  },
+                ),
+            }
+          | _ => fail("a type `1()` is read as a hole")
           }
-        | _ => fail("a type `1()` is read as a hole")
+        | _ => fail("expected an ascription")
         };
       let two = Law.side_by_side(call);
       check(
@@ -2660,11 +2672,12 @@ let tests = (
             Language.Exp.map_term(
               ~f_typ=
                 (continue, t) =>
-                  switch (t.term) {
-                  | Parens(_) => {
-                      ...continue(t),
+                  switch (Grammar.written(t).term) {
+                  | Parens(_) =>
+                    Grammar.typ({
+                      ...Grammar.written(continue(t)),
                       annotation: IdTagged.IdTag.fresh(),
-                    }
+                    })
                   /* only the parentheses are changed */
                   | _ => continue(t)
                   },

@@ -108,10 +108,11 @@ and judge_form = (scope, ctx, ty) => {
     let names = TPat.tyvars_of(tp);
     judge(under(names, scope), Typ.bind_apart(~typ_kind?, ctx, tp), body);
   };
-  let rewrap = (term: Typ.term): Typ.t => {
-    ...ty,
-    term,
-  };
+  let rewrap = (term: Typ.term): Typ.t =>
+    Grammar.typ({
+      ...Grammar.written(ty),
+      term,
+    });
   let typ = (make: unit => Typ.t) =>
     scope.judged ? Lazy.from_val(ty) : (lazy(make()));
   /* A kind that takes those of parts. */
@@ -143,7 +144,7 @@ and judge_form = (scope, ctx, ty) => {
       };
     List.exists(tys, ~f=is_unknown) ? written_unknown : term;
   };
-  switch (ty.term) {
+  switch (Grammar.written(ty).term) {
   | Unknown(_)
   /* Only its signature says what it refers to. */
   | TypeMember(_) => as_written(Unknown)
@@ -214,7 +215,12 @@ and judge_form = (scope, ctx, ty) => {
         }),
       typ:
         typ(() =>
-          rewrap(taking_entries([Lazy.force(t)], projection().term))
+          rewrap(
+            taking_entries(
+              [Lazy.force(t)],
+              Grammar.written(projection()).term,
+            ),
+          )
         ),
     };
   | TypAbs(tp, body) =>
@@ -291,10 +297,11 @@ and judge_form = (scope, ctx, ty) => {
           let arg =
             switch (slots, TypDeferral.group(arg)) {
             | ([slot], None) => slot
-            | (slots, _) => {
-                ...arg,
+            | (slots, _) =>
+              Grammar.typ({
+                ...Grammar.written(arg),
                 term: TypTuple(slots),
-              }
+              })
             };
           let (fn_kind, absorbs) = Lazy.force(at_slots);
           let callee = Lazy.force(fn.typ);

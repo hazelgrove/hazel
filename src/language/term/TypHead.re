@@ -40,20 +40,21 @@ let head_and_args = (ty: t): (t, list(t)) => {
 let callee = (ty: t): t => fst(head_and_args(ty));
 
 let selection = (ty: t) =>
-  switch (ty.term) {
+  switch (written_term(ty)) {
   | Path(Select(_, kind, _)) => Some(kind)
   | _ => None
   };
 
 /* A module slot and a type slot of the same name are different demands. */
-let reproject = (ty: t, operand, label): t => {
-  ...ty,
-  term:
-    switch (selection(ty)) {
-    | Some(kind) => Path(Select(operand, kind, label))
-    | None => ProdProjection(operand, label)
-    },
-};
+let reproject = (ty: t, operand, label): t =>
+  Grammar.typ({
+    ...Grammar.written(ty),
+    term:
+      switch (selection(ty)) {
+      | Some(kind) => Path(Select(operand, kind, label))
+      | None => ProdProjection(operand, label)
+      },
+  });
 
 let fast_equal = Equality.semantic.typ;
 /* Binder identity and literal value for the value parts of a path.
@@ -315,14 +316,15 @@ and put_in = (s, { part, env, _ }: Definition.closure): t => {
       ~f=
         (~out, { up, root }, ty) =>
           switch (List.nth(signatures, out)) {
-          | None => {
-              ...ty,
+          | None =>
+            Grammar.typ({
+              ...Grammar.written(ty),
               term:
                 TypeMember({
                   up: up - List.length(signatures),
                   root,
                 }),
-            }
+            })
           | Some(binder_depth) =>
             switch (frame(binder_depth)) {
             | Self(p) =>
@@ -530,10 +532,10 @@ let read_head = (s, seen: Definition.seen): t => {
     let kept = without_repeated_labels(ts);
     phys_equal(kept, ts)
       ? head
-      : {
-        ...head,
-        term: Prod(kept),
-      };
+      : Grammar.typ({
+          ...Grammar.written(head),
+          term: Prod(kept),
+        });
   | _ => head
   };
 };
@@ -548,7 +550,7 @@ let head = (ctx: Ctx.t, ty: t): t =>
   | Var(x) when !is_bound(ctx, x) => ty
   | _ =>
     let (s, seen) = look(ctx, ty);
-    read_head(s, seen)
+    read_head(s, seen);
   };
 
 /* What a reduced part was: whether it calls a definition, and not only stands for
@@ -660,7 +662,7 @@ let head_by_path = (ctx, ty): t => {
     map_term(
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          switch (ty.term) {
+          switch (written_term(ty)) {
           | Rec(_) =>
             switch (List.find(by_path, ~f=((it, _)) => fast_equal(it, ty))) {
             | Some((_, names)) => also_called(names, ty)

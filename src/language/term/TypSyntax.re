@@ -39,16 +39,12 @@ type cls =
 
 include TermBase.Typ;
 
-let written_term: t => term = IdTagged.term_of;
-let unwrap_written: t => (term, term => t) = IdTagged.unwrap;
-let rep_id: t => Id.t = IdTagged.rep_id;
-
-let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-let temp: term => t = term => {
-  term,
-  annotation: IdTagged.IdTag.temp(),
-};
+let temp: term => t = term =>
+  Grammar.typ({
+    term,
+    annotation: IdTagged.IdTag.temp(),
+  });
 
 /* The element type of a list as the user writes it, which statics settles. */
 let unsettled: t = temp(Unknown(SynSwitch));
@@ -66,7 +62,7 @@ let all_ids_temp = {
       annotation: {
         ...IdTagged.IdTag.temp(),
         checked: exp.annotation.checked,
-        called: IdTagged.names(exp),
+        called: exp.annotation.called,
       },
     }
     |> continue;
@@ -74,7 +70,7 @@ let all_ids_temp = {
      VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let f_typ = (continue, ty) =>
-    ObjectTable.find_or_add(table, ty, () => f(continue, ty));
+    ObjectTable.find_or_add(table, ty, () => map_written(f, continue, ty));
   ty =>
     map_term(
       ~f_exp=f,
@@ -102,7 +98,7 @@ let replace_temp = {
     map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=TypWalk.once(f),
+      ~f_typ=TypWalk.once(map_written(f)),
       ~f_tpat=f,
       ~f_rul=f,
       ~f_hyp=f,
@@ -186,11 +182,18 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
      the only tile that draws it, and goes on holding them. */
   let products = ref([]);
   let f_typ = (cont, node: t): t => {
-    let node' = made_distinct(node);
-    switch (node.term) {
+    let node' = Grammar.typ(made_distinct(Grammar.written(node)));
+    switch (written_term(node)) {
     | Prod(_) =>
       let outer = products^;
-      products := [(IdTagged.ids(node), IdTagged.ids(node')), ...outer];
+      products :=
+        [
+          (
+            IdTagged.ids(Grammar.written(node)),
+            IdTagged.ids(Grammar.written(node')),
+          ),
+          ...outer,
+        ];
       let node' = cont(node');
       products := outer;
       node';
@@ -326,7 +329,7 @@ let rec written_arrow = (typ: t) =>
 
 /* Whether the type is itself a signature (not looking through parens). */
 let written_sig = (typ: t): bool =>
-  switch (typ.term) {
+  switch (written_term(typ)) {
   | Sig(_) => true
   | Unknown(_)
   | Atom(_)
@@ -352,9 +355,13 @@ let written_sig = (typ: t): bool =>
   };
 
 let written_void = (typ: t) =>
-  switch (typ.term) {
+  switch (written_term(typ)) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
-  | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
+  | Rec(_, body) =>
+    switch (written_term(body)) {
+    | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
+    | _ => false
+    }
   /* Only a sum type can say that it has no values. */
   | _ => false
   };
@@ -623,8 +630,9 @@ let align_entries =
 /* The ids ty's statics info is stored under: a product also owns its
    entries' `=` tiles */
 let info_ids = (ty: t): list(Id.t) =>
-  switch (ty.term) {
-  | Prod(entries) => IdTagged.ids(ty) @ TupleEntry.eq_ids(entries)
+  switch (written_term(ty)) {
+  | Prod(entries) =>
+    IdTagged.ids(Grammar.written(ty)) @ TupleEntry.eq_ids(entries)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -645,7 +653,7 @@ let info_ids = (ty: t): list(Id.t) =>
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)
-  | Sig(_) => IdTagged.ids(ty)
+  | Sig(_) => IdTagged.ids(Grammar.written(ty))
   };
 
 /* A product entry labeled by statics rather than written by the user */
@@ -800,7 +808,7 @@ let hash_for_cast = {
           () => {
             let* h = TypHash.hash(ty);
             let sites =
-              switch (ty.term) {
+              switch (written_term(ty)) {
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(hole_site(item)))

@@ -198,7 +198,9 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
   /* `(?)` takes no label, and `?` may. */
   | Unlabeled(t)
-      when written_unknown(strip_wrappers(t)) && TupleEntry.type_is_closed(entry) => "(?)"
+      when
+        written_unknown(strip_wrappers(t))
+        && TupleEntry.type_is_closed(entry) => "(?)"
   | Unlabeled(t) => print_written(t)
   };
 
@@ -285,10 +287,11 @@ let in_message_order = ty =>
           TypWalk.once((go, t) => {
             let t: t = go(t);
             switch (written_term(t)) {
-            | Sig(Closed(s)) => {
-                ...t,
+            | Sig(Closed(s)) =>
+              Grammar.typ({
+                ...Grammar.written(t),
                 term: Sig(Closed(ordered_signature(s))),
-              }
+              })
             | _ => t
             };
           }),
@@ -394,10 +397,10 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
           ClosedSig.items(xs),
           ClosedSig.items(ys),
         );
-      {
-        ...a,
+      Grammar.typ({
+        ...Grammar.written(a),
         term: Sig(Closed(agree ? common : ordered_signature(common))),
-      };
+      });
     /* In any other form by order; shared_names_with finds what does not fit. */
     | _ =>
       let others = ref(parts(b));
@@ -642,9 +645,12 @@ let rec diff =
         true;
       } else {
         switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
-        | Some({ term: Unknown(Hole(Invalid(_))), _ })
         | None => true
-        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
+        | Some(expanded) =>
+          switch (written_term(expanded)) {
+          | Unknown(Hole(Invalid(_))) => true
+          | _ => may_have_parts(~seen=[name, ...seen], expanded)
+          }
         };
       }
     | Atom(_)
@@ -683,9 +689,9 @@ let rec diff =
   | (_, Parens(t2)) =>
     let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
     let wrapped_replaced =
-      IdTagged.ids(t2)
+      IdTagged.ids(Grammar.written(t2))
       |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
-    wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
+    wrapped_replaced ? IdTagged.ids(Grammar.written(ty')) @ inner : inner;
   /* Runtime knowing less than statics is not something runtime supplied:
      `?` on the right is unmarked whatever stands on the left. */
   | (_, Unknown(_)) => []
@@ -889,10 +895,12 @@ let rec diff =
         | (Some(`Defined(ty)), `Defined(t)) => diff(~ctx?, ty, t)
         | (Some(`Hidden(n)), `Hidden(m)) when n == m => []
         | _ =>
-          all_ids({
-            annotation: item.annotation,
-            term: Sig(Open([item])),
-          })
+          all_ids(
+            Grammar.typ({
+              annotation: item.annotation,
+              term: Sig(Open([item])),
+            }),
+          )
         };
       }
     );

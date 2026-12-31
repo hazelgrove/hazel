@@ -456,8 +456,12 @@ let invalid_input_tests = (
                 }
               );
             switch (Parser.to_term(text, ~root=Exp)) {
-            | Some({ term: TyAlias(_, { term: Sum(ts), _ }, _), _ })
-                when has_variant_a(ts) =>
+            | Some({ term: TyAlias(_, ty, _), _ })
+                when
+                  switch (Language.Typ.written_term(ty)) {
+                  | Sum(ts) => has_variant_a(ts)
+                  | _ => false
+                  } =>
               ()
             | Some(e) => Alcotest.fail("A isn't a variant: " ++ Exp.show(e))
             | None => Alcotest.fail("didn't parse: " ++ text)

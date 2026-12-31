@@ -141,7 +141,7 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
       q,
       () => {
         let made = (step): t => temp(Path(step));
-        switch (p.term, q.term) {
+        switch (written_term(p), written_term(q)) {
         | _ when phys_equal(p, q) => p
         | (Path(Hidden(h)), Path(Hidden(k))) =>
           TyVar.equal(h.name, k.name)
@@ -160,11 +160,12 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
       },
     );
   let first = (path: t): t =>
-    switch (path.term) {
-    | Path(Select(owner, TypeStep, name)) => {
-        ...path,
+    switch (written_term(path)) {
+    | Path(Select(owner, TypeStep, name)) =>
+      Grammar.typ({
+        ...Grammar.written(path),
         term: Path(Select(canonical_path(ctx, owner), TypeStep, name)),
-      }
+      })
     | _ => canonical_path(ctx, path)
     };
   go(first(p), first(q));
@@ -460,10 +461,11 @@ let meet_of =
       | None => a
       }
     | (TypParamAp(f, x), TypParamAp(g, y)) =>
-      switch (part(f, g)) {
-      | { term: Unknown(_), _ } as unknown => unknown
-      | fn => made(TypParamAp(fn, part(x, y)))
-      }
+      let fn = part(f, g);
+      switch (written_term(fn)) {
+      | Unknown(_) => fn
+      | _ => made(TypParamAp(fn, part(x, y)))
+      };
     | (TypTuple(xs), TypTuple(ys)) when List.length(xs) == List.length(ys) =>
       made(TypTuple(List.map2_exn(xs, ys, ~f=part)))
     /* `h.T, k.T` give `z.T` if the entries of h and k are joined without a hole. */
@@ -618,11 +620,12 @@ let synswitch_to_internal = (ty: t): t =>
     ? map_term(
         ~f_typ=
           TypWalk.once((continue, ty: t) =>
-            switch (ty.term) {
-            | Unknown(SynSwitch) => {
-                ...ty,
+            switch (written_term(ty)) {
+            | Unknown(SynSwitch) =>
+              Grammar.typ({
+                ...Grammar.written(ty),
                 term: Unknown(Internal),
-              }
+              })
             /* Every other type is kept, with the same done inside it: also
                right for a type former added later. */
             | _ => continue(ty)
@@ -809,10 +812,11 @@ let called_by_family = (ctx, ~owner, ty): option(list(t)) =>
   );
 let unfold_sum = (ctx, ty) => {
   let head_of = head_by_path(ctx);
-  switch (head_of(ty)) {
-  | { term: Unknown(Hole(MultiHole([Typ(held)]))), _ } => head_of(held)
+  let head = head_of(ty);
+  switch (written_term(head)) {
+  | Unknown(Hole(MultiHole([Typ(held)]))) => head_of(held)
   /* Only unknown_with_constructors holds another type. */
-  | other => other
+  | _ => head
   };
 };
 
@@ -821,9 +825,8 @@ let unfold_sum = (ctx, ty) => {
 let find_family = (ctx, ty, ~f) => {
   let in_calls = ty =>
     List.find_map(calls(ctx, ty), ~f=call => f(fst(head_and_args(call))));
-  switch (in_calls(ty), head(ctx, ty)) {
-  | (None, { term: Unknown(Hole(MultiHole([Typ(held)]))), _ }) =>
-    in_calls(held)
+  switch (in_calls(ty), written_term(head(ctx, ty))) {
+  | (None, Unknown(Hole(MultiHole([Typ(held)])))) => in_calls(held)
   | (found, _) => found
   };
 };
@@ -954,15 +957,16 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
 
 let arg_of_entry = (entry: TupleEntry.t(t)): t =>
   switch (entry) {
-  | Labeled(eq, _, _) => {
+  | Labeled(eq, _, _) =>
+    Grammar.typ({
       term: Prod([entry]),
       annotation: eq,
-    }
+    })
   | Unlabeled(ty) => ty
   };
 
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
-  switch (ty) {
+  switch (Grammar.written(ty)) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
   /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
