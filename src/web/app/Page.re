@@ -1177,7 +1177,7 @@ module View = {
     /* The fixed page is its own stacking context. A preview inside it
        would receive neither clicks nor scrolls through the palette. */
     [
-      div(~attrs=[Attr.id("page"), ...handlers(~inject, model)], contents),
+      div(~attrs=[Attr.id("page-layout")], contents),
       HoverRuleSpec.view(~globals),
     ];
   };
@@ -1201,6 +1201,11 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
-    div(main_view(~log_model, ~get_log_and, ~cursor, ~inject, model));
+    /* incr_dom makes the root focusable. Keep the focus target and its
+       keyboard handlers together, outside the fixed grid. */
+    div(
+      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
+      main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+    );
   };
 };

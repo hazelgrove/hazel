@@ -97,6 +97,8 @@ const code = page => page.locator(".code-editor.selected > .code-container > .co
 async function scratch(page, source, token) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.locator("#page").focus();
+  assert(await page.locator("#page").evaluate(el => document.activeElement === el),
+    "the page shortcut handler must be focusable");
   await frames(page);
   await page.locator(".code-editor").first().click({position: {x: 50, y: 10}});
   // Switching modes may leave the editor unselected for a frame.
