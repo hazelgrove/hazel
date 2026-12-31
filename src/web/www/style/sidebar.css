@@ -33,6 +33,11 @@
   background-attachment: local, scroll;
 }
 
+/* Supported WebKit and Chromium versions can lack scrollbar-width. */
+#persistent::-webkit-scrollbar {
+  display: none;
+}
+
 #persistent .tabs {
   display: flex;
   flex-direction: column;
