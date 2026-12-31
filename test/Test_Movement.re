@@ -4,7 +4,9 @@ module Point = Util.Point;
 
 /* Give each implicit hole a character of its own. A projector's printed
    invocation has no such correspondence with its on-screen width. */
-let printed = Printer.of_segment(~holes="?", ~concave_holes="~");
+let convex = Test_Editing.convex_char;
+let concave_holes = Test_Editing.concave_char;
+let printed = Printer.of_segment(~holes=convex, ~concave_holes);
 let text = z => printed(Zipper.zip(z));
 
 let attempt = (a, z) =>
@@ -61,8 +63,7 @@ let range = (measured, source, anchor, focus, expected, z: Zipper.t) =>
        opening hash. Compare that selection in the source's coordinates. */
     let selected =
       Util.Id.Map.is_empty(Indentation.comment_columns(z.selection.content))
-        ? Printer.copied(~holes="?", ~concave_holes="~", ~shown=false, z).
-            text
+        ? Printer.copied(~holes=convex, ~concave_holes, ~shown=false, z).text
         : Zipper.trim_selected_text(z, printed(z.selection.content));
     Test_EditSequence.check_caret(z);
     String.equal(text(z), source)
