@@ -564,19 +564,15 @@ let weave =
   /* Trigger syntax ^^kind( ... ): consume the trigger token and its
      parens around the woven wrapped pieces. Shared by the refractor and
      projector arms of weave_seg; returns (trigger, gap before it, the
-     woven pieces inside the parens incl. the closing gap, remaining
-     segment). The first unmatched `)` closes the trigger: inner parens
+     woven pieces inside the parens, remaining segment). Parser.triggered
+     has already checked the gaps at both parentheses. The first
+     unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
       (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
-    let (paren_gap, _) = expect("(");
-    if (!String.equal(paren_gap, "")) {
-      raise(
-        Mismatch /* triggers are written ^^kind( adjacent */
-      );
-    };
+    ignore(expect("("));
     let rec grab = (ps: Segment.t, acc: Segment.t) =>
       if (peek(0) == Some(")")) {
         (List.rev(acc), ps);
@@ -591,8 +587,8 @@ let weave =
         };
       };
     let (wrapped, rest) = grab(seg, []);
-    let (close_gap, _) = expect(")");
-    (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
+    ignore(expect(")"));
+    (trigger, trig_gap, wrapped, rest);
   };
   let woven = weave_seg(seg);
   if (idx^ != Array.length(toks)) {

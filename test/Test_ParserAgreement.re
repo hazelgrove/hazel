@@ -147,7 +147,7 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
    after a `.` or beside a `⧖`: the projector makes another term of a bare name
    there, and the grammar drops the trigger. FastParse puts it back. */
-let folded_entry_or_label = (text: string): bool => {
+let folded_entry_or_label = (editor, text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
   let rec after = (depth, tokens) =>
     switch (tokens) {
@@ -179,7 +179,13 @@ let folded_entry_or_label = (text: string): bool => {
     | [token, ...rest] => go(token, rest)
     | [] => false
     };
-  go("", tokens_of(text));
+  /* An unexpanded trigger is a name in the program. Even next to a
+     label or sum operator the grammar must account for that name. */
+  go("", tokens_of(text))
+  && !
+       Segment.exists_deep(segment(editor), ~f=p =>
+         Option.exists(Piece.token_of(p), ~f=Token.is_projector_invoke)
+       );
 };
 
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
@@ -241,9 +247,9 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
+let exceptions = editor => [
   ("parses_the_program", hole_after_a_type_or_in_braces),
-  ("parses_the_program", folded_entry_or_label),
+  ("parses_the_program", folded_entry_or_label(editor)),
   ("parses_the_program", probe_around_an_operator),
   ("editor_keeps_the_text", probe_around_an_operator),
   ("editor_keeps_the_text", probed_type_binder),
@@ -302,7 +308,7 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
+         List.exists(exceptions(editor), ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
        );
@@ -446,7 +452,8 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
 };
 
 /* A chain with one of its names or literals in a projector or a probe. The
-   trigger is one token, as a gap inside it is no trigger. */
+   gap generator can also separate a fold from its parentheses or pad
+   either edge of its argument. */
 let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   open QCheck.Gen;
   let is_operand =
@@ -454,9 +461,12 @@ let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   let* tokens = gen_chain;
   let* mark =
     oneof_list([
-      t => "^^fold(" ++ t ++ ")",
-      t => "^^probe(" ++ t ++ ")",
-      t => "^^probe(" ++ t ++ " :: " ++ t ++ ")",
+      t => ["^^fold(" ++ t ++ ")"],
+      t => ["^^fold", "(" ++ t ++ ")"],
+      t => ["^^fold(", t ++ ")"],
+      t => ["^^fold(" ++ t, ")"],
+      t => ["^^probe(" ++ t ++ ")"],
+      t => ["^^probe(" ++ t ++ " :: " ++ t ++ ")"],
     ]);
   switch (
     List.filter_mapi(tokens, ~f=(i, t) => is_operand(t) ? Some(i) : None)
@@ -464,7 +474,7 @@ let gen_marked_chain: QCheck.Gen.t(list(string)) = {
   | [] => pure(tokens)
   | places =>
     let+ place = oneof_list(places);
-    List.mapi(tokens, ~f=(i, t) => i == place ? mark(t) : t);
+    List.concat_mapi(tokens, ~f=(i, t) => i == place ? mark(t) : [t]);
   };
 };
 
@@ -553,6 +563,26 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "a gap separates a trigger from its parentheses or pads its argument",
+    [
+      "^^fold(y )",
+      "x + ^^fold(y )",
+      "^^fold( y)",
+      "^^fold (y)",
+      "^^fold(y#comment#)",
+      "^^fold(#comment#y)",
+      "^^fold(y\n)",
+      "^^slider(1\t)",
+      "^^sliderf(1.0  )",
+      "^^check(true #comment# )",
+      "^^fold(f(y) )",
+      "^^fold(^^fold(y ))",
+      "fun ^^fold(x ) -> x",
+      "x : ^^fold(Int )",
+      "^^probe (y)",
+    ],
+  ),
   (
     "literals outside a call cannot form a tuple type",
     ["x:(1,2)", "x:(a=1,B)", "x:[Int,2]", "x@<A,2>"],
@@ -846,6 +876,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "only gaps at the edges of a projector argument prevent expansion",
+    ["^^fold(y)", "^^slider(1)", "^^fold((y ))", "^^fold(x #c# + y)"],
+  ),
   (
     "a call in a type path can take a nested tuple of literals",
     ["x:F((1,2),3).T", "x:F(A,(a=1,b=B.x)).T"],
