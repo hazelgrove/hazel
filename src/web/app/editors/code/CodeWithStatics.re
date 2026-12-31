@@ -266,6 +266,29 @@ module Update = {
 };
 
 module View = {
+  /* A result, pending decoration or projector update need not redraw
+     the underlying text. The weak key lets old segments go on edit.
+     Keep only one rendering per segment, without handlers or overlays. */
+  module Text =
+    Stdlib.Ephemeron.K1.Make({
+      type t = Segment.t;
+      let equal = phys_equal;
+      let hash = Stdlib.Hashtbl.hash;
+    });
+  type rendering = {
+    metrics: FontMetrics.t,
+    positions: Measured.t,
+    terms: TermData.t,
+    buffer: list(Id.t),
+    shapes: ProjectorCore.Shape.Map.t,
+    rows: Id.Map.t(int),
+    info: Language.Statics.Map.t,
+    icons: bool,
+    implicit: bool,
+    node: Node.t,
+  };
+  let text: Text.t(rendering) = Text.create(4);
+
   // There are no events for a read-only editor
   type event;
 
@@ -301,17 +324,57 @@ module View = {
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
-    let code_text_view =
-      CodeViewable.view(
-        ~globals,
-        ~measured,
-        ~term_data,
-        ~buffer_ids=Selection.is_buffer(z.selection) ? selection_ids : [],
-        ~shape_map,
-        ~refractor_rows,
-        ~refine_sort,
-        segment,
-      );
+    let buffer_ids = Selection.is_buffer(z.selection) ? selection_ids : [];
+    let globals: Globals.t = globals;
+    let code_text_view = {
+      let settings = globals.settings;
+      let font = globals.font_metrics;
+      let icons = settings.secondary_icons;
+      let implicit = settings.core.show_implicit_quantifiers;
+      switch (Text.find_opt(text, segment)) {
+      | Some(old)
+          when
+            phys_equal(measured, old.positions)
+            && phys_equal(term_data, old.terms)
+            && phys_equal(buffer_ids, old.buffer)
+            && phys_equal(shape_map, old.shapes)
+            && phys_equal(refractor_rows, old.rows)
+            && phys_equal(info_map, old.info)
+            && phys_equal(font, old.metrics)
+            && icons == old.icons
+            && implicit == old.implicit =>
+        old.node
+      | _ =>
+        let node =
+          CodeViewable.view(
+            ~globals,
+            ~measured,
+            ~term_data,
+            ~buffer_ids,
+            ~shape_map,
+            ~refractor_rows,
+            ~refine_sort,
+            segment,
+          );
+        Text.replace(
+          text,
+          segment,
+          {
+            positions: measured,
+            terms: term_data,
+            buffer: buffer_ids,
+            shapes: shape_map,
+            rows: refractor_rows,
+            info: info_map,
+            metrics: font,
+            icons,
+            implicit,
+            node,
+          },
+        );
+        node;
+      };
+    };
     /* shared by the error and warning arms */
     let completion = Arms.lazy_completion(z);
     let drawn = ids =>

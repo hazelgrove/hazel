@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { draw } from "./plant.mjs";
+
+const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
+function sample(attachment, change = s => s) {
+  const node = (id,depth,kind="Node") => ({id,depth,kind});
+  const scene = {
+    camera:{x:6,y:2,z:16,target:1}, ring:list([0,1,2].map(x => ({x,y:0,z:x%2}))), seed:1,
+    origin:node("base",0,"Trunk base"),
+    strokes:list([
+      {edge:"B1", parent:"base", node:node("N1",1)},
+      {edge:"B2", parent:"N1", node:node("N2",2)},
+      {edge:"B32", parent:attachment === 7 ? "N1":"N2", node:node("N42",attachment === 7 ? 2:3,"Leaf")},
+      {edge:"B48", parent:"base", node:node("N51",-1,"Root tip")}
+    ])
+  };
+  return draw(change(scene), (event,{stroke, origin, seed}) => {
+    assert.equal(event,"Tessellate");
+    const end = {x:0,y:stroke.node.depth,z:0};
+    const row = p => list([0,1,2].map(x => ({point:{...p,x},shade:1})));
+    const surface = {paint:{c:"RGB",v:0x625342}, wrap:true, rows:list([row(origin),row(end)])};
+    const cap = stroke.node.kind === "Leaf" ? list([{...surface, wrap:false}]) : null;
+    const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
+    const link = {kind:"Branch", glyph:{c:"BranchDiamond"}, upper, lower};
+    return {link, surface, points:list([origin,end]), cap, seed:seed+1};
+  });
+}
+
+test("mesh ranges identify only their owner's triangles", () => {
+  const {graph,connections,caps} = sample(14);
+  assert.deepEqual(graph.get("N42").surface,{start:0,count:caps.index.count});
+  assert.equal(graph.get("N51").surface,undefined);
+  for (const mesh of [connections,caps]) {
+    for (const attr of Object.values(mesh.attributes)) assert.ok(attr.array.every(Number.isFinite));
+    assert.ok(mesh.index.array.every(i => i < mesh.attributes.position.count));
+    assert.equal(mesh.userData.targets.length,mesh.index.count/3);
+  }
+  assert.equal(connections.index.count,4*3*6);
+  assert.equal(caps.index.count,2*6);
+  assert.ok(caps.userData.targets.every(id=>id==="N42"));
+  assert.equal(connections.userData.targets[0],"B1");
+  assert.equal(connections.userData.targets.at(-1),"B48");
+});
+
+test("invalid scene inputs are rejected", () => {
+  assert.throws(() => sample(14, s => ({...s,ring:Infinity})));
+  assert.throws(() => sample(14, s => ({...s,origin:{...s.origin,id:"N1"}})));
+  assert.throws(() => sample(14, s => ({...s,strokes:s.strokes.t})));
+  assert.throws(() => sample(14, s => {s.strokes.t=s.strokes;return s;}));
+});
+
+test("reattachment preserves both cursor identities and changes adjacency", () => {
+  const before = sample(7).graph;
+  const after = sample(14).graph;
+  assert.equal(before.get("B32").down[0].id, "N1");
+  assert.equal(after.get("B32").down[0].id, "N2");
+  for (const graph of [before, after]) {
+    assert.equal(graph.get("B32").up[0], graph.get("N42"));
+    assert.equal(graph.get("N42").kind, "Leaf");
+    assert.equal(graph.get("N51").kind, "Root tip");
+    for (const item of graph.values()) {
+      for (const neighbor of item.up) assert.ok(neighbor.down.includes(item));
+      for (const neighbor of item.down) assert.ok(neighbor.up.includes(item));
+    }
+  }
+});
+
+test("path to the base alternates branches and joints at signed depths", () => {
+  const { graph } = sample(14);
+  const path = id => {
+    const ids = [];
+    for (let item = graph.get(id); item; item = item.towardBase) ids.push(item.id);
+    return ids;
+  };
+  assert.deepEqual(path("N42"), ["N42","B32","N2","B2","N1","B1","base"]);
+  assert.deepEqual(path("B48"), ["B48","base"]);
+  assert.deepEqual(path("N51"), ["N51","B48","base"]);
+  assert.deepEqual(["N42","N2","N1","base","N51"].map(id => graph.get(id).depth), [3,2,1,0,-1]);
+});

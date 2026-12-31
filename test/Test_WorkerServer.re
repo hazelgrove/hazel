@@ -210,6 +210,42 @@ let supersede_value = (): WorkerServer.Request.value => {
   foreign: [],
 };
 
+let test_foreign_refresh = () =>
+  test_case(
+    "Marshal keeps each store and program across refreshes",
+    `Quick,
+    () => {
+      module Wire = WorkerServer.MarshalEncoding;
+      let base = supersede_value();
+      let send = (request_id, expr, store) => {
+        let value = {
+          ...base,
+          expr,
+          foreign: [("rpm", store)],
+        };
+        let request =
+          WorkerServer.ClientMessage.Evaluate({
+            request_id,
+            batch: [("tree", value)],
+          });
+        let encoded = structured_clone(Wire.encode_request(request));
+        () =>
+          check(
+            string,
+            "self-contained request",
+            WorkerServer.ClientMessage.show(request),
+            WorkerServer.ClientMessage.show(Wire.decode_request(encoded)),
+          );
+      };
+      let first = send(1, base.expr, parse("2"));
+      let next = send(2, base.expr, parse("3"));
+      let edit = send(3, parse("4"), parse("3"));
+      edit();
+      next();
+      first();
+    },
+  );
+
 let logging_callbacks =
     (log: ref(list((string, string, string))), caller)
     : Web.WorkerClient.callbacks => {
@@ -599,6 +635,7 @@ let tests = [
   (
     "WorkerServer encodings",
     [
+      test_foreign_refresh(),
       test_marshal_depth_proof(),
       test_eval_time_round_trips(),
       test_span_yojson(),

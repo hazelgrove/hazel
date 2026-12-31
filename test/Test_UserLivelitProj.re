@@ -1622,7 +1622,164 @@ let jit_tests = {
     | None => fail("expected a defined livelit")
     };
   };
+  module P = Test_Evaluator_Prelude;
+  let game = update =>
+    def(
+      ~name="game",
+      ~model="ForeignRef",
+      ~init="foreign_new(1)",
+      ~update,
+      ~view=
+        "fun m -> Bind((foreign_get(m), fun n -> Pure(Text(string_of_int(n)))))",
+      ~expand="fun _ -> 0",
+      {|^^livelit(^game(ForeignRef(("jit-game", 1))))|},
+    );
+  let with_game =
+      (~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)", run) => {
+    let program = game(update);
+    let v = compile_definition(program, "game");
+    let saved = ForeignStore.snapshot();
+    Stdlib.Fun.protect(
+      ~finally=() => ForeignStore.replace_all(saved),
+      () => {
+        ForeignStore.set("jit-game", IdTagged.FreshGrammar.Exp.int(5));
+        run(
+          v,
+          UserLivelitEval.foreign_ref(
+            "jit-game",
+            IdTagged.FreshGrammar.Exp.int(1),
+          ),
+        );
+      },
+    );
+  };
   [
+    test_case(
+      "a click that only modifies foreign data sends no syntax edit",
+      `Quick,
+      () =>
+      with_game((_, _) => {
+        let src =
+          def(
+            ~name="speed",
+            ~model="ForeignRef",
+            ~init="foreign_new(1)",
+            ~update="fun m -> fun a -> foreign_modify(m, fun n -> n + a)",
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("faster")]))|},
+            ~expand="fun _ -> 0",
+            {|^^livelit(^speed(ForeignRef(("jit-game", 1))))|},
+          );
+        check(list(string), "no SetSyntax or SetTerm", [], click(src));
+        check(
+          option(P.dhexp_typ),
+          "stored value incremented",
+          Some(an_int(6)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case(
+      "compiled foreign_modify returns the ref and changes the store",
+      `Quick,
+      () =>
+      with_game((v, model) => {
+        let answer =
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+          |> require_ok;
+        check(P.dhexp_typ, "same ref", model, answer);
+        check(
+          option(P.dhexp_typ),
+          "stored 5 + 4",
+          Some(IdTagged.FreshGrammar.Exp.int(9)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
+    test_case("compiled foreign_get draws the stored value", `Quick, () =>
+      with_game((v, model) => {
+        let js =
+          switch (
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_view_why(v, model)
+            )
+          ) {
+          | Ok(js) => js
+          | Error(Model(why) | Call(why)) => fail(why)
+          };
+        let cmd = HazelJitValue.answer_of(v, js) |> require_ok;
+        let html = UserLivelitEval.view_of_command(cmd) |> require_ok;
+        check(
+          P.testable_exp(~ignore_constructor_types=true, ()),
+          "stored value",
+          P.parse_and_evaluate("Text(\"5\")"),
+          html,
+        );
+      })
+    ),
+    test_case(
+      "compiled foreign writes are visible within the update", `Quick, () =>
+      with_game(
+        ~update=
+          "fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> foreign_modify(m, fun n -> n + a)))",
+        (v, model) => {
+          let answer =
+            HazelJitValue.with_budget(() =>
+              HazelJitValue.call_update(
+                v,
+                model,
+                IdTagged.FreshGrammar.Exp.int(4),
+              )
+            )
+            |> require_ok;
+          check(P.dhexp_typ, "same ref", model, answer);
+          check(
+            option(P.dhexp_typ),
+            "stored 9 + 4",
+            Some(IdTagged.FreshGrammar.Exp.int(13)),
+            ForeignStore.find("jit-game"),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a compiled update failing after a foreign write rolls back", `Quick, () =>
+      with_game(
+        ~update="fun m -> fun a -> Bind((foreign_set((m, 9)), fun u -> 5))",
+        (v, model) => {
+        let before = ForeignStore.version^;
+        switch (
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(
+              v,
+              model,
+              IdTagged.FreshGrammar.Exp.int(4),
+            )
+          )
+        ) {
+        | Error(why) =>
+          check(
+            string,
+            "bad continuation",
+            "expected a command with a payload",
+            why,
+          )
+        | Ok(_) => fail("the update answered")
+        };
+        check(int, "no write", before, ForeignStore.version^);
+        check(
+          option(P.dhexp_typ),
+          "unchanged",
+          Some(IdTagged.FreshGrammar.Exp.int(5)),
+          ForeignStore.find("jit-game"),
+        );
+      })
+    ),
     test_case(
       "compiled counter constructs Pure and updates without fallback",
       `Quick,
@@ -1644,6 +1801,29 @@ let jit_tests = {
           | _ => fail("expected Int")
           };
         });
+      },
+    ),
+    test_case(
+      "the JS monad's pure returns the compiled model",
+      `Quick,
+      () => {
+        let program =
+          def(
+            ~name="step",
+            ~init="pure(0)",
+            ~update="fun m -> fun a -> pure(m + a)",
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("step")]))|},
+            "^^livelit(^step(3))",
+          );
+        let v = compile_definition(program, "step");
+        let result =
+          HazelJitValue.with_budget(() =>
+            HazelJitValue.call_update(v, an_int(3), an_int(1))
+          );
+        switch (Exp.term_of(require_ok(result))) {
+        | Atom(Int(n)) => check(string, "model", "4", Bigint.to_string(n))
+        | _ => fail("expected Int")
+        };
       },
     ),
     test_case(
@@ -2449,6 +2629,36 @@ let tests = (
   @ write_tests
   @ error_tests
   @ shape_tests
+  @ [
+    test_case(
+      "explicit block dimensions leave room for a board",
+      `Quick,
+      () => {
+        let board = (w, h) =>
+          shape(
+            def(
+              ~name="board",
+              ~view=
+                Printf.sprintf(
+                  {|fun m -> Pure(Div([Width("%s"), Height("%s")], [Text("board")]))|},
+                  w,
+                  h,
+                ),
+              "^^livelit(^board(1))",
+            ),
+          );
+        let box = board("72ch", "27lh");
+        check(int, "columns", 72, box.horizontal);
+        check(int, "lines", 27, rows(box));
+        check(
+          int,
+          "unrelated dimensions remain inline",
+          1,
+          rows(board("100%", "50px")),
+        );
+      },
+    ),
+  ]
   @ key_tests
   @ init_tests
   @ cache_tests

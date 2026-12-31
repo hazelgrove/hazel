@@ -341,8 +341,11 @@ module M: Projector = {
     };
   /* The compiled view's command on a model, carried back as Hazel and
      walked to its HTML */
+  /* A mounted surface can reinstall its callback when the compiled
+     definition changes, including an undo that reuses a cached definition. */
+  let revisions = Stdlib.Hashtbl.create(8);
   let compiled_view_html =
-      (closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
+      (~use, closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(why) =>
       jit_warn("a livelit's view runs on the interpreter: " ++ why);
@@ -365,6 +368,11 @@ module M: Projector = {
       | Ok(js) =>
         switch (HazelJitValue.answer_of(v, js)) {
         | Ok(cmd) =>
+          UserLivelitEval.remember(
+            revisions,
+            use,
+            HazelJitValue.revision(v),
+          );
           HazelJitValue.count("view compiled");
           Some(
             UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
@@ -394,20 +402,21 @@ module M: Projector = {
         when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
     | Some(_)
     | None =>
-      let html = compiled_view_html(closed, model);
+      let html = compiled_view_html(~use, closed, model);
       UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
       html;
     };
-  /* The compiled update on a model and an action, when it answers
-     Pure(new model): the new model, with no effects */
+  /* A compiled update stages foreign writes until the editor accepts the model.
+     Unsupported commands fall back before anything is committed. */
   let compiled_update =
-      (closed: Exp.t, model: Exp.t, action: Exp.t): option(Exp.t) =>
+      (closed: Exp.t, model: Exp.t, action: Exp.t)
+      : option((Exp.t, unit => unit)) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(_) => None
     | Ok(v) =>
       switch (
         HazelJitValue.with_budget(() =>
-          HazelJitValue.call_update(v, model, action)
+          HazelJitValue.prepare_update(v, model, action)
         )
       ) {
       | Ok(m) =>
@@ -559,7 +568,9 @@ module M: Projector = {
               model,
             )
           ) {
-          | Ok(_) =>
+          | Ok((_, _, html)) =>
+            let size =
+              Option.value(HazelDOM.block_size(html), ~default=size);
             switch (failure) {
             | None => size
             | Some(reason) =>
@@ -574,7 +585,7 @@ module M: Projector = {
                 horizontal: max(size.horizontal, message.horizontal),
                 vertical: Block(rows(size) + rows(message) - 1),
               };
-            }
+            };
           | Error(err) => error_shape(err)
           }
         }
@@ -773,7 +784,14 @@ module M: Projector = {
                      };
                    switch (
                      switch (compiled) {
-                     | Some(new_model) => finish((new_model, []))
+                     | Some((new_model, commit)) =>
+                       Result.map(
+                         finish((new_model, [])),
+                         ~f=publish => {
+                           commit();
+                           publish;
+                         },
+                       )
                      | None =>
                        UserLivelitEval.update_with(
                          ~finish,
@@ -812,6 +830,11 @@ module M: Projector = {
               ~attrs=[
                 Attr.class_(cls),
                 Attr.id(Id.cls(info.id)),
+                switch (Stdlib.Hashtbl.find_opt(revisions, info.id)) {
+                | Some(n) =>
+                  Attr.create("data-livelit-revision", Int.to_string(n))
+                | None => Attr.empty
+                },
                 HazelDOM.keep_keys,
               ],
               [node],

@@ -12,7 +12,7 @@ open Poly;
    is read by the type expected where it sits. The types come from the compiled term (HazelJit.compiled): each
    constructor's type as elaboration gave it, so a constructor's argument is read at its argument's type, and the term's
    type aliases, so a type that names another is seen through. Where no type is known (Unknown, a type variable), a whole
-   number is an Int and any other a Float. A JS function in the answer (an event handler that takes a payload, say, or a
+   number is an Int and any other a Float. Foreign writes instead reject an untyped whole number. A JS function in the answer (an event handler that takes a payload, say, or a
    ViewCmd's continuation) comes back as a Hazel closure when the compiled code made it: each compiled function carries
    the index of its Hazel function and the values it captured ($R.fn), and comes back as that function closed over those
    values. A recursive one, or one hazel-jit did not make, is Unsupported, and the view runs on the interpreter. */
@@ -265,7 +265,14 @@ let whole = (f: float): Bigint.t =>
 /* ~seen: the functions being carried back, outermost first: one met again inside itself is a recursive function (or
    one that captures itself through another), which a Hazel closure cannot hold as a plain value */
 let rec of_js =
-        (~seen=[], ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
+        (
+          ~foreign=false,
+          ~seen=[],
+          ts: types,
+          ty: option(Typ.t),
+          v: Js.Unsafe.any,
+        )
+        : Exp.t => {
   let ty = Option.bind(ty, ~f=shape(ts, 0));
   switch (typeof(v)) {
   | "number" =>
@@ -277,6 +284,8 @@ let rec of_js =
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
     /* Reconstructed handlers have no type metadata for captures.
        Guessing Int for a whole Float changes how the handler evaluates. */
+    | _ when foreign && Float.is_integer(f) =>
+      unsupported("foreign number needs its Hazel type")
     | _ when !List.is_empty(seen) && Float.is_integer(f) =>
       unsupported("a captured whole number with no numeric type")
     | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
@@ -292,6 +301,10 @@ let rec of_js =
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Atom(Nat)) => G.Exp.nat(n)
     | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
+    | Some(Atom(Int)) => G.Exp.big_int(n)
+    /* Int and Nat share the JS BigInt representation. Without a recognized
+       expected type, only the interpreter can recover which one to store. */
+    | _ when foreign => unsupported("foreign number needs its Hazel type")
     | _ => G.Exp.big_int(n)
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
@@ -314,7 +327,13 @@ let rec of_js =
           : List.mapi(names, ~f=(i, x) =>
               (
                 x,
-                of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
+                of_js(
+                  ~foreign,
+                  ~seen=[v, ...seen],
+                  ts,
+                  None,
+                  Js.Unsafe.get(caps, i),
+                ),
               )
             );
       /* Compiled code reads globals through the runtime. The handler
@@ -332,7 +351,7 @@ let rec of_js =
       | _ => unknown_elt()
       };
     G.Exp.list_lit(~ty=elt, []);
-  | "object" when is_array(v) => of_tuple(~seen, ts, ty, v)
+  | "object" when is_array(v) => of_tuple(~foreign, ~seen, ts, ty, v)
   | "object" when has(v, "c") =>
     let name = Js.to_string(Js.Unsafe.coerce(get(v, "c")));
     let t = Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name));
@@ -346,7 +365,7 @@ let rec of_js =
       G.Exp.ap(
         Forward,
         G.Exp.constructor(name, ann),
-        of_js(~seen, ts, arg_ty, get(v, "v")),
+        of_js(~foreign, ~seen, ts, arg_ty, get(v, "v")),
       );
     } else {
       G.Exp.constructor(name, ann);
@@ -360,7 +379,10 @@ let rec of_js =
     let rec walk = (v, acc) =>
       is_null(v)
         ? List.rev(acc)
-        : walk(get(v, "t"), [of_js(~seen, ts, elt, get(v, "h")), ...acc]);
+        : walk(
+            get(v, "t"),
+            [of_js(~foreign, ~seen, ts, elt, get(v, "h")), ...acc],
+          );
     G.Exp.list_lit(
       ~ty=Option.value_or_thunk(elt, ~default=unknown_elt),
       walk(v, []),
@@ -370,7 +392,8 @@ let rec of_js =
 }
 /* A JS array as a tuple: by the expected product type, its labels and each component's type; with none, the labels the
    array keeps by index ($l) */
-and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
+and of_tuple =
+    (~foreign, ~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t => {
   let n =
     int_of_float(Js.float_of_number(Js.Unsafe.coerce(get(v, "length"))));
   let at = i => Js.Unsafe.get(v, i);
@@ -406,7 +429,7 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
     List.mapi(
       fields,
       ~f=(i, (l, t)) => {
-        let e = of_js(~seen, ts, t, at(i));
+        let e = of_js(~foreign, ~seen, ts, t, at(i));
         switch (l) {
         | Some(l) => G.Exp.labeled(l, e)
         | None => Grammar.Unlabeled(e)
@@ -446,7 +469,11 @@ let diff_js: Lazy.t(Js.Unsafe.any) =
   if (Array.isArray(a)) {
     if (!Array.isArray(b) || a.length !== b.length) return {n: b};
     var ch = [];
-    for (var i = 0; i < a.length; i++) { var d = diff(a[i], b[i]); if (d !== null) ch.push([i, d]); }
+    for (var i = 0; i < a.length; i++) {
+      if ((a.$l ? a.$l[i] : null) !== (b.$l ? b.$l[i] : null)) return {n: b};
+      var d = diff(a[i], b[i]);
+      if (d !== null) ch.push([i, d]);
+    }
     return ch.length ? {t: ch} : null;
   }
   if (Object.hasOwn(a, "c")) {
@@ -617,6 +644,7 @@ let message = (exn: exn): string =>
 /* A livelit's view, compiled: the definition (its elaborated module) compiled once and run, its view member kept, with
    the types the way back reads by */
 type view = {
+  revision: int,
   fn: Js.Unsafe.any,
   /* the definition's module, compiled: its other members (update, ^ticket(715)) */
   members: Js.Unsafe.any,
@@ -631,6 +659,9 @@ let now = (): float =>
       [||],
     ),
   );
+
+let serial = ref(0);
+let revision = (view: view) => view.revision;
 
 let compile_view =
     (~env: Environment.t(Exp.t), def: Exp.t): result(view, string) => {
@@ -663,6 +694,10 @@ let compile_view =
       } else {
         Ok({
           fn,
+          revision: {
+            incr(serial);
+            serial^;
+          },
           members: m,
           types: types_of(~env, c),
         });
@@ -691,6 +726,93 @@ let give_up = (def: Exp.t, why: string): unit =>
       same_def(d, def) ? (d, Error(why)) : (d, r)
     );
 
+/* A compiled command owns its continuations. Run foreign reads and
+   writes in JS so an update's work stays compiled. Publish writes only
+   after the returned model has crossed the boundary successfully. */
+let command_tag = cmd =>
+  typeof(cmd) == "object"
+  && !is_null(cmd)
+  && has(cmd, "c")
+  && has(cmd, "v")
+  && typeof(get(cmd, "c")) == "string"
+    ? Js.to_string(Js.Unsafe.coerce(get(cmd, "c")))
+    : unsupported("expected a command with a payload");
+
+let pair = v =>
+  if (is_array(v) && int_of(get(v, "length")) == 2) {
+    (Js.Unsafe.get(v, 0), Js.Unsafe.get(v, 1));
+  } else {
+    unsupported("expected a pair in a foreign command");
+  };
+
+let foreign_parts = r => {
+  if (command_tag(r) != "ForeignRef") {
+    unsupported("expected a ForeignRef");
+  };
+  let (id, init) = pair(get(r, "v"));
+  if (typeof(id) != "string") {
+    unsupported("expected a foreign id");
+  };
+  (Js.to_string(Js.Unsafe.coerce(id)), init);
+};
+
+let run_commands = (~writes, original) => {
+  let read = (id, init) =>
+    switch (Option.bind(writes, ~f=t => Stdlib.Hashtbl.find_opt(t, id))) {
+    | Some((_, value)) => value
+    | None =>
+      switch (ForeignStore.find(id)) {
+      | Some(old) => to_js(old)
+      | None => init
+      }
+    };
+  let rec walk = (~modifier=None, cmd, waiting) => {
+    let tag = command_tag(cmd);
+    let payload = get(cmd, "v");
+    switch (tag) {
+    | "%Pure" when Option.is_some(writes) =>
+      switch (waiting) {
+      | [] => cmd
+      | _ => unsupported("a JS computation inside Bind")
+      }
+    | "Pure" =>
+      switch (waiting) {
+      | [] => cmd
+      | [k, ...more] => resume(k, payload, more)
+      }
+    | "Bind" =>
+      let (first, k) = pair(payload);
+      walk(first, [k, ...waiting]);
+    | "GetForeign" =>
+      let (r, k) = pair(payload);
+      let (id, init) = foreign_parts(r);
+      let modifier =
+        has(cmd, "$modifier") ? Some(get(cmd, "$modifier")) : None;
+      resume(~modifier, k, read(id, init), waiting);
+    | "SetForeign" =>
+      let (args, k) = pair(payload);
+      let (r, value) = pair(args);
+      let (id, _) = foreign_parts(r);
+      switch (writes) {
+      | None => unsupported("a view cannot write foreign data")
+      | Some(t) =>
+        Stdlib.Hashtbl.replace(t, id, (modifier, value));
+        resume(k, inject(Js.array([||])), waiting);
+      };
+    /* A view may require editor handlers for splices. In that case
+       give the original command to the existing reader. No writes
+       have occurred, since a view can only read. */
+    | _ when Option.is_none(writes) => original
+    | _ => unsupported("unsupported compiled command " ++ tag)
+    };
+  }
+  and resume = (~modifier=None, k, value, waiting) =>
+    typeof(k) == "function"
+      ? walk(~modifier, Js.Unsafe.fun_call(k, [|value|]), waiting)
+      : unsupported("expected a command continuation");
+  walk(original, []);
+};
+
 /* (^ticket(714)) The two halves of run_view, apart: the compiled view called on the model, its answer left in JS (to draw
    straight from: HazelJitDOM); and that answer carried back as a Hazel value, when something asks for one */
 /* Why a compiled view did not run: its model could not be carried into JS (Model: that model's fault, and a later one
@@ -707,7 +829,12 @@ let call_view_why =
   | exception (HazelJit.Unsupported(why)) => Error(Model(why))
   | exception exn => Error(Model(message(exn)))
   | m =>
-    switch (Js.Unsafe.fun_call(v.fn, [|m|])) {
+    switch (
+      {
+        let cmd = Js.Unsafe.fun_call(v.fn, [|m|]);
+        run_commands(~writes=None, cmd);
+      }
+    ) {
     | js => Ok(js)
     | exception (HazelJit.Unsupported(why)) => Error(Call(why))
     | exception exn => Error(Call(message(exn)))
@@ -720,12 +847,40 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
-/* (^ticket(715), ^report(45)'s next step 2) The definition's update, compiled, on a model and an action: when it answers
-   Pure(new model), the new model carried back as a diff against the model it was given (patch: every part it did not
-   change is that model's own, the same Hazel value), read by the definition's Model type when it names one. Any other
-   command, or a diff that does not fit, is Error: the caller runs the update on the interpreter, as before. */
-let call_update =
-    (v: view, model: Exp.t, action: Exp.t): result(Exp.t, string) => {
+/* A replacement can change type even when the JS value is identical.
+   For foreign_modify use the callback's result annotation or a known
+   arithmetic result. Without evidence, of_js rejects ambiguous numbers. */
+let modifier_result = (ts: types, f) => {
+  let rec result = e =>
+    switch (Exp.term_of(e)) {
+    | Parens(inner) => result(inner)
+    | Asc(_, ty) => Some(ty)
+    | Atom(Int(_))
+    | BinOp(Int(Plus | Minus | Times | Divide | Power), _, _) =>
+      Some(G.Typ.int())
+    | Atom(Float(_))
+    | BinOp(Float(Plus | Minus | Times | Divide | Power), _, _) =>
+      Some(G.Typ.float())
+    /* Other expressions need their own type evidence. */
+    | _ => None
+    };
+  if (typeof(f) != "function" || !has(f, "$k")) {
+    None;
+  } else {
+    switch (Stdlib.Hashtbl.find_opt(ts.funs, int_of(get(f, "$k")))) {
+    | Some(({ term: Fun(_, body, _, _), _ }, _)) => result(body)
+    /* Only a known Hazel function provides a body to inspect. */
+    | Some(_)
+    | None => None
+    };
+  };
+};
+
+/* Returning a model still leaves the editor free to reject its syntax.
+   Hand the caller the writes to commit only after that check. */
+let prepare_update =
+    (v: view, model: Exp.t, action: Exp.t)
+    : result((Exp.t, unit => unit), string) => {
   let update = get(v.members, "update");
   if (typeof(update) != "function") {
     Error("the definition has no update member");
@@ -743,26 +898,41 @@ let call_update =
             Js.Unsafe.fun_call(update, [|before|]),
             [|to_js(action)|],
           );
-        if (typeof(cmd) == "object"
-            && !is_null(cmd)
-            && has(cmd, "c")
-            && Js.to_string(Js.Unsafe.coerce(get(cmd, "c"))) == "Pure"
-            && has(cmd, "v")) {
-          let ty =
-            Option.map(
-              Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
-              ~f=(t: Typ.t) =>
-              t
-            );
-          patch(v.types, ty, model, diff(before, get(cmd, "v")));
-        } else {
-          /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
-             update then runs on the interpreter, whose runner walks them
-             (UserLivelitEval.walk) */
-          unsupported(
-            "an update command other than Pure",
+        let pending = Stdlib.Hashtbl.create(4);
+        let staged =
+          List.mem(
+            ["%Bind", "%Call", "%Host"],
+            command_tag(cmd),
+            ~equal=String.equal,
           );
-        };
+        let answer =
+          staged
+            ? Js.Unsafe.meth_call(Lazy.force(runtime), "stageJS", [|cmd|])
+            : run_commands(~writes=Some(pending), cmd);
+        let ty = Stdlib.Hashtbl.find_opt(v.types.aliases, "Model");
+        let result =
+          patch(v.types, ty, model, diff(before, get(answer, "v")));
+        let converted =
+          Stdlib.Hashtbl.fold(
+            (id, (modifier, value), acc) => {
+              let ty = Option.bind(modifier, ~f=modifier_result(v.types));
+              let updated = of_js(~foreign=true, v.types, ty, value);
+              [(id, updated), ...acc];
+            },
+            pending,
+            [],
+          );
+        (
+          result,
+          () => {
+            if (staged) {
+              ignore(Js.Unsafe.meth_call(answer, "commit", [||]));
+            };
+            List.iter(converted, ~f=((id, value)) =>
+              ForeignStore.set(id, value)
+            );
+          },
+        );
       }
     ) {
     | m => Ok(m)
@@ -774,6 +944,15 @@ let call_update =
 
 /* (^ticket(763)) a compiled view's budget on the main thread: 50 ms (three frames), or 50 million calls; one past the
    budget stops, and the view is drawn through Hazel instead */
+let call_update = (v, model, action) =>
+  Result.map(
+    prepare_update(v, model, action),
+    ~f=((result, commit)) => {
+      commit();
+      result;
+    },
+  );
+
 let main_thread_ms = 50.;
 let main_thread_fuel = 50_000_000;
 /* f () with that budget on the compiled code's runtime, taken off after, whatever happens */

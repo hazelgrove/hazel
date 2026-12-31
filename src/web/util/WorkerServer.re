@@ -162,18 +162,71 @@ module DirectEncoding: ENCODING = {
 /* jsoo Marshal (iterative → depth-safe) to a flat string clone copies without
  * recursing. The active encoding and the #2368 fix. */
 module MarshalEncoding: ENCODING = {
-  type request = string;
+  type request =
+    | Whole(string)
+    | Refresh(string, string);
   type response = string;
+  /* A foreign write changes the store, not the slide. Reuse the encoded
+     program while both immutable inputs are identical. Every message
+     remains self-contained, including after a worker restart. */
+  module E = Stdlib.Ephemeron.K1;
+  let last = ref(None);
+  let program = (expr, info) =>
+    switch (Option.bind(last^, ~f=e => E.query(e, info))) {
+    | Some((old, bytes)) when phys_equal(old, expr) => bytes
+    | _ =>
+      let bytes = Marshal.to_string((expr, info), []);
+      last := Some(E.make(info, (expr, bytes)));
+      bytes;
+    };
   let encode_request = (req: ClientMessage.t): request =>
-    Marshal.to_string(req, []);
+    switch (req) {
+    | Evaluate({
+        request_id,
+        batch: [(key, { expr, eval_info_map, prev, foreign })],
+      })
+        when
+          phys_equal(prev, Language.IncrEval.empty)
+          && !List.is_empty(foreign) =>
+      Refresh(
+        program(expr, eval_info_map),
+        Marshal.to_string((request_id, key, foreign), []),
+      )
+    | _ => Whole(Marshal.to_string(req, []))
+    };
   let decode_request = (w: request): ClientMessage.t =>
-    Marshal.from_string(w, 0);
+    switch (w) {
+    | Whole(bytes) => Marshal.from_string(bytes, 0)
+    | Refresh(bytes, update) =>
+      let (expr, eval_info_map) = Marshal.from_string(bytes, 0);
+      let (request_id, key, foreign) = Marshal.from_string(update, 0);
+      Evaluate({
+        request_id,
+        batch: [
+          (
+            key,
+            {
+              expr,
+              eval_info_map,
+              prev: Language.IncrEval.empty,
+              foreign,
+            },
+          ),
+        ],
+      });
+    };
   let encode_response = (resp: ServerMessage.t): response =>
     Marshal.to_string(resp, []);
   let decode_response = (w: response): ServerMessage.t =>
     Marshal.from_string(w, 0);
   let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    Core.Byte_units.of_bytes_int(
+      switch (w) {
+      | Whole(bytes) => String.length(bytes)
+      | Refresh(bytes, update) =>
+        String.length(bytes) + String.length(update)
+      },
+    );
   let size_response = (w: response) =>
     Core.Byte_units.of_bytes_int(String.length(w));
 };
@@ -470,12 +523,17 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
-      );
+      /* The final Result carries the complete state and immediately
+         replaces any stream in EvalResult. Send a partial update only
+         if other items still have to run before we can post Result. */
+      if (!List.is_empty(running.remaining)) {
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          running.evaluation,
+        );
+      };
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
       flush_stream_update(model, running.request_id, running.key, evaluation);

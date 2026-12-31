@@ -530,7 +530,14 @@ let integrate_share =
   switch (JsUtil.QueryParams.get_param("share")) {
   | None => model
   | Some(data) =>
-    let shared_text = data |> StringUtil.decompress;
+    /* Long slides can exceed the request-line limit. With an empty share
+       parameter, accept the encoded source in the browser-only fragment. */
+    let shared_text =
+      String.is_empty(data)
+        ? JsUtil.Fragment.get_current()
+          |> Option.bind(~f=String.chop_prefix(~prefix="source="))
+          |> Option.value(~default=data)
+        : StringUtil.decompress(data);
     /* zipper: "" = the intentional text path (share links carry only
        text); a non-empty sentinel would take the sexp arm and print the
        stale-serialization warning on every share-link load */
