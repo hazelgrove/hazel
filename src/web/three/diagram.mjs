@@ -3,7 +3,7 @@
 function layout(focus, up, down, ask) {
   const visible = new Map([[focus.id, focus]]);
   function fan(node, side, depth) {
-    if (!depth) return null;
+    if (depth <= 0) return null;
     return node[side].reduceRight((t, child) => {
       visible.set(child.id, child);
       const children = fan(child, side, depth-1);
@@ -18,14 +18,14 @@ function layout(focus, up, down, ask) {
   const positions = ask("Arrange", {id:focus.id, above, below, up:spec.above, down:spec.below});
   const items = [], links = [], placed = new Map();
   for (let p = positions; p; p = p.t) {
-    const {id, parent, side, x, y, size, span} = p.h;
+    const {id, parent, branch, side, x, y, size, span} = p.h;
     const object = visible.get(id);
     if (!object || placed.has(id) || ![x,y,size,span].every(Number.isFinite)) throw Error("Invalid glyph");
     const item = {object, x, y, size, span, side, children:[]};
     if (parent) {
       const above = placed.get(parent);
       above.children.push(item);
-      links.push([above, item]);
+      links.push([above, item, branch === id ? item : placed.get(branch)]);
     }
     placed.set(id, item);
     items.push(item);
@@ -38,6 +38,31 @@ function svg(tag, props, parent) {
   for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
   parent.append(el);
   return el;
+}
+
+function paint(role) {
+  if (role === "transparent" || role === "none") return role;
+  if (!/^[a-z]+$/.test(role)) throw Error("Invalid palette role");
+  return "var(--tree-" + role + ")";
+}
+
+function drawMark(parent, {c, v}) {
+  const rotate = "rotate(" + (v.angle ?? 0) + ")";
+  if (c === "Caption") {
+    svg("text", {x:v.x, y:v.y, transform:rotate, "text-anchor":v.anchor, fill:paint(v.color),
+      "font-size":v.size, "font-weight":v.weight}, parent).textContent = v.value;
+    return;
+  }
+  const {fill,stroke,width,interactive} = v.pen;
+  const style = {fill:paint(fill), stroke:paint(stroke), "stroke-width":width};
+  if (interactive) style.class = "glyph";
+  switch (c) {
+    case "Circle": return svg("circle", {...style, r:v.radius}, parent);
+    case "Rectangle": return svg("rect", {...style, x:v.x, y:v.y, width:v.width, height:v.height,
+      rx:v.corner, transform:rotate}, parent);
+    case "Ellipse": return svg("ellipse", {...style, rx:v.rx, ry:v.ry, transform:rotate}, parent);
+    default: throw Error("Unknown SVG primitive");
+  }
 }
 
 const pose = ({x,y,size,opacity = 1}) => ({x,y,size,opacity});
@@ -110,8 +135,8 @@ function motion(canvas, ask) {
       }
       for (const {a,b,stroke,hit} of lines) {
         const p = positions.get(a), q = positions.get(b);
-        const {mid,width,opacity} = ask("Connect", {upper:p, lower:q});
-        const d = `M${p.x},${p.y} C${p.x},${mid} ${q.x},${mid} ${q.x},${q.y}`;
+        const {start,first,second,finish,width,opacity} = ask("Connect", {upper:p, lower:q});
+        const d = `M${start.x},${start.y} C${first.x},${first.y} ${second.x},${second.y} ${finish.x},${finish.y}`;
         stroke.setAttribute("d", d);
         stroke.setAttribute("stroke-width", width);
         stroke.setAttribute("opacity", opacity);
@@ -147,6 +172,23 @@ export function diagram(root, select, preview, ask) {
     <footer></footer>`;
   root.append(panel);
   const canvas = panel.querySelector("svg");
+  // Delegate input once. Redrawing a large fan replaces hundreds of SVG elements.
+  const pick = target => {
+    const el = target?.closest?.("[data-id],[data-pick]");
+    return el && canvas.contains(el) ? el.dataset.id ?? el.dataset.pick : undefined;
+  };
+  function activate(event) {
+    const id = pick(event.target);
+    if (!id) return;
+    event.preventDefault();
+    event.stopPropagation();
+    panel.focus({preventScroll:true});
+    select(id);
+  }
+  canvas.addEventListener("click", activate);
+  canvas.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") activate(e); });
+  canvas.addEventListener("pointerover", e => { if (e.pointerType !== "touch") preview(pick(e.target)); });
+  canvas.addEventListener("pointerleave", () => preview());
   const transition = motion(canvas, ask);
   return (focus, up, down) => {
     const { items, links, spec } = layout(focus, up, down, ask);
@@ -161,68 +203,29 @@ export function diagram(root, select, preview, ask) {
     const base = items.find(i => i.object.depth === spec.baseline);
     const half = spec.width/2 - spec.inset;
     const ground = base && svg("path", { d:"M"+(-half)+" 0h"+2*half, stroke:"var(--tree-line)", "stroke-dasharray":spec.dash+" "+spec.gap }, canvas);
-    const paint = role => {
-      if (!/^[a-z]+$/.test(role)) throw Error("Invalid palette role");
-      return "var(--tree-" + role + ")";
-    };
     for (const item of items) {
       const {object, y, size, span} = item;
-      item.style = ask("Decorate", {id:object.id, depth:object.depth ?? 0,
+      item.style = ask("Decorate", {id:object.id, kind:object.kind, depth:object.depth ?? 0,
         glyph:object.glyph, selected:object === focus,
         underground:(object.point ?? object.down[0].point).y < 0, y, radius:size, span});
     }
     const lines = [];
-    const choose = (el, object) => {
-      el.addEventListener("pointerenter", e => {
-        if (e.pointerType !== "touch") preview(object.id);
-      });
-      el.addEventListener("pointerleave", () => preview());
-      el.addEventListener("click", event => {
-        event.stopPropagation();
-        panel.focus({preventScroll:true});
-        select(object.id);
-      });
-    };
-    for (const [a, b] of links) {
-      const edge = a.object.points ? a.object : b.object;
-      const color = paint((edge === a.object ? a : b).style.stroke);
+    for (const [a, b, edge] of links) {
+      const color = paint(edge.style.stroke);
       const stroke = svg("path", {fill:"none",stroke:color}, canvas);
       const hit = svg("path", { fill:"none", stroke:"transparent", "stroke-width":spec.hit_width, cursor:"pointer" }, canvas);
       lines.push({a:a.object.id, b:b.object.id, stroke, hit});
-      choose(hit, edge);
+      hit.dataset.pick = edge.object.id;
     }
     for (const item of items) {
       const {object, style, side} = item;
       const selected = object === focus;
-      const {label, outline, halo, target} = style;
-      const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side,
-        "aria-label":object.kind + " " + label, "aria-pressed":selected, "data-id":object.id }, canvas);
-      svg("title", {}, g).textContent = object.kind + " " + label;
-      if (halo) svg("circle", {r:halo, fill:paint("halo"), stroke:paint(style.stroke)}, g);
-      svg("circle", {r:target, fill:"transparent"}, g);
-      const props = {class:"glyph", stroke:paint(style.stroke), fill:paint(style.fill), "stroke-width":style.width};
-      const v = outline.v;
-      switch (outline.c) {
-        case "Round": svg("circle", {...props, r:v}, g); break;
-        case "Square": svg("rect", {...props, x:-v.half, y:-v.half, width:2*v.half, height:2*v.half,
-          rx:v.corner, transform:"rotate("+v.angle+")"}, g); break;
-        case "Oval": svg("ellipse", {...props, rx:v.rx, ry:v.ry, transform:"rotate("+v.angle+")"}, g); break;
-      }
-      for (let line = style.lines; line; line = line.t) {
-        const {x,y,angle,anchor,color,size,weight,value} = line.h;
-        svg("text", {x,y,transform:"rotate("+angle+")", "text-anchor":anchor, fill:paint(color),
-          "font-size":size, "font-weight":weight},g).textContent = value;
-      }
+      const {title, marks} = style;
+      const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side.c,
+        "aria-label":title, "aria-pressed":selected, "data-id":object.id }, canvas);
+      svg("title", {}, g).textContent = title;
+      for (let p = marks; p; p = p.t) drawMark(g, p.h);
       item.g = g;
-      choose(g,object);
-      g.addEventListener("keydown", event => {
-        if (["Enter"," "].includes(event.key)) {
-          event.preventDefault();
-          event.stopPropagation();
-          panel.focus({preventScroll:true});
-          select(object.id);
-        }
-      });
     }
     transition({items, lines, ground, origin:base?.object.id});
   };
@@ -250,8 +253,8 @@ export function navigation(root, select, ask) {
     const motion = ask("ArrowKey", {chord:chord ?? ask("ReleaseKeys"), key:e.key,
       released:e.type === "keyup", repeated:e.repeat});
     chord = motion.chord;
-    if (!motion.side) return;
-    const neighbors = [...area.querySelectorAll("[data-neighbor]")].filter(n => n.dataset.neighbor === motion.side);
+    if (motion.side.c === "Neither") return;
+    const neighbors = [...area.querySelectorAll("[data-neighbor]")].filter(n => n.dataset.neighbor === motion.side.c);
     if (neighbors.length) {
       const i = ask("Navigate", {bias:motion.bias, count:neighbors.length});
       if (neighbors[i]) select(neighbors[i].dataset.id);

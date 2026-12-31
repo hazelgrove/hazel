@@ -53,11 +53,15 @@ export function mount(root) {
     list.length = 0;
   }
   function markPath(target, preview) {
-    const path = item => item ? {h:{id:item.id, surface:!!item.surface, edge:!!item.points}, t:path(item.towardBase)} : null;
-    const materials = {cursor:ink, hover:purple, path:trail};
+    const path = item => {
+      if (!item) return null;
+      const geometry = {c:item.surface ? "LeafMesh" : item.points ? "BranchLine" : "NodePoint"};
+      return {h:{id:item.id, geometry}, t:path(item.towardBase)};
+    };
+    const materials = {Cursor:ink, Hover:purple, Trail:trail};
     for (let p = ask("HighlightPath", {preview, path:path(target)}); p; p = p.t) {
       const {id, shape, layer, paint} = p.h;
-      mark(drawing.graph.get(id), materials[paint], shape, layer);
+      mark(drawing.graph.get(id), materials[paint.c], shape, layer);
     }
   }
   function mark(object, paint, spec, layer) {
@@ -102,8 +106,7 @@ export function mount(root) {
   function focusOn(id, up, down) {
     if (!drawing) return;
     const focus = drawing.graph.get(id) ?? drawing.origin;
-    const level = n => Number.isInteger(n) ? Math.max(1, Math.min(4, n)) : 2;
-    const extent = [level(up), level(down)];
+    const extent = [up, down];
     if (selected === focus && levels === extent.join()) return;
     showDiagram(focus, ...extent);
     levels = extent.join();

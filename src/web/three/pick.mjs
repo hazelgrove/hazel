@@ -16,8 +16,8 @@ export function pick(camera, meshes, graph, ask, tolerance, x, y, width, height)
     const edge = graph.get(id);
     if (!edge?.points) return id;
     const a = project(edge.up[0].point), b = project(edge.down[0].point);
-    return ask("Pick", {span:a.distanceTo(b), upper:cursor.distanceTo(a), lower:cursor.distanceTo(b),
-      a:edge.up[0].id, b:edge.down[0].id, edge:id});
+    return ask("Pick", {span:a.distanceTo(b), upper_distance:cursor.distanceTo(a), lower_distance:cursor.distanceTo(b),
+      upper_id:edge.up[0].id, lower_id:edge.down[0].id, branch_id:id});
   }
   // A root tip can be thinner than one pixel. Allow a near miss on a
   // node, but never select through an intervening surface.

@@ -1,5 +1,7 @@
 # Part 9-B · 2D/3D livelits
 
+See [Moving a JavaScript livelit into Hazel](js-to-hazel.md) for the porting guide.
+
 Open [Tree in Scratch](https://build.hazel.org/livelits-part9-b-2d-3d/part9b.html)
 in a WebGL 2 browser. Click **FS** to enter or exit full screen. Escape also exits. Drag to orbit, right-drag to pan and scroll to zoom.
 The 3D backdrop, diagram and controls follow the dark mode and high contrast
@@ -104,9 +106,22 @@ the requested counts. For each stroke, `Tessellate` calls `Geometry.mesh`.
 indexed meshes. A change to the initial pose moves the camera. Other
 geometry edits preserve the camera.
 
+To change the control ranges, edit `Limits.rpm` or `Limits.levels`.
+The browser reads the values the slide supplies. If an edit narrows a
+range, `normalize` brings the stored values into range for display and
+for the next action. The final `foreign_query` uses that same projection.
+Try changing the upper limit for levels from 4 to 5 and clicking **+**
+beside **Up**. More levels increase both the number of visible objects
+and the work done per animation frame.
+
 For the diagram, follow `Window`, `Arrange` and `Decorate` to see which
 neighbors appear, where they go and how to fit their labels. Try changing
-`FocusMap.distance` or the oval dimensions in `Symbols.style`. `Animation`
+`FocusMap.distance` or the oval dimensions in `Symbols.style`.
+The `marks` list gives the painting order. In `Symbols.halo`, change
+`radius = 18.` to `radius = 19.` and watch the selected ring grow.
+The transparent circle underneath the symbol makes small targets easier
+to click. `Animation.link` supplies the two control points that bend each
+connector. `Animation`
 interpolates position, size and opacity. `Keys.press` recognizes the arrow
 chords. `Highlight.trace` chooses the overlay on the path back to the base.
 The examples marked `test` exercise these decisions inside Hazel.

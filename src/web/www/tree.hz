@@ -11,7 +11,15 @@ let quota = fun a : Allocation ->
 type Split = (tips = Int, jitter = Int) in
 let split = fun s : Split ->
   (s.tips * (360 + s.jitter) + 500) / 1000 in
-let speed = fun rpm : Int -> if rpm < 1 then 1 else if rpm > 8 then 8 else rpm in
+# These ranges govern both the buttons and the values sent to the viewer. #
+module Limits = {
+  type Range = (low = Int, high = Int);
+  let rpm : Range = (low = 1, high = 8);
+  let levels : Range = (low = 1, high = 4);
+  let clamp = fun r : Range -> fun n : Int ->
+    if n < r.low then r.low else if n > r.high then r.high else n
+} in
+let speed = Limits.clamp(Limits.rpm) in
 
 # Contracts for the generator and the camera #
 let total : Allocation -> Int = fun a ->
@@ -20,8 +28,8 @@ test total(tips = leaf_count, slot = 0) == leaf_count end;
 test total(tips = root_count, slot = 0) == 6 * leaf_count end;
 test split(tips = 2, jitter = 0) == 1 end;
 test split(tips = 2, jitter = 279) == 1 end;
-test speed(0) == 1 end;
-test speed(9) == 8 end;
+test speed(0) == Limits.rpm.low end;
+test speed(Limits.rpm.high + 1) == Limits.rpm.high end;
 test speed(3) == 3 end;
 
 # 2. A click sends an action. step computes the next state. #
@@ -30,10 +38,15 @@ type TreeAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + To
   + Focus(String) + MoreUp + LessUp + MoreDown + LessDown + TogglePath + Install(String) in
 type State = (moving = Bool, rpm = Int, home = Int, fs = Int, focus = String, up = Int, down = Int, trace = Bool) in
 let initial : State = (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true) in
-let extent = fun n : Int -> if n < 1 then 1 else if n > 4 then 4 else n in
+let extent = Limits.clamp(Limits.levels) in
 type Camera = (moving = Bool, rpm = Int, home = Int, fs = Int) in
 type Diagram = (focus = String, up = Int, down = Int) in
-let step = fun (m : State, a : TreeAction) ->
+# A live edit can narrow the range while the store still holds the old value. #
+let normalize = fun m : State ->
+  ((moving = m.moving, rpm = speed(m.rpm), home = m.home, fs = m.fs,
+    focus = m.focus, up = extent(m.up), down = extent(m.down), trace = m.trace) : State) in
+let step = fun (previous : State, a : TreeAction) ->
+  let m = normalize(previous) in
   let camera = fun c : Camera ->
     (moving = c.moving, rpm = c.rpm, home = c.home, fs = c.fs,
      focus = m.focus, up = m.up, down = m.down, trace = m.trace) in
@@ -74,7 +87,9 @@ test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 
 
 # 3. Connect two named nodes. A positive depth grows above ground. #
 type Point = (x = Float, y = Float, z = Float) in
-type Joint = (id = String, depth = Int, kind = String, glyph = String) in
+# kind is a human-readable title. glyph chooses a drawing from a closed set. #
+type GlyphKind = + NodeRing + RootDot + LeafOval + BranchDiamond in
+type Joint = (id = String, depth = Int, kind = String, glyph = GlyphKind) in
 type Profile = (radius = Int, taper = Int, color = Int) in
 type Twig = (azimuth = Int, pitch = Int, length = Int, bend = Int, steps = Int) in
 type Centerline = + Stem((first = Int, last = Int)) + Curve(Twig) in
@@ -84,11 +99,11 @@ type Stroke = (parent = String, edge = String, node = Joint, path = Centerline,
 type CameraPose = (x = Float, y = Float, z = Float, target = Float) in
 type Scene = (origin = Joint, strokes = [Stroke], seed = Int, camera = CameraPose,
   ring = [Point], label = String, guide = String, description = String) in
-type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
-  pitch = Int, length = Int, is_root = Bool) in
-type Child = (id = Int, tips = Int, side = Int) in
-type NoiseSample = (key = Int, limit = Int) in
 module Tree = {
+  type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
+    pitch = Int, length = Int, is_root = Bool);
+  type Child = (id = Int, tips = Int, side = Int);
+  type NoiseSample = (key = Int, limit = Int);
   # 4. Try changing spread, trunk_radius or leaf_length. Distances are in millimetres. #
   # The seed makes the result repeatable. Angles are in milliradians. #
   let seed = 137;
@@ -109,7 +124,7 @@ module Tree = {
       bend = if b.is_root then 115 else 0 - 90, steps = if b.tips > 10 then 9 else 5) in
     let node : Joint = (id = node_id(b.id), depth = b.depth,
       kind = if b.tips > 1 then "Node" else if b.is_root then "Root tip" else "Leaf",
-      glyph = if b.tips > 1 then "circle" else if b.is_root then "dot" else "oval") in
+      glyph = if b.tips > 1 then NodeRing else if b.is_root then RootDot else LeafOval) in
     let ending : Ending = if b.tips > 1 || b.is_root then Bare else
       Blade(length = leaf_length + noise(key = b.id, limit = 280),
         hue = 72 + noise(key = b.id, limit = 38)) in
@@ -133,7 +148,7 @@ module Tree = {
     if i == 12 then [] else
     let angle = i * 2400 in
     let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(key = i, limit = 580) in
-    let joint : Joint = (id = node_id(i + 1), depth = i + 1, kind = "Node", glyph = "circle") in
+    let joint : Joint = (id = node_id(i + 1), depth = i + 1, kind = "Node", glyph = NodeRing) in
     let trunk : Stroke = (parent = node_id(i), edge = branch_id(i + 1), node = joint,
       path = Stem(first = anchor(i), last = anchor(i + 1)), ending = Bare,
       profile = (radius = trunk_radius, taper = 36, color = 7950385)) in
@@ -150,7 +165,7 @@ module Tree = {
     let a = float_of_int(i) *. pi /. 64. in
     (x = 2.9 *. cos(a), y = 0., z = 2.9 *. sin(a)) :: boundary(i + 1);
   let build = fun () ->
-    ((origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = "circle"),
+    ((origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = NodeRing),
       strokes = whorl(0), seed = seed, ring = boundary(0),
       camera = (x = 6., y = 2.7, z = 16.2, target = 1.05),
       label = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips",
@@ -162,7 +177,7 @@ type Vertex = (point = Point, shade = Float) in
 type Paint = + RGB(Int) + HSL((hue = Float, saturation = Float, lightness = Float)) in
 type Grid = (paint = Paint, wrap = Bool, rows = [[Vertex]]) in
 type MeshRequest = (stroke = Stroke, origin = Point, seed = Int) in
-type Connection = (kind = String, glyph = String, upper = String, lower = String) in
+type Connection = (kind = String, glyph = GlyphKind, upper = String, lower = String) in
 type MeshReply = (link = Connection, points = [Point], surface = Grid, cap = [Grid], seed = Int) in
 module Vec = {
   let up : Point = (x = 0., y = 1., z = 0.);
@@ -177,9 +192,9 @@ module Vec = {
   let radial = fun (angle : Float, rise : Float) -> (x = cos(angle), y = rise, z = sin(angle))
 } in
 type Series(a) = (values = [a], seed = Int) in
-type Samples(a) = (count = Int, seed = Int, sample = Int -> a) in
-type Sequence = (seed = Int, count = Int) in
 module Random = {
+  type Samples(a) = (count = Int, seed = Int, sample = Int -> a);
+  type Sequence = (seed = Int, count = Int);
   let next = fun s : Int -> int_mod(s * 16807, 2147483647);
   let value = fun s : Int -> float_of_int(s) /. 2147483647.;
   let skip : Sequence -> Int = fun r -> if r.count == 0 then r.seed else skip(seed = next(r.seed), count = r.count - 1);
@@ -220,9 +235,9 @@ module Paths = {
     let curve = steps(index = 1, seed = input.seed) in
     ((points = input.origin :: curve.values, heading = heading, seed = curve.seed) : Line)
 } in
-type Ring = (index = Int, axis = Point, prev = Point, rest = [Point], seed = Int) in
-type Strip = (rows = [[Vertex]], seed = Int, last = Point) in
 module Bark = {
+  type Ring = (index = Int, axis = Point, prev = Point, rest = [Point], seed = Int);
+  type Strip = (rows = [[Vertex]], seed = Int, last = Point);
   # Carry an axis along the centerline so the ridges run lengthwise. #
   let sweep = fun stroke : Stroke -> fun line : Line ->
     let profile = stroke.profile in
@@ -265,7 +280,7 @@ module Bark = {
 } in
 module Leaves = {
   # Each row crosses both edges and the two sides of the central vein. #
-  let sheet = fun (length : Float, hue : Float) -> fun strip : Strip -> fun heading : Point ->
+  let sheet = fun (length : Float, hue : Float) -> fun strip : Bark.Strip -> fun heading : Point ->
     let a = Random.next(strip.seed) in let b = Random.next(a) in let c = Random.next(b) in
     let blade = Vec.unit(Vec.add(heading, Vec.scale(Vec.up, Random.value(a) -. 0.65))) in
     let axis = Vec.unit(Vec.cross(blade, Vec.up)) in
@@ -290,7 +305,7 @@ module Geometry = {
   # The direction toward the base stays independent of up and down. #
   let connection = fun s : Stroke ->
     let root = s.node.depth < 0 in
-    ((kind = "Branch", glyph = "diamond",
+    ((kind = "Branch", glyph = BranchDiamond,
       upper = if root then s.parent else s.node.id,
       lower = if root then s.node.id else s.parent) : Connection);
   let mesh = fun input : MeshRequest ->
@@ -316,11 +331,12 @@ module Geometry = {
 } in
 # The browser supplies visible neighbors. A fan can hold any kind of ID. #
 type Fan(a) = + Fan((id = a, edge = Bool, children = [Fan(a)])) in
+type Direction = + Upward + Downward + Neither in
 module FocusMap = {
   type Region = (parent = String, x = Float, y = Float, left = Float, width = Float,
     level = Int, limit = Int, sign = Float);
   type Row = (region = Region, children = [Fan(String)]);
-  type Glyph = (id = String, parent = String, side = String, x = Float, y = Float, size = Float, span = Float);
+  type Glyph = (id = String, parent = String, branch = String, side = Direction, x = Float, y = Float, size = Float, span = Float);
   type Neighbors = (id = String, above = [Fan(String)], below = [Fan(String)], up = Int, down = Int);
   # Divide each row by the number of visible ends under each child. #
   let weight : [Fan(String)] -> Int = fun xs -> case xs
@@ -341,7 +357,8 @@ module FocusMap = {
       let scale = 9. *. 0.84 **. float_of_int(r.level - 1) in
       let size = float_min(scale, float_min(width *. 0.29, abs_float(y -. r.y) *. 0.38)) in
       let here : Glyph = (id = f.id, parent = r.parent,
-        side = if r.level > 1 then "" else if y <. 0. then "up" else "down", x = x, y = y, size = size, span = width) in
+        branch = if f.edge then f.id else r.parent,
+        side = if r.level > 1 then Neither else if y <. 0. then Upward else Downward, x = x, y = y, size = size, span = width) in
       let child : Region = (parent = f.id, x = x, y = y, left = r.left, width = width,
         level = r.level + 1, limit = r.limit, sign = r.sign) in
       let sibling : Region = (parent = r.parent, x = r.x, y = r.y, left = r.left +. width,
@@ -353,7 +370,7 @@ module FocusMap = {
     let side = fun h : Half ->
       place(region = (parent = g.id, x = 0., y = 0., left = 0. -. 222., width = 444.,
         level = 1, limit = h.limit, sign = h.sign), children = h.children) in
-    [(id = g.id, parent = "", side = "", x = 0., y = 0., size = 11., span = 444.)]
+    [(id = g.id, parent = "", branch = "", side = Neither, x = 0., y = 0., size = 11., span = 444.)]
       @ side(sign = 0. -. 1., limit = g.up, children = g.above)
       @ side(sign = 1., limit = g.down, children = g.below);
   let ease = fun t : Float -> t *. t *. (3. -. 2. *. t);
@@ -365,14 +382,27 @@ test FocusMap.depth_label(0) == "0" end;
 
 # Choose a shape and fit ID and depth to the space between neighboring nodes. #
 module Symbols = {
-  type SymbolInput = (id = String, depth = Int, glyph = String, selected = Bool,
+  type SymbolInput = (id = String, kind = String, depth = Int, glyph = GlyphKind, selected = Bool,
     underground = Bool, y = Float, radius = Float, span = Float);
   type Lettering = (value = String, x = Float, y = Float, angle = Int, anchor = String,
     size = Float, weight = Int, color = String);
-  type Outline = + Round(Float) + Oval((rx = Float, ry = Float, angle = Int))
-    + Square((half = Float, corner = Float, angle = Int));
-  type SymbolStyle = (label = String, outline = Outline, stroke = String, fill = String,
-    width = Float, halo = Float, target = Float, lines = [Lettering]);
+  # Paint in list order. The browser only translates these shapes to SVG. #
+  type Pen = (fill = String, stroke = String, width = Float, interactive = Bool);
+  type Mark = + Circle((radius = Float, pen = Pen))
+    + Ellipse((rx = Float, ry = Float, angle = Int, pen = Pen))
+    + Rectangle((x = Float, y = Float, width = Float, height = Float, corner = Float,
+        angle = Int, pen = Pen))
+    + Caption(Lettering);
+  type SymbolStyle = (title = String, stroke = String, marks = [Mark]);
+  let captions : [Lettering] -> [Mark] = fun lines -> case lines
+    | [] => []
+    | line :: rest => Caption(line) :: captions(rest)
+  end;
+  let halo : Mark = Circle(radius = 18.,
+    pen = (fill = "halo", stroke = "blue", width = 1., interactive = false));
+  let target = fun r : Float ->
+    (Circle(radius = float_max(6., r +. 3.),
+      pen = (fill = "transparent", stroke = "none", width = 0., interactive = false)) : Mark);
   let ink = fun s : SymbolInput ->
     if s.selected then "blue" else if s.underground then "wood" else "green";
   type LabelLine = (value = String, x = Float, y = Float, angle = Int, anchor = String, size = Float);
@@ -387,7 +417,7 @@ module Symbols = {
         weight = if s.selected then 700 else 500,
         color = if s.selected then "blue" else "ink") : Lettering) in
     let dy = if s.y >. 0. then 1. else 0. -. 1. in
-    if s.glyph == "diamond" then []
+    if s.glyph == BranchDiamond then []
     else if s.selected then [line(value = label, x = 23., y = 4.,
         angle = 0, anchor = "start", size = 12.)]
     else if s.span >=. 110. then [line(value = label, x = s.radius +. 5., y = 4.,
@@ -405,46 +435,71 @@ module Symbols = {
   let style = fun s : SymbolInput ->
     let r = s.radius in
     let depth = FocusMap.depth_label(s.depth) in
-    let label = if s.glyph == "diamond" then s.id else s.id ++ " " ++ depth in
-    let outline : Outline = if s.glyph == "diamond" then Square(half = r *. 0.67, corner = r *. 0.2, angle = 45)
-      else if s.glyph == "oval" then Oval(rx = r *. 0.7, ry = r *. 1.3, angle = 35)
-      else Round(r) in
-    let fill = if s.selected then ink(s) else if s.glyph == "oval" then "leaf"
-      else if s.glyph == "circle" then "paper" else ink(s) in
-    ((label = label, outline = outline, stroke = ink(s), fill = fill, width = float_min(2., r /. 2.),
-      halo = if s.selected then 18. else 0., target = float_max(6., r +. 3.),
-      lines = lettering(s)(label)(depth)) : SymbolStyle)
+    let label = if s.glyph == BranchDiamond then s.id else s.id ++ " " ++ depth in
+    let fill = if s.selected then ink(s) else case s.glyph
+      | LeafOval => "leaf"
+      | NodeRing => "paper"
+      | RootDot => ink(s)
+      | BranchDiamond => ink(s)
+    end in
+    let pen : Pen = (fill = fill, stroke = ink(s), width = float_min(2., r /. 2.), interactive = true) in
+    let shape : Mark = case s.glyph
+      | NodeRing => Circle(radius = r, pen = pen)
+      | RootDot => Circle(radius = r, pen = pen)
+      | LeafOval => Ellipse(rx = r *. 0.7, ry = r *. 1.3, angle = 35, pen = pen)
+      | BranchDiamond =>
+        let half = r *. 0.67 in
+        Rectangle(x = 0. -. half, y = 0. -. half, width = half *. 2., height = half *. 2.,
+          corner = r *. 0.2, angle = 45, pen = pen)
+    end in
+    let layers = (if s.selected then [halo] else []) @ [target(r), shape] in
+    ((title = s.kind ++ " " ++ label, stroke = ink(s), marks = layers @ captions(lettering(s)(label)(depth))) : SymbolStyle)
 } in
 test FocusMap.layout(id = "N", above = [], below = [], up = 2, down = 2)
-  == [(id = "N", parent = "", side = "", x = 0., y = 0., size = 11., span = 444.)] end;
-let example_symbol = Symbols.style(id = "N1", depth = 1, glyph = "oval", selected = true,
+  == [(id = "N", parent = "", branch = "", side = Neither, x = 0., y = 0., size = 11., span = 444.)] end;
+let example_symbol = Symbols.style(id = "N1", kind = "Leaf", depth = 1, glyph = LeafOval, selected = true,
   underground = false, y = 0., radius = 11., span = 444.) in
-test example_symbol.label == "N1 +1" end;
-test example_symbol.fill == "blue" end;
+test example_symbol.title == "Leaf N1 +1" end;
+test example_symbol.stroke == "blue" end;
+test case example_symbol.marks
+  | first :: _ => first == Symbols.halo
+  | [] => false
+end end;
 
 # Each path runs from the pointed object back to the base. Keep leaf triangles
   intact, even where the cursor would normally draw a sphere. #
 type MarkerShape = + Surface + Tube(Float) + Ball(Float) in
+type HighlightRole = + Hover + Cursor + Trail in
+type TargetGeometry = + LeafMesh + BranchLine + NodePoint in
 module Highlight = {
-  type Target = (id = String, surface = Bool, edge = Bool);
+  type PathPosition = + AtSelection + TowardBase;
+  type Target = (id = String, geometry = TargetGeometry);
   type PathRequest = (preview = Bool, path = [Target]);
-  type Marker = (id = String, shape = MarkerShape, layer = Int, paint = String);
-  let trace : (PathRequest, Bool) -> [Marker] = fun (request, first) ->
-    case request.path
+  type Marker = (id = String, shape = MarkerShape, layer = Int, paint = HighlightRole);
+  type Walk = (position = PathPosition, remaining = [Target]);
+  let trace = fun request : PathRequest ->
+    let walk : Walk -> [Marker] = fun w -> case w.remaining
       | [] => []
       | target :: rest =>
-        let shape : MarkerShape = if target.surface then Surface
-          else if target.edge then Tube(if first then 0.066 else 0.038)
-          else Ball(if first then 0.135 else 0.078) in
-        let paint = if request.preview then "hover" else if first then "cursor" else "path" in
+        let first = w.position == AtSelection in
+        let shape : MarkerShape = case target.geometry
+          | LeafMesh => Surface
+          | BranchLine => Tube(if first then 0.066 else 0.038)
+          | NodePoint => Ball(if first then 0.135 else 0.078)
+        end in
+        let paint : HighlightRole = if request.preview then Hover else if first then Cursor else Trail in
         let layer = if request.preview then 12 else if first then 14 else 10 in
         let marker : Marker = (id = target.id, shape = shape, paint = paint,
-          layer = if target.edge then layer else layer + 1) in
-        marker :: trace((preview = request.preview, path = rest), false)
-    end
+          layer = if target.geometry == BranchLine then layer else layer + 1) in
+        marker :: walk(position = TowardBase, remaining = rest)
+    end in walk(position = AtSelection, remaining = request.path)
 } in
-test Highlight.trace((preview = false, path = [(id = "tip", surface = true, edge = false)]), true)
-  == [(id = "tip", shape = Surface, layer = 15, paint = "cursor")] end;
+test Highlight.trace(preview = false, path = [(id = "tip", geometry = LeafMesh)])
+  == [(id = "tip", shape = Surface, layer = 15, paint = Cursor)] end;
+test Highlight.trace(preview = true, path = [(id = "joint", geometry = NodePoint),
+    (id = "branch", geometry = BranchLine)])
+  == [(id = "joint", shape = Ball(0.135), layer = 13, paint = Hover),
+      (id = "branch", shape = Tube(0.038), layer = 12, paint = Hover)] end;
 
 type Lamp = (color = String, power = Float, position = Point) in
 type Studio = (sun = Lamp, rim = Lamp, sky = String, earth = String, ambient = Float,
@@ -458,10 +513,11 @@ let studio : Studio = (
   vertical = 0.31, horizontal = 0.23, tolerance = 5.) in
 
 # Accept a chord in either order. A lone vertical arrow moves on release. #
+type Bias = + Leftmost + Middle + Rightmost in
 module Keys = {
   type Chord = (vertical = String, horizontal = String, moved = Bool);
   type Arrow = (chord = Chord, key = String, released = Bool, repeated = Bool);
-  type Motion = (chord = Chord, side = String, bias = Int);
+  type Motion = (chord = Chord, side = Direction, bias = Bias);
   let clear : Chord = (vertical = "", horizontal = "", moved = false);
   let press = fun e : Arrow ->
     let c = e.chord in
@@ -474,14 +530,21 @@ module Keys = {
     let chord : Chord = (vertical = if e.released && e.key == v then "" else v,
       horizontal = if e.released && e.key == h then "" else h,
       moved = if vertical then move else c.moved || move) in
-    ((chord = chord, side = if move then (if v == "ArrowUp" then "up" else "down") else "",
-      bias = if h == "ArrowLeft" then 0 else if h == "ArrowRight" then 2 else 1) : Motion);
-  let choose = fun (bias = bias, count = count) -> (count - 1) * bias / 2
+    ((chord = chord, side = if move then (if v == "ArrowUp" then Upward else Downward) else Neither,
+      bias = if h == "ArrowLeft" then Leftmost else if h == "ArrowRight" then Rightmost else Middle) : Motion);
+  type Choice = (bias = Bias, count = Int);
+  let choose = fun c : Choice -> case c.bias
+    | Leftmost => 0
+    | Middle => (c.count - 1) / 2
+    | Rightmost => c.count - 1
+  end
 } in
 let held = Keys.press(chord = Keys.clear, key = "ArrowDown", released = false, repeated = false) in
-test held.side == "" end;
-test Keys.press(chord = held.chord, key = "ArrowRight", released = false, repeated = false).side == "down" end;
-test Keys.choose(bias = 2, count = 12) == 11 end;
+test held.side == Neither end;
+test Keys.press(chord = held.chord, key = "ArrowRight", released = false, repeated = false).side == Downward end;
+test Keys.choose(bias = Leftmost, count = 12) == 0 end;
+test Keys.choose(bias = Middle, count = 12) == 5 end;
+test Keys.choose(bias = Rightmost, count = 12) == 11 end;
 
 # Animate shared nodes from their current position. New and retiring nodes
   grow out of, or shrink into, their nearest visible connection. #
@@ -490,7 +553,8 @@ module Animation = {
   type Tween = (start = Pose, finish = Pose);
   type Frame = (time = Float, tweens = [Tween]);
   type Link = (upper = Pose, lower = Pose);
-  type CurveStyle = (mid = Float, width = Float, opacity = Float);
+  type XY = (x = Float, y = Float);
+  type CurveStyle = (start = XY, first = XY, second = XY, finish = XY, width = Float, opacity = Float);
   type Pin = (id = String, shared = Bool, pose = Pose);
   type Candidate = (steps = Int, pose = Pose);
   type Placement = (id = String, pose = Pose);
@@ -525,7 +589,10 @@ module Animation = {
     end in draw(f.tweens);
   let link = fun l : Link ->
     let p = l.upper in let q = l.lower in
-    ((mid = (p.y +. q.y) /. 2., width = float_max(0.8, float_min(p.size, q.size) *. 0.37),
+    let mid = (p.y +. q.y) /. 2. in
+    ((start = (x = p.x, y = p.y), first = (x = p.x, y = mid),
+      second = (x = q.x, y = mid), finish = (x = q.x, y = q.y),
+      width = float_max(0.8, float_min(p.size, q.size) *. 0.37),
       opacity = float_min(p.opacity, q.opacity)) : CurveStyle)
 } in
 type WindowRequest = (id = String, base = Bool, edge = Bool, up = Int, down = Int,
@@ -543,13 +610,14 @@ let viewport = fun w : WindowRequest ->
     guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec) in
 
 # The graphics host calls this function on mount and on each interaction. #
-type Hit = (span = Float, upper = Float, lower = Float, a = String, b = String, edge = String) in
+type Hit = (span = Float, upper_distance = Float, lower_distance = Float,
+  upper_id = String, lower_id = String, branch_id = String) in
 type SurfaceEvent =
   + Build + Tessellate(MeshRequest) + Appearance
   + Pick(Hit) + HighlightPath(Highlight.PathRequest)
   + Window(WindowRequest) + Arrange(FocusMap.Neighbors) + Decorate(Symbols.SymbolInput)
   + Align([Fan(Animation.Pin)]) + Animate(Animation.Frame) + Connect(Animation.Link)
-  + ArrowKey(Keys.Arrow) + ReleaseKeys + Navigate((bias = Int, count = Int)) in
+  + ArrowKey(Keys.Arrow) + ReleaseKeys + Navigate(Keys.Choice) in
 type AppearanceSettings = (studio = Studio, duration = Int, cursor = String, path = String, hover = String) in
 type SurfaceReply =
   + Drawing(Scene) + Mesh(MeshReply) + Palette(AppearanceSettings)
@@ -563,7 +631,7 @@ module Graphics = {
       # Start here. Build draws the trunk and calls whorl, which calls fork. #
       | Build => Drawing(Tree.build(()))
       | Tessellate(input) => Mesh(Geometry.mesh(input))
-      | HighlightPath(path) => Markers(Highlight.trace(path, true))
+      | HighlightPath(path) => Markers(Highlight.trace(path))
       | Appearance => Palette(studio = studio, duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
       | Arrange(g) => Positions(FocusMap.layout(g))
       | Align(xs) => Anchors(Animation.anchors(Animation.absent)(xs))
@@ -573,7 +641,8 @@ module Graphics = {
       | Decorate(s) => Symbol(Symbols.style(s))
       | Pick(hit) =>
         let radius = float_min(7., hit.span *. 0.27) in
-        TargetId(if hit.upper <=. radius then hit.a else if hit.lower <=. radius then hit.b else hit.edge)
+        TargetId(if hit.upper_distance <=. radius then hit.upper_id
+          else if hit.lower_distance <=. radius then hit.lower_id else hit.branch_id)
       | ArrowKey(e) => Move(Keys.press(e))
       | ReleaseKeys => ResetKeys(Keys.clear)
       | Navigate(keys) => Index(Keys.choose(keys))
@@ -594,7 +663,8 @@ let ^tree = {
     | _ => foreign_modify(ref, fun m : State -> (step(m, a) : State))
     end;
   let view = fun ref : Model ->
-    Bind((foreign_get(ref), fun m : State ->
+    Bind((foreign_get(ref), fun stored : State ->
+    let m = normalize(stored) in
     Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
       Node("hazel-tree", [
         Data("trace", if m.trace then "on" else "off"),
@@ -611,19 +681,19 @@ let ^tree = {
       Button([Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),
       Div([Class("tree-controls")], [
         Button([OnClick(if m.moving then PauseOrbit else StartOrbit)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
-        Button([OnClick(Slower), Disabled(m.rpm == 1)], [Text("Slower")]),
+        Button([OnClick(Slower), Disabled(m.rpm <= Limits.rpm.low)], [Text("Slower")]),
         Span([], [Text(string_of_int(m.rpm) ++ " rpm")]),
-        Button([OnClick(Faster), Disabled(m.rpm == 8)], [Text("Faster")]),
+        Button([OnClick(Faster), Disabled(m.rpm >= Limits.rpm.high)], [Text("Faster")]),
         Button([OnClick(ResetCamera)], [Text("Reset camera")])
       ]),
       Div([Class("tree-controls tree-levels")], [
         Button([OnClick(Focus("base"))], [Text("Trunk base")]),
-        Button([Title("Fewer levels up"), OnClick(LessUp), Disabled(m.up == 1)], [Text("−")]),
+        Button([Title("Fewer levels up"), OnClick(LessUp), Disabled(m.up <= Limits.levels.low)], [Text("−")]),
         Span([], [Text("Up " ++ string_of_int(m.up))]),
-        Button([Title("More levels up"), OnClick(MoreUp), Disabled(m.up == 4)], [Text("+")]),
-        Button([Title("Fewer levels down"), OnClick(LessDown), Disabled(m.down == 1)], [Text("−")]),
+        Button([Title("More levels up"), OnClick(MoreUp), Disabled(m.up >= Limits.levels.high)], [Text("+")]),
+        Button([Title("Fewer levels down"), OnClick(LessDown), Disabled(m.down <= Limits.levels.low)], [Text("−")]),
         Span([], [Text("Down " ++ string_of_int(m.down))]),
-        Button([Title("More levels down"), OnClick(MoreDown), Disabled(m.down == 4)], [Text("+")])
+        Button([Title("More levels down"), OnClick(MoreDown), Disabled(m.down >= Limits.levels.high)], [Text("+")])
       ])
     ]))));
   let expand = fun m : Model -> m
@@ -638,5 +708,5 @@ module Live = {
 let specimen : ForeignRef =
   ^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true))))) in
 let current : State = Live.read@<State>@<State>(
-  ref = specimen, project = fun m : State -> m, seconds = 0.) in
+  ref = specimen, project = normalize, seconds = 0.) in
 current

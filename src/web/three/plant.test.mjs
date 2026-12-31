@@ -22,7 +22,7 @@ function sample(attachment, change = s => s) {
     const surface = {paint:{c:"RGB",v:0x625342}, wrap:true, rows:list([row(origin),row(end)])};
     const cap = stroke.node.kind === "Leaf" ? list([{...surface, wrap:false}]) : null;
     const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
-    const link = {kind:"Branch", glyph:"diamond", upper, lower};
+    const link = {kind:"Branch", glyph:{c:"BranchDiamond"}, upper, lower};
     return {link, surface, points:list([origin,end]), cap, seed:seed+1};
   });
 }

@@ -107,8 +107,10 @@ class HazelTree extends HTMLElement {
       return;
     }
     if (!this.#scene) return;
-    const rpm = Number(this.dataset.rpm);
-    this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.focus, Number(this.dataset.up), Number(this.dataset.down), this.dataset.trace !== "off");
+    const {rpm, home, focus, up, down, trace} = this.dataset;
+    const values = [rpm, up, down].map(Number);
+    if (!values.every(Number.isSafeInteger)) return;
+    this.#scene.update(values[0], home, focus, values[1], values[2], trace !== "off");
   }
 
   disconnectedCallback() {

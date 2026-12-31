@@ -86,6 +86,13 @@ async function smoke(browser) {
   for (const i of [0,1,2,3]) assert.equal(new Set(palettes.map(p => p[i])).size,4);
   await click("FS");
   await page.waitForFunction(() => document.fullscreenElement?.classList.contains("tree-study"), null, {timeout: 8000});
+  const diagram = panel.locator("section");
+  await diagram.focus();
+  await page.keyboard.press("ArrowUp");
+  await panel.locator('[aria-pressed=true][data-id="B1"]').waitFor();
+  await page.keyboard.press("ArrowDown");
+  await panel.locator('[aria-pressed=true][data-id="base"]').waitFor();
+  assert.ok(await page.evaluate(() => !!document.fullscreenElement));
   await click("FS");
   await page.waitForFunction(() => !document.fullscreenElement, null, {timeout: 8000});
   await click("Pause orbit");
@@ -217,6 +224,18 @@ async function smoke(browser) {
   await panel.getByText("138 leaves · 828 root tips", { exact: true }).waitFor();
   assert.ok(await original.evaluate(node => node.isConnected), "edit remounted camera");
   assert.deepEqual((await specimens()).at(-1), [138,828]);
+  // Edit the diagram inside Symbols, independently of the tree generator.
+  const halo = panel.locator('[aria-pressed=true] circle[fill="var(--tree-halo)"]');
+  assert.equal(await halo.getAttribute("r"), "18");
+  const radius = page.getByText("18.", {exact:true}).first();
+  await radius.scrollIntoViewIfNeeded();
+  const bounds = await radius.boundingBox();
+  await page.mouse.click(bounds.x + bounds.width * 0.66, bounds.y + bounds.height / 2);
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("9");
+  await page.getByText("19.", {exact:true}).first().waitFor();
+  await panel.locator('[aria-pressed=true] circle[r="19"]').waitFor();
+  assert.ok(await original.evaluate(node => node.isConnected), "diagram edit remounted camera");
   assert.deepEqual(errors, []);
   const stats = await page.evaluate(() => globalThis.hazelJit.counts);
   assert.ok(stats["view compiled"] >= 2 && stats["update compiled"] >= 5, JSON.stringify(stats));
