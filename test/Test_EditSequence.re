@@ -1583,11 +1583,7 @@ let tests = (
          ~quick=1,
          ~parts=20,
          ~cases=
-           histories_of(
-             ~max_blocks=10,
-             ~slide=slide_slice(~max_lines=6),
-             (),
-           )
+           histories_of(~max_blocks=10, ~slide=slide_slice(~max_lines=6), ())
            /* Each key evaluates and renders the page. Check a short prefix in CI. */
            |> QCheck.Gen.map(keys => List.take(keys, 6)),
          ~slow_cases=histories_of(~slide=slide_source, ()),

@@ -271,14 +271,17 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
         && (!merged || Zipper.has_manual(z, cut))
         || Option.exists(reference, ~f=owns);
       let dots = String.for_all(remainder, ~f=c => c == '.');
-      let absorbed = !Zipper.has_manual(z, cut) && dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
+      let absorbed =
+        !Zipper.has_manual(z, cut) && dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
       if (keep && !absorbed) {
         if (!owns(result)
             || Zipper.has_manual(z, cut) != Zipper.has_manual(after, cut)) {
           fail("lost the remainder, its ID or its probe");
         };
         QuickAndSlow.reach(retained);
-        if (Zipper.has_manual(z, cut)) {QuickAndSlow.reach(probed);};
+        if (Zipper.has_manual(z, cut)) {
+          QuickAndSlow.reach(probed);
+        };
       };
     };
     if (z.refractors.manuals != after.refractors.manuals) {
