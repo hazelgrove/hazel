@@ -48,7 +48,9 @@ let date_now = () => {
 
 let timestamp = () => Js.to_float(date_now()##valueOf);
 
-let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
+/* On Wasm a JS number has to be unboxed explicitly. */
+let precise_timestamp = (): float =>
+  Js.to_float(Js.Unsafe.global##.performance##now());
 
 let print_timestamp = (ts: float): string => {
   let date =

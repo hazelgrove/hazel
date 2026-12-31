@@ -107,19 +107,12 @@ let combine = (n: int, parts: list(t)): t =>
    that are never given again ([interned]), and ids are left out. So who keeps an
    answer by hash has to see to two things: that the names in the types mean the
    same wherever it is asked, and that the answer is right for types with other
-   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
-   and [hash] gives None, so that callers compute as if there were no cache. */
+   ids and another provenance of `?`. Without WeakMap support,
+   [hash] gives None, so callers compute as if there were no cache. */
 let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
-let on_js =
-  switch (Stdlib.Sys.backend_type) {
-  | Other("js_of_ocaml") => true
-  | Native
-  | Bytecode
-  | Other(_) => false
-  };
-
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
+  ObjectTable.available
+    ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
