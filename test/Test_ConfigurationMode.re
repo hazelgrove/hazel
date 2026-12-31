@@ -442,6 +442,7 @@ let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
   | Available(target) =>
     switch (target.action(action)) {
     | Configuration(a) => update(a, model)
+    /* Only Configuration can address this panel, so every other route fails. */
     | _ => fail("wrong mode")
     }
   | Excluded(_) => fail("missing panel")
