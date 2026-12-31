@@ -313,7 +313,7 @@ let rings = most =>
 
 /* Each annotated hole projects the type of the next one. The last
    projection reaches Int, independently of which alias asks first. */
-let path_clients = ((n, field, (value, expected))) => {
+let path_clients = ((n, (field, via), (value, expected))) => {
   let rec links = (i, ty) =>
     if (i == n) {
       "let q=" ++ ty ++ ";type D" ++ Int.to_string(i) ++ "=q.T;";
@@ -335,7 +335,8 @@ let path_clients = ((n, field, (value, expected))) => {
     field
       ? ("let r:C0=?;let p0=r.x;", "{type T={let x:{type T=Int}}}")
       : ("let p0:C0=?;", "{type T={type T=Int}}");
-  let middle = "type C0=D0;" ++ binding ++ "type B=p0.T;" ++ links(0, result);
+  let selected = via ? "let box={type U=p0.T};type B=box.U;" : "type B=p0.T;";
+  let middle = "type C0=D0;" ++ binding ++ selected ++ links(0, result);
   let program = (before, after) =>
     "{" ++ before ++ middle ++ after ++ value ++ ":Client}";
   let client = "type Client=B;";
@@ -367,7 +368,7 @@ let same_path_errors = ((expected, programs)) => {
 let chains = (~most, use) => {
   QCheck.Gen.(
     QCheck.make(
-      map(path_clients, triple(int_bound(most), bool, use)),
+      map(path_clients, triple(int_bound(most), pair(bool, bool), use)),
       ~print=print_variants,
     )
   );
@@ -388,6 +389,25 @@ let examples = {
       | _ => false,
     );
   [
+    good(
+      "An unrelated field does not make the selected type recursive",
+      "{type A=B;module P={type T=Int;let x:A=?};type nonrec B=P.T;1:A}",
+    ),
+    good(
+      "A nested selection uses only the definition it names",
+      "{type A=B;module P={module I={type T=Int;let x:A=?}};type nonrec B=P.I.T;1:A}",
+    ),
+    loop(
+      "A selected member can close a nonrec cycle",
+      "{type A=B;module P={module I={type T=A}};type nonrec B=P.I.T;1:A}",
+    ),
+    single_mark_test(
+      "A path inside a member keeps its earlier owner",
+      "{type A=B;let p:{type T=Int}=?;let q={type U=p.T};type B=q.U;true:B}",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
     good(
       "The tree and the forest",
       "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let leaf : Tree = Node(0, Nil) } in (M.leaf : M.Tree)",
