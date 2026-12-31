@@ -2,8 +2,8 @@ open Language;
 module G = IdTagged.FreshGrammar;
 
 /* Programs about which type a name means: aliases, `typfun`s, constructors and
-   modules that shadow each other, drawn from few names, also in the propositions
-   of `proof_of` types. Each name used as a type is declared above its use, but
+   modules that shadow each other, drawn from few names, also in theorem
+   statements and in type holes. Each name used as a type is declared above its use, but
    for [free], which an annotation quantifies and nothing declares: so a
    declaration of any of [names] above a program captures nothing in it. */
 
@@ -54,7 +54,10 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
             (
               2,
               map(
-                m => G.Typ.prod_projection(var(m), G.Label.label("T")),
+                m =>
+                  Typ.fresh(
+                    Path(Select(var(m), TypeStep, G.Label.label("T"))),
+                  ),
                 oneof_list(scope.with_t),
               ),
             ),
@@ -65,13 +68,15 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
           ? []
           : [
             (1, map(t => G.Typ.list(t), typ(scope, fuel - 1))),
-            /* A signature, as a proposition's declarations may give one. */
+            /* A signature with a type from this scope. */
             (
               1,
               map(
                 t =>
                   IdTagged.fresh(
-                    Sig([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))]): Typ.term,
+                    Sig(
+                      Open([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))]),
+                    ): Typ.term,
                   ),
                 typ(scope, fuel - 1),
               ),
@@ -90,7 +95,6 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
   let declare = (scope, x) => {
     ...scope,
     types: [x, ...scope.types],
-    with_t: List.filter(scope.with_t, ~f=m => !String.equal(m, x)),
   };
   let annotated = (x, t) => G.Pat.asc(G.Pat.var(x), t);
   let hole = () => G.Exp.empty_hole();
@@ -112,6 +116,15 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
       ? leaf
       : oneof_weighted([
           (1, leaf),
+          (
+            2,
+            {
+              let* name = oneof_list(["n", "a", "p"]);
+              let* statement = sub(scope);
+              let+ body = rest(scope);
+              G.Exp.theorem(G.Hyp.var(name), statement, body);
+            },
+          ),
           (
             4,
             {
@@ -215,7 +228,11 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
             {
               let* e = sub(scope);
               let+ rest = rest(scope);
-              G.Exp.let_(annotated("p", G.Typ.proof_of(e)), hole(), rest);
+              G.Exp.let_(
+                annotated("p", G.Typ.unknown(Hole(MultiHole([Exp(e)])))),
+                hole(),
+                rest,
+              );
             },
           ),
           (

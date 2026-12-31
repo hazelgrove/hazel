@@ -3,6 +3,18 @@ type status_variant =
   | Unique
   | Duplicate;
 
+/* What the label of a module path names: a type member, or a sub-module
+   the path continues through (`P` in `M.P.T`). */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type module_member =
+  | TypeMember
+  | SubModule;
+
+let module_member_to_string =
+  fun
+  | TypeMember => "type member"
+  | SubModule => "sub-module";
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | TypeExpected
@@ -15,6 +27,10 @@ type t =
      piling spurious kind-Type marks on every `TypAbs` node of a
      curried alias body or every partial `TypParamAp`. */
   | AnyKindExpected
+  /* Either operand of a tuple extension must itself be a tuple type. */
   | ProductExpected
+  /* A module path before . and a tuple type or signature before .. */
+  | ProjectionExpected
+  | EntryExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);

@@ -365,7 +365,7 @@ let tiles_data =
   let is_projection =
     switch (any_term) {
     | Language.Grammar.Exp({ term: Dot(_, _), _ })
-    | Typ({ term: ProdProjection(_, _), _ }) => true
+    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
     | Exp(_)
     | Pat(_)
     | Typ(_)
@@ -374,6 +374,7 @@ let tiles_data =
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => false
