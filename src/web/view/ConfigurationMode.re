@@ -251,9 +251,9 @@ module AgentStore = {
 
   /* Save every opened slide, including background replies. An unopened
      slide still has a placeholder that must never overwrite its chat. */
-  let save = (~autosave, model: Model.t): unit =>
+  let save_open = (~autosave, ~keep, model: Model.t): unit =>
     List.iter(model.configs, ~f=((ct, { agent, _ }: Model.slide)) =>
-      if (!dormant(model, ct)) {
+      if (!dormant(model, ct) && keep(ct)) {
         AgentPersist.save_if_changed(
           ~autosave,
           prefix,
@@ -262,6 +262,14 @@ module AgentStore = {
         );
       }
     );
+
+  let save = (~autosave, model) =>
+    save_open(~autosave, ~keep=_ => true, model);
+
+  /* Undo can restore a placeholder before the reverted chat is autosaved.
+     The next activation will read that chat from storage. */
+  let save_left = (~from, to_) =>
+    save_open(~autosave=false, ~keep=dormant(to_), from);
 
   let activate = (model: Model.t) => {
     let (ct, slide) = Model.get_current_slide(model);

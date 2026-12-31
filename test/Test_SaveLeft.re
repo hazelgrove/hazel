@@ -1372,11 +1372,37 @@ module ConversationLaw = {
     );
 };
 
+/* The second undo restores a placeholder before the first can autosave. */
+let undo_config_chat =
+  with_clean_store(() => {
+    ConfigurationMode.StoreConfig.save(
+      ConfigurationMode.Model.persist(Test_ConfigurationMode.config_model()),
+    );
+    let show: Page.Update.t = Editors(ShowConfig(Shortcuts));
+    let opened = run(open_in(Config), show);
+    let added =
+      run(
+        opened,
+        Editors(
+          panel(opened).action(ChatSystemAction(NewChat("s", "d"))),
+        ),
+      );
+    let count = m =>
+      List.length(
+        ChatSystem.Utils.chats_to_list(panel(m).agent.chat_system),
+      );
+    check(int, "new chat", 2, count(added));
+    Page.Store.save(~autosave=true, added.current);
+    let reopened = run_all(added, [undo, undo, show]);
+    check(int, "undone chat stays gone", 1, count(reopened));
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("undo chat before first opening a setting", undo_config_chat),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

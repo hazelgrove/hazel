@@ -240,8 +240,8 @@ module Store = {
         TutorialsMode.Store.save_left(~from, to_)
       | (Exercises(from), Exercises(to_)) =>
         ExercisesMode.Store.save_left(~from, to_)
-      /* Autosave saves every config slide, on screen or not. */
-      | (Config(_), Config(_)) => ()
+      | (Config(from), Config(to_)) =>
+        ConfigurationMode.AgentStore.save_left(~from, to_)
       /* `_` is any mode but `from`'s, which the cases above took: that mode is
          gone from the screen, whatever replaced it. */
       | (

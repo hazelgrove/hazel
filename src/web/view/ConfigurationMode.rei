@@ -34,6 +34,7 @@ module AgentStore: {
   let export_all: unit => string;
   let import_all: string => unit;
   let save: (~autosave: bool, Model.t) => unit;
+  let save_left: (~from: Model.t, Model.t) => unit;
   let load: Model.t => Model.t;
   let activate: Model.t => Model.t;
 };
