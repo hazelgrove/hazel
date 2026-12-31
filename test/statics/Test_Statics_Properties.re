@@ -22,10 +22,13 @@ let label_calls = {
   QCheck_Util.core_exps(QCheck.make(~shrink=shrink_exp, call));
 };
 
+/* As before the switch to full syntax, half the draws use the full
+   generator at its default depth. One of the 35 choices for the other
+   half was a call to a label builtin. */
 let any_programs = () =>
   QCheck.oneof_weighted([
-    (24, QCheck_Util.arb_exp_full()),
-    (15, QCheck_Util.arb_exp(~minimal_idents=true, 50)),
+    (35, QCheck_Util.arb_exp_full()),
+    (34, QCheck_Util.arb_exp(~minimal_idents=true, 50)),
     (1, label_calls),
   ]);
 
@@ -187,10 +190,11 @@ let for_a_label_builtin = (aim, exp) => {
 };
 
 /* Rechecking the elaboration, with its numeric kinds already chosen,
-   must give the original type. Fixed examples can forbid even slot closure. */
+   must give the original type. Intact module interfaces require equality.
+   Broken items can gain information, so check their consistency. */
 let check_elaboration_preserves_type =
     (
-      ~exactly=false,
+      ~relation=`CloseSlots,
       ~on_closed_hole=() => (),
       ~on_elab=_ => (),
       ~excused=_ => false,
@@ -204,9 +208,11 @@ let check_elaboration_preserves_type =
   let before = elab_type_of(m_user, exp);
   let after = elab_type_of(m_elab, elab);
   let holds =
-    exactly
-      ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
-      : same_type(~on_closed_hole, Ctx.empty, before, after);
+    switch (relation) {
+    | `Equal => Typ.equal_up_to_aliases(Ctx.empty, before, after)
+    | `Consistent => Typ.is_consistent(Ctx.empty, before, after)
+    | `CloseSlots => same_type(~on_closed_hole, Ctx.empty, before, after)
+    };
   holds
   || excused(exp)
   || Alcotest.failf(
@@ -539,7 +545,10 @@ let module_interface_preservation =
         Alcotest.(check(bool))(
           code,
           true,
-          check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
+          check_elaboration_preserves_type(
+            ~relation=`Equal,
+            parse_exp(code),
+          ),
         )
       );
       /* Modules with junk/multihole items still preserve consistent type (#2912). */
@@ -548,7 +557,10 @@ let module_interface_preservation =
         Alcotest.(check(bool))(
           code,
           true,
-          check_elaboration_preserves_type(parse_exp(code)),
+          check_elaboration_preserves_type(
+            ~relation=`Consistent,
+            parse_exp(code),
+          ),
         )
       );
     },
@@ -917,7 +929,7 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
   Alcotest.(check(bool))(
     "the elaboration has the recorded type",
     true,
-    check_elaboration_preserves_type(~exactly=true, exp),
+    check_elaboration_preserves_type(~relation=`Equal, exp),
   );
 
 /* Statics says more of these calls than of their elaborations. The first is so
@@ -1002,7 +1014,7 @@ let tests = (
             program,
             true,
             check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               parse_exp(program),
             ),
           )
