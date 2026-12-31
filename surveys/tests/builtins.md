@@ -75,3 +75,25 @@ I rebuilt with the switches on top of the repairs. With all switches off, all 36
 |Replacement interpolates dollars|hit|Existing literal replacement|
 |drop stops only at zero|miss|Position filter, shrank to drop([0],-1)|
 |fold_right swaps its arguments|hit|Existing subtraction example|
+
+### Counts after repairs
+
+I ran the full affected Atom, Builtins.Float, Builtins.String, Builtins.Numbers and Evaluator.ListBuiltins groups on seeds 72001 through 72020. All 179 cases passed at each seed. The table counts the separate full parts reported by QuickAndSlow. Each draw reached its comparison. There were zero rejected cases or excused differences in these laws. Quick draws are additional and shown per seed. Categories in the last column overlap.
+
+|Law|Full per seed|Full across 20|Quick per seed|Observed across 20 full runs|
+|---|---:|---:|---:|---|
+|Float equality and spelling|1000|20000|500|6 pairs each, including neighbors|
+|Graphemes, slices and search|300|6000|24|2483 starts past end, 4499 multibyte texts, plus both huge starts on each|
+|Literal fields and escaping|200|4000|20|Each tries plain text and forced empty fields|
+|Float readback and display|1000|20000|40|1033 nonfinite, 830 zeros|
+|Base-ten logarithm|200|4000|20|Exponents −300 through 300, absolute tolerance 1e-12 for library rounding|
+|Classification and clamping|300|6000|30|Host classification and a signed-zero-aware sort of each triple|
+|Magnitude, Nat, monus, residue|400|8000|20|3309 negative divisors, 1363 zero divisors, 1964 dividends outside machine range|
+|Arithmetic and order|80|1600|5|Int and SInt in −6 through 6, Nat on magnitudes, Float order on whole numbers|
+|Conversions among the six classes|60|1200|6|Each uses the representable classes and also checks rejection of negative Nat inputs|
+|Float to SInt|200|4000|20|Truncation in range or the exact stopped call|
+|Digits required|60|1200|8|Two incomplete and two completed conversions per draw|
+|Cuts and subtraction|80|1600|4|504 negative cuts of nonempty lists, 231 empty lists|
+|Paired calls, sort and unique|48|960|2|819 unequal lengths, 360 first lists with duplicates|
+
+The twelve quick property cases added or replaced below Atom used a combined mean of 0.47 CPU seconds per run in the runner's .times files. The maximum for a single one was 0.228 seconds. This is their total cost before subtracting the earlier conversion test. The 20 runs also include the two old decimal laws. I instrumented their assumptions only in the initial reading.
