@@ -69,7 +69,8 @@ let local_anchor = (~origin as (left, top), element) =>
     | Some(Local(x, y)) => Some((x, y))
     | None => None
     }
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let of_probe = (probe: Id.t): option((string, Menu.state)) =>
