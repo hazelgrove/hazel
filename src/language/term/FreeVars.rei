@@ -2,10 +2,21 @@
 
 module Names: Stdlib.Set.S with type elt = string;
 
+/* Which names can enter the scope of a signature's fixed labels. */
+type source =
+  | PathRoot
+  | Variable
+  | Sealed;
+type guarded = {
+  name: Var.t,
+  members: list(Var.t),
+  source,
+};
+
 type t = {
   vars: Names.t,
   roots: Names.t,
-  paths: list((Var.t, list(Var.t))),
+  guarded: list(guarded),
   fixed: Names.t,
   sealed: Names.t,
 };

@@ -102,6 +102,20 @@ let in_drv_with =
   );
 };
 
+/* A closure sees only its own environment. Its free names may still
+   need aliases when it opens below fixed signature labels. */
+type scope = {
+  danger: FreeVars.Names.t,
+  aliases: Environment.t(Exp.t),
+};
+
+let unsealed = (scope, names) =>
+  switch (scope.aliases) {
+  | Empty => names
+  | E(_)
+  | Fact(_) => FreeVars.Names.map(FreeVars.root(scope.aliases), names)
+  };
+
 /* Choose fresh names for the binders in `bound` that would capture a name
    sealed in `beneath` or free in a value `env` inserts there, run `f` with
    that renamer, and return its result with `danger` widened by every new
@@ -109,31 +123,32 @@ let in_drv_with =
 let with_renamer =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       bound: list(Var.t),
       beneath: FreeVars.t,
       f: (Var.t => Var.t) => 'a,
     )
-    : ('a, FreeVars.Names.t) =>
-  if (FreeVars.Names.is_empty(danger)
-      || !List.exists(~f=x => FreeVars.Names.mem(x, danger), bound)) {
-    (f(x => x), danger);
+    : ('a, scope) =>
+  if (FreeVars.Names.is_empty(scope.danger)
+      || !List.exists(~f=x => FreeVars.Names.mem(x, scope.danger), bound)) {
+    (f(x => x), scope);
   } else {
     let inserted =
       brought_in(~memo, ~skip=bound, env, beneath, FreeVars.Names.empty);
-    let captured = FreeVars.Names.union(inserted, beneath.sealed);
+    let captured =
+      FreeVars.Names.union(inserted, unsealed(scope, beneath.sealed));
     let taken =
       ref(
         FreeVars.Names.union(
           FreeVars.all(beneath),
           FreeVars.Names.union(
-            inserted,
+            captured,
             FreeVars.Names.of_list(bound @ FreeVars.members(beneath)),
           ),
         ),
       );
-    let widened = ref(danger);
+    let widened = ref(scope.danger);
     let rename = x =>
       if (FreeVars.Names.mem(x, captured)) {
         let rec fresh = name =>
@@ -147,13 +162,17 @@ let with_renamer =
         x;
       };
     let result = f(rename);
-    (result, widened^);
+    (
+      result,
+      {
+        ...scope,
+        danger: widened^,
+      },
+    );
   };
 
-/* Whether `let p = def` reads back as recursive in Hazel's surface syntax
-   (mirroring `Statics.re`'s `fn_vars` check, looking through casts/wrappers
-   that printing can hide). When so, `p` must also avoid names free in `def`
-   so printing and re-parsing cannot capture a free variable inside `def`. */
+/* A definition with one function per variable can read back as
+   recursive. Printing can hide the casts around those functions. */
 let may_recurse = (p: Pat.t, def: Exp.t): bool =>
   switch (
     Pat.get_num_of_vars(p),
@@ -196,7 +215,7 @@ let with_rec_def =
     beneath;
   };
 
-/* `danger` holds every name a binder in `exp` could capture: the names sealed
+/* `scope` holds every name a binder in `exp` could capture: the names sealed
    in it, those free in the values `env` inserts, and those renamed binders
    take. A binder whose names are all outside it is left alone without
    looking beneath it. */
@@ -204,13 +223,13 @@ let rec go =
         (
           memo: FreeVars.Memo.t(FreeVars.t),
           normalized: FreeVars.Memo.t(Exp.t),
-          ~danger: FreeVars.Names.t,
+          ~scope: scope,
           env: Environment.t(Exp.t),
           exp: Exp.t,
         ) =>
   Exp.map_term(
-    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env, t),
-    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env, r),
+    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~scope, env, t),
+    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~scope, env, r),
     ~f_exp=
       (cont, e) => {
         let (term, rewrap) = Exp.unwrap(e);
@@ -240,20 +259,20 @@ let rec go =
            Each expansion gets its own ids so binders stay distinct
            (#2493/F32). */
         | Closure(env, e) =>
-          start(memo, normalized, env, e) |> Exp.replace_all_ids
+          expand(memo, normalized, scope, env, e) |> Exp.replace_all_ids
         | FixF(p, e, Some(env)) =>
-          start(memo, normalized, env, FixF(p, e, None) |> rewrap)
+          expand(memo, normalized, scope, env, FixF(p, e, None) |> rewrap)
         | FixF(p, e, None) =>
-          let (env', p', danger') =
-            bind_pat(memo, normalized, ~danger, env, p, e);
-          FixF(p', go(memo, normalized, ~danger=danger', env', e), None)
+          let (env', p', scope') =
+            bind_pat(memo, normalized, ~scope, env, p, e);
+          FixF(p', go(memo, normalized, ~scope=scope', env', e), None)
           |> rewrap;
 
         | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(memo, normalized, ~danger, env), t);
-          let (env', p', danger') =
-            bind_pat(memo, normalized, ~danger, env, p, e);
-          Fun(p', go(memo, normalized, ~danger=danger', env', e), t', n)
+          let t' = Option.map(~f=in_typ(memo, normalized, ~scope, env), t);
+          let (env', p', scope') =
+            bind_pat(memo, normalized, ~scope, env, p, e);
+          Fun(p', go(memo, normalized, ~scope=scope', env', e), t', n)
           |> rewrap;
         /* The binder scopes over the body only, so the definition is
            substituted in the outer environment. A recursive let is no
@@ -261,46 +280,45 @@ let rec go =
            name itself. */
         | Let(p, e1, e2) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
-          let e1' = go(memo, normalized, ~danger, env, e1);
+          let e1' = go(memo, normalized, ~scope, env, e1);
           let beneath =
             with_rec_def(memo, env, p, e1, e1', FreeVars.exp(~memo, e2));
-          let (env', p', danger') =
-            bind_pat_with(memo, normalized, ~danger, env, p, beneath);
-          Let(p', e1', go(memo, normalized, ~danger=danger', env', e2))
+          let (env', p', scope') =
+            bind_pat_with(memo, normalized, ~scope, env, p, beneath);
+          Let(p', e1', go(memo, normalized, ~scope=scope', env', e2))
           |> rewrap;
         /* A module name scopes over the body alone. */
         | ModuleExp(mp, def, body) =>
           let (mp, def) = SugaredLet.desugar_module(mp, def);
           let bound = Option.to_list(MPat.name(mp));
-          let ((env', mp'), danger') =
+          let ((env', mp'), scope') =
             with_renamer(
-              memo, ~danger, env, bound, FreeVars.exp(~memo, body), rename =>
-              in_mpat(memo, normalized, ~danger, ~rename, env, mp)
+              memo, ~scope, env, bound, FreeVars.exp(~memo, body), rename =>
+              in_mpat(memo, normalized, ~scope, ~rename, env, mp)
             );
           ModuleExp(
             mp',
-            go(memo, normalized, ~danger, env, def),
-            go(memo, normalized, ~danger=danger', env', body),
+            go(memo, normalized, ~scope, env, def),
+            go(memo, normalized, ~scope=scope', env', body),
           )
           |> rewrap;
         | Match(e, cases) =>
           Match(
-            go(memo, normalized, ~danger, env, e),
+            go(memo, normalized, ~scope, env, e),
             cases
             |> List.map(~f=((p, e)) => {
-                 let (env', p', danger') =
-                   bind_pat(memo, normalized, ~danger, env, p, e);
-                 (p', go(memo, normalized, ~danger=danger', env', e));
+                 let (env', p', scope') =
+                   bind_pat(memo, normalized, ~scope, env, p, e);
+                 (p', go(memo, normalized, ~scope=scope', env', e));
                }),
           )
           |> rewrap
         | Forall(p, e) =>
-          let (env', p', danger') =
-            bind_pat(memo, normalized, ~danger, env, p, e);
-          Forall(p', go(memo, normalized, ~danger=danger', env', e))
-          |> rewrap;
+          let (env', p', scope') =
+            bind_pat(memo, normalized, ~scope, env, p, e);
+          Forall(p', go(memo, normalized, ~scope=scope', env', e)) |> rewrap;
         | Module(items) =>
-          Module(go_mod_items(memo, normalized, ~danger, env, items))
+          Module(go_mod_items(memo, normalized, ~scope, env, items))
           |> rewrap
 
         // Other cases: recurse
@@ -348,7 +366,7 @@ and in_rul =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       r: Rul.t,
     )
@@ -361,13 +379,13 @@ and in_rul =
             ...r,
             term:
               Rules(
-                go(memo, normalized, ~danger, env, scrut),
+                go(memo, normalized, ~scope, env, scrut),
                 List.map(
                   cases,
                   ~f=((p, body)) => {
-                    let (env', p', danger') =
-                      bind_pat(memo, normalized, ~danger, env, p, body);
-                    (p', go(memo, normalized, ~danger=danger', env', body));
+                    let (env', p', scope') =
+                      bind_pat(memo, normalized, ~scope, env, p, body);
+                    (p', go(memo, normalized, ~scope=scope', env', body));
                   },
                 ),
               ),
@@ -375,8 +393,8 @@ and in_rul =
         | Invalid(_) => r
         | MultiHole(_) => cont(r)
         },
-    ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env, e),
-    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env, t),
+    ~f_exp=(_cont, e) => go(memo, normalized, ~scope, env, e),
+    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~scope, env, t),
     r,
   )
 
@@ -387,7 +405,7 @@ and go_mod_items =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       items: list(Mod.t),
     )
@@ -397,17 +415,17 @@ and go_mod_items =
       (
         ~may_rec,
         env,
-        danger,
+        scope,
         item: Mod.t,
         p: Pat.t,
         e: Exp.t,
         after: FreeVars.t,
         unrenamed: (Pat.t, Exp.t) => Mod.term,
       ) => {
-    let e' = go(memo, normalized, ~danger, env, e);
+    let e' = go(memo, normalized, ~scope, env, e);
     let beneath = may_rec ? with_rec_def(memo, env, p, e, e', after) : after;
-    let (env', p', danger') =
-      bind_pat_with(memo, normalized, ~danger, env, p, beneath);
+    let (env', p', scope') =
+      bind_pat_with(memo, normalized, ~scope, env, p, beneath);
     let e = e';
     let renamed =
       List.map2_exn(Pat.bound_vars(p), Pat.bound_vars(p'), ~f=(x, x') =>
@@ -421,7 +439,7 @@ and go_mod_items =
       };
     (
       env',
-      danger',
+      scope',
       {
         ...item,
         term,
@@ -431,22 +449,22 @@ and go_mod_items =
   let (_, items) =
     List.fold_map(
       List.zip_exn(items, suffixes),
-      ~init=(env, danger),
-      ~f=((env, danger), (item, after)) => {
-        let (env', danger', item') =
+      ~init=(env, scope),
+      ~f=((env, scope), (item, after)) => {
+        let (env', scope', item') =
           switch (SugaredLet.desugar_item(item).term) {
           | ModLet(p, e)
           | ModRenamed(_, p, e) =>
-            binding(~may_rec=true, env, danger, item, p, e, after, (p, e) =>
+            binding(~may_rec=true, env, scope, item, p, e, after, (p, e) =>
               ModLet(p, e)
             )
           | ModuleMod(mp, e) =>
             let (_, mp') =
-              in_mpat(memo, normalized, ~danger, ~rename=x => x, env, mp);
+              in_mpat(memo, normalized, ~scope, ~rename=x => x, env, mp);
             binding(
               ~may_rec=false,
               env,
-              danger,
+              scope,
               item,
               MPat.to_pat(mp),
               e,
@@ -456,90 +474,90 @@ and go_mod_items =
             );
           | ModVal(x, e) => (
               env,
-              danger,
+              scope,
               {
                 ...item,
                 term: (
-                  ModVal(x, go(memo, normalized, ~danger, env, e)): Mod.term
+                  ModVal(x, go(memo, normalized, ~scope, env, e)): Mod.term
                 ),
               },
             )
           | ModExp(e) => (
               env,
-              danger,
+              scope,
               {
                 ...item,
                 term: (
-                  ModExp(go(memo, normalized, ~danger, env, e)): Mod.term
+                  ModExp(go(memo, normalized, ~scope, env, e)): Mod.term
                 ),
               },
             )
           | ModType(tp, ty) => (
               env,
-              danger,
+              scope,
               {
                 ...item,
                 term: (
-                  ModType(tp, in_typ(memo, normalized, ~danger, env, ty)): Mod.term
+                  ModType(tp, in_typ(memo, normalized, ~scope, env, ty)): Mod.term
                 ),
               },
             )
           | MultiHole(_) => (
               env,
-              danger,
+              scope,
               TermBase.Mod.map_term(
-                ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env, e),
+                ~f_exp=(_cont, e) => go(memo, normalized, ~scope, env, e),
                 ~f_typ=
-                  (_cont, t) => in_typ(memo, normalized, ~danger, env, t),
+                  (_cont, t) => in_typ(memo, normalized, ~scope, env, t),
                 ~f_rul=
-                  (_cont, r) => in_rul(memo, normalized, ~danger, env, r),
+                  (_cont, r) => in_rul(memo, normalized, ~scope, env, r),
                 item,
               ),
             )
           | Invalid(_)
-          | EmptyHole => (env, danger, item)
+          | EmptyHole => (env, scope, item)
           };
-        ((env', danger'), item');
+        ((env', scope'), item');
       },
     );
   items;
 }
 
 /* The environment for a scope whose free names are `beneath`, `p` with each
-   binder renamed that must be, and `danger` with the new names. */
+   binder renamed that must be, and `scope` with the new names. */
 and bind_pat_with =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       p: Pat.t,
       beneath: FreeVars.t,
     ) => {
   let bound = Pat.bound_vars(p);
-  let ((env', p'), danger') =
-    with_renamer(memo, ~danger, env, bound, beneath, rename =>
-      in_pat(memo, normalized, ~danger, ~rename, env, env, p)
+  let ((env', p'), scope') =
+    with_renamer(memo, ~scope, env, bound, beneath, rename =>
+      in_pat(memo, normalized, ~scope, ~rename, env, env, p)
     );
-  (env', p', danger');
+  (env', p', scope');
 }
 
 and bind_pat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       p: Pat.t,
       body: Exp.t,
     ) =>
-  bind_pat_with(memo, normalized, ~danger, env, p, FreeVars.exp(~memo, body))
+  bind_pat_with(memo, normalized, ~scope, env, p, FreeVars.exp(~memo, body))
 
 and in_mpat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       ~rename: Var.t => Var.t,
       env: Environment.t(Exp.t),
       mp: MPat.t,
@@ -558,12 +576,12 @@ and in_mpat =
         },
     );
   | Asc(p, t) =>
-    let (env', p') = in_mpat(memo, normalized, ~danger, ~rename, env, p);
+    let (env', p') = in_mpat(memo, normalized, ~scope, ~rename, env, p);
     (
       env',
       {
         ...mp,
-        term: Asc(p', in_typ(memo, normalized, ~danger, env, t)),
+        term: Asc(p', in_typ(memo, normalized, ~scope, env, t)),
       },
     );
   | Arguments(_)
@@ -573,9 +591,9 @@ and in_mpat =
   | MultiHole(_) => (
       env,
       TermBase.MPat.map_term(
-        ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env, e),
-        ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env, t),
-        ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env, r),
+        ~f_exp=(_cont, e) => go(memo, normalized, ~scope, env, e),
+        ~f_typ=(_cont, t) => in_typ(memo, normalized, ~scope, env, t),
+        ~f_rul=(_cont, r) => in_rul(memo, normalized, ~scope, env, r),
         mp,
       ),
     )
@@ -587,15 +605,15 @@ and in_pat_nonbinding =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env_outer: Environment.t(Exp.t),
       p: Pat.t,
     )
     : Pat.t =>
   Pat.map_term(
-    ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env_outer, e),
-    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~danger, env_outer, t),
-    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~danger, env_outer, r),
+    ~f_exp=(_cont, e) => go(memo, normalized, ~scope, env_outer, e),
+    ~f_typ=(_cont, t) => in_typ(memo, normalized, ~scope, env_outer, t),
+    ~f_rul=(_cont, r) => in_rul(memo, normalized, ~scope, env_outer, r),
     p,
   )
 
@@ -603,14 +621,14 @@ and in_pat =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       ~rename: Var.t => Var.t,
       env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in annotations
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
     : (Environment.t(Exp.t), Pat.t) => {
-  let in_pat = in_pat(memo, normalized, ~danger, ~rename, env_outer);
+  let in_pat = in_pat(memo, normalized, ~scope, ~rename, env_outer);
   switch (p |> Pat.term_of) {
   | Var(x) =>
     let x' = rename(x);
@@ -635,7 +653,7 @@ and in_pat =
   | Qualified(_)
   | MultiHole(_) => (
       env_acc,
-      in_pat_nonbinding(memo, normalized, ~danger, env_outer, p),
+      in_pat_nonbinding(memo, normalized, ~scope, env_outer, p),
     )
 
   // Containers: recurse one at a time
@@ -650,11 +668,11 @@ and in_pat =
       switch (lbl.term) {
       | MultiHole(_) =>
         TermBase.Label.map_term(
-          ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env_outer, e),
+          ~f_exp=(_cont, e) => go(memo, normalized, ~scope, env_outer, e),
           ~f_typ=
-            (_cont, t) => in_typ(memo, normalized, ~danger, env_outer, t),
+            (_cont, t) => in_typ(memo, normalized, ~scope, env_outer, t),
           ~f_rul=
-            (_cont, r) => in_rul(memo, normalized, ~danger, env_outer, r),
+            (_cont, r) => in_rul(memo, normalized, ~scope, env_outer, r),
           lbl,
         )
       | Invalid(_)
@@ -689,11 +707,11 @@ and in_pat =
      binds, while any expression inside the head is substituted in the outer
      environment. */
   | Ap(p1, p2) =>
-    let p1' = in_pat_nonbinding(memo, normalized, ~danger, env_outer, p1);
+    let p1' = in_pat_nonbinding(memo, normalized, ~scope, env_outer, p1);
     let (env', p2') = in_pat(env_acc, p2);
     (env', Ap(p1', p2') |> Pat.fresh);
   | Asc(p1, t) =>
-    let t' = in_typ(memo, normalized, ~danger, env_outer, t);
+    let t' = in_typ(memo, normalized, ~scope, env_outer, t);
     let (env', p1') = in_pat(env_acc, p1);
     (
       env',
@@ -707,17 +725,26 @@ and in_typ =
     (
       memo: FreeVars.Memo.t(FreeVars.t),
       normalized: FreeVars.Memo.t(Exp.t),
-      ~danger: FreeVars.Names.t,
+      ~scope: scope,
       env: Environment.t(Exp.t),
       typ: Typ.t,
     ) =>
   Typ.map_values(
     ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),
     ~root=FreeVars.root,
-    ~expression=(env, e) => go(memo, normalized, ~danger, env, e),
+    ~expression=(env, e) => go(memo, normalized, ~scope, env, e),
     env,
     typ,
   )
+
+and expand = (memo, normalized, scope, env, e) => {
+  let value = start(memo, normalized, env, e);
+  switch (scope.aliases) {
+  | Empty => value
+  | E(_)
+  | Fact(_) => start(memo, normalized, scope.aliases, value)
+  };
+}
 
 and normalize_value =
     (
@@ -760,34 +787,96 @@ and start =
   } else {
     let names = FreeVars.exp(~memo, exp);
     let danger = brought_in(~memo, env, names, names.sealed);
-    /* A signature member keeps its label. Give a supplied root a
-       second name outside the signature if that label would capture it.
-       A call such as f(m).T must stay inside, beside its sibling f. */
-    let rec protect = (env, danger, paths) =>
-      switch (paths) {
-      | [] => go(memo, normalized, ~danger, env, exp)
-      | [(x, members), ...rest] =>
-        let y = FreeVars.root(env, x);
-        if (List.mem(members, y, ~equal=String.equal)) {
+    /* A signature member keeps its label. Give each name it would
+       capture a second name outside. A call such as f(m).T stays
+       inside with its sibling f, as does an unfinished type's expression. */
+    let rec protect = (env, scope, guarded: list(FreeVars.guarded)) =>
+      switch (guarded) {
+      | [] => go(memo, normalized, ~scope, env, exp)
+      | [{ name, members, source }, ...rest] =>
+        let alias = (y, under) => {
           let avoid =
             FreeVars.members(names)
             @ FreeVars.Names.elements(
-                FreeVars.Names.union(FreeVars.all(names), danger),
+                FreeVars.Names.union(FreeVars.all(names), scope.danger),
               );
-          let fresh = Var.free_name(Var.next_name(x), avoid);
-          let inner = Environment.extend(env, (x, Exp.fresh(Var(fresh))));
+          let fresh = Var.free_name(Var.next_name(name), avoid);
+          let scope = {
+            ...scope,
+            danger: FreeVars.Names.add(fresh, scope.danger),
+          };
           IdTagged.FreshGrammar.(
             Exp.module_exp(
               MPat.var(fresh),
               Exp.var(y),
-              protect(inner, FreeVars.Names.add(fresh, danger), rest),
+              under(scope, Exp.var(fresh)),
             )
           );
-        } else {
-          protect(env, danger, rest);
+        };
+        let listed = y => List.mem(members, y, ~equal=String.equal);
+        switch (source) {
+        | Sealed =>
+          if (listed(name)
+              && Option.is_none(Environment.lookup(scope.aliases, name))) {
+            alias(name, (scope, v) =>
+              protect(
+                env,
+                {
+                  ...scope,
+                  aliases: Environment.extend(scope.aliases, (name, v)),
+                },
+                rest,
+              )
+            );
+          } else {
+            protect(env, scope, rest);
+          }
+        | PathRoot =>
+          let y = FreeVars.root(env, name);
+          listed(y)
+            ? alias(y, (scope, v) =>
+                protect(Environment.extend(env, (name, v)), scope, rest)
+              )
+            : protect(env, scope, rest);
+        | Variable =>
+          switch (FreeVars.replacement(env, name)) {
+          | None => protect(env, scope, rest)
+          | Some(value) =>
+            let ready = normalize_value(memo, normalized, value);
+            let free = FreeVars.exp(~memo, ready);
+            switch (
+              List.find(members, ~f=x =>
+                FreeVars.Names.mem(x, free.vars)
+                || FreeVars.Names.mem(x, free.roots)
+              )
+            ) {
+            | None => protect(env, scope, rest)
+            | Some(y) =>
+              alias(
+                y,
+                (scope, v) => {
+                  let rename = Environment.of_list([(y, v)]);
+                  let value = start(memo, normalized, rename, ready);
+                  /* A single inserted expression may need several aliases. */
+                  protect(
+                    Environment.extend(env, (name, value)),
+                    scope,
+                    guarded,
+                  );
+                },
+              )
+            };
+          }
         };
       };
-    protect(env, danger, names.paths);
+    protect(
+      env,
+      {
+        danger,
+        aliases: Environment.empty,
+      },
+      names.guarded,
+    );
   };
 };
 
@@ -810,7 +899,10 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
      the whole remainder. Keep it outside the module without binding
      any name that was free in an earlier item. */
   | ModuleExp({ term: Var(x), _ } as mp, def, body) =>
-    let free = Exp.free_vars(Module(items) |> Exp.fresh);
+    let free =
+      FreeVars.exp(Module(items) |> Exp.fresh)
+      |> FreeVars.all
+      |> FreeVars.Names.elements;
     let (mp, body) =
       if (List.mem(free, x, ~equal=String.equal)) {
         let names = FreeVars.exp(body);

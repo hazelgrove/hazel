@@ -58,10 +58,21 @@
 
 module Names = Stdlib.Set.Make(String);
 
+/* Which names can enter the scope of a signature's fixed labels. */
+type source =
+  | PathRoot
+  | Variable
+  | Sealed;
+type guarded = {
+  name: Var.t,
+  members: list(Var.t),
+  source,
+};
+
 type t = {
   vars: Names.t,
   roots: Names.t,
-  paths: list((Var.t, list(Var.t))),
+  guarded: list(guarded),
   fixed: Names.t,
   sealed: Names.t,
 };
@@ -69,14 +80,14 @@ type t = {
 let empty = {
   vars: Names.empty,
   roots: Names.empty,
-  paths: [],
+  guarded: [],
   fixed: Names.empty,
   sealed: Names.empty,
 };
 
 let union = (a: t, b: t): t => {
   vars: Names.union(a.vars, b.vars),
-  paths: a.paths @ b.paths,
+  guarded: a.guarded @ b.guarded,
   roots: Names.union(a.roots, b.roots),
   fixed: Names.union(a.fixed, b.fixed),
   sealed: Names.union(a.sealed, b.sealed),
@@ -111,7 +122,7 @@ let root = (env, x) => {
   Option.value_map(replacement(env, x), ~default=x, ~f=closed);
 };
 
-let members = names => List.concat_map(names.paths, ~f=snd);
+let members = names => List.concat_map(names.guarded, ~f=occ => occ.members);
 
 /* The memo is local to one substitution and keys terms by physical identity. */
 module Memo =
@@ -128,9 +139,13 @@ let remove_vars = (bound: list(Var.t), names: t): t => {
     ...names,
     vars: drop(names.vars),
     roots: drop(names.roots),
-    paths:
-      List.filter(names.paths, ~f=((x, _)) =>
-        !List.mem(bound, x, ~equal=String.equal)
+    guarded:
+      List.filter(names.guarded, ~f=occ =>
+        switch (occ.source) {
+        | Sealed => true
+        | Variable
+        | PathRoot => !List.mem(bound, occ.name, ~equal=String.equal)
+        }
       ),
   };
 };
@@ -257,7 +272,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
         ~init={
           vars: Names.of_list(vars^),
           roots: Names.empty,
-          paths: [],
+          guarded: [],
           fixed: Names.of_list(fixed^),
           sealed: Names.empty,
         },
@@ -302,27 +317,62 @@ and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
    skips types that hold neither without walking them. */
 and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
   let found = ref(empty);
+  let note = (members, names) => {
+    let names = remove_vars(members, names);
+    let guarded =
+      if (List.is_empty(members)) {
+        names.guarded;
+      } else {
+        let add = (source, set, acc) =>
+          Names.fold(
+            (name, acc) =>
+              [
+                {
+                  name,
+                  members,
+                  source,
+                },
+                ...acc,
+              ],
+            set,
+            acc,
+          );
+        add(
+          PathRoot,
+          names.roots,
+          add(
+            Variable,
+            names.vars,
+            add(Sealed, names.sealed, names.guarded),
+          ),
+        );
+      };
+    found :=
+      union(
+        found^,
+        {
+          ...names,
+          guarded,
+        },
+      );
+  };
   let _ =
     Typ.map_values(
       ~bind=(bound, x) => [x, ...bound],
       ~root=
         (bound, x) => {
-          if (!List.mem(bound, x, ~equal=String.equal)) {
-            found :=
-              union(
-                found^,
-                {
-                  ...empty,
-                  roots: Names.singleton(x),
-                  paths: List.is_empty(bound) ? [] : [(x, bound)],
-                },
-              );
-          };
+          note(
+            bound,
+            {
+              ...empty,
+              roots: Names.singleton(x),
+            },
+          );
           x;
         },
       ~expression=
         (bound, e) => {
-          found := union(found^, remove_vars(bound, exp(~memo?, e)));
+          note(bound, exp(~memo?, e));
           e;
         },
       [],

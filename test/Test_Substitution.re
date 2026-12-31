@@ -19,6 +19,8 @@ let named =
 
 open IdTagged.FreshGrammar;
 
+let type_hole = x => Typ.unknown(Hole(MultiHole([Exp(x)])));
+
 /* The rules at the top of FreeVars.re, checked on generated environments and
    terms over a few names (so binders often shadow), and over full Hazel
    syntax (QCheck_Util.arb_exp). */
@@ -374,12 +376,23 @@ module Rules = {
            ~f=env => "[" ++ show_env(env) ++ "]",
            env,
          )
+    /* Surface forms outside the dense generator use the normal printer. */
     | _ => QCheck_Util.show_core_exp(e)
     }
   and show_env = env =>
     Environment.to_list(env)
     |> List.map(~f=((x, value)) => x ++ " ↦ " ++ show_term(value))
     |> String.concat(~sep=", ");
+
+  let check_case = (show, renamed, env, e) => {
+    let result = Substitution.in_exp(env, e);
+    no_closures_remain(show, result);
+    preserves_free_names(show, env, e, result);
+    if (renames_only_to_avoid_capture(show, e, result)) {
+      QuickAndSlow.reach(renamed);
+    };
+    true;
+  };
 
   let laws_small = {
     let renamed = QuickAndSlow.aim(~minimum=100, "renamed a binder");
@@ -400,13 +413,7 @@ module Rules = {
         if (has_closure(e)) {
           QuickAndSlow.reach(closed);
         };
-        let result = Substitution.in_exp(env, e);
-        no_closures_remain(show_term, result);
-        preserves_free_names(show_term, env, e, result);
-        if (renames_only_to_avoid_capture(show_term, e, result)) {
-          QuickAndSlow.reach(renamed);
-        };
-        true;
+        check_case(show_term, renamed, env, e);
       },
     );
   };
@@ -435,13 +442,9 @@ module Rules = {
               add(Option.to_list(Language.MPat.name(mp)))
             | Module(items) =>
               List.iter(items, ~f=item =>
-                switch (item.term) {
-                | ModVal(_, _) => ()
-                | _ =>
-                  add(
-                    Language.Mod.bound_names(SugaredLet.desugar_item(item)),
-                  )
-                }
+                Option.iter(Language.Mod.binder(item), ~f=p =>
+                  add(Language.Pat.bound_vars(p))
+                )
               )
             /* Only the listed forms contribute to this count. */
             | _ => ()
@@ -453,24 +456,20 @@ module Rules = {
     List.dedup_and_sort(found^, ~compare=String.compare);
   };
 
-  let has_module = (e: Language.Exp.t): bool => {
-    let found = ref(false);
-    let _ =
-      Language.Exp.map_term(
-        ~f_exp=
-          (cont, e) => {
-            switch (e.term) {
+  let has_module = e =>
+    Option.is_some(
+      Language.Exp.find_subterm(
+        ~f=
+          node =>
+            switch (node.term) {
             | Module(_)
-            | ModuleExp(_) => found := true
-            /* Only the listed forms contribute to this count. */
-            | _ => ()
-            };
-            cont(e);
-          },
+            | ModuleExp(_) => true
+            /* Keep looking through other forms. */
+            | _ => false
+            },
         e,
-      );
-    found^;
-  };
+      ),
+    );
 
   /* Build an environment targeting the free and bound names of a full-syntax
      expression so both capture-avoidance and non-capturing shadowing fire. */
@@ -524,7 +523,7 @@ module Rules = {
       };
     switch (targets) {
     | [] => QCheck.Gen.return([])
-    | _ =>
+    | [_, ..._] =>
       QCheck.Gen.(
         list_size(
           int_bound(min(4, List.length(targets))),
@@ -559,6 +558,7 @@ module Rules = {
                   Environment.of_list([("sealed_k", Exp.var(b))]),
                   Exp.var("sealed_k"),
                 );
+              /* Leave the binding structure intact and seek a leaf. */
               | _ => cont(sub)
               };
             } else {
@@ -568,6 +568,55 @@ module Rules = {
       );
     };
 
+  /* A written root or an expression in a later member, supplied by a
+     closure over an earlier member's spelling. The surface generator
+     cannot draw a closure environment. */
+  let member_collision = {
+    QCheck.Gen.(
+      map3(
+        (name, kind, primes) => {
+          let value =
+            Exp.closure(
+              Environment.of_list([("c", Exp.var(name))]),
+              Exp.var("c"),
+            );
+          let member = Language.Sig.module_item(name, Typ.sig_([]));
+          let reserved =
+            List.init(primes, ~f=i =>
+              Language.Sig.module_item(
+                "m" ++ String.make(i + 1, '\''),
+                Typ.sig_([]),
+              )
+            );
+          let (entries, use) =
+            switch (kind) {
+            | `Path => (
+                [("m", value)],
+                Language.Typ.fresh(
+                  Path(Select(Typ.var("m"), ModuleStep, Label.label("T"))),
+                ),
+              )
+            | `Hole => ([("m", value)], type_hole(Exp.var("m")))
+            | `Application => (
+                [("m", Exp.ap(Forward, value, Exp.int(0)))],
+                type_hole(Exp.var("m")),
+              )
+            | `Sealed => ([], type_hole(value))
+            };
+          let ty =
+            Typ.sig_([
+              member,
+              ...reserved @ [Language.Sig.val_item("v", use)],
+            ]);
+          (entries, Exp.asc(Exp.empty_hole(), ty));
+        },
+        gen_name,
+        oneof_list([`Path, `Hole, `Application, `Sealed]),
+        int_bound(4),
+      )
+    );
+  };
+
   let arb_full_case_of = (arb_exp: QCheck.arbitrary(Language.Exp.t)) =>
     QCheck.make(
       ~print=
@@ -575,19 +624,25 @@ module Rules = {
           show_env(Environment.of_list(entries))
           ++ " into "
           ++ QCheck_Util.show_core_exp(e),
-      QCheck.Gen.(
-        arb_exp.gen
-        >>= (
-          e =>
-            bool
+      QCheck.Gen.oneof_weighted([
+        (1, member_collision),
+        (
+          9,
+          QCheck.Gen.(
+            arb_exp.gen
             >>= (
-              seal_it => {
-                let e = seal_it ? maybe_seal(e, bound_names_of(e)) : e;
-                map(entries => (entries, e), env_for_exp(e));
-              }
+              e =>
+                bool
+                >>= (
+                  seal_it => {
+                    let e = seal_it ? maybe_seal(e, bound_names_of(e)) : e;
+                    map(entries => (entries, e), env_for_exp(e));
+                  }
+                )
             )
-        )
-      ),
+          ),
+        ),
+      ]),
     );
 
   let slow_full_exp_arb = () => {
@@ -617,6 +672,16 @@ module Rules = {
       QuickAndSlow.aim(~minimum=150, "contained a module or module binding");
     let with_closure =
       QuickAndSlow.aim(~minimum=100, "expanded a sealed closure");
+    let under_member =
+      QuickAndSlow.aim(
+        ~minimum=25,
+        "replaced a name below a signature member",
+      );
+    let sealed_member =
+      QuickAndSlow.aim(
+        ~minimum=10,
+        "opened a closure below a signature member",
+      );
     let quick_cases =
       arb_full_case_of(QCheck_Util.arb_exp(~minimal_idents=true, 30));
     let slow_cases =
@@ -626,12 +691,35 @@ module Rules = {
       ~quick=40,
       ~count=1000,
       ~slow_cases,
-      ~aims=[substituted, renamed, with_module, with_closure],
+      ~aims=[
+        substituted,
+        renamed,
+        with_module,
+        with_closure,
+        under_member,
+        sealed_member,
+      ],
       "Substitution on full syntax keeps every name and renames only to avoid capture",
       quick_cases,
       ((entries, e)) => {
         let env = Environment.of_list(entries);
-        let free_before = FreeVars.exp(e).vars;
+        let names = FreeVars.exp(e);
+        let seen = (~sealed) =>
+          List.exists(names.guarded, ~f=occ =>
+            switch (occ.source) {
+            | Sealed => sealed
+            | Variable
+            | PathRoot =>
+              !sealed && Option.is_some(FreeVars.replacement(env, occ.name))
+            }
+          );
+        if (seen(~sealed=true)) {
+          QuickAndSlow.reach(sealed_member);
+        };
+        if (seen(~sealed=false)) {
+          QuickAndSlow.reach(under_member);
+        };
+        let free_before = names.vars;
         if (Names.exists(
               x => Option.is_some(FreeVars.replacement(env, x)),
               free_before,
@@ -644,17 +732,7 @@ module Rules = {
         if (has_closure(e)) {
           QuickAndSlow.reach(with_closure);
         };
-        let result = Substitution.in_exp(env, e);
-        no_closures_remain(QCheck_Util.show_core_exp, result);
-        preserves_free_names(QCheck_Util.show_core_exp, env, e, result);
-        if (renames_only_to_avoid_capture(
-              QCheck_Util.show_core_exp,
-              e,
-              result,
-            )) {
-          QuickAndSlow.reach(renamed);
-        };
-        true;
+        check_case(QCheck_Util.show_core_exp, renamed, env, e);
       },
     );
   };
@@ -936,10 +1014,41 @@ module Scoping = {
     ]);
   };
 
-  let must_rename =
-      (target: string, inserted: string, e: Language.Exp.t): bool =>
-    List.exists(scoped([], e), ~f=((bound, _) as at) =>
-      is_free(target, at) && is_bound(inserted, bound)
+  /* When there is no free occurrence, add one alongside the draw.
+     Every case then tests a real substitution, including closed programs. */
+  let check_case = (needed, target, inserted, e) => {
+    let before = scoped([], e);
+    let e =
+      List.exists(before, ~f=is_free(target))
+        ? e : Exp.tuple([e, Exp.var(target)]);
+    if (List.exists(before, ~f=((bound, _) as at) =>
+          is_free(target, at) && is_bound(inserted, bound)
+        )) {
+      QuickAndSlow.reach(needed);
+    };
+    let result =
+      Substitution.in_exp(
+        Environment.of_list([(target, marker(inserted))]),
+        e,
+      );
+    replaces_every_free_target(target, inserted, e, result);
+    leaves_no_free_target(target, result);
+    never_captures_inserted_name(inserted, result);
+    true;
+  };
+
+  /* A derivation quote accepts only other quotes and dollar names.
+     Choose a value occurrence for the application marker. The free-name
+     law above exercises dollar names directly. */
+  let collision = e =>
+    List.find_map(scoped([], e), ~f=((bound, node: Language.Exp.t)) =>
+      switch (node.term) {
+      | Var(v) when !String.is_prefix(v, ~prefix="$") && !is_bound(v, bound) =>
+        List.find(bound, ~f=b => !String.is_prefix(b, ~prefix="$"))
+        |> Option.map(~f=b => (v, b))
+      /* Only a free variable can be the target. */
+      | _ => None
+      }
     );
 
   let laws_small = {
@@ -951,20 +1060,7 @@ module Scoping = {
       ~aims=[needed_rename],
       "Substitution captures no name it inserts and leaves none behind",
       QCheck.make(~print=QCheck_Util.show_core_exp, gen_term(4)),
-      e => {
-        if (must_rename("a", "q", e)) {
-          QuickAndSlow.reach(needed_rename);
-        };
-        let result =
-          Substitution.in_exp(
-            Environment.of_list([("a", marker("q"))]),
-            e,
-          );
-        replaces_every_free_target("a", "q", e, result);
-        leaves_no_free_target("a", result);
-        never_captures_inserted_name("q", result);
-        true;
-      },
+      check_case(needed_rename, "a", "q"),
     );
   };
 
@@ -985,45 +1081,9 @@ module Scoping = {
       "Substitution on full syntax captures no inserted name (independent oracle)",
       quick_cases,
       e => {
-        let pairs =
-          scoped([], e)
-          |> List.filter_map(~f=((bound, node: Language.Exp.t)) =>
-               switch (node.term) {
-               | Var(v)
-                   when
-                     !String.is_prefix(v, ~prefix="$") && !is_bound(v, bound) =>
-                 switch (
-                   List.find(bound, ~f=b => !String.is_prefix(b, ~prefix="$"))
-                 ) {
-                 | Some(b) => Some((v, b))
-                 | None => None
-                 }
-               | _ => None
-               }
-             );
-        switch (pairs) {
-        | [] =>
-          let result =
-            Substitution.in_exp(
-              Environment.of_list([("a", marker("q"))]),
-              e,
-            );
-          replaces_every_free_target("a", "q", e, result);
-          leaves_no_free_target("a", result);
-          never_captures_inserted_name("q", result);
-          true;
-        | [(target, binder), ..._] =>
-          QuickAndSlow.reach(forced_capture);
-          let result =
-            Substitution.in_exp(
-              Environment.of_list([(target, marker(binder))]),
-              e,
-            );
-          replaces_every_free_target(target, binder, e, result);
-          leaves_no_free_target(target, result);
-          never_captures_inserted_name(binder, result);
-          true;
-        };
+        let (target, binder) =
+          Option.value(collision(e), ~default=("a", "q"));
+        check_case(forced_capture, target, binder, e);
       },
     );
   };
@@ -1049,11 +1109,138 @@ let named_case = (name, bindings, into, expected) => {
   );
 };
 
-let type_hole = x => Typ.unknown(Hole(MultiHole([Exp(x)])));
-
 let tests = (
   "Substitution",
   [
+    /* Known on dev. In raw syntax x ↦ (?:t) under typfun t -> x,
+       applied to Bool, gives (?:Bool). It should keep (?:t).
+       Elaboration names a type binder by site before it runs. */
+    test_case(
+      "Known on dev: raw type binder captures a written annotation",
+      `Quick,
+      () => {
+        let value = Exp.asc(Exp.empty_hole(), Typ.var("t"));
+        let f = Exp.typ_fun(TPat.var("t"), Exp.var("x"), None);
+        let env = Environment.of_list([("x", value)]);
+        switch (Substitution.in_exp(env, f).term) {
+        | TypFun(tp, body, _) =>
+          check(
+            named,
+            "x = (?:t) under typfun t, applied to Bool",
+            Exp.asc(Exp.empty_hole(), Typ.bool()),
+            DHExp.ty_subst(~into_closures=false, Typ.bool(), tp, body),
+          )
+        /* Substitution must preserve the enclosing type function. */
+        | _ => fail("expected a type function")
+        };
+      },
+    ),
+    /* The same spelling names different things at different sites.
+       Apply the surrounding type function to make a capture observable. */
+    test_case(
+      "inserted types and hidden module paths keep their sites",
+      `Quick,
+      () => {
+        let at = () => TyVar.at("M", Binder(Util.Id.mk()));
+        let outer = at();
+        let inner = at();
+        let tp = Language.TPat.fresh(Var(inner));
+        let hidden =
+          Language.Typ.fresh(
+            Path(
+              Hidden({
+                name: outer,
+                typ:
+                  Language.Typ.fresh(
+                    Sig(
+                      Closed(
+                        ClosedSig.of_items([
+                          Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                known: Known.nothing,
+              }),
+            ),
+          );
+        let selected =
+          Language.Typ.fresh(
+            Path(Select(hidden, ModuleStep, Label.label("T"))),
+          );
+        let annotated = ty => Exp.asc(Exp.empty_hole(), ty);
+        let bind = body =>
+          Exp.module_exp(MPat.var("M"), Exp.module_([]), body);
+        let f =
+          Exp.typ_fun(
+            tp,
+            bind(
+              Exp.tuple([
+                Exp.var("x"),
+                annotated(Language.Typ.fresh(Var(inner))),
+              ]),
+            ),
+            None,
+          );
+        List.iter(
+          [Language.Typ.fresh(Var(outer)), selected],
+          ~f=ty => {
+            let value = annotated(ty);
+            let env =
+              Environment.of_list([
+                ("x", Exp.closure(Environment.empty, value)),
+              ]);
+            switch (Substitution.in_exp(env, f).term) {
+            | TypFun(tp, body, _) =>
+              let result =
+                DHExp.ty_subst(~into_closures=false, Typ.bool(), tp, body);
+              check(
+                named,
+                "only the inner M becomes Bool",
+                bind(Exp.tuple([value, annotated(Typ.bool())])),
+                result,
+              );
+            /* No alias is needed for a name already resolved by site. */
+            | _ => fail("expected the type function")
+            };
+          },
+        );
+      },
+    ),
+    test_case(
+      "a signature member cannot capture a name put into a later hole",
+      `Quick,
+      () => {
+        let inside = e =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Typ.sig_([
+              Language.Sig.val_item("q", Typ.int()),
+              Language.Sig.val_item("t", type_hole(e)),
+            ]),
+          );
+        let call = x => Exp.ap(Forward, Exp.var(x), Exp.int(0));
+        let env = Environment.of_list([("a", call("q"))]);
+        let result = Substitution.in_exp(env, inside(Exp.var("a")));
+        check(
+          list(string),
+          "q stays free",
+          ["q"],
+          Language.Exp.free_vars(result),
+        );
+        switch (result.term) {
+        | ModuleExp({ term: Var(alias), _ }, { term: Var("q"), _ }, body) =>
+          check(
+            named,
+            "the call uses the outer q",
+            inside(call(alias)),
+            body,
+          )
+        /* Only a fresh name outside the signature can refer to this q. */
+        | _ => fail("expected a binding for the outer q")
+        };
+      },
+    ),
     named_case(
       "renaming a module changes its type paths and leaves the type namespace alone",
       [("y", "m")],
@@ -1148,6 +1335,7 @@ let tests = (
             let items =
               switch (d.term) {
               | Module(items) => items
+              /* Every input here is a module literal. */
               | _ => fail(source)
               };
             let stuck = Language.Exp.fresh(Closure(env, d));
@@ -1767,6 +1955,7 @@ let tests = (
             true,
             !String.equal(binder, "n"),
           )
+        /* A function must remain a function with a variable binder. */
         | _ => fail("expected a function, got " ++ Language.Exp.show(result))
         };
       },
@@ -1793,6 +1982,7 @@ let tests = (
             true,
             !String.equal(binder, "n"),
           )
+        /* A function must remain a function with a variable binder. */
         | _ => fail("expected a function, got " ++ Language.Exp.show(result))
         };
       },
@@ -1833,6 +2023,7 @@ let tests = (
             true,
             FreeVars.Names.mem("b'", FreeVars.all(FreeVars.exp(result))),
           );
+        /* A function must remain a function with a variable binder. */
         | _ => fail("expected a function, got " ++ Language.Exp.show(result))
         };
       },
@@ -1864,6 +2055,7 @@ let tests = (
             true,
             FreeVars.Names.mem("n", FreeVars.all(FreeVars.exp(result))),
           );
+        /* A function must remain a function with a variable binder. */
         | _ => fail("expected a function, got " ++ Language.Exp.show(result))
         };
       },
@@ -2020,6 +2212,7 @@ let tests = (
             !String.equal(binder, "A") && Token.is_ctr(binder),
           );
           check(string, "the constructor is unchanged", "A", c);
+        /* Any change of shape would also violate this example. */
         | _ =>
           fail("expected let A' = 1 in A, got " ++ Language.Exp.show(result))
         };
@@ -2063,6 +2256,7 @@ let tests = (
             String.equal(binder, "abs"),
           );
           check(string, "the argument follows the binder", binder, arg);
+        /* Any change of shape would also violate this example. */
         | _ =>
           fail(
             "expected fun abs' -> abs(abs'), got "
@@ -2123,6 +2317,7 @@ let tests = (
             false,
             String.equal(binder, "x"),
           )
+        /* The binder must still be a variable. */
         | _ => fail("expected Let with renamed binder")
         };
         let mod_expr =
@@ -2138,6 +2333,7 @@ let tests = (
             String.equal(binder, "x"),
           );
           check(string, "ModLet keeps original label x", "x", label);
+        /* Any change of shape would also violate this example. */
         | _ =>
           fail(
             "expected ModRenamed keeping label x, got "
