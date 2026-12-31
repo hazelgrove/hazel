@@ -7159,10 +7159,14 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
     | (Rec(_), _)
     | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
       Option.value(Lazy.force(shorter), ~default=a)
-    | (Rec(tp, _) | Poly(tp, _), Rec(tp', _) | Poly(tp', _))
+    | (Rec(tp, _), Rec(tp', _))
+    | (Poly(tp, _), Poly(tp', _))
+    | (TypAbs(tp, _), TypAbs(tp', _))
         when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
       together(~visits, ~args, ctx, b, a)
-    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
+    | (Rec(tp, x), Rec(tp', y))
+    | (Poly(tp, x), Poly(tp', y))
+    | (TypAbs(tp, x), TypAbs(tp', y)) =>
       /* The binder of [a], whatever is called like it around it. */
       let (_, tp, x) = under_binder(ctx, tp, x);
       switch (shared_binders(ctx, tp', y, tp, x)) {
@@ -7174,7 +7178,8 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         let (term, rewrap) = unwrap(a);
         switch (term) {
         | Rec(_) => rewrap(Rec(shared, body))
-        /* The only other form with a binder here. */
+        | TypAbs(_) => rewrap(TypAbs(shared, body))
+        /* The remaining binder is a poly. */
         | _ => rewrap(Poly(shared, body))
         };
       | None => a
@@ -7205,8 +7210,26 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         ...a,
         term: Sig(Closed(agree ? common : ordered_signature(common))),
       };
-    /* In any other form by order; shared_names_with finds what does not fit. */
-    | _ =>
+    /* Pair parts by position only when the positions correspond. A sum
+       and an application that unfolds to it can agree, but the arguments
+       of the application say nothing about the names of the payloads. */
+    | (Sum(xs), Sum(ys))
+        when
+          !
+            List.equal(
+              ConstructorMap.equal_constructor((_, _) => true),
+              xs,
+              ys,
+            ) => a
+    | (Sum(_), Sum(_))
+    | (Prod(_), Prod(_))
+    | (List(_), List(_))
+    | (Arrow(_), Arrow(_))
+    | (TypParamAp(_), TypParamAp(_))
+    | (TypTuple(_), TypTuple(_))
+    | (ProdExtension(_), ProdExtension(_))
+    | (ProdProjection(_), ProdProjection(_))
+    | (Path(_), Path(_)) =>
       let others = ref(parts(b));
       let part = x =>
         switch (others^) {
@@ -7216,6 +7239,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         | [] => x
         };
       TypWalk.map_parts(part, a);
+    | _ => a
     };
   let named = () => with_shared(~args, ctx, a, b, find());
   phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);

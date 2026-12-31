@@ -670,6 +670,11 @@ let program = (rs): option(program) => {
      );
 };
 
+let example = (name, p) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(check(bool))(print_program(p), true, holds(p))
+  );
+
 let tests = (
   "Evaluator.Casts",
   QuickAndSlow.law(
@@ -688,12 +693,11 @@ let tests = (
     | Some(p) => holds(p),
   )
   @ [
-    Alcotest.test_case(
+    example(
       "The same constructor written beside its value after shadowing",
-      `Quick,
-      () => {
+      {
         let ty = Use(0, [Int]);
-        let p = {
+        {
           defs: [
             {
               arity: 1,
@@ -716,7 +720,47 @@ let tests = (
             Through_hole(Hole),
           ],
         };
-        Alcotest.(check(bool))(print_program(p), true, holds(p));
+      },
+    ),
+    Alcotest.test_case(
+      "Joining recursive types keeps each parameter in scope",
+      `Quick,
+      () => {
+        let src = "type T(a) = + N + C((a, ?)) + D(T(a)) in type U(a) = + N + C((?, a)) + D(U(a)) in let x : T(Bool) = C((true, 7)) in if true then C((true, 7)) else x";
+        let (info, elab) =
+          StandaloneProgram.statics_and_elab(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
+          );
+        Alcotest.(check(int))(
+          "static errors",
+          0,
+          List.length(Test_Statics_Prelude.errors(info)),
+        );
+        Alcotest.(check(string))(
+          src,
+          "C(true, 7)",
+          Test_Evaluator_Prelude.(printed_with_ascriptions(evaluate(elab))),
+        );
+      },
+    ),
+    example(
+      "Joining a sum with an application keeps the type of each payload",
+      {
+        let sum = (c, d) => {
+          arity: 2,
+          body: Sum([("N", None), ("C", Some(c)), ("D", Some(d))]),
+        };
+        let pair: typ = Tuple([(Unwritten, Int), (Unwritten, Hole)]);
+        {
+          defs: [
+            sum(Hole, Param(1)),
+            sum(Tuple([(Name("x"), Use(1, [Hole, Hole]))]), Hole),
+          ],
+          start:
+            Use(0, [Hole, Tuple([(Label_hole, Int), (Unwritten, Hole)])]),
+          value: Constructor("N", None),
+          steps: [Beside_in_branch(Use(1, [Hole, pair]))],
+        };
       },
     ),
   ],
