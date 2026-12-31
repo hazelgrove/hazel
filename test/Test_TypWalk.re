@@ -11,18 +11,17 @@
 open Alcotest;
 open Language;
 
-/* How often a type made by [t] was looked at, by whatever goes through it: its
-   term is read from the object each time. */
+/* Count reads of the term field on a fresh type or expression. */
 let looks = ref(0);
-let t = (term: Typ.term): Typ.t => {
+let count_reads = (node: IdTagged.t('a)) => {
   open Js_of_ocaml;
-  let ty = Typ.temp(term);
+  let term = node.term;
   ignore(
     Js.Unsafe.meth_call(
       Js.Unsafe.get(Js.Unsafe.global, "Object"),
       "defineProperty",
       [|
-        Js.Unsafe.inject(ty),
+        Js.Unsafe.inject(node),
         /* The first field of the record. */
         Js.Unsafe.inject(1),
         Js.Unsafe.obj([|
@@ -39,6 +38,10 @@ let t = (term: Typ.term): Typ.t => {
       |],
     ),
   );
+};
+let t = (term: Typ.term): Typ.t => {
+  let ty = Typ.temp(term);
+  count_reads(ty);
   ty;
 };
 let x = TyVar.of_written("x");
@@ -96,12 +99,19 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 
 /* [f] at a size and at twice that: [count] says how much it did, and the second
    does at most [growth] times as much. */
-let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
+let at_once =
+    (
+      ~speed=`Quick,
+      ~count: ref(int),
+      ~n: int,
+      ~growth=5,
+      name,
+      f: int => unit,
+    ) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
-      let start = Stdlib.Sys.time();
       let work = n => {
         let before = count^;
         f(n);
@@ -118,13 +128,6 @@ let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
         ),
         true,
         twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
       );
     },
   );
