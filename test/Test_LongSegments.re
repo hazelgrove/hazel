@@ -6,22 +6,44 @@ open Haz3lcore;
    stack (run_node.sh), so each case first fills it but for what a browser has:
    there a frame for each of the [n] pieces overflows. That may also end the
    process, where the system's own limit is no higher. */
-let n = 12_500;
+let n = 17_000;
 
 /* Each call takes a quarter megabyte. Leave room for the native
    frames and the temporary stack used by apply as well as the test.
-   Filling seven of eight MB can crash Node before it calls f. */
-let on_a_browser_s_stack: (unit => unit) => unit =
+   Filling seven of eight MB can crash Node before it calls f.
+   Twenty-six calls leave about 1.5 MB for full inputs; twenty-eight
+   leave about 1 MB for the shorter quick inputs, still with room for
+   coverage instrumentation. */
+let on_limited_stack: (bool, unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (f) {
+    {|(function (short, f) {
         const args = new Array(32500).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(26);
+        return go(short ? 28 : 26);
       })|},
   );
+
+let on_a_browser_s_stack = f => on_limited_stack(false, f);
+
+/* Whether a function with a frame for each item, and nothing else in it,
+   overflows there. In a process of its own, which that can end. */
+let overflows: int => bool = {
+  let run: (int, (bool, unit => unit) => unit) => Js_of_ocaml.Js.t(bool) =
+    Js_of_ocaml.Js.Unsafe.js_expr(
+      {|(function (n, fill) {
+        const script =
+          "let list = 0; for (let i = 0; i < " + n + "; i++) list = [list];" +
+          "const length = (l) => l === 0 ? 0 : 1 + length(l[0]);" +
+          "(" + fill + ")(false, () => length(list));";
+        return require("node:child_process").spawnSync(
+          process.execPath, ["--stack-size=8192", "-e", script]).status !== 0;
+      })|},
+    );
+  n => Js_of_ocaml.Js.to_bool(run(n, on_limited_stack));
+};
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -48,9 +70,9 @@ let open_definitions = count =>
   );
 let unfinished = lazy(open_definitions(n));
 
-let safe = (~speed=`Quick, name, f) =>
+let safe = (~speed=`Quick, ~short=false, name, f) =>
   Alcotest.test_case(name, speed, () =>
-    switch (on_a_browser_s_stack(f)) {
+    switch (on_limited_stack(short, f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -61,12 +83,26 @@ let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
 let remold_tests =
   List.map(
     ~f=
-      sort =>
+      ((speed, sort)) =>
         safe(
+          ~speed,
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
+    /* A program has mostly the first three. */
+    [
+      (`Quick, Sort.Exp),
+      (`Quick, Pat),
+      (`Quick, Typ),
+      (`Slow, TPat),
+      (`Slow, Rul),
+      (`Slow, Mod),
+      (`Slow, Sig),
+      (`Slow, MPat),
+      (`Slow, Hyp),
+      (`Slow, Label),
+      (`Slow, Drv(Exp)),
+    ],
   );
 
 let read_after_an_edit = n => {
@@ -104,9 +140,50 @@ let read_after_an_edit = n => {
 
 let concave = Nib.Shape.(concave(), concave());
 
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (~short=false, name, seg) =>
+  safe(
+    ~short,
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
+    ),
+  );
+
+/* Keep enough pieces per byte of stack to catch a non-tail call in
+   remold_typ. The full run still remolds all [n] pieces. */
+let repeated_labels = (name, pattern) => {
+  let short = QuickAndSlow.is_quick_run;
+  let count = (short ? 4_800 : n) / List.length(pattern);
+  labels(
+    ~short,
+    name,
+    lazy(
+      List.concat(
+        List.init(count, ~f=_ => List.map(pattern, ~f=word => tile([word]))),
+      )
+    ),
+  );
+};
+
 let tests = (
   "Long segments",
-  remold_tests
+  [
+    /* Slow, as the overflow may crash the process and leave a core dump. */
+    Alcotest.test_case("a frame for each piece is too much", `Slow, () =>
+      Alcotest.(
+        check(
+          list(bool),
+          "overflows with ten pieces, and with all",
+          [false, true],
+          List.map(~f=overflows, [10, n]),
+        )
+      )
+    ),
+  ]
+  @ remold_tests
   @ [
     safe(
       "remold a pattern and a type inside an expression",
@@ -118,31 +195,20 @@ let tests = (
         Segment.remold(_, Sort.Exp),
       ),
     ),
-    safe(
-      "remold labels, and a child with none",
-      on_each(
-        [
-          lazy(repeat(() => [tile(["."]), tile(["a"])])),
-          lazy(
-            repeat(() =>
-              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-            )
-            |> List.take(_, n)
-          ),
-          lazy([
-            Piece.mk_tile(
-              Form.classify_label(Exp, ["(", ")"]),
-              [Lazy.force(words)],
-            ),
-          ]),
-          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-        ],
-        seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
-        },
-      ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
+    ),
+    labels(
+      "trailing spaces",
+      lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
     ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
@@ -167,6 +233,69 @@ let tests = (
       ~speed=`Slow,
       "rescan unfinished forms",
       on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "loose in shards without an opener stop a backward search",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let n = 512;
+        let orphans = List.init(n, ~f=_ => loose());
+        let before = Segment.pieces_searched^;
+        let scanned = Segment.rescan(orphans);
+        let searched = Segment.pieces_searched^ - before;
+        Alcotest.(check(bool))(
+          "unchanged",
+          true,
+          phys_equal(orphans, scanned),
+        );
+        Alcotest.(check(bool))("linear search", true, searched <= 3 * n);
+      },
+    ),
+    Alcotest.test_case(
+      "a loose in passes a nested definition all the way to its first shard",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let (member, mod_sort) =
+          Form.classify_label(Sort.Mod, ["let", "="]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let outer = Id.mk();
+        let inner = Id.mk();
+        let binding = (id, f, s, x) => {
+          let shard = i =>
+            List.hd_exn(Tile.split_shards(id, f, s, [i])) |> Tile.to_piece;
+          [shard(0), tile([x]), shard(1)];
+        };
+        let first = binding(outer, member, mod_sort, "x");
+        let check = (name, inside) => {
+          let pieces =
+            Segment.rescan(first @ inside @ [tile(["y"]), loose()]);
+          Alcotest.(check(bool))(
+            name,
+            true,
+            Id.equal(Piece.id(List.last_exn(pieces)), outer),
+          );
+        };
+        let last =
+          List.hd_exn(Tile.split_shards(inner, form, sort, [2]))
+          |> Tile.to_piece;
+        check(
+          "already paired",
+          binding(inner, form, sort, "y") @ [tile(["1"]), last],
+        );
+        check(
+          "both loose",
+          binding(inner, member, mod_sort, "y") @ [tile(["1"]), loose()],
+        );
+      },
     ),
     Alcotest.test_case(
       "a form takes each delimiter once",

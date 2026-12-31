@@ -698,6 +698,16 @@ f@<Bool>(3)|},
              )
           |> EditingPrelude.print_seg,
         );
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        let compact = String.filter(~f=c => !Char.equal(c, ' '));
+        check(
+          string,
+          "the a in `a Int` still refers to the inner binder",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
+        );
       },
     ),
     /* Both aliases are bound outside the result, which names each by its

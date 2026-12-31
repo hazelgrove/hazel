@@ -14,7 +14,7 @@ type model'('stepper) = {
   last_exp: Calc.saved(Exp.t),
   inner_ctx: Calc.saved(SemanticCtx.t),
   hypotheses: Calc.saved(list((Binding.t, Exp.t))),
-  constraint_: Calc.saved(option(Coverage.Constraint.t)),
+  pattern_info: Calc.saved(option(Info.pat)),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -48,7 +48,7 @@ module F = (Stepper: STEPPER) => {
     last_exp: Calc.Pending,
     inner_ctx: Calc.Pending,
     hypotheses: Calc.Pending,
-    constraint_: Calc.Pending,
+    pattern_info: Calc.Pending,
   };
 
   let persist = (model: model) => {
@@ -67,7 +67,7 @@ module F = (Stepper: STEPPER) => {
       last_exp: Calc.Pending,
       inner_ctx: Calc.Pending,
       hypotheses: Calc.Pending,
-      constraint_: Calc.Pending,
+      pattern_info: Calc.Pending,
     };
   };
 
@@ -239,18 +239,16 @@ module F = (Stepper: STEPPER) => {
         model.step,
       );
 
-    let constraint_ =
-      {
-        open OptUtil.Syntax;
-        let statics = CodeWithStatics.Model.get_statics(pattern);
-        let* info_pat =
-          Statics.Map.lookup_pat(
-            elab_pattern |> Calc.get_value |> Pat.rep_id,
-            statics.info_map,
-          );
-        Some(Info.pat_constraint(info_pat));
-      }
-      |> Calc.set(_, model.constraint_);
+    /* Coverage reads nothing else of it. */
+    let same_info = (a: Info.pat, b: Info.pat) =>
+      Poly.equal(a.constraint_, b.constraint_)
+      && Pat.fast_equal_with_annotations(a.elab_term, b.elab_term);
+    let pattern_info =
+      Statics.Map.lookup_pat(
+        elab_pattern |> Calc.get_value |> Pat.rep_id,
+        CodeWithStatics.Model.get_statics(pattern).info_map,
+      )
+      |> Calc.set(~eq=Option.equal(same_info), _, model.pattern_info);
 
     (
       {
@@ -261,9 +259,9 @@ module F = (Stepper: STEPPER) => {
         last_exp: last_exp |> Calc.save,
         inner_ctx: inner_ctx |> Calc.save,
         hypotheses: hypotheses |> Calc.save,
-        constraint_: constraint_ |> Calc.save,
+        pattern_info: pattern_info |> Calc.save,
       },
-      constraint_,
+      pattern_info,
       validity,
     );
   };

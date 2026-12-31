@@ -84,11 +84,15 @@ let follow_code = z => {
   comments^;
 };
 
-/* How much text stands before the caret */
-let caret_place = z =>
-  String.lsplit2_exn(Printer.of_zipper(~caret="\xc2\xa6", z), ~on='\194')
-  |> fst
-  |> String.count(~f=c => !Char.is_whitespace(c));
+/* How much text stands before the caret. No program has an id's text. */
+let caret_place = {
+  let caret = Id.to_string(Id.mk());
+  z => {
+    let text = Printer.of_zipper(~caret, z);
+    String.prefix(text, String.substr_index_exn(text, ~pattern=caret))
+    |> String.count(~f=c => !Char.is_whitespace(c));
+  };
+};
 
 /* === What formatting promises, of a program z and the formatted one === */
 
@@ -795,18 +799,18 @@ let tests = [
         "intact tiles count spaces at configured and explicit widths",
         `Quick,
         () => {
-          let input = "1 + (x          = 1).x";
+          let input = "case 1\n| (x          ) => 1\nend";
           let seg = Option.value_exn(Parser.to_segment(~root=Exp, input));
           let settings = {
             ...PrettySegment.default_settings,
-            width: 20,
+            width: 18,
           };
           let show = seg => Printer.of_segment(~holes="", seg);
           let once = PrettySegment.prettify(~settings, seg);
           check(
             string,
             "configured width",
-            "1\n+ (x          = 1).x",
+            "case 1\n| (x          ) =>\n  1\nend",
             show(once),
           );
           check(
@@ -819,7 +823,7 @@ let tests = [
             string,
             "explicit override",
             input,
-            show(PrettySegment.prettify(~width=30, ~settings, seg)),
+            show(PrettySegment.prettify(~width=25, ~settings, seg)),
           );
         },
       ),
@@ -895,6 +899,21 @@ let tests = [
         ~expected="case\n  y | )\n  _ =>\n    1\nend",
         "a line that is outside an unfinished part stays outside",
         "case\ny | )\n _ =>\n1\nend",
+      ),
+      test_case("the caret's place counts all the text before it", `Quick, () =>
+        List.iter(
+          ["\"\xc2\xa9ab\"", "x\xc2\xa0y", "\"\xc2\xa6ab\""],
+          ~f=text => {
+            let at = moves =>
+              Test_Editing.perform(
+                Option.value_exn(Parser.to_zipper(~root=Exp, text)),
+                [Action.Move(End)]
+                @ List.init(moves, ~f=_ => Action.Move(Local(Left, ByChar))),
+              )
+              |> caret_place;
+            check(int, text, at(0), at(1) + 1);
+          },
+        )
       ),
       test_case(
         "a caret in a later row of a comment moves with it",
