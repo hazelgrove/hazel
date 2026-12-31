@@ -240,6 +240,8 @@ Other useful QCheck env vars:
 - `QCHECK_VERBOSE=1` — print each generated case.
 - `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
   (`QuickAndSlow.law`), so that `n` processes share what one would check.
+  A partial run rounds its share of each minimum down. A kind required once
+  may be missing from a share. The full run checks the total across shards.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.

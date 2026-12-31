@@ -137,7 +137,18 @@ let check = ({ count, parts, ran, tried, failed, aims, rerun, _ }) =>
     List.iter(
       aims,
       ~f=({ reached, minimum, maximum, _ } as aim) => {
-        if (Float.(product(reached, count) < product(minimum, tried))) {
+        /* A HAZEL_LAW_PART share owes its fraction of the minimum,
+           rounded down. In particular, only the whole law must see a
+           once-required kind. Keep full and extended runs exact, as
+           in merge_junit.js after summing the shards. */
+        let required = product(minimum, tried);
+        let below =
+          tried < count
+            ? Float.(
+                of_int(reached) < round_down(required /. of_int(count))
+              )
+            : Float.(product(reached, count) < required);
+        if (below) {
           missed(aim, "least", minimum);
         };
         switch (maximum) {

@@ -129,6 +129,13 @@ function failingEntry(message, details, name = 'every shard leaves a complete re
   };
 }
 
+// As in QuickAndSlow.check, round down only for a partial draw.
+function belowMinimum({reached, minimum}, tried, count) {
+  return tried < count
+    ? reached < Math.floor(minimum * tried / count)
+    : reached * count < minimum * tried;
+}
+
 // QuickAndSlow writes one subtotal per law per shard. Its rerun command
 // identifies the whole range, even when two suites use the same law name.
 function reportLaws(parts, expectComplete) {
@@ -154,7 +161,7 @@ function reportLaws(parts, expectComplete) {
     // have only part of a law. A complete CI matrix must account for it all.
     const incomplete = law.ran !== law.parts;
     if (law.failed || (incomplete && !expectComplete)) continue;
-    const below = a => a.reached * count < a.minimum * tried;
+    const below = a => belowMinimum(a, tried, count);
     const above = a => a.maximum != null && a.reached * count > a.maximum * tried;
     const missed = aims.find(a => below(a) || above(a));
     if (!incomplete && !missed) continue;
@@ -242,4 +249,4 @@ function summarize(reports, missing, codes) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { merge, parse };
+module.exports = { merge, parse, belowMinimum };

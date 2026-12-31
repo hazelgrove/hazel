@@ -10,7 +10,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { merge, parse } = require('./merge_junit.js');
+const { merge, parse, belowMinimum } = require('./merge_junit.js');
 
 // Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
 // "all") exits shard i before it reports, KILLED=i has a signal do so, SKIP_ALL skips every case, and
@@ -686,6 +686,12 @@ test('a shard without its law counts leaves an incomplete report', () => {
   assert.equal(status, 1);
   assert.match(stderr, /1\.laws/);
   assert.equal(missingEntries(xml).length, 1);
+});
+
+test('a share owes only whole hits of a minimum', () => {
+  assert.equal(belowMinimum({reached: 0, minimum: 1}, 4, 10), false);
+  assert.equal(belowMinimum({reached: 0, minimum: 1}, 10, 10), true);
+  assert.equal(belowMinimum({reached: 0, minimum: 3}, 4, 10), true);
 });
 
 test('a law counts attempts and hits once across all its parts', runner, () => {

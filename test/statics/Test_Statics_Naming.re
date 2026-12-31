@@ -1855,6 +1855,25 @@ let between = (form: string, text: string): option(list(string)) => {
   };
 };
 
+module Message = {
+  let expecting = "Expecting type % but got inconsistent type %";
+  let branches = "Expecting branches to have consistent types but got types: %";
+  let argument = "Function argument type \"%\" inconsistent with ()";
+  let functions = "Values of type % cannot be compared: functions have no equality";
+  let value = "v is a value of type %, not a module";
+  let member = name =>
+    "Type member " ++ name ++ " is defined as % but its signature declares %";
+  let forms = [
+    expecting,
+    branches,
+    argument,
+    functions,
+    value,
+    member("T"),
+    member("R"),
+  ];
+};
+
 /* The types the message of [mark] shows as [text], each with what it is; None
    if this one shows none. */
 let types_said =
@@ -1877,10 +1896,10 @@ let types_said =
     |> Option.map(~f=found => (form, List.zip_exn(found, tys)));
   switch (mark) {
   | ExpectationMismatch({ ana, syn, _ }) =>
-    said("Expecting type % but got inconsistent type %", [ana, syn])
+    said(Message.expecting, [ana, syn])
   | NoMeet(_, tys) =>
     /* Read as one tuple type, as a type can have a comma in it. */
-    let form = "Expecting branches to have consistent types but got types: %";
+    let form = Message.branches;
     let tuple: Typ.t =
       Prod(List.map(Typ.of_source(tys), ~f=ty => Grammar.Unlabeled(ty)))
       |> Typ.temp;
@@ -1888,8 +1907,7 @@ let types_said =
     |> Option.map(~f=found =>
          (form, List.map(found, ~f=ty => ("(" ++ ty ++ ")", tuple)))
        );
-  | BadTrivAp(ty) =>
-    said("Function argument type \"%\" inconsistent with ()", [ty])
+  | BadTrivAp(ty) => said(Message.argument, [ty])
   | CompareFun({ ty, found }) =>
     switch (
       said(
@@ -1898,19 +1916,11 @@ let types_said =
       )
     ) {
     | Some(said) => Some(said)
-    | None =>
-      said(
-        "Values of type % cannot be compared: functions have no equality",
-        [ty],
-      )
+    | None => said(Message.functions, [ty])
     }
-  | TypWantModule({ typ, _ }) =>
-    said("v is a value of type %, not a module", [typ])
+  | TypWantModule({ typ, _ }) => said(Message.value, [typ])
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
-    said(
-      "Type member " ++ name ++ " is defined as % but its signature declares %",
-      [actual, expected],
-    )
+    said(Message.member(name), [actual, expected])
   /* No other of these programs' errors shows a type. */
   | _ => None
   };
@@ -1999,84 +2009,62 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
   );
 
 let read_back = {
-  let seen = Hash_set.create((module String));
-  let laws =
-    QuickAndSlow.law(
-      ~quick=4,
-      ~parts=3,
-      ~count=120,
-      "a type in a message, read where the error is, is that type",
-      QCheck.make(~print=Fn.id, gen_errors),
-      source => {
-        let (infos, _) =
-          Statics.mk(
-            CoreSettings.on,
-            Builtins.ctx_init(Some(Int)),
-            parse_exp(source),
-          );
-        Id.Map.for_all(infos, ~f=(info: Info.t) =>
-          List.for_all(
-            Info.marks_of(info),
-            ~f=mark => {
-              let text =
-                Haz3lcore.ErrorPrint.string_of_marks(info, [mark])
-                |> one_line;
-              switch (types_said(mark, text)) {
-              | None => true
-              | Some((form, types)) =>
-                Hash_set.add(seen, form);
-                let ctx = Info.ctx_of(info);
-                List.for_all(types, ~f=((shown, ty)) =>
-                  switch (tagged(shown)) {
-                  | [] =>
-                    let ctx = with_unnameable(ctx, ty);
-                    reads_as_shown(ctx, ty, shown)
-                    || QCheck.Test.fail_reportf(
-                         "%s\nshows %s\nwhich is %s\nnot %s",
-                         text,
-                         shown,
-                         Typ.pretty_print(
-                           Typ.normalize(ctx, read(ctx, shown)),
-                         ),
-                         Typ.pretty_print(Typ.normalize(ctx, ty)),
-                       );
-                  | [_, ..._] as names =>
-                    List.for_all(names, ~f=needs_tag(ctx, ty))
-                    || QCheck.Test.fail_reportf(
-                         "%s\nhas a needless tag",
-                         text,
-                       )
-                  }
-                );
-              };
-            },
-          )
-        );
-      },
+  let by_form =
+    List.map(Message.forms, ~f=form =>
+      (form, QuickAndSlow.aim(~minimum=1, form))
     );
-  let all_seen = () =>
-    Alcotest.(check(int))(
-      "kinds of message seen",
-      7,
-      Hash_set.length(seen),
-    );
-  List.map(laws, ~f=((name, speed, run)) =>
-    switch (speed) {
-    /* All seven forms must occur on a full run. A HAZEL_LAW_PART
-       partition can own as few as zero of this law's draws. */
-    | `Slow when Option.is_none(QuickAndSlow.part) => (
-        name,
-        speed,
-        (
-          () => {
-            run();
-            all_seen();
-          }
-        ),
+  /* A displayed type reads back in context or needs each of its tags. */
+  let reads_back = (ctx, text, (shown, ty)) =>
+    switch (tagged(shown)) {
+    | [] =>
+      let ctx = with_unnameable(ctx, ty);
+      reads_as_shown(ctx, ty, shown)
+      || QCheck.Test.fail_reportf(
+           "%s\nshows %s\nwhich is %s\nnot %s",
+           text,
+           shown,
+           Typ.pretty_print(Typ.normalize(ctx, read(ctx, shown))),
+           Typ.pretty_print(Typ.normalize(ctx, ty)),
+         );
+    | [_, ..._] as names =>
+      List.for_all(names, ~f=needs_tag(ctx, ty))
+      || QCheck.Test.fail_reportf("%s\nhas a needless tag", text)
+    };
+  let holds = source => {
+    let (infos, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        parse_exp(source),
+      );
+    Id.Map.for_all(infos, ~f=(info: Info.t) =>
+      List.for_all(
+        Info.marks_of(info),
+        ~f=mark => {
+          let text =
+            Haz3lcore.ErrorPrint.string_of_marks(info, [mark]) |> one_line;
+          switch (types_said(mark, text)) {
+          | None => true
+          | Some((form, types)) =>
+            Option.iter(
+              List.Assoc.find(by_form, form, ~equal=String.equal),
+              ~f=QuickAndSlow.reach,
+            );
+            let ctx = Info.ctx_of(info);
+            List.for_all(types, ~f=reads_back(ctx, text));
+          };
+        },
       )
-    /* Quick samples and partitions need not contain every message. */
-    | _ => (name, speed, run)
-    }
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~parts=3,
+    ~count=120,
+    ~aims=List.map(by_form, ~f=snd),
+    "a type in a message, read where the error is, is that type",
+    QCheck.make(~print=Fn.id, gen_errors),
+    holds,
   );
 };
 

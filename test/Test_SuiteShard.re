@@ -145,9 +145,39 @@ let more_shards_than_cases = () =>
     List.count(shards(List.length(all) + 5), ~f=List.is_empty),
   );
 
+/* A share may miss a rare case, but still owes each whole hit. */
+let minimum = () => {
+  let missed = (minimum, tried) => {
+    let aim = QuickAndSlow.aim(~minimum, "missing");
+    let total =
+      QuickAndSlow.start(
+        ~name="law",
+        ~case_name="law",
+        ~count=10,
+        ~parts=1,
+        ~aims=[aim],
+        0,
+      );
+    total.ran = 1;
+    total.tried = tried;
+    try(
+      {
+        QuickAndSlow.check(total);
+        false;
+      }
+    ) {
+    | QuickAndSlow.Missed_aim(_) => true
+    };
+  };
+  check(bool, "a share", false, missed(1, 4));
+  check(bool, "all draws", true, missed(1, 10));
+  check(bool, "one whole hit", true, missed(3, 4));
+};
+
 let tests = (
   "SuiteShard",
   [
+    test_case("a share owes only whole hits of a minimum", `Quick, minimum),
     test_case("every case is in exactly one shard", `Quick, partition),
     test_case("shards are the same size", `Quick, balance),
     test_case("empty suites are dropped", `Quick, no_empty_suites),
