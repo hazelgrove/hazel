@@ -50,8 +50,8 @@ let rec parameter = (ctx, pat) =>
 /* A function has the path of the function it calls exactly where the
    two give equal paths at a fresh argument. The callee must be outside. */
 let function_path =
-    (~outer, ~inner, ~pat, ~input, ~typ, ~body: Known.t, returned) => {
-  let known = Known.result(returned);
+    (~outer, ~inner, ~pat, ~input, ~typ, ~bound, ~body: Known.t, returned) => {
+  let known = Known.result(~parameter=?bound, returned);
   switch (body.at) {
   | Some({ term: Path(Call(f, _)), _ } as result) when is_bound(outer, f) =>
     switch (Definition.argument(inner, input, parameter(inner, pat))) {
@@ -88,8 +88,7 @@ let member = (e: Known.t, name) => {
 };
 
 /* `τ/P` for what a function gives, where `P(•) = •`, and `P@<τ̄> = •` for a `?` in a τᵢ. */
-let given = (ctx, fn, path): Known.t => {
-  let result = Known.result_of(fn);
+let given = (ctx, result, path): Known.t => {
   Option.is_some(here(ctx, result))
     ? result
     : {
@@ -102,18 +101,28 @@ let given = (ctx, fn, path): Known.t => {
 };
 /* The argument has already been checked. Its entries and their types
    are in parameter order, with the labels inferred there. */
-let call = (ctx, fn: Known.t, ty, arg: Known.t) =>
+let call = (ctx, fn: Known.t, argument) => {
+  let result = Known.result_of(fn);
+  let result =
+    switch (Known.parameter(fn)) {
+    | None => result
+    | Some(x) =>
+      let bind = TPat.temp(Var(x));
+      Known.map(result, ~f=p =>
+        List.mem(Typ.free_vars(p), x, ~equal=TyVar.equal)
+          ? Option.map(argument, ~f=a => Typ.subst(a, bind, p)) : Some(p)
+      );
+    };
   given(
     ctx,
-    fn,
-    Option.map2(fn.at, Definition.argument(ctx, ty, arg), ~f=(p, q) =>
-      Typ.temp(Path(Call(p, q)))
-    ),
+    result,
+    Option.map2(fn.at, argument, ~f=(p, q) => Typ.temp(Path(Call(p, q)))),
   );
+};
 let instantiate = (ctx, fn: Known.t, ty) =>
   given(
     ctx,
-    fn,
+    Known.result_of(fn),
     Option.map(fn.at, ~f=p => Typ.temp(Path(Instantiate(p, ty)))),
   );
 
@@ -191,7 +200,8 @@ let own_parts =
       )
     | None => Known.nothing
     }
-  | Result(_) => one(Known.result, result_in, Known.result_of)
+  | Result(parameter, _) =>
+    one(Known.result(~parameter?), result_in, Known.result_of)
   | Elements(_) => one(Known.elements, element_in, Known.element_of)
   /* The members are parts of the module itself. */
   | Members(_)

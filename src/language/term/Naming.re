@@ -499,6 +499,21 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
       switch (TypWalk.parameter(t1)) {
       | None => Arrow(go(t1), go(t2)) |> rewrap
       | Some((x, node, input)) =>
+        /* The printed binder must not hide a free path. Number only
+           this binder, leaving names read in the outer scope alone. */
+        let written =
+          TyVar.written_apart([x, ...Typ.mentioned_vars(t2)], x);
+        let (x, node, t2) =
+          if (String.equal(written, TyVar.written(x))) {
+            (x, node, t2);
+          } else {
+            let name = TyVar.at(written, Binder(Typ.rep_id(node)));
+            let node: Typ.t = {
+              ...node,
+              term: Var(name),
+            };
+            (name, node, Typ.subst(node, TPat.temp(Var(x)), t2));
+          };
         let inner = Typ.under_argument(ctx, x, node, input);
         let result =
           called(

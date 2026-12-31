@@ -3893,11 +3893,12 @@ and uexp_to_info_map_core =
           let (binder, ty_in, ty_out) =
             MatchedTyp.function_parts(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~gives=ty_out, arg, m);
+          let argument = Definition.argument(ctx, arg.elab_syn_ty, arg.known);
           let (ty_out, marks) =
             switch (binder) {
             | None => (ty_out, [])
             | Some((x, node)) =>
-              switch (Definition.argument(ctx, arg.elab_syn_ty, arg.known)) {
+              switch (argument) {
               | Some(path) => (Typ.result_at(ctx, fn.elab_syn_ty, path), [])
               | None =>
                 let inner = Typ.under_argument(ctx, x, node, ty_in);
@@ -3943,7 +3944,7 @@ and uexp_to_info_map_core =
             : add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
-                ~known=Path.call(ctx, fn.known, arg.elab_syn_ty, arg.known),
+                ~known=Path.call(ctx, fn.known, argument),
                 ~marks,
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,
@@ -4316,10 +4317,55 @@ and uexp_to_info_map_core =
           e,
           m,
         );
+      let bound = Option.map(bound, ~f=({ name, _ }: Ctx.var_entry) => name);
+      /* A result that also exports the parameter may speak of it by
+         its member as before (§6). Its identity stays in Known. */
+      let returned =
+        switch (bound) {
+        | Some(x)
+            when
+              List.exists(Known.paths(returned.known), ~f=path =>
+                List.mem(Typ.free_vars(path), x, ~equal=TyVar.equal)
+              ) =>
+          let leave = leaving(~inner=p.ctx);
+          let typ = leave.typ(returned.elab_syn_ty);
+          let ending =
+            Path.result(
+              ~ctx,
+              ~ana,
+              ~expected=syn,
+              ~typ,
+              leave.known(returned.known),
+            );
+          switch (ending.typ(typ)) {
+          | (_, Some(_)) => returned
+          | (elab_syn_ty, None) => {
+              ...returned,
+              elab_syn_ty,
+              syn_ty:
+                phys_equal(returned.syn_ty, returned.elab_syn_ty)
+                  ? elab_syn_ty
+                  : fst(ending.typ(leave.typ(returned.syn_ty))),
+            }
+          };
+        | _ => returned
+        };
       let domain =
         switch (bound) {
-        | None => p_ty
-        | Some({ name, _ }) => Typ.domain(Typ.temp(Var(name)), p_ty)
+        | Some(name)
+            when
+              List.mem(
+                Typ.free_vars(returned.elab_syn_ty),
+                name,
+                ~equal=TyVar.equal,
+              )
+              || List.mem(
+                   Typ.free_vars(returned.syn_ty),
+                   name,
+                   ~equal=TyVar.equal,
+                 ) =>
+          Typ.domain(Typ.temp(Var(name)), p_ty)
+        | _ => p_ty
         };
       let elab_syn_ty_fun = Arrow(domain, returned.elab_syn_ty) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
@@ -4353,6 +4399,7 @@ and uexp_to_info_map_core =
             ~pat=p.user_term,
             ~input=p_ty,
             ~typ=elab_syn_ty_fun,
+            ~bound,
             ~body=e.known,
             returned.known,
           ),

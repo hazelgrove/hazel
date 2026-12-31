@@ -100,6 +100,8 @@ and path = {
   typ: Lazy.t(option(value)),
   /* What is known of its parts, and of what it gives (Known). */
   about: Known.t,
+  /* Argument paths in scope in what is known of this result. */
+  parameters: list((TyVar.t, path)),
   /* The path that [about] calls [This], None if it is this one. */
   base: option(path),
   /* Whether all the modules that it names are in scope. */

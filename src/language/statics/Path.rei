@@ -18,6 +18,7 @@ let function_path:
     ~pat: Pat.t,
     ~input: Typ.t,
     ~typ: Typ.t,
+    ~bound: option(TyVar.t),
     ~body: Known.t,
     Known.t
   ) =>
@@ -25,7 +26,7 @@ let function_path:
 let of_literal: Atom.t => Known.t;
 let member: (Known.t, string) => Known.t;
 let entry: (Ctx.t, Typ.t, Known.t, int) => Known.t;
-let call: (Ctx.t, Known.t, Typ.t, Known.t) => Known.t;
+let call: (Ctx.t, Known.t, option(Typ.t)) => Known.t;
 let instantiate: (Ctx.t, Known.t, Typ.t) => Known.t;
 let ascribed: (Ctx.t, Typ.t, Known.t) => Known.t;
 /* How the branches of an `if` or a `case` are joined, that have these types and

@@ -3520,6 +3520,16 @@ let returned_member =
       [
         "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = m; let v = m.x } in let k = f(A) in A.read(k.v)",
         "type S = { type T; let x : T; let read : T -> Int } in module A : S = { type T = Int; let x = 1; let read = fun n -> n } in let f = fun (m : S) -> { module M = ?; let v = m.x } in let k = f(A) in A.read(k.v)",
+        decl_a0
+        ++ fmt(
+             "let f=fun (m:%s) -> {module M=m;let v=m.x} in f(A).M.read(A.x)",
+             sig0,
+           ),
+        decl_a0
+        ++ fmt(
+             "let f=fun (m:%s) -> fun (_:Int) -> {module M=m;let v=m.x} in let k=f(A)(0) in A.read(k.v)",
+             sig0,
+           ),
       ],
       ~f=source =>
       ignore(Laws.clean(source))
@@ -3564,9 +3574,10 @@ let named_result_reads = (d: Laws.draw) => {
   let source =
     decl_a0
     ++ fmt(
-         "let m=A in let it=fun (m:%s) -> %s in it",
+         "fun (m:%s) -> let outside=m.x in let it=fun (m:%s) -> %s in it",
          sig0,
-         d.shadow ? "(m.x,A.x)" : "{type T=m.T;let v:T=m.x}",
+         sig0,
+         d.shadow ? "(m.x,outside)" : "{type T=m.T;let v:T=m.x}",
        );
   let (ctx, ty) = Laws.at_it(Laws.clean(source));
   Laws.reads(source, ctx, ty, Laws.inspect(ctx, ty));

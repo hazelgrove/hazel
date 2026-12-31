@@ -483,7 +483,8 @@ let free_vars_by =
       | Nothing => []
       | Entries(ks) => of_parts(lazy(ks))
       | Members(ks) => of_parts(lazy(List.map(ks, ~f=snd)))
-      | Result(k)
+      | Result(Some(x), k) => without([x], of_parts(lazy([k])))
+      | Result(None, k)
       | Elements(k) => of_parts(lazy([k]))
       },
     );

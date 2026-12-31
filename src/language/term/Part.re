@@ -176,6 +176,17 @@ let count = tp =>
   TPat.binds_any_number(tp)
     ? None : Some(List.length(TPat.binders_of(tp)));
 
+/* One path binder, like the self of a signature, but no sibling
+   references count it when they count enclosing signatures. */
+let under_value = (scope: scope, x, domain) => {
+  ...scope,
+  depth: scope.depth + 1,
+  binders: [Members(domain), ...scope.binders],
+  names: Ctx.TyVarMap.set(scope.names, ~key=x, ~data=(scope.depth, A_value)),
+  read: ObjectTable.create(),
+  paths: ObjectTable.create(),
+};
+
 let under_params = (scope, tp) => {
   let binders = TPat.binders_of(tp);
   {
@@ -244,21 +255,7 @@ and form = (scope, ty: Typ.t): form => {
     | None => Arrow(here(a), None, here(b))
     | Some((x, _, input)) =>
       let domain = here(input);
-      /* One path binder, like the self of a signature, but no sibling
-         references count it when they count enclosing signatures. */
-      let inside = {
-        ...scope,
-        depth: scope.depth + 1,
-        binders: [Members(Lazy.from_val(domain)), ...scope.binders],
-        names:
-          Ctx.TyVarMap.set(
-            scope.names,
-            ~key=x,
-            ~data=(scope.depth, A_value),
-          ),
-        read: ObjectTable.create(),
-        paths: ObjectTable.create(),
-      };
+      let inside = under_value(scope, x, Lazy.from_val(domain));
       Arrow(domain, Some(x), read(inside, b));
     }
   | Prod(entries) =>
@@ -486,7 +483,7 @@ let argument = path(nowhere);
 let of_known = {
   let no_signature =
     lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));
-  read({
+  let self = {
     binders: [Members(no_signature)],
     depth: 1,
     names: Ctx.TyVarMap.empty,
@@ -494,7 +491,14 @@ let of_known = {
     this: Some(0),
     read: ObjectTable.create(),
     paths: ObjectTable.create(),
-  });
+  };
+  (~parameters, ty) =>
+    read(
+      List.fold_right(parameters, ~init=self, ~f=(x, scope) =>
+        under_value(scope, x, no_signature)
+      ),
+      ty,
+    );
 };
 
 let operands = part =>

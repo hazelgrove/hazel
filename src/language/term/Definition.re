@@ -64,6 +64,8 @@ and path = {
   steps: list(step),
   typ: Lazy.t(option(value)),
   about: Known.t,
+  /* Argument paths in scope in what is known of this result. */
+  parameters: list((TyVar.t, path)),
   base: option(path),
   in_scope: bool,
   called,
@@ -350,6 +352,7 @@ let at_root = (~in_scope=true, root, typ) => {
   steps: [],
   typ,
   about: Known.nothing,
+  parameters: [],
   base: None,
   in_scope,
   called: Itself(root),
@@ -396,6 +399,11 @@ let step_into = (p: path, step, ~about, typ) => {
   steps: [step, ...p.steps],
   typ,
   about,
+  parameters:
+    switch (step, Known.parameter(p.about)) {
+    | (Argument(q), Some(x)) => [(x, q), ...p.parameters]
+    | _ => p.parameters
+    },
   base:
     switch (step) {
     | Field(_) => Some(Option.value(p.base, ~default=p))
@@ -1156,9 +1164,9 @@ and by_first_name = (s, typ, p: path): path => {
       typ,
     }
   | Some(first) =>
-    let (about, base) =
+    let (about, base, parameters) =
       switch (p.about.parts) {
-      | Nothing => (first.about, first.base)
+      | Nothing => (first.about, first.base, first.parameters)
       | Entries(_)
       | Members(_)
       | Result(_)
@@ -1168,6 +1176,7 @@ and by_first_name = (s, typ, p: path): path => {
             at: None,
           },
           p.base,
+          p.parameters,
         )
       };
     {
@@ -1175,13 +1184,20 @@ and by_first_name = (s, typ, p: path): path => {
       typ,
       about,
       base,
+      parameters,
       called: p.called,
       known_as: Option.first_some(first.known_as, p.about.at),
     };
   };
 }
-and path_of_known = (s, ~this, ty) =>
-  path_of_part(s, Part.of_known(ty), [Self(this)])
+and path_of_known = (s, ~this, ty) => {
+  let parameters = List.map(this.parameters, ~f=fst);
+  let env =
+    List.fold_right(this.parameters, ~init=[Self(this)], ~f=((_, p), rest) =>
+      [Self(p), ...rest]
+    );
+  path_of_part(s, Part.of_known(~parameters, ty), env);
+}
 and path_of_part = (s, part, env) =>
   switch (part) {
   | { form: Unknown(p), _ } => Some(path(s, Unfinished(p), env))
