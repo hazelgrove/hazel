@@ -182,6 +182,41 @@ let visible_program = (root, ids) => {
   List.equal(Id.equal, sorted(ids), sorted(visible));
 };
 
+/* A finished expression still contributes its boundary id twice, as
+   item and expression. A finished suffix owns even its first item. */
+let covered_module = () => {
+  let e = Exp.fresh(Parens(Exp.fresh(EmptyHole)));
+  let value = Exp.fresh(EmptyHole);
+  let exported = Exp.fresh(EmptyHole);
+  let ty = Typ.fresh(Typ.hole([Exp(exported)]));
+  let m = Mod.with_exports([("x", ty)], Mod.fresh(ModVal("x", value)));
+  let tail = Mod.fresh(EmptyHole);
+  let root = Exp.fresh(Module([Mod.of_exp(e), m, tail]));
+  let batch = program_cache(root, (), [Exp.rep_id(root)]);
+  let check_batch = (name, done_root, visible) => {
+    let finished = program_cache(done_root, (), [Exp.rep_id(done_root)]);
+    let sorted = List.sort(~compare=Id.compare);
+    check(
+      list(testable(Id.pp, Id.equal)),
+      name,
+      sorted([Exp.rep_id(root), Exp.rep_id(e), ...visible]),
+      sorted(IncrEval.visible_ids(~finished, batch)),
+    );
+  };
+  check_batch("suffix", Mod.suffix([m, tail]), program_ids(e));
+  check_batch(
+    "bare expression",
+    e,
+    [
+      Exp.rep_id(e),
+      Mod.rep_id(m),
+      Exp.rep_id(value),
+      Exp.rep_id(exported),
+      Mod.rep_id(tail),
+    ],
+  );
+};
+
 /* Reusing a root transfers every descendant entry and leaves the root out. */
 let copies_descendants = (root, ids) => {
   let root_id = Exp.rep_id(root);
@@ -4620,6 +4655,13 @@ module Waiting = {
 let tests = (
   "Evaluator.Incremental",
   cache_walk_law
+  @ [
+    test_case(
+      "Finished expressions and module suffixes have different boundaries",
+      `Quick,
+      covered_module,
+    ),
+  ]
   @ module_annotation_edits
   @ [
     test_case(
