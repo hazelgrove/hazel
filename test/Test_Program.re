@@ -82,7 +82,8 @@ let roundtrip = (~paths=?, z: Zipper.t, p) => {
       "caret in another token in %s",
       text(Zipper.zip(z)),
     )
-  | _ => ()
+  | Outer
+  | Inner(_) => ()
   };
 };
 
