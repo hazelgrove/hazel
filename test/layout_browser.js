@@ -531,6 +531,35 @@ async function undoDrawer({page, check}) {
   }
 }
 
+// The end of the program can reach the middle of the pane. Short programs
+// and results already taller than half a pane need no extra scroll range.
+async function pageEnd(page) {
+  await page.setViewportSize({width: 820, height: 600});
+  await scratch(page, "42", "42");
+  const main = page.locator("#main");
+  assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0);
+  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
+  for (const height of [600, 400]) {
+    await page.setViewportSize({width: 820, height});
+    await settle(page);
+    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+    await settle(page);
+    const {middle, caret} = await main.evaluate(m => {
+      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
+      return {middle: m.getBoundingClientRect().top + m.clientHeight / 2,
+        caret: row.top + row.height / 2};
+    });
+    assert(caret <= middle && (await position(page)).visible,
+      "last row can reach the middle of the pane");
+  }
+  const result = main.locator(".cell-result").first();
+  await result.evaluate(el => { el.style.minHeight = "400px"; });
+  await settle(page);
+  near(await main.evaluate(m => m.scrollHeight - m.querySelector(".cell").offsetHeight),
+    0, "tall result supplies the scroll range");
+  await result.evaluate(el => el.style.removeProperty("min-height"));
+}
+
 /* Left and Right on one line never alternate which edge is clipped.
    If the row fits without padding, it must be fully visible. */
 async function tinyPane({page, scrolls}) {
@@ -580,6 +609,7 @@ async function run(url, check) {
     if (check) {
       await sampleMenu(h.page);
       await firstFit(h, true);
+      await pageEnd(h.page);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
