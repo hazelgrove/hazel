@@ -494,6 +494,7 @@ let chain_programs = {
     let+ input =
       oneof_list([
         "case " ++ chain ++ " | _ => " ++ e ++ " end",
+        "case " ++ chain ++ "\n# c #\n| _ => " ++ e ++ " end",
         "case " ++ e ++ " | _ => " ++ chain ++ " end",
         "if " ++ chain ++ " then (" ++ e ++ ") else 0",
         "hint " ++ chain ++ " test " ++ e ++ " end",
@@ -593,10 +594,17 @@ let chain_tests = [
     (),
   ),
   test_format_seg(
-    ~name="Last tuple entry",
-    ~width=20,
-    ~input="(abcdefghijklmnop, a + b)",
-    ~expected="(\n  abcdefghijklmnop,\n  a + b\n)",
+    ~name="Single argument under a long callee",
+    ~width=12,
+    ~input="abcdefghij(a+b)",
+    ~expected="abcdefghij(\n  a + b\n)",
+    (),
+  ),
+  test_format_seg(
+    ~name="Standalone comment before the first rule",
+    ~width=10,
+    ~input="case a+b\n# c #\n| _ => x end",
+    ~expected="case a + b\n  # c #\n| _ => x\nend",
     (),
   ),
   test_format_seg(

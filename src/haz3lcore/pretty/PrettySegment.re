@@ -798,7 +798,26 @@ and case_body_doc = (render, s, pieces) =>
   | ([], _) => render(s, pieces)
   | (before, []) => Group(render(s, before))
   | (before, rules) =>
-    cats([Group(render(s, before)), HardBreak, render(s, rules)])
+    /* A comment on its own line before the rule need not fit beside
+       the scrutinee. Keep same-line comments with the preceding token. */
+    let (gap, body) =
+      List.split_while(List.rev(before), ~f=Piece.is_secondary);
+    let (beside, own) =
+      List.split_while(List.rev(gap), ~f=p =>
+        !is_comment(p) || Id.Map.mem(s.trailing, Piece.id(p))
+      );
+    let head =
+      switch (body, own) {
+      | ([], _)
+      | (_, []) => Group(render(s, before))
+      | _ =>
+        cats([
+          Group(render(s, List.rev_append(body, beside))),
+          HardBreak,
+          render(s, own),
+        ])
+      };
+    cats([head, HardBreak, render(s, rules)]);
   }
 
 /* On-demand tile decomposition: when segment_to_doc encounters a tile
