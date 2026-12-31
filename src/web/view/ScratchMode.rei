@@ -28,7 +28,6 @@ module Scratchpad: {
     name: string,
     kind: kind_persistent,
   };
-  let persist: t => persistent;
   let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
   let blank_code: string => t;
   let dormant_code: string => t;

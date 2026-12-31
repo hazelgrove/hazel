@@ -4,7 +4,6 @@
    their numbering. */
 module Exp = TermBase.Exp;
 module Typ = TermBase.Typ;
-module Pat = TermBase.Pat;
 
 type type_callback =
   (TermBase.Typ.t => TermBase.Typ.t, TermBase.Typ.t) => TermBase.Typ.t;
@@ -15,7 +14,22 @@ type traversal = {
   any: TermBase.Any.t => TermBase.Any.t,
 };
 
-let traversal = (~types, ~keep_singletons=false, change) => {
+let new_id = (tag: IdTagged.IdTag.t) =>
+  switch (tag.ids) {
+  | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+  | [_, ..._]
+  | [] => Id.mk()
+  };
+let copy_tag = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
+  ...IdTagged.IdTag.mk_internal(ids),
+  lexeme: tag.lexeme,
+  checked: tag.checked,
+  called: tag.called,
+};
+let fresh = tag => copy_tag(tag, [new_id(tag)]);
+
+let traversal =
+    (~types, ~keep_singletons=false, ~value=false, ~on_any=_ => (), change) => {
   /* A singleton tuple may be drawn by its only `=`. In that case the
      tuple and the `=` have the same ids. Keep that association only
      within this occurrence, even if another tuple is nested inside. */
@@ -37,6 +51,54 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     };
   };
   let f = (continue, node) => visit(continue, node, false);
+  /* A selection in a copied function still names the original
+     parameter. A cast can likewise rely on two holes being copies
+     of one written item. As for an inserted binder, keep that
+     place beside the new occurrence id. */
+  let at_place = (continue, original) => {
+    let ids =
+      switch (IdTagged.place(original)) {
+      | None => [new_id(original.annotation)]
+      | Some(place) => [Id.mk_implicit(), place]
+      };
+    let ids = MPat.renamed_ids(IdTagged.ids(original), ids);
+    continue({
+      ...original,
+      annotation: copy_tag(original.annotation, ids),
+    });
+  };
+  let fresh_pat = (continue, original: Pat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => Pat.keep_inserted_cast(~original, f(continue, original))
+    };
+  let fresh_mpat = (continue, original: MPat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => f(continue, original)
+    };
+  let fresh_mod = (continue, item: Mod.t) =>
+    switch (item.term) {
+    | ModVal(_) => at_place(continue, item)
+    | _ => f(continue, item)
+    };
+  let fresh_item = (continue, item: Sig.t) =>
+    Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
+  /* A misplaced pattern and its theorem name share the same tiles. Keep
+     that link when freshening each occurrence of the result. */
+  let fresh_hyp = (continue, h: Hyp.t) => {
+    let copy: Hyp.t = continue(h);
+    switch (h.term, copy.term) {
+    | (MultiHole([Pat(p)]), MultiHole([Pat(q)]))
+        when Id.equal(Hyp.rep_id(h), Pat.rep_id(p)) =>
+      IdTagged.fast_copy(Pat.rep_id(q), copy)
+    | _ => {
+        ...copy,
+        annotation: fresh(h.annotation),
+      }
+    };
+  };
+
   let f_eq = (tag: IdTagged.IdTag.t) =>
     switch (owner^) {
     | Some(ids) => IdTagged.IdTag.with_ids(tag, ids)
@@ -48,12 +110,33 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     types((continue, ty: Typ.t) =>
       switch (ty.term) {
       | Prod([Labeled(eq, _, _)]) => visit(continue, ty, owns(ty, eq))
+      | Sum(entries) when !List.is_empty(ty.annotation.incomplete) =>
+        let copy: Typ.t = f(continue, ty);
+        switch (copy.term) {
+        | Sum(changed) when !List.is_empty(copy.annotation.incomplete) =>
+          let incomplete =
+            IdTagged.IdTag.rename_masks(
+              ConstructorMap.ids(entries),
+              ConstructorMap.ids(changed),
+              copy.annotation.incomplete,
+            );
+          {
+            ...copy,
+            annotation: {
+              ...copy.annotation,
+              incomplete,
+            },
+          };
+        /* A value copy drops all masks. */
+        | _ => copy
+        };
       /* Only a singleton product can own its `=`. */
       | _ => f(continue, ty)
       }
     );
   let drv = DrvGrammar.map_any_annotation(change);
-  let f_any = (continue, any: TermBase.Any.t) =>
+  let f_any = (continue, any: TermBase.Any.t) => {
+    on_any(any);
     switch (any) {
     | Drv(d) => Grammar.Drv(drv(d))
     /* The core sorts have their own callbacks. */
@@ -66,8 +149,10 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     | Sig(_)
     | MPat(_)
     | Label(_)
+    | Hyp(_)
     | Any () => continue(any)
     };
+  };
   let apply = (map_term, f_exp, f_pat, node) =>
     map_term(
       ~f_exp=?Some(f_exp),
@@ -75,9 +160,10 @@ let traversal = (~types, ~keep_singletons=false, change) => {
       ~f_typ=?Some(f_typ),
       ~f_tpat=?Some(f),
       ~f_rul=?Some(f),
-      ~f_mod=?Some(f),
-      ~f_sig=?Some(f),
-      ~f_mpat=?Some(f),
+      ~f_mod=?Some(value ? fresh_mod : f),
+      ~f_sig=?Some(value ? fresh_item : f),
+      ~f_mpat=?Some(value ? fresh_mpat : f),
+      ~f_hyp=?Some(value ? fresh_hyp : f),
       ~f_label=?Some(f),
       ~f_eq=?Some(f_eq),
       ~f_any=?Some(f_any),
@@ -86,10 +172,22 @@ let traversal = (~types, ~keep_singletons=false, change) => {
   /* map_term leaves derivations, cached constructor types and captured
      environments to the caller. Keep the shared tails of all the
      environments in this walk, including those of captured functions. */
-  let envs = ObjectTable.create();
+  /* A serialized copy can carry the same environment id. Only a
+     physically shared prefix has a single set of occurrences to copy. */
+  let envs = ref(Id.Map.empty);
+  let once = (id, original, rebuild) => {
+    let copies = Id.Map.find_multi(envs^, id);
+    switch (List.Assoc.find(copies, original, ~equal=phys_equal)) {
+    | Some(env) => env
+    | None =>
+      let env = rebuild();
+      envs := Id.Map.add_multi(envs^, ~key=id, ~data=(original, env));
+      env;
+    };
+  };
   let rec exp = e => apply(Exp.map_term, f_exp, f_pat, e)
   and typ = t => apply(Typ.map_term, f_exp, f_pat, t)
-  and environment = env => Environment.map(~memo=envs, exp, env)
+  and environment = env => Environment.map(~once, exp, env)
   and f_exp = (continue, e: Exp.t): Exp.t => {
     let e =
       switch (e.term) {
@@ -135,7 +233,6 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -166,7 +263,7 @@ let traversal = (~types, ~keep_singletons=false, change) => {
       switch (p.term) {
       | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | _ => f(continue, p)
+      | _ => value ? fresh_pat(continue, p) : f(continue, p)
       };
     switch (p.term) {
     | Constructor(c, Some(Some(t))) => {
@@ -179,6 +276,8 @@ let traversal = (~types, ~keep_singletons=false, change) => {
     | EmptyHole
     | MultiHole(_)
     | Wild
+    | Qualified(_)
+    | TypeParams(_)
     | Atom(_)
     | ListLit(_)
     | Cons(_)
@@ -203,10 +302,15 @@ let exp = (~types, change, e) => traversal(~types, change).exp(e);
 let typ = (~types, ~keep_singletons=false, change, ty) =>
   traversal(~types, ~keep_singletons, change).typ(ty);
 
-let iter = (~types, note, any) => {
+let iter = (~types, ~on_any=?, note, any) => {
   let keep = tag => {
     note(tag);
     tag;
   };
-  ignore(traversal(~types, keep).any(any): TermBase.Any.t);
+  ignore(traversal(~types, ~on_any?, keep).any(any): TermBase.Any.t);
 };
+
+let copy_exp = e =>
+  traversal(~types=TypWalk.once_in_term, ~value=true, fresh).exp(e);
+let copy_typ = ty =>
+  traversal(~types=TypWalk.once, ~value=true, fresh).typ(ty);

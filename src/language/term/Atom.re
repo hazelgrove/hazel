@@ -175,6 +175,12 @@ let string_of_float = (f: float): string =>
     );
   };
 
+/* Conversion to a big integer truncates a finite float. On either infinity
+   or NaN it would raise instead of reporting a failed conversion. */
+let bigint_of_float = f =>
+  Float.is_finite(f)
+    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
@@ -212,10 +218,10 @@ let convert =
 
   | (Float, Float) => Ok(v)
   | (Float, SInt) => Ok(int_of_float(v))
-  | (Float, Int) => Ok(Bigint.of_float(v))
+  | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
     Float.(v < 0.0)
-      ? Error(InvalidOperationError.NegativeNat) : Ok(Bigint.of_float(v))
+      ? Error(InvalidOperationError.NegativeNat) : bigint_of_float(v)
   | (Float, Bool) => Ok(!Float.equal(v, 0.0))
   | (Float, String) => Ok(string_of_float(v))
 

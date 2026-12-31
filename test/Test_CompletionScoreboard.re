@@ -48,12 +48,23 @@ let build = (text: string): Zipper.t =>
   | None => fail("corpus does not parse: " ++ text)
   };
 
-/* Token stream, whitespace/grout-insensitive, shards in place */
-let rec tokens = (seg: Segment.t): list(string) =>
+/* Token stream, whitespace/grout-insensitive, shards in place. */
+let rec tokens_with_ids =
+        (~include_comments_and_projectors=false, seg: Segment.t)
+        : list((Id.t, string)) =>
   List.concat_map(
     ~f=
       (p: Piece.t) =>
         switch (p) {
+        | Secondary(w)
+            when include_comments_and_projectors && Secondary.is_comment(w) => [
+            (w.id, Secondary.get_string(w.content)),
+          ]
+        | Projector(pr) when include_comments_and_projectors =>
+          tokens_with_ids(
+            ~include_comments_and_projectors,
+            Triggers.projector_to_invoke(pr),
+          )
         | Secondary(_)
         | Grout(_)
         | Projector(_) => []
@@ -61,14 +72,20 @@ let rec tokens = (seg: Segment.t): list(string) =>
           let rec interleave = (ls, chs) =>
             switch (ls, chs) {
             | ([], _) => []
-            | ([l, ...ls], []) => [l, ...interleave(ls, [])]
+            | ([l, ...ls], []) => [(t.id, l), ...interleave(ls, [])]
             | ([l, ...ls], [c, ...chs]) =>
-              [l, ...tokens(c)] @ interleave(ls, chs)
+              [
+                (t.id, l),
+                ...tokens_with_ids(~include_comments_and_projectors, c),
+              ]
+              @ interleave(ls, chs)
             };
           interleave(Tile.effective_label(t), t.children);
         },
     seg,
   );
+
+let tokens = seg => List.map(tokens_with_ids(seg), ~f=snd);
 
 /* Delimiter-shard targets: every shard of every multi-token tile,
    with the caret point just after its last char */

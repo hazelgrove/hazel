@@ -548,11 +548,7 @@ go(3)|},
 /* Every id in a term, in traversal order. */
 let ids_of_term = (e: Exp.t): list(Id.t) => {
   let acc = ref([]);
-  TermTags.iter(
-    ~types=Fn.id,
-    tag => acc := List.rev_append(tag.ids, acc^),
-    Exp(e),
-  );
+  Exp.each_tag(tag => acc := List.rev_append(tag.ids, acc^), e);
   List.rev(acc^);
 };
 
@@ -561,8 +557,8 @@ let ids_of_term = (e: Exp.t): list(Id.t) => {
 let with_fresh_ids = (e: Exp.t): Exp.t =>
   TermTags.exp(
     ~types=Fn.id,
-    (ann: IdTagged.IdTag.t) =>
-      IdTagged.IdTag.with_ids(ann, List.map(ann.ids, ~f=_ => Id.mk())),
+    (tag: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.with_ids(tag, List.map(tag.ids, ~f=_ => Id.mk())),
     e,
   );
 

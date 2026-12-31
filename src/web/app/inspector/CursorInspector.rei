@@ -2,28 +2,41 @@
    class, type and any error. Each sort-specific view renders that
    description for a given info on its own. */
 
-let exp_view:
+/* One type in an inspector message, without the surrounding prose. */
+let view_type:
   (
     ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.exp
+    ~ctx: Language.Ctx.t,
+    ~together: list(Language.Typ.t)=?,
+    ~of_constructor: bool=?,
+    Language.Typ.t
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let exp_view:
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.exp) =>
+  Virtual_dom.Vdom.Node.t;
+
 let pat_view:
-  (
-    ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.pat
-  ) =>
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.pat) =>
   Virtual_dom.Vdom.Node.t;
 
 let typ_view:
   (~globals: Globals.t, Language.Info.typ) => Virtual_dom.Vdom.Node.t;
+
+let mod_view:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~user_term: Language.Mod.t,
+    ~marks: list(Language.Mark.t),
+    ~ty: option(Language.Typ.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
+let sig_view:
+  (~globals: Globals.t, Language.Info.sig_) => Virtual_dom.Vdom.Node.t;
 
 let tpat_view:
   (
@@ -31,15 +44,20 @@ let tpat_view:
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
-    ~message: option(Language.Message.t),
-    ~warnings: list(Language.Warning.list_item)
+    ~message: option(Language.Message.t)
   ) =>
   Virtual_dom.Vdom.Node.t;
 
-let label_info_view: Language.Info.label => Virtual_dom.Vdom.Node.t;
+let warning_view:
+  (~in_sidebar: bool, list(Language.Warning.list_item)) =>
+  Virtual_dom.Vdom.Node.t;
+
+let label_info_view:
+  (~globals: Globals.t, Language.Info.label) => Virtual_dom.Vdom.Node.t;
 
 let mpat_view:
-  (Language.Cls.t, list(Language.Mark.t)) => Virtual_dom.Vdom.Node.t;
+  (Language.Cls.t, Language.MPat.t, list(Language.Mark.t)) =>
+  Virtual_dom.Vdom.Node.t;
 
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>

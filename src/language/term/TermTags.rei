@@ -1,7 +1,7 @@
 /* The term with [change] of the tag of every node in it, of any sort, also in
    derivations, the types of constructors and captured environments, and of what
    has a tag but is no node: the `=` of a labeled entry and the name of a
-   constructor in a sum. The ids of environments stay. A node's tag is changed
+   constructor in a sum. Each captured environment is rebuilt once. A node's tag is changed
    before those inside it. With [keep_singletons], a singleton tuple or
    product drawn by its `=` gives that tile its new ids too, without a
    second call to [change].
@@ -32,7 +32,12 @@ let typ:
 let iter:
   (
     ~types: type_callback => type_callback,
+    ~on_any: TermBase.Any.t => unit=?,
     IdTagged.IdTag.t => unit,
     TermBase.Any.t
   ) =>
   unit;
+
+/* Value copies retain the sites of binders and the evidence carried by casts. */
+let copy_exp: TermBase.Exp.t => TermBase.Exp.t;
+let copy_typ: TermBase.Typ.t => TermBase.Typ.t;

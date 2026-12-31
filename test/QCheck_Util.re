@@ -9,38 +9,40 @@ open MenhirParser;
  * ascriptions and folds function bodies, so expressions `Equality.semantic`
  * counts as different can print identically.
  */
-let show_core_exp = exp =>
+let editable_segment = exp =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
-     )
-  |> Printer.of_segment(~holes="?", _);
+     );
 
-/* Types with each `proof_of` erased to `?`, for properties that compare
-   types. A theorem's binder has a `proof_of` type quoting its proposition,
-   which elaboration and stepping both rewrite, and a join of a `proof_of`
-   with `?` can come out as either, so any generated theorem can make two
-   types differ only there.
-   TODO: drop once proofs are separate from expressions (#2753). */
-let erase_proof_props = (ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        switch (t.term) {
-        | ProofOf(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
-        /* Every other type is kept, with the erasure done inside it: also
-           right for a type former added later. */
-        | _ => continue(t)
-        },
-    ty,
-  );
+let show_core_exp = exp =>
+  editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
-let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
+/* A dynamic error hole is stripped before printing, but the parenthesizer,
+   which strips it, does not go into modules, and the printer raises on one it
+   finds there. So strip them here, everywhere. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
+let generated_segment = (~settings, e: AST.exp): Segment.t =>
+  Conversion.Exp.of_menhir_ast(e)
+  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
+       ~settings,
+     );
+
+let print_generated = (~settings, e: AST.exp): string =>
+  generated_segment(~settings, e)
+  |> Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
    and printed as editable syntax. */
@@ -101,9 +103,14 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
- * that neither print nor parse. */
-let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
-  let exps = core_exps(AST.arb_exp_full(~size?, ~fuel?, ()));
+ * that neither print nor parse. With `items`, start at a module or signature
+ * item in a program of its own. */
+let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
+  let arb = AST.arb_exp_full(~size?, ~fuel?, ());
+  let exps =
+    core_exps(
+      items ? set_gen(AST.gen_item_exp_full(~size?, ~fuel?, ()), arb) : arb,
+    );
   loose_rules
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };
@@ -116,6 +123,7 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
 let show_core_typ = typ =>
   typ
   |> TypToSegment.typ_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
        _,
@@ -303,6 +311,7 @@ module Terms = {
         Rul(IdTagged.fresh(Invalid("!"): Rul.term)),
         Mod(Mod.fresh(EmptyHole)),
         Sig(Sig.fresh(EmptyHole)),
+        Hyp(Hyp.fresh(EmptyHole)),
         MPat(MPat.fresh(EmptyHole)),
         Label(IdTagged.fresh(EmptyHole: Label.term)),
         Drv(drv(0, st)),
@@ -360,7 +369,22 @@ module Terms = {
           () => MultiHole(pieces()),
         ]),
       );
-    let ascribed = () => MPat.fresh(Asc(mp(), product()));
+    let head = () =>
+      pick([
+        mp,
+        () => MPat.fresh(Arguments(mp(), p())),
+        () => MPat.fresh(TypeParams(mp(), binder())),
+      ]);
+    let ascribed = () => MPat.fresh(Asc(head(), product()));
+    let hyp = () =>
+      Hyp.fresh(
+        pick([
+          () => (Invalid("!"): Hyp.term),
+          () => EmptyHole,
+          () => MultiHole(pieces()),
+          () => Var("h"),
+        ]),
+      );
     let item = () =>
       Mod.fresh(
         pick([
@@ -368,6 +392,8 @@ module Terms = {
           () => EmptyHole,
           () => MultiHole(pieces()),
           () => ModLet(p(), e()),
+          () => ModRenamed([("x'", "x")], p(), e()),
+          () => ModVal("x", e()),
           () => ModType(binder(), t()),
           () => ModExp(e()),
           () => ModuleMod(ascribed(), e()),
@@ -380,7 +406,9 @@ module Terms = {
           () => EmptyHole,
           () => MultiHole(pieces()),
           () => SigLet(p()),
-          () => SigType(binder(), t()),
+          () => SigType(binder(), Some(t())),
+          () => SigType(binder(), None),
+          () => SigHole(pieces(), product()),
           () => SigModule(ascribed()),
         ]),
       );
@@ -399,6 +427,8 @@ module Terms = {
           () => Projector(projector, p()),
           () => Asc(p(), t()),
           () => Constructor("A", Some(Some(t()))),
+          () => Qualified(e(), label()),
+          () => TypeParams(p(), binder()),
           () => Tuple([entry(p())]),
         ]),
       );
@@ -409,11 +439,32 @@ module Terms = {
           () => Unknown(Hole(MultiHole([Typ(t())]))),
           () => Unknown(Hole(Invalid("!"))),
           () => Projector(projector, t()),
-          () => ProofOf(e()),
+          () => Unknown(Erased(t())),
+          () => Unknown(Internal),
+          () => Unknown(SynSwitch),
           () => Rec(tp(), t()),
           () => Poly(binder(), t()),
           () => TypAbs(binder(), t()),
-          () => Sig([signature()]),
+          () => Sig(Open([signature()])),
+          () => Sig(Closed(ClosedSig.of_items([signature()]))),
+          () =>
+            TypeMember({
+              up: 0,
+              root: TypeRoot("T"),
+            }),
+          () =>
+            TypeMember({
+              up: 1,
+              root: ValueRoot("M"),
+            }),
+          () =>
+            Path(
+              Select(t(), pick([() => TypeStep, () => ModuleStep]), label()),
+            ),
+          () => Path(Literal(Bool(true))),
+          () => Path(Call(t(), t())),
+          () => Path(Instantiate(t(), t())),
+          () => Path(Narrow(t(), t())),
           () =>
             Sum([
               Variant(
@@ -457,7 +508,7 @@ module Terms = {
       Exp.fresh(
         pick([
           () => (MultiHole(pieces()): Exp.term),
-          () => ProofObject(e()),
+          () => Theorem(hyp(), e(), e()),
           () => Test(e()),
           () => TyAlias(binder(), t(), e()),
           () => TypFun(binder(), e(), None),
@@ -467,6 +518,11 @@ module Terms = {
           () => Projector(projector, e()),
           () => Dot(e(), label()),
           () => Closure(Environment.of_list([("x", e())]), e()),
+          () =>
+            Closure(
+              Environment.extend_fact(Environment.empty, (Id.mk(), e())),
+              e(),
+            ),
           () => FixF(p(), e(), Some(Environment.of_list([("x", e())]))),
           () =>
             DeferredAp(e(), [entry(Exp.fresh(Deferral(InApNth(1))))]),
@@ -486,6 +542,7 @@ module Terms = {
       () => Mod(item()),
       () => Sig(signature()),
       () => MPat(ascribed()),
+      () => Hyp(hyp()),
       () => Label(label()),
       () => Drv(drv(2, st)),
       () => Any(),

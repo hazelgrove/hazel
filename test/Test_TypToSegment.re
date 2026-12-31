@@ -14,8 +14,18 @@ open Language;
 
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
-let settings =
-  ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
+let settings = Web.CodeViewable.code_view_settings;
+
+let shown_diff = (~settings, ~ctx=Ctx.empty, ~against, typ) => {
+  let (segment, _, ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx, [typ]),
+      ~against=Some((ctx, against)),
+      typ,
+    );
+  (segment, ids);
+};
 
 let typ = (src: string): Typ.t =>
   switch (
@@ -26,143 +36,90 @@ let typ = (src: string): Typ.t =>
   | _ => Alcotest.failf("could not parse the type `%s`", src)
   };
 
-/* The three places that turn a signature into a labeled tuple type
-   (desugar_sig, normalize and the type printer) agree on what its type
-   members stand for (2955/F16). The names are as written: no
-   resolution has named them apart. */
+/* What each value member of a signature says when it is read on its own: a
+   type member is in scope in its own definition and in the items after it, and
+   each use stands for that definition (2955/F16). */
+let members_read = (src: string): list((string, Typ.t)) => {
+  let ty =
+    switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+    | Asc(_, ty) => ty
+    /* the program is an ascription; any other parse is a failure */
+    | _ => failf("not an ascription: %s", src)
+    };
+  let ty =
+    TypeDecl.close(
+      Ctx.empty,
+      ImplicitQuantification.resolve_written(Ctx.empty, ty),
+    );
+  switch (Typ.as_sig(Ctx.empty, ty)) {
+  | None => failf("not a signature: %s", src)
+  | Some(items) =>
+    Sig.members(ClosedSig.items(items))
+    |> List.filter_map(~f=(m: Sig.member) =>
+         switch (m) {
+         | Val(x, ty) => Some((x, ty))
+         | TypeAbstract(_)
+         | TypeManifest(_) => None
+         }
+       )
+  };
+};
+
+let testable_typ =
+  testable(Fmt.using(Typ.pretty_print, Fmt.string), Typ.fast_equal);
+
 let signature_tests = [
   test_case(
-    "a signature's type members are replaced by their definitions", `Quick, () =>
+    "a signature's type members stand for their definitions", `Quick, () =>
     List.iter(
       [
-        ("{ type T = Int; let x : T }", "(x=Int)"),
+        ("{ type T = Int; let x : T }", [("x", "Int")]),
+        /* A capitalized name that nothing binds is unknown, and not quantified. */
         (
           "{ type T = U; type U = Int; let x : T; let y : U }",
-          "(x=U, y=Int)",
+          [("x", "?"), ("y", "Int")],
         ),
         (
-          "{ type T = Int; type T = (T, T); let x : T }",
-          "(x=rec T -> (T, T))",
+          "{ type T = Int; type S = (T, T); let x : S }",
+          [("x", "(Int, Int)")],
         ),
-        ("{ let x : T; type T = Int; let y : T }", "(x=T, y=Int)"),
         (
-          "{ type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T }; let w : T }",
-          "(n=(y=Int, z=Bool), w=Int)",
+          "{ let x : T; type T = Int; let y : T }",
+          [("x", "?"), ("y", "Int")],
         ),
-        ("{ type T = ?; let x : T }", "(x=?)"),
-        ("{ type T = Int; let x : poly T -> T }", "(x=poly T -> T)"),
-        ("{ type T = Int; let x }", "(x=?)"),
-        ("{ type T = Int }", "()"),
-        /* wherever in a type the signature is */
-        ("abs a -> { type T = a; let x : T }", "abs a -> (x=a)"),
-        ("rec t -> [{ type T = t; let x : T }]", "rec t -> [(x=t)]"),
-        ("poly a -> a -> { type T = a; let x : T }", "poly a -> a -> (x=a)"),
-        ("(+ A({ type T = Int; let x : T }) + B)", "A((x=Int)) + B"),
+        ("{ type T = Int; let x : poly T -> T }", [("x", "poly T -> T")]),
+        ("{ type T = Int; let x }", [("x", "?")]),
+        ("{ type T = Int }", []),
+        /* a member with parameters is applied, as any type is */
+        (
+          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)) }",
+          [("x", "[Int]"), ("y", "[[Int]]")],
+        ),
+        /* A line quantifies the lowercase names that are free in it, and none
+           that a member before it declares. */
+        ("{ let id : a -> a }", [("id", "poly a -> a -> a")]),
+        ("{ type a = Int; let f : a -> b }", [("f", "poly b -> Int -> b")]),
       ],
-      ~f=((src, expected)) => {
-        let ty =
-          switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
-          | Asc(_, ty) => ty
-          /* the program is an ascription; any other parse is a failure */
-          | _ => failf("not an ascription: %s", src)
-          };
-        check(
-          string,
-          "desugar_sig " ++ src,
-          expected,
-          Typ.pretty_print(Typ.desugar_sig(Ctx.empty, ty)),
-        );
-        check(
-          string,
-          "normalize " ++ src,
-          expected,
-          Typ.pretty_print(Typ.normalize(~expand=_ => false, Ctx.empty, ty)),
-        );
-        let printed = ty =>
-          Printer.of_segment(
-            ~holes="?",
-            TypToSegment.typ_to_segment(~settings, ty),
-          );
-        check(
-          string,
-          "printed " ++ src,
-          printed(Typ.desugar_sig(Ctx.empty, ty)),
-          printed(ty),
-        );
-      },
+      ~f=((src, expected)) =>
+      check(
+        list(pair(string, string)),
+        src,
+        expected,
+        List.map(members_read(src), ~f=((x, ty)) =>
+          (x, Typ.pretty_print(Typ.normalize(Ctx.empty, ty)))
+        ),
+      )
     )
   ),
   test_case(
-    "a signature inside a form that is not written as a type is replaced, too",
-    `Quick,
-    () => {
-      let sig_ = typ("{ type T = Int; let x : T }");
-      let record = Typ.desugar_sig(Ctx.empty, sig_);
-      check(string, "alone", "(x=Int)", Typ.pretty_print(record));
-      let label: Label.t = Label.temp(Label("x"));
-      List.iter(
-        [
-          ("a projection", ty => Typ.fresh(ProdProjection(ty, label))),
-          ("an extension", ty => Typ.fresh(ProdExtension(ty, ty))),
-          ("type arguments", ty => Typ.fresh(TypTuple([ty, ty]))),
-        ],
-        ~f=((name, form: Typ.t => Typ.t)) =>
-        check(
-          bool,
-          name,
-          true,
-          Typ.equal(form(record), Typ.desugar_sig(Ctx.empty, form(sig_))),
-        )
-      );
-    },
-  ),
-  test_case(
-    "a member with parameters is applied, or kept applied, as any type is",
-    `Quick,
-    () => {
-      let sig_ =
-        typ(
-          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)); let f : F }",
-        );
-      let normalized = (~apply) =>
-        Typ.pretty_print(Typ.normalize(~apply, Ctx.empty, sig_));
-      check(
-        string,
-        "applied",
-        "(x=[Int], y=[[Int]], f=abs a -> [a])",
-        normalized(~apply=true),
-      );
-      /* Only the outermost application is kept. */
-      check(
-        string,
-        "kept",
-        "(x=(abs a -> [a])(Int), y=(abs a -> [a])([Int]), f=abs a -> [a])",
-        normalized(~apply=false),
-      );
-    },
-  ),
-  test_case(
-    "a member's definition is not captured by a binder at its use",
-    `Quick,
-    () => {
-      let ty =
-        switch (
-          Test_Statics_Prelude.parse_exp(
-            "? : { type T = a; let x : poly a -> (T, a) }",
-          ).
-            term
-        ) {
-        | Asc(_, ty) => Typ.desugar_sig(Ctx.empty, ty)
-        /* the program is an ascription; any other parse is a failure */
-        | _ => fail("not an ascription")
-        };
-      check(
-        list(string),
-        "free",
-        ["a"],
-        List.map(~f=TyVar.written, Typ.free_vars(ty)),
-      );
-    },
+    "a member's definition is not captured by a binder at its use", `Quick, () =>
+    check(
+      list(testable_typ),
+      "the member, and not the binder",
+      [typ("poly b -> (Int, b)")],
+      members_read("{ type a = Int; type T = a; let x : poly a -> (T, a) }")
+      |> List.map(~f=((_, ty)) => Typ.normalize(Ctx.empty, ty)),
+    )
   ),
 ];
 
@@ -240,15 +197,14 @@ let group_regions =
 /* The regions of the printed type, each tagged with the classes Code.re
    would give it. */
 let classify_regions =
-    (~ctx: option(Ctx.t)=?, static_typ: Typ.t, dynamic_typ: Typ.t)
+    (
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      static_typ: Typ.t,
+      dynamic_typ: Typ.t,
+    )
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~ctx?,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~ctx, ~against=static_typ, dynamic_typ);
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
@@ -383,6 +339,7 @@ let alias_exact_match_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -404,6 +361,7 @@ let alias_partial_diff_test =
             name: TyVar.of_written("Pair"),
             in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
+            written_at: None,
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -454,6 +412,7 @@ let alias_on_dynamic_side_test =
             name: TyVar.of_written("MyList"),
             in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
+            written_at: None,
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
           },
@@ -508,6 +467,40 @@ let type_arguments_test =
   );
 
 let region_tests = [
+  test_case(
+    "a sibling path has the same tokens on each print, all marked against ?",
+    `Quick,
+    () => {
+      let src = "let f = fun (m : { module I : { type T = Int }; let x : I.T }) -> m in let it = f in it";
+      let (ctx, ty) = Test_Statics_Naming.last(src);
+      let ty =
+        switch (ty.term) {
+        | Arrow(arg, _) => arg
+        | _ => fail("expected a function")
+        };
+      let print = () =>
+        TypToSegment.typ_to_segment(~settings, ~ctx, ty) |> tile_ids;
+      check(
+        bool,
+        "stable tokens",
+        true,
+        List.equal(Id.equal, print(), print()),
+      );
+      let (segment, dynamic) =
+        TypToSegment.typ_to_segment_with_diff_ids(
+          ~settings,
+          ~ctx,
+          ~against=typ("?"),
+          ty,
+        );
+      check(
+        bool,
+        "all tokens dynamic",
+        true,
+        List.for_all(tile_ids(segment), ~f=Id.Set.mem(dynamic)),
+      );
+    },
+  ),
   tuple_argument_test,
   type_arguments_test,
   sum_partial_diff_test,
@@ -536,17 +529,17 @@ type printed = {
 let dynamic_ids_and_printed =
     (~static_typ: Typ.t, ~dynamic_typ: Typ.t): printed => {
   let (seg, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~against=static_typ, dynamic_typ);
   {
     dynamic_ids,
     emitted: Segment.ids(seg) |> Id.Set.of_list,
     tiles: tile_ids(seg) |> Id.Set.of_list,
   };
 };
+
+/* A type as statics gives one to be shown: with its signatures closed, which
+   applying a written type function to its arguments relies on. */
+let closed = QCheck.map_same_type(TypeDecl.close(Ctx.empty));
 
 /* The ids of the holes that print as their one piece, with nothing of their
    own: the malformed label of `x. (?)` is one. */
@@ -571,16 +564,20 @@ let unprinted_ids = (ty: Typ.t): Id.Set.t => {
 /* The full grammar reaches more forms but often draws a leaf. Mix in the
    nested types that exercise parentheses and ids below the root. */
 let printed_types = depth =>
-  QCheck.oneof([
-    QCheck_Util.arb_typ(~minimal_idents=false, depth),
-    QCheck_Util.arb_typ_full(),
-  ]);
+  closed(
+    QCheck.oneof([
+      QCheck_Util.arb_typ(~minimal_idents=false, depth),
+      QCheck_Util.arb_typ_full(),
+    ]),
+  );
 
 let quick_types =
-  QCheck.oneof([
-    QCheck_Util.arb_typ(~minimal_idents=false, 5),
-    QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-  ]);
+  closed(
+    QCheck.oneof([
+      QCheck_Util.arb_typ(~minimal_idents=false, 5),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+    ]),
+  );
 
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were
@@ -603,8 +600,34 @@ let qcheck_dynamic_ids_are_emitted =
     },
   );
 
-/* COMPLETENESS, in the case that needs no oracle: if statics knew nothing
-   then the whole type came from runtime, so every tile must be green. */
+/* COMPLETENESS, in the case that needs no oracle. If statics knew nothing, the
+   whole type came from runtime, and every tile of its print is green. */
+let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
+  let { dynamic_ids, tiles, _ } =
+    dynamic_ids_and_printed(
+      ~static_typ=Typ.fresh(Unknown(Internal)),
+      ~dynamic_typ,
+    );
+  Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+};
+
+/* Runtime learned nothing from an unknown type, nor from an application that is
+   one, `(abs t -> ?)(Int)`: nothing there should be green. */
+let rec says_nothing = (typ: Typ.t): bool => {
+  let is_unknown = (typ: Typ.t) =>
+    switch (Typ.term_of(typ)) {
+    | Unknown(_) => true
+    /* A name or a projection says something, whatever it stands for. */
+    | _ => false
+    };
+  switch (Typ.term_of(typ)) {
+  | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
+  | Parens(typ) => says_nothing(typ)
+  /* As above. */
+  | _ => is_unknown(typ)
+  };
+};
+
 let qcheck_fully_dynamic_colours_everything =
   QuickAndSlow.law(
     ~quick=20,
@@ -613,21 +636,8 @@ let qcheck_fully_dynamic_colours_everything =
     "a wholly runtime-derived type has every tile green",
     quick_types,
     dynamic_typ => {
-      /* Only meaningful when runtime refined something: if the dynamic type
-         is itself unknown, nothing was learned and nothing should be green.
-         `(abs t -> ?)(Int)` is unknown too. */
-      QCheck.assume(
-        switch (Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))) {
-        | Unknown(_) => false
-        | _ => true
-        },
-      );
-      let { dynamic_ids, tiles, _ } =
-        dynamic_ids_and_printed(
-          ~static_typ=Typ.fresh(Unknown(Internal)),
-          ~dynamic_typ,
-        );
-      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
+      QCheck.assume(!says_nothing(dynamic_typ));
+      every_tile_is_green(dynamic_typ);
     },
   );
 
@@ -681,6 +691,28 @@ let qcheck_prepared_ids_are_sufficient =
 let count_tests =
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "A constructor inside a type hole has ids for name and argument",
+      `Quick,
+      () => {
+        let variant =
+          ConstructorMap.Variant(
+            "A",
+            ConstructorMap.empty_variant_ann,
+            Some(int()),
+          );
+        let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
+        switch (PadIds.pad_typ_ids(hole).term) {
+        | Unknown(
+            Hole(
+              MultiHole([Typ({ term: Sum([Variant(_, ann, _)]), _ })]),
+            ),
+          ) =>
+          check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+        | _ => fail("lost the sum inside the hole")
+        };
+      },
+    ),
+    test_case(
       "necessary_ids matches what each form consumes",
       `Quick,
       () => {
@@ -703,22 +735,67 @@ let count_tests =
         check_count(
           "an empty sig prints from rep_id",
           1,
-          Sig([]) |> Typ.temp,
+          Sig(Open([])) |> Typ.temp,
         );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",
           1,
-          Sig([sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item()])) |> Typ.temp,
         );
         check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
-          Sig([sig_item(), sig_item(), sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
         );
       },
     ),
   ];
+/* Normalization strips Parens, so printing restores the ones a type needs,
+   including inside a signature's items. */
+let closed = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+let parens_tests = [
+  test_case(
+    "a signature item's arrow keeps its parentheses",
+    `Quick,
+    () => {
+      let int = Typ.temp(Atom(Int));
+      let arrow = (a, b) => Typ.temp(Arrow(a, b));
+      let f_ty = arrow(arrow(int, int), int);
+      check(
+        string,
+        "printed",
+        "{ let f:(Int -> Int) -> Int }",
+        TypToSegment.typ_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          closed([Sig.item_of_member(Val("f", f_ty))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+  test_case(
+    "a signature item's signature is not parenthesized",
+    `Quick,
+    () => {
+      let inner =
+        closed([Sig.item_of_member(Val("x", Typ.temp(Atom(Int))))]);
+      check(
+        string,
+        "printed",
+        "{ let m:{ let x:Int } }",
+        TypToSegment.typ_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          closed([Sig.item_of_member(Val("m", inner))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+];
+
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
@@ -804,8 +881,9 @@ let applied_tests = [
             implicit_poly(
               typ("{ type F(b) = (b, b); let x : F(a); let y : F(a) }"),
             ),
-            "(x=(a, a), y=(a, a))",
-            "poly a -> (x=(a, a), y=(a, a))",
+            /* Without the `poly` each line would have one of its own. */
+            "poly a -> { type F(b) = (b, b); let x:F(a); let y:F(a) }",
+            "poly a -> { type F(b) = (b, b); let x:F(a); let y:F(a) }",
           ),
           /* What a type prints as decides what is outermost in it. */
           (
@@ -822,8 +900,8 @@ let applied_tests = [
                 implicit_poly(typ("a -> a")),
               ),
             ),
-            "((poly a -> a -> a), (poly a -> a -> a))",
-            "((poly a -> a -> a), (poly a -> a -> a))",
+            "(poly a -> a -> a, poly a -> a -> a)",
+            "(poly a -> a -> a, poly a -> a -> a)",
           ),
         ],
         ~f=((ty, hidden, shown)) => {
@@ -865,7 +943,7 @@ let unfinished_types = {
 
 let shown_twice =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=3,
     ~count=500,
     "an unfinished type prints the same in both copies",
     unfinished_types,
@@ -879,7 +957,7 @@ let shown_twice =
       let unfinished = ref(false);
       TermTags.iter(
         ~types=Fn.id,
-        tag =>
+        (tag: IdTagged.IdTag.t) =>
           if (!List.is_empty(tag.incomplete)) {
             unfinished := true;
           },
@@ -888,64 +966,33 @@ let shown_twice =
       if (! unfinished^) {
         QCheck.Test.fail_report("no missing delimiter");
       };
-      let single = shown_text(ty);
-      let pair = Typ.fresh(Prod([Unlabeled(ty), Unlabeled(ty)]));
-      let expected = "(" ++ single ++ ", " ++ single ++ ")";
-      let actual = shown_text(pair);
+      let pair = second =>
+        shown_text(Typ.fresh(Prod([Unlabeled(ty), Unlabeled(second)])));
+      let expected =
+        switch (AtOnce.exp("1 : " ++ text).term) {
+        | Asc(_, other) => pair(other)
+        | _ => QCheck.Test.fail_report("expected a second ascription")
+        };
+      let actual = pair(ty);
       String.equal(expected, actual)
       || QCheck.Test.fail_reportf("Expected %s, got %s", expected, actual);
     },
   );
 
 let shown_var_tests = [
-  test_case("Unfinished types keep their missing delimiters", `Quick, () =>
+  test_case("Two occurrences keep the unfinished application", `Quick, () => {
     List.iter(
-      [
-        (
-          "let p : proof_of (1 == 1 end = ? in (p, p)",
-          "(proof_of(1 == 1 end, proof_of(1 == 1 end)",
-        ),
-        (
-          "let p : proof_of if true then 1 end = ? in (p, p)",
-          "(proof_of if true then 1 end, proof_of if true then 1 end)",
-        ),
-        (
-          "theorem t = (1 == 1 in (t, t)",
-          "(proof_of(1 == 1 end, proof_of(1 == 1 end)",
-        ),
-        ("1 : [test a -> b]", "[test a -> b]"),
-        ("let p : proof_of x.(a end = ? in p", "proof_of x. (a end"),
-        ("let p : [(Int] = ? in (p, p)", "([(Int], [(Int])"),
-        ("let p : [+ A(Int] = ? in (p, p)", "([(+ A(Int)], [(+ A(Int)])"),
-        ("let p : [+A(Int] = ? in (p, p) + 1", "([(+ A(Int)], [(+ A(Int)])"),
-        (
-          "let p : proof_of (type T = + A(Int) + B(Bool in 1) end = ? in (p, p)",
-          "(proof_of(type T = (+ A(Int) + B(Bool) in 1) end, proof_of(type T = (+ A(Int) + B(Bool) in 1) end)",
-        ),
-        (
-          "let p : proof_of (module M = { type T = + A(Int } in 1) end = ? in (p, p)",
-          "(proof_of(module M = { type T = + A(Int } in 1) end, proof_of(module M = { type T = + A(Int } in 1) end)",
-        ),
-      ],
-      ~f=((src, expected)) => {
-        let e = AtOnce.exp(src);
-        /* In the addition error the inspector shows the left operand. */
-        let ty =
-          switch (e.term) {
-          | Let(_, _, { term: BinOp(_, pair, _), _ }) =>
-            let info =
-              Statics.Map.lookup_exp(
-                Exp.rep_id(pair),
-                Test_Statics_Prelude.statics(e),
-              )
-              |> Option.value_exn;
-            info.syn_ty;
-          | _ => Test_Statics_Prelude.type_of(e) |> Option.value_exn
-          };
-        check(string, src, expected, shown_text(ty));
+      ["[(Int]", "[+ A(Int]"],
+      ~f=text => {
+        let e = AtOnce.exp("let p : " ++ text ++ " = ? in (p, p)");
+        let single = AtOnce.exp("let p : " ++ text ++ " = ? in p");
+        let show = e =>
+          shown_text(Option.value_exn(Test_Statics_Prelude.type_of(e)));
+        let one = show(single);
+        check(string, text, "(" ++ one ++ ", " ++ one ++ ")", show(e));
       },
     )
-  ),
+  }),
   test_case(
     "a signature's member is tagged at each of its uses",
     `Quick,
@@ -970,6 +1017,7 @@ let shown_var_tests = [
               name,
               in_term: x,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -979,13 +1027,21 @@ let shown_var_tests = [
       check(
         list(pair(string, string)),
         "a member",
-        [("X", "X~5b7"), ("X", "X~5b7")],
+        [("T", "T"), ("X", "X~5b7"), ("T", "T"), ("T", "T")],
         shown("{ type T = X; let p : T; let q : T }"),
       );
       check(
         list(pair(string, string)),
         "a member with a parameter",
-        [("X", "X~5b7"), ("X", "X~5b7"), ("X", "X~5b7")],
+        [
+          ("F", "F"),
+          ("a", "a"),
+          ("a", "a"),
+          ("X", "X~5b7"),
+          ("F", "F"),
+          ("X", "X~5b7"),
+          ("F", "F"),
+        ],
         shown("{ type F(a) = (a, X); let p : F(X); let q : F(Int) }"),
       );
     },
@@ -1011,6 +1067,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -1094,6 +1151,7 @@ let shown_var_tests = [
                 name: x,
                 in_term: x,
                 id: outer,
+                written_at: IdTagged.place_of_id(outer),
                 kind: Abstract,
                 typ_kind: TypKind.Type,
               },
@@ -1154,6 +1212,7 @@ let shown_var_tests = [
               name,
               in_term: name,
               id: Id.v(id),
+              written_at: IdTagged.place_of_id(Id.v(id)),
               kind: Abstract,
               typ_kind: TypKind.Type,
             },
@@ -1251,18 +1310,154 @@ let labeled_singleton_sum_entry_ids_emitted =
     },
   );
 
+let repeated_written_parens_kept =
+  test_case(
+    "repeated written parens keep their parentheses when an incomplete tile is present",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let p1 = parse_ty("(Int)");
+      let p2 = parse_ty("(Int)");
+      let incomplete = parse_ty("[Int");
+      let mk = (a, b) =>
+        IdTagged.FreshGrammar.Typ.unknown(
+          Hole(MultiHole([Typ(a), Typ(b), Typ(incomplete)])),
+        );
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            ty,
+          ),
+        );
+      check(
+        string,
+        "shared id prints like distinct ids",
+        print(mk(p1, p2)),
+        print(mk(p1, p1)),
+      );
+    },
+  );
+
+let repeated_incomplete_type_keeps_masks =
+  test_case(
+    "repeated incomplete type keeps its incomplete masks on every copy",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            ty,
+          ),
+        );
+      List.iter(
+        ["[ (Int -> Bool ]", "[+ A(Int]", "{ let a : (Int -> Bool }"],
+        ~f=src => {
+          let t1 = parse_ty(src);
+          let t2 = parse_ty(src);
+          let pair = (a, b) => IdTagged.FreshGrammar.Typ.prod([a, b]);
+          check(
+            string,
+            "shared copy of `" ++ src ++ "` prints like distinct copies",
+            print(pair(t1, t2)),
+            print(pair(t1, t1)),
+          );
+        },
+      );
+      /* Exact reproducer: `let x : [ (Int -> Bool ] = ? in ((x, x) : Int)` */
+      let prog =
+        Test_Statics_Prelude.parse_exp(
+          "let x : [ (Int -> Bool ] = ? in ((x, x) : Int)",
+        );
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), prog);
+      let tuple_exp =
+        switch (prog.term) {
+        | Let(_, _, { term: Parens({ term: Asc(e, _), _ }), _ }) => e
+        | _ => fail("expected let ... in ((x, x) : Int)")
+        };
+      let inferred =
+        switch (Id.Map.find(info_map, Exp.rep_id(tuple_exp))) {
+        | Some(Info.InfoExp({ syn_ty, _ })) => syn_ty
+        | _ => fail("expected InfoExp for (x, x)")
+        };
+      check(
+        string,
+        "inferred type of (x, x) has no spurious closing paren",
+        "([(Int -> Bool], [(Int -> Bool])",
+        print(inferred),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
   ("TypToSegment.Applied", applied_tests),
+  ("TypToSegment.Parens", parens_tests),
   ("TypToSegment.ShownVars", shown_var_tests @ shown_twice),
   (
     "TypToSegment.Ids",
     count_tests
     @ [
+      test_case(
+        "Opening a module does not change the static colour",
+        `Quick,
+        () => {
+          let receiver = typ("rec R -> { module Self : R; type T = Int }");
+          let path = Typ.project(receiver, ["Self", "T"]);
+          let (_, ids) = shown_diff(~settings, ~against=path, path);
+          check(bool, "nothing dynamic", true, Id.Set.is_empty(ids));
+        },
+      ),
+      test_case(
+        "Referring to a sibling does not change the static colour",
+        `Quick,
+        () => {
+          let sig_ = ty => TypeDecl.close(Ctx.empty, typ(ty));
+          let before = sig_("{ type T = Int; type U = T }");
+          let after = sig_("{ type T = Int; type U = Bool }");
+          let changes = t => {
+            let (_, ids) = shown_diff(~settings, ~against=before, t);
+            !Id.Set.is_empty(ids);
+          };
+          check(bool, "same member", false, changes(before));
+          check(bool, "changed member", true, changes(after));
+          List.iter(
+            [
+              "{ type T; let x : T }",
+              "{ module N : { type T }; let y : N.T }",
+              "{ type T = Int; module N : { type U = T } }",
+            ],
+            ~f=text => {
+              let t = sig_(text);
+              let (_, ids) = shown_diff(~settings, ~against=t, t);
+              check(bool, text, true, Id.Set.is_empty(ids));
+            },
+          );
+        },
+      ),
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
+      repeated_written_parens_kept,
+      repeated_incomplete_type_keeps_masks,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

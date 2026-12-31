@@ -61,6 +61,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -73,8 +74,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -117,6 +116,7 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -127,7 +127,6 @@ type t =
   | Compound(family)
   | Tok(Token.t)
   | TokInfix(Token.t);
-let begins_word: string => bool;
 let label_of_family: family => FormLabel.t;
 let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;

@@ -42,13 +42,14 @@ module IdTag = {
      copy/re-id operations (fast_copy, Exp.replace_all_ids, replace_temp).
      Two axes decide it:
      - id-bearing? secondary entries and incomplete masks reference ids,
-       so value copies drop them. A source copy renames the tiles in
-       incomplete along with the ids they describe (with_ids), since
+       so value copies drop them and syntax copies rename mask keys;
        naively preserving them would duplicate ids one level down.
      - source- or value-meaning? lexeme is id-free and carries semantics
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
        literal spellings are gated at display instead
        (ExpToSegment.Settings.use_literal_lexemes).
+     A type's names (called) are of the last kind: they say what the type is
+     called wherever a copy of it goes, and the ids in them name no node.
      Cache/recompute gates comparing terms must not use annotation-blind
      equality — see Equality.with_annotations and each sort's
      fast_equal_with_annotations. */
@@ -63,6 +64,41 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
+    /* The names a type was written by, before they were written out, for
+       showing it. Comparison and hashing do not see them. */
+    [@equal (_, _) => true]
+    called: names,
+  }
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
+    | Selected
+    /* An alias may still be in scope after a step that removed
+       the equation with its owner. Remember that owner too. */
+    | SelectedAt(Grammar.typ_t(t))
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
+  and names =
+    /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
+       term, and for a type that no name was given to. */
+    | Names(list(called))
+    /* Types by different names met, which have none in common
+       (Typ.shared_names): the first two of these names, or the one whose
+       arguments differ. */
+    | Disagree(list(Grammar.typ_t(t)))
+  /* A name (`T`, `M.T`), which says by the binding it refers to where it is
+     from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
+     `R(a, b)(c)` two, the first of them a pair. */
+  and called = {
+    name: Grammar.typ_t(t),
+    args: list(Grammar.typ_t(t)),
   };
 
   /* Constructors for IdTag.t */
@@ -73,6 +109,8 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    checked: Unchecked,
+    called: Names([]),
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -82,43 +120,35 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    checked: Unchecked,
+    called: Names([]),
   };
 
   let is_temp = ({ ids, _ }: t): bool =>
     List.equal(Id.equal, ids, [Id.invalid]);
 
-  /* Compute the new ids only once. A mask names one of these tiles,
-     except for the application mask on a sum argument, which
-     TermBase.map_sum_argument renames with the constructor. Prefixes
-     name pieces of the original input, not the tile they complete. */
-  let with_ids = (tag: t, ids): t => {
-    let incomplete =
-      switch (tag.incomplete) {
-      | [] => []
-      | masks =>
-        let changes = List.zip_exn(tag.ids, ids);
-        List.map(
-          masks,
-          ~f=((id, mask)) => {
-            let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
-            (Option.value(renamed, ~default=id), mask);
-          },
-        );
-      };
-    {
-      ...tag,
-      ids,
-      incomplete,
+  /* The name and application tiles of a constructor have ids of
+     their own, but their masks live on the surrounding sum. */
+  let rename_masks = (before, after, masks: incomplete_tiles) =>
+    switch (masks) {
+    | [] => []
+    | masks =>
+      let changes = List.zip_exn(before, after);
+      List.map(
+        masks,
+        ~f=((id, mask)) => {
+          let renamed = List.Assoc.find(changes, id, ~equal=Id.equal);
+          (Option.value(renamed, ~default=id), mask);
+        },
+      );
     };
+  let with_ids = (tag: t, ids): t => {
+    ...tag,
+    ids,
+    incomplete: rename_masks(tag.ids, ids, tag.incomplete),
   };
 
-  let for_value = (tag: t, id): t => {
-    ids: [id],
-    secondary: empty_secondary,
-    incomplete: [],
-    lexeme: tag.lexeme,
-  };
-
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp = (tag: t): t =>
     is_temp(tag) ? with_ids(tag, [Id.mk()]) : tag;
 
@@ -129,6 +159,8 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    checked: Unchecked,
+    called: Names([]),
   };
 
   /* Create annotation with specific ids and secondary.
@@ -145,6 +177,8 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
+    checked: Unchecked,
+    called: Names([]),
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
@@ -163,13 +197,45 @@ module IdTag = {
   let is_hole_parens = (ann: t) =>
     Option.equal(String.equal, ann.lexeme, Some("("));
 
+  let selected = tag =>
+    switch (tag.checked) {
+    | Selected
+    | SelectedAt(_) => true
+    | Unchecked
+    | Exports(_) => false
+    };
+
+  /* Copies of a checked binding have different occurrence ids. The
+     member names and equations still have to agree for cache reuse. */
+  let same_check = (a, b) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (SelectedAt(x), SelectedAt(y)) =>
+        phys_equal(x, y) || Grammar.equal_typ_t((_, _) => true, x, y)
+      | (Exports(xs), Exports(ys)) =>
+        List.equal(
+          ((x, t), (y, u)) =>
+            String.equal(x, y)
+            && (
+              phys_equal(t, u) || Grammar.equal_typ_t((_, _) => true, t, u)
+            ),
+          xs,
+          ys,
+        )
+      | _ => false
+      }
+    );
+
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
      stuck-application semantics) and shard-provenance masks (typing the
      `)` of `f(5` completes the tile). Mask ids (tile id, prefix token_id,
      debris) are omitted so comparison stays id-insensitive, matching
      structural equality; aligned structure guarantees a mask cannot move
-     between nodes, and the per-node mask list is compared in order. */
+     between nodes, and the per-node mask list is compared in order.
+     Not in it are the names a type was written by, though they are shown:
+     these have types in them (Equality.same_annotations compares both). */
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
@@ -177,6 +243,8 @@ module IdTag = {
     masks: list((list(int), list((int, int)))),
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
+    [@equal same_check]
+    evidence: checked,
   };
 
   let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
@@ -189,6 +257,7 @@ module IdTag = {
         )
       ),
     leading_plus,
+    evidence: ann.checked,
   };
 };
 
@@ -287,16 +356,56 @@ let unwrap = (x: t('a)) => (
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
-/* A value copy, as in Exp.replace_all_ids. */
+let elab_ascription_salt = "elab-ascription";
+let elab_ascription = (inner, term) =>
+  derived(~salt=elab_ascription_salt, rep_id(inner), term);
+
+let is_elab_ascription = (outer, inner) =>
+  Id.equal(
+    rep_id(outer),
+    Id.derive(~salt=elab_ascription_salt, rep_id(inner)),
+  );
+
+/* Copy term with a new id, discarding secondary.
+   Note: This discards secondary (formatting) information. If preserving
+   formatting through evaluation becomes important, this would need to
+   accept a source term and copy its secondary, or we'd need a variant
+   like fast_copy_with_secondary(id, source, term).
+   Also discards shard provenance: the new ids no longer reference the
+   original tiles. */
 let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
   incr(built);
   {
     term,
-    annotation: IdTag.for_value(annotation, id),
+    annotation: {
+      ids: [id],
+      secondary: IdTag.empty_secondary,
+      incomplete: [],
+      lexeme: annotation.lexeme,
+      checked: annotation.checked,
+      called: annotation.called,
+    },
   };
 };
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
+
+let own_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | []
+  | [_, ..._] => ids
+  };
+
+let place_of_id = (id: Id.t): option(Id.t) =>
+  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+
+let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
+  switch (ids) {
+  | [id, place, ..._] when Id.is_implicit(id) => place_of_id(place)
+  | [id, ..._] => place_of_id(id)
+  | [] => None
+  };
 
 let is_temp = ({ annotation, _ }: t('a)): bool =>
   IdTag.is_temp(annotation);
@@ -307,6 +416,40 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
+let checked_selection = (x: t('a)): t('a) =>
+  if (IdTag.selected(x.annotation)) {
+    x;
+  } else {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        checked: Selected,
+      },
+    };
+  };
+
+let names = (x: t('a)): IdTag.names => x.annotation.called;
+let called = (x: t('a)): list(IdTag.called) =>
+  switch (names(x)) {
+  | Names(names) => names
+  | Disagree(_) => []
+  };
+let with_names = (called: IdTag.names, x: t('a)): t('a) => {
+  incr(built);
+  {
+    ...x,
+    annotation: {
+      ...x.annotation,
+      called,
+    },
+  };
+};
+let with_called = (names: list(IdTag.called)): (t('a) => t('a)) =>
+  with_names(Names(names));
+
+type annotation_entry = IdTag.annotation_entry;
 /* What the nodes of a term are annotated with, in the order of a traversal:
    how many nodes there are, and those with something to compare, few in most
    terms, each with the number of nodes before it, the latest first. */
@@ -326,19 +469,13 @@ let trace_node =
   nodes: nodes + 1,
   annotated:
     switch (t.annotation) {
-    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | { lexeme: None, incomplete: [], checked: Unchecked, _ }
+        when !leading_plus => annotated
     | annotation => [
         (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
         ...annotated,
       ]
     },
-};
-
-let append_trace = (before, after): annotation_trace => {
-  nodes: before.nodes + after.nodes,
-  annotated:
-    List.map(after.annotated, ~f=((n, entry)) => (before.nodes + n, entry))
-    @ before.annotated,
 };
 
 /* Whether the entries of two nodes are equal, but for leading_plus, for which
@@ -351,7 +488,7 @@ let same_annotation_entry =
       { lexeme: None, incomplete: [], _ },
       { lexeme: None, incomplete: [], _ },
     ) =>
-    true
+    IdTag.same_check(a.checked, b.checked)
   | (
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
@@ -361,18 +498,6 @@ let same_annotation_entry =
       IdTag.annotation_entry_of(~leading_plus=false, b),
     )
   };
-
-/* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse.
-   A term is asked about itself first: the walks below are as long as the
-   term, and the traces build it again. */
-let with_annotation_trace =
-    (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, a: 'a, b: 'a)
-    : bool =>
-  phys_equal(a, b)
-  || eq(a, b)
-  && equal_annotation_trace(trace(a), trace(b));
-
 module FreshGrammar =
   Grammar.Factory({
     type t = IdTag.t;

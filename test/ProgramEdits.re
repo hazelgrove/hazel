@@ -86,7 +86,8 @@ let part_changes = [
 
 /* `t` changed, if this is a change of it. What is not written anew keeps its
    ids. */
-let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
+let apply_change =
+    (parse: string => Exp.t, change: change, t: Typ.t): option(Typ.t) => {
   let with_term = (term: Typ.term) =>
     Some({
       ...t,
@@ -104,6 +105,9 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     | Unlabeled(_) => false
     };
   switch (change, t.term) {
+  /* The type that a list carries, which nobody wrote (see ListLit in
+     Grammar.re). A `?` that is written is a hole. */
+  | (_, Unknown(SynSwitch)) => None
   | (Write(text), _) =>
     switch (parse("? : " ++ text).term) {
     | Asc(_, { term, _ }) => with_term(term)
@@ -196,27 +200,66 @@ type place =
   /* of a type application */
   | Type_argument;
 
-let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
+/* A definition and the body that follows it. */
+let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
+  let next = (body, make: Exp.t => Exp.term) =>
+    Some((
+      body => {
+        ...e,
+        term: make(body),
+      },
+      body,
+    ));
+  switch (e.term) {
+  | Let(p, d, b) => next(b, b => Let(p, d, b))
+  | Theorem(p, d, b) => next(b, b => Theorem(p, d, b))
+  | TyAlias(p, t, b) => next(b, b => TyAlias(p, t, b))
+  | ModuleExp(p, d, b) => next(b, b => ModuleExp(p, d, b))
+  | Seq(test, b) => next(b, b => Seq(test, b))
+  | Use(t, b) => next(b, b => Use(t, b))
+  | Filter(f, b) => next(b, b => Filter(f, b))
+  /* Any other expression ends the chain of definitions. */
+  | _ => None
+  };
+};
+
+let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
+  /* Both passes use the same replacement. Its ids belong to this edit. */
+  let parse = Memo.general(~hashable=String.hashable, parse);
   at_place(
     index,
     is_here => {
-      let f_typ = change_if(is_here, apply_change(change));
+      /* The ordinary map visits constructor names as type variables
+         for id renaming. Only their payloads are types here. */
+      let rec f_typ = (continue, t: Typ.t) => {
+        let parts = (t: Typ.t): Typ.t =>
+          switch (t.term) {
+          | Sum(_) => TypWalk.map_parts(TermBase.Typ.map_term(~f_typ), t)
+          /* Only sums have constructor names masquerading as types. */
+          | _ => continue(t)
+          };
+        change_if(is_here, apply_change(parse, change), parts, t);
+      };
+      let pat = TermBase.Pat.map_term(~f_typ);
       let rec definitions = (e: Exp.t): Exp.t => {
-        let with_term = (term: Exp.term): Exp.t => {
+        /* Only binding patterns carry annotations. Look through wrappers
+           without making them sites for insertion or deletion. */
+        let term: Exp.term =
+          switch (e.term) {
+          | Let(p, d, b) => Let(pat(p), d, b)
+          | ModuleExp(p, d, b) =>
+            ModuleExp(TermBase.MPat.map_term(~f_typ, p), d, b)
+          | Parens(b) => Parens(definitions(b))
+          | Projector(data, b) => Projector(data, definitions(b))
+          | term => term
+          };
+        let e = {
           ...e,
           term,
         };
-        switch (e.term) {
-        | Let(p, def, body) =>
-          with_term(
-            Let(TermBase.Pat.map_term(~f_typ, p), def, definitions(body)),
-          )
-        | TyAlias(p, t, body) =>
-          with_term(TyAlias(p, t, definitions(body)))
-        | ModuleExp(p, def, body) =>
-          with_term(ModuleExp(p, def, definitions(body)))
-        /* What follows the definitions is an expression, in any form. */
-        | _ => e
+        switch (definition(e)) {
+        | Some((put, body)) => put(definitions(body))
+        | None => e
         };
       };
       let type_argument = (continue, e: Exp.t): Exp.t => {
@@ -237,43 +280,71 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) =>
       };
     },
   );
+};
 
 /* One of the types that name a module's, `M.T`, written out. The program stays
    the same, but the expression no longer names M, which a probe there
    captures. */
 let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
-  let types = ref([]);
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | ModuleExp({ term: Var(m), _ }, { term: Module(items), _ }, _) =>
-      List.iter(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModType({ term: Var(name), _ }, t) =>
-          types := [((m, TyVar.written(name)), t), ...types^]
-        /* Only these give a type a name in a module, as the generator writes
-           them. */
-        | _ => ()
-        }
-      )
-    /* Only a module that is defined has a name to read its types by. */
+  /* Use the same binding as jump-to-definition, including under a
+     signature or shadowing. */
+  let types = ref(Id.Map.empty);
+  let remember = (p, t) =>
+    types :=
+      Id.Map.set(types^, ~key=TPat.rep_id(TPat.unwrap_parens(p)), ~data=t);
+  let f_mod = (continue, item: Mod.t) => {
+    switch (item.term) {
+    | ModType(p, t) => remember(p, t)
     | _ => ()
     };
-    continue(e);
+    continue(item);
   };
-  ignore(Exp.map_term(~f_exp, exp));
+  /* For a signed module the path refers to its declaration. */
+  let f_sig = (continue, item: Sig.t) => {
+    switch (item.term) {
+    | SigType(p, Some(t)) => remember(p, t)
+    | _ => ()
+    };
+    continue(item);
+  };
+  ignore(Exp.map_term(~f_mod, ~f_sig, exp));
+  let statics = lazy(fst(StandaloneProgram.statics_and_elab(exp)));
   let meant = (t: Typ.t): option(Typ.t) =>
     switch (t.term) {
-    | ProdProjection({ term: Var(m), _ }, label) =>
-      List.find_map(types^, ~f=(((m', name), meant)) =>
-        String.equal(TyVar.written(m), m')
-        && Option.equal(String.equal, Label.name(label), Some(name))
-          ? Some({
-              ...t,
-              term: Exp.replace_all_ids_typ(meant).term,
-            })
-          : None
-      )
-    /* Every other type is no such name, though one may be in it. */
+    | Path(Select(_, TypeStep, _))
+    | ProdProjection(_) =>
+      let map = Lazy.force(statics);
+      /* Shadowed modules can have the same written type name. Check
+         the binding site as well as the name statics gives it. */
+      let binding = (ty, x) => {
+        open Util.OptUtil.Syntax;
+        let* info = Statics.Map.lookup(Typ.rep_id(ty), map);
+        let ctx = Info.ctx_of(info);
+        let* name = Ctx.lookup_in_term(ctx, x);
+        let+ id = Ctx.lookup_tvar_id(ctx, name);
+        (name, id);
+      };
+      Statics.Map.lookup(Typ.rep_id(t), map)
+      |> Option.bind(~f=Statics.Map.binding_site_of(map))
+      |> Option.bind(~f=Id.Map.find(types^))
+      /* Move a plain type only when its free names keep their sites. */
+      |> Option.filter(~f=ty =>
+           !TermBase.holds_other_terms(ty)
+           && List.for_all(Typ.free_vars(ty), ~f=x =>
+                switch (binding(ty, x), binding(t, x)) {
+                | (Some((a, i)), Some((b, j))) =>
+                  TyVar.equal(a, b) && Id.equal(i, j)
+                | _ => false /* An unresolved name cannot safely travel. */
+                }
+              )
+         )
+      |> Option.map(~f=ty =>
+           {
+             ...t,
+             term: Exp.replace_all_ids_typ(ty).term,
+           }
+         );
+    /* Other types can contain a projection but do not name a member. */
     | _ => None
     };
   at_place(index, is_here =>
@@ -281,7 +352,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
-/* A number replaced by 10, only in derivation terms or only outside of them */
+/* Edit a number or a pattern literal, inside or outside derivation terms. */
 let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
   let ten = Bigint.of_int(10);
   at_place(
@@ -307,6 +378,26 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
         /* Only numbers are edited here, whatever forms there are. */
         | _ => None
         };
+      let in_pat = (e: Pat.t): option(Pat.t) =>
+        switch (e.term) {
+        | Atom(Int(_)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(Int(ten)),
+          })
+        | Atom(String(s)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(String(s ++ "x")),
+          })
+        | Atom(Bool(b)) when !quoted =>
+          Some({
+            ...e,
+            term: Atom(Bool(!b)),
+          })
+        /* Other patterns can contain literals, but are not edited here. */
+        | _ => None
+        };
       let f_exp = (continue, e: Exp.t): Exp.t =>
         switch (e.term) {
         | DrvQuote(drv, sort) =>
@@ -318,7 +409,7 @@ let edit_number = (index, ~quoted: bool, exp: Exp.t): option(Exp.t) => {
         /* Every other form is made of expressions, which are visited. */
         | _ => change_if(is_here, in_exp, continue, e)
         };
-      Exp.map_term(~f_exp, exp);
+      Exp.map_term(~f_exp, ~f_pat=change_if(is_here, in_pat), exp);
     },
   );
 };
@@ -349,7 +440,7 @@ let edit_label = (index, label: Label.term, exp: Exp.t): option(Exp.t) =>
   );
 
 /* The names of the variables that patterns in `exp` bind, each once */
-let bound_names = (exp: Exp.t): list(string) => {
+let bound_names = (~f_label=?, exp: Exp.t): list(string) => {
   let names = ref([]);
   let f_pat = (continue, p: Pat.t) => {
     switch (p.term) {
@@ -360,12 +451,12 @@ let bound_names = (exp: Exp.t): list(string) => {
     };
     continue(p);
   };
-  ignore(Exp.map_term(~f_pat, exp));
+  ignore(Exp.map_term(~f_pat, ~f_label?, exp));
   List.rev(names^);
 };
 
-let nth_name = (index, exp: Exp.t): option(string) =>
-  switch (bound_names(exp)) {
+let nth_name = (index, names): option(string) =>
+  switch (names) {
   | [] => None
   | names => List.nth(names, index mod List.length(names))
   };
@@ -373,10 +464,18 @@ let nth_name = (index, exp: Exp.t): option(string) =>
 /* A variable renamed to a name that is new, with its uses, in quotations and as
    a member of a module too, or only where it is bound. If several variables
    have the name, all are renamed. */
-let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
-  nth_name(index, exp)
+let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) => {
+  /* Uses include labels, so avoid colliding with those too. */
+  let labels = ref([]);
+  let f_label = (continue, l) => {
+    labels := Option.to_list(Label.name(l)) @ labels^;
+    continue(l);
+  };
+  let names = bound_names(~f_label, exp);
+  nth_name(index, names)
   |> Option.map(~f=from => {
-       let to_ = from ++ "r";
+       let taken = names @ labels^ @ Exp.free_vars(exp);
+       let to_ = Var.free_name(from ++ "r", taken);
        let is = String.equal(from);
        let f_pat = (continue, p: Pat.t): Pat.t =>
          switch (p.term) {
@@ -387,15 +486,7 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
          /* Only this name changes, whatever forms there are. */
          | _ => continue(p)
          };
-       let f_drv = (continue, e: Drv.Exp.t): Drv.Exp.t =>
-         switch (e.term) {
-         | Quote(x) when uses && is(x) => {
-             ...e,
-             term: Quote(to_),
-           }
-         /* Only this name changes, whatever forms there are. */
-         | _ => continue(e)
-         };
+       let rename = x => DrvTermBase.Name(is(x) ? to_ : x);
        let f_label = (continue, l: Label.t): Label.t =>
          switch (l.term) {
          | Label(x) when uses && is(x) => {
@@ -411,48 +502,30 @@ let rename_variable = (index, ~uses: bool, exp: Exp.t): option(Exp.t) =>
              ...e,
              term: Var(to_),
            }
-         | DrvQuote(drv, sort) => {
+         | DrvQuote(drv, sort) when uses => {
              ...e,
-             term: DrvQuote(Drv.Any.map_term(~f_exp=f_drv, drv), sort),
+             term: DrvQuote(Drv.Any.map_quoted(rename, drv), sort),
            }
          /* Only this name changes, whatever forms there are. */
          | _ => continue(e)
          };
        Exp.map_term(~f_pat, ~f_exp, ~f_label, exp);
      });
-
-/* If `e` is a definition or a test with what follows it: how to put something
-   else after it, and what follows */
-let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
-  let followed_by = (term: Exp.t => Exp.term, body) =>
-    Some((
-      body => {
-        ...e,
-        term: term(body),
-      },
-      body,
-    ));
-  switch (e.term) {
-  | Let(p, def, body) => followed_by(body => Let(p, def, body), body)
-  | TyAlias(p, t, body) => followed_by(body => TyAlias(p, t, body), body)
-  | ModuleExp(p, def, body) =>
-    followed_by(body => ModuleExp(p, def, body), body)
-  | Seq(test, body) => followed_by(body => Seq(test, body), body)
-  /* An edit that misses a form of definition only draws less: the program
-     stays as it is there. */
-  | _ => None
-  };
 };
 
 /* A number defined after some definition, under a new name or, with `shadows`,
    under one that is already bound somewhere, which it then may shadow */
 let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
-  let name =
-    (shadows ? nth_name(index, exp) : None)
-    |> Option.value(
-         ~default=
-           "n" ++ Int.to_string(List.length(bound_names(exp))) ++ "new",
-       );
+  let names = bound_names(exp);
+  /* The low part chooses the name, the rest the insertion point. */
+  let (name, place) =
+    switch (shadows ? nth_name(index, names) : None) {
+    | Some(x) => (x, index / List.length(names))
+    | None =>
+      let taken = names @ Exp.free_vars(exp);
+      let base = "n" ++ Int.to_string(List.length(names)) ++ "new";
+      (Var.free_name(base, taken), index);
+    };
   let added = body =>
     Exp.fresh(
       Let(
@@ -462,7 +535,7 @@ let add_definition = (index, ~shadows: bool, exp: Exp.t): option(Exp.t) => {
       ),
     );
   change_exp(
-    index,
+    place,
     e =>
       definition(e)
       |> Option.map(~f=((followed_by, body)) => followed_by(added(body))),
@@ -619,9 +692,42 @@ let misplace = (index, exp: Exp.t): option(Exp.t) => {
   Option.is_some(edited) ? edited : anywhere();
 };
 
+/* Replace a declaration, or put a broken item beside it. Keep the
+   running source valid until the edit. */
+let break_signature = (index, item, replaces, exp) =>
+  at_place(
+    index,
+    is_here => {
+      let change = (written: Sig.t) =>
+        if (!is_here()) {
+          [written];
+        } else {
+          let broken =
+            switch (parse("(? : { " ++ item ++ " })").term) {
+            | Parens({ term: Asc(_, { term: Sig(Open([item])), _ }), _ })
+            | Asc(_, { term: Sig(Open([item])), _ }) => item
+            | _ => Alcotest.fail("Not a signature of one item: " ++ item)
+            };
+          replaces ? [broken] : [written, broken];
+        };
+      let f_typ = (continue: Typ.t => Typ.t, t: Typ.t) =>
+        switch (t.term) {
+        | Sig(Open(items)) =>
+          continue({
+            ...t,
+            term: Sig(Open(List.concat_map(items, ~f=change))),
+          })
+        /* No other type has written declarations. */
+        | _ => continue(t)
+        };
+      Exp.map_term(~f_typ, exp);
+    },
+  );
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
+  | Break_signature(int, string, bool)
   /* and whether it is one in a derivation term */
   | Number(int, bool)
   | Label(int, Label.term)
@@ -646,6 +752,7 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
         | _ => Some(Type(index, Write("?"), Any_type))
         },
       )
+    | Break_signature(i, x, r) => (break_signature(i, x, r, exp), None)
     | Spell_out(index) => (spell_out_type(index, exp), None)
     | Number(index, quoted) => (
         edit_number(index, ~quoted, exp),
@@ -682,12 +789,19 @@ let show =
       index,
       show_change(change),
     )
+  | Break_signature(i, x, r) =>
+    Printf.sprintf(
+      "%s declaration %d with %s",
+      r ? "replace" : "follow",
+      i,
+      x,
+    )
   | Spell_out(index) =>
     Printf.sprintf("name %d of a module's type written out", index)
   | Number(index, quoted) =>
     Printf.sprintf(
-      "%s %d replaced by 10",
-      quoted ? "quoted number" : "number",
+      "%s %d changed",
+      quoted ? "quoted number" : "number or pattern literal",
       index,
     )
   | Label(index, label) =>
@@ -700,7 +814,7 @@ let show =
     )
   | Add(index, shadows) =>
     Printf.sprintf(
-      "a definition added after %d%s",
+      "a definition added (choice %d)%s",
       index,
       shadows ? ", of a name in use" : "",
     )
@@ -712,11 +826,19 @@ let show =
     Printf.sprintf("expression %d replaced by a literal", index);
 
 let gen = (st): edit => {
-  let index = QCheck.Gen.int_range(0, 999, st);
+  /* Add can choose among a thousand names at a thousand places. */
+  let pair = QCheck.Gen.int_range(0, 999999, st);
+  let index = pair mod 1000;
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 6, st)) {
+    switch (QCheck.Gen.int_range(0, 7, st)) {
+    | 6 =>
+      Break_signature(
+        index,
+        pick(["1 @@ 2", "1abc", "[1]", "?"], st),
+        percent(50, st),
+      )
     | 0 => Rename(index, percent(70, st))
-    | 1 => Add(index, percent(60, st))
+    | 1 => Add(pair, percent(60, st))
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
@@ -764,14 +886,17 @@ let probes_of =
     (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
   let ids = ref([]);
   let at_modules = ref([]);
-  let _ =
+  let visit =
     TermBase.Exp.map_term(
       ~f_exp=
         (continue, e) => {
           ids := [Exp.rep_id(e), ...ids^];
           switch (e.term) {
           | Module(_)
-          | Asc(_, { term: ProdProjection(_), _ }) =>
+          | Asc(
+              _,
+              { term: Path(Select(_, TypeStep, _)) | ProdProjection(_), _ },
+            ) =>
             at_modules := [Exp.rep_id(e), ...at_modules^]
           /* Any other form is only among all of them. */
           | _ => ()
@@ -783,8 +908,15 @@ let probes_of =
           ids := [Pat.rep_id(p), ...ids^];
           continue(p);
         },
-      exp,
+      ~f_mpat=
+        (continue, p) => {
+          ids := [MPat.rep_id(p), ...ids^];
+          continue(p);
+        },
     );
+  if (!List.is_empty(own)) {
+    ignore(visit(exp));
+  };
   let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
   {
     all,
