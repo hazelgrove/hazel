@@ -650,6 +650,26 @@ module Update = {
     };
   };
 
+  let restore = (~settings, ~schedule_action, model: Model.t) => {
+    ...model,
+    configs:
+      List.map(model.configs, ~f=((ct, slide)) =>
+        (
+          ct,
+          AgentSlide.restore(
+            ~settings,
+            ~calculate=
+              calculate_slide(
+                ~schedule_action,
+                ct,
+                ~statics_mode=StaticsMode.Normal,
+              ),
+            slide,
+          ),
+        )
+      ),
+  };
+
   let calculate =
       (
         ~settings,

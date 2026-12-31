@@ -37,3 +37,17 @@ let update:
     t
   ) =>
   Updated.t(t);
+let restore:
+  (
+    ~settings: Settings.t,
+    ~calculate:
+      (
+        ~settings: Language.CoreSettings.t,
+        ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+        ~is_edited: bool,
+        CellEditor.Model.t
+      ) =>
+      CellEditor.Model.t,
+    t
+  ) =>
+  t;

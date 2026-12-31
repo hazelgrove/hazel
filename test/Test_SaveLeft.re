@@ -1397,11 +1397,57 @@ let undo_config_chat =
     check(int, "undone chat stays gone", 1, count(reopened));
   });
 
+let pending_undo =
+  with_clean_store(() => {
+    WorkerClient.cancel();
+    let initial = open_in(Scratch);
+    let state =
+      ref({
+        ...initial,
+        current: {
+          ...initial.current,
+          editors: Scratch(Test_ScratchAgent.scratch_model()),
+        },
+      });
+    let target = panel(state^);
+    let rec send = action =>
+      state :=
+        History.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=_ => (),
+          ~schedule_action=send,
+          action,
+          state^,
+        ).
+          model;
+    send(slide(1));
+    let edit = text => {
+      let segment =
+        Haz3lcore.Parser.to_zipper(~root=Exp, text)
+        |> Option.value_exn
+        |> Haz3lcore.Zipper.zip;
+      send(Editors(target.action(LoadSegmentIntoEditor(segment))));
+    };
+    edit("test true end");
+    edit("1 + 2");
+    send(undo);
+    Test_ScratchAgent.finish_worker();
+    send(slide(0));
+    let result = panel(state^).editor.result;
+    check(
+      option(int),
+      "restored tests",
+      Some(1),
+      Option.map(EvalResult.Model.test_results(result), ~f=r => r.total),
+    );
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("pending undo", pending_undo),
     quick("undo chat before first opening a setting", undo_config_chat),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

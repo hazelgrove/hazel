@@ -1005,6 +1005,35 @@ module Update = {
     };
   };
 
+  let restore = (~settings, ~schedule_action, model: Model.t) => {
+    ...model,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(sp: Scratchpad.t) =>
+        switch (sp.kind) {
+        | Code(slide) when !sp.dormant =>
+          let restored =
+            AgentSlide.restore(
+              ~settings,
+              ~calculate=
+                calculate_slide(
+                  ~schedule_action,
+                  sp.id,
+                  ~statics_mode=StaticsMode.Normal,
+                ),
+              slide,
+            );
+          phys_equal(restored, slide)
+            ? sp
+            : {
+              ...sp,
+              kind: Code(restored),
+            };
+        | Code(_)
+        | Drv(_) => sp
+        }
+      ),
+  };
+
   let calculate =
       (
         ~settings,
