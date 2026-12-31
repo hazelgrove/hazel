@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -489,31 +488,84 @@ module Update = {
           ),
     );
 
-    /* The cells have calculated the editors. Two of them show the learner's
-       tests, which are taken from the one that runs them on their code. */
+    /* The following section pulls statics back from cells into the editors
+       There are many ad-hoc things about this code, including the fact that
+       one of the editors is shown in two cells, so we arbitrarily choose which
+       statics to take */
     let editors: CodeExercise.p('a) = {
-      ...model.editors,
-      prelude: cells.prelude.editor.editor,
-      correct_impl: cells.instructor.editor.editor,
-      your_tests: {
-        ...model.editors.your_tests,
-        tests: cells.user_tests.editor.editor,
-      },
-      your_impl: cells.user_impl.editor.editor,
-      hidden_bugs:
-        List.map2_exn(
-          cells.hidden_bugs,
-          model.editors.hidden_bugs,
-          ~f=(cell: CellEditor.Model.t, bug: CodeExercise.wrong_impl('a)) =>
-          {
-            ...bug,
-            impl: cell.editor.editor,
-          }
-        ),
-      hidden_tests: {
-        ...model.editors.hidden_tests,
-        tests: cells.hidden_tests.editor.editor,
-      },
+      let calculate = (statics, dynamics, ed) =>
+        Editor.Update.calculate(
+          ~settings,
+          ~autoprobe_mode,
+          statics,
+          dynamics,
+          ~is_edited,
+          ed,
+        );
+
+      {
+        id: model.editors.id,
+        title: model.editors.title,
+        module_name: model.editors.module_name,
+        prompt: model.editors.prompt,
+        point_distribution: model.editors.point_distribution,
+        prelude:
+          calculate(
+            cells.prelude.editor.statics,
+            cells.prelude.editor.dynamics,
+            model.editors.prelude,
+          ),
+        correct_impl:
+          calculate(
+            cells.test_validation.editor.statics,
+            cells.test_validation.editor.dynamics,
+            model.editors.correct_impl,
+          ),
+        your_tests: {
+          tests:
+            calculate(
+              cells.user_tests.editor.statics,
+              cells.user_tests.editor.dynamics,
+              model.editors.your_tests.tests,
+            ),
+          required: model.editors.your_tests.required,
+          provided: model.editors.your_tests.provided,
+        },
+        your_impl:
+          calculate(
+            cells.user_impl.editor.statics,
+            cells.user_impl.editor.dynamics,
+            model.editors.your_impl,
+          ),
+        hidden_bugs:
+          List.map2_exn(
+            cells.hidden_bugs,
+            model.editors.hidden_bugs,
+            ~f=(
+                 cell: CellEditor.Model.t,
+                 editor: CodeExercise.wrong_impl('a),
+               ): CodeExercise.wrong_impl('a) =>
+            {
+              impl:
+                calculate(
+                  cell.editor.statics,
+                  cell.editor.dynamics,
+                  editor.impl,
+                ),
+              hint: editor.hint,
+            }
+          ),
+        hidden_tests: {
+          tests:
+            calculate(
+              cells.hidden_tests.editor.statics,
+              cells.hidden_tests.editor.dynamics,
+              model.editors.hidden_tests.tests,
+            ),
+          hints: model.editors.hidden_tests.hints,
+        },
+        syntax_tests: model.editors.syntax_tests,
+      };
     };
     {
       spec: model.spec,
@@ -665,6 +717,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -676,7 +729,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]
@@ -748,16 +800,13 @@ module View = {
             Some(correct_impl_trailing_hole_ctx),
             Some(prelude_trailing_hole_ctx),
           ) =>
+          /* The implementation comes after the prelude. */
           let specific_ctx =
-            Language.Ctx.subtract_prefix(
+            Language.Ctx.added_bindings(
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          switch (specific_ctx) {
-          | None => Node.div([text("No context available")]) // TODO show exercise configuration error
-          | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
-          };
+          ContextInspector.ctx_view(~globals, specific_ctx);
         };
       };
       CellCommon.simple_cell_view([

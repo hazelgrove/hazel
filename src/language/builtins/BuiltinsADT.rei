@@ -1,6 +1,8 @@
 module Fresh = IdTagged.FreshGrammar;
 module Ord: {
   let t: Typ.t;
+  /* `Ord` by name, for builtin signatures to display */
+  let named: Typ.t;
   let lt: Grammar.exp_t(IdTagged.IdTag.t);
   let eq: Grammar.exp_t(IdTagged.IdTag.t);
   let gt: Grammar.exp_t(IdTagged.IdTag.t);
@@ -9,12 +11,18 @@ module Ord: {
   let gt_pat: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Either: {
+  /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
+  /* `Either(?, ?)`, the type at unknown arguments */
+  let applied: Typ.t;
   let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
   let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Option: {
+  /* `abs a -> …`, the type function itself */
   let t: Typ.t;
+  /* `Option(?)`, the type at an unknown argument */
+  let applied: Typ.t;
   let none: Grammar.exp_t(IdTagged.IdTag.t);
   let some: Grammar.exp_t(IdTagged.IdTag.t);
   let pat_none: Grammar.pat_t(IdTagged.IdTag.t);
@@ -25,12 +33,51 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
+module Event: {
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    | Points
+    | Transfer
+    | OfTarget;
+  type field = (string, source, string);
+  type payload =
+    | Position
+    | Value
+    | Check
+    | Paste
+    | Record(string, list(field));
+
+  let touch_point: list(field);
+  /* The parts of the general event, by their labels. */
+  let parts: list((string, payload));
+  /* The constructor, the browser's event, and what its handler takes. */
+  let named: list((string, string, option(payload)));
+};
+/* The allowed elements and attributes of what a livelit draws. */
+module HTML: {
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+  let elements: list((string, element));
+  let t: Typ.t;
+  let attr: Typ.t;
+};
 module Shortcut: {
   let key_mod_typ: Typ.t;
   let chord_typ: Typ.t;
   let typ: Typ.t;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type key_mod = Util.Key.modifier = | Meta | Ctrl | Shift | Alt;
+  type key_mod = Util.Key.modifier = | Meta | Meta2 | Ctrl | Shift | Alt;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
@@ -45,6 +92,8 @@ module Shortcut: {
   let string_of_key_mod: key_mod => string;
   let string_of_chord: (list(key_mod), string) => string;
   let string_of_binding: binding => option(string);
+  let symbol: string => string;
+  let label_of_chord: string => string;
 };
 module Color: {
   let self: Typ.t;
@@ -71,7 +120,8 @@ module Color: {
   let rgb_of_css: string => option((int, int, int));
   let oklch_of_css: string => option((float, float, float));
 };
-let create_type_alias: (string, Typ.t) => Ctx.entry;
+/* A prelude alias entry; PARAMS (default none) give its kind. */
+let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;

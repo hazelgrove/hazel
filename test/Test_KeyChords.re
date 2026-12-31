@@ -60,7 +60,7 @@ let keys: list(string) =
   @ ["Enter", "Escape", "Tab", "Backspace", "Delete", "PageUp", "Shift"]
   @ List.init(12, ~f=n => "F" ++ string_of_int(n + 1));
 
-let presses: list(press) = {
+let presses = (): list(press) => {
   let either = f => List.concat_map([false, true], ~f);
   List.concat_map([Key.Mac, PC], ~f=sys =>
     either(shift =>
@@ -128,18 +128,21 @@ let if_some = (action: option('a)): unit =>
 let both = (keys, _: Key.sys) => keys;
 let none = both([]);
 
-let undo_keys = ["meta+z", "meta+shift+z"];
-let page_and_palette_keys = both(undo_keys @ ["meta+p", "meta+k"]);
+let undo_keys = (sys: Key.sys) =>
+  ["meta+z", "meta+shift+z"] @ (Poly.equal(sys, Key.PC) ? ["meta+y"] : []);
+let page_and_palette_keys = sys =>
+  undo_keys(sys)
+  @ ["meta+p", "meta+k", Poly.equal(sys, Key.PC) ? "alt+p" : "ctrl+p"];
 
 let with_mods = (mods, keys) => List.map(keys, ~f=key => mods ++ key);
 let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 let editor_keys = (sys: Key.sys): list(string) =>
   arrows
-  @ ["Home", "End", "Backspace", "Delete", "Escape", "F12", "Enter", "Tab"]
+  @ ["Home", "End", "Backspace", "Delete", "Escape", "Enter", "Tab"]
   @ with_mods(
       "shift+",
-      arrows @ ["Home", "End", "Backspace", "Delete", "Enter", "Tab"],
+      arrows @ ["Home", "End", "Backspace", "Delete", "Enter"],
     )
   /* the context menu, and what a developer prints */
   @ with_mods(
@@ -148,10 +151,10 @@ let editor_keys = (sys: Key.sys): list(string) =>
     )
   @ with_mods(
       "meta+",
-      ["a", "c", "d", "e", "s", "v", "x", "/", ".", "[", "]"]
+      ["c", "s", "v", "x", "/", ".", "[", "]"]
       @ ["Backspace", "ArrowLeft", "ArrowRight"],
     )
-  @ with_mods("meta+shift+", arrows)
+  @ with_mods("meta+shift+", arrows @ ["/", ".", "[", "]"])
   @ with_mods("alt+", ["Backspace", "Delete", "ArrowLeft", "ArrowRight"])
   @ with_mods("alt+shift+", ["ArrowLeft", "ArrowRight"])
   @ (
@@ -159,24 +162,34 @@ let editor_keys = (sys: Key.sys): list(string) =>
     | Mac =>
       with_mods("meta+", ["ArrowUp", "ArrowDown"])
       @ with_mods("alt+shift+", ["ArrowUp", "ArrowDown"])
-      @ with_mods("alt+", ["ƒ", "†", "¬", "µ"])
       @ with_mods("ctrl+", ["a", "e"])
     | PC =>
       with_mods("meta+", ["Delete", "Home", "End"])
       @ with_mods("meta+shift+", ["Home", "End", "Backspace"])
-      @ with_mods("alt+", ["f", "t", "l"])
     }
   );
 
-/* Cmd+Enter goes to a probe, if there is one. The editor hears Cmd+Shift+S and
-   Ctrl+Shift+E only as small letters, and Alt+F, T and L on a PC; the palette
-   has all of these but Ctrl+Shift+E whatever the case. */
-let editor_may = (sys: Key.sys): list(string) =>
-  ["meta+Enter", "meta+shift+s"]
+/* Cmd+Enter focuses a probe when one is present. */
+let editor_may = both(["meta+Enter"]);
+
+/* Only navigation, selection and copying make sense in the stepper. */
+let selectable_keys = (sys: Key.sys) =>
+  arrows
+  @ ["Home", "End", "Escape"]
+  @ with_mods("shift+", arrows @ ["Home", "End"])
+  @ with_mods("meta+", ["c", "ArrowLeft", "ArrowRight"])
+  @ with_mods("meta+shift+", arrows)
+  @ with_mods("alt+", ["ArrowLeft", "ArrowRight"])
+  @ with_mods("alt+shift+", ["ArrowLeft", "ArrowRight"])
   @ (
     switch (sys) {
-    | Mac => []
-    | PC => ["meta+shift+e"] @ with_mods("alt+", ["f", "t", "l"])
+    | Mac =>
+      with_mods("meta+", ["ArrowUp", "ArrowDown"])
+      @ with_mods("alt+shift+", ["ArrowUp", "ArrowDown"])
+      @ with_mods("ctrl+", ["a", "e"])
+    | PC =>
+      with_mods("meta+", ["Home", "End"])
+      @ with_mods("meta+shift+", ["Home", "End"])
     }
   );
 
@@ -187,12 +200,14 @@ let fire = (node: H.t, evt): unit =>
     ~extra_fields=
       List.map(
         [
+          "target",
           "key",
           "code",
           "shiftKey",
           "ctrlKey",
           "altKey",
           "metaKey",
+          "getModifierState",
           "stopPropagation",
           "preventDefault",
         ],
@@ -212,7 +227,7 @@ let fire_at = (handler): (Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => unit) =>
     ),
   );
 
-let editor_model =
+let editor_model = () =>
   Web.CodeWithStatics.Model.mk(
     Editor.Model.mk(~root=Exp, Test_TabDispatch.padding_zipper("1 + ¦2")),
   );
@@ -235,39 +250,26 @@ let editor_place = (place, view): place => {
 };
 let probe_place = (~drawer_mode_active: bool): place => {
   let info = Test_ProbeDrawer.probe([Test_ProbeDrawer.table(1)]);
-  let ctx: ProbeProj.probe_ctx = {
-    id: info.id,
-    ap_id: None,
-    statics: Option.value_exn(info.statics),
-    settings: ProbeProj.Settings.init,
-    dynamics: Option.value_exn(info.dynamics),
-    utility: info.utility,
-    parent: act,
-    local: act,
-    sort: Exp,
-    active_renderer_id: None,
-    auto_rich_ready: false,
-    rich_model: None,
-    auto_rich_on: false,
-    auto_unbounded: false,
-    editor_active: true,
-    p_info: info,
-  };
   {
     place: "a probe" ++ (drawer_mode_active ? " with its drawer open" : ""),
-    takes:
-      both(
-        arrows
-        @ ["Home", "Enter", "Escape", " ", "p", "/", "shift+/"]
-        @ with_mods("shift+", ["Escape", "ArrowLeft", "ArrowRight"])
-        @ with_mods("meta+", ["c", "e", "Enter"] @ arrows),
-      ),
+    takes: (sys: Key.sys) =>
+      arrows
+      @ ["Home", "Enter", "Escape", " ", "p", "/", "shift+/"]
+      @ with_mods("shift+", ["Escape", "ArrowLeft", "ArrowRight"])
+      @ with_mods("meta+", ["c", "Enter"] @ arrows)
+      @ (Poly.equal(sys, Key.PC) ? ["alt+ArrowLeft", "alt+ArrowRight"] : []),
     may_take: none,
-    passes_on: page_and_palette_keys,
+    passes_on: sys =>
+      ["meta+shift+c", "meta+e", "meta+shift+s"] @ page_and_palette_keys(sys),
     types: false,
     press:
-      fire_at(
-        ProbeProj.key_handler(ctx, ~id=info.id, ~drawer_mode_active, act),
+      fire(
+        Test_ProbeKeys.probe_node(
+          ~parent=act,
+          ~local=act,
+          ~drawer_mode_active,
+          info,
+        ),
       ),
   };
 };
@@ -292,11 +294,11 @@ let text_place = (~caret: int): place => {
   {
     place: "a projected text, at " ++ string_of_int(caret),
     takes: (sys: Key.sys) =>
-      ["\"", "shift+\"", "alt+\"", "alt+shift+\"", "meta+z", "meta+shift+z"]
+      ["\"", "shift+\"", "meta+z", "meta+shift+z"]
       @ (
         switch (sys) {
-        | Mac => []
-        | PC => ["meta+y", "meta+alt+\""]
+        | Mac => ["alt+\"", "alt+shift+\""]
+        | PC => ["meta+y"]
         }
       ),
     may_take:
@@ -304,7 +306,7 @@ let text_place = (~caret: int): place => {
         arrows @ ["Backspace", "Delete", "shift+Backspace", "shift+Delete"],
       ),
     /* it keeps the browser's own undo from the text, and the page undoes */
-    passes_on: both(undo_keys),
+    passes_on: undo_keys,
     types: false,
     press: evt =>
       FakePage.with_props(FakePage.document(), [("activeElement", text)], () =>
@@ -341,9 +343,9 @@ let menu_place = (~sub: bool): place => {
 
 let page_place: place = {
   place: "the page",
-  takes: both(["shift+F7", "meta+p"] @ undo_keys),
+  takes: both(["shift+F7"]),
   may_take: none,
-  passes_on: both(["meta+k"]),
+  passes_on: page_and_palette_keys,
   types: false,
   press: evt => if_some(Web.Page.View.page_action(key_of(evt))),
 };
@@ -382,24 +384,36 @@ let places = (): list(place) => [
   editor_place(
     "the editor",
     Web.CodeEditable.View.view(
+      ~shown=true,
       ~globals=Web.Globals.Model.init(),
       ~signal=_ => Effect.Ignore,
       ~edit_mode=editable(),
+      ~lines=false,
       ~dynamics=Language.Dynamics.Map.empty,
-      editor_model,
+      editor_model(),
     ),
   ),
-  /* the terms of the stepper; it hears no keys anywhere else */
-  editor_place(
-    "code that can only be selected",
-    Web.CodeSelectable.View.view(
-      ~globals=Web.Globals.Model.init(),
-      ~signal=_ => Effect.Ignore,
-      ~edit_mode=editable(),
-      ~dynamics=Language.Dynamics.Map.empty,
-      editor_model,
-    ),
-  ),
+  {
+    /* the terms of the stepper; it hears no keys anywhere else */
+
+    ...
+      editor_place(
+        "code that can only be selected",
+        Web.CodeSelectable.View.view(
+          ~globals=Web.Globals.Model.init(),
+          ~signal=_ => Effect.Ignore,
+          ~edit_mode=editable(),
+          ~lines=false,
+          ~dynamics=Language.Dynamics.Map.empty,
+          editor_model(),
+        ),
+      ),
+    takes: selectable_keys,
+    passes_on: sys =>
+      ["Tab", "a", "meta+x", "meta+v"] @ page_and_palette_keys(sys),
+    may_take: none,
+    types: false,
+  },
   probe_place(~drawer_mode_active=false),
   probe_place(~drawer_mode_active=true),
   text_place(~caret=0),
@@ -414,26 +428,28 @@ let places = (): list(place) => [
 /* ---- The laws ---- */
 
 let event_of = (p: press): Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
-  let bool = b => Js.Unsafe.inject(Js.bool(b));
-  let string = s => Js.Unsafe.inject(Js.string(s));
   let is_letter = String.length(p.key) == 1 && Char.is_alpha(p.key.[0]);
   let capital = is_letter && !Bool.equal(p.shift, p.caps);
-  Js.Unsafe.obj([|
-    ("key", string(capital ? String.uppercase(p.key) : p.key)),
-    ("code", string("")),
-    ("shiftKey", bool(p.shift)),
-    ("ctrlKey", bool(p.ctrl)),
-    ("altKey", bool(p.alt)),
-    ("metaKey", bool(p.os)),
-    (
-      "stopPropagation",
-      Js.Unsafe.inject(Js.wrap_callback(() => stopped := true)),
-    ),
-    (
-      "preventDefault",
-      Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
-    ),
-  |]);
+  let evt =
+    Test_Keyboard.keydown(
+      ~shift=p.shift,
+      ~ctrl=p.ctrl,
+      ~cmd=p.os,
+      ~alt=p.alt,
+      capital ? String.uppercase(p.key) : p.key,
+    );
+  Js.Unsafe.set(evt, "target", Test_PaletteHotkeys.target(~in_probe=false));
+  Js.Unsafe.set(
+    evt,
+    "stopPropagation",
+    Js.wrap_callback(() => stopped := true),
+  );
+  Js.Unsafe.set(
+    evt,
+    "preventDefault",
+    Js.wrap_callback(() => prevented := true),
+  );
+  evt;
 };
 
 let take =
@@ -459,6 +475,7 @@ let on_page = (f: unit => unit): unit => {
     );
   let of_page = field => (field, Js.Unsafe.get(page, field));
   let was = Os.is_mac^;
+  let scheduled = FocusEffect.scheduled^;
   Exn.protect(
     ~f=
       () =>
@@ -473,7 +490,7 @@ let on_page = (f: unit => unit): unit => {
     ~finally=
       () => {
         Os.is_mac := was;
-        FocusEffect.scheduled := None;
+        FocusEffect.scheduled := scheduled;
       },
   );
 };
@@ -483,70 +500,120 @@ type named =
   | AtTimes
   | Not;
 
-/* Which presses, anywhere, are at odds with what the place says of them */
-let check_all =
-    (what: string, ok: (~passed_on: bool, named, taken) => bool): unit =>
+/* Only named chords may cause an action or suppress the browser. */
+let only_what_is_named = (named, result) =>
+  switch (named) {
+  | Always
+  | AtTimes => true
+  | Not => !result.prevented && !result.did
+  };
+
+/* Every unconditional binding works even when Caps Lock changes the case. */
+let all_that_is_named = (named, result) =>
+  switch (named) {
+  | Always => result.prevented || result.did
+  | AtTimes
+  | Not => true
+  };
+
+/* A PC history key handled in Hazel must keep the browser on the page. */
+let stays_in_hazel = (p: press, named, result) =>
+  switch (p.sys, named, name(p)) {
+  | (PC, Always, "alt+ArrowLeft" | "alt+ArrowRight") => result.prevented
+  | _ => true
+  };
+
+/* A surrounding handler must hear every key delegated to it. */
+let what_is_passed_on = (passed_on, result) => !(passed_on && result.stopped);
+
+let check_place = (presses, place: place, sys) => {
+  Os.is_mac := Poly.equal(sys, Key.Mac);
+  let set = names => Set.of_list((module String), names);
+  let takes = set(place.takes(sys));
+  let may_take = set(place.may_take(sys));
+  let passes_on = set(place.passes_on(sys));
+  List.iter(presses, ~f=p =>
+    if (Poly.equal(p.sys, sys)) {
+      let key = name(p);
+      let types =
+        place.types
+        && !(p.ctrl || p.os || p.alt && Poly.equal(p.sys, Key.PC))
+        && Unicode.length(p.key) == 1;
+      let named =
+        Set.mem(may_take, key)
+          ? AtTimes : types || Set.mem(takes, key) ? Always : Not;
+      let result = take(place, event_of(p));
+      let require = (property, holds) =>
+        if (!holds) {
+          fail(property ++ ": " ++ place.place ++ ": " ++ show(p));
+        };
+      require("only named chords", only_what_is_named(named, result));
+      require("all named chords", all_that_is_named(named, result));
+      require(
+        "history keys stay in Hazel",
+        stays_in_hazel(p, named, result),
+      );
+      require(
+        "delegated keys bubble",
+        what_is_passed_on(Set.mem(passes_on, key), result),
+      );
+    }
+  );
+};
+
+let check_all = (generate, ()) => {
+  let presses = generate();
   on_page(() =>
-    places()
-    |> List.concat_map(~f=place =>
-         List.concat_map(
-           [Key.Mac, PC],
-           ~f=sys => {
-             Os.is_mac := Poly.equal(sys, Key.Mac);
-             let set = names => Set.of_list((module String), names);
-             let takes = set(place.takes(sys));
-             let may_take = set(place.may_take(sys));
-             let passes_on = set(place.passes_on(sys));
-             List.filter_map(
-               presses,
-               ~f=p => {
-                 let types =
-                   place.types
-                   && Unicode.length(p.key) == 1
-                   && !(p.ctrl || p.alt || p.os);
-                 let named =
-                   Set.mem(may_take, name(p))
-                     ? AtTimes
-                     : types || Set.mem(takes, name(p)) ? Always : Not;
-                 let passed_on = Set.mem(passes_on, name(p));
-                 !Poly.equal(p.sys, sys)
-                 || ok(~passed_on, named, take(place, event_of(p)))
-                   ? None : Some(place.place ++ ": " ++ show(p));
-               },
-             );
-           },
-         )
-       )
-    |> check(list(string), what, [])
+    List.iter(places(), ~f=place =>
+      List.iter([Key.Mac, PC], ~f=check_place(presses, place))
+    )
   );
+};
 
-let only_what_is_named = () =>
-  check_all(
-    "taken, but named by no binding",
-    (~passed_on as _, named, { prevented, did, stopped: _ }) =>
-    switch (named) {
-    | Always
-    | AtTimes => true
-    | Not => !prevented && !did
-    }
-  );
-
-let all_that_is_named = () =>
-  check_all(
-    "named by a binding, but not taken",
-    (~passed_on as _, named, { prevented, did, stopped: _ }) =>
-    switch (named) {
-    | Always => prevented || did
-    | AtTimes
-    | Not => true
-    }
-  );
-
-let what_is_passed_on = () =>
-  check_all(
-    "left to the page or the palette, but stopped",
-    (~passed_on, _, { stopped, prevented: _, did: _ }) =>
-    !(passed_on && stopped)
+/* Keep the regressions in the quick suite. The full matrix also tries
+   unrelated keys and combinations of three and four modifiers. */
+let regressions = () =>
+  List.filter(presses(), ~f=p =>
+    List.mem(
+      [
+        "meta+shift+c",
+        "meta+c",
+        "ctrl+c",
+        "meta+s",
+        "meta+shift+s",
+        "meta+shift+e",
+        "meta+shift+/",
+        "meta+shift+.",
+        "meta+shift+[",
+        "meta+shift+]",
+        "alt+ArrowLeft",
+        "alt+ArrowRight",
+        "alt+f",
+        "alt+l",
+        "alt+t",
+        "p",
+        "meta+p",
+        "alt+p",
+        "ctrl+p",
+        "meta+y",
+        "F12",
+        "shift+Tab",
+        "meta+z",
+        "meta+shift+z",
+        "Tab",
+        "a",
+        "meta+x",
+        "meta+v",
+        "shift+F11",
+        "shift+F12",
+        "shift+Enter",
+        "shift+ArrowDown",
+        "shift+Escape",
+        "meta+alt+shift+\"",
+      ],
+      name(p),
+      ~equal=String.equal,
+    )
   );
 
 /* A browser that fills in a form can send a keydown without a key. */
@@ -599,23 +666,41 @@ let browsers_own = () => {
   );
 };
 
+/* A slash typed with Shift must reach comment toggling. */
+let shifted_slash = () => {
+  let slash = Test_ArrowEscape.plain_key("/");
+  switch (
+    Web.CodeEditable.View.dispatch_key(
+      editor_model(),
+      {
+        ...slash,
+        ctrl: Down,
+        shift: Down,
+      },
+    )
+  ) {
+  | Action(Perform(ToggleLineComment)) => ()
+  | _ => fail("Ctrl+Shift+/ should toggle a line comment")
+  };
+};
+
 let tests = (
   "KeyChords",
   [
     test_case(
-      "no place takes a chord it does not name",
+      "only and all named chords, with delegated keys passed on",
       `Quick,
-      only_what_is_named,
+      check_all(regressions),
     ),
     test_case(
-      "each place takes what it names, also with Caps Lock",
-      `Quick,
-      all_that_is_named,
+      "all modifiers and both letter cases at every focus",
+      `Slow,
+      check_all(presses),
     ),
     test_case(
-      "undo, redo, auto-probe and the palette are heard around each place",
+      "Shift can produce the slash for comments",
       `Quick,
-      what_is_passed_on,
+      shifted_slash,
     ),
     test_case("a keydown without a key does nothing", `Quick, no_key),
     test_case(

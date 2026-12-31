@@ -348,6 +348,7 @@ module Selection = {
            ReparseCurrentEditor,
          ),
          of_shortcut(~action=action(Introduce), Introduce),
+         of_shortcut(~action=action(ApplyCompletion(All)), ApplyCompletion),
          of_shortcut(~action=action(Format(Indent)), ReIndent),
          of_shortcut(~action=action(Format(Spacing)), NormalizeSpacing),
          of_shortcut(~action=action(Format(Pretty)), PrettyPrint),
@@ -387,7 +388,8 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t, key: Key.t): option(Update.t) =>
+      (~overrides=[], ~selection as (), model: Model.t, key: Key.t)
+      : option(Update.t) =>
     switch (Key.chord(key)) {
     | Some((_, "Escape")) when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
@@ -402,14 +404,27 @@ module Selection = {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    | Some(([Meta], "/")) => Some(Update.Perform(ToggleLineComment))
+    | Some(([Meta] | [Meta, Shift], "/")) =>
+      Some(Update.Perform(ToggleLineComment))
     /* VS Code's keys for Quick Fix and for the context menu */
-    | Some(([Meta], ".") | ([Shift], "F10")) =>
+    | Some(([Meta] | [Meta, Shift], ".") | ([Shift], "F10")) =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
     | Some(([Shift], name)) when DebugConsole.has(name) =>
       Some(Update.DebugConsole(name))
     | _ =>
-      Keyboard.handle_key_event(key) |> Option.map(~f=x => Update.Perform(x))
+      Keyboard.handle_key_event(~overrides, key)
+      |> Option.map(~f=(action: Haz3lcore.Action.t) =>
+           switch (key, action) {
+           | ({ sys: Mac, alt: Down, _ }, Insert(" "))
+               when
+                 !
+                   ProjectorPerform.can_newline_in_string(
+                     model.editor.state.zipper,
+                   ) =>
+             Update.Perform(Insert(" "))
+           | _ => Update.Perform(action)
+           }
+         )
     };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
@@ -431,14 +446,14 @@ let incr_eval_overlay = (content: option(Node.t)): list(Node.t) => [
   ),
 ];
 
-/* Decides whether the overlay has content (a prediction exists and the
+/* Decides whether the overlay has content (there is a cache and the
    deco is shown or evaluation is pending); the slot is kept either way. */
 let incr_eval_overlay_for =
-    (~predicted_reuse: option('a), ~show: bool, content: 'a => Node.t)
+    (~incr_eval: option('a), ~show: bool, content: 'a => Node.t)
     : list(Node.t) =>
   incr_eval_overlay(
-    switch (predicted_reuse, show) {
-    | (Some(predicted_reuse), true) => Some(content(predicted_reuse))
+    switch (incr_eval, show) {
+    | (Some(incr_eval), true) => Some(content(incr_eval))
     | (Some(_), false)
     | (None, true)
     | (None, false) => None
@@ -514,7 +529,7 @@ module View = {
     [
       CaretDec.view(
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Arms.Indicated.term(
@@ -522,7 +537,7 @@ module View = {
           (id, mold_out) =>
             Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         ~completion,
         z,
@@ -534,17 +549,17 @@ module View = {
       )(
         ~measured=syntax.measured,
         ~shape_map=syntax.shape_map,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         globals.color_highlights,
       ),
       VarHighlight.view(
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~info_map,
         z,
       ),
@@ -564,7 +579,7 @@ module View = {
                      ? Some(CompletionQuery.padding(z, d)) : None
                  ),
             ~measured=syntax.measured,
-            ~font_metrics=globals.font_metrics,
+            ~font_metrics=globals.live.font_metrics,
             ~caret_pos={
               let p = Zipper.Caret.point(syntax.measured, z);
               Some((p.row, p.col));
@@ -652,7 +667,7 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch_key = (~overrides=[], model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
@@ -670,7 +685,9 @@ module View = {
       | _ =>
         /* 3. Normal editor key handling:
          *    context menu (capture listener) → Selection → Keyboard */
-        switch (Selection.handle_key_event(~selection=(), model, key)) {
+        switch (
+          Selection.handle_key_event(~overrides, ~selection=(), model, key)
+        ) {
         | Some(action) => Action(action)
         | None => Ignore
         }
@@ -683,18 +700,23 @@ module View = {
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
-        ~lines: bool=false,
+        ~lines: bool,
+        /* Reserve a cell's left margin when there are no line numbers.
+           An inline editor, e.g. a case pattern, has its own padding. */
+        ~gutter: bool=false,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
-        ~read_only: bool=false,
+        ~accept_action: option(Update.t => bool)=?,
         ~dynamics: Language.Dynamics.Map.t,
-        ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
-        ~pending_eval_ids: list(Id.t)=[],
+        ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
+        ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
         ~expand_selection=?,
+        ~shown,
         model: Model.t,
       ) => {
+    let read_only = Option.is_some(accept_action);
     let selected = EditMode.is_active(edit_mode);
     let inject =
       switch (edit_mode) {
@@ -728,22 +750,18 @@ module View = {
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = Printer.copied_segment(z);
-      let full =
-        Printer.of_segment(~refractors=z.refractors.manuals, segment);
-      let str = Zipper.trim_selected_text(~printed=segment, z, full);
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */
       let cache_for_paste =
-        String.equal(str, full)
-        && !selection_has_refractors(z.refractors, segment)
+        is_whole && !selection_has_refractors(z.refractors, segment)
           ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
+              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
               (),
             )
           : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(str)]);
+      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
     };
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
@@ -810,7 +828,7 @@ module View = {
           )
           @ [
             Arms.Refractors.all(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~syntax=model.editor.syntax,
               ~completion=Arms.lazy_completion(model.editor.state.zipper),
               model.editor.state.zipper,
@@ -831,12 +849,16 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~key_label=
+                    ShortcutAction.key_label(
+                      ~overrides=globals.settings.shortcut_overrides,
+                    ),
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
                   ~info_map=model.statics.info_map,
                   ~elaborated=model.statics.elaborated,
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
                 ),
@@ -846,12 +868,9 @@ module View = {
           )
         : [];
     let zipper = model.editor.state.zipper;
-    /* never cull a cell that opted out (the range is measured on another
-       cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
-    let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
-        ? globals.visible_rows : None;
+    /* never cull a cell that opted out: the range is measured on another
+       cell */
+    let visible = cull ? globals.live.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
@@ -875,8 +894,7 @@ module View = {
       RefractorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
@@ -890,8 +908,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
-        ~core_settings=globals.settings.core,
+        ~globals,
         ~visible?,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
@@ -906,22 +923,24 @@ module View = {
         ),
         model.editor.syntax.projector_list,
       );
-    ProjectorView.ViewCache.log_frame();
-    /* The nut-menu setting paints ReusePass predictions (frozen tint). Pending
+    /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */
     let incr_eval_deco =
       incr_eval_overlay_for(
-        ~predicted_reuse,
-        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
-        predicted_reuse =>
+        ~incr_eval,
+        ~show=
+          globals.settings.show_incremental_deco
+          || !Id.Map.is_empty(pending_eval_ids),
+        incr_eval =>
         Highlight.incr_eval(
-          ~font_metrics=globals.font_metrics,
+          ~font_metrics=globals.live.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
+          ~visible?,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
-          predicted_reuse,
+          incr_eval,
         )
       );
     let overlays =
@@ -935,7 +954,7 @@ module View = {
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         container_target(e.current_target),
         e.loc,
       );
@@ -1106,7 +1125,7 @@ module View = {
             ~on_scroll=() => {
               let goal =
                 FontMetrics.get_goal(
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   container,
                   pixel_loc,
                 );
@@ -1133,38 +1152,56 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        /* Key.listener (not Key.handler): handler adds its own tabindex(0),
-           duplicating this div's tabindex — vdom warns every render */
-        Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | Copy =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
-          }
+        /* This div already has a tabindex. A second one makes vdom warn
+           on every render. */
+        Key.listener_except(
+          ~ignore=
+            evt => JsUtil.from_probe(evt) || JsUtil.from_text_projector(evt),
+          ~f=
+            key =>
+              switch (
+                dispatch_key(
+                  ~overrides=globals.settings.shortcut_overrides,
+                  model,
+                  key,
+                )
+              ) {
+              | Escape(dir) =>
+                Effect.Many([Effect.Prevent_default, escape(dir)])
+              | Copy =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              /* Check before touching the clipboard or cancelling the event.
+                 In particular Tab must leave a selection-only editor. */
+              | Cut
+              | Paste when read_only => Effect.Ignore
+              | Action(action)
+                  when
+                    Option.exists(accept_action, ~f=accept => !accept(action)) => Effect.Ignore
+              | Cut =>
+                Effect.Many([
+                  copy_selection(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(Perform(Destruct(Local(Right, ByChar)))),
+                ])
+              | Paste =>
+                Effect.Many([
+                  paste_from_clipboard(),
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                ])
+              | Action(action) =>
+                Effect.Many([
+                  Effect.Prevent_default,
+                  Effect.Stop_propagation,
+                  inject(action),
+                ])
+              | Ignore => Effect.Ignore
+              },
         );
       };
     Node.div(
@@ -1178,7 +1215,7 @@ module View = {
             | Editable(_) => read_only ? ["drops-edits"] : []
             }
           )
-          @ (display_line_numbers ? ["has-line-numbers"] : []),
+          @ (gutter && !display_line_numbers ? ["with-gutter"] : []),
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),

@@ -98,44 +98,22 @@ module M: Projector = {
   let is_mac = () => Util.Os.is_mac^;
 
   let mod_symbol = (m: S.key_mod): string =>
-    switch (m, is_mac()) {
-    | (Meta, true) => {js|⌘|js}
-    | (Meta, false) => "Ctrl"
-    | (Ctrl, true) => {js|⌃|js}
-    | (Ctrl, false) => "Ctrl"
-    | (Alt, true) => {js|⌥|js}
-    | (Alt, false) => "Alt"
-    | (Shift, true) => {js|⇧|js}
-    | (Shift, false) => "Shift"
-    };
+    S.symbol(S.string_of_key_mod(m));
 
   let mod_tooltip = (m: S.key_mod): string =>
     switch (m) {
     | Meta => "Platform key: Command on macOS, Ctrl elsewhere. Portable."
+    | Meta2 => "Second platform key: Control on macOS, Alt elsewhere. Portable."
     | Ctrl => "Literal Control. Does not follow the platform."
     | Alt => is_mac() ? "Option" : "Alt"
     | Shift => "Shift"
-    };
-
-  let key_symbol = (k: string): string =>
-    switch (k) {
-    | "left" => {js|←|js}
-    | "right" => {js|→|js}
-    | "up" => {js|↑|js}
-    | "down" => {js|↓|js}
-    | "tab" => {js|⇥|js}
-    | "space" => {js|␣|js}
-    | "enter" => {js|↩|js}
-    | "escape" => "Esc"
-    | "backspace" => {js|⌫|js}
-    | k => String.uppercase(k)
     };
 
   /* Canonical order, so the same chord always reads the same way. */
   let ordered_mods = (mods: list(S.key_mod)): list(S.key_mod) =>
     List.filter(
       ~f=m => List.mem(mods, m, ~equal=S.equal_key_mod),
-      [S.Meta, S.Ctrl, S.Alt, S.Shift],
+      S.all_key_mods,
     );
 
   /* One description of the caps, so the rendered widget and the width the
@@ -149,7 +127,7 @@ module M: Projector = {
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
         ordered_mods(mods),
       )
-      @ [(key_symbol(key), "", "")]
+      @ [(S.symbol(key), "", "")]
     };
 
   let cap = ((text, cls, tooltip)): Node.t =>
@@ -227,13 +205,14 @@ module M: Projector = {
 
   let set_binding = (info, ~parent, b: S.binding) =>
     parent(
-      SetSyntax(
-        info.utility.term_to_seg(~inline=true, Exp(S.exp_of_binding(b))),
-      ),
+      SetSyntax(info.utility.exp_to_seg(~inline=true, S.exp_of_binding(b))),
     );
 
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only
-     presses yield None so holding ⌘ alone does not commit a binding. */
+     presses yield None so holding ⌘ alone does not commit a binding. On macOS,
+     Option replaces KeyboardEvent.key with a composed character (or "Dead" for
+     accent keys), which hotkeys-js cannot match by keyCode; recover the base
+     key name from KeyboardEvent.code instead. */
   let key_name_of = (key: Key.t): option(string) => {
     let raw =
       switch (key.key) {
@@ -250,7 +229,17 @@ module M: Projector = {
     | "ArrowLeft" => Some("left")
     | "ArrowRight" => Some("right")
     | " " => Some("space")
-    | k => Some(String.lowercase(k))
+    | k =>
+      switch (key.sys, key.alt) {
+      | (Mac, Down) =>
+        switch (Key.name_of_code(key.code)) {
+        | Some(name) => Some(name)
+        | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
+        }
+      | (Mac, Up)
+      | (PC, Up | Down) =>
+        String.equal(k, "Dead") ? None : Some(String.lowercase(k))
+      }
     };
   };
 
@@ -285,9 +274,6 @@ module M: Projector = {
       switch (key_name_of(key)) {
       | Some(name) =>
         Many([
-          /* The platform modifier records as the abstract `Meta`, never as a
-             literal cmd/ctrl: that is what makes a shortcut recorded here mean
-             the same thing on another machine. */
           local(Captured(S.Bound(Key.mods(key), name))),
           Stop_propagation,
           Prevent_default,

@@ -229,15 +229,7 @@ let listener_tests = [
   ),
 ];
 
-let key = (name: string): Util.Key.t => {
-  key: D(name),
-  code: name,
-  sys: PC,
-  shift: Up,
-  meta: Up,
-  ctrl: Up,
-  alt: Up,
-};
+let key = Test_ArrowEscape.plain_key;
 
 /* A table's column menu, opened at time 0, whose Enter runs its first
    item (Drop Column). Effects are strings. */

@@ -30,23 +30,3 @@ let dynamic_typ_of_samples =
       ~f=Typ.meet_all(~empty=Typ.fresh(Unknown(Internal)), ctx),
     )
   };
-
-type typ_to_seg_with_diff_ids =
-  (~ctx: Ctx.t, ~against: Typ.t, Typ.t) => (Base.segment, Id.Set.t);
-
-let segment_and_dynamic_ids =
-    (
-      ~typ_to_seg_with_diff_ids: typ_to_seg_with_diff_ids,
-      ~ctx: Ctx.t,
-      ~static_typ: Typ.t,
-      ~dynamic_typ: Typ.t,
-    )
-    : (Base.segment, Id.Set.t) =>
-  /* Statics builds types with Typ.temp, so every node shares the Id.invalid
-     sentinel. Distinct ids are a precondition of naming printed tokens, so
-     they are minted here, where the type becomes something to print. */
-  typ_to_seg_with_diff_ids(
-    ~ctx,
-    ~against=static_typ,
-    Typ.replace_temp(dynamic_typ),
-  );

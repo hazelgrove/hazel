@@ -38,18 +38,20 @@ module Selection: {
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (
+      ~overrides: list((string, option(string)))=?,
+      ~selection: unit,
+      Model.t,
+      Util.Key.t
+    ) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */
 let incr_eval_overlay:
   option(Virtual_dom.Vdom.Node.t) => list(Virtual_dom.Vdom.Node.t);
 let incr_eval_overlay_for:
-  (
-    ~predicted_reuse: option('a),
-    ~show: bool,
-    'a => Virtual_dom.Vdom.Node.t
-  ) =>
+  (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
   list(Virtual_dom.Vdom.Node.t);
 module View: {
   type event =
@@ -150,21 +152,26 @@ module View: {
     | Paste
     | Action(Update.t)
     | Ignore;
-  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let dispatch_key:
+    (~overrides: list((string, option(string)))=?, Model.t, Util.Key.t) =>
+    key_dispatch;
   let view:
     (
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
+      ~gutter: bool=?,
       ~cull: bool=?,
-      ~read_only: bool=?,
+      ~accept_action: Update.t => bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
-      ~pending_eval_ids: list(Util.Id.t)=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
+      ~pending_eval_ids: Language.EvalWorklist.t=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      /* The code is a result, not a program: see CutTypes. */
+      ~shown: bool,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

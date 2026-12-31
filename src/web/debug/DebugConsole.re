@@ -87,9 +87,14 @@ let printer =
           |> List.sort(~compare=(a, b) =>
                Int.compare(a.Language.Sample.seq, b.Language.Sample.seq)
              )
-          |> List.map(~f=sample =>
+          |> List.map(~f=(sample: Language.Sample.t) =>
                sample.Language.Sample.value
                |> ExpToSegment.exp_to_segment(
+                    ~ctx=
+                      ExpToSegment.context_at(
+                        sample.syntax_id,
+                        statics.info_map,
+                      ),
                     ~settings=
                       ExpToSegment.Settings.of_core(
                         ~inline=true,
@@ -126,6 +131,7 @@ let printer =
         let probe_map = state.probes |> Language.Sample.Map.finalize;
         let text =
           ProbeText.of_zipper(
+            ~info_map=statics.info_map,
             ~window=ProbeProj.Settings.s^.window,
             ~probe_map,
             editor.state.zipper,

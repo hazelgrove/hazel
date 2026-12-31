@@ -331,8 +331,7 @@ let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg =
-    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
+  let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
   PrettySegment.prettify(~width, seg);
 };
 
@@ -646,7 +645,7 @@ module ResizeCursor = {
       listen(Dom_html.document, "keydown", on_key(true));
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
-         gone (Cmd+E mid-drag) or that the browser cancels */
+         gone (the Probe key mid-drag) or that the browser cancels */
       List.iter(["pointerup", "pointercancel"], ~f=name =>
         listen(
           Dom_html.document,
@@ -1718,37 +1717,37 @@ let key_handler =
     Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
-  switch (Key.chord(key)) {
-  | Some(([Meta], "e")) =>
-    /* the focused sample goes with the probe */
+  switch (key.sys, Key.chord(key)) {
+  | (_, Some(([Shift], "Escape"))) =>
     blur_to_editor();
-    parent(Remove);
-  | Some(([Shift], "Escape")) =>
-    blur_to_editor();
-    Many([local(ResetSettings), parent(SampleFocus(Reset))]);
-  | Some(([], "Escape")) when drawer_mode_active =>
+    Many([
+      local(ResetSettings),
+      parent(SampleFocus(Reset)),
+      Prevent_default,
+    ]);
+  | (_, Some(([], "Escape"))) when drawer_mode_active =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
-  | Some(([], "Escape")) =>
+  | (_, Some(([], "Escape"))) =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | Some(([Meta], "Enter")) =>
+  | (_, Some(([Meta], "Enter"))) =>
     blur_to_editor();
     Many([
       parent(EscapeToLineEnd(Probe)),
       Stop_propagation,
       Prevent_default,
     ]);
-  | Some(([Meta], "ArrowLeft")) =>
+  | (_, Some(([Meta], "ArrowLeft"))) =>
     blur_to_editor();
     Many([
       parent(EscapeToLineEnd(Probe)),
       Stop_propagation,
       Prevent_default,
     ]);
-  | Some(([], "Home")) =>
+  | (_, Some(([], "Home"))) =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | Some(([Shift], "ArrowRight")) =>
+  | (_, Some(([Shift], "ArrowRight"))) =>
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
@@ -1765,7 +1764,7 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([Shift], "ArrowLeft")) =>
+  | (_, Some(([Shift], "ArrowLeft"))) =>
     let effect =
       switch (indicated_sample(ctx)) {
       | Some(sample) =>
@@ -1782,19 +1781,23 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([] | [Meta], "ArrowRight")) =>
+  /* Keep PC Alt+Left/Right in the probe so that browser history cannot
+     take the user away from Hazel. */
+  | (PC, Some(([Meta2], "ArrowRight")))
+  | (_, Some(([] | [Meta], "ArrowRight"))) =>
     /* Prevent_default stops aggressive horizontal scroll, and on a Mac keeps
        Cmd+Right, which leads into a probe, from then leaving the page. */
     Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])
-  | Some(([], "ArrowLeft")) =>
+  | (PC, Some(([Meta2], "ArrowLeft")))
+  | (_, Some(([], "ArrowLeft"))) =>
     Many([move_cursor(ctx, 1), Stop_propagation, Prevent_default])
-  | Some(([Meta], "ArrowDown")) =>
+  | (_, Some(([Meta], "ArrowDown"))) =>
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
     Many([local(SetDrawerMode(true)), Stop_propagation, Prevent_default])
-  | Some(([Meta], "ArrowUp")) =>
+  | (_, Some(([Meta], "ArrowUp"))) =>
     /* Exit drawer mode. */
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
-  | Some(([], "ArrowDown")) =>
+  | (_, Some(([], "ArrowDown"))) =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
       switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Down)) {
@@ -1802,7 +1805,7 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([], "ArrowUp")) =>
+  | (_, Some(([], "ArrowUp"))) =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
       switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Up)) {
@@ -1810,11 +1813,9 @@ let key_handler =
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
-  | Some(([], " ")) =>
+  | (_, Some(([], " "))) =>
     Many([local(ToggleWindowMode), Stop_propagation, Prevent_default])
-  | Some(([Meta], "p")) => Ignore /* Defer to page-level handler for auto-probe toggle */
-  | Some(([Meta] | [Ctrl], "k")) => Ignore /* Command palette (document-level hotkey) */
-  | Some(([], "p")) =>
+  | (_, Some(([], "p"))) =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
     switch (indicated_sample(ctx), ap_id) {
     | (Some(_), Some(_)) =>
@@ -1823,7 +1824,7 @@ let key_handler =
       Many([focus_call(ctx), Stop_propagation, Prevent_default])
     | _ => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([], "Enter")) =>
+  | (_, Some(([], "Enter"))) =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
     | (Some(sample), Some(ap_id)) =>
@@ -1834,21 +1835,23 @@ let key_handler =
       ])
     | _ => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([] | [Shift], "/")) =>
+  | (_, Some(([] | [Shift], "/"))) =>
     /* Toggle sticky mode (web/Settings owns it). */
     Many([Settings.on_sticky_toggle^(), Stop_propagation, Prevent_default])
-  | Some(([Meta], "c")) =>
+  | (_, Some(([Meta], "c"))) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
+      let seg =
+        ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
       Many([Stop_propagation, Prevent_default]);
     | None => Many([Stop_propagation, Prevent_default])
     }
-  | Some(([Meta] | [Meta, Shift], "z")) => Ignore // Defer to parent editor undo for now
-  | _ => Many([Stop_propagation])
+  /* The editor ignores events from probes. Unused chords can be bound
+     to page or palette actions by the user. */
+  | _ => Ignore
   };
 };
 
@@ -2190,9 +2193,9 @@ module SteadyValues = {
     Hashtbl.create((module Id.Key));
   let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
 
-  /* As Equality.syntactic_with_annotations, whose traces of all annotations
-     took ten times as long as the rest on a large table. The forms of a table
-     are gone through here; anything else is left to the traces. */
+  /* As Equality.syntactic_with_annotations, which took ten times as long
+     for the annotations as for the rest on a large table. The forms of a table
+     are gone through here; anything else is left to it. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
     let all = (same, xs, ys) =>
       switch (List.for_all2(xs, ys, ~f=same)) {
@@ -2202,33 +2205,21 @@ module SteadyValues = {
     let below =
       switch (a.term, b.term) {
       | (Atom(_), Atom(_)) => true
-      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (ListLit((xs, _)), ListLit((ys, _))) =>
+        all(same_annotations, xs, ys)
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
-      | _ =>
-        List.equal(
-          IdTagged.IdTag.equal_annotation_entry,
-          Exp.annotation_trace(a),
-          Exp.annotation_trace(b),
-        )
+      | _ => Equality.same_annotations(Exp(a), Exp(b))
       };
-    below
-    && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.annotation_entry_of(a),
-         IdTagged.annotation_entry_of(b),
-       );
+    below && IdTagged.same_annotation_entry(a, b);
   }
   and same_entry_annotations =
       (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      List.equal(
-        IdTagged.IdTag.equal_annotation_entry,
-        Equality.annotation_trace(Label(l)),
-        Equality.annotation_trace(Label(m)),
-      )
+      Equality.same_annotations(Label(l), Label(m))
       && same_annotations(x, y)
     | (Unlabeled(_), Labeled(_))
     | (Labeled(_), Unlabeled(_)) => false

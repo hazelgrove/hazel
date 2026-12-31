@@ -19,11 +19,9 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    pending_edit: bool,
     [@opaque]
-    syntax: CachedSyntax.t, /* Calculated */
-    /* The last edit's completion waits for statics of its text, which may
-     * still be debounced. Any later action takes the wish back. */
-    tydi_pending: bool,
+    syntax: CachedSyntax.t /* Calculated */
   };
 
   let mk = (zipper: Zipper.t, ~root): t => {
@@ -32,9 +30,17 @@ module Model = {
       zipper,
       col_target: None,
     },
+    pending_edit: false,
     syntax: CachedSyntax.init(zipper),
-    tydi_pending: false,
   };
+
+  /* A copy to live beside the original: its pieces have fresh ids, and a
+     completion that was not accepted stays behind. */
+  let refresh_ids = (model: t): t =>
+    mk(
+      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      ~root=model.root,
+    );
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -128,6 +134,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
             old_dynamics,
@@ -154,7 +161,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root, tydi_pending: _ }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -185,7 +192,7 @@ module Update = {
         zipper,
       },
       syntax,
-      tydi_pending: false,
+      pending_edit: Action.is_edit(a),
     };
   };
 
@@ -194,54 +201,33 @@ module Update = {
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
         ~is_edited,
-        ~statics_fresh,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root, tydi_pending }: Model.t,
+        { syntax, state, root, pending_edit }: Model.t,
       )
       : Model.t => {
-    let tydi_due =
-      settings.assist && settings.statics && (is_edited || tydi_pending);
-
-    /* 1. Recalculate the autocomplete buffer if necessary: on edits, and
-     * once when debounced statics catch up to an earlier edit
-     * (tydi_pending).
-     * Uses ci_for_completion (which prefers the left-neighbor tile,
-     * falling back to ci_of) so that the automatic post-edit buffer
-     * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
-    let (zipper, buffer_changed) =
-      if (tydi_due && (is_edited || statics_fresh)) {
-        let base_z = Zipper.clear_unparsed_buffer(state.zipper);
-        let next_z =
-          Buffer.set_tydi_buffer(
-            Indicated.ci_for_completion(base_z, statics.info_map),
-            base_z,
-          );
-        let changed =
-          !
-            Option.equal(
-              String.equal,
-              TyDi.get_unparsed_buffer(state.zipper),
-              TyDi.get_unparsed_buffer(next_z),
-            );
-        changed ? (next_z, true) : (state.zipper, false);
+    /* Recalculating the page on undo or redo also sets is_edited.
+       Only a fresh edit in this editor should request a suggestion or
+       move the probe cursor to the indicated term. */
+    let edited_here = pending_edit && is_edited;
+    let zipper =
+      if (edited_here && settings.assist && settings.statics) {
+        Buffer.set_tydi_buffer(
+          Indicated.ci_for_completion(state.zipper, statics.info_map),
+          state.zipper,
+        );
       } else {
-        (state.zipper, false);
+        state.zipper;
       };
-    let tydi_pending = tydi_due && !statics_fresh;
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
      * input changes (info_map/dyn_map/elaborated refs) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
-     * update — so callers don't need to plumb "statics changed" signals.
-     * When late statics change the completion buffer, mark syntax old so
-     * the buffer piece enters segment and measured; otherwise keep syntax
-     * reusable so no-suggestion refreshes skip full CachedSyntax.mk. */
-    let syntax =
-      is_edited || buffer_changed ? CachedSyntax.mark_old(syntax) : syntax;
+     * update — so callers don't need to plumb "statics changed" signals. */
+    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
         statics.info_map,
         new_dynamics,
@@ -254,7 +240,7 @@ module Update = {
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~is_edited=edited_here,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
@@ -296,7 +282,7 @@ module Update = {
         zipper,
       },
       syntax,
-      tydi_pending,
+      pending_edit: false,
     };
   };
 };

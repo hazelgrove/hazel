@@ -28,14 +28,16 @@ type t = {
   alt: held,
 };
 /* A modifier as shortcuts name it. `Meta` is the platform's: Cmd on a Mac,
-   Ctrl elsewhere. `Ctrl` is the Control key of a Mac. */
+   Ctrl elsewhere. `Meta2` is Control on Mac and Alt on PC. Literal `Ctrl`
+   is available in configured bindings. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type modifier =
   | Meta
+  | Meta2
   | Ctrl
   | Shift
   | Alt;
-/* The modifiers held, in the order Meta, Ctrl, Alt, Shift. The Windows key
+/* The modifiers held, in the order Meta, Meta2, Alt, Shift. The Windows key
    counts as Meta. */
 let mods: t => list(modifier);
 /* The key that goes down and exactly the modifiers held, to match on:
@@ -53,8 +55,6 @@ let mods: t => list(modifier);
    chord cannot list them all: it ends in `| _`, for the keys that the handler
    does not take. */
 let chord: t => option((list(modifier), string));
-/* The name of a key, with a letter in lower case. */
-let uncased: string => string;
 let ctrl_held:
   Js_of_ocaml.Js.t({
     ..
@@ -79,6 +79,9 @@ let meta_held:
     metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
   }) =>
   bool;
+/* AltGr is not a modifier here: it chooses a character, as Shift does, so a
+   key pressed with it has `ctrl` and `alt` up even where the browser reports
+   AltGr as Ctrl+Alt (Windows). */
 let mk:
   (
     dir,
@@ -104,13 +107,27 @@ let mk:
         }),
       metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
       shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
+      getModifierState:
+        Js_of_ocaml.Js.t(Js_of_ocaml.Js.js_string) =>
+        Js_of_ocaml.Js.meth(Js_of_ocaml.Js.t(bool)),
     })
   ) =>
   t;
-/* A key handler for a focusable element; adds tabindex(0). */
-let handler:
-  (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
+/* Physical key name from KeyboardEvent.code (e.g. "KeyF" -> Some("f"),
+   "Space" -> Some("space")), used when Option on macOS replaces
+   KeyboardEvent.key with a composed character or "Dead". */
+let name_of_code: string => option(string);
+/* Whether a key press types a character: Option may be held on a Mac, where it
+   is for typing, but not Alt elsewhere. */
+let types_character: t => bool;
 /* A key listener without tabindex, for an element that catches bubbled
    key events but should not itself take focus. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
+/* The same, but events that `ignore` holds of pass it by. */
+let listener_except:
+  (
+    ~ignore: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => bool,
+    ~f: t => Virtual_dom.Vdom.Effect.t(unit)
+  ) =>
+  Virtual_dom.Vdom.Attr.t;

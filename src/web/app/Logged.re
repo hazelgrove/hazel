@@ -60,13 +60,11 @@ module Update = {
           |> Log.Entry.s_of_sexp_opt
           |> List.filter_opt;
         let actions = data |> of_data |> Log.flatten_imports(~of_data);
-        let current =
-          History.Model.reset(
-            ~font_metrics=model.current.current.globals.font_metrics, // Keep old font metrics - otherwise it goes weird
-            (),
-          );
-        // Retain log panel after import
         let previous = model.current.current;
+        let current = History.Model.reset();
+        let page =
+          Page.Model.keep_environment(~from=previous, current.current);
+        // Retain log panel after import
         let settings = previous.globals.settings;
         let log_control =
           SidebarModel.Settings.current(
@@ -79,7 +77,7 @@ module Update = {
           log_control.show
           && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
             ? SidebarModel.Settings.set_current(
-                ~mode=Editors.Model.mode_of(current.current.editors),
+                ~mode=Editors.Model.mode_of(page.editors),
                 log_control,
                 settings.sidebar,
               )
@@ -87,11 +85,11 @@ module Update = {
         let current = {
           ...current,
           current: {
-            ...current.current,
+            ...page,
             globals: {
-              ...current.current.globals,
+              ...page.globals,
               settings: {
-                ...current.current.globals.settings,
+                ...page.globals.settings,
                 show_log_panel: true,
                 sidebar,
               },

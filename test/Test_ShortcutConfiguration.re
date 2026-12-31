@@ -35,16 +35,99 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+/* Leaf-level negative control: a slide with the exact expected section/action
+   record shape whose action values are Ints instead of Shortcuts must fail
+   against expected_type (catches an unresolved Shortcut alias). */
+let expected_type_rejects_non_shortcut_leaf = () => {
+  module A = Web.ShortcutAction;
+  let bad_term =
+    IdTagged.FreshGrammar.Exp.(
+      tuple_entries(
+        List.map(
+          ~f=
+            s =>
+              labeled(
+                A.section_label(s),
+                tuple_entries(
+                  List.map(
+                    ~f=a => labeled(A.label(a), int(1)),
+                    A.in_section(s),
+                  ),
+                ),
+              ),
+          A.populated_sections,
+        ),
+      )
+    );
+  let (info_map, _) =
+    Statics.mk(
+      ~ana=Web.ShortcutConfiguration.expected_type,
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      bad_term,
+    );
+  check(
+    bool,
+    "analyzing Int leaves against Shortcut expected_type reports an error",
+    true,
+    List.length(Statics.Map.error_ids(info_map)) > 0,
+  );
+};
+
+/* An older Shortcuts slide lacks actions added since the user edited it.
+   Those gaps must not erase its existing Probe binding. */
+let saved_probe = () => {
+  module C = Web.ShortcutConfiguration;
+  let saved =
+    C.source.backup_text
+    |> String.substr_replace_first(
+         ~pattern={|Fold = ^^keybinding(Bound([Meta2], "f")),|},
+         ~with_="",
+       )
+    |> String.substr_replace_first(
+         ~pattern={|Probe = ^^keybinding(Bound([Meta], "p"))|},
+         ~with_={|Probe = ^^keybinding(Bound([Meta], "e"))|},
+       )
+    |> Haz3lcore.Parser.to_zipper(~root=Exp)
+    |> Option.value_exn
+    |> Haz3lcore.PersistentZipper.persist;
+  let ana = C.expected_type;
+  check(
+    bool,
+    "a missing action",
+    true,
+    ConfigSlideCheck.error_count(~ana, saved) > 0,
+  );
+  let overrides =
+    ConfigSlideCheck.evaluate(~ana, saved) |> C.overrides_of_value;
+  check(
+    option(string),
+    "saved Probe",
+    Web.ShortcutAction.S.string_of_binding(Bound([Meta], "e")),
+    Web.ShortcutAction.hotkey(~overrides, Probe),
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
     [
+      test_case(
+        "a saved Probe key survives a missing action",
+        `Slow,
+        saved_probe,
+      ),
       test_case(
         "built-in source type-checks",
         `Quick,
         builtin_source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Quick, analysis_is_engaged),
+      test_case(
+        "expected type rejects non-Shortcut leaves",
+        `Quick,
+        expected_type_rejects_non_shortcut_leaf,
+      ),
     ],
   ),
 ];
