@@ -422,7 +422,10 @@ let is_float = str =>
 /* A complete negative exponent is an operand too. Its minus is an
    operator until Form.tokens_of_run sees the digits after it. */
 let has_negative_exponent = t =>
-  String.length(t) > 0 && Char.is_digit(t.[0]) && String.contains(t, '-') && is_float(t);
+  String.length(t) > 0
+  && Char.is_digit(t.[0])
+  && String.contains(t, '-')
+  && is_float(t);
 
 let is_potential_operand = t => is_word(t) || has_negative_exponent(t);
 

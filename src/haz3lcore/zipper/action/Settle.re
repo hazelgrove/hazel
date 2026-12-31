@@ -157,7 +157,10 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
   let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
-  if (List.equal(String.equal, tokens, wanted)) {
+  /* Reassociate joins the number with its first tile's id. Retyping
+     the minus here would only split the number again and lose that id. */
+  if (List.equal(String.equal, tokens, wanted)
+      || List.exists(wanted, ~f=Token.has_negative_exponent)) {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);

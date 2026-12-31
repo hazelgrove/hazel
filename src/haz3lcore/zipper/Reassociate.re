@@ -900,7 +900,14 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
         caret,
         is_changed: changed,
       }
-    | [Tile(t) as p, q, ..._] when free(p) && free(q) =>
+    | [Tile(t) as p, ...tl]
+        when
+          free(p)
+          && (
+            Option.exists(List.hd(tl), ~f=free)
+            || String.contains(word(t), '-')
+            && !Form.is_potential_token(word(t))
+          ) =>
       let (run, rest) = List.split_while(rest, ~f=free);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
