@@ -312,18 +312,39 @@ let every_kind =
 
 /* === What the sidebar and the cursor inspector show === */
 
+/* Render the panel through Sidebar so the test exercises its cursor wiring. */
 let sidebar = (e: editor, z: Zipper.t): string => {
-  let cursor = cursor_of(e, z);
-  Web.ExplainThis.view(
-    ~globals,
-    ~inject=_ => Ui_effect.Ignore,
-    ~explainThisModel=Web.ExplainThisModel.init,
-    {
-      cursor: cursor.info,
-      indicated: Web.Cursor.indicated_id(cursor),
-      projector: Web.Cursor.indicated_projector(cursor),
-      deduction: None,
+  open Web;
+  let settings =
+    Test_SidebarDefaults.with_state(
+      Scratch,
+      Test_SidebarDefaults.state(LanguageDocumentation, true),
+      globals.settings,
+    );
+  let cell = CellEditor.Model.mk(Editor.Model.mk(~root=Exp, z));
+  let pad = ScratchMode.Scratchpad.mk_code(~name="Test", ~editor=cell, ());
+  let editors: Editors.Model.t =
+    Scratch({
+      current: 0,
+      scratchpads: [pad],
+    });
+  Sidebar.view(
+    ~globals={
+      ...globals,
+      settings,
     },
+    ~cursor=cursor_of(e, z),
+    ~explain_this_inject=_ => Ui_effect.Ignore,
+    ~explainThisModel=ExplainThisModel.init,
+    ~log_model=Test_EditSequence.empty_log_model,
+    ~log_count=0,
+    ~editors_inject=_ => Ui_effect.Ignore,
+    ~editors,
+    ~selection=Editors.Selection.default_selection(editors),
+    ~editor=cell.editor,
+    ~problem_editors=[],
+    ~signal=_ => Ui_effect.Ignore,
+    ~tutorial_reference=None,
   )
   |> Test_CursorInspector.words_of;
 };
@@ -458,11 +479,37 @@ let check_inspector = (hole, (source, label)) => {
     inspector(
       ~globals,
       {
-        ...at_hole,
-        indicated_piece: None,
+        ...Web.Cursor.empty,
+        inspected: Some(hole),
       },
     ),
     inspector(~globals, at_hole),
+  );
+  let ordinary = inspector(~globals, cursor);
+  check(
+    string,
+    "read-only " ++ source,
+    ordinary,
+    inspector(
+      ~globals,
+      {
+        ...at_hole,
+        editor_read_only: true,
+      },
+    ),
+  );
+  let off = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      quiver: false,
+    },
+  };
+  check(
+    string,
+    "quiver off " ++ source,
+    ordinary,
+    inspector(~globals=off, at_hole),
   );
 };
 
@@ -703,6 +750,18 @@ let tests = (
   "HighlightProjector",
   fixed
   @ [every_kind, everywhere, sidebar_text, inspector_label]
+  @ [
+    sidebar_at(
+      "type ^^fold(T) = Int in ?",
+      shown_projector,
+      "hides a type pattern",
+    ),
+    sidebar_at(
+      "^^livelit(^slider(50))",
+      shown_projector,
+      "A livelit is a live GUI widget",
+    ),
+  ]
   @ in_parentheses
   @ refractor_on_hole
   @ List.map(toggles, ~f=every_refractor)

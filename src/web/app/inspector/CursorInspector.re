@@ -2015,13 +2015,17 @@ let projector_error_inspector =
     ],
   );
 
-let implied_hole = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  quiver && !cursor.editor_read_only ? Lazy.force(cursor.implied_hole) : None;
-
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
-  switch (implied_hole(~quiver, cursor)) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+/* The projector label and error belong to the indicated piece. They
+   disappear when the inspector describes an adjacent implied hole. */
+let inspection =
+    (~quiver, cursor: Cursor.cursor('action))
+    : (option(Info.t), option(Haz3lcore.Base.projector)) =>
+  switch (
+    quiver && !cursor.editor_read_only
+      ? Lazy.force(cursor.implied_hole) : None
+  ) {
+  | Some(_) as hole => (hole, None)
+  | None => (cursor.inspected, Cursor.indicated_projector(cursor))
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
@@ -2033,13 +2037,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  let quiver = globals.settings.quiver;
-  /* An implied hole is beside the projector, not the projector */
-  let projector: option(Haz3lcore.Base.projector) =
-    switch (implied_hole(~quiver, cursor)) {
-    | Some(_) => None
-    | None => Cursor.indicated_projector(cursor)
-    };
+  let (info, projector) =
+    inspection(~quiver=globals.settings.quiver, cursor);
   let projector_err =
     switch (projector, cursor.editor) {
     | (Some({ id, _ }), Some(editor)) =>
@@ -2047,7 +2046,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     | (None, _)
     | (_, None) => None
     };
-  switch (info_for_view(~quiver, cursor)) {
+  switch (info) {
   | _ when !globals.settings.core.statics => div_empty
   | None => err_view("Whitespace or Comment")
   | Some(ci) =>
