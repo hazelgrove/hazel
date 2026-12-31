@@ -982,12 +982,13 @@ module Replay = {
       Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp),
     );
   /* Run the actual worker handler with slices delivered immediately. */
-  let through_worker = request => {
+  let through_worker = (~on_stream=(_, _) => (), request) => {
     open FakePage;
     open WorkerServer;
     let answers = ref([]);
     let post = data =>
       switch (Active.decode_response(data)) {
+      | Stream({ key, update, _ }) => on_stream(key, update)
       | Result({ response, _ }) => answers := response @ answers^
       | _ => ()
       };
@@ -1037,22 +1038,28 @@ module Replay = {
         WorkerClient.latest_request^,
         ~message="the shown program needs a worker request",
       );
-    let receive = (~timeout=false, ~stream=false, ack) => {
+    let receive = (~timeout=false, ~stream=`Skip, ack) => {
       let job = latest();
       if (ack) {
         job.callbacks.on_ack(job.request.batch);
       };
-      if (stream) {
-        List.iter(job.request.batch, ~f=((key, _)) =>
-          job.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
-        );
-      };
+      let on_stream =
+        switch (stream) {
+        | `Worker => job.callbacks.on_stream
+        | `Skip => ((_, _) => ())
+        | `Empty =>
+          List.iter(job.request.batch, ~f=((key, _)) =>
+            job.callbacks.on_stream(key, Language.IncrEval.empty_outbox)
+          );
+          ((_, _) => ());
+        };
+      let answer =
+        timeout ? None : Some(through_worker(~on_stream, job.request));
       /* The real worker clears this before dispatching the outcome. */
       WorkerClient.latest_request := None;
-      if (timeout) {
-        job.callbacks.on_timeout(job.request.batch);
-      } else {
-        job.callbacks.on_result(through_worker(job.request));
+      switch (answer) {
+      | None => job.callbacks.on_timeout(job.request.batch)
+      | Some(response) => job.callbacks.on_result(response)
       };
       take();
     };
@@ -1156,7 +1163,7 @@ module Replay = {
     with_worker((calc, complete, receive) => {
       let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
       let sent = pending_edit(calc, complete, second, Int.to_string(digit));
-      let old = receive(~timeout, ~stream=true, true);
+      let old = receive(~timeout, ~stream=`Empty, true);
       let (early, late) = List.split_n(old, prefix);
       let back = next(List.fold(early, ~init=sent, ~f=next), Test_Undo.undo);
       let replay = List.fold(~f=ignored(calc));
@@ -1218,7 +1225,7 @@ module Replay = {
         Alcotest.(
           check(string, "program sent", "12", Test_Undo.text_of(sent))
         );
-        let old = receive(~stream=true, true);
+        let old = receive(~stream=`Empty, true);
         let typed =
           History.Update.calculate(
             ~is_edited=true,
@@ -1613,7 +1620,7 @@ module Replay = {
       check("before opening", ready);
       let request = next(ready, open_call(sample));
       check("before the acknowledgement", request);
-      switch (receive(~stream=true, true)) {
+      switch (receive(~stream=`Empty, true)) {
       | [ack, stream, answer] =>
         let waiting = next(request, ack);
         check("after the acknowledgement", waiting);
@@ -1671,6 +1678,130 @@ module Replay = {
     | Some(_) => calc(~edited=false, Test_Undo.apply(m, complete()))
     };
   };
+  /* Read the probe and drawer separately. A pending result can have a newer
+     argument and test report than the value below the last line. */
+  let stream_display = m => {
+    let ce = cell(m);
+    let node = Drawn.view(ce);
+    let values = selector =>
+      Drawn.H.select(node, ~selector)
+      |> List.concat_map(~f=Drawn.value_tokens);
+    let outcome =
+      switch (Util.Calc.get_value(ce.result.result)) {
+      | ResultOk({ result, _ }) => QCheck_Util.show_core_exp(result)
+      | ResultFail(_) => "failed"
+      | ResultPending(_) => "pending"
+      };
+    let tests =
+      switch (EvalResult.Model.test_results(ce.result)) {
+      | Some({ total: 1, passing: 1, _ }) => "passing"
+      | Some({ total: 1, failing: 1, _ }) => "failing"
+      | Some(_) => "not one test"
+      | None => "blank"
+      };
+    (
+      outcome,
+      (
+        values(".offside-wrapper .sample .value"),
+        values(".below-wrapper.program-value .value"),
+      ),
+      tests,
+    );
+  };
+
+  let check_stream = (what, expected, m) =>
+    Alcotest.(
+      check(
+        triple(string, pair(list(string), list(string)), string),
+        what,
+        expected,
+        stream_display(m),
+      )
+    );
+
+  let streaming_page = (calc, complete, source) => {
+    let input =
+      PersistentZipper.parse_text(~source="first stream", ~root=Exp, source)
+      |> Option.value_exn
+      |> Editor.Model.mk(~root=Exp)
+      |> Drawn.C.Model.mk;
+    let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+    let start = calc(~edited=false, two(input, bare("2")));
+    (next, next(start, complete()));
+  };
+
+  /* Acknowledging the key cannot blank a probe or a test. */
+  let acknowledged = () =>
+    with_worker((calc, complete, receive) => {
+      let (next, ready) =
+        streaming_page(calc, complete, "test ^^probe(true) end; 1");
+      let at = next(ready, Test_Undo.edit(Move(End)));
+      let asked =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+      let waiting = ("pending", (["true"], ["1"]), "passing");
+      check_stream("asked for 12", waiting, asked);
+      switch (receive(true)) {
+      | [ack, answer] =>
+        let taken = next(asked, ack);
+        check_stream("acknowledged 12", waiting, taken);
+        check_stream(
+          "finished 12",
+          ("12", (["true"], ["12"]), "passing"),
+          next(taken, answer),
+        );
+      | _ => Alcotest.fail("expected acknowledgement and answer")
+      };
+    });
+
+  /* Change the argument from 0 to 10. Its test finishes before fib(10). */
+  let first_stream = () =>
+    with_worker((calc, complete, receive) => {
+      let source =
+        "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in "
+        ++ "let go(n) = test n == 0 end; fib(n) in go(^^probe(0))";
+      let (next, ready) = streaming_page(calc, complete, source);
+      let original = ("0", (["0"], ["0"]), "passing");
+      let waiting = ("pending", (["0"], ["0"]), "passing");
+      check_stream("the first run", original, ready);
+      let edit = m => {
+        let left = m => next(m, Test_Undo.edit(Move(Local(Left, ByChar))));
+        let at = left(left(next(m, Test_Undo.edit(Move(End)))));
+        let asked =
+          calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("1")));
+        check_stream("asked", waiting, asked);
+        asked;
+      };
+      let asked = edit(ready);
+      switch (receive(~stream=`Worker, true)) {
+      | [ack, first, ...rest] =>
+        let taken = next(asked, ack);
+        check_stream("taken", waiting, taken);
+        let partial = next(taken, first);
+        check_stream(
+          "the first stream",
+          ("pending", (["10"], ["0"]), "failing"),
+          partial,
+        );
+        let done_ = List.fold(rest, ~init=partial, ~f=next);
+        check_stream(
+          "the result",
+          ("55", (["10"], ["55"]), "failing"),
+          done_,
+        );
+        let undone = run(calc, complete, done_, Test_Undo.undo);
+        check_stream("undone", original, undone);
+        let asked = edit(undone);
+        let failed =
+          List.fold(receive(~timeout=true, true), ~init=asked, ~f=next);
+        check_stream(
+          "failed before it sent any",
+          ("failed", ([], []), "blank"),
+          failed,
+        );
+      | _ => Alcotest.fail("expected acknowledgement, stream and answer")
+      };
+    });
+
   let exercise = (perform, measured, expected, m) => {
     let open_ = perform(m, open_call(expected));
     let tall = perform(open_, rows(open_, measured));
@@ -1944,6 +2075,16 @@ let tests = (
       "the final reply for 1 contains only the sample",
       `Quick,
       Replay.wire_sample,
+    ),
+    Alcotest.test_case(
+      "acknowledging 12 keeps the probe and test beside 1",
+      `Quick,
+      Replay.acknowledged,
+    ),
+    Alcotest.test_case(
+      "Probes and tests stay after an edit until the run sends its own",
+      `Slow,
+      Replay.first_stream,
     ),
     Alcotest.test_case(
       "f(1) stays until the function is available",

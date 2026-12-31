@@ -337,11 +337,12 @@ module Update = {
       }
       |> Updated.return_quiet
     | (StartStreamingEval, _) =>
+      /* An acknowledgement changes progress only. AwaitingWorkerAck has
+         already cleared the old stream. Keep the last samples and tests
+         until this run actually sends something. */
       {
         ...model,
         result: Calc.NewValue(ProgramResult.evaluating),
-        streaming_outbox: Calc.Calculated(Some(IncrEval.empty_outbox)),
-        streaming_state: Calc.Pending,
       }
       |> Updated.return_quiet
     | (MergeStreamingEval(stream), _) =>
