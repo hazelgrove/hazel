@@ -5479,6 +5479,88 @@ let temp_ids_tests = {
     "Typ.all_ids_temp",
     [
       test_case(
+        "A module name is still a module name after its id changes",
+        `Quick,
+        () => {
+          let p = MPat.to_pat(MPat.fresh(Var("m")));
+          let ty = Typ.fresh(Unknown(Hole(MultiHole([Pat(p)]))));
+          let marked = (t: Typ.t) =>
+            switch (t.term) {
+            | Unknown(Hole(MultiHole([Pat(p)]))) => MPat.names_module(p)
+            | _ => fail("lost pattern")
+            };
+          let temp = Typ.all_ids_temp(ty);
+          check(bool, "copy", true, marked(Exp.replace_all_ids_typ(ty)));
+          check(bool, "temporary", true, marked(temp));
+          check(bool, "restored", true, marked(Typ.replace_temp(temp)));
+          switch (
+            Typ.term_of(fst(Typ.uniquify_ids(Typ.fresh(Arrow(ty, ty)))))
+          ) {
+          | Arrow(a, b) =>
+            check(bool, "both occurrences", true, marked(a) && marked(b))
+          | _ => fail("lost arrow")
+          };
+        },
+      ),
+      test_case(
+        "A signature hole has one filling site through every change of id",
+        `Quick,
+        () => {
+          let item = Sig.fresh(EmptyHole);
+          let sig_ = Typ.fresh(Sig(Open([item])));
+          let check_site = (name, ~temp=false, ty: Typ.t) =>
+            switch (ty.term) {
+            | Sig(Open([hole])) =>
+              check(
+                bool,
+                name ++ " has temporary id",
+                temp,
+                IdTagged.is_temp(hole),
+              );
+              check(
+                bool,
+                name ++ " site",
+                true,
+                Option.equal(
+                  Id.equal,
+                  Some(Sig.rep_id(item)),
+                  IdTagged.place(hole),
+                ),
+              );
+              check(
+                bool,
+                name ++ " occurrence",
+                false,
+                List.mem(
+                  IdTagged.own_ids(IdTagged.ids(hole)),
+                  Sig.rep_id(item),
+                  ~equal=Id.equal,
+                ),
+              );
+              Sig.rep_id(hole);
+            | _ => fail("lost signature hole")
+            };
+          let temp = Typ.all_ids_temp(sig_);
+          ignore(check_site("temporary", ~temp=true, temp): Id.t);
+          let restored = Typ.replace_temp(temp);
+          let first = check_site("restored", restored);
+          let pair = Typ.fresh(Arrow(restored, restored));
+          switch (Typ.term_of(fst(Typ.uniquify_ids(pair)))) {
+          | Arrow(left, right) =>
+            let a = check_site("left", left);
+            let b = check_site("right", right);
+            check(bool, "distinct", false, Id.equal(a, b));
+            check(
+              bool,
+              "kept one",
+              true,
+              Id.equal(first, a) || Id.equal(first, b),
+            );
+          | _ => fail("lost arrow")
+          };
+        },
+      ),
+      test_case(
         "reaches modules, signatures and module patterns, as replace_temp does",
         `Quick,
         () => {

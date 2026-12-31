@@ -339,7 +339,9 @@ let shape_and_ids = term => {
       ]) =>
       List([kind, ...List.map(fields, ~f=erase)])
     | List([Atom("ids"), List([id, place])])
-        when Id.is_implicit(Id.t_of_sexp(id)) => {
+        when
+          Id.is_implicit(Id.t_of_sexp(id))
+          || Id.equal(Id.t_of_sexp(id), Id.invalid) => {
         if (Id.equal(Id.t_of_sexp(place), Id.invalid)
             || Id.is_implicit(Id.t_of_sexp(place))) {
           QCheck.Test.fail_report("invalid binding site");

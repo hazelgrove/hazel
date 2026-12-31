@@ -79,7 +79,7 @@ let temp: term => t = term => {
 
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
-let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
+let module_name_id = IdTagged.module_name_id;
 /* In a module parameter slot a name like X in (X : S) binds a module.
    The same token inside a value pattern such as Some(x) is a constructor. */
 let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
@@ -116,8 +116,28 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
    where the name was written. Only the occurrence owns a tile. */
 let is_marked = ids => List.mem(ids, module_name_id, ~equal=Id.equal);
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
-let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>
-  is_marked(ids) ? copy @ [module_name_id] : copy;
+let without_marker = ids =>
+  List.filter(ids, ~f=id => !Id.equal(id, module_name_id));
+let map_name = (f, p: TermBase.Pat.t): TermBase.Pat.t =>
+  if (names_module(p)) {
+    let copy: TermBase.Pat.t =
+      f({
+        ...p,
+        annotation: {
+          ...p.annotation,
+          ids: without_marker(p.annotation.ids),
+        },
+      });
+    {
+      ...copy,
+      annotation: {
+        ...copy.annotation,
+        ids: copy.annotation.ids @ [module_name_id],
+      },
+    };
+  } else {
+    f(p);
+  };
 
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */
@@ -132,10 +152,7 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
       term: Var(name),
       annotation: {
         ...p.annotation,
-        ids:
-          List.filter(IdTagged.ids(p), ~f=id =>
-            !Id.equal(id, module_name_id)
-          ),
+        ids: without_marker(IdTagged.ids(p)),
       },
     })
   | Asc(inner, typ) =>

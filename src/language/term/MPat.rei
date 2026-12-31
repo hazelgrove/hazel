@@ -25,5 +25,6 @@ let to_pat: t => TermBase.Pat.t;
 let names_module: TermBase.Pat.t => bool;
 /* Undo to_pat, recognizing also a capitalized name without a marker. */
 let of_pat: TermBase.Pat.t => option(t);
-/* Add the old name's marker, if any, to the ids of a copy. */
-let renamed_ids: (list(Id.t), list(Id.t)) => list(Id.t);
+/* Change the name while keeping any module marker out of the map. */
+let map_name:
+  (TermBase.Pat.t => TermBase.Pat.t, TermBase.Pat.t) => TermBase.Pat.t;

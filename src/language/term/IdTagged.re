@@ -125,7 +125,10 @@ module IdTag = {
   };
 
   let is_temp = ({ ids, _ }: t): bool =>
-    List.equal(Id.equal, ids, [Id.invalid]);
+    switch (ids) {
+    | [id, ..._] => Id.equal(id, Id.invalid)
+    | [] => false
+    };
 
   /* The name and application tiles of a constructor have ids of
      their own, but their masks live on the surrounding sum. */
@@ -150,7 +153,12 @@ module IdTag = {
 
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp = (tag: t): t =>
-    is_temp(tag) ? with_ids(tag, [Id.mk()]) : tag;
+    switch (tag.ids) {
+    | [id, ...rest] when Id.equal(id, Id.invalid) =>
+      let fresh = List.is_empty(rest) ? Id.mk() : Id.mk_implicit();
+      with_ids(tag, [fresh, ...rest]);
+    | _ => tag
+    };
 
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
@@ -390,19 +398,25 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+/* An inserted or temporary occurrence can also carry the original
+   source site. A signature hole needs it even in a temporary cast. */
+let has_no_tile = id => Id.is_implicit(id) || Id.equal(id, Id.invalid);
+
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
 let own_ids = (ids: list(Id.t)): list(Id.t) =>
   switch (ids) {
-  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | [id, _, ..._] when has_no_tile(id) => [id]
+  | [id, marker] when Id.equal(marker, module_name_id) => [id]
   | []
   | [_, ..._] => ids
   };
 
 let place_of_id = (id: Id.t): option(Id.t) =>
-  Option.some_if(!Id.equal(id, Id.invalid) && !Id.is_implicit(id), id);
+  Option.some_if(!has_no_tile(id), id);
 
 let place = ({ annotation: { ids, _ }, _ }: t('a)): option(Id.t) =>
   switch (ids) {
-  | [id, place, ..._] when Id.is_implicit(id) => place_of_id(place)
+  | [id, place, ..._] when has_no_tile(id) => place_of_id(place)
   | [id, ..._] => place_of_id(id)
   | [] => None
   };

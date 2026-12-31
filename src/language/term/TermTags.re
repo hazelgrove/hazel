@@ -61,17 +61,11 @@ let traversal =
       | None => [new_id(original.annotation)]
       | Some(place) => [Id.mk_implicit(), place]
       };
-    let ids = MPat.renamed_ids(IdTagged.ids(original), ids);
     continue({
       ...original,
       annotation: copy_tag(original.annotation, ids),
     });
   };
-  let fresh_pat = (continue, original: Pat.t) =>
-    switch (original.term) {
-    | Var(_) => at_place(continue, original)
-    | _ => Pat.keep_inserted_cast(~original, f(continue, original))
-    };
   let fresh_mpat = (continue, original: MPat.t) =>
     switch (original.term) {
     | Var(_) => at_place(continue, original)
@@ -82,8 +76,25 @@ let traversal =
     | ModVal(_) => at_place(continue, item)
     | _ => f(continue, item)
     };
-  let fresh_item = (continue, item: Sig.t) =>
-    Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
+  let f_sig = (continue, item: Sig.t) =>
+    if (!Sig.is_hole(item)) {
+      f(continue, item);
+    } else if (value) {
+      at_place(continue, item);
+    } else {
+      let copy: Sig.t = f(continue, item);
+      /* A cast can use a temporary type before its ids are replaced. */
+      switch (IdTagged.place(item)) {
+      | Some(site) when IdTagged.is_temp(copy) => {
+          ...copy,
+          annotation: {
+            ...copy.annotation,
+            ids: [Id.invalid, site],
+          },
+        }
+      | _ => copy
+      };
+    };
   /* A misplaced pattern and its theorem name share the same tiles. Keep
      that link when freshening each occurrence of the result. */
   let fresh_hyp = (continue, h: Hyp.t) => {
@@ -161,7 +172,7 @@ let traversal =
       ~f_tpat=?Some(f),
       ~f_rul=?Some(f),
       ~f_mod=?Some(value ? fresh_mod : f),
-      ~f_sig=?Some(value ? fresh_item : f),
+      ~f_sig=?Some(f_sig),
       ~f_mpat=?Some(value ? fresh_mpat : f),
       ~f_hyp=?Some(value ? fresh_hyp : f),
       ~f_label=?Some(f),
@@ -263,7 +274,10 @@ let traversal =
       switch (p.term) {
       | Tuple([Labeled(eq, _, _)]) => visit(continue, p, owns(p, eq))
       /* Only a singleton tuple can own its `=`. All forms are checked below. */
-      | _ => value ? fresh_pat(continue, p) : f(continue, p)
+      | Var(_) => MPat.map_name(value ? at_place(continue) : f(continue), p)
+      | _ =>
+        let copy = f(continue, p);
+        value ? Pat.keep_inserted_cast(~original=p, copy) : copy;
       };
     switch (p.term) {
     | Constructor(c, Some(Some(t))) => {

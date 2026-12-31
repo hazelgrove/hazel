@@ -73,10 +73,11 @@ let replace_temp = ty =>
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
   let replaced = ref(Id.Map.empty);
-  let distinct = id => {
+  let distinct = (~implicit=false, id) => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
-        let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        let fresh =
+          implicit || Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
         fresh;
       } else {
@@ -86,7 +87,17 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     distinct;
   };
   let change = (tag: IdTagged.IdTag.t) => {
-    let tag = IdTagged.IdTag.with_ids(tag, List.map(~f=distinct, tag.ids));
+    /* A remembered binding or hole site belongs to the source, even
+       when this occurrence needs a new id. */
+    let ids =
+      switch (IdTagged.own_ids(tag.ids), tag.ids) {
+      | ([id], [_, ...rest]) when !List.is_empty(rest) => [
+          distinct(~implicit=Id.equal(id, Id.invalid), id),
+          ...rest,
+        ]
+      | _ => List.map(~f=distinct, tag.ids)
+      };
+    let tag = IdTagged.IdTag.with_ids(tag, ids);
     /* The prefixes name pieces separate from the tile. */
     switch (tag.incomplete) {
     | [] => tag
