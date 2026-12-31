@@ -31,13 +31,13 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
    spliced over at all — replacing its pieces would drop their unselected
    characters — so it counts as a merge; Perform's Paste splits such a
    selection off (normalize_char_selection) before any path runs. */
-let boundary_merges = (text: string, z: Zipper.t): bool =>
-  if (Zipper.has_char_selection(z)) {
-    true;
-  } else if (String.is_empty(text)) {
-    false;
-  } else {
+let boundary_merges = (text: string, z: Zipper.t): bool => {
+  switch (Token.to_list(text)) {
+  | _ when Zipper.has_char_selection(z) => true
+  | [] => false
+  | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
+    let last_char = List.last_exn(chars);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
     let z =
@@ -49,22 +49,17 @@ let boundary_merges = (text: string, z: Zipper.t): bool =>
           ),
         z,
       );
-    /* Only the two ends matter. In an empty context a long paste
-       needs no graphemes here, and elsewhere no copy as a list. */
-    switch (Zipper.neighbor_tokens(z)) {
-    | (None, None) => false
-    | (left, right) =>
-      let chars = Util.Unicode.to_array(text);
-      Option.exists(left, ~f=t =>
-        Form.is_potential_token(Token.append(t, chars[0]))
-      )
-      || Option.exists(right, ~f=t =>
-           Form.is_potential_token(
-             Token.append(chars[Array.length(chars) - 1], t),
-           )
-         );
-    };
+    let left =
+      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+        Form.is_potential_token(Token.append(t, first_char))
+      );
+    let right =
+      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+        Form.is_potential_token(Token.append(last_char, t))
+      );
+    left || right;
   };
+};
 
 /* The operand that would fill a hole, were [seg] typed there: the first one,
    as typing an operator, or the minus in `- 1`, leaves a probed hole. */
