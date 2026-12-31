@@ -752,13 +752,18 @@ stops after 1,000 heads of growing definitions (`Compare.max_heads`). Then it ha
 found neither that the two are the same nor that they differ, and the error says
 so. Issue #3384 says why there is no simple way to decide this.
 
+Finitely many pairs can still be too many. Two definitions of seven parameters that
+call themselves with these in other orders can come up in millions of pairs. So a
+comparison also stops after 40,000 uses of definitions that it has met before
+(`Compare.max_uses_again`), which takes about a second.
+
 Two consistent types can also be too much to write down together. If
 `F(a, b, c, d, e)` calls itself with its parameters in two other orders, and a
 second definition does so in others, with a `?` where the first has a type, their
 meet is a third definition, and it has to be made for each order again beside
 every other. So the meet stops too, after 50 uses of two definitions inside a use
-of the same two at other arguments (`Typ.max_orders`). Two orders of three or
-four parameters are decided, and those of five are not. The types are then not
+of the same two at other arguments (`Typ.max_orders`). Two orders of three
+parameters are decided, of four it depends on the orders, and those of five are not. The types are then not
 taken as consistent, with the same error. What is neither a comparison nor a meet
 has no limit: it goes into each definition that grows once.
 
