@@ -327,15 +327,15 @@ let probe_cycles = () => {
   List.iter(
     ["1.^^probe(a+b)"]
     @ QuickAndSlow.in_full_run([
-      "^^probe(1)",
-      "^^probe(1) + ^^fold(2)",
-      "(^^probe(1))",
-      "1.^^probe(a+)",
-      "^^probe(a+1)...2",
-      "^^probe(1).x",
-      "^^probe(1)x",
-      "^^fold(1) + ^^probe(2)",
-    ]),
+        "^^probe(1)",
+        "^^probe(1) + ^^fold(2)",
+        "(^^probe(1))",
+        "1.^^probe(a+)",
+        "^^probe(a+1)...2",
+        "^^probe(1).x",
+        "^^probe(1)x",
+        "^^fold(1) + ^^probe(2)",
+      ]),
     ~f=text => {
       let rec cycle = (n, z) => {
         same(text, z);
@@ -406,7 +406,7 @@ let trigger_caret = () =>
   List.iter(["^^probe", "^^fold", "^^statics"], ~f=name =>
     List.iter(["(1)", "(12345)"], ~f=arg =>
       List.iter(
-        [1, 2, 4, Token.length(name)],
+        [1, Token.length(name)] @ QuickAndSlow.in_full_run([2, 4]),
         ~f=i => {
           let (first, rest) = Token.split_nth(name, i);
           let z = at("#" ++ rest ++ arg ++ "#", 0, 1);
@@ -1335,17 +1335,21 @@ let tests = (
       same(text ++ " ", perform(z, [Move(End), Insert(" ")]));
       same("#c#" ++ text, perform(z, [Move(Start), ...type_keys("#c#")]));
     }),
-    test_case("uncomment a long word following a probe", `Slow, () => {
-      /* Also run with the default JS stack, as in the editor. */
-      let text = "^^probe(1)" ++ String.make(4096, 'x');
-      let z = perform(load("#" ++ text ++ "#"), [ToggleLineComment]);
-      check(string, "both operands", text, source(z));
-    }),
+    test_case(
+      "uncomment a long word following a probe",
+      `Slow,
+      () => {
+        /* Also run with the default JS stack, as in the editor. */
+        let text = "^^probe(1)" ++ String.make(4096, 'x');
+        let z = perform(load("#" ++ text ++ "#"), [ToggleLineComment]);
+        check(string, "both operands", text, source(z));
+      },
+    ),
     run("a comment covering a probe on an unfinished sum", () =>
       comment_at_probe("1", "", "a", "+", "", "c")
     ),
   ]
-  @ law(~quick=2, "Editing a comment keeps the gap at a probe", by_probe)
+  @ law(~quick=1, "Editing a comment keeps the gap at a probe", by_probe)
   @ law("Loading and paste continue an open comment", pastes)
   @ law("A paste into a string is what its characters give", in_literal)
   @ law("A probe is copied or quoted whole or not at all", parts_of_probed)

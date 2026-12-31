@@ -78,7 +78,14 @@ let of_segment =
 
 /* What is selected of [printed], and all that [printed] is printed as. */
 let selected_text =
-    (~holes=?, ~concave_holes=?, ~refractors, ~printed=?, ~after_wrapping=Fn.id, z: Zipper.t) => {
+    (
+      ~holes=?,
+      ~concave_holes=?,
+      ~refractors,
+      ~printed=?,
+      ~after_wrapping=Fn.id,
+      z: Zipper.t,
+    ) => {
   let content = z.selection.content;
   let (left, right) = Zipper.char_selection_offsets(z);
   let cut =
@@ -92,10 +99,15 @@ let selected_text =
       ~holes?,
       ~concave_holes?,
       ~refractors,
-      ~refractor_seg_to_seg=(manuals, seg) => {
-        let (remaining, written) = Triggers.refractor_seg_to_seg_uncut(~cut, manuals, seg);
-        (remaining, List.is_empty(manuals) ? written : after_wrapping(written));
-      },
+      ~refractor_seg_to_seg=
+        (manuals, seg) => {
+          let (remaining, written) =
+            Triggers.refractor_seg_to_seg_uncut(~cut, manuals, seg);
+          (
+            remaining,
+            List.is_empty(manuals) ? written : after_wrapping(written),
+          );
+        },
       Option.value(printed, ~default=content),
     );
   (Zipper.trim_selected_text(~printed?, z, full), full);

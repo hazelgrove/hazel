@@ -787,7 +787,13 @@ let quote_selection = (delim: string, z: t) => {
   let (refractors, z) =
     comment ? Zipper.take_manuals(z.selection.content, z) : ([], z);
   let (text, _) =
-    Printer.selected_text(~holes=hole, ~concave_holes=hole, ~refractors, ~after_wrapping=comment_calls, z);
+    Printer.selected_text(
+      ~holes=hole,
+      ~concave_holes=hole,
+      ~refractors,
+      ~after_wrapping=comment_calls,
+      z,
+    );
   (text, z);
 };
 
