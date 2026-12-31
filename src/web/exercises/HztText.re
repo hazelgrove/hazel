@@ -177,7 +177,8 @@ let settings = (~rel, ~keys, ~switches=[], s) =>
                tok,
                "",
              )
-           | _ =>
+           | Some(_)
+           | None =>
              error(
                rel,
                line,
