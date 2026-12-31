@@ -345,6 +345,8 @@ let tests = (
         [
           ("^^probe(1, 2)", "^^probe(1, 2)"),
           ("^^probe(1,2) ", "^^probe(1,2) "),
+          ("^^probe(1,2)\t", "^^probe(1,2) "),
+          ("^^probe(1,2)\t#c#", "^^probe(1,2) #c#"),
           (" #c# ^^probe(1,2)", " #c# ^^probe(1,2)"),
           ("^^probe(1,2)#c#", "^^probe(1,2)#c#"),
           ("^^probe(1,2)#c#+3", "^^probe((1,2))#c#+3"),
