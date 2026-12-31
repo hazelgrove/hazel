@@ -389,8 +389,6 @@ let step_into = (p: path, step, ~about, typ) => {
   about,
   base:
     switch (step) {
-    /* With no [This] to resolve, keep the immediate parent for tuples. */
-    | Field(_) when Known.is_nothing(about) => Some(p)
     | Field(_) => Some(Option.value(p.base, ~default=p))
     | Argument(_)
     | Types(_) => None
@@ -960,98 +958,37 @@ and member = (s, { env, _ } as c: closure, p: path, name): outcome => {
     }
   };
 }
-/* Two selections can spell their common parent separately, as in
-   (p.a.c,p.a.d) or (g(1).c,g(1).d). A shared tail needs no walk. */
-and same_parent = (p: path, root, steps) => {
-  let same = (p, q: path) => same_parent(p, q.root, q.steps);
-  let same_entry = (e, f) =>
-    Option.value(TupleEntry.labels_agree(e, f), ~default=false)
-    && same(TupleEntry.value(e), TupleEntry.value(f));
-  let same_root =
-    phys_equal(p.root, root)
-    || (
-      switch (p.root, root) {
-      | (Literal(a), Literal(b)) => Atom.equal(a, b)
-      | (Tuple(es), Tuple(fs)) => List.equal(same_entry, es, fs)
-      | _ => false
-      }
-    );
-  let same_type = (a, b) =>
-    phys_equal(a, b)
-    || (
-      switch (a, b) {
-      | (Closure(x), Closure(y)) =>
-        phys_equal(x.env, y.env)
-        && Equality.syntactic.typ(x.part.typ, y.part.typ)
-      | _ => false
-      }
-    );
-  let step = (a, b) =>
-    switch (a, b) {
-    | (Field(l), Field(r)) => String.equal(l, r)
-    | (Argument(x), Argument(y)) => same(x, y)
-    | (Types(xs), Types(ys)) => List.equal(same_type, xs, ys)
-    | _ => false
-    };
-  same_root
-  && (phys_equal(p.steps, steps) || List.equal(step, p.steps, steps));
-}
-and unit_type = head =>
-  switch (head) {
-  | Prod({ entries, _ }) => List.is_empty(Lazy.force(entries))
-  | _ => false
-  }
-/* Fold only all projections of one tuple, in order, from the inside out. */
-and tuple_argument = (s, entries: list(TupleEntry.t(path))) => {
-  let from = (p, { value, _ }: Part.entry(value), e) =>
-    Option.value(TupleEntry.labels_agree(value, e), ~default=false)
-    && (
-      switch (TupleEntry.value(e), TupleEntry.known_label_name(value)) {
-      | ({ root, steps: [Field(l), ...rest], _ }, Some(name)) =>
-        String.equal(l, name) && same_parent(p, root, rest)
-      | ({ root: Tuple([]), steps: [], _ }, _) =>
-        unit_type(head_of(s, TupleEntry.value(value)))
-      | _ => false
-      }
-    );
-  let complete = p =>
-    switch (type_at(s, p)) {
-    | Some(Prod({ entries: fields, _ })) =>
-      List.length(Lazy.force(fields)) == List.length(entries)
-      && List.for_all2_exn(Lazy.force(fields), entries, ~f=from(p))
-    | _ => false
-    };
-  switch (List.find_map(entries, ~f=e => TupleEntry.value(e).base)) {
-  | Some(p) when complete(p) => p
-  | _ when List.exists(entries, ~f=TupleEntry.label_unknown) =>
-    at_root(Unfinished(Internal), lazy(None))
-  | _ =>
+/* In argument position a product is a tree of paths. It has no selections
+   or steps of its own. A label still to be filled makes the call open. */
+and tuple_argument = (entries: list(TupleEntry.t(path))) =>
+  if (List.exists(entries, ~f=TupleEntry.label_unknown)) {
+    at_root(Unfinished(Internal), lazy(None));
+  } else {
     let in_scope =
       List.for_all(entries, ~f=e => TupleEntry.value(e).in_scope);
     at_root(~in_scope, Tuple(entries), lazy(None));
-  };
-}
-/* Follow known entries, never expand a tuple parameter from its type. */
+  }
+/* Only a tuple with known entries supplies their paths here. Compare
+   asks about projections when it meets a written tuple and a name. */
 and as_argument = (s, p: path) =>
-  switch (p.root, type_at(s, p), p.about.parts) {
-  | (Unfinished(_), _, _) => p
-  | (_, Some(t), _) when unit_type(t) => {
-      ...tuple_argument(s, []),
-      base: p.base,
-      called: p.called,
+  switch (p.about.parts) {
+  | Entries(parts) =>
+    switch (type_at(s, p)) {
+    | Some(Prod({ entries, _ })) =>
+      let leaf = x =>
+        Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+      let project = name => field(s, p, name);
+      switch (
+        arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, parts)
+      ) {
+      | Some(tuple) => {
+          ...tuple,
+          called: p.called,
+        }
+      | None => p
+      };
+    | _ => p
     }
-  | (_, Some(Prod({ entries, _ })), Entries(parts)) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-    let project = name => field(s, p, name);
-    let tuple = tuple_argument(s);
-    switch (arguments(s, ~leaf, ~tuple, ~project, entries, parts)) {
-    | Some(tuple) => {
-        ...tuple,
-        called: p.called,
-      }
-    | None => p
-    };
   | _ => p
   }
 and arguments
@@ -1134,8 +1071,7 @@ and path = (s, p: Part.path, env: env): path => {
         typ: known(signature),
         called: View_of(p.called, signature),
       };
-    | Tuple(es) =>
-      tuple_argument(s, List.map(es, ~f=TupleEntry.map(argument)))
+    | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
     | Call(f, x) =>
       let f = read(f);
       let typ =

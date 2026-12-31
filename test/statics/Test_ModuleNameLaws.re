@@ -4352,32 +4352,34 @@ module Abstract = {
       | Match => ("g:poly t -> Int -> P", "g@<Int>(1)", "g@<Bool>(1)")
       | _ => ("p:P,q:P", "p", "q")
       };
+    let alias = Poly.equal(e.d.alias, Match);
+    let same = alias ? "g@<I>(1)" : p;
     let (deep, empty) = e.table;
     let inner = "(c=Int,d=Int)";
     let ty = deep ? fmt("(a=%s,b=Int)", inner) : inner;
     let (other, b) =
       e.d.other_first
-        ? ("P", p ++ ".b")
-        : empty ? ("()", "()") : ("(k=Int)", fmt("(k=%s.b.k)", p));
+        ? ("P", p ++ ".b") : empty ? ("()", "()") : ("(k=())", "(k=())");
     let pre =
-      fmt(
-        "type P=(a=%s,b=%s) in fun (f:%s -> {type T;let x:T},%s) -> ",
-        ty,
-        other,
-        e.d.int_ ? "(P,Int)" : "P",
-        args,
-      );
+      (alias ? "type I=Int in " : "")
+      ++ fmt(
+           "type P=(a=%s,b=%s) in fun (f:%s -> {type T;let x:T},%s) -> ",
+           ty,
+           other,
+           e.d.int_ ? "(P,Int)" : "P",
+           args,
+         );
     let at = x => x ++ (deep ? ".a.a." : ".a.");
     let rebuild = (x, l, r) => {
       let last = pair("c", "d", at(x) ++ l, at(p) ++ r);
       call(nest(deep ? nest(last, p ++ ".a.b") : last, b));
     };
-    let mixed = call(nest(p ++ ".a", p ++ ".b"));
+    let mixed = call(nest(same ++ ".a", p ++ ".b"));
     (
       pre,
       call(p),
       mixed,
-      rebuild(p, "c", "d"),
+      rebuild(same, "c", "d"),
       rebuild(p, "d", "c"),
       rebuild(q, "c", "d"),
     );
@@ -4395,6 +4397,28 @@ module Abstract = {
     List.iter([swapped, changed], ~f=other =>
       read_mismatch(p ++ ".T", pre ++ fmt("let _:%s.T=%s.x in 0", other, p))
     );
+
+  /* Any name or spelling of a tuple of units supplies its only value. */
+  let only_argument = e => {
+    let unit = e.d.shadow ? "(k=())" : "((),())";
+    let pre =
+      fmt(
+        "type U=%s in type P=(a=U,b=%s) in fun (f:(P,Int) -> {type T;let x:T},p:P,q:P,x:Int,y:Int) -> ",
+        unit,
+        e.d.int_ ? "U" : "()",
+      );
+    let arg = fmt("(a=%s,b=%s)", unit, e.d.int_ ? "q.b" : "()");
+    ignore(
+      clean(
+        pre
+        ++ fmt(
+             "let _:f(p,x).T=f(q,x).x in let _:f(q,x).T=f(%s,x).x in 0",
+             arg,
+           ),
+      ),
+    );
+    read_mismatch("f(p,x).T", pre ++ "let _:f(q,y).T=f(p,x).x in 0");
+  };
 
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
@@ -4671,6 +4695,12 @@ module Abstract = {
         same_projections(calls);
         different_projections(calls);
       },
+    );
+  let only_tuple_law =
+    law(
+      ~count=24,
+      "tuples made only of empty tuples have one value",
+      only_argument,
     );
   let nested_law =
     law(
@@ -5257,6 +5287,7 @@ let tests = {
         calls,
         parameter_groups,
         tuple_law,
+        only_tuple_law,
         nested_law,
         constant_law,
         short_visible_law,
