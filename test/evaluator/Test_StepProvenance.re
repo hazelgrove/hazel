@@ -17,7 +17,7 @@ let is_proper = (k: step_kind): bool =>
 
 let may_delegate = (k: step_kind): bool =>
   switch (provenance_of_kind(k)) {
-  | Administrative({may_delegate}) => may_delegate
+  | Administrative({ may_delegate }) => may_delegate
   | Proper => false
   };
 
@@ -30,17 +30,18 @@ let tests = (
           k =>
             check(bool, show_step_kind(k) ++ " proper", true, is_proper(k)),
         [
-          FunAp,
+          FunAp(["x"]),
           DeferredAp,
-          TypFunAp,
+          TypFunAp(["a"]),
           BuiltinAp("string_length"),
-          LetBind("x"),
-          CaseApply,
+          LetBind(["x"]),
+          TheoremBind(["p"]),
+          CaseApply([]),
           Conditional(true),
           BinOp(Operators.Int(Operators.Plus)),
           Seq,
           VarLookup,
-          FixUnwrap,
+          FixUnwrap(["f"]),
         ],
       )
     }),
@@ -69,6 +70,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),
@@ -85,7 +87,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp],
         );
         /* The delegating class is exactly the ascription family: any rule
          * that starts rebuilding redexes under preserved ids outside it
@@ -97,14 +99,14 @@ let tests = (
           List.exists(
             ~f=may_delegate,
             [
-              FunAp,
+              FunAp(["x"]),
               DeferredAp,
               WrapClosure,
               FixClosure,
-              FixUnwrap,
+              FixUnwrap(["f"]),
               CompleteClosure,
               RemoveParens,
-              CaseApply,
+              CaseApply([]),
               VarLookup,
             ],
           ),
