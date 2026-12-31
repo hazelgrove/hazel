@@ -843,15 +843,6 @@ let decide =
   let message_single = (e: ExplainThisForm.Simple.t) =>
     get_message(ExplainThisForm.Simple.to_group(e));
 
-  /* Is the user looking at the group's most specific form, or has it been
-     expanded down to a more general one? `forms` is ordered most-specific-first,
-     so no call site has to name the specific form's id to ask. */
-  let at_specific_level = (group: ExplainThisForm.group) =>
-    switch (group.forms) {
-    | [specific, ..._] => get_specificity_level(group) == Some(specific.id)
-    | [] => true
-    };
-
   /* Every form but the least specific one is built for this exact term, so it
      supplies its own colorings and explanation. The least specific form is
      shared across a whole family of groups — one `function_exp` backs all 19
@@ -1223,111 +1214,73 @@ let decide =
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
-        let basic = group =>
-          get_message(
-            ~colorings=LetExp.let_base_exp_coloring_ids(~pat_id, ~def_id),
-            ~explanation=LetExp.let_base_exp_explanation(~def_id, ~pat_id),
-            group,
-          );
+        /* Every level, including the base form, is built with this let's
+           own ids. Select the filled form directly. */
         switch (pat.term) {
         /* TODO The coloring for the syntactic form is sometimes wrong when
            switching between forms and specificity levels... maybe a Safari
            issue... */
         | EmptyHole =>
-          leveled(~fallback=basic, LetExp.lets_emptyhole(~def_id, ~pat_id))
+          get_message(LetExp.lets_emptyhole(~def_id, ~pat_id, ~body_id))
         | MultiHole(_)
         | Invalid(_)
         | LabelLit(_) =>
-          leveled(~fallback=basic, LetExp.lets_multihole(~def_id, ~pat_id))
-        | Wild =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_wild(~def_id, ~pat_id, ~body_id),
-          )
+          get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
+        | Wild => get_message(LetExp.lets_wild(~def_id, ~pat_id, ~body_id))
         | Atom(Int(i) | Nat(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id),
-          )
+          get_message(LetExp.lets_int(~def_id, ~pat_id, ~i, ~body_id))
         | Atom(SInt(i)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
-          )
+          get_message(LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id))
         | Atom(Float(f)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id),
-          )
+          get_message(LetExp.lets_float(~def_id, ~pat_id, ~f, ~body_id))
         | Atom(Bool(b)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id),
-          )
+          get_message(LetExp.lets_bool(~def_id, ~pat_id, ~b, ~body_id))
         | Atom(String(s)) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id),
-          )
+          get_message(LetExp.lets_str(~def_id, ~pat_id, ~s, ~body_id))
         | Tuple([]) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_triv(~def_id, ~pat_id, ~body_id),
-          )
+          get_message(LetExp.lets_triv(~def_id, ~pat_id, ~body_id))
         | ListLit(elements) =>
           List.is_empty(elements)
-            ? leveled(
-                ~fallback=basic,
-                LetExp.lets_listnil(~def_id, ~pat_id, ~body_id),
-              )
-            : leveled(
-                ~fallback=basic,
+            ? get_message(LetExp.lets_listnil(~def_id, ~pat_id, ~body_id))
+            : get_message(
                 LetExp.lets_listlit(
                   ~def_id,
                   ~pat_id,
                   ~n=List.length(elements),
+                  ~body_id,
                 ),
               )
         | Cons(hd, tl) =>
           let hd_id = IdTagged.rep_id(hd);
           let tl_id = IdTagged.rep_id(tl);
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id),
+          get_message(
+            LetExp.lets_cons(~def_id, ~hd_id, ~tl_id, ~pat_id, ~body_id),
           );
         | Var(var) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id),
-          )
+          get_message(LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id))
         | Tuple(entries) =>
           let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
-          /* The middle level describes the tuple generically, so unlike the
-             other fallbacks it substitutes its own explanation. */
-          let tuple_level = group =>
-            get_message(
-              ~colorings=LetExp.let_tuple_exp_coloring_ids(~pat_id, ~def_id),
-              ~explanation=
-                LetExp.let_tuple_exp_explanation(~def_id, ~pat_id, ~n),
-              group,
-            );
-
           switch (n) {
           | 2 =>
             let pat1_id = nth_rep_id(elements, 0);
             let pat2_id = nth_rep_id(elements, 1);
-            leveled(
-              ~fallback=basic,
-              LetExp.lets_tuple2(~def_id, ~pat1_id, ~pat2_id, ~pat_id, ~n),
+            get_message(
+              LetExp.lets_tuple2(
+                ~def_id,
+                ~pat1_id,
+                ~pat2_id,
+                ~pat_id,
+                ~n,
+                ~body_id,
+              ),
             );
           | 3 =>
             let pat1_id = nth_rep_id(elements, 0);
             let pat2_id = nth_rep_id(elements, 1);
             let pat3_id = nth_rep_id(elements, 2);
             // TODO Syntactic form can go off page - so can examples - but can scroll, just can't see bottom scroll bar
-            leveled(
-              ~fallback=basic,
+            get_message(
               LetExp.lets_tuple3(
                 ~def_id,
                 ~pat1_id,
@@ -1335,11 +1288,12 @@ let decide =
                 ~pat3_id,
                 ~pat_id,
                 ~n,
+                ~body_id,
               ),
             );
           | _ =>
-            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n);
-            at_specific_level(group) ? tuple_level(group) : basic(group);
+            let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n, ~body_id);
+            get_message(group);
           };
         | Ap(x, arg) =>
           let x_id = IdTagged.rep_id(x);
@@ -1347,28 +1301,46 @@ let decide =
           let lets_ap =
             switch (Pat.ctr_name(x), curried_spine(pat)) {
             | (Some(_), _) =>
-              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id)
+              LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
             | (None, Some((head, args))) =>
               LetExp.lets_curried_funap(
                 ~def_id,
-                ~x_id=IdTagged.rep_id(head),
+                ~x_id=Pat.rep_id(SugaredLet.binder(head)),
                 ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
                 ~pat_id,
+                ~body_id,
               )
             | (None, None) =>
-              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
+              LetExp.lets_funap(
+                ~def_id,
+                ~x_id=Pat.rep_id(SugaredLet.binder(x)),
+                ~arg_id,
+                ~pat_id,
+                ~body_id,
+              )
             };
-          leveled(~fallback=basic, lets_ap);
+          get_message(lets_ap);
         | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
-          leveled(
-            ~fallback=basic,
-            LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
-          )
+          get_message(LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id))
+        | TypeParams(_) =>
+          switch (SugaredLet.detect(pat)) {
+          | Some((head, _, _)) =>
+            get_message(
+              LetExp.lets_type_params(
+                ~def_id,
+                ~pat_id,
+                ~x_id=Pat.rep_id(head),
+                ~body_id,
+              ),
+            )
+          | None =>
+            get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
+          }
+        | Qualified(_) =>
+          get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
         | Parens(_)
         | Projector(_)
-        | Qualified(_)
-        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | Theorem(name, thm, body) =>

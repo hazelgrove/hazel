@@ -209,6 +209,24 @@ let corpus = [
   ("let-var", "let x = 1 in x"),
   ("let-tuple2", "let (a, b) = (1, 2) in a"),
   ("let-cons", "let h::t = [1] in h"),
+  ("let-wild", "let _ = 1 in 2"),
+  ("let-tuple3", "let (a, b, c) = (1, 2, 3) in a"),
+  ("let-tuple4", "let (a, b, c, d) = (1, 2, 3, 4) in a"),
+  ("let-listlit", "let [a, b] = [1, 2] in a"),
+  ("let-conap", "type T = None + Some(Int) in let Some(a) = Some(2) in a"),
+  ("let-curried-ap", "let add(x)(y) = x + y in add(3)(4)"),
+  /* Patterns that bind nothing: holes, literals, `()`, `[]` and nullary
+     constructors. Each has its own let group, and each of those must still link
+     the body at every level. */
+  ("let-emptyhole", "let ? = 1 in 2"),
+  ("let-multihole", "let 1 2 = 1 in 2"),
+  ("let-int", "let 1 = 1 in 2"),
+  ("let-float", "let 1.5 = 1.5 in 2"),
+  ("let-bool", "let true = true in 2"),
+  ("let-string", "let \"a\" = \"a\" in 2"),
+  ("let-triv", "let () = () in 2"),
+  ("let-listnil", "let [] = [] in 2"),
+  ("let-ctr", "type T = A + B in let A = A in 2"),
   ("binop-plus", "1 + 2"),
   ("ascription", "1 : Int"),
   ("if", "if true then 1 else 2"),
@@ -352,7 +370,7 @@ fun _ -> 3 => (FunctionExp Wild) colorings=[3]|},
   (
     "let-var",
     {|1 => IntExp colorings=[]
-let x = 1 in x => (LetExp Base) colorings=[1,x]
+let x = 1 in x => (LetExp Base) colorings=[1,x,x]
 let x = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
@@ -368,9 +386,9 @@ x => VarPat colorings=[]|},
 a => VarExp colorings=[]
 a => VarPat colorings=[]
 b => VarPat colorings=[]
-let (a, b) = (1, 2) in a => (LetExp Base) colorings=[(1, 2),(a, b)]
-let (a, b) = (1, 2) in a => (LetExp Tuple) colorings=[(1, 2),(a, b)]
-let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,b]|},
+let (a, b) = (1, 2) in a => (LetExp Base) colorings=[(1, 2),(a, b),a]
+let (a, b) = (1, 2) in a => (LetExp Tuple) colorings=[(1, 2),(a, b),a]
+let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,a,b]|},
   ),
   (
     "let-cons",
@@ -379,9 +397,181 @@ let (a, b) = (1, 2) in a => (LetExp Tuple2) colorings=[(1, 2),a,b]|},
 h => VarExp colorings=[]
 h => VarPat colorings=[]
 h:: t => ConsPat colorings=[h,t]
-let h:: t = [1] in h => (LetExp Base) colorings=[[1],h:: t]
-let h:: t = [1] in h => (LetExp ListCons) colorings=[[1],h,t]
+let h:: t = [1] in h => (LetExp Base) colorings=[[1],h,h:: t]
+let h:: t = [1] in h => (LetExp ListCons) colorings=[[1],h,h,t]
 t => VarPat colorings=[]|},
+  ),
+  (
+    "let-wild",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+_ => WildPat colorings=[]
+let _ = 1 in 2 => (LetExp Base) colorings=[1,2,_]
+let _ = 1 in 2 => (LetExp Wild) colorings=[1,2]|},
+  ),
+  (
+    "let-tuple3",
+    {|(1, 2, 3) => Tuple3Exp colorings=[1,2,3]
+(1, 2, 3) => TupleExp colorings=[]
+(a, b, c) => Tuple3Pat colorings=[a,b,c]
+(a, b, c) => TuplePat colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Base) colorings=[(1, 2, 3),(a, b, c),a]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Tuple) colorings=[(1, 2, 3),(a, b, c),a]
+let (a, b, c) = (1, 2, 3) in a => (LetExp Tuple3) colorings=[(1, 2, 3),a,a,b,c]|},
+  ),
+  (
+    "let-tuple4",
+    {|(1, 2, 3, 4) => TupleExp colorings=[]
+(a, b, c, d) => TuplePat colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+4 => IntExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+d => VarPat colorings=[]
+let (a, b, c, d) = (1, 2, 3, 4) in a => (LetExp Base) colorings=[(1, 2, 3, 4),(a, b, c, d),a]
+let (a, b, c, d) = (1, 2, 3, 4) in a => (LetExp Tuple) colorings=[(1, 2, 3, 4),(a, b, c, d),a]|},
+  ),
+  (
+    "let-listlit",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+[1, 2] => ListExp colorings=[]
+[a, b] => ListLitPat colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+let [a, b] = [1, 2] in a => (LetExp Base) colorings=[[1, 2],[a, b],a]
+let [a, b] = [1, 2] in a => (LetExp ListLit) colorings=[[1, 2],[a, b],a]|},
+  ),
+  (
+    "let-conap",
+    {|2 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+None + Some(Int) => LabelledSumTyp colorings=[]
+None => SumTypNullaryConstructorDef colorings=[]
+Some => CtrExp colorings=[]
+Some => CtrPat colorings=[]
+Some => SumTypNullaryConstructorDef colorings=[]
+Some(2) => ConApExp colorings=[2,Some]
+Some(a) => ApConsPat colorings=[Some,a]
+T => VarTPat colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+let Some(a) = Some(2) in a => (LetExp ApCons) colorings=[Some,Some(2),a,a]
+let Some(a) = Some(2) in a => (LetExp Base) colorings=[Some(2),Some(a),a]
+type T = None + Some(Int) in let Some(a) = Some(2) in a => TyAliasExp colorings=[None + Some(Int),T]|},
+  ),
+  (
+    "let-curried-ap",
+    {|3 => IntExp colorings=[]
+4 => IntExp colorings=[]
+add => VarExp colorings=[]
+add => VarPat colorings=[]
+add(3) => FunApExp colorings=[3,add]
+add(3)(4) => FunApExp colorings=[4,add(3)]
+add(x) => ApFuncPat colorings=[add,x]
+add(x)(y) => ApFuncPat colorings=[add,x,y]
+fun x -> fun y -> x + y => (FunctionExp Base) colorings=[fun y -> x + y,x]
+fun x -> fun y -> x + y => (FunctionExp Var) colorings=[fun y -> x + y,x]
+fun y -> x + y => (FunctionExp Base) colorings=[x + y,y]
+fun y -> x + y => (FunctionExp Var) colorings=[x + y,y]
+let add(x)(y) = x + y in add(3)(4) => (LetExp ApFunc) colorings=[add,add(3)(4),x,x + y,y]
+let add(x)(y) = x + y in add(3)(4) => (LetExp Base) colorings=[add(3)(4),add(x)(y),x + y]
+x + y => (BinOpExp (Int Plus)) colorings=[x,y]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]|},
+  ),
+  (
+    "let-emptyhole",
+    {|1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+? => EmptyHolePat colorings=[]
+let ? = 1 in 2 => (LetExp Base) colorings=[1,2,?]
+let ? = 1 in 2 => (LetExp EmptyHole) colorings=[1,2,?]|},
+  ),
+  (
+    "let-multihole",
+    {|1  2 => MultiHolePat colorings=[]
+1 => IntExp colorings=[]
+1 => IntPat colorings=[]
+2 => IntExp colorings=[]
+2 => IntPat colorings=[]
+let 1  2 = 1 in 2 => (LetExp Base) colorings=[1,1  2,2]
+let 1  2 = 1 in 2 => (LetExp MultiHole) colorings=[1,1  2,2]|},
+  ),
+  (
+    "let-int",
+    {|1 => IntExp colorings=[]
+1 => IntPat colorings=[]
+2 => IntExp colorings=[]
+let 1 = 1 in 2 => (LetExp Base) colorings=[1,1,2]
+let 1 = 1 in 2 => (LetExp Int) colorings=[1,1,2]|},
+  ),
+  (
+    "let-float",
+    {|1.5 => FloatExp colorings=[]
+1.5 => FloatPat colorings=[]
+2 => IntExp colorings=[]
+let 1.5 = 1.5 in 2 => (LetExp Base) colorings=[1.5,1.5,2]
+let 1.5 = 1.5 in 2 => (LetExp Float) colorings=[1.5,1.5,2]|},
+  ),
+  (
+    "let-bool",
+    {|2 => IntExp colorings=[]
+let true = true in 2 => (LetExp Base) colorings=[2,true,true]
+let true = true in 2 => (LetExp Bool) colorings=[2,true,true]
+true => BoolExp colorings=[]
+true => BoolPat colorings=[]|},
+  ),
+  (
+    "let-string",
+    {|"a" => StrPat colorings=[]
+"a" => StringExp colorings=[]
+2 => IntExp colorings=[]
+let "a" = "a" in 2 => (LetExp Base) colorings=["a","a",2]
+let "a" = "a" in 2 => (LetExp String) colorings=["a","a",2]|},
+  ),
+  (
+    "let-triv",
+    {|() => TrivExp colorings=[]
+() => TrivPat colorings=[]
+2 => IntExp colorings=[]
+let () = () in 2 => (LetExp Base) colorings=[(),(),2]
+let () = () in 2 => (LetExp Triv) colorings=[(),(),2]|},
+  ),
+  (
+    "let-listnil",
+    {|2 => IntExp colorings=[]
+[] => ListExp colorings=[]
+[] => ListNilPat colorings=[]
+let [] = [] in 2 => (LetExp Base) colorings=[2,[],[]]
+let [] = [] in 2 => (LetExp ListNil) colorings=[2,[],[]]|},
+  ),
+  (
+    "let-ctr",
+    {|2 => IntExp colorings=[]
+A + B => LabelledSumTyp colorings=[]
+A => CtrExp colorings=[]
+A => CtrPat colorings=[]
+A => SumTypNullaryConstructorDef colorings=[]
+B => SumTypNullaryConstructorDef colorings=[]
+T => VarTPat colorings=[]
+let A = A in 2 => (LetExp Base) colorings=[2,A,A]
+let A = A in 2 => (LetExp Ctr) colorings=[2,A,A]
+type T = A + B in let A = A in 2 => TyAliasExp colorings=[A + B,T]|},
   ),
   (
     "binop-plus",
@@ -434,7 +624,7 @@ Int => IntTyp colorings=[]
 f => VarExp colorings=[]
 f => VarPat colorings=[]
 f:(Int -> Bool -> Int) => TypAnnPat colorings=[Int -> Bool -> Int,f]
-let f:(Int -> Bool -> Int) = f in f => (LetExp Base) colorings=[f,f]
+let f:(Int -> Bool -> Int) = f in f => (LetExp Base) colorings=[f,f,f]
 let f:(Int -> Bool -> Int) = f in f => (LetExp Var) colorings=[f,f,f]|},
   ),
   (
@@ -470,7 +660,7 @@ x:Int => TypAnnPat colorings=[Int,x]|},
     "let-annot-pat",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-let x:Int = 1 in x => (LetExp Base) colorings=[1,x]
+let x:Int = 1 in x => (LetExp Base) colorings=[1,x,x]
 let x:Int = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
@@ -486,8 +676,8 @@ f(3) => FunApExp colorings=[3,f]
 f(x) => ApFuncPat colorings=[f,x]
 fun x -> x * 2 => (FunctionExp Base) colorings=[x,x * 2]
 fun x -> x * 2 => (FunctionExp Var) colorings=[x,x * 2]
-let f(x) = x * 2 in f(3) => (LetExp ApFunc) colorings=[f,x,x * 2]
-let f(x) = x * 2 in f(3) => (LetExp Base) colorings=[f(x),x * 2]
+let f(x) = x * 2 in f(3) => (LetExp ApFunc) colorings=[f,f(3),x,x * 2]
+let f(x) = x * 2 in f(3) => (LetExp Base) colorings=[f(3),f(x),x * 2]
 x * 2 => (BinOpExp (Int Times)) colorings=[2,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]|},
@@ -521,7 +711,7 @@ a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 b => VarTPat colorings=[]
 b => VarTyp colorings=[]
-let x:T(Int, Bool) = (1, true) in x => (LetExp Base) colorings=[(1, true),x]
+let x:T(Int, Bool) = (1, true) in x => (LetExp Base) colorings=[(1, true),x,x]
 let x:T(Int, Bool) = (1, true) in x => (LetExp Var) colorings=[(1, true),x,x]
 true => BoolExp colorings=[]
 type T(a, b) = (a, b) in let x:T(Int, Bool) = (1, true) in x => ParamTyAliasExp colorings=[(a, b),T,a,b]
@@ -541,7 +731,7 @@ Int => IntTyp colorings=[]
 a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 abs a -> [a] => TypAbsTyp colorings=[[a],a]
-let x:F(Int) = [1] in x => (LetExp Base) colorings=[[1],x]
+let x:F(Int) = [1] in x => (LetExp Base) colorings=[[1],x,x]
 let x:F(Int) = [1] in x => (LetExp Var) colorings=[[1],x,x]
 type F = abs a -> [a] in let x:F(Int) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
 x => VarExp colorings=[]
@@ -570,7 +760,7 @@ a => VarTPat colorings=[]
 a => VarTyp colorings=[]
 b => VarTPat colorings=[]
 b => VarTyp colorings=[]
-let r:S(Int) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r]
+let r:S(Int) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r,r]
 let r:S(Int) = (true, 1) in r => (LetExp Var) colorings=[(true, 1),r,r]
 r => VarExp colorings=[]
 r => VarPat colorings=[]
@@ -602,7 +792,7 @@ f:(poly a, b -> (a, b) -> a) => TypAnnPat colorings=[f,poly a, b -> (a, b) -> a]
 fun (x, _) -> x => (FunctionExp Base) colorings=[(x, _),x]
 fun (x, _) -> x => (FunctionExp Tuple) colorings=[(x, _),x]
 fun (x, _) -> x => (FunctionExp Tuple2) colorings=[_,x,x]
-let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b -> fun (x, _) -> x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
 let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
 poly a, b -> (a, b) -> a => PolyTyp colorings=[(a, b) -> a,a,b]
 typfun a, b -> fun (x, _) -> x => TypFunctionExp colorings=[a,b,fun (x, _) -> x]
@@ -632,8 +822,8 @@ a:: b:: c => ConsPat colorings=[a,b:: c]
 b => VarPat colorings=[]
 b:: c => ConsPat colorings=[b,c]
 c => VarPat colorings=[]
-let a:: b:: c = [1, 2] in a => (LetExp Base) colorings=[[1, 2],a:: b:: c]
-let a:: b:: c = [1, 2] in a => (LetExp ListCons) colorings=[[1, 2],a,b:: c]|},
+let a:: b:: c = [1, 2] in a => (LetExp Base) colorings=[[1, 2],a,a:: b:: c]
+let a:: b:: c = [1, 2] in a => (LetExp ListCons) colorings=[[1, 2],a,a,b:: c]|},
   ),
   (
     "tuple3",
@@ -663,7 +853,7 @@ _ => DeferralExp colorings=[]
 fun (x, y) -> x + y => (FunctionExp Base) colorings=[(x, y),x + y]
 fun (x, y) -> x + y => (FunctionExp Tuple) colorings=[(x, y),x + y]
 fun (x, y) -> x + y => (FunctionExp Tuple2) colorings=[x,x + y,y]
-let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) -> x + y,plus]
+let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 plus => VarExp colorings=[]
 plus => VarPat colorings=[]
@@ -707,8 +897,8 @@ a => VarPat colorings=[]
 b => VarPat colorings=[]
 c => VarPat colorings=[]
 d => VarPat colorings=[]
-let (a, b, c, d) = ? in a => (LetExp Base) colorings=[(a, b, c, d),?]
-let (a, b, c, d) = ? in a => (LetExp Tuple) colorings=[(a, b, c, d),?]|},
+let (a, b, c, d) = ? in a => (LetExp Base) colorings=[(a, b, c, d),?,a]
+let (a, b, c, d) = ? in a => (LetExp Tuple) colorings=[(a, b, c, d),?,a]|},
   ),
   (
     "cons-exp",
@@ -746,7 +936,7 @@ P => VarPat colorings=[]
 T => ModuleMember colorings=[]
 T => VarTPat colorings=[]
 let x = 1 => ModLetDecl colorings=[]
-let y:M.P.T = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:M.P.T = M.x in y => (LetExp Base) colorings=[M.x,y,y]
 let y:M.P.T = M.x in y => (LetExp Var) colorings=[M.x,y,y]
 module M = { module P = { type T = Int }; let x = 1 } in let y:M.P.T = M.x in y => ModuleKeywordExp colorings=[]
 module P = { type T = Int } => ModuleKeywordDecl colorings=[]
@@ -767,7 +957,7 @@ P => SigModuleDecl colorings=[]
 P => VarPat colorings=[]
 P:{ type T = Int } => SigModuleDecl colorings=[]
 T => VarTPat colorings=[]
-let m:{ module P:{ type T = Int }; let x:Int } = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
+let m:{ module P:{ type T = Int }; let x:Int } = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
 let m:{ module P:{ type T = Int }; let x:Int } = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
 let x = 1 => ModLetDecl colorings=[]
 let x:Int => SigLetDecl colorings=[]
@@ -796,7 +986,7 @@ P..x => DotTyp colorings=[]
 a => VarExp colorings=[]
 a => VarPat colorings=[]
 a:P..x => TypAnnPat colorings=[P..x,a]
-let a:P..x = 1 in a => (LetExp Base) colorings=[1,a]
+let a:P..x = 1 in a => (LetExp Base) colorings=[1,a,a]
 let a:P..x = 1 in a => (LetExp Var) colorings=[1,a,a]
 type P = (x=Int) in let a:P..x = 1 in a => TyAliasExp colorings=[(x=Int),P]
 x => Label colorings=[]|},
@@ -968,24 +1158,24 @@ let signature_module_item =
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
    distinguishable from "not reachable at all". */
-/* Share the sweep across the checks. A curried definition has its own menu
-   but shares its group with a one-argument definition. */
-let corpus_docs: Lazy.t(list((Id.Map.t(Info.t), ET.doc))) =
+/* Share the sweep across the checks, retaining the source info so the
+   expected body comes from the user's let, independently of its docs. */
+let corpus_docs =
   lazy(
-    [("curried let", "let f(x)(y) = x in f"), ...corpus]
+    corpus
     |> List.concat_map(~f=((_name, src)) => {
          let info_map = statics(AtOnce.exp(src));
-         Id.Map.fold(
-           info_map, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
-           List.map(~f=d => (info_map, d), swept_docs(info)) @ acc
-         );
+         Id.Map.data(info_map)
+         |> List.concat_map(~f=info =>
+              List.map(swept_docs(info), ~f=d => (info_map, info, d))
+            );
        })
   );
 
 let over_corpus_docs =
     (f: (Id.Map.t(Info.t), ET.doc) => list('a)): list('a) =>
   Lazy.force(corpus_docs)
-  |> List.concat_map(~f=((info_map, d)) => f(info_map, d));
+  |> List.concat_map(~f=((info_map, _, d)) => f(info_map, d));
 
 let reached_groups = () =>
   over_corpus_docs((_info_map, d: ET.doc) =>
@@ -998,8 +1188,9 @@ let reached_groups = () =>
 
    Note what is absent. `FunctionExp(Base)` and `LetExp(Base)` never appear as a
    *group*: they name the shared least-specific form, and `decide` always
-   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` and
-   `LetExp(Tuple)` are only dispatched for tuples of size other than 2 or 3. */
+   dispatches to a more specific group that contains it. `FunctionExp(Tuple)` is
+   only dispatched for tuples of size other than 2 or 3, and no function in the
+   corpus takes one. */
 let expected_groups = [
   "(BinOpExp (Int Plus))",
   "(BinOpExp (Int Power))",
@@ -1011,22 +1202,40 @@ let expected_groups = [
   "(FunctionExp Tuple3)",
   "(FunctionExp Var)",
   "(FunctionExp Wild)",
+  "(LetExp ApCons)",
   "(LetExp ApFunc)",
+  "(LetExp Bool)",
+  "(LetExp Ctr)",
+  "(LetExp EmptyHole)",
+  "(LetExp Float)",
+  "(LetExp Int)",
   "(LetExp ListCons)",
+  "(LetExp ListLit)",
+  "(LetExp ListNil)",
+  "(LetExp MultiHole)",
+  "(LetExp String)",
+  "(LetExp Triv)",
   "(LetExp Tuple)",
   "(LetExp Tuple2)",
+  "(LetExp Tuple3)",
   "(LetExp Var)",
+  "(LetExp Wild)",
   "(UnOpExp (Bool Not))",
+  "ApConsPat",
   "ApFuncPat",
   "Arrow3Typ",
   "ArrowTyp",
   "AscExp",
   "BoolExp",
+  "BoolPat",
   "BoolTyp",
   "CaseExp",
+  "ConApExp",
   "Cons2Pat",
   "ConsExp",
   "ConsPat",
+  "CtrExp",
+  "CtrPat",
   "DeferralExp",
   "DeferralTyp",
   "DeferredApExp",
@@ -1034,6 +1243,9 @@ let expected_groups = [
   "DotExp",
   "DotTyp",
   "EmptyHoleExp",
+  "EmptyHolePat",
+  "FloatExp",
+  "FloatPat",
   "FunApExp",
   "IfExp",
   "IntExp",
@@ -1043,8 +1255,11 @@ let expected_groups = [
   "LabeledExp",
   "LabeledPat",
   "LabeledTyp",
+  "LabelledSumTyp",
   "ListConcatExp",
   "ListExp",
+  "ListLitPat",
+  "ListNilPat",
   "ListTyp",
   "ModLetDecl",
   "ModTypeDecl",
@@ -1055,6 +1270,7 @@ let expected_groups = [
   "ModuleKeywordExp",
   "ModuleMember",
   "ModuleRefTyp",
+  "MultiHolePat",
   "ParamTPat",
   "ParamTyAliasExp",
   "PipelineExp",
@@ -1064,7 +1280,12 @@ let expected_groups = [
   "SigModuleDecl",
   "SigTyp",
   "SigTypeDecl",
+  "StrPat",
+  "StringExp",
+  "SumTypNullaryConstructorDef",
   "TestExp",
+  "TrivExp",
+  "TrivPat",
   "Tuple2Exp",
   "Tuple2Pat",
   "Tuple2Typ",
@@ -1094,11 +1315,13 @@ let expected_groups = [
    - SInt/Nat binary operators: Operators.op_bin has these arms and form_id
      admits the groups, but OpExp defines no docs for them, so they fall through
      to "No docs available".
-   - SIntPat: MakeTerm only ever builds Atom(Int) literal patterns from surface
-     syntax, so the SInt pattern doc appears unreachable from the editor. */
+   - SIntPat and (LetExp SInt): MakeTerm only ever builds Atom(Int) literal
+     patterns from surface syntax, so the SInt pattern doc, and the let group
+     dispatched on an SInt pattern, appear unreachable from the editor. */
 let known_unreachable = [
   "(BinOpExp (SInt Plus))",
   "(BinOpExp (Nat Plus))",
+  "(LetExp SInt)",
   "SIntPat",
 ];
 
@@ -1277,6 +1500,134 @@ let literal_laws = {
       string_pattern,
     );
 };
+
+/* The body placeholder and the rendered explanation point to the same body. */
+let links_body = (body_id, d: ET.doc) => {
+  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
+  let paired =
+    List.filter_map(d.colorings, ~f=((piece, id)) =>
+      Id.equal(piece, slot) ? Some(id) : None
+    );
+  List.equal(Id.equal, paired, [body_id])
+  && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
+};
+
+/* A function link refers to the name that is in scope after in. */
+let links_function_name = (pat, d: ET.doc) =>
+  switch (SugaredLet.detect(Pat.unannotated(pat))) {
+  | None => true
+  | Some((head, _, _)) =>
+    Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), Pat.rep_id(head))
+  };
+
+/* Every specificity choice for a generated let must point to its body. */
+let all_levels_link_body = (e: Exp.t) => {
+  let info = Id.Map.find_exn(statics(e), Exp.rep_id(e));
+  switch (info, swept_docs(info)) {
+  | (
+      InfoExp({ user_term: { term: Let(pat, _, body), _ }, _ }),
+      [first, ..._] as levels,
+    ) =>
+    List.length(levels) == List.length(first.group.forms)
+    && List.for_all(levels, ~f=d =>
+         links_body(Exp.rep_id(body), d) && links_function_name(pat, d)
+       )
+  | _ => false
+  };
+};
+
+let let_programs = {
+  open MenhirParser.AST;
+  open QCheck.Gen;
+  /* General patterns only apply constructors. A let header can also
+     introduce a function with type or value parameters. */
+  let pat = gen_pat_sized(~minimal_idents=true, 4);
+  let typed = TypeParamsPat(VarPat("f"), VarTPat("a"));
+  let header =
+    oneof([
+      return(typed),
+      map(p => ApPat(typed, p), pat),
+      map2((p, q) => ApPat(ApPat(VarPat("f"), p), q), pat, pat),
+    ]);
+  QCheck_Util.core_exps(
+    QCheck.make(
+      map(
+        p => Let(p, Var("d"), Var("b")),
+        oneof_weighted([(4, pat), (1, header)]),
+      ),
+    ),
+  );
+};
+
+let body_law =
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=200,
+    "Every let level links its body",
+    let_programs,
+    all_levels_link_body,
+  );
+
+let header_case =
+  Alcotest.test_case(
+    "type parameters and module paths keep the let body", `Quick, () =>
+    List.iter(
+      [
+        "let f@<a> = 1 in f",
+        "let f@<a>(x:a) = x in f",
+        "let M.A = x in 2",
+        "let (x : Int) = 1 in x",
+      ],
+      ~f=src =>
+      Alcotest.(check(bool))(
+        src,
+        true,
+        all_levels_link_body(AtOnce.exp(src)),
+      )
+    )
+  );
+
+let let_body_case =
+  Alcotest.test_case("every let form links the body", `Quick, () =>
+    Alcotest.(check(list(string)))(
+      "let forms that leave the body unlinked",
+      [],
+      List.filter_map(Lazy.force(corpus_docs), ~f=((info_map, info, d)) =>
+        switch (info) {
+        | Info.InfoExp({ user_term: { term: Let(_, _, body), _ }, _ })
+            when !links_body(Exp.rep_id(body), d) =>
+          Some(
+            Web.ExplainThisForm.show_form_id(d.form.id)
+            ++ " fails to link "
+            ++ canonical_id(info_map, Exp.rep_id(body)),
+          )
+        | _ => None
+        }
+      ),
+    )
+  );
+
+/* Only the function, not its parameters, reaches the body. */
+let function_let_scope_case =
+  Alcotest.test_case(
+    "function lets bind only the function in the body", `Quick, () =>
+    Alcotest.(check(list(string)))(
+      "ApFunc let forms that misdescribe the body's scope",
+      [],
+      over_corpus_docs((_, d: ET.doc) =>
+        Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc))
+        && (
+          String.is_substring(d.explanation, ~substring="Any variables bound")
+          || !
+               String.is_substring(
+                 d.explanation,
+                 ~substring="The [*function*]",
+               )
+        )
+          ? [d.explanation] : []
+      ),
+    )
+  );
 
 let golden_case = ((name, src)) =>
   Alcotest.test_case(
@@ -2281,7 +2632,7 @@ let funap_let_and_pat_explanations = () => {
   let text = pred => find_info("let f(x) = x in f", pred) |> render_info;
   Alcotest.(check(string))(
     "function definition",
-    "Defines a function with arguments whose body is the definition .",
+    "Defines a function with argument and definition . The function can be referenced in the body .",
     text(
       fun
       | InfoExp({ user_term: { term: Let(_), _ }, _ }) => true
@@ -2332,13 +2683,16 @@ let let_expanders = () => {
         ~x_id=id,
         ~arg_ids=[id, id],
         ~pat_id=id,
+        ~body_id=id,
       ),
     ),
   );
   Alcotest.(check(list(string)))(
     "let listlit menu option has list brackets",
     ["p", "[p1, …]"],
-    option_strs(Web.LetExp.lets_listlit(~def_id=id, ~pat_id=id, ~n=2)),
+    option_strs(
+      Web.LetExp.lets_listlit(~body_id=id, ~def_id=id, ~pat_id=id, ~n=2),
+    ),
   );
   Alcotest.(check(list(string)))(
     "let sint menu option says SIntLit",
@@ -2747,7 +3101,11 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
-    ...literal_laws
+    header_case,
+    let_body_case,
+    function_let_scope_case,
+    ...body_law
+       @ literal_laws
        @ form_integrity_cases
        @ [
          parameterized_types_vdom_case,
