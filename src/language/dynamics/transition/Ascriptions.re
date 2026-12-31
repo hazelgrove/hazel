@@ -1255,7 +1255,6 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
    been cast to it. */
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
-  | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) =>
     same_cast(ty0, ty) && !has_label_hole(ty) && !Typ.knows_a_module(ty)
   | (
@@ -1270,8 +1269,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
       _,
     ) =>
     same_cast(sumt, t) && !Typ.knows_a_module(sumt)
-  /* Not plain. */
-  | _ => false
+  | _ => DHExp.literal_has_type(d, t)
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
