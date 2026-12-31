@@ -1,0 +1,103 @@
+open Language;
+open Test_Evaluator_Prelude;
+open IdTagged.FreshGrammar.Exp;
+
+/* Run actual applications, including the partial ones which must stop intact. */
+let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
+let expect = (name, arg, value) => evaluation_test(name, value, call(name, arg));
+let stopped = (name, arg) => expect(name, arg, call(name, arg));
+
+let integers = {
+  let signed = QCheck.gen(Test_Atom.short_digits);
+  let large = Bigint.(of_int(Int.max_value) + one);
+  QCheck.make(
+    ~print=Bigint.to_string,
+    QCheck.Gen.(
+      oneof_weighted([
+        (3, map(Bigint.of_int, int_range(-6, 6))),
+        (2, map(Bigint.of_int, signed)),
+        (2, map(n => Bigint.(of_int(n) * large * large), signed)),
+        (1, pure(Bigint.zero)),
+      ])
+    ),
+  );
+};
+
+let negative = QuickAndSlow.aim(~minimum=40, "negative divisors");
+let huge = QuickAndSlow.aim(~minimum=40, "large dividends");
+let zero = QuickAndSlow.aim(~minimum=10, "zero divisors");
+
+/* Euclidean residue is truncating remainder adjusted into [0, |divisor|). */
+let euclidean = (x, y) => {
+  let args = tuple([big_int(x), big_int(y)]);
+  let result =
+    if (Bigint.equal(y, Bigint.zero)) {
+      dynamic_error_hole(call("int_mod", args), DivideByZero);
+    } else {
+      let r = Bigint.rem(x, y);
+      big_int(Bigint.(r < zero) ? Bigint.(r + abs(y)) : r);
+    };
+  expect("int_mod", args, result);
+};
+
+/* Magnitude removes only the sign and natural subtraction stops at zero. */
+let magnitudes = (x, y) => {
+  let positive = n => Bigint.(max(n, neg(n)));
+  let (a, b) = (positive(x), positive(y));
+  expect("abs_int", big_int(x), big_int(a));
+  expect("monus", tuple([nat(a), nat(b)]), nat(Bigint.(max(zero, a - b))));
+};
+
+/* Only nonnegative integers convert to Nat, including zero. */
+let natural = n =>
+  if (Bigint.(n < zero)) {
+    stopped("nat_of_int", big_int(n));
+  } else {
+    expect("nat_of_int", big_int(n), nat(n));
+  };
+
+let signed_arithmetic =
+  QuickAndSlow.law(
+    ~quick=20, ~count=400, ~aims=[negative, huge, zero],
+    "Magnitude, natural conversion, monus and Euclidean residue on signed integers",
+    QCheck.pair(integers, integers),
+    ((x, y)) => {
+      if (Bigint.(y < zero)) {QuickAndSlow.reach(negative);};
+      if (Option.is_none(Bigint.to_int(x))) {QuickAndSlow.reach(huge);};
+      if (Bigint.equal(y, Bigint.zero)) {QuickAndSlow.reach(zero);};
+      magnitudes(x, y);
+      natural(x);
+      euclidean(x, y);
+      true;
+    },
+  );
+
+/* A finite float truncates toward zero and must fit in SInt to convert. */
+let small_integer = f => {
+  let truncated = Stdlib.Float.trunc(f);
+  if (Float.(truncated >= of_int(Int.min_value) && truncated <= of_int(Int.max_value))) {
+    expect("sint_of_float", float(f), sint(int_of_float(truncated)));
+  } else {
+    stopped("sint_of_float", float(f));
+  };
+  true;
+};
+
+/* A sign or base prefix without digits does not denote zero. */
+let needs_digits = ((sign, prefix)) => {
+  let arg = string(sign ++ prefix);
+  stopped("int_of_string", arg);
+  stopped("nat_of_string", arg);
+  true;
+};
+
+let tests = (
+  "Builtins.Numbers",
+  signed_arithmetic
+  @ QuickAndSlow.law(~quick=20, ~count=200,
+      "sint_of_float only converts in-range truncations", Test_Atom.any_float, small_integer)
+  @ QuickAndSlow.law(~quick=8, ~count=60,
+      "Integer strings require digits",
+      QCheck.pair(QCheck.oneof_list(["", "-", "+"]), QCheck.oneof_list(["", "0x", "0o", "0b"])),
+      needs_digits),
+);
