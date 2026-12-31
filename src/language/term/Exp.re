@@ -1091,16 +1091,7 @@ let free_vars = (e: t): list(Var.t) => {
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
-    | Match(scrut, cases) =>
-      go(bound, scrut);
-      List.iter(
-        ~f=
-          ((p, body)) => {
-            go_pat(bound, p);
-            under(Pat.bindings(p) @ bound, [body]);
-          },
-        cases,
-      );
+    | Match(scrut, cases) => rules(bound, scrut, cases)
     | Module(items) =>
       List.fold(
         items,
@@ -1111,6 +1102,7 @@ let free_vars = (e: t): list(Var.t) => {
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
               ~f_typ=f_typ(bound),
+              ~f_rul=f_rul(bound),
               item,
             ),
           );
@@ -1171,9 +1163,42 @@ let free_vars = (e: t): list(Var.t) => {
     e;
   }
   and go = (bound, e) =>
-    ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+    ignore(
+      map_term(
+        ~f_exp=f_exp(bound),
+        ~f_typ=f_typ(bound),
+        ~f_rul=f_rul(bound),
+        e,
+      ),
+    )
   and go_pat = (bound, p) =>
-    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
+    ignore(
+      Pat.map_term(
+        ~f_exp=f_exp(bound),
+        ~f_typ=f_typ(bound),
+        ~f_rul=f_rul(bound),
+        p,
+      ),
+    )
+  and rules = (bound, scrut, cases) => {
+    go(bound, scrut);
+    List.iter(
+      cases,
+      ~f=((p, body)) => {
+        go_pat(bound, p);
+        go(Pat.bindings(p) @ bound, body);
+      },
+    );
+  }
+  /* The rules of a `case` can also stand in a hole. */
+  and f_rul = (bound, cont, r: TermBase.Rul.t) =>
+    switch (r.term) {
+    | Rules(scrut, cases) =>
+      rules(bound, scrut, cases);
+      r;
+    | Invalid(_)
+    | MultiHole(_) => cont(r)
+    }
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(

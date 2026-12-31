@@ -2599,6 +2599,28 @@ let tests = (
       },
     ),
   ]
+  @ [
+    /* The rules of a `case` in a hole bind as they do in a `case`. */
+    test_case(
+      "rules in a hole bind their names",
+      `Quick,
+      () => {
+        let rule = (
+          Pat.var("x"),
+          Exp.tuple([Exp.var("x"), Exp.var("y")]),
+        );
+        let rules: Language.Rul.t =
+          IdTagged.fresh(Rules(Exp.var("z"), [rule]): Language.Rul.term);
+        let hole = Language.Exp.fresh(MultiHole([Rul(rules)]));
+        check(
+          list(string),
+          "only x is bound",
+          ["y", "z"],
+          Language.Exp.free_vars(hole),
+        );
+      },
+    ),
+  ]
   @ Rules.laws_small
   @ Rules.laws_full
   @ Scoping.laws_small
