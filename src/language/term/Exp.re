@@ -757,7 +757,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
           ...copied,
           term: ModType(at_place(Fn.id, binder), def),
         }
-      | _ => copied
+      | _ => assert(false)
       };
     | _ => f(continue, item)
     };
