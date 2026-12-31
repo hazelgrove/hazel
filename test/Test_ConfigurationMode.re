@@ -398,7 +398,249 @@ let slide_models = () => {
   );
 };
 
+/* ── The config editor is selected in Configuration mode ──────────────
+
+   The page keeps one selection, and a selection from another mode reaches
+   no editor: keys go nowhere, and cursor actions (Reparse, Problems
+   next/previous) find nothing, until the user clicks into the editor. */
+let ignore_inject = _ => Ui_effect.Ignore;
+
+let selects_an_editor = (selection, editors: Web.Editors.Model.t) =>
+  Option.is_some(
+    Web.Editors.Selection.get_cursor_info(
+      ~inject=ignore_inject,
+      ~selection,
+      editors,
+    ).
+      editor,
+  );
+
+/* A reload in Configuration mode starts from default_selection. */
+let reload_selects_config_editor = () => {
+  let editors: Web.Editors.Model.t =
+    Config(
+      CM.Model.unpersist(
+        ~settings=Language.CoreSettings.on,
+        CM.StoreConfig.default(),
+      ),
+    );
+  check(
+    bool,
+    "the default selection reaches the config editor",
+    true,
+    selects_an_editor(
+      Web.Editors.Selection.default_selection(editors),
+      editors,
+    ),
+  );
+};
+
+module D = Test_DerivationSelection;
+
+let scratch_page = () =>
+  OneLessonPage.first()
+  |> D.page_update(Editors(SwitchMode(Scratch)))
+  |> D.page_update(MakeActive(Scratch(Cell(MainEditor))));
+
+let apply = (action, page) => D.page_update(Editors(action), page);
+
+/* Switching into Configuration mode replaces the old mode's selection. */
+let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
+  D.with_clean_store(() => {
+    let page = apply(action, scratch_page());
+    check(
+      bool,
+      "in Configuration mode",
+      true,
+      switch (page.editors) {
+      | Config(_) => true
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Tutorial(_) => false
+      },
+    );
+    check(
+      bool,
+      "the selection reaches the config editor",
+      true,
+      selects_an_editor(page.selection, page.editors),
+    );
+  });
+
+/* ── The selection follows mode, scratchpad and exercise switches ───── */
+
+/* A selection that still fits is kept: Scratch and Documentation share
+   their selection type, so a switch between them keeps what was clicked. */
+let fitting_selection_is_kept = () => {
+  let page = scratch_page();
+  let next = apply(SwitchMode(Documentation), page);
+  check(
+    bool,
+    "scratch cell fits documentation",
+    true,
+    Web.Editors.Selection.fits(page.selection, next.editors),
+  );
+  check(
+    string,
+    "same cell",
+    Web.Editors.Selection.show(page.selection),
+    Web.Editors.Selection.show(next.selection),
+  );
+  check(
+    bool,
+    "documentation editor",
+    true,
+    selects_an_editor(next.selection, next.editors),
+  );
+};
+
+/* A code selection must give way to Setup on the first derivation exercise. */
+let exercise_kind_switch = () => {
+  let code =
+    apply(SwitchMode(Exercises), scratch_page())
+    |> D.page_update(
+         MakeActive(
+           Exercises(Code(Cell(YourTestsValidation, MainEditor))),
+         ),
+       );
+  check(
+    bool,
+    "starts in code",
+    true,
+    selects_an_editor(code.selection, code.editors),
+  );
+  let page = D.exercises.enter(code);
+  check(
+    string,
+    "derivation setup",
+    Web.Editors.Selection.show(D.exercises.select(Setup)),
+    Web.Editors.Selection.show(page.selection),
+  );
+  check(
+    bool,
+    "exercise editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+};
+
+/* Leaving Exercises for Scratch replaces the Exercises selection. */
+let exercises_to_scratch_selects_editor = () => {
+  let page = apply(SwitchMode(Exercises), scratch_page());
+  let page =
+    D.page_update(
+      MakeActive(Exercises(Code(Cell(YourTestsValidation, MainEditor)))),
+      page,
+    );
+  let page = apply(SwitchMode(Scratch), page);
+  check(
+    bool,
+    "the selection reaches the scratch editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+};
+
+/* Exercises starts on a cell a student can edit, not the read-only
+   Prelude, so typed keys land somewhere. */
+let exercises_selects_editable_cell = () => {
+  let page = apply(SwitchMode(Exercises), scratch_page());
+  check(
+    bool,
+    "the selection reaches an exercise editor",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+  let editable_by_students =
+    switch (page.selection) {
+    | Exercises(Code(Cell(pos, _))) =>
+      Web.CodeExercise.is_editable(pos, ~instructor_mode=false)
+    | Exercises(Code(TextBox) | Derivation(_) | TheoremExercise(_))
+    | Scratch(_)
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant =>
+      fail(
+        "expected a code exercise cell: "
+        ++ Web.Editors.Selection.show(page.selection),
+      )
+    };
+  check(bool, "a student can edit it", true, editable_by_students);
+};
+
+/* Moving from a code scratchpad to a derivation one replaces the code cell
+   selection, which reaches no editor there, with the pad's first cell. */
+let derivation_pad_selects_editor = () => {
+  let page = apply(Scratch(AddDrvSlide), scratch_page());
+  check(
+    bool,
+    "on a derivation scratchpad",
+    true,
+    switch (page.editors) {
+    | Scratch(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Drv(_) => true
+      | Code(_) => false
+      }
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => false
+    },
+  );
+  check(
+    bool,
+    "the selection reaches a derivation cell",
+    true,
+    selects_an_editor(page.selection, page.editors),
+  );
+};
+
 let tests = [
+  (
+    "Editors.selection",
+    [
+      test_case("Exercises code to derivation", `Quick, () =>
+        D.with_clean_store(exercise_kind_switch)
+      ),
+      test_case(
+        "a fitting selection is kept (Scratch -> Documentation)", `Quick, () =>
+        D.with_clean_store(fitting_selection_is_kept)
+      ),
+      test_case("Exercises -> Scratch selects the scratch editor", `Quick, () =>
+        D.with_clean_store(exercises_to_scratch_selects_editor)
+      ),
+      test_case("Exercises starts on a cell students can edit", `Quick, () =>
+        D.with_clean_store(exercises_selects_editable_cell)
+      ),
+      test_case(
+        "a new derivation scratchpad selects a derivation cell", `Quick, () =>
+        D.with_clean_store(derivation_pad_selects_editor)
+      ),
+    ],
+  ),
+  (
+    /* Each visit loads the complete configuration, including Colors. */
+    "ConfigurationMode.selection",
+    [
+      test_case(
+        "reload in Configuration mode selects the config editor",
+        `Slow,
+        reload_selects_config_editor,
+      ),
+      test_case(
+        "SwitchMode(Config) selects the config editor",
+        `Slow,
+        switch_selects_config_editor(SwitchMode(Config)),
+      ),
+      test_case(
+        "ShowConfig selects the config editor",
+        `Slow,
+        switch_selects_config_editor(ShowConfig(ColorScheme)),
+      ),
+    ],
+  ),
   (
     "ConfigurationMode.models",
     [test_case("save model-only changes", `Slow, slide_models)],

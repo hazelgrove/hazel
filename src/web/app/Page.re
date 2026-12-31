@@ -529,10 +529,20 @@ module Update = {
             },
           }
           : model.globals;
+      /* Keep a compatible selection. The final clamp below still checks
+         the path inside a derivation after the edit. */
+      let selection =
+        if (Editors.Selection.fits(model.selection, editors)) {
+          model.selection;
+        } else {
+          Haz3lcore.FocusEffect.schedule_cell();
+          Editors.Selection.default_selection(editors);
+        };
       {
         ...model,
         editors,
         globals,
+        selection,
       };
     | ExplainThis(action) =>
       let* explain_this =
