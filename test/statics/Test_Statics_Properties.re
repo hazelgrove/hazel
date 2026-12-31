@@ -543,23 +543,38 @@ let path_types_resolved =
 /* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
-    "module elaboration retains the full manifest interface", `Quick, () => {
-    List.iter(
-      [
-        "{type T = Int}",
-        "{type T = Int; let x : T = 1}",
-        "type A = Int in {type T = A; let x : T = 1}",
-        "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
-        "{module N = {type T = Int; let x : T = 1}}",
-      ],
-      ~f=code =>
-      Alcotest.(check(bool))(
-        code,
-        true,
-        check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
-      )
-    )
-  });
+    "module elaboration retains the full manifest interface",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "{type T = Int}",
+          "{type T = Int; let x : T = 1}",
+          "type A = Int in {type T = A; let x : T = 1}",
+          "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
+          "{module N = {type T = Int; let x : T = 1}}",
+          "{ module N : { let x : Int } = ? }",
+          "{ module y = (y=1) }",
+          "{ let y = (y=1) }",
+        ],
+        ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(~exactly=true, parse_exp(code)),
+        )
+      );
+      /* Modules with junk/multihole items still preserve consistent type (#2912). */
+      List.iter(
+        ["{ let a = 1 x let b = 2 }", "{ module x = ? x + x }"], ~f=code =>
+        Alcotest.(check(bool))(
+          code,
+          true,
+          check_elaboration_preserves_type(parse_exp(code)),
+        )
+      );
+    },
+  );
 
 let multihole_type_exclusion =
   Alcotest.test_case(
