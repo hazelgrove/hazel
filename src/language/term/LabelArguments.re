@@ -2,10 +2,12 @@ open Grammar;
 /* These words introduce label positions only as the head of a call.
    Keep the ordinary call's argument and comma annotations. A label literal
    is the internal argument the builtin unboxes, never a variable reference. */
+let is_head = fun
+  | "project_labels" | "omit_labels" | "group_by_label" => true
+  | _ => false;
 let rec takes_labels = (fn: exp_t('a)) =>
   switch (fn.term) {
-  | Var("project_labels" | "omit_labels" | "group_by_label")
-  | BuiltinFun("project_labels" | "omit_labels" | "group_by_label") => true
+  | Var(name) | BuiltinFun(name) => is_head(name)
   | Parens(f) | Projector(_, f) => takes_labels(f)
   | _ => false
   };

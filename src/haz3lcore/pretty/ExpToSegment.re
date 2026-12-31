@@ -4087,11 +4087,7 @@ and print_expression = (~labels, ~settings: Settings.t, exp: Exp.t): pretty => {
     let go = arg =>
       switch (LabelArguments.argument_label(arg)) {
       | Some(l) =>
-        /* The tile is in the argument tuple. MakeTerm gives its term the
-           label sort when it sees the call head, as on the way in. */
-        p_just(List.map(label_to_seg(~settings, l), ~f=fun
-          | Piece.Tile(t) => Piece.Tile({...t, sort: Exp})
-          | piece => piece))
+        p_just(label_to_seg(~settings, l))
       | None => go(arg)
       };
     tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go, entry)

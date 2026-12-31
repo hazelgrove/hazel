@@ -4406,6 +4406,14 @@ let label_sort_tests = {
     typed(~token="x", ~expected=[Label], "x=1"),
     typed(~token="a", ~expected=[Label, Label], "(a=1, a=2)"),
     typed(~token="a", ~expected=[Label], "e.a"),
+    typed(~token="a", ~expected=[Label], "e.(b,a)"),
+    typed(~token="a", ~expected=[Label], "omit_labels(t,a,b)"),
+    typed(~token="a", ~expected=[Label], "project_labels(t,b,a)"),
+    typed(~token="a", ~expected=[Label], "group_by_label(t,a)"),
+    typed(~token="_", ~expected=[Exp,Label], "omit_labels(_,_)"),
+    test_case("Changing a call head releases its label positions", `Quick, () =>
+      check_sorts(~token="a", ~expected=[Exp], mk("omit_labels¦(t,a)") @ [Destruct(Local(Left, ByChar))])
+    ),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),
     /* a type's `_` is Wild's type mold */
@@ -4479,10 +4487,10 @@ let label_sort_tests = {
         @ [Insert("("), Move(Local(Right, ByToken)), Insert(")")],
       )
     ),
-    test_case("Wrapping a dot's label remolds it", `Quick, () =>
+    test_case("Wrapping a dot's label selects one labeled entry", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Exp],
+        ~expected=[Label],
         mk("e.¦a") @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),

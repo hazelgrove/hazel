@@ -236,7 +236,8 @@ let label_fits_after = (shape: Nib.Shape.t): bool =>
 
 /* Whether a tile can be a label, where a dot or a tuple's `=` makes it one. */
 let can_be_label = (t: Tile.t): bool =>
-  !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
+  !Tile.is_paren_shaped(t) && !Tile.is_empty_tuple_shaped(t) && !Tile.is_comma(t)
+  && !List.is_empty(Form.remold_candidates(Tile.label(t), Label));
 
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
@@ -2380,6 +2381,43 @@ let settle_reading =
     | Tile(_)
     | Projector(_) => false
     };
+  /* Inside a call, only a single token after a comma can be a label.
+     Keep compound expressions intact for their error. Run after settling
+     the arguments so an edit to a name cannot reset its sort. */
+  let rec label_head = (p: Piece.t) =>
+    switch (p) {
+    | Tile({form: Tok(name), sort: Exp, _}) => Language.LabelArguments.is_head(name)
+    | Tile({form: Compound(Parens), children: [inside], _}) =>
+      switch (List.filter(inside, ~f=p => !is_gap(p))) {
+      | [head] => label_head(head)
+      | _ => false
+      }
+    | Projector(p) => label_head(p.syntax)
+    | _ => false
+    };
+  let call = (~labels, ~reset, p: Piece.t) =>
+    switch (p) {
+    | Tile({form: Compound(Ap), sort: Exp, children: [args], _} as t)
+        when labels || Lazy.force(reset) =>
+      let rec at_end = (ps: t) =>
+        switch (ps) {
+        | [p, ...tl] when is_gap(p) => at_end(tl)
+        | [] | [Tile({form: Compound(Comma), _}), ..._] => true
+        | _ => false
+        };
+      let rec mark = (acc, after_comma, ps: t) =>
+        switch (ps) {
+        | [] => List.rev(acc)
+        | [p, ...tl] when is_gap(p) => mark([p,...acc], after_comma, tl)
+        | [Tile({form:Tok(_), _} as name), ...tl] when after_comma && at_end(tl) && can_be_label(name) =>
+          let name = Option.value(remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name), ~default=name);
+          mark([Piece.Tile(name), ...acc], false, tl)
+        | [Tile(next) as p, ...tl] => mark([p,...acc], Tile.is_comma(next), tl)
+        | [p,...tl] => mark([p,...acc], false, tl)
+        };
+      Piece.Tile({...t, children: [mark([],false,args)]})
+    | _ => p
+    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2562,7 +2600,11 @@ let settle_reading =
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let was = List.map(children(u), ~f=snd);
           let level = lazy(List.rev(pre));
-          Piece.Tile({
+          let labels = switch (List.drop_while(pre, ~f=is_gap)) {
+          | [head, ..._] when t.form == Compound(Ap) => label_head(head)
+          | _ => false
+          };
+          call(~labels, ~reset=lazy(false), Piece.Tile({
             ...t,
             children:
               List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
@@ -2574,7 +2616,7 @@ let settle_reading =
                   s,
                 )
               ),
-          });
+          }));
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
       settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
@@ -2633,14 +2675,26 @@ let settle_reading =
           remold_after(pre, prefix @ same, s),
           List.length(prefix),
         );
+      /* Revisit an unchanged argument list if its head changed. */
+      let reset = lazy(List.exists(before, ~f=label_head));
+      let previous = ref(List.hd(List.drop_while(pre_rev, ~f=is_gap)));
+      let after = (p: Piece.t) => {
+        let labels = switch (p) {
+        | Tile({form: Compound(Ap), _}) => Option.exists(previous^, ~f=label_head)
+        | _ => false
+        };
+        if (!is_gap(p)) { previous := Some(p); };
+        call(~labels, ~reset, p);
+      };
+      let changed = List.map(prefix, ~f=p => after(inside(p)));
       let seg =
-        List.map(prefix, ~f=inside)
+        changed
         @ List.map2_exn(same, tail, ~f=(p, q) =>
-            switch (p, q) {
+            after(switch (p, q) {
             | (Tile(t), Tile(u))
                 when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
             | _ => inside(q)
-            }
+            })
           );
       /* Completion can move signature items into a module body. A
          single-token `let` or `module` then opens a definition, even

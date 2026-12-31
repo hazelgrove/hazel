@@ -98,7 +98,7 @@ let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
   };
 
 /* Apply a list of transforms to a base expression, producing the
- * piped result: base |> transform1 |> transform2 |> ... */
+ * result in order, piping into calls and projecting columns directly. */
 let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
   open IdTagged.FreshGrammar;
   List.fold_left(transforms, ~init=strip_parens(base), ~f=(acc, transform) =>

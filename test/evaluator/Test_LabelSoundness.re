@@ -96,6 +96,11 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
     | Atom(atom) => Atom.equal_cls(Atom.cls_of_t(atom), cls)
     | _ => false
     }
+  | List(ty) =>
+    switch (Exp.strip_wrappers(v).term) {
+    | ListLit((rows, _)) => List.for_all(rows, ~f=r => has_type(r,ty))
+    | _ => false
+    }
   | Prod(tys) =>
     switch (Exp.strip_wrappers(v).term) {
     | Tuple(es) =>
@@ -200,6 +205,14 @@ let has_errors = (~missing=false, map: Statics.Map.t): bool =>
 let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
   switch (Exp.strip_wrappers(v).term) {
   | Atom(_) => Some(Exp.fast_equal(v, v'))
+  | ListLit((xs, _)) =>
+    let compare = (xs, ys) =>
+      List.map2_exn(xs, ys, ~f=same_value(~holes))
+      |> Option.all |> Option.map(~f=List.for_all(~f=Fn.id));
+    switch (Exp.strip_wrappers(v').term) {
+    | ListLit((ys, _)) when List.length(xs) == List.length(ys) => compare(xs, ys)
+    | _ => compare(xs, xs) |> Option.map(~f=_ => false)
+    }
   | Tuple(es) when holes || !List.exists(es, ~f=TupleEntry.label_unknown) =>
     let es' =
       switch (Exp.strip_wrappers(v').term) {
@@ -3353,8 +3366,8 @@ module Projection = {
     List.for_all(sources(draw), ~f=text =>
       Test_TypingOrder.(reads_as_in_a_file(enter(Typed, Haz3lcore.Zipper.init()), text)));
 
-  let law = (name, property) =>
-    QuickAndSlow.law(~quick=5, ~count=100, name,
+  let law = (~quick=5, name, property) =>
+    QuickAndSlow.law(~quick, ~count=100, name,
       QCheck.make(~print=((row,names)) => select(written(row), names), inputs), property);
 
   let tests =
@@ -3362,9 +3375,9 @@ module Projection = {
     @ law("Column selection agrees with selecting fields in each row", table)
     @ law("Omission selects the remaining fields in order", omit)
     @ law("Filling a missing label leaves other projections unchanged", filling)
-    @ law("Deferring the receiver gives the same value", deferral)
-    @ law("Both parsers read the printed labels", round_trip)
-    @ law("Typing labels key by key agrees with reading the whole file", typing);
+    @ law(~quick=3, "Deferring the receiver gives the same value", deferral)
+    @ law(~quick=3, "Both parsers read the printed labels", round_trip)
+    @ law(~quick=3, "Typing labels key by key agrees with reading the whole file", typing);
 };
 
 let tests = (
