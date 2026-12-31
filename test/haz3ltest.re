@@ -190,6 +190,7 @@ let suites =
     @ [
       Test_CursorInspector.tests,
       Test_ContextInspector.tests,
+      Test_InspectorEdits.tests,
       Test_IncrEvalOverlay.tests,
     ]
     @ [
