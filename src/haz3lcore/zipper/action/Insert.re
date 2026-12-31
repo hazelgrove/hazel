@@ -8,11 +8,7 @@ let place = Zipper.place;
 let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level =
-    Indentation.level_of(
-      ~opening_indent=Indentation.opening_indents(seg),
-      ~target_id=linebreak_id,
-      seg,
-    );
+    Indentation.level_of(~local=true, ~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;

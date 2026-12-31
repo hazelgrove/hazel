@@ -195,7 +195,8 @@ let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
          if (Id.Map.is_empty(incomplete_ids(child))) {
            Fix;
          } else {
-           let canonical = Indentation.level_of(~target_id=lb_id, full);
+           let canonical =
+             Indentation.level_of(~local=false, ~target_id=lb_id, full);
            let delta = canonical - current;
            if (delta == 0) {
              Leave;

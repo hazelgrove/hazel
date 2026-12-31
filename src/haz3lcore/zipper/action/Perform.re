@@ -625,6 +625,7 @@ let act =
           /* width gate: see indent_join_run */
           let level =
             Indentation.level_of(
+              ~local=true,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );

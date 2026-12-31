@@ -1279,6 +1279,33 @@ let first_expression = (~typed, ~expected, ~completed) =>
   );
 
 let pending_delimiter_tests = [
+  test_case(
+    "Backspace uses Enter's width in a manually indented block",
+    `Quick,
+    () => {
+      let z = parse_with_caret("  (\n    1¦");
+      let entered = perform(~settings=ux_settings, z, [Insert("\n")]);
+      check(
+        string,
+        "an extra space comes off alone",
+        printer(entered),
+        perform(~settings=ux_settings, entered, [Insert(" "), bsp])
+        |> printer,
+      );
+      check(
+        string,
+        "one press joins the lines",
+        printer(z),
+        perform(~settings=ux_settings, entered, [bsp]) |> printer,
+      );
+      check(
+        string,
+        "without join, one press removes an indent unit",
+        "  (\n    1\n  ¦",
+        perform(entered, [bsp]) |> printer,
+      );
+    },
+  ),
   typed(
     ~name="Enter stays inside a manually indented block",
     ~init="  (\n    1¦",

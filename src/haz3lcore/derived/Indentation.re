@@ -501,20 +501,6 @@ let level_map =
     (~ignore_indent=?, ~opening_indent=?, seg: Segment.t): Id.Map.t(int) =>
   go(~not_top=false, ~ignore_indent?, ~opening_indent?, 0, seg);
 
-/* Look up indentation for a single linebreak by ID.
- * Uses exception-based short-circuit for efficiency. */
-let level_of = (~opening_indent=?, ~target_id: Id.t, seg: Segment.t): int =>
-  try(
-    {
-      ignore(go(~not_top=false, ~opening_indent?, ~target_id, 0, seg));
-      0;
-    }
-  ) {
-  /* Not found, default to 0 */
-
-  | Found_indent(level) => level
-  };
-
 /* === Helper functions for user-managed indentation === */
 
 /* Strip trailing spaces before each linebreak in a segment.
@@ -638,6 +624,19 @@ let opening_indents = (~local=true, ~line=(_, _) => (), seg) => {
   see(None);
   (id, level) => Id.Map.find(openings^, id) |> Option.value(~default=level);
 };
+
+/* Look up indentation for a single linebreak by ID.
+ * Uses exception-based short-circuit for efficiency. */
+let level_of = (~local, ~target_id: Id.t, seg: Segment.t): int =>
+  try({
+    let opening_indent = local ? Some(opening_indents(seg)) : None;
+    ignore(go(~not_top=false, ~opening_indent?, ~target_id, 0, seg));
+    0;
+  }) {
+  /* Not found, default to 0 */
+
+  | Found_indent(level) => level
+  };
 
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. `restart`

@@ -17,8 +17,8 @@ let level_map:
     Segment.t
   ) =>
   Id.Map.t(int);
-let level_of:
-  (~opening_indent: (Id.t, int) => int=?, ~target_id: Id.t, Segment.t) => int;
+/* Local edits use the visible opener. Reformatting uses its computed level. */
+let level_of: (~local: bool, ~target_id: Id.t, Segment.t) => int;
 /* Column of each multiline comment's opening `#` */
 let comment_columns:
   (~restart: Tile.piece => bool=?, Segment.t) => Id.Map.t(int);
