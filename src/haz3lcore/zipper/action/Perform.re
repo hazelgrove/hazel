@@ -161,6 +161,16 @@ let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
     |> Id.Set.of_list;
   let line0 = Option.is_none(first_line_lb);
   let indent = d == Direction.Right;
+  /* The gap inside the single token {} has no piece at all. Give it
+     the ordinary operand hole before indenting so the caret stays
+     between the spaces and the hole. */
+  let z =
+    switch (z.relatives) {
+    | { siblings: ([], []), ancestors: [] }
+        when indent && Selection.is_empty(z.selection) =>
+      Zipper.regrout(Left, z)
+    | _ => z
+    };
   let adjust_run = (seg: Segment.t): Segment.t =>
     if (indent) {
       [

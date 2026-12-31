@@ -684,11 +684,11 @@ let on_members = (m, body, a, next) => {
 };
 /* The reference visit is a point just inside the written brace, or a
    direct jump in the plain program. Check each subsequent setup move too. */
-let start = (source, offset) => {
-  let entry = List.hd_exn(Outline.build(Outline.create(), source));
-  let md = offset mod 2 == 0 ? entry : List.last_exn(entry.children);
-  let (body, z) = enter(page(source), md);
-  let whole = page(source);
+let start = (~root=Sort.Exp, ~member=false, ~nested=false, source) => {
+  let entry = List.hd_exn(Outline.build(~root, Outline.create(), source));
+  let md = nested ? List.last_exn(entry.children) : entry;
+  let (body, z) = enter(page(~root, source), md);
+  let whole = page(~root, source);
   let origin = span(whole, body).origin;
   let at =
     key(
@@ -704,7 +704,8 @@ let start = (source, offset) => {
       ),
     );
   let first = Mixed.initial(~zoom=body, source, body, at, z);
-  if (offset mod 4 < 2) {
+  scope(body, z);
+  if (!member) {
     first;
   } else {
     let (id, opened) = open_one(z, md);
@@ -718,9 +719,7 @@ let start = (source, offset) => {
   };
 };
 
-/* A zoomed edit, selection or move has the same address in a second
-   program. The measured braces also check the extent of the view. */
-let histories = {
+let history_law = (~slow_cases, title, cases, setup) => {
   let counts = Mixed.counts();
   let stops = QuickAndSlow.aim("brace stops");
   let comments = QuickAndSlow.aim("bounded comments");
@@ -748,29 +747,92 @@ let histories = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
-    ~slow_cases=EditorPrograms.in_module(`Slow),
+    ~slow_cases,
     ~aims=[stops, comments, ...Mixed.aims(counts)],
-    "mixed edits agree on the full program, both carets and the focused member",
-    EditorPrograms.in_module(`Quick),
-    ((source, offset, actions)) => {
-      let first = start(source, offset);
-      let approach =
-        offset mod 3 == 0
-          ? [Action.Move(Start)]
-          : List.init(offset mod 7, ~f=_ =>
-              Action.Move(Local(Left, ByToken))
-            );
-      let last =
-        List.fold(
-          [Action.Move(End), ...approach @ actions],
-          ~init=first,
-          ~f=single(source),
-        );
+    title,
+    cases,
+    sample => {
+      let (source, first, actions) = setup(sample);
+      let last = List.fold(actions, ~init=first, ~f=single(source));
       Mixed.check_history(counts, source, last);
       true;
     },
   );
 };
+
+let generated = ((source, offset, actions)) => {
+  let first =
+    start(~nested=offset mod 2 == 1, ~member=offset mod 4 >= 2, source);
+  let approach =
+    offset mod 3 == 0
+      ? [Action.Move(Start)]
+      : List.init(offset mod 7, ~f=_ => Action.Move(Local(Left, ByToken)));
+  (source, first, [Action.Move(End), ...approach @ actions]);
+};
+
+/* These spellings exercise a gap, missing right side, comments between
+   members, missing separator and projectors in a still closed body. */
+let bodies = [|
+  "",
+  "let x = 1",
+  "let x = 1;\nlet y = ",
+  "#before#\nlet x = 1;\n#between#\nlet y = x",
+  "let x = 1\nlet y = 2",
+  "let x = ^^slider(42);\nlet y = ^^fold(x)",
+  "module N = {let y = 3};\n test N.y == 3 end",
+|];
+
+let clicks = speed => {
+  module F = Test_RoundtripFuzz;
+  let example = ((mod_root, nested, (i, n, keys))) => {
+    let root = mod_root ? Sort.Mod : Exp;
+    let module_ = "module M = {" ++ bodies[i] ++ "}";
+    let head = nested ? "module Outer = {" ++ module_ ++ "}" : module_;
+    let text = head ++ (mod_root ? "; 2" : " in 2");
+    let row = n mod 4;
+    let col = Option.value(List.hd(keys), ~default=0) mod 18;
+    let at = Action.Move(Point(Util.Point.mk(~row, ~col), None));
+    let keys =
+      switch (speed) {
+      | `Quick => List.take(keys, 1)
+      | `Slow => keys
+      };
+    let edits = List.map(keys, ~f=k => F.wide_action_of(k));
+    (root, nested, text, [at, ...edits]);
+  };
+  QCheck.(map(example, triple(bool, bool, F.edits_of(bodies))))
+  |> QCheck.set_print(((root, _, text, actions)) =>
+       String.concat(
+         ~sep="\n",
+         [Sort.show(root), text, F.show_actions(actions)],
+       )
+     );
+};
+
+let clicked = ((root, nested, text, actions)) => {
+  let source = OutlineHarness.seg(~root, text);
+  (source, start(~root, ~nested, source), actions);
+};
+
+/* A zoomed edit, selection or move has the same address in a second
+   program. The measured braces also check the extent of the view. */
+let histories =
+  history_law(
+    ~slow_cases=EditorPrograms.in_module(`Slow),
+    "mixed edits agree on the full program, both carets and the focused member",
+    EditorPrograms.in_module(`Quick),
+    generated,
+  );
+
+/* Clicking in a zoom at either root keeps the same agreement even
+   when the body is empty or an unfinished member changes its extent. */
+let clicked_histories =
+  history_law(
+    ~slow_cases=clicks(`Slow),
+    "a zoom at either root follows the caret and edits the program",
+    clicks(`Quick),
+    clicked,
+  );
 
 /* Undo an edit made outside the zoom. Keep the member the user has
    since opened, including its module and the caret inside that module. */
@@ -961,12 +1023,66 @@ let interrupted = () => {
   );
 };
 
+/* The gap in {} accepts indentation and the next key stays inside it. */
+let empty_indent = () =>
+  with_slide("module M = {} in M", (m, rows) => {
+    let (body, z) = enter(m, List.hd_exn(rows));
+    let whole = key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+    let at = key(key(whole, Insert(" ")), Insert(" "));
+    let after = key(z, AdjustIndent(Right, Always));
+    check(bool, "same zoom", true, inside(after, body));
+    check(int, "two columns", fst(site(at)).col, fst(site(after)).col);
+    check(
+      string,
+      "indented inside",
+      "module M = {  ?} in M",
+      U.text_of(after),
+    );
+    let outdent = key(after, AdjustIndent(Left, Always));
+    check(bool, "still inside after outdent", true, inside(outdent, body));
+    check(
+      string,
+      "typed after outdent",
+      "module M = {7} in M",
+      U.text_of(key(outdent, Insert("7"))),
+    );
+    let filled = key(after, Insert("7"));
+    check(
+      string,
+      "typed inside",
+      "module M = {  7} in M",
+      U.text_of(filled),
+    );
+    same_editor(
+      "type after indent",
+      Zipper.zip(zipper(m)),
+      key(at, Insert("7")),
+      filled,
+    );
+    let undo = m => step(m, Globals(Undo));
+    let before = undo(undo(filled));
+    check(bool, "still inside", true, inside(before, body));
+    same_editor("before indent", Zipper.zip(zipper(m)), whole, before);
+  });
+
 let empty_comment = () =>
   with_slide("module M = {} in 0", (m, rows) => {
     let (body, z) = enter(m, List.hd_exn(rows));
-    let after = key(z, ToggleLineComment);
-    check(string, "empty module", U.text_of(m), U.text_of(after));
-    check(bool, "same zoom", true, inside(after, body));
+    List.iter(
+      [
+        Action.ToggleLineComment,
+        AdjustIndent(Left, Always),
+        Format(Indent),
+        Format(Spacing),
+        Format(Pretty),
+      ],
+      ~f=a => {
+        let after = key(z, a);
+        check(string, Action.show(a), U.text_of(m), U.text_of(after));
+        check(bool, "same zoom", true, inside(after, body));
+        same_editor(Action.show(a), Zipper.zip(zipper(m)), z, after);
+      },
+    );
   });
 let probe_delete = () =>
   with_slide("module M = {1} in 0", (m, rows) => {
@@ -1531,7 +1647,7 @@ let backspace = (members, member, by, ()) => {
 let unwrap = (member, edge, action, ()) => {
   let source = OutlineHarness.seg("module M = {\"}\"} in M");
   let next = Mixed.advance(Mixed.counts(), source);
-  let at = next(start(source, member ? 2 : 0), Move(edge));
+  let at = next(start(~member, source), Move(edge));
   let after = next(at, action);
   check(
     string,
@@ -1546,7 +1662,7 @@ let unwrap = (member, edge, action, ()) => {
 let uncomment = () => {
   let source = OutlineHarness.seg("module M = {{1}} in M");
   let next = Mixed.advance(Mixed.counts(), source);
-  let first = start(source, 0);
+  let first = start(source);
   let typed = next(first, Insert("("));
   let comment = next(typed, ToggleLineComment);
   check(
@@ -1569,7 +1685,7 @@ let uncomment = () => {
 let typed_pane = () => {
   let source = OutlineHarness.seg("module M = {let x = 1; let y = 2} in M");
   let next = Mixed.advance(Mixed.counts(), source);
-  let first = start(source, 2);
+  let first = start(~member=true, source);
   let x = List.hd_exn(ids(first.actual));
   let typed = next(next(first, Move(End)), Insert("1"));
   let panels = ids(typed.actual);
@@ -1775,6 +1891,7 @@ let tests = (
       `Quick,
       leave_and_reload,
     ),
+    test_case("indent an empty module", `Quick, empty_indent),
     test_case("step into a member or an outer function", `Quick, step_into),
     test_case("edit a member and jump out to a", `Quick, edit),
     test_case(
@@ -1799,6 +1916,7 @@ let tests = (
   ]
   @ direct
   @ histories
+  @ clicked_histories
   @ [
     test_case(
       "keep the inner member through undo, redo and reload",
