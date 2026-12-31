@@ -13,6 +13,7 @@ type reason =
   | Disagreement
   | Cycle
   | Escape
+  | ComparisonLimit
   | DiscoveryLimit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

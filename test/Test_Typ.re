@@ -214,16 +214,20 @@ let meet_tests = (
           Ctx.empty,
           prod([input, int(), output]),
           prod([int(), bool(), bool()]),
-          ~on_hole=(~from_left, id, path, ty) => {
-            check(
-              Alcotest.bool,
-              "right supplies the evidence",
-              false,
-              from_left,
-            );
-            check(Alcotest.bool, "origin", true, Id.equal(id, site));
-            evidence := [(path, ty), ...evidence^];
-          },
+          ~on_limit=
+            (~from_left as _, _, _) =>
+              Alcotest.fail("small comparison stopped"),
+          ~on_hole=
+            (~from_left, id, path, ty) => {
+              check(
+                Alcotest.bool,
+                "right supplies the evidence",
+                false,
+                from_left,
+              );
+              check(Alcotest.bool, "origin", true, Id.equal(id, site));
+              evidence := [(path, ty), ...evidence^];
+            },
         );
         check(
           Alcotest.list(

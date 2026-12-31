@@ -46,6 +46,7 @@ let evidence:
     Ctx.t,
     TermBase.Typ.t,
     TermBase.Typ.t,
+    ~on_limit: (~from_left: bool, Id.t, list(Grammar.type_part)) => unit,
     ~on_hole:
       (
         ~from_left: bool,

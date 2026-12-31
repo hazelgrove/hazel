@@ -14,6 +14,7 @@ type reason =
   | Disagreement
   | Cycle
   | Escape
+  | ComparisonLimit
   | DiscoveryLimit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -116,6 +117,7 @@ type cell = {
   mutable demands: list(demand),
   mutable open_demands: list((Typ.t, demand)),
   mutable seen: Id.Map.t(list(Typ.t)),
+  mutable limits: Id.Map.t(Typ.t),
   mutable state,
 };
 
@@ -250,6 +252,9 @@ let link = (compare, x, y) => {
   if (!phys_equal(x, y)) {
     let (small, big) = x.size < y.size ? (x, y) : (y, x);
     small.parent = Some(big);
+    Id.Map.iteri(small.limits, ~f=(~key, ~data) =>
+      big.limits = Id.Map.set(big.limits, ~key, ~data)
+    );
     big.size = big.size + small.size;
     List.iter(small.demands, ~f=d => give(compare, big, d));
   };
@@ -283,6 +288,7 @@ let collect = (literals, roots, facts) => {
         demands: [],
         open_demands: [],
         seen: Id.Map.empty,
+        limits: Id.Map.empty,
         state: Pending,
       }
     );
@@ -351,10 +357,16 @@ let collect = (literals, roots, facts) => {
           )
         };
       };
-    Typ.evidence(b.ctx, a.ty, b.ty, ~on_hole);
-    family_arguments(b.ctx, a.ty, b.ty, ~record=(x, y) =>
-      Typ.evidence(b.ctx, x, y, ~on_hole)
-    );
+    let on_limit = (~from_left, id, path) =>
+      if (Id.Map.mem(roots, id)) {
+        let source = from_left ? a : b;
+        let here = find(projected(id, path, source.ctx, source.at));
+        here.limits =
+          Id.Map.set(here.limits, ~key=source.at, ~data=source.ty);
+      };
+    let record = (x, y) => Typ.evidence(b.ctx, x, y, ~on_limit, ~on_hole);
+    record(a.ty, b.ty);
+    family_arguments(b.ctx, a.ty, b.ty, ~record);
   };
   List.iter(facts, ~f=({ at, ctx, left, right }: comparison) =>
     visit(
@@ -626,6 +638,8 @@ let reason = (a, b) =>
   | (_, Some(Cycle)) => Some(Cycle)
   | (Some(Escape), _)
   | (_, Some(Escape)) => Some(Escape)
+  | (Some(ComparisonLimit), _)
+  | (_, Some(ComparisonLimit)) => Some(ComparisonLimit)
   | (Some(DiscoveryLimit), _)
   | (_, Some(DiscoveryLimit)) => Some(DiscoveryLimit)
   | (Some(Disagreement), _)
@@ -764,6 +778,27 @@ let solve =
             List.map(ds, ~f=expand(export(at_binder), get, resolve, ctx)),
           );
         };
+      let result =
+        Id.Map.is_empty(c.limits)
+          ? result
+          : failed(
+              ComparisonLimit,
+              lazy([]),
+              lazy(
+                Id.Map.fold(
+                  c.limits,
+                  ~init=Lazy.force(result.sources),
+                  ~f=(~key as id, ~data as ty, acc) =>
+                  [
+                    Typ.{
+                      id,
+                      ty,
+                    },
+                    ...acc,
+                  ]
+                )
+              ),
+            );
       c.state = Done(ctx, result);
       result;
     };

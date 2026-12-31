@@ -190,6 +190,7 @@ let evidence:
     Ctx.t,
     t,
     t,
+    ~on_limit: (~from_left: bool, Id.t, list(Grammar.type_part)) => unit,
     ~on_hole: (~from_left: bool, Id.t, list(Grammar.type_part), t) => unit
   ) =>
   unit;

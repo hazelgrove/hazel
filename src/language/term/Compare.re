@@ -598,9 +598,31 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
   go();
 };
 
-let evidence = (ctx, a, b, ~on_hole) => {
+/* A growing recursive call can double an argument at every step.
+   Hold the closures until the judgment ends. If it stops, reading them
+   back as syntax would expand an unbounded family of obligations. */
+let evidence = (ctx, a, b, ~on_limit, ~on_hole) => {
   let s = scope(~casts=false, ctx);
-  ignore(run(~on_hole, s, Types(Consistent, of_typ(s, a), of_typ(s, b))));
+  let seen = ref([]);
+  let remember = (~from_left, id, path, _, head, v) =>
+    seen := [(from_left, id, path, head, v), ...seen^];
+  switch (
+    run(
+      ~on_hole=remember,
+      s,
+      Types(Consistent, of_typ(s, a), of_typ(s, b)),
+    )
+  ) {
+  | Stopped =>
+    List.iter(seen^, ~f=((from_left, id, path, _, _)) =>
+      on_limit(~from_left, id, path)
+    )
+  | Yes(_)
+  | No =>
+    List.iter(List.rev(seen^), ~f=((from_left, id, path, head, v)) =>
+      on_hole(~from_left, id, path, s, head, v)
+    )
+  };
 };
 
 /* Most questions are settled by the two heads as they are written: `?` is compared

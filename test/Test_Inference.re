@@ -292,6 +292,7 @@ let answer = (info, a: Solver.answer) => {
         switch (reason) {
         | Cycle => ["cycle"]
         | Escape => ["scope"]
+        | ComparisonLimit => ["comparison"]
         | DiscoveryLimit => ["limit"]
         | Disagreement => []
         };
@@ -1426,6 +1427,17 @@ let tests = (
   @ law("callers", callers)
   @ law("replacement", replacement)
   @ [
+    test_case(
+      "growing arguments opposite the same hole",
+      `Slow,
+      () => {
+        let src = "type T(a) = (T((a,a)), a) in type S = (S, ?) in ((? : S) : T(Int))";
+        let (map, elab) = checked(AtOnce.exp(src));
+        check(string, src, "e!comparison t!comparison", answers(map));
+        ignore(ordinary(map));
+        ignore(Written.result(elab));
+      },
+    ),
     sharing("(f(1) + 1, !f(true))", true),
     sharing("(!f(1), f(true) + 1)", false),
   ]

@@ -107,11 +107,12 @@ let view = (ctx, ty): View.t =>
 /* A bare member in a signature can stand for a known leaf or the
    reference itself. Read it in the comparison scope. Keep paths to
    hidden types and the names of compound families. */
-let evidence = (ctx, a, b, ~on_hole) =>
+let evidence = (ctx, a, b, ~on_limit, ~on_hole) =>
   Compare.evidence(
     ctx,
     a,
     b,
+    ~on_limit,
     ~on_hole=(~from_left, id, path, s, other: Definition.head, v) => {
       let ty =
         switch (other) {

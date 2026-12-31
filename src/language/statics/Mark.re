@@ -340,6 +340,7 @@ let conflict_text = (place, reason) => {
     | Disagreement => " has conflicting types"
     | Escape => " would need a type outside its scope"
     | Cycle => " would contain its own type"
+    | ComparisonLimit => " needs a recursive comparison beyond the type checker’s limit"
     | DiscoveryLimit => " needs more nested implicit applications than can be inferred"
     }
   );
