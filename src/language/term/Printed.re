@@ -354,7 +354,7 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) =>
+    | Unknown(Internal | Infer(_) | Erased(_) | SynSwitch | Hole(EmptyHole)) =>
       Typ.with_term(t, Unknown(Hole(EmptyHole)))
     | Unknown(Hole(MultiHole(written))) =>
       let formed = continue(t);

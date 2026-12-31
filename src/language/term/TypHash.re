@@ -127,7 +127,8 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(n, hs);
   };
   switch (Grammar.written(ty).term) {
-  | Unknown(_) => Some(tag(1))
+  | Unknown(Infer(_)) => None
+  | Unknown(SynSwitch | Erased(_) | Internal | Hole(_)) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
   | Var(x) => Some(combine(4, [of_tyvar(x)]))

@@ -25,8 +25,11 @@ let arrow = (ctx, ty) =>
 
 let arrow_tolerant = (ctx, ty) =>
   arrow(ctx, ty)
-  |> Option.value(
-       ~default=(Unknown(Internal) |> temp, Unknown(Internal) |> temp),
+  |> Option.value_or_thunk(~default=() =>
+       (
+         part_of_unknown(ctx, DomainPart, ty),
+         part_of_unknown(ctx, CodomainPart, ty),
+       )
      );
 
 let poly_pair = (ctx, ty) =>
@@ -40,6 +43,46 @@ let poly_pair = (ctx, ty) =>
 let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
+
+/* The outermost `poly`s of [ty], each instantiated by [args_of], which is given
+   its binders and the number of those before. Keep the rest when
+   [stop] accepts the type at a group boundary. */
+let instantiate_polys =
+    (
+      ctx: Ctx.t,
+      ty: Typ.t,
+      ~stop,
+      ~args_of: (int, list(TPat.t)) => list(Typ.t),
+    )
+    : (list(list(Typ.t)), Typ.t) => {
+  /* As for an implicit typfun, unfold a recursive head only once
+     along a chain of polys. Its arguments can grow on every turn. */
+  let rec go = (i, groups, seen, ty) => {
+    let binder = Typ.recursive_site(ctx, ty);
+    switch (view(ctx, ty)) {
+    | Poly(tp, _)
+        when
+          stop(i, ty)
+          || TPat.binds_any_number(tp)
+          || Option.exists(binder, ~f=List.mem(seen, ~equal=Id.equal)) => (
+        List.rev(groups),
+        ty,
+      )
+    | Poly(tp, body) =>
+      let binders = TPat.binders_of(tp);
+      let args = args_of(i, binders);
+      go(
+        i + List.length(binders),
+        [args, ...groups],
+        Option.to_list(binder) @ seen,
+        Typ.subst_many(args, binders, body),
+      );
+    /* Only a `poly` takes type arguments. */
+    | _ => (List.rev(groups), ty)
+    };
+  };
+  go(0, [], [], ty);
+};
 
 /* The elements arranged as the product's fields are, by what each says about
    its label (TupleEntry.arrange), and the fields */
@@ -76,12 +119,12 @@ let prod = (ctx, es, claim, ty) => {
   (
     es,
     tys_opt
-    |> Option.value(
-         ~default=
-           List.init(List.length(es), ~f=_ =>
-             Grammar.Unlabeled(Unknown(Internal) |> temp)
-           ),
-       ),
+    |> Option.value_or_thunk(~default=() => {
+         let count = List.length(es);
+         List.init(count, ~f=i =>
+           Grammar.Unlabeled(part_of_unknown(ctx, Entry(i, count), ty))
+         );
+       }),
   );
 };
 
@@ -94,7 +137,8 @@ let list_strict = (ctx, ty) =>
   };
 
 let list_tolerant = (ctx, ty) =>
-  list_strict(ctx, ty) |> Option.value(~default=Unknown(Internal) |> temp);
+  list_strict(ctx, ty)
+  |> Option.value_or_thunk(~default=() => part_of_unknown(ctx, Element, ty));
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
@@ -105,7 +149,9 @@ let args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
   | Unknown(_) =>
     Ok(
-      List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
+      List.init(arity, ~f=i =>
+        Grammar.Unlabeled(part_of_unknown(ctx, Entry(i, arity), ty))
+      ),
     )
   /* Any type but a tuple type is one argument. */
   | _ => Error(1)

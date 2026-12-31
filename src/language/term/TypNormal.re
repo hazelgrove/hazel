@@ -168,7 +168,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Label(_)
     | Deferral
     | TypeMember(_)
-    | Unknown(Internal | SynSwitch | Erased(_)) => return(ty)
+    | Unknown(Internal | Infer(_) | SynSwitch | Erased(_)) => return(ty)
     | _ =>
       visit_in_steps(
         forms.made,

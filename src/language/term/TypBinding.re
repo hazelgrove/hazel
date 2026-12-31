@@ -32,7 +32,9 @@ let forget_tokens = (ty: t): t =>
           with_term(ty, Unknown(Internal))
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_))) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
+        | Unknown(
+            Hole(EmptyHole) | SynSwitch | Erased(_) | Infer(_) | Internal,
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)

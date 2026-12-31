@@ -180,6 +180,9 @@ let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
 /* Whether a `?` is in the type. */
+/* Inference variables and the projections made by matched type judgments. */
+let is_open: t => bool;
+let part_of_unknown: (Ctx.t, Grammar.type_part, t) => t;
 let has_unknown: t => bool;
 
 /* As free_vars, with those in the arguments of names (TypWalk). */
@@ -567,6 +570,7 @@ let as_displayed: t => t;
    whole. A type that is no application is its own head. Parentheses and folds
    around a callee are looked through. */
 let head_and_args: t => (t, list(t));
+let argument_group: list(t) => t;
 /* The head alone. */
 let callee: t => t;
 

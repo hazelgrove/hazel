@@ -443,7 +443,7 @@ let form = (judgment, a: key, b: key): string => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let run = (~of_branches=_ => false, s, question): answer => {
+let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
@@ -563,15 +563,36 @@ let run = (~of_branches=_ => false, s, question): answer => {
       let (head1, head2) = (head_of(s, a), head_of(s, b));
       if (is_a_hole(head1) || is_a_hole(head2)) {
         used := true;
+        switch (on_hole) {
+        | None => ()
+        | Some(record) =>
+          let at = (head: head, v) =>
+            switch (head) {
+            | Unknown(Infer(id, path)) =>
+              record(id, path, TypHead.typ_of(s, v))
+            /* Gradual holes and concrete heads have no variable. */
+            | _ => ()
+            };
+          at(head1, b);
+          at(head2, a);
+        };
       };
       switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
+      /* A failed sibling does not veto evidence from the remaining parts.
+         Only evidence collection ignores the overall judgment. */
+      | None when Option.is_some(on_hole) => go()
       | None when s.casts => by_place(judgment, a, b)
       | None => No
       };
     };
   };
   go();
+};
+
+let evidence = (ctx, a, b, ~on_hole) => {
+  let s = scope(~casts=false, ctx);
+  ignore(run(~on_hole, s, Types(Consistent, of_typ(s, a), of_typ(s, b))));
 };
 
 /* Most questions are settled by the two heads as they are written: `?` is compared

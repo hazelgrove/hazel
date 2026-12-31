@@ -327,6 +327,22 @@ and type_provenance('a) =
      to typecheck an elaborated part or a displayed step. */
   | Erased(typ_t('a))
   | Internal
+  /* A hole or omitted type argument, while statics looks for it (Inference):
+     the unknown, and the way to the part of it that this is. In no type that
+     statics gives. */
+  | Infer(Id.t, list(type_part))
+/* What a rule takes from a type (MatchedTyp, ConstructorStaticsHelpers). */
+and type_part =
+  | DomainPart
+  | CodomainPart
+  | Element
+  /* Index and count among the unnamed entries of a tuple. */
+  | Entry(int, int)
+  | Field(string)
+  /* Of the type constructor of this name, the argument at this place. */
+  | Argument(TyVar.t, int)
+  /* What it is depends on more than the type. */
+  | Other
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
@@ -805,6 +821,7 @@ and map_type_provenance_annotation
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
   | Erased(t) => Erased(map_typ_annotation(f, t))
   | Internal => Internal
+  | Infer(id, path) => Infer(id, path)
   };
 }
 and map_type_hole_annotation

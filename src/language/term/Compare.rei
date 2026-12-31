@@ -35,6 +35,16 @@ let types:
     TermBase.Typ.t
   ) =>
   answer;
+/* Visit the inference variables encountered while comparing these types,
+   including those in parts beside a mismatch. */
+let evidence:
+  (
+    Ctx.t,
+    TermBase.Typ.t,
+    TermBase.Typ.t,
+    ~on_hole: (Id.t, list(Grammar.type_part), TermBase.Typ.t) => unit
+  ) =>
+  unit;
 /* The same for two paths: whether they are one thing. */
 let paths:
   (~of_branches: TyVar.t => bool=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) =>

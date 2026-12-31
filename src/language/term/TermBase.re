@@ -229,7 +229,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
          )
     /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Infer(_))
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
@@ -1193,6 +1193,7 @@ and TypMap: {
           | Unknown(Hole(Invalid(_)))
           | Unknown(SynSwitch)
           | Unknown(Internal)
+          | Unknown(Infer(_))
           | Atom(_)
           | DrvQuoteTy(_)
           | Label(_)

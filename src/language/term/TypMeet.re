@@ -729,7 +729,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
+        | Some(Internal | Infer(_) | Erased(_) | Hole(_))
         | None => e1
         }
       | (
@@ -870,7 +870,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> written_term) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal | Erased(_))
+  | Unknown(Hole(_) | Internal | Infer(_) | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)

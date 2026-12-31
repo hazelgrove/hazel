@@ -259,7 +259,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Erased(_) | Internal) => Internal
+  | Unknown(Erased(_) | Internal | Infer(_)) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -387,6 +387,8 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Infer(_) as sought, _)
+  | (_, Infer(_) as sought) => sought
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -769,6 +771,15 @@ let has_unknown =
         Sig.is_hole(item) || Sig.has_unknown_type(item)
       )
     /* No other form holds one but in its parts. */
+    | _ => false
+    }
+  );
+
+let is_open =
+  somewhere(~in_names=true, ty =>
+    switch (written_term(ty)) {
+    | Unknown(Infer(_)) => true
+    /* Any other form holds one only in its parts. */
     | _ => false
     }
   );

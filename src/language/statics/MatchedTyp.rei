@@ -15,6 +15,14 @@ let poly_pair:
   option((option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t));
 let poly_pair_tolerant:
   (Ctx.t, Typ.t) => (option(Grammar.tpat_t(IdTagged.IdTag.t)), Typ.t);
+let instantiate_polys:
+  (
+    Ctx.t,
+    Typ.t,
+    ~stop: (int, Typ.t) => bool,
+    ~args_of: (int, list(TPat.t)) => list(Typ.t)
+  ) =>
+  (list(list(Typ.t)), Typ.t);
 let prod_strict:
   (Ctx.t, list('a), 'a => TupleEntry.claim, Typ.t) =>
   (list('a), option(list(TupleEntry.t(Typ.t))));

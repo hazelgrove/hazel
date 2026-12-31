@@ -81,6 +81,13 @@ let view = (ctx, ty): View.t =>
     };
   };
 
+let part_of_unknown = (ctx, part, ty) =>
+  switch (view(ctx, ty)) {
+  | Unknown(Infer(id, path)) => temp(Unknown(Infer(id, path @ [part])))
+  /* Only an inference variable gives an unknown part an identity. */
+  | _ => temp(Unknown(Internal))
+  };
+
 let is_unknown = (ctx, ty) =>
   switch (view(ctx, ty)) {
   | Unknown(_) => true

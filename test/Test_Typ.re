@@ -18,6 +18,74 @@ let meet_tests = (
   "Typ.meet",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "all distinct refinements with every site",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let ctx = Ctx.empty;
+        let root: Solver.root = {
+          site,
+          ctx,
+          place: Written,
+          instances: false,
+        };
+        let facts =
+          List.map([int(), bool(), int(), string()], ~f=right =>
+            Solver.{
+              at: Id.mk(),
+              ctx,
+              left: variable(site),
+              right,
+            }
+          );
+        let answer =
+          Solver.solve(Id.Map.singleton(site, root), facts)
+          |> Id.Map.find_exn(_, site);
+        check(
+          Alcotest.list(typ),
+          "three choices",
+          [bool(), int(), string()],
+          answer.choices,
+        );
+        check(Alcotest.int, "four sites", 4, List.length(answer.sources));
+      },
+    ),
+    test_case(
+      "a mismatch does not swallow evidence on either side",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let variable = unknown(Infer(site, []));
+        let (input, output) = MatchedTyp.arrow_tolerant(Ctx.empty, variable);
+        let evidence = ref([]);
+        Compare.evidence(
+          Ctx.empty,
+          prod([input, int(), output]),
+          prod([int(), bool(), bool()]),
+          ~on_hole=(id, path, ty) => {
+            check(Alcotest.bool, "origin", true, Id.equal(id, site));
+            evidence := [(path, ty), ...evidence^];
+          },
+        );
+        check(
+          Alcotest.list(
+            Alcotest.pair(
+              Alcotest.list(
+                testable(
+                  Fmt.of_to_string(Grammar.show_type_part),
+                  Grammar.equal_type_part,
+                ),
+              ),
+              typ,
+            ),
+          ),
+          "both parts",
+          [([Grammar.DomainPart], int()), ([CodomainPart], bool())],
+          List.rev(evidence^),
+        );
+      },
+    ),
+    test_case(
       "Parenthesized holes are unlabeled product entries",
       `Quick,
       () => {
@@ -2046,7 +2114,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Infer(_) |
+        Erased(_) |
         Internal,
       )
     | Atom(_)
