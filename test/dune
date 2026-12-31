@@ -188,7 +188,7 @@
   (alias ../scripts/test_check_test_linkage)))
 
 (cram
- (applies_to test_slow_parse)
+ (applies_to (or test_slow_parse test_hazel_cli))
  (deps
   ../src/CLI/cli.bc.js
   ../src/CLI/polyfill.js
@@ -203,24 +203,14 @@
  (deps
   (alias test-linkage)
   (alias test-run-node)
-  (alias test_slow_parse)))
+  (alias test_slow_parse)
+  (alias test_hazel_cli)))
 
 (alias
  (name test-quick)
  (deps
   (alias test-support)
   (alias ../scripts/test_gen_bisect_exclude)))
-
-; The exit statuses of the built command line tool.
-
-(cram
- (applies_to test_hazel_cli)
- (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js))
-
-(alias
- (name test-quick)
- (deps
-  (alias test_hazel_cli)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
 

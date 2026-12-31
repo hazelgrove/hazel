@@ -148,11 +148,10 @@ An error in a quoted derivation term:
   hazel: p.hz:1:17: error: Expecting terms to have a derivation sort of DrvJdmt but got potential derivation sorts: ALFAExp
   [1]
 
-The reason is one line even when its message quotes the program over two.
+A string can continue on the next line, even over a hash.
 
-  $ run test '"a\nb"'
-  hazel: p.hz:1:1: error: ""a b"" isn't a valid token
-  [1]
+  $ run analyze '"a\n#b"'
+  No static errors found.
 
 A file that cannot be read:
 
@@ -232,7 +231,8 @@ A warning is shown, but does not fail it.
 
 The help lists the statuses.
 
-  $ hazel test --help=plain 2> notes | sed -n '/^EXIT STATUS/,/^SEE ALSO/p'
+  $ hazel test --help=plain > help 2> notes
+  $ sed -n '/^EXIT STATUS/,/^SEE ALSO/p' help
   EXIT STATUS
          hazel test exits with:
   
