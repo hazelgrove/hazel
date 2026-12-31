@@ -99,7 +99,33 @@ type error = {
   text: string,
 };
 
-let errors_of = (src: string): list(error) => {
+/* The Basic Reference deliberately demonstrates one false equation. */
+let expected_failures = slide =>
+  String.equal(slide, "reference/basic-reference.hz")
+    ? [AtOnce.exp("test 2 + 2 == 5 end")] : [];
+
+/* Every example runs every assertion, including on slides with static errors. */
+let assertions = (slide, statics: CachedStatics.t) => {
+  open Language;
+  let results =
+    SlideChecks.run(~name=slide, statics.term, statics.elaborated);
+  let failures =
+    List.filter_map(results.test_map, ~f=((id, instances)) =>
+      switch (TestMap.joint_status(instances)) {
+      | Pass => None
+      | Fail => Some(Option.value_exn(Exp.find_by_id(id, statics.term)))
+      | Indet => fail(slide ++ " has an indeterminate test")
+      }
+    );
+  check(
+    list(testable(Exp.pp, Equality.(equality(syntactic_settings).exp))),
+    slide ++ " has the intended failing examples",
+    expected_failures(slide),
+    failures,
+  );
+};
+
+let errors_of = (~slide, ~run, src: string): list(error) => {
   /* as the slide registries and the scratch editor load it */
   let editor =
     PersistentZipper.of_slide_text(src)
@@ -113,6 +139,9 @@ let errors_of = (src: string): list(error) => {
       ~root=Exp,
       editor.state.zipper,
     );
+  if (run) {
+    assertions(slide, statics);
+  };
   let collection =
     ProblemCollection.make(
       ~display_warnings=true,
@@ -181,7 +210,7 @@ let errors_of = (src: string): list(error) => {
 };
 
 /* What is wrong with a slide that should be as `meant` says, if anything */
-let complaint = (~meant: meant, src: string): option(string) => {
+let complaint = (~run, ~meant: meant, src: string): option(string) => {
   let lines = String.split_lines(src) |> Array.of_list;
   let part_line =
     Option.map(meant.part, ~f=part =>
@@ -193,7 +222,7 @@ let complaint = (~meant: meant, src: string): option(string) => {
       }
     );
   let (outside, inside) =
-    List.partition_tf(errors_of(src), ~f=e =>
+    List.partition_tf(errors_of(~slide=meant.slide, ~run, src), ~f=e =>
       Option.exists(part_line, ~f=start => e.line < start)
     );
   let list =
@@ -245,16 +274,7 @@ let complaint = (~meant: meant, src: string): option(string) => {
 /* The slides whose path begins with `only`, or all */
 let docs_have_the_errors_meant = (~only=?, ()) => {
   /* from the repository's root, or from _build/default/test under dune */
-  let root =
-    switch (
-      List.find(
-        ["hazel-programs/docs", "../hazel-programs/docs"],
-        ~f=Stdlib.Sys.file_exists,
-      )
-    ) {
-    | Some(root) => root
-    | None => fail("hazel-programs/docs not found")
-    };
+  let root = SlideChecks.programs("docs");
   let slides =
     ParsedCorpus.find_hz(root)
     |> List.map(~f=String.chop_prefix_exn(~prefix=root ++ "/"))
@@ -283,6 +303,7 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
                },
              );
         complaint(
+          ~run=Option.is_none(only),
           ~meant,
           In_channel.read_all(Filename.concat(root, slide)),
         );
@@ -303,7 +324,7 @@ let tests = (
       docs_have_the_errors_meant(~only="reference/tuples"),
     ),
     test_case(
-      "the documentation's programs have the errors meant",
+      "the documentation runs its tests and has the errors meant",
       `Slow,
       docs_have_the_errors_meant,
     ),

@@ -25,8 +25,8 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
       check(
         string,
         name ++ ": load path reproduces the committed text",
-        String.strip(text),
-        String.strip(MarkerParse.to_text(z)),
+        Util.StringUtil.strip_final_newline(text),
+        MarkerParse.to_text(z),
       );
       switch (
         FastParse.of_text(
@@ -61,7 +61,57 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
   );
 };
 
+/* Compare with the files, so omitting or duplicating a registry entry fails. */
+let all_sources = () => {
+  let docs = ParsedCorpus.find_hz(SlideChecks.programs("docs"));
+  let expected =
+    List.map(docs, ~f=file =>
+      In_channel.read_all(file) |> Util.StringUtil.unix_linebreaks
+    );
+  let actual =
+    List.filter_map(doc_slides, ~f=((name, slide)) =>
+      String.equal(name, "B2T2 / Datasheet")
+        ? None : Some(slide.editor.zipper.backup_text)
+    );
+  let sorted = List.sort(~compare=String.compare);
+  check(
+    bool,
+    "each documentation source reaches startup once",
+    true,
+    List.equal(String.equal, sorted(expected), sorted(actual)),
+  );
+  let root = SlideChecks.programs("tutorial");
+  let files =
+    Stdlib.Sys.readdir(root)
+    |> Array.to_list
+    |> List.filter(~f=Filename.check_suffix(_, ".hzt"));
+  check(
+    list(string),
+    "all tutorial sources",
+    sorted(files),
+    sorted(List.map(Tutorialslides.Slides.all, ~f=fst)),
+  );
+  List.iter(Tutorialslides.Slides.all, ~f=((name, raw)) =>
+    check(
+      string,
+      name,
+      In_channel.read_all(Filename.concat(root, name)),
+      raw,
+    )
+  );
+};
+
 let tests = [
+  (
+    "DocSlides.Registry",
+    [
+      test_case(
+        "all lesson and documentation sources are registered",
+        `Quick,
+        all_sources,
+      ),
+    ],
+  ),
   (
     "DocSlides.ReparseBackuptext",
     List.map(~f=doc_slide_reparses, doc_slides),

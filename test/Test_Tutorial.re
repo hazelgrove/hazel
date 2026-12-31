@@ -24,7 +24,8 @@ let folders =
 
 /* The hidden-test results of a lesson with `solution` in place of its @code,
    stitched to the tests the way TutorialMode.of_spec does. */
-let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
+let test_results_with =
+    (~errors, spec: Tutorial.spec, solution): TestResults.t => {
   let editors =
     Tutorial.map(
       {
@@ -34,14 +35,20 @@ let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
       Haz3lcore.Editor.Model.mk(~root=Exp),
       Haz3lcore.Editor.Model.mk(~root=Exp),
     );
-  let (_, elab) =
+  let term = Tutorial.stitch_term(editors).hidden_tests.term;
+  let (info, elab) =
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Operators.default_mode)),
-      Tutorial.stitch_term(editors).hidden_tests.term,
+      term,
     );
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  TestResults.mk_results(EvaluatorState.get_tests(state));
+  check(
+    int,
+    spec.title ++ " static errors",
+    errors,
+    List.length(Statics.Map.error_ids(info)),
+  );
+  SlideChecks.run(~name=spec.title, term, elab);
 };
 
 /* Named from the source text, so that listing the tests parses no lesson. */
@@ -57,7 +64,11 @@ let solution_cases =
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =
-             test_results_with(spec, Option.value_exn(spec.solution));
+             test_results_with(
+               ~errors=0,
+               spec,
+               Option.value_exn(spec.solution),
+             );
            check(bool, "has tests", true, results.total > 0);
            check(
              int,
@@ -69,7 +80,68 @@ let solution_cases =
        )
      );
 
+/* Some lessons start with type mistakes for the reader to correct. */
+let starter_errors =
+  fun
+  | "04-floating-point-arithmetic.hzt" => 3
+  | "05-let-bindings.hzt"
+  | "28-gradebook-tidy-term.hzt" => 2
+  | "07-type-annotations.hzt"
+  | "13-case-expressions.hzt"
+  | "27-gradebook-overall-grade.hzt"
+  | "tuples-and-records.hzt" => 1
+  | "task-crop-plotter.hzt" => 4
+  | _ => 0;
+
+/* Reading lessons pass at entry. A task needs work, and a debugging task
+   must point at a single failure, as the instructions say. */
+let starter_case = ((lesson: TutorialText.lesson, (file, source))) =>
+  test_case(
+    lesson.title,
+    `Slow,
+    () => {
+      let spec = Lazy.force(lesson.spec);
+      let results =
+        test_results_with(
+          ~errors=starter_errors(file),
+          spec,
+          spec.your_impl,
+        );
+      let task =
+        TutorialText.has_solution(source)
+        && !String.equal(file, "06-probes.hzt");
+      check(
+        bool,
+        "a task starts unsolved",
+        task,
+        results.passing < results.total,
+      );
+      switch (file) {
+      | "pinning-calls.hzt"
+      | "task-dew-ledger.hzt"
+      | "task-watering-timer.hzt"
+      | "task-planting-bug.hzt"
+      | "task-harvest-streak.hzt"
+      | "task-growth-plotter.hzt" =>
+        check(
+          pair(int, int),
+          "one failing example",
+          (1, 0),
+          (results.failing, results.unfinished),
+        )
+      | _ => ()
+      };
+    },
+  );
+
 let tests = [
+  (
+    "Tutorial starters",
+    List.map(
+      List.zip_exn(lessons, Tutorialslides.Slides.all),
+      ~f=starter_case,
+    ),
+  ),
   ("Tutorial lesson solutions", solution_cases),
   (
     "Tutorial lesson paths",
