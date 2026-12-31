@@ -4592,12 +4592,40 @@ module Waiting = {
     )
     |> List.rev;
 
+  /* Each definition stops waiting once, including when its result
+     and its parent's result arrive in different batches. */
+  let finished_once = defs => {
+    let e = parse_exp(source_of(defs));
+    let (_, batches, _) =
+      eval_in_batches(~step_budget=30, ~prev=IncrEval.empty, e);
+    let (_, ids) =
+      List.fold_map(
+        batches,
+        ~init=IncrEval.empty_outbox,
+        ~f=(seen, batch) => {
+          let ids =
+            IncrEval.visible_ids(~finished=seen.completed, batch.completed);
+          (IncrEval.merge_outbox(batch, seen), ids);
+        },
+      );
+    let ids = List.concat(ids);
+    List.for_alli(
+      defs,
+      ~f=(i, _) => {
+        let id = Exp.rep_id(nth_top_level_rhs(i, e));
+        let count = List.count(ids, ~f=Id.equal(id));
+        count == 1
+        || QCheck.Test.fail_reportf("%s finished %d times", name(i), count);
+      },
+    );
+  };
+  let programs = QCheck.make(~print=source_of, program);
   let law =
     QuickAndSlow.law(
       ~quick=7,
       ~count=500,
       "what runs again after an edit is what reads it, a module like a number",
-      QCheck.make(~print=source_of, program),
+      programs,
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
@@ -4619,7 +4647,14 @@ module Waiting = {
              String.concat(~sep=" ", List.map(found, ~f=name)),
            );
       },
-    );
+    )
+    @ QuickAndSlow.law(
+        ~quick=4,
+        ~count=100,
+        "each completed definition leaves the waiting list once",
+        programs,
+        finished_once,
+      );
 };
 
 let tests = (

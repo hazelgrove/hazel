@@ -205,10 +205,11 @@ let ids_under =
       let (later, finish) = Exp.pending_lines();
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
-        acc := [id, ...acc^];
         if (!Id.equal(id, root_id) && covered(id)) {
           e;
         } else {
+          /* Report an id only in the walk that owns its children. */
+          acc := [id, ...acc^];
           switch (e.term) {
           | Module(items) =>
             /* The next cached suffix has its own walk, just like a
