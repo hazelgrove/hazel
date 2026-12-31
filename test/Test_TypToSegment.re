@@ -737,6 +737,11 @@ let count_tests =
           1,
           Sig(Open([])) |> Typ.temp,
         );
+        check_count(
+          "a final separator has its own id",
+          2,
+          typ("{let x:Int;}"),
+        );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",

@@ -16,6 +16,9 @@ open Language;
 let pad_ids:
   (~forbidden: list(Id.t)=?, ~base: Id.t=?, int, list(Id.t)) => list(Id.t);
 
+/* Count the braces and separators of a module or signature with n items. */
+let body_ids: (int, list(Id.t)) => int;
+
 /* How many ids printing this type consumes. ExpToSegment.typ_to_pretty pads
    from this rather than from a count of its own, so the printer and anything
    preparing ids for it cannot disagree. */

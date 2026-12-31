@@ -4072,7 +4072,7 @@ let item_body = (~secondary, ~sort, ids, items) => {
   let (@) = concat_segment(~secondary);
   let semi = (form, id) => [mk_form(~secondary, ~sort, form, id, [])];
   let n = List.length(items);
-  let count = List.length(ids) == n + 1 ? n + 1 : n;
+  let count = PadIds.body_ids(n, ids);
   let (brace, ids) = ListUtil.split_first(PadIds.pad_ids(count, ids));
   let (between, trailing) = List.split_n(ids, n - 1);
   let (first, rest) = ListUtil.split_first(items);
