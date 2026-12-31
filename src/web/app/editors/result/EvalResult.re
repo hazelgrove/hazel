@@ -408,7 +408,7 @@ module Update = {
     // Turn state into dynamics map
     let dynamics_of_state = (state: EvaluatorState.t) =>
       Dynamics.{
-        probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
+        probe_map: EvaluatorState.finalized_probes(state),
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
         runtime_errors: state |> EvaluatorState.get_errors,
