@@ -719,6 +719,33 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
+/* A cast site identifies both the probe and the operand it checks. */
+let same_site = (tree, cast, operand) =>
+  switch (Exp.find_by_id(Exp.rep_id(cast), tree)) {
+  | Some({ term: Asc(other, _), _ }) =>
+    Id.equal(Exp.rep_id(operand), Exp.rep_id(other))
+  | _ => false
+  };
+
+/* Pushing a check onto already cast parts preserves every inner probe site. */
+let keeps_cast_sites = (before, after) =>
+  switch (
+    Exp.find_subterm(before, ~f=e =>
+      switch (e.term) {
+      | Asc(body, _) => !same_site(after, e, body)
+      | _ => false
+      }
+    )
+  ) {
+  | None => true
+  | Some(e) =>
+    QCheck.Test.fail_reportf(
+      "[keeps_cast_sites] lost or moved %s in %s",
+      QCheck_Util.show_core_exp(e),
+      QCheck_Util.show_core_exp(after),
+    )
+  };
+
 /* These terms are already in the evaluator. The two casts say different
    things about the same pair. Check the whole step, including the branches
    that never run, without asking the cast rules what the pair should be. */
@@ -726,7 +753,8 @@ let check_push = (outer, before, expected) => {
   let input = Exp.fresh(Asc(before, outer));
   let show = QCheck_Util.show_core_exp;
   switch (Ascriptions.transition(input)) {
-  | Some(actual) when Equality.syntactic.exp(expected, actual) => true
+  | Some(actual) when Equality.syntactic.exp(expected, actual) =>
+    keeps_cast_sites(before, actual)
   /* A missing step also fails the comparison. */
   | actual =>
     QCheck.Test.fail_reportf(
@@ -888,31 +916,27 @@ let keeps_samples = () => {
   );
 };
 
-/* The reference is a separate step at the pair itself. Only a join
-   retains the operand under a single cast. Lifts and seals change it.
-   A module's first cast may be a guard, which only a step of its own
-   takes off. */
-let has_joinable_pair =
-  Programs.has(
-    fun
-    | Asc({ term: Asc({ term: Module(_), _ }, _), _ }, _)
-    | Asc(
-        {
-          term: Asc({ term: Closure(_, { term: Module(_), _ }), _ }, _),
-          _,
-        },
-        _,
-      ) =>
-      false
-    | Asc({ term: Asc(body, _), _ } as inner, _) as pair =>
-      switch (Ascriptions.transition(Exp.temp(pair))) {
-      | Some(result) when phys_equal(result, inner) => true
-      | Some({ term: Asc(operand, _), _ }) => phys_equal(operand, body)
-      | Some(_)
-      | None => false
+/* A join at the root keeps the inner cast's site. A module guard can
+   give the same operand a fresh cast instead. Existing adjacencies may
+   survive in an untouched branch or beneath a push that joins one level. */
+let has_joinable_pair = (~present=(_, _) => false, exp) =>
+  Option.is_some(
+    Exp.find_subterm(exp, ~f=pair =>
+      switch (pair.term) {
+      | Asc({ term: Asc(body, _), _ } as inner, _) =>
+        !present(pair, inner)
+        && (
+          switch (Ascriptions.transition(pair)) {
+          | Some({ term: Asc(operand, _), _ } as joined) =>
+            phys_equal(operand, body)
+            && Id.equal(Exp.rep_id(joined), Exp.rep_id(inner))
+          | Some(_)
+          | None => false
+          }
+        )
+      | _ => false
       }
-    /* A pair starts at a cast with another cast immediately inside. */
-    | _ => false,
+    ),
   );
 
 let has_pair =
@@ -941,83 +965,86 @@ let has_cast_part = (exp: Exp.t): bool => {
   found^;
 };
 
-/* One step into parts without cast chains leaves no pair that can join. */
-let joins_in_one_step = stepped =>
-  !has_joinable_pair(stepped)
+/* One push creates no adjacent casts that could join. */
+let joins_in_one_step = (before, stepped) =>
+  !has_joinable_pair(~present=same_site(before), stepped)
   || QCheck.Test.fail_reportf(
        "one step left a joinable pair in %s",
        QCheck_Util.show_core_exp(stepped),
      );
 
-/* Evaluation introduces no joinable pair into the result. */
-let joins_in_result = result =>
-  !has_joinable_pair(result)
+/* Evaluator.finish refreshes every id. Only an entire pair already in
+   the input, including its operand, can remain in the result. */
+let joins_in_result = (before, result) => {
+  let present = (pair, _) =>
+    Option.is_some(
+      Exp.find_subterm(before, ~f=Equality.syntactic.exp(pair)),
+    );
+  !has_joinable_pair(~present, result)
   || QCheck.Test.fail_reportf(
        "evaluation left a joinable pair in %s",
        QCheck_Util.show_core_exp(result),
      );
+};
 
 let skip = reason => {
   QuickAndSlow.reach(reason);
   true;
 };
 
-let check_step = (~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) => {
+let check_step = (~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) =>
   QuickAndSlow.(
-    switch (elab.term) {
-    /* A push joins one level. Inner levels keep their probe sites. */
-    | Asc(inner, _) when has_pair(inner) => skip(chain)
-    | Asc(inner, _) =>
-      switch (Ascriptions.transition(elab)) {
-      | None => skip(stuck)
-      | Some(stepped) =>
-        reach(steps);
-        /* The other steps have nothing to join. */
+    switch (Ascriptions.transition(elab)) {
+    | None => skip(stuck)
+    | Some(stepped) =>
+      reach(steps);
+      switch (elab.term) {
+      | Asc(inner, _) =>
+        if (has_pair(inner)) {
+          reach(chain);
+        };
         if (has_cast_part(inner)) {
           reach(onto_cast);
         };
-        joins_in_one_step(stepped);
-      }
-    /* Elaboration can absorb the cast, leaving no push to check. */
-    | _ => skip(folded)
+      | _ => QCheck.Test.fail_report("ascription step without a cast")
+      };
+      joins_in_one_step(elab, stepped);
     }
   );
-};
 
-let check_result = (~existing, ~limit, ~results, elab) =>
-  /* A branch that never runs can keep a pair already present. */
+let check_result = (~existing, ~limit, ~results, elab) => {
   if (has_joinable_pair(elab)) {
-    skip(existing);
-  } else {
-    switch (
-      Evaluator.evaluate_and_limit(
-        ~step_limit=2000,
-        ~env=Builtins.env_init,
-        elab,
-      )
-    ) {
-    /* Arbitrary syntax can diverge. There is no result to inspect. */
-    | StepLimitExceeded => skip(limit)
-    | LimitedCompleted((result, _)) =>
-      QuickAndSlow.reach(results);
-      joins_in_result(result);
-    };
+    QuickAndSlow.reach(existing);
   };
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=2000,
+      ~env=Builtins.env_init,
+      elab,
+    )
+  ) {
+  /* Arbitrary syntax can diverge. There is no result to inspect. */
+  | StepLimitExceeded => skip(limit)
+  | LimitedCompleted((result, _)) =>
+    QuickAndSlow.reach(results);
+    joins_in_result(elab, result);
+  };
+};
 
 let qcheck_pushed_casts_compose = {
   open QuickAndSlow;
-  let folded = aim("no outer cast after elaboration");
-  let chain = aim("parts already contain a cast chain");
+  let chain = aim("steps over parts containing a cast chain");
   let stuck = aim("no ascription step");
   let steps = aim(~minimum=50, "steps checked");
   let onto_cast = aim(~minimum=20, "steps where a part was a cast");
   let existing = aim("input already contains a joinable pair");
-  let limit = aim("step limit reached");
+  let limit = aim(~maximum=10, "step limit reached");
   let results = aim(~minimum=100, "results checked");
   law(
-    ~quick=40,
+    ~quick=16,
+    ~parts=3,
     ~count=500,
-    ~aims=[steps, onto_cast, folded, chain, stuck, results, existing, limit],
+    ~aims=[steps, onto_cast, chain, stuck, results, existing, limit],
     "Pushing a cast leaves no new joinable pair",
     QCheck.pair(
       QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
@@ -1025,7 +1052,7 @@ let qcheck_pushed_casts_compose = {
     ),
     ((exp, ty)) => {
       let elab = elaborate(Exp.fresh(Asc(exp, ty)));
-      check_step(~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab)
+      check_step(~chain, ~stuck, ~steps, ~onto_cast, elab)
       && check_result(~existing, ~limit, ~results, elab);
     },
   );
