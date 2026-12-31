@@ -1328,7 +1328,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
     | Module(x)
     | Ended({ name: x, _ }) => rooted(A_name(x))
     | The(x) => rooted(An_unknown(x))
-    | Literal(a) => ("l" ++ quoted(Atom.show(a)), [])
+    | Literal(a) => ("l" ++ quoted(Atom.key(a)), [])
     | Tuple(es) =>
       let label = e =>
         Option.value_map(
