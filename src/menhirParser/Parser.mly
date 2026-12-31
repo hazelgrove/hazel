@@ -570,9 +570,33 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
+
+(* Call-argument entries that are not ordinary types: path literals and
+   parenthesized tuples/labels containing one. Kept disjoint from `typ` so
+   `tupleType`, `listTyp`, and `typArgs` never accept literal entries. *)
+callArgNonTyp:
+    | l = pathLiteral { l }
+    | OPEN_PAREN; t = callArgNonTyp; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = callArgNonTyp; CLOSE_PAREN
+        { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
+    | OPEN_PAREN; hd = callArgOnlyEntry; COMMA; tl = separated_nonempty_list(COMMA, callArgEntry); CLOSE_PAREN
+        { ParenTyp(TupleType(hd :: tl)) }
+    | OPEN_PAREN; hd = tupTypeEntry; COMMA; tl = callArgMixedTail; CLOSE_PAREN
+        { ParenTyp(TupleType(hd :: tl)) }
+
+callArgOnlyEntry:
+    | t = callArgNonTyp { t }
+    | l = label; SINGLE_EQUAL; t = callArgNonTyp { TupLabelType(typ_label(l), t) }
+
+callArgEntry:
+    | e = tupTypeEntry { e }
+    | e = callArgOnlyEntry { e }
+
+callArgMixedTail:
+    | e = callArgOnlyEntry { [e] }
+    | e = callArgOnlyEntry; COMMA; tl = separated_nonempty_list(COMMA, callArgEntry) { e :: tl }
+    | e = tupTypeEntry; COMMA; tl = callArgMixedTail { e :: tl }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_nonempty_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -662,11 +686,12 @@ typ_proj:
    Only a value path can include constants and explicit signature views. *)
 %inline pathOrType:
     | a = typArgs { a }
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
+    | t = callArgNonTyp { t }
+    | l = label; SINGLE_EQUAL; t = callArgNonTyp { TupleType([TupLabelType(typ_label(l), t)]) }
+    | hd = callArgOnlyEntry; COMMA; tl = separated_nonempty_list(COMMA, callArgEntry) { TypTuple(hd :: tl) }
+    | hd = tupTypeEntry; COMMA; tl = callArgMixedTail { TypTuple(hd :: tl) }
 
 pathLiteral:
-    | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
     | i = INT { PathLiteral (Int i) }
     | f = FLOAT { PathLiteral (Float f) }
     | s = STRING { PathLiteral (String s) }
