@@ -66,6 +66,24 @@ let format_hazel = (implicit_hole: string, width, path) => {
   };
 };
 
+/* The file includes the text inside folds and the invocation delimiters
+   around projectors and probes. Measure that text for all CLI excerpts. */
+let source_positions = (source, zipper: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let refractors = zipper.refractors.manuals;
+  let expanded =
+    Zipper.unselect_and_zip(~erase_buffer=true, zipper)
+    |> Printer.invocations(~refractors);
+  let segment =
+    List.is_empty(refractors)
+      ? expanded : FastParse.with_source_gaps(source, expanded);
+  Measured.of_segment(
+    segment,
+    ProjectorCore.Shape.Map.empty,
+    Util.Id.Map.empty,
+  );
+};
+
 let analyze_hazel =
     (show_warnings: bool, path: string)
     : [>
@@ -81,18 +99,8 @@ let analyze_hazel =
   | Some(zipper) =>
     open Language;
     open Util;
-    /* Get segment and term */
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions */
-    let measured =
-      Haz3lcore.Measured.of_segment(
-        segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
+    let measured = source_positions(program, zipper);
 
     /* Run static analysis */
     let (static_map, _) =
@@ -103,8 +111,8 @@ let analyze_hazel =
       );
 
     /* A term is in the map under each of its ids, a large tuple under many, and
-       is formatted once, for the one that stands for it (Map.error_ids). Two
-       terms under one fold print the same text, and both are kept. */
+       is formatted once, for the one that stands for it (Map.error_ids). Distinct
+       terms with identical messages are both kept. */
     let format_each = (format: Info.t => option(string)) =>
       Id.Map.fold(static_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
         Id.equal(id, Info.id_of(info))
@@ -180,11 +188,11 @@ let analyze_hazel =
   };
 };
 
-/* Extract source text for a given ID from the source file */
+/* Extract the test at the same file position used for its line number. */
 let extract_source_text =
-    (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
+    (~source: string, position: option(Haz3lcore.Measured.measurement))
     : option(string) => {
-  switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+  switch (position) {
   | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
@@ -236,9 +244,9 @@ let format_test_result =
       | Indet => "INDET"
       };
 
-    /* Get line number */
+    let position = Haz3lcore.Measured.find_opt_by_id(id, measured);
     let location =
-      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+      switch (position) {
       | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
@@ -252,7 +260,7 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      extract_source_text(~source, ~measured, id)
+      extract_source_text(~source, position)
       |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
@@ -273,19 +281,8 @@ let test_hazel =
     `Error((false, "Parse error"));
   | Some(zipper) =>
     open Language;
-    open Util;
-    /* Get segment and term */
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
     let term = Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term;
-
-    /* Compute measured positions for source text extraction */
-    let measured =
-      Haz3lcore.Measured.of_segment(
-        segment,
-        Haz3lcore.ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
+    let measured = source_positions(program, zipper);
 
     /* Evaluate and get test results */
     let (_, test_results) = Run.evaluate_with_tests(term);
