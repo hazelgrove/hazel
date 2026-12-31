@@ -814,6 +814,8 @@ let closes_under_lets = e => {
   let expected =
     switch (close(shadow(F.Exp.int(7))).term) {
     | Fun(p, body, ty, name) => F.Exp.fn(p, in_function(body), ty, name)
+    /* Only a returned Fun has the parameter and body needed to
+       build the expected closure. */
     | _ => fail("expected a returned function")
     };
   Equality.syntactic.exp(
