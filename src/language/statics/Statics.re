@@ -6812,13 +6812,16 @@ let by_key =
     ~small=64,
     ~large=16,
     ~is_large=
-      (_, result) =>
-        switch (result) {
-        | NoSignedZero(m, _) => Id.Map.length(m) > 500
-        | SignedZero(cell) =>
-          let (_, m, _) = cell^;
-          Id.Map.length(m) > 500;
-        },
+      (_, result) => {
+        let m =
+          switch (result) {
+          | NoSignedZero(m, _) => m
+          | SignedZero(cell) =>
+            let (_, m, _) = cell^;
+            m;
+          };
+        Id.Map.length(m) > 500;
+      },
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
