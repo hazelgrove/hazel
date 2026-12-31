@@ -43,16 +43,35 @@ let rec qualifier = function
   | IndicationPat p -> IndicationExp (qualifier p)
   | _ -> give_up ()
 
-(* Match MakeTerm.parse_sum_term: a name in sum position is a Variant, applied
-   or not, every other typ a BadEntry. The arguments are then the entries of a
-   tuple. (Header must be OCaml.) *)
+(* A built-in type token can also spell a name. Keep the type node
+   everywhere except where the grammar asks for the spelling. *)
+let name_of_typ = function
+  | TypVar name -> Some name
+  | IntType -> Some (Language.BaseAtom.atom_token Int)
+  | SIntType -> Some (Language.BaseAtom.atom_token SInt)
+  | NatType -> Some (Language.BaseAtom.atom_token Nat)
+  | FloatType -> Some (Language.BaseAtom.atom_token Float)
+  | BoolType -> Some (Language.BaseAtom.atom_token Bool)
+  | StringType -> Some (Language.BaseAtom.atom_token String)
+  | VoidType -> Some Language.BaseAtom.void_token
+  | ParenTyp _ | SumTyp _ | UnknownType _ | TupleType _ | ArrayType _
+  | ArrowType _ | PathLiteral _ | PathInst _ | PathAsc _ | TypParamAp _
+  | TypTuple _ | BinHoleTyp _ | InvalidTyp _ | PolyType _ | TypAbsType _
+  | RecType _ | LabelType _ | ExplicitNonlabelType | TupLabelType _
+  | IndicationTyp _ | ModuleProjection _ | ProdProjection _ | ProdExtension _
+  | Sig _ -> None
+
+(* Match MakeTerm.parse_sum_term: a single name, alone or applied once. *)
 let sumterm_of_typ (t : typ) : sumterm =
+  let entry head arg =
+    match name_of_typ head with
+    | Some name -> Variant (name, arg)
+    | None -> BadEntry t
+  in
   match t with
-  | TypVar name -> Variant (name, None)
-  | TypParamAp (TypVar name, TypTuple ts) ->
-      Variant (name, Some (TupleType ts))
-  | TypParamAp (TypVar name, t) -> Variant (name, Some t)
-  | t -> BadEntry t
+  | TypParamAp (head, TypTuple ts) -> entry head (Some (TupleType ts))
+  | TypParamAp (head, arg) -> entry head (Some arg)
+  | head -> entry head None
 
 (* A sum with a leading plus, from what follows the plus: one entry, or a sum
    without the plus, which this then is. A parenthesized sum is a ParenTyp, so
@@ -522,15 +541,20 @@ expIdent:
    `Internal`. As in the editor, each is an ordinary name where an
    expression, pattern or module binder stands. *)
 %inline baseTypName:
-    | INT_TYPE { "Int" }
-    | SINT_TYPE { "SInt" }
-    | NAT_TYPE { "Nat" }
-    | FLOAT_TYPE { "Float" }
-    | BOOL_TYPE { "Bool" }
-    | STRING_TYPE { "String" }
-    | VOID_TYPE { "Void" }
-    | UNKNOWN { "Unknown" }
-    | INTERNAL { "Internal" }
+    | t = baseTyp { Option.value_exn (name_of_typ t) }
+
+(* The same keywords as types. The editor has no base type called `Unknown`
+   or `Internal`, so alone each is a type variable. *)
+%inline baseTyp:
+    | INT_TYPE { IntType }
+    | SINT_TYPE { SIntType }
+    | NAT_TYPE { NatType }
+    | FLOAT_TYPE { FloatType }
+    | BOOL_TYPE { BoolType }
+    | STRING_TYPE { StringType }
+    | VOID_TYPE { VoidType }
+    | UNKNOWN { TypVar("Unknown") }
+    | INTERNAL { TypVar("Internal") }
 
 label:
     | l = IDENT { LabelName l }
@@ -589,9 +613,7 @@ tupTypeEntry:
 typAtom:
     | T_TYP; s = STRING { InvalidTyp(s) }
     | s = INVALID { InvalidTyp(s) }
-    (* As with derivation names, leave the spelling for sumterm_of_typ.
-       Conversion.Typ reads a built-in name as its type everywhere else. *)
-    | n = baseTypName { TypVar(n) }
+    | t = baseTyp { t }
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     (* A deferred slot of a type application, `T(String, _)`. Anywhere else

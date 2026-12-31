@@ -877,8 +877,8 @@ and Typ: {
       | Internal => unknown(Internal)
       | EmptyHole => unknown(Hole(EmptyHole))
       }
-    /* Menhir keeps type names as written until it knows whether they
-       name a constructor. Here a built-in name stands for the type. */
+    /* The lexer gives derivation type names the same token as any
+       other capitalized name. Read them as MakeTerm does. */
     | TypVar(s) =>
       switch (Language.BaseAtom.typ_term_of(s)) {
       | Some(term) =>
