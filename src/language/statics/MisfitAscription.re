@@ -10,12 +10,14 @@ module Map = StaticsBase.Map;
 
 /* What does not fit in a written type: the labels in it that are not
    expected, each with its error, and the smallest part of it that holds
-   everything else that does not fit, with what that part was expected to be.
+   everything else that does not fit, with what that part was expected to be
+   and the context the part is written in, where the binders around it are
+   bound.
    If both are empty, the type's own statics marked all that is wrong: a label
    it repeats, or a malformed one. */
 type misfits = {
   labels: list((Label.t, Mark.t)),
-  part: option((Typ.t, Typ.t)),
+  part: option((Ctx.t, Typ.t, Typ.t)),
 };
 
 /* What in the written type `ann` does not fit `ana`; None if ann fits. Steps
@@ -26,10 +28,10 @@ type misfits = {
    variables to ann's and binding them abstractly), while ann and ana agree in
    form and at most one of the parts within has more wrong with it than
    labels. Written-side type variables and aliases, projections, signatures,
-   proof types, and forms that differ are taken whole, and so is a projector,
+   and forms that differ are taken whole, and so is a projector,
    but for the labels in it. ann is read as the type it stands for in statics,
-   where a signature is a tuple type and an ill-kinded or unbound part, which
-   has a mark of its own, is unknown. With `any_kind`, ann may be a type
+   where an ill-kinded or unbound part, which has a mark of its own, is
+   unknown. With `any_kind`, ann may be a type
    function: the callee or an argument of an application. */
 let rec misfits =
         (
@@ -40,16 +42,14 @@ let rec misfits =
           ~ana: Typ.t,
         )
         : option(misfits) => {
-  let ann_ty =
-    Kinding.erase_kind_errors(~any_kind, ~known, ctx, ann)
-    |> Typ.unbound_to_unknown(ctx);
+  let ann_ty = TypeDecl.read(~any_kind, ~known, ctx, ann);
   switch (Typ.meet(ctx, ann_ty, ana)) {
   | Some(_) => None
   | None =>
     let go = (ann, ana) => misfits(~known, ctx, ~ann, ~ana);
     let whole = (~labels=[], ()) => {
       labels,
-      part: Some((ann, ana)),
+      part: Some((ctx, ann, ana)),
     };
     /* The misfits of the parts within, given what does not fit in each. */
     let all = (~labels=[], parts: list(option(misfits))) => {
@@ -170,44 +170,39 @@ let rec misfits =
     };
     /* Step into the callee and the arguments of an application, as only that
        of one type function can fail to fit by them. */
-    let in_application = (ann_fn, ann_arg) =>
-      switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
-      | TypParamAp(ana_fn, ana_arg)
-          when
-            StaticsBase.same_type_function(ctx, ann_fn, ana_fn)
-            && !TypDeferral.has_deferral(ann_arg)
-            && !TypDeferral.has_deferral(ana_arg) =>
+    let in_application = ann => {
+      let (ann_fn, ann_args) = Typ.head_and_args(ann);
+      let owner = TypeDecl.read(~any_kind=true, ctx, ann_fn);
+      switch (Typ.called_by_family(ctx, ~owner, ana)) {
+      | Some(ana_args)
+          when !List.exists(ann_args @ ana_args, ~f=TypDeferral.has_deferral) =>
         let go = (ann, ana) =>
           misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
-        switch (
-          List.map2(
-            TypDeferral.slots(ann_arg),
-            TypDeferral.slots(ana_arg),
-            ~f=go,
-          )
-        ) {
-        | Ok(parts) => within_parts([go(ann_fn, ana_fn), ...parts])
+        let slots = List.concat_map(~f=TypDeferral.slots);
+        switch (List.map2(slots(ann_args), slots(ana_args), ~f=go)) {
+        | Ok(parts) => within_parts([go(ann_fn, owner), ...parts])
         | Unequal_lengths => None
         };
-      /* Only an application has arguments. */
-      | _ => None
+      | Some(_)
+      | None => None
       };
+    };
     /* The misfits of a tuple type whose labels are not those of ana, if they
        are what is wrong with it */
     let labels_misfit = (entries: list(TupleEntry.t(Typ.t))) => {
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
+      let taken = TupleEntry.take_repeated_labels(entries);
       let unexpected =
         List.concat_map(
-          entries,
+          taken,
           ~f=
             fun
             | Unlabeled(_) => []
             | Labeled(_, l, _) =>
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
-                /* marked by the type's own statics */
-                ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+                ~is_repeated=false,
                 l,
               )
               |> List.map(~f=mark => (l, mark)),
@@ -217,7 +212,7 @@ let rec misfits =
           ctx,
           ~expected_labels,
           ana,
-          entries,
+          taken,
         );
       let repeats_only =
         LabeledTupleStaticsHelpers.(
@@ -230,7 +225,7 @@ let rec misfits =
         );
       let parts =
         List.map2_exn(matched, tys, ~f=((_, entry), ty) =>
-          go(TupleEntry.value(entry), TupleEntry.value(ty))
+          go(snd(TupleEntry.value(entry)), TupleEntry.value(ty))
         );
       if (labels_only || repeats_only) {
         Some(all(~labels=unexpected, parts));
@@ -240,7 +235,7 @@ let rec misfits =
       };
     };
     let within =
-      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
+      switch (ann.term, Typ.head(ctx, ana).term) {
       | (Parens(inner), _) => go(inner, ana)
       /* A projector hides the parts of its type, so it is what holds them,
          but a label within it still has its own error. */
@@ -248,7 +243,7 @@ let rec misfits =
         Option.map(go(inner, ana), ~f=({ labels, part }) =>
           {
             labels,
-            part: Option.map(part, ~f=_ => (ann, ana)),
+            part: Option.map(part, ~f=_ => (ctx, ann, ana)),
           }
         )
       | (List(ann), List(ana)) => go(ann, ana)
@@ -265,31 +260,45 @@ let rec misfits =
         Option.bind(sum_args(anns, anas), ~f=pairs =>
           within_parts(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
         )
-      | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
-      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
-        under_binders(
-          ~typ_kind=Kinding.kind_of_typ(~known, ctx, ann),
-          (ann_tp, ann_body),
-          (ana_tp, ana_body),
-        )
+      | (TypParamAp(_), _) => in_application(ann)
+      /* As ana writes it, if it is a recursive type too. */
+      | (Rec(ann_tp, ann_body), _) =>
+        let written =
+          List.find_map([ana, ...Typ.calls(ctx, ana)], ~f=ty =>
+            switch (Typ.strip_wrappers(ty).term) {
+            | Rec(tp, body) => Some((tp, body))
+            /* No other form is a recursive type. */
+            | _ => None
+            }
+          );
+        switch (written) {
+        | Some((ana_tp, ana_body)) =>
+          under_binders(
+            ~typ_kind=Kinding.kind_of_typ(~known, ctx, ann_ty),
+            (ann_tp, ann_body),
+            (ana_tp, ana_body),
+          )
+        | None => None
+        };
       | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body))
       | (TypAbs(ann_tp, ann_body), TypAbs(ana_tp, ana_body)) =>
         under_binders((ann_tp, ann_body), (ana_tp, ana_body))
       /* Forms that differ, and written-side type variables/aliases,
-         projections/extensions, signatures, and proof types, are marked
+         projections/extensions, and signatures are marked
          whole. A TypTuple is only ever the arguments of an application, and
          a Deferral one of them. */
       | (
-          List(_) | Arrow(_) | Sum(_) | Rec(_) | Poly(_) | Unknown(_) | Atom(_) |
+          List(_) | Arrow(_) | Sum(_) | Poly(_) | Unknown(_) | Atom(_) |
           DrvQuoteTy(_) |
           Var(_) |
           TypAbs(_) |
           TypTuple(_) |
           Deferral |
           Label(_) |
-          ProofOf(_) |
+          Path(_) |
           ProdProjection(_) |
           ProdExtension(_) |
+          TypeMember(_) |
           Sig(_),
           _,
         ) =>
@@ -305,11 +314,9 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
     |> Option.value(
          ~default={
            labels: [],
-           part: Some((ann, ana)),
+           part: Some((ctx, ann, ana)),
          },
        );
-  /* One error per label: a repeated label that is not expected either is
-     marked for that only, as in a tuple (check_label). */
   let m =
     List.fold(labels, ~init=m, ~f=(m, (l, mark)) =>
       StaticsBase.set_marks_label(m, l, [mark])
@@ -318,16 +325,17 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
   | None => (true, m)
   | Some(part) =>
     switch (
-      List.find_map([part, (ann, ana)], ~f=((part, ana)) =>
+      List.find_map([part, (ctx, ann, ana)], ~f=((ctx, part, ana)) =>
         StaticsBase.append_mark_typ(
           m,
           part,
           [
             ExpectationMismatch({
+              is_undecided: false,
               ana,
               syn:
                 Typ.strip_wrappers(part)
-                |> Kinding.erase_kind_errors(
+                |> TypeDecl.annotation(
                      ~any_kind=true,
                      ~known=Map.kind_of(m),
                      ctx,

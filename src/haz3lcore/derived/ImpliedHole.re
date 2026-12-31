@@ -50,6 +50,7 @@ let at_caret =
             | InfoSig(_)
             | InfoMPat(_)
             | InfoLabel(_)
+            | InfoHyp(_)
             | Secondary(_) => None
             };
           | _ => None

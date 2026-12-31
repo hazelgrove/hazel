@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a signature defines a type alias for the rest of the signature: the declarations after it can use its name for its definition. The module itself is not checked to declare the type.",
+  explanation: "The module must define T with the type given here. Later members of the signature can use the name T. If the module gives T a different definition, the error appears at that definition.",
   examples: [
     {
       sub_id: SigType1,
@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m : {\ntype T = Int;\nlet x : T\n} = {\ntype T = Int;\nlet x = 5\n} in m",
         ),
-      message: "A signature with a type alias T for Int used to annotate field x, so x must be an Int.",
+      message: "A signature with a type member T equal to Int, used to annotate member x. The module's own `type T = Int` is checked against it.",
     },
   ],
 };

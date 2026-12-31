@@ -4,6 +4,18 @@ let settings = CoreSettings.on;
 
 /* --- Programs --- */
 
+/* Surroundings for a chain of bindings, shared by the scaling check and
+   the reader laws. The form stays open as the chain grows. */
+let open_forms = [
+  ("function", "let f = fun x ->\n"),
+  ("bracket", "let f = fun x -> ("),
+  ("case rule", "case x\n| 1 =>\n"),
+  ("module member", "module M = {\nlet y =\n"),
+  ("signature", "1 : {\n"),
+  ("definition", "let y =\n"),
+  ("if", "let y = if x then\n"),
+];
+
 /* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
    what the edit scenario changes. */
 let let_chain = (n: int): string => {
@@ -57,8 +69,14 @@ let zipper_of = (text: string): Zipper.t =>
 /* The same program with every id fresh. Every memo table along the
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
+let fresh_copy =
+    (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
+    : Zipper.t =>
+  ZipperBase.map_segments(
+    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
+    z,
+  );
 
 /* --- The pipeline --- */
 
@@ -81,7 +99,10 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
+/* Preload scaling/count_work.js before the bundle. Use a JS number here
+   so a long evaluation cannot wrap at the OCaml integer limit. */
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
 
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
@@ -105,12 +126,6 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
     z,
     actions,
   );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-
-/* --- Counting --- */
 
 /* How many function calls RUN makes in this bundle, leaving out Node and its
    GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even

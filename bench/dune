@@ -27,7 +27,7 @@
 (executable
  (name perf_work)
  (modules perf_work)
- (libraries editorWork haz3lcore yojson js_of_ocaml)
+ (libraries haz3lcore yojson)
  (modes js))
 
 (executable

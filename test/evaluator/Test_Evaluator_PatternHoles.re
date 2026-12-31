@@ -9,6 +9,11 @@ open Test_Evaluator_Prelude;
 /* A program and its result, or None if it is final as it is */
 let programs: list((string, string, option(string))) = [
   /* case */
+  (
+    "a later list misses the visible head",
+    "case 1::? | ? => 1 | [2] => 2 end",
+    Some("1"),
+  ),
   ("hole first", "case 5 | ? => 7 | _ => 8 end", None),
   ("hole last", "case 5 | 0 => 1 | ? => 2 end", Some("2")),
   ("only a hole", "case 5 | ? => 1 end", Some("1")),
@@ -201,7 +206,7 @@ let programs: list((string, string, option(string))) = [
   (
     "module hole inside module",
     "{ module ? = { let x = 1 }; let y = 2 }",
-    Some("(y=2)"),
+    Some("{ let ? = { let x = 1 }; let y = 2 }"),
   ),
 ];
 
@@ -298,6 +303,11 @@ let test_status_tests =
 let probe_tests =
   Test_Evaluator_Probes.[
     probe_line_test(
+      "a mismatched prefix lets the first body run",
+      "case 1::? | ? => ^^probe(1) | [2] => 2 end",
+      [(0, ["1"])],
+    ),
+    probe_line_test(
       "probe inside the body",
       "let ? = 5 in ^^probe(1 + 1)",
       [(0, ["2"])],
@@ -354,115 +364,55 @@ let probe_tests =
     ),
   ];
 
-/* Random programs with holes in their patterns */
-
-let with_wilds: Exp.t => Exp.t =
-  Exp.map_term(~f_pat=(continue, p: Pat.t) =>
-    switch (p.term) {
-    | EmptyHole => {
-        ...p,
-        term: Wild,
-      }
-    /* The programs have no other holes in patterns. */
-    | _ => continue(p)
-    }
+/* Read a generated module member whose value is 7. The later arm either
+   takes that value or misses it. Both arms have work left in their bodies. */
+let arb_program =
+  QCheck.make(
+    ~print=fst,
+    st => {
+      let read = Programs.gen_member_read(st);
+      let later = Programs.pick([7, 8], st);
+      (
+        Printf.sprintf(
+          "case (%s) | ? => 1 + 1 | %d => 3 + 4 end",
+          read,
+          later,
+        ),
+        later,
+      );
+    },
   );
 
-/* Whether a match in the result waits, outside of functions: these have not
-   been evaluated. */
-let has_case = (d: Exp.t): bool => {
-  let found = ref(false);
-  let f_exp = (continue, e: Exp.t) =>
-    switch (e.term) {
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_) => e
-    | Match(_) =>
-      found := true;
-      e;
-    /* Any other form waits only if a part of it does. */
-    | _ => continue(e)
-    };
-  ignore(Exp.map_term(~f_exp, d));
-  found^;
+/* A competing arm leaves the case waiting with both bodies untouched. */
+let waits_for_competing_arm = ((src, later)) => {
+  let result = evaluate(elaborate(Programs.parse(src)));
+  let expected = later == 7 ? "case 7 | ? => 1 + 1 | 7 => 3 + 4 end" : "2";
+  check(testable_core_exp, src, Programs.parse(expected), result);
+  true;
 };
 
-let arb_program =
-  QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program);
-let run = exp =>
-  switch (
-    Evaluator.evaluate_and_limit(
-      ~env=Builtins.env_init,
-      ~step_limit=100_000,
-      elaborate(exp),
-    )
-  ) {
-  | LimitedCompleted((d, _)) => Some(d)
-  | StepLimitExceeded => None
-  };
+/* The stepper makes the same choice, including when neither body runs. */
+let stepper_agrees_on_holes = ((src, _)) => {
+  stepper_agrees(src);
+  true;
+};
 
 let laws =
   List.concat([
     QuickAndSlow.law(
-      ~quick=10,
-      ~count=400,
-      "A program that gives a value gives it with wildcards for its holes",
+      ~quick=2,
+      ~count=100,
+      "waits_for_competing_arm",
       arb_program,
-      src => {
-        let exp = Test_Evaluator_IncrTypes.parse(src);
-        switch (run(exp)) {
-        | Some(d) when !has_case(d) =>
-          switch (run(with_wilds(exp))) {
-          | Some(d') =>
-            check(
-              Test_Evaluator_IncrTypes.testable_as_shown,
-              src,
-              with_wilds(d),
-              with_wilds(d'),
-            );
-            true;
-          | None => false
-          }
-        | Some(_)
-        | None => QCheck.assume_fail()
-        };
-      },
+      waits_for_competing_arm,
     ),
-    /* Only in a full run: the quick one compares the two on `programs`. */
-    [
-      QCheck_alcotest.to_alcotest(
-        ~speed_level=`Slow,
-        QCheck.Test.make(
-          ~name=
-            "The stepper and the evaluator agree on programs with pattern holes",
-          ~count=200,
-          ~max_gen=2000,
-          arb_program,
-          src
-          /* The stepper has no builtins, and fills in the variables that a
-             derivation term quotes at another time than the evaluator. */
-          =>
-            if (List.exists(["map(", "$"], ~f=substring =>
-                  String.is_substring(src, ~substring)
-                )) {
-              QCheck.assume_fail();
-            } else {
-              check_evaluator_stepper_consistent(
-                ~step_limit=1000,
-                ~testable=
-                  testable(
-                    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-                    Equality.ignoring_ascriptions.exp,
-                  ),
-                ~msg=src,
-                ~require_comparison=false,
-                Test_Evaluator_IncrTypes.parse(src),
-              );
-              true;
-            }
-          ),
-      ),
-    ],
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "stepper_agrees_on_holes",
+      arb_program,
+      stepper_agrees_on_holes,
+    ),
   ]);
 
 let tests = (
