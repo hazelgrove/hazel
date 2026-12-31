@@ -69,13 +69,13 @@ let remove_neighbor = (d, z, ~root) =>
 
 let without_id = z => (z, None);
 
-/* Unwrap a string/comment/label: delete the token and retype its content.
- * This is the inverse of selection wrapping for quote delimiters. */
+/* Read the unwrapped text as source, where a trigger can touch the preceding
+   word. As with paste, the caller settles the edit in its surroundings. */
 let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
   let was = z;
   let* z = delete(d, z);
-  Settle.type_text(~was, Token.to_list(content), z, ~root);
+  Parser.to_zipper(~root, ~loading=true, ~was, ~zipper_init=z, content);
 };
 
 let outer = (d: Direction.t, z: t, ~root) =>

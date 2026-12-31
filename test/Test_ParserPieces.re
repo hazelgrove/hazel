@@ -387,6 +387,58 @@ let descent =
 let blank_counts = QCheck.int_range(32, 64);
 let minus_with_blanks = n => [("-", String.make(n, ' '))];
 
+let probe_argument =
+  QCheck.Gen.oneof_list(["2", "a + b", "a +", "f(x)", "let x in a", "a, b"]);
+
+/* A trigger touching the word before it can lose its first caret to it. */
+let touching_probe =
+  QCheck.Gen.(
+    map2(
+      (word, arg) => word ++ "^^probe(" ++ arg ++ ")",
+      oneof_list(["1", "x", "let x = 1 in"]),
+      probe_argument,
+    )
+  );
+
+/* As in typing order, a missing operator can stand on either side of a space. */
+let unwrapped_state = (z: Zipper.t) =>
+  canonical({
+    ...Zipper.unzip(EditingPrelude.holes_first(Zipper.unselect_and_zip(z))),
+    refractors: z.refractors,
+  });
+
+/* Deleting either delimiter reads the same code, holes and live probe as
+   loading the comment's contents as a file. */
+let unwrapped_reads_as_file = ((text, forward, suffix)) => {
+  let read = text =>
+    PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+    |> Option.value_exn;
+  let before = read("#" ++ text ++ "#" ++ suffix);
+  let (start, side) =
+    forward
+      ? (
+        Test_TypingOrder.move_to(~side=Right, 0, before),
+        Util.Direction.Right,
+      )
+      : (
+        Test_TypingOrder.move_to(String.length(text) + 2, before),
+        Util.Direction.Left,
+      );
+  let after =
+    Test_TypingOrder.perform(start, Destruct(Local(side, ByChar)));
+  let loaded = read(text ++ suffix);
+  List.is_empty(before.refractors.manuals)
+  && Test_TypingOrder.edited_probe_is_live(loaded)
+  && Test_TypingOrder.edited_probe_is_live(after)
+  && Sexp.equal(unwrapped_state(loaded), unwrapped_state(after))
+  || QCheck.Test.fail_reportf(
+       "unwrapped_reads_as_file: loaded %S, edited %S (%d probes)",
+       MarkerParse.to_text(loaded),
+       MarkerParse.to_text(after),
+       List.length(after.refractors.manuals),
+     );
+};
+
 /* Texts that no program prints as: strings and quoted labels left open at a
    line's end (the reader then closes them behind the caret), comments side by
    side, projectors, probes on unfinished operands, delimiters without the rest
@@ -487,7 +539,7 @@ let arb_tokens_with = (~often) => {
       map3(
         (arg, sep, rest) =>
           [("^^probe(" ++ arg ++ ")", " "), (sep, " "), ...rest],
-        oneof_list(["a + b", "a +", "f(x)", "let x in a", "a, b"]),
+        probe_argument,
         oneof_list([";", ";", "*", "+", ","]),
         QCheck.gen(any),
       )
@@ -554,6 +606,7 @@ let arb_tokens_with = (~often) => {
            (1, operators),
            (2, nested),
            (2, probed),
+           (1, Gen.map(text => [(text, "")], touching_probe)),
            (4, among_expressions),
            /* With a cut before the run, to join at */
            (
@@ -951,7 +1004,20 @@ let long = c => String.make(100, c);
 
 let tests = (
   "Parser: pieces read as the whole",
-  after_a_cut
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "unwrapped_reads_as_file",
+    QCheck.(
+      triple(
+        make(~print=s => s, touching_probe),
+        bool,
+        make(~print=Printf.sprintf("%S"), Gen.oneof_list(["", " ", " 3"])),
+      )
+    ),
+    unwrapped_reads_as_file,
+  )
+  @ after_a_cut
   @ [
     same(
       "a module whose print binds a free name before the braces",
