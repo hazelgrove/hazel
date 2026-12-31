@@ -132,7 +132,7 @@ let calls_a_label_builtin = exp => {
   found^;
 };
 
-/* A disagreement in such a program is excused, and counted. */
+/* A disagreement about such a program's own type is excused, and counted. */
 let for_a_label_builtin = (aim, exp) => {
   let excused = calls_a_label_builtin(exp);
   if (excused) {
@@ -256,6 +256,19 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
     QCheck_Util.show_core_typ(fresh_ty),
   );
 
+/* The disagreements that no label builtin accounts for: a part that does not
+   hold the call is excused nothing. */
+let beside_label_builtins =
+    (~on_excused=() => (), found: list(syn_disagreement))
+    : list(syn_disagreement) => {
+  let (excused, reported) =
+    List.partition_tf(found, ~f=({ sub, _ }) => calls_a_label_builtin(sub));
+  if (!List.is_empty(excused)) {
+    on_excused();
+  };
+  reported;
+};
+
 /* Synthesize the elaborated part alone, in its lexical context with
    no expected type or numeric mode to decide its operators again. */
 let fresh_type = (ctx, elab_term) => {
@@ -325,7 +338,7 @@ let check_subexp_synthesis_agrees =
     (
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
-      ~excused=_ => false,
+      ~excuse=Fn.id,
       exp: Language.Exp.t,
     )
     : unit => {
@@ -337,8 +350,7 @@ let check_subexp_synthesis_agrees =
       list(string),
       "Sub-expression synthesis agrees with a fresh run",
       [],
-      List.is_empty(found) || excused(exp)
-        ? [] : List.map(found, ~f=show_syn_disagreement),
+      List.map(excuse(found), ~f=show_syn_disagreement),
     )
   );
 };
@@ -387,7 +399,10 @@ let subexp_synthesis_laws = {
       check_subexp_synthesis_agrees(
         ~on_closed_hole=() => did_closed_hole := true,
         ~on_implicit_poly=() => did_poly := true,
-        ~excused=for_a_label_builtin(label_builtin),
+        ~excuse=
+          beside_label_builtins(~on_excused=() =>
+            QuickAndSlow.reach(label_builtin)
+          ),
         exp,
       );
       if (has_module(exp)) {
@@ -979,6 +994,55 @@ f|},
       )
     ),
     label_builtins_lose_their_type,
+    Alcotest.test_case(
+      "A wrong type beside a label builtin's call is reported",
+      `Quick,
+      () => {
+        let exp = parse_exp("(select_labels((x=1), `x`), 2)");
+        let second = ref(None);
+        ignore(
+          Exp.map_term(
+            ~f_exp=
+              (continue, e: Exp.t) => {
+                switch (e.term) {
+                | Tuple([Unlabeled({ term: Ap(_), _ }), Unlabeled(entry)]) =>
+                  second := Some(entry)
+                /* Only the program's own pair is looked for. */
+                | _ => ()
+                };
+                continue(e);
+              },
+            exp,
+          ),
+        );
+        let id = Exp.rep_id(Option.value_exn(second^));
+        let info_map = statics_unchecked(exp);
+        let planted =
+          switch (Statics.Map.lookup_exp(id, info_map)) {
+          | Some(info) =>
+            Id.Map.set(
+              info_map,
+              ~key=id,
+              ~data=
+                Info.InfoExp({
+                  ...info,
+                  elab_syn_ty: IdTagged.FreshGrammar.Typ.string(),
+                }),
+            )
+          | None => Alcotest.fail("missing info for the second entry")
+          };
+        Alcotest.(
+          check(
+            list(string),
+            "reported",
+            ["2: parent String, fresh Int"],
+            differing_subs(planted, exp)
+            |> beside_label_builtins
+            |> List.map(~f=show_syn_disagreement),
+          )
+        );
+      },
+    ),
     member_types(
       `Quick,
       "A checked module synthesizes its own type even with a field mismatch",
