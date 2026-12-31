@@ -320,3 +320,36 @@ libraries field. Both ends of the arrow already occur in the diagram.
   docs/overview.md:2: dependency `slides_b --> slides_a` (from `src/slides_a/dune`) is missing from dependency diagram
   Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
+
+For the three ordered vertices a, b, c, vary both edges of the potential
+detour. Omitting a --> c is valid exactly when both steps are present.
+
+  $ mkdir -p graph/src/libs graph/docs
+  $ for ab in '' a; do
+  >   for bc in '' b; do
+  >     echo "(library (name a))
+  >     (library (name b) (libraries $ab))
+  >     (library (name c) (libraries a $bc))" > graph/src/libs/dune
+  >     {
+  >       echo '`src/libs`'
+  >       echo '```mermaid'
+  >       echo 'flowchart LR'
+  >       echo a; echo b; echo c
+  >       if test -n "$ab"; then echo 'a --> b'; fi
+  >       if test -n "$bc"; then echo 'b --> c'; fi
+  >     } > graph/prefix
+  >     { cat graph/prefix; echo 'a --> c'; echo '```'; } > graph/docs/overview.md
+  >     ./check_docs.exe graph || exit 1
+  >     { cat graph/prefix; echo '```'; } > graph/docs/overview.md
+  >     if ./check_docs.exe graph > diagnostics 2>&1; then
+  >       echo "accepted [$ab$bc]"
+  >     else
+  >       grep -q 'dependency `a --> c` .* is missing' diagnostics || exit 1
+  >       echo "rejected [$ab$bc]"
+  >     fi
+  >   done
+  > done
+  rejected []
+  rejected [b]
+  rejected [a]
+  accepted [ab]
