@@ -339,19 +339,12 @@ let variable_tests = (
 
 /* Replace a written type by a fresh chain of aliases in a partial program. */
 let alias_programs = {
-  let program = ((depth, list, width, (poly, flag))) => {
+  let program = ((depth, list, width, (poly, flag, site))) => {
     let (atom, definition, prefix, suffix) =
       flag
         ? ("Bool", "let myflag = true in ", "myf", "lag")
         : ("Int", "let myint = 1 in ", "myi", "nt");
     let binder = poly ? "poly a -> " : "";
-    let rec chain = (n, ty) =>
-      if (n == 0) {
-        definition ++ "let result : " ++ binder ++ ty ++ " = " ++ prefix ++ "¦";
-      } else {
-        let name = "Alias" ++ Int.to_string(n);
-        "type " ++ name ++ " = " ++ ty ++ " in " ++ chain(n - 1, name);
-      };
     let ty =
       list
         ? "[" ++ atom ++ "]"
@@ -364,20 +357,73 @@ let alias_programs = {
         list
           ? "::" : List.nth_exn([",", ", ,", ", , ,", ", , , ,"], width - 2)
       );
-    (chain(0, ty), "type Alias1 = Bool in " ++ chain(depth, ty), expected);
+    let (intro, ty, body, expected) =
+      switch (site) {
+      | `Value => (
+          "",
+          ty,
+          (
+            ty =>
+              definition
+              ++ "let result : "
+              ++ binder
+              ++ ty
+              ++ " = "
+              ++ prefix
+              ++ "¦"
+          ),
+          expected,
+        )
+      | `Function => (
+          "",
+          atom ++ " -> Bool",
+          (
+            ty =>
+              "let isPos : " ++ ty ++ " = fun n -> true in let b : Bool = isP¦"
+          ),
+          "os(",
+        )
+      | `Pattern => (
+          "type O = +Nada +Uno(" ++ atom ++ ") in ",
+          "[O]",
+          (ty => "fun xs : " ++ ty ++ " -> case xs | Na¦"),
+          "da::",
+        )
+      };
+    let rec chain = (n, ty) =>
+      if (n == 0) {
+        body(ty);
+      } else {
+        let name = "Alias" ++ Int.to_string(n);
+        "type " ++ name ++ " = " ++ ty ++ " in " ++ chain(n - 1, name);
+      };
+    (
+      intro ++ body(ty),
+      intro ++ "type Alias1 = Bool in " ++ chain(depth, ty),
+      expected,
+    );
   };
   QCheck.make(
     ~print=((_, named, _)) => named,
     QCheck.Gen.(
       map(
         program,
-        quad(int_range(1, 5), bool, int_range(2, 5), pair(bool, bool)),
+        quad(
+          int_range(1, 5),
+          bool,
+          int_range(2, 5),
+          triple(
+            bool,
+            bool,
+            Programs.pick([`Value, `Value, `Function, `Pattern]),
+          ),
+        ),
       )
     ),
   );
 };
 
-/* Naming the expected list or tuple must preserve the nonempty offer. */
+/* Naming the type of a value, function or pattern must preserve the nonempty offer. */
 let alias_preserves_offer = ((direct, named, expected)) => {
   let suggest = tydi_suggest(~with_ci=loaded_with_ci);
   let offer = suggest(direct);
@@ -391,28 +437,6 @@ let alias_preserves_offer = ((direct, named, expected)) => {
 let alias_tests = (
   "TyDi.Aliases",
   [
-    tydi_loaded_test(
-      ~name="Function through an alias: suggests application",
-      ~code=
-        "type Pred = Int -> Bool in let isPos : Pred = fun n -> n > 0 in let b : Bool = isP¦",
-      ~expect=Some("os("),
-    ),
-    tydi_loaded_test(
-      ~name="List through an alias: suggests cons lookahead",
-      ~code="type L = [Int] in let myint = 1 in let xs : L = myi¦",
-      ~expect=Some("nt::"),
-    ),
-    tydi_loaded_test(
-      ~name="Product through an alias: suggests comma lookahead",
-      ~code="type P = (Int, Int) in let myint = 1 in let p : P = myi¦",
-      ~expect=Some("nt,"),
-    ),
-    tydi_loaded_test(
-      ~name="List through an alias, in a pattern: suggests cons lookahead",
-      ~code=
-        "type O = +Nada +Uno(Int) in type L = [O] in fun xs : L -> case xs | Na¦",
-      ~expect=Some("da::"),
-    ),
     /* a guard, not a regression test: bound_qualified_aps fully normalizes
        the record type, which already expands the field's alias */
     tydi_loaded_test(
@@ -424,7 +448,7 @@ let alias_tests = (
   ]
   @ QuickAndSlow.law(
       ~quick=3,
-      ~count=20,
+      ~count=100,
       "alias preserves offer",
       alias_programs,
       alias_preserves_offer,

@@ -318,7 +318,19 @@ let run_subtask = (source, calls) => {
   );
 };
 
-let test_boundary_insert = (name, source, code, ()) => {
+let boundary_inserts =
+  QCheck.make(
+    ~print=QCheck.Print.(pair(bool, int)),
+    QCheck.Gen.(pair(bool, int_bound(999))),
+  );
+
+/* A successful boundary insert shows the complete before and after programs. */
+let boundary_insert_diff = ((before, n)) => {
+  let number = Int.to_string(n);
+  let (name, source, code) =
+    before
+      ? ("insert_before", "x", "let x = " ++ number ++ " in")
+      : ("insert_after", number, "+ 2");
   let (trs, tools) =
     run_subtask(
       source,
@@ -336,11 +348,12 @@ let test_boundary_insert = (name, source, code, ()) => {
   switch (ins.diff) {
   | Some({ old_text, new_text: Some(new_text) }) =>
     check(string, "original program", source, old_text);
+    let tokens = Test_ParserAgreement.tokens_of;
     check(
-      bool,
-      "inserted text",
-      true,
-      String.is_substring(new_text, ~substring=code),
+      list(string),
+      "edited program",
+      tokens(before ? code ++ " " ++ source : source ++ " " ++ code),
+      tokens(new_text),
     );
     check(
       option(string),
@@ -357,6 +370,7 @@ let test_boundary_insert = (name, source, code, ()) => {
   | Some({ new_text: None, _ })
   | None => fail("pathless insert has no diff")
   };
+  true;
 };
 
 /* Probe, statics and syntax-projector calls change the program's
@@ -427,16 +441,6 @@ let tests = [
     "AgentMultiTool",
     [
       test_case(
-        "pathless insert: diff shown and listed in the active subtask",
-        `Quick,
-        test_boundary_insert("insert_before", "x", "let x = 1 in"),
-      ),
-      test_case(
-        "pathless insert_after: diff and tools",
-        `Quick,
-        test_boundary_insert("insert_after", "1", "+ 2"),
-      ),
-      test_case(
         "probe, statics and syntax-projector calls listed in the active subtask",
         `Quick,
         test_overlay_tools_listed_in_subtask,
@@ -471,6 +475,13 @@ let tests = [
         `Quick,
         test_single_tool_call_regression,
       ),
-    ],
+    ]
+    @ QuickAndSlow.law(
+        ~quick=2,
+        ~count=40,
+        "boundary insert diff",
+        boundary_inserts,
+        boundary_insert_diff,
+      ),
   ),
 ];

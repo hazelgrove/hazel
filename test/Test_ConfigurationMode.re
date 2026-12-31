@@ -630,6 +630,36 @@ let derivation_pad_selects_editor = () => {
   );
 };
 
+/* After any sequence of mode switches the selected editor is reachable. */
+let switches_reach_editor = modes =>
+  with_page(() => {
+    Test_SidebarDefaults.small_config();
+    let visit = (page, mode) => {
+      let page = apply(SwitchMode(mode), page);
+      check(
+        bool,
+        Web.EditorMode.show(mode),
+        true,
+        selects_an_editor(page.selection, page.editors),
+      );
+      page;
+    };
+    let _ = List.fold(modes, ~init=scratch_page(), ~f=visit);
+    true;
+  });
+
+let switches =
+  QCheck.make(
+    ~print=QCheck.Print.list(Web.EditorMode.show),
+    /* The mode menu dispatches on change. Tutorial rejects a repeat visit. */
+    QCheck.Gen.(
+      map(
+        List.remove_consecutive_duplicates(~equal=Web.EditorMode.equal),
+        list_size(int_range(1, 4), Programs.pick(Web.EditorMode.all)),
+      )
+    ),
+  );
+
 let tests = [
   (
     "Editors.selection",
@@ -651,7 +681,14 @@ let tests = [
         "a new derivation scratchpad selects a derivation cell", `Quick, () =>
         with_page(derivation_pad_selects_editor)
       ),
-    ],
+    ]
+    @ QuickAndSlow.law(
+        ~quick=1,
+        ~count=15,
+        "switches reach an editor",
+        switches,
+        switches_reach_editor,
+      ),
   ),
   (
     /* Each visit loads the complete configuration, including Colors. */
