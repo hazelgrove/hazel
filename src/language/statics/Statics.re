@@ -5077,22 +5077,35 @@ and uexp_to_info_map_core =
             def,
             m,
           );
+        let read_at = side =>
+          expected_with(side, redefined)
+          |> read
+          |> by_name
+          |> expectations
+          |> snd;
+        let either = lazy(read_at(snd));
+        /* RULE. What is disputed changes only what the signature says of it. A member
+           of which it says the same without that has the type that it would have if
+           nothing was disputed: a trial gives a module at `?` the type that it is
+           written with. */
+        let is_apart = () =>
+          List.equal(
+            ((x, ty), (y, other)) =>
+              String.equal(x, y) && Typ.fast_equal(ty, other),
+            declared,
+            Lazy.force(either),
+          );
         let (b, m) =
           switch (redefined) {
           | [] => bind(declared)
+          | [_, ..._] when is_apart() => bind(declared)
           | [_, ..._] =>
             /* Each member can have the type given by either reading.
                Two members of one pattern make that choice separately.
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
-            let read = side =>
-              expected_with(side, redefined)
-              |> read
-              |> by_name
-              |> expectations
-              |> snd;
-            let either = read(snd);
-            let actual = lazy(read(fst));
+            let either = Lazy.force(either);
+            let actual = lazy(read_at(fst));
             let id = Mod.rep_id(item);
             let against = bindings => {
               let neither =
