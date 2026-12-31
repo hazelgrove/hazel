@@ -60,7 +60,11 @@
 }
 
 #cursor-inspector .Exp .gamma {
-  background-color: var(--ci-icon-bkg);
+  background-color: var(--text-strong);
+}
+
+#cursor-inspector .Exp .gamma svg {
+  fill: var(--text-inverse);
 }
 
 #cursor-inspector .Pat .gamma,
@@ -109,6 +113,7 @@
   color: var(--warning-hole-stroke);
 }
 
+#cursor-inspector .ci-header .gamma:hover svg,
 #cursor-inspector .ci-header .gamma.visible svg {
   fill: var(--text-strong);
 }
