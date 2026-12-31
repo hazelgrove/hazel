@@ -368,6 +368,33 @@ let says =
         value: "1",
       }),
     ),
+    /* The first look at f has `?` for the type of v, which nobody wrote. */
+    row(
+      "a value of a hidden module beside another, of a recursive function",
+      s0
+      ++ m0
+      ++ by_a_call("f", "{ module N = M; let v = X.x }", "f(n - 1)")
+      ++ "f(1).N.read(f(1).v)",
+      Errors([
+        "if n == 0 then "
+        ++ "(module X:S = { type T = Int; let x = 1; let read(n) = n } in { module N = M; let v = X.x })"
+        ++ " else f(n - 1): Type X.T is hidden and X goes out of scope here. Return it in a module together with X",
+      ]),
+    ),
+    /* The hole can be Y. */
+    row(
+      "a hole beside a call of the function itself, in a branch of a branch",
+      s0
+      ++ "let f = fun (n : Int) -> if n == 0 then "
+      ++ hides("X", "{ module M = X; let v = ? }")
+      ++ " else (if n == 1 then f(n - 1) else "
+      ++ hides("Y", "{ module M = ?; let v = Y.x }")
+      ++ ") in f(2).M.read(f(2).v)",
+      Gives({
+        ty: "Int",
+        value: "(?:{ type T; let x:T; let read:T -> Int }).read(1)",
+      }),
+    ),
     row(
       "a module by two names, of a recursive function without a type",
       s0

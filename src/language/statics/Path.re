@@ -596,7 +596,10 @@ let rec join =
       };
     switch (paths) {
     | [] => Some(hole)
-    | [_, ..._] when !has_hidden && List.exists(paths, ~f=is_unsaid) => None
+    /* Unless a hole can be filled with what a branch hides. */
+    | [_, ..._] when !has_hidden && List.exists(paths, ~f=is_unsaid) =>
+      !List.is_empty(holes) && List.for_all(paths, ~f=is_unsaid)
+        ? Some(hole) : None
     | [p, ...paths] =>
       go(~is_open=!List.is_empty(holes) && !has_hidden, p, paths)
     };
