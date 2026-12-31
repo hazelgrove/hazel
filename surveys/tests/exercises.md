@@ -18,14 +18,17 @@
 3. Submit `test true end` as implementation. Against `test false end`
    it earns half credit. Both test sites are in the same evaluation.
    The reverse loses half. 4b7c925cc3 counts only the intended editor's
-   tests. This is a rule for code exercises. Nine tutorial tasks put their
+   tests. This is a rule for code exercises. Ten tutorial tasks put their
    tests directly in the editable program, with `0` in @test.
 4. An empty code exercise with no hints gets NaN. One `test true end` with
    two hints earns half and loses its row. The instructor's Confirm handler
    could then look for inputs that were never drawn. Tried the scores and
    row counts. Read the handler. 6980a587cf gives no results zero credit,
    including timeout, and attaches hints only to real results. The same
-   hint bug affected the tutorial report.
+   hint bug affected the tutorial report. With that repair, sending just
+   the visible hints to the editor could discard the others. Tried an
+   empty list and a one-row change with two hints. f2a7d8b38c preserves
+   the remaining hints.
 5. `(f)(0)`, `^^fold(f)(0)` and `(f : Int -> Int)(0)` all miss VarApplied.
    0923ab2946 looks through these wrappers. With
    `let f(x) = if x then f(false) else test true end in f`, IsTailRecursive
@@ -179,9 +182,148 @@ notes and proposed checks unless a run is named.
   combine the two registries with an empty fallback. Compare file contents
   as a multiset against startup.
 
-## Probes chosen before running
+## Ten mistakes chosen before running
 
-Ignore provided tests, accept any mutant failure, drop syntax weight, test
-the reference instead of student work, show hidden tests, ignore match
-shadowing, drop the wrapper, confuse hint and hints, omit Cards, return
-a local index as global. Results pending.
+Eight survived the original tests at 42, 157 and 319. None survived the
+new tests at 42. Each row changes one behavior. The numbers are the
+expected and observed points for the first failing case at 42.
+
+| Change | Baseline | First witness on the branch |
+| --- | --- | --- |
+| Count a provided test as new | missed | Boolean validation 0 vs 1 |
+| Accept a failure even when it also fails on the right answer | missed | Boolean mutation 0 vs 3 |
+| Give implementation points without syntax | missed | Boolean implementation 2.5 vs 5 |
+| Use the correct answer for hidden tests | missed | Boolean implementation 0 vs 2.5 |
+| Make Hidden Tests visible to a student | missed | An extra Problems source in ExerciseGrades |
+| Ignore the match binder | missed | SyntaxTest sees an outer call in `case (fun x -> x) \| f => f(0) end` |
+| Omit the tutorial answer wrapper | caught | Holes solution, one static error |
+| Read @hints for @hint | missed | TutorialText.sections loses “next” |
+| Omit Cards | missed | DocSlides.Registry disagrees with the source files |
+| Use a folder index as a global one | caught | SlidePath.step_in_folder picks B/y for A/x then B/y then A/z |
+
+Used the later limit of ten. One build of each version with switches,
+one active at a time per process, parallel runs. The filters covered
+GradingReport, ResetExercise for the cell changes, SyntaxTest, tutorial
+loading and solutions, both DocSlides roundtrips and SlidePath as relevant.
+The second round adds ExerciseGrades and uses Registry for Cards. The
+first filter for the stitching and visibility changes also selected unrelated
+TypeProj cases. Stopped that batch and repeated those and Cards narrowly.
+The first runs with `-e` printed further failures. Used `--bail` thereafter.
+Only survivors got the other two seeds. Reserved the single whole quick
+run for the clean branch. Reversed both patches. These numbers say what
+the relevant groups caught, not what a whole suite would catch.
+
+The first four had no end-to-end grade judge. The extra source needed an
+independent list of student labels. Scope needed a case binder, hint
+selection needed distinct values in the same file and startup needed a
+list independent of startup itself. The two old witnesses did not need a
+new property. There was no separate repair PR to revert. For the fixes
+above I ran the counterexamples before and after each affected path changed.
+
+## The inputs and the judges now
+
+* A Boolean exercise pays two points for validation, three for exposing the
+  one mutant and five for implementation. The reference defines x as true,
+  the mutant as false. Each of zero to five student tests checks x, true,
+  false or a hole. One test is provided and two more fill the quota.
+  Counting valid conditions gives validation. Only x exposes the mutant.
+  The implementation chooses x and passes one of two syntax requirements.
+  Thus its answer earns either zero or 2.5. Adding a test to any other
+  cell must leave each grade alone. This checks both mismatches between
+  panels and mistakes that would cancel in their sum.
+* Each case grades twice. Change the instructor test to `test false end`
+  and the implementation weight to 99 before exporting. Require that only
+  student editors travel, compare both saved texts against the originals
+  and repeat all the arithmetic against the assignment. This tests editor
+  changes in the export, not confidentiality of the local bundle. Built-in
+  mutants and hints are still in the specification and its saved metadata.
+  The CLI case independently crosses the JSON and S-expression boundary.
+  Both shipped code exercises also gave their reference implementation
+  full credit, with as many passing tests as written in Hidden Tests.
+* Section order permutes nine distinct markers. The judge knows the two
+  different hint fields, flags, title, reference, prompt and three texts
+  before any parsing. One source with duplicate markers or a literal marker
+  in a multi-line string is outside that generator. The file check compares
+  the whole passage between markers, ignoring whitespace at the two edges
+  as the lesson format does. It assumes markers alone on their own lines.
+* The baseline SaveLeft law tried 200 histories at 42. Its tracked exercise
+  cell is the answer in the first exercise of each kind. It only visits
+  three lessons. There is no comparison of hidden cursors or of grades in
+  those 200. I reused its page actions to remove the selected mutant down
+  to zero and to switch roles. I checked the resulting cursor's editor
+  against the actual Problems sources and tested the labels separately.
+  I did not sample arbitrary histories of instructor edits.
+
+## Which exceptions are acceptable
+
+Counts below are observations from the bounded evaluation of the shipped
+files, including a temporary print of each test status. One test is one
+source id. A repeated execution contributes its joint status. Every run
+compares the source test ids with the reported ids, even on a program with
+static errors. The limit of a million steps failed no slide. A timeout,
+missing id, extra id or exception fails the check. This asks every written
+test to run in these examples. It is too strong for arbitrary Hazel programs
+with untaken branches. Eighteen of 75 documentation programs have zero
+assertions. They still load, check and run. Their resulting values have
+no oracle here. The 76th entry is markdown, B2T2 Datasheet. It must occur
+once and survive both parses. There is no program to grade there.
+
+### Documentation
+
+* 143 of 144 sites pass. The one failure must be the Basic Reference
+  equation `test 2 + 2 == 5 end`. No other failure or indeterminate site is
+  allowed. This exception is justified by the worked example.
+* For syntax and static errors the old per-file totals were too wide.
+  Malformed Tables has 13. Missing cells and rows are holes and the first
+  actual errors belong at or after swappedColumns. Enforced that boundary.
+  BlackAndWhite 1, BrownGetAcne 1, BrownJellybeans 1, EmployeeToDepartment
+  2, FavoriteColor 1, MidFinal 1 and PieCount 2 must each fall between the
+  last `let incorrect =` and `let correct =`. BrownJellybeans first shows
+  why the string version escapes static checking. GetOnlyRow gets zero
+  static errors. Its comment about a dynamic error is outside this law.
+  The boundaries protect the good examples but permit substitutions
+  inside the bad ones.
+* Basic Reference has two errors on non_empty_hole and bad_num. Probes
+  has one on `^^statics(1)` at Bool. Projectors has two on the swapped
+  Int and Bool line and one on the text box at Int. Checked those lines
+  individually. The expected mistakes are justified. A different diagnostic
+  on the same line is still possible.
+* Tuples allows 14 after “Static Errors” and Module Signatures 12 after
+  “D. SIGNATURE ERRORS”. ADTs allows 5 and Modules 5 anywhere in each file.
+  These are still too wide for the claims in the text. The ADT slide
+  explicitly calls out successful equivalences. An error on one can replace
+  a lost error elsewhere. Narrow by naming the marked expression and error
+  kind. Left module and signature examples and the checker alone. The other
+  60 programs allow zero syntax or static errors. No rule excuses an entire
+  slide because of one expected error.
+
+### Lessons
+
+* Checked 57 starters with 160 sites, 60 passing, 12 failing and 88
+  indeterminate. Checked 50 solutions with 153 sites, all passing and
+  no static errors. The seven reading lessons named above have neither
+  test nor solution. Their default true test proves nothing about the
+  reader. Basics / Probes also starts green because it explicitly tests
+  true. It asks for probes. This is tolerable for reading, too weak for
+  grading that task. A real completion check would need to observe probe
+  placement. Checked these eight by name so losing a different test
+  section cannot turn a task into a reading lesson.
+* Read the tasks and starter code. Environment Explorer and Aligning
+  Samples ask for a corrected number. Pinning Calls, Dew Ledger, Watering
+  Timer, Planting Bug, Harvest Streak and Growth Plotter each advertise
+  a bug. Require one failure each and all remaining tests passing. The
+  identity clamp passes the middle case and fails the two bounds. Each
+  gradebook transformation starts with the input unchanged, so one column
+  check fails and the rest are unfinished. Crop Plotter passes the old
+  example before the four PlantCol tests can work. The remaining exercises
+  start indeterminate throughout. These counts are per file. Swapping which
+  test fails in a file can still escape. The next refinement would identify
+  the failing call from the instructions where they name one.
+* The 15 allowed static errors in starters are three on float arithmetic
+  with integer multiplication, two in Let Bindings with tip missing, one
+  for a string at Int, one for the empty case, one and two respectively
+  for the incomplete Gradebook results, one for the absent name in Tuples
+  and Records and four for the missing PlantCol constructor. Expected in
+  unfinished exercises. Totals alone are too wide for error localization.
+  No other starter has a static allowance. Indeterminate results count
+  against both a debugging task and a solution.
