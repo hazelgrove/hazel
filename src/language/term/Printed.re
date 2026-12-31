@@ -214,7 +214,6 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -366,7 +365,6 @@ let form = (any: Any.t): Any.t => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => continue(rewrap(t.term))
@@ -396,6 +394,18 @@ let form = (any: Any.t): Any.t => {
         annotation: without_token(tp.annotation),
       })
     };
+
+  let hyp = (continue, h: Hyp.t): Hyp.t => {
+    let formed: Hyp.t = continue(h);
+    switch (h.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
 
   let mpat = (continue, mp: MPat.t): MPat.t => {
     let formed: MPat.t = continue(mp);
@@ -453,6 +463,7 @@ let form = (any: Any.t): Any.t => {
        ~f_typ=typ,
        ~f_tpat=tpat,
        ~f_mpat=mpat,
+       ~f_hyp=hyp,
        ~f_mod=mod_,
        ~f_sig=sig_,
        ~f_rul=rul,

@@ -8295,13 +8295,10 @@ let retype_opener_tests = [
     ~missing=["=", "in"],
   ),
   test_reconnection(
-    ~name="Retype proof_of in a type missing its =",
+    ~name="Retype abs in a type missing its =",
     ~acts=
-      mk("type T =¦ proof_of 1 end")
-      @ [backspace]
-      @ mv_r(10)
-      @ retype("proof_of"),
-    ~goal="type T ~ proof_of¦ 1 end",
+      mk("type T =¦ abs a -> a") @ [backspace] @ mv_r(5) @ retype("abs"),
+    ~goal="type T ~ abs¦ a -> a",
     ~missing=["=", "in"],
   ),
   test_reconnection(

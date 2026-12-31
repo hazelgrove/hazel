@@ -772,7 +772,8 @@ module Written = {
         "a.b",
       |]
     | TPat => [|"t", "u"|]
-    /* the generator asks for these four sorts only */
+    | Hyp => [|"t", "t2", "?", "_", "1"|]
+    /* The remaining sort here is Exp. */
     | _ => [|
         "x",
         "x…",
@@ -866,7 +867,7 @@ module Written = {
         (["forall", "->"], [Pat]),
         (["typfun", "->"], [TPat]),
         (["let", "=", "in"], [Pat, Exp]),
-        (["theorem", "=", "in"], [Pat, Exp]),
+        (["theorem", "=", "in"], [Hyp, Exp]),
         (["type", "=", "in"], [TPat, Typ]),
         (["use", "in"], [Typ]),
         (["module M =", "in"], [Exp]),
@@ -971,6 +972,7 @@ module Written = {
       };
       switch (sort) {
       | _ when depth >= 3 => atom
+      | Hyp => atom
       | TPat => oneof_weighted([(3, atom), (1, closed)])
       /* the others have prefix forms */
       | _ =>

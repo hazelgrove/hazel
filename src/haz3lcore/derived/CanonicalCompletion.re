@@ -370,6 +370,7 @@ let clippable_sort = (s: Sort.t): bool =>
   switch (s) {
   | Pat
   | TPat
+  | Hyp
   | MPat
   | Typ => true
   | Exp
@@ -2058,6 +2059,7 @@ let rec complete_segment =
     | Rul
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(_) => []

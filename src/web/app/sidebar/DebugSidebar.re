@@ -252,6 +252,7 @@ let ctx_entry_node = (~globals, ~ctx, entry: Ctx.entry): Node.t => {
       None,
     )
   | LivelitEntry(_) => ctx_row(text("livelit"), None)
+  | TheoremEntry({ name, _ }) => ctx_row(text("theorem " ++ name), None)
   };
 };
 
@@ -314,6 +315,7 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   | TVarEntry({ name, kind: Called(called), _ }) =>
     "type " ++ TyVar.show(name) ++ ", called " ++ called
   | LivelitEntry(_) => "livelit"
+  | TheoremEntry({ name, _ }) => "theorem " ++ name
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
@@ -596,6 +598,17 @@ let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
     ]
   );
 
+let hyp_view = (~globals, ~raw, h: Info.hyp): list(Node.t) =>
+  section(~globals, "InfoHyp", () =>
+    [
+      field_str("id", id_str(h.id)),
+      field_str("cls", Cls.show(h.cls)),
+      field_str("marks", marks_str(h.marks)),
+      field_str("ancestors", ancestors_str(h.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", h.ctx),
+    ]
+  );
+
 let drv_view = (~globals, _: DrvInfo.t): list(Node.t) =>
   section(~globals, "InfoDrv", () => [field_str("(see DrvInfo)", "—")]);
 
@@ -609,6 +622,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
   | InfoLabel(l) => label_view(~globals, ~raw, l)
+  | InfoHyp(h) => hyp_view(~globals, ~raw, h)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };

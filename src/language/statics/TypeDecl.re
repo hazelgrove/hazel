@@ -70,7 +70,6 @@ let needs_entries_of_itself = (ctx, name, body) => {
     | Poly(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => ()
@@ -198,7 +197,6 @@ let constructors =
     | ProdExtension(_)
     | Prod(_)
     | Poly(_)
-    | ProofOf(_)
     | Sig(_)
     | TypTuple(_)
     /* Not reached for Parens and Projector: normalizing has gone through

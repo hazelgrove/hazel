@@ -1151,17 +1151,30 @@ let bind_tvar_tests = {
         `Quick,
         () => {
           module E = IdTagged.FreshGrammar.Exp;
-          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          /* Typ.fast_equal takes all holes for equal. */
+          let typ =
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
+            );
+          let hole = x =>
+            Typ.fresh(
+              Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), var(x)))]))),
+            );
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
             switch (t1.term, t2.term) {
-            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | (
+                Unknown(Hole(MultiHole([Exp(e1)]))),
+                Unknown(Hole(MultiHole([Exp(e2)]))),
+              ) =>
+              phys_equal(e1, e2)
             | _ => false
             };
           let (t1, t2) = (renamed("T", 1), renamed("T", 2));
           let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
-          let written = proof(t);
+          let written = hole(t);
           let resolved = Typ.resolve_vars(ctx1, written);
-          check(typ, "under T/1", proof(t1), resolved);
+          check(typ, "under T/1", hole(t1), resolved);
           let with_variable =
             Ctx.extend(
               ctx1,
@@ -1183,7 +1196,7 @@ let bind_tvar_tests = {
           check(
             typ,
             "under T/2",
-            proof(t2),
+            hole(t2),
             Typ.resolve_vars(ctx2, written),
           );
         },
@@ -1587,7 +1600,6 @@ let bind_tvar_tests = {
           | Atom(_)
           | DrvQuoteTy(_)
           | Label(_)
-          | ProofOf(_)
           | Deferral
           | Var(_)
           | Rec(_)
@@ -1839,7 +1851,6 @@ let references = (ty: Typ.t): list(reference) => {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)

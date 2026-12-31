@@ -130,8 +130,7 @@ and judge_form = (scope, ctx, ty) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | Deferral
-  | ProofOf(_) => as_written(Type)
+  | Deferral => as_written(Type)
   | Var(name) =>
     /* A free one has the unknown kind, so `L(a)` with `L` unbound gets only
        the free-variable mark, not also one for applying it. */

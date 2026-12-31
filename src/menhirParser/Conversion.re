@@ -231,6 +231,7 @@ module BinHoleChain = {
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any(_) => None;
@@ -245,6 +246,7 @@ module BinHoleChain = {
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any(_) => None;
@@ -259,6 +261,7 @@ module BinHoleChain = {
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any(_) => None;
@@ -273,6 +276,7 @@ module BinHoleChain = {
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any(_) => None;
@@ -356,8 +360,7 @@ module rec Exp: {
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
-      theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
-    | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
+      theorem(Hyp.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | ForallExp(p, e) => forall(Pat.of_menhir_ast(p), of_menhir_ast(e))
     | FixF(p, e) => fix_f(Pat.of_menhir_ast(p), of_menhir_ast(e), None)
     | TypFun(t, e) =>
@@ -400,7 +403,6 @@ module rec Exp: {
         | Var(_)
         | Let(_)
         | Theorem(_)
-        | ProofObject(_)
         | Forall(_)
         | FixF(_)
         | TyAlias(_)
@@ -470,7 +472,6 @@ module rec Exp: {
       | Var(_)
       | Let(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | FixF(_)
       | TyAlias(_)
@@ -598,7 +599,6 @@ module rec Exp: {
     | UnOp(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Fun(_)
     | ForallExp(_)
     | CaseExp(_)
@@ -684,7 +684,6 @@ module rec Exp: {
     | UnOp(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Fun(_)
     | ForallExp(_)
     | CaseExp(_)
@@ -726,9 +725,8 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExtension(of_core(e1), of_core(e2))
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
-    | Theorem(p, e1, e2) =>
-      Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
-    | ProofObject(t) => ProofObject(Exp.of_core(t))
+    | Theorem(h, e1, e2) =>
+      Theorem(Hyp.of_core(h), of_core(e1), of_core(e2))
     | Forall(p, e) => ForallExp(Pat.of_core(p), Exp.of_core(e))
     | FixF(p, e, _) => FixF(Pat.of_core(p), of_core(e))
     | TypFun(tp, e, _) => TypFun(TPat.of_core(tp), of_core(e))
@@ -918,7 +916,6 @@ and Typ: {
     | TypAbsType(tp, t) =>
       typ_abs(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
-    | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
         term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
@@ -986,7 +983,6 @@ and Typ: {
     | PolyType(_)
     | TypAbsType(_)
     | RecType(_)
-    | ProofOfType(_)
     | LabelType(_)
     | ExplicitNonlabelType
     | ProdProjection(_)
@@ -1038,7 +1034,6 @@ and Typ: {
     | PolyType(_)
     | TypAbsType(_)
     | RecType(_)
-    | ProofOfType(_)
     | TupLabelType(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -1081,7 +1076,6 @@ and Typ: {
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
-    | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
@@ -1366,6 +1360,52 @@ and Pat: {
         ~conv=of_core,
         ~mk=(l, r) => AST.BinHolePat(l, r),
         ps,
+      )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    };
+}
+/* The menhir grammar reads a fact's name as a pattern. Anything but a
+   name, a hole or an invalid token goes whole into a multi-hole. */
+and Hyp: {
+  let of_menhir_ast: AST.pat => IndicatedG.hyp;
+  let of_core: IndicatedG.hyp => AST.pat;
+} = {
+  open IndicatedG.Hyp;
+  let rec of_menhir_ast = (pat: AST.pat): IndicatedG.hyp =>
+    switch (pat) {
+    | VarPat(x) => var(x)
+    | EmptyHolePat => empty_hole()
+    | InvalidPat(s) => invalid(s)
+    | IndicationPat(p) => {
+        ...of_menhir_ast(p),
+        annotation: true,
+      }
+    | ParenPat(_)
+    | AscPat(_)
+    | BinHolePat(_)
+    | WildPat
+    | AtomPat(_)
+    | ConstructorPat(_)
+    | TuplePat(_)
+    | ConsPat(_)
+    | ListPat(_)
+    | ApPat(_)
+    | TupLabelPat(_)
+    | LabelPat(_)
+    | ExplicitNonlabelPat => multi_hole([Pat(Pat.of_menhir_ast(pat))])
+    };
+  let of_core = (h: IndicatedG.hyp): AST.pat =>
+    switch (h.term) {
+    | Var(x) => VarPat(x)
+    | EmptyHole => EmptyHolePat
+    | Invalid(s) => InvalidPat(s)
+    | MultiHole([Pat(p)]) => Pat.of_core(p)
+    | MultiHole(items) =>
+      BinHoleChain.of_items(
+        ~project=BinHoleChain.pat_item,
+        ~conv=Pat.of_core,
+        ~mk=(l, r) => AST.BinHolePat(l, r),
+        items,
       )
       |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };

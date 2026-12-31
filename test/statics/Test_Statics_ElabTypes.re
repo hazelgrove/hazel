@@ -14,7 +14,7 @@
    NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
-   theorems and proofs, a partial application that a labeled argument is still to
+   universal quantification, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
    definitions in the random ones introduce the program or a recursive binding. */
 
@@ -192,6 +192,7 @@ let builtins: Lazy.t(list((Var.t, found))) =
           Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
         | ConstructorEntry(_)
         | TVarEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None,
     )
   );
@@ -458,18 +459,15 @@ let rec type_of =
     | Deferral(_) => indet
     | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
-    | Theorem(_)
-    | ProofObject(_)
     | Forall(_) when !gradual => None
     | LivelitName(name) =>
       switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
       | None => indet
       | Some(lit) => Some(lit.expansion_t)
       }
-    | Theorem(p, statement, body) =>
+    | Theorem(_, statement, body) =>
       ignore(go(statement));
-      type_of(~at, bound(p, Some(ProofOf(statement) |> temp)) @ env, body);
-    | ProofObject(statement) => Some(ProofOf(statement) |> temp)
+      go(body);
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
@@ -853,6 +851,7 @@ let differing =
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => (),
     info_map,

@@ -51,6 +51,7 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
@@ -69,6 +70,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -618,6 +620,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -632,6 +635,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 

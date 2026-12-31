@@ -795,7 +795,7 @@ Focused coverage lives in:
   head demands its own entries. Normalization preserves the type and a
   second pass leaves it unchanged. Random chains and circles check for one
   mark per head cycle, on a field of that cycle. The generator covers aliases,
-  modules and type functions. It leaves out proof types.
+  modules and type functions.
   `Test_Statics_Marks.re` checks that a wrong type keeps its marks in a
   larger type.
 - `test/statics/Test_Statics_ParameterizedTypes.re` for kind errors,

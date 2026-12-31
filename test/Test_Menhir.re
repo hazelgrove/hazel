@@ -283,6 +283,15 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
           }
         | _ => continue(t)
         },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | Invalid(_) => {
+            ...h,
+            term: EmptyHole,
+          }
+        | _ => continue(h)
+        },
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -375,6 +384,16 @@ let print_properties = [
   ("Menhir reads as the editor", menhir_reads_as_the_editor),
   ("Menhir gives up for a reason", menhir_gives_up_for_a_reason),
 ];
+
+let has_the_print_properties = (printed: printed) =>
+  List.for_all(print_properties, ~f=((property, holds)) =>
+    holds(printed)
+    || QCheck.Test.fail_reportf(
+         "Not so: %s\nPrinted: %s",
+         property,
+         printed.text,
+       )
+  );
 
 /* A program that Menhir leaves to the editor's parser */
 let left_to_the_editor_test = (name: string, exp: AST.exp) =>
@@ -491,14 +510,48 @@ let printed_programs_read_back = {
           QuickAndSlow.reach(aim);
         }
       );
-      List.for_all(print_properties, ~f=((property, holds)) =>
-        holds(printed)
-        || QCheck.Test.fail_reportf(
-             "Not so: %s\nPrinted: %s",
-             property,
-             printed.text,
-           )
-      );
+      has_the_print_properties(printed);
+    },
+  );
+};
+
+/* The programs above seldom have a theorem. */
+let theorem_names_read_back = {
+  let kinds =
+    Hyp.[
+      (Var, QuickAndSlow.aim("a name")),
+      (EmptyHole, QuickAndSlow.aim("a hole")),
+      (Invalid, QuickAndSlow.aim("an invalid token")),
+      (MultiHole, QuickAndSlow.aim("a misplaced pattern")),
+    ];
+  let programs =
+    QCheck.make(
+      ~print=AST.show_exp,
+      ~shrink=AST.shrink_exp,
+      QCheck.Gen.map(
+        p => AST.Theorem(p, Atom(Bool(true)), Var("x")),
+        AST.gen_pat_full(~fuel=2, ~size=4, ()),
+      ),
+    );
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=1000,
+    ~aims=List.map(kinds, ~f=snd),
+    "Names of theorems read back, alike in both parsers",
+    QCheck_Util.core_exps(programs),
+    program => {
+      switch (program.term) {
+      | Theorem(name, _, _) =>
+        let kind = Hyp.cls_of_term(name.term);
+        List.iter(kinds, ~f=((k, aim)) =>
+          if (Hyp.equal_cls(k, kind)) {
+            QuickAndSlow.reach(aim);
+          }
+        );
+      /* Every program here is a theorem. */
+      | _ => ()
+      };
+      has_the_print_properties(print_and_read(program));
     },
   );
 };
@@ -1722,7 +1775,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "hint test 1 end test 2 end",
             "hint 0 + test 1 end test 2 end",
             "hint {let x = test 1 end} test 2 end",
-            "hint (0 : proof_of test 1 end end) test 2 end",
+            "hint (theorem t = test 1 end in 0) test 2 end",
             "hint (hint (test 1 end) test 2 end) test 3 end",
             /* The second `test` goes to the outer hint. */
             "hint (hint 0 test (test 1 end) end) test 2 end",
@@ -3445,7 +3498,7 @@ let shrink_and_convert_group = {
           )
         )
       ),
-      test_case("Module terms convert back to the AST", `Quick, () =>
+      test_case("Modules and theorems convert back to the AST", `Quick, () =>
         MenhirParser.AST.(
           List.iter(
             ~f=
@@ -3466,6 +3519,10 @@ let shrink_and_convert_group = {
                 ModItemModule(EmptyHoleMPat, Var("x")),
                 ModItemModule(InvalidMPat("_"), Undefined),
               ]),
+              Theorem(VarPat("t"), Undefined, Var("x")),
+              Theorem(EmptyHolePat, Undefined, Var("x")),
+              Theorem(InvalidPat("^o^"), Undefined, Var("x")),
+              Theorem(ParenPat(VarPat("t")), Undefined, Var("x")),
             ],
           )
         )
@@ -4427,6 +4484,9 @@ let tests = [
      as the term printed. */
   (
     "MenhirParser: printed terms read back",
-    read_back_cases @ found_read_back @ printed_programs_read_back,
+    read_back_cases
+    @ found_read_back
+    @ printed_programs_read_back
+    @ theorem_names_read_back,
   ),
 ];

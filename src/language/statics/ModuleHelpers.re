@@ -154,7 +154,6 @@ let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): String.Map.t(Typ.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => String.Map.empty

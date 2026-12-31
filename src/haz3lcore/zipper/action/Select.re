@@ -31,11 +31,11 @@ let local = (d: Direction.t, z: t): option(t) => {
     | []
     | [_, _, ..._] => false;
   if (inner && !growing && one_token(z.selection.content)) {
-    /* Cross the anchor within one token. The anchor itself stays put. */
+    /* Cross the fixed anchor to the opposite edge of its token. */
     Some({
       ...z,
-      selection: Selection.toggle_focus(z.selection),
       caret: Outer,
+      selection: Selection.toggle_focus(z.selection),
     });
   } else if (z.caret == Outer) {
     inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
@@ -739,6 +739,7 @@ let has_mod_cls = (id, info_map) =>
         InfoSig(_) |
         InfoMPat(_) |
         InfoLabel(_) |
+        InfoHyp(_) |
         Secondary(_)
       ),
     )
@@ -945,7 +946,7 @@ let to_point =
       z: t,
     )
     : option(t) => {
-  let anchor = z |> toggle_focus |> Zipper.Caret.point(measured);
+  let anchor = Zipper.drag_anchor_point(measured, z);
   let step =
     switch (chunkiness) {
     | ByChar => local_by_char

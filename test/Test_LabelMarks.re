@@ -81,6 +81,7 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -211,6 +212,7 @@ let marked = (name: string, written: string, expected: string) =>
         | InfoTPat(_)
         | InfoMod(_)
         | InfoSig(_)
+        | InfoHyp(_)
         | InfoMPat(_)
         | Secondary(_) => ()
         }

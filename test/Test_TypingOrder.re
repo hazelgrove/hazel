@@ -17,6 +17,7 @@ type kind =
   | T
   | TP
   | MP
+  | H
   | M
   | S
   | DE
@@ -59,6 +60,7 @@ let leaves = {
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
   | MP => ["M", "?", "??", "_"]
+  | H => ["t", "?", "??"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -73,6 +75,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
   (MP, MPat, "%n"),
+  (H, Hyp, "%h"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -1781,7 +1784,7 @@ let gen_local_edit = (~size): QCheck.Gen.t((string, edit)) => {
       ],
     );
   /* What a type or a signature has in it is not what an expression has. */
-  let pasted = oneof_list(["1 : proof_of", ...EditorKeys.code]);
+  let pasted = oneof_list(["1 : poly", ...EditorKeys.code]);
   let suggested =
     oneof_list([
       "Int",
@@ -2566,6 +2569,7 @@ let members_with_in = {
     | DE
     | DT
     | MP
+    | H
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
@@ -3256,11 +3260,11 @@ let edits_out_of_order = [
 let edits_around = [
   ("use module M={let x=1} in x", Cut(4, 13)),
   ("{module M:a={let x=1}}", Key(4, Right)),
-  /* And so can one before it: the `test` is the `hint`'s, `proof_of` is a
+  /* And so can one before it: the `test` is the `hint`'s, `poly` is a
      type's, and `|` is a `case`'s. */
   ("1 test 2 end", Type(0, "hint ")),
   ("hint a test true end", Cut(0, 7)),
-  ("= proof_of", Type(0, "type t ")),
+  ("= poly", Type(0, "type t ")),
   ("cas a | b => c", Type(3, "e")),
   ("{modulemodule M : a={let x=1}}", Over(Pasted, 1, 19, "x")),
   ("{type t = {let x : Int; type u}; let y = 1}", Cut(1, 10)),
@@ -3691,6 +3695,14 @@ let in_any_order = [
   entered_case(~retyped=9, ["", "f @< Int > > a"], [1, 2]),
   entered_case(["f @< a -", "> a >"], [2, 1]),
   entered_case(~speed=`Quick, ~retyped=2, ["(())"], [1]),
+  /* The name stands before the word `theorem` does. */
+  entered_case(~speed=`Quick, ["t", "heor", "em t = [] in {}"], [3, 2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ~entry=Pasted,
+    ["th", "eorem t=1 in ", "??"],
+    [3, 1, 2],
+  ),
   entered_case(~speed=`Quick, ["((", ")", ")"], [1, 3, 2]),
   entered_case(~speed=`Quick, [">= ", "="], [2, 1]),
   entered_case(~speed=`Quick, [">. ", "."], [2, 1]),
@@ -3727,8 +3739,8 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
   /* 2888/F42: and one that is a type's. */
-  entered_case(~entry=Pasted, ["", "1 : proof_of"], [1, 2]),
-  entered_case(~entry=Pasted, ["", "type t = proof_of in 1"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "1 : poly"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "type t = poly in 1"], [1, 2]),
   /* A sort that the fast parser gives an operator, and typing does not. */
   entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
   /* 2888/F43 */
@@ -5553,7 +5565,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "test (_proof_object undefined end,eval {} in {}) end",
+        "test (_of_alfa_tpat undefined end,eval {} in {}) end",
         Folded(9, 25, Unfold),
       ),
       no_fault_case(
@@ -5609,7 +5621,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "module M : end [ proof_of = {??} in ?||a",
+        "module M : end [ poly = {??} in ?||a",
         Folded(11, 12, Key_beside(Left, Left)),
       ),
       no_fault_case(
@@ -5694,7 +5706,7 @@ let tests = [
       ),
       no_fault_case(
         ~speed=`Quick,
-        "let 1.2::^x = proof_object () end in  ?? -> c",
+        "let 1.2::^x = of_alfa_tpat () end in  ?? -> c",
         Copied(3, 33, 9),
       ),
       no_fault_case(
@@ -5997,12 +6009,7 @@ let tests = [
     @ [combining_in_text]
     @ List.map(
         ~f=agent_wrote,
-        [
-          "(1 : A + B)",
-          {|"a\"b"|},
-          "1 : proof_of",
-          "let s = \"a\r\nb\" in s",
-        ],
+        ["(1 : A + B)", {|"a\"b"|}, "1 : poly", "let s = \"a\r\nb\" in s"],
       ),
   ),
   ("Typing Order: Agent", agent_members @ agent_expressions @ agent_previews),

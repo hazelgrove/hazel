@@ -23,7 +23,7 @@ let repeat = (n: int, f: int => string): string =>
 
 /* A number for part i of a program, distinct from the others and from any
    the text has for another reason, so that edit_after can find it. */
-let lit = (i: int): string => string_of_int(1000 + i);
+let lit = EditorWork.edit_literal;
 let middle_lit = (n: int): string => lit(n / 2);
 
 /* let f0 : Int -> Int = fun x -> x + 1000 in
@@ -86,14 +86,6 @@ let module_members = (n: int): string =>
     | _ => Printf.sprintf("let x%d = %s", i, lit(i))
     }
   );
-
-/* A sum type of n constructors, and a match with a rule for each. */
-let sum_type = (n: int): string =>
-  "type T ="
-  ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
-  ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
-  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
@@ -297,12 +289,12 @@ let nested_ascribed = (n: int): string =>
     n,
   );
 
-/* Each function holds the next in a type, in what BINDING(inner) binds, and
-   evaluation does not go into types. */
-let nested_in_type = (binding: string => string, n: int): string => {
+/* Each function holds the next in a statement or type hole. Neither
+   runs the nested call. Keep the same work beside it for evaluation. */
+let nested_binding = (binding: string => string, n: int): string => {
   let body = (i, inner) =>
     Printf.sprintf(
-      "let %s in if x < 1 then %s else f%d(x - 1)",
+      "%s in if x < 1 then %s else f%d(x - 1)",
       binding(inner),
       lit(i),
       i,
@@ -310,23 +302,19 @@ let nested_in_type = (binding: string => string, n: int): string => {
   beside_items(nested_called(~body, n), n);
 };
 
-/* In a pattern's annotation, as a let looks at its pattern more often than at
-   its definition. */
-let nested_proof_types =
-  nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
+let nested_theorems =
+  nested_binding(Printf.sprintf("theorem p = (%s) == 1"));
 
-/* As nested proof types, but each expression declares a type of its own, so
-   what is in it is read in another scope at every level, and resolved again
-   (Typ.resolve_vars_in_exp). */
-let nested_proof_types_with_types =
-  nested_in_type(
-    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+/* Each statement declares a type of its own. */
+let nested_theorems_with_types =
+  nested_binding(
+    Printf.sprintf("theorem p = (type T = Int in ((%s) : T) == 1)"),
   );
 
-/* The type is a hole that holds the expression. Only a form that no type has
-   can stand there: the `(...)` of `Int (...)` are a type application's. */
+/* Only a form that no type has can stand here: the `(...)` of `Int (...)`
+   are a type application's. */
 let nested_type_holes =
-  nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
+  nested_binding(Printf.sprintf("let p = (? : test (%s) == 1 end)"));
 
 /* A value of a sum type that is given on from call to call, one constructor
    bigger each time: a list of n, or a tree of depth n whose halves are one
@@ -495,7 +483,7 @@ let editor_families: list(t) = [
   },
   {
     name: "sum type",
-    text: sum_type,
+    text: EditorWork.sum_type,
     edit_after: middle_lit,
     largest: 64,
     by_typing: false,
@@ -681,16 +669,16 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
-    name: "nested proof types with types",
-    text: nested_proof_types_with_types,
+    name: "nested theorems with types",
+    text: nested_theorems_with_types,
     edit_after: middle_lit,
     largest: 16,
     by_typing: false,
     probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested theorems",
+    text: nested_theorems,
     edit_after: middle_lit,
     largest: 16,
     by_typing: false,

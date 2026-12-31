@@ -191,7 +191,8 @@ let value_comparison = (): value_comparison => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {

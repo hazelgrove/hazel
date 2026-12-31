@@ -10,7 +10,7 @@ open Util;
    - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
      the probes inside it capture, and
-   - its probe targets have at least the probes inside it.
+   - its probe targets include all the probes that evaluation can visit.
 
    A rule that breaks this gives a stale result after some edit. It must say
    what it puts there (Statics.in_program). */
@@ -142,6 +142,10 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_pat,
       ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
       ~f_label=not_run,
+      /* A fact name is never evaluated or matched. Even a pattern kept
+         inside an unfinished name cannot sample anything. The statement
+         and body are separate children, both walked as usual. */
+      ~f_hyp=(_, name) => name,
       elab,
     ),
   );

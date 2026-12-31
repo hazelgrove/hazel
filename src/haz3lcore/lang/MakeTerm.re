@@ -175,7 +175,8 @@ let rec flatten_mod = (~separator, m: TermBase.Mod.t): list(TermBase.Mod.t) => {
         ]
       | Exp(e) => [item_of_exp(e)]
       | (
-          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+          Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | Hyp(_) |
+          MPat(_) |
           Label(_) |
           Any(_)
         ) as other => [
@@ -205,6 +206,7 @@ let is_no_item = (kid: TermBase.Any.t): bool =>
   | Rul(_)
   | Drv(_)
   | Mod(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => false
@@ -229,7 +231,7 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
       switch (kid) {
       | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(~separator, s)
       | (
-          Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) |
+          Exp(_) | Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Hyp(_) |
           MPat(_) |
           Label(_) |
           Any(_)
@@ -383,6 +385,7 @@ let kids_of_unsorted =
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) => kid
@@ -413,6 +416,7 @@ let kids_of_unsorted =
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) =>
@@ -1019,6 +1023,7 @@ let exp_kid = (kid: Any.t): Exp.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => cross_sort_hole(Exp.hole, kid)
@@ -1033,6 +1038,7 @@ let pat_kid = (kid: Any.t): Pat.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => cross_sort_hole(Pat.hole, kid)
@@ -1047,6 +1053,7 @@ let typ_kid = (kid: Any.t): Typ.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => cross_sort_hole(Typ.hole, kid)
@@ -1292,6 +1299,7 @@ let rec go_s =
       | sort => sort
       };
     Label(label(root, unsorted(root, skel, level)));
+  | Hyp => Hyp(hyp(unsorted(Hyp, skel, level)))
   | Any =>
     switch (
       sort_of(skel, level),
@@ -1722,8 +1730,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | term => ret(ListLit(([term], Typ.unsettled)))
         };
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
-      | (F(Compound(ProofObject)), [Exp(proof)]) =>
-        ret(ProofObject(proof))
       | (F(Compound(HintedTest)), [Exp(hint), Exp(test)]) =>
         ret(HintedTest(test, hint))
       | (F(Compound(Case)), [Rul({ term, annotation: { ids, _ } })]) =>
@@ -1781,8 +1787,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Let)), [Pat(pat), Exp(def)]) => Let(pat, def, r)
         | (F(Compound(ModuleExp)), [MPat(mp), Exp(def)]) =>
           ModuleExp(mp, def, r)
-        | (F(Compound(Theorem)), [Pat(pat), Exp(thm)]) =>
-          Theorem(pat, thm, r)
+        | (F(Compound(Theorem)), [Hyp(name), Exp(thm)]) =>
+          Theorem(name, thm, r)
         | (F(Compound(FilterHide)), [Exp(filter)]) =>
           Filter(
             Filter({
@@ -2186,7 +2192,6 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) => Sig([])
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
-        | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
         | (_, (F(Tok(t)), [])) when Token.is_typ_var(t) =>
           Var(TyVar.of_written(t))
         | (_, (F(Tok(t)), [])) when Token.is_quoted_label(t) =>
@@ -2560,6 +2565,31 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
+and hyp = unsorted => {
+  /* Only a bare name binds. A misplaced pattern keeps its delimiters,
+     including a pair of parens around an otherwise valid name. */
+  let (term, name_ids): (Hyp.term, list(Id.t)) =
+    switch (unsorted) {
+    | Op(([(_, (F(Tok(t)), []))], [])) when Token.is_var(t) => (
+        Var(t),
+        ids(unsorted),
+      )
+    | Op(([(_, (F(Tok(t)), []))], [])) when is_hole_label(t) =>
+      set_lexeme(t);
+      (EmptyHole, ids(unsorted));
+    | (Op(_) | Pre(_) | Post(_) | Bin(_)) as tm =>
+      let p = pat(tm);
+      let term: Hyp.term =
+        switch (p.term) {
+        | Invalid(t) => Invalid(t)
+        /* Every other pattern is a single guest of the hole. */
+        | _ => MultiHole([Pat(hosted(~keep_whitespace=false, p))])
+        };
+      (term, IdTagged.ids(p));
+    };
+  let lexeme = take_lexeme();
+  return(h => Hyp(h), ~lexeme, name_ids, term);
+}
 
 /* `root` is the sort of the unsorted's own root tile */
 and label = (root: Sort.t, unsorted) =>
@@ -2591,6 +2621,7 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Rul => Some(Rul(rul(unsorted)))
     | Mod => Some(Mod(mod_(unsorted)))
     | Sig => Some(Sig(sig_(unsorted)))
+    | Hyp => Some(Hyp(hyp(unsorted)))
     | MPat => Some(MPat(mpat(unsorted)))
     | Drv(Jdmt | Ctx | Prop | Exp) => Some(Drv(Exp(drv_exp(unsorted))))
     | Drv(Pat) => Some(Drv(Pat(drv_pat(unsorted))))
@@ -2695,6 +2726,7 @@ and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) => inner
@@ -2939,6 +2971,7 @@ let for_projection =
             | Mod => Some(Mod(mod_(unsorted)))
             | Sig => Some(Sig(sig_(unsorted)))
             | MPat => Some(MPat(mpat(unsorted)))
+            | Hyp => Some(Hyp(hyp(unsorted)))
             | Label => Some(Label(label(sort, unsorted)))
             /* Default unresolved sort to Exp, matching go_s above.
              * Reject bare Tuple(_) for the same reason as the Exp

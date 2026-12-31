@@ -1345,7 +1345,6 @@ let wrong_offers = [
         Order.tokens_of(text_in(before)) @ Order.tokens_of(text_in(after)),
         ~f=word =>
         String.is_prefix(word, ~prefix="of_")
-        || String.equal(word, "proof_object")
       ),
     example: (All_at_once, typed_in_order(["of_prop (a"])),
   },
@@ -1706,7 +1705,7 @@ let tab_after_gap =
   Alcotest.test_case(
     "Tab separates the closing word even across an empty hole", `Quick, () =>
     List.iter(
-      ["test", "case", "of_jdmt", "proof_object"],
+      ["test", "case", "of_jdmt", "of_alfa_exp"],
       ~f=word => {
         let typed = typed_in_order([word, "end "]);
         let history = {

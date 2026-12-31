@@ -65,7 +65,6 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => 0
@@ -102,7 +101,6 @@ let rec result_of_arrow_to_owner =
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => ty
@@ -127,7 +125,6 @@ let is_poly = (ty: Typ.t): bool =>
   | Parens(_)
   | Projector(_)
   | Rec(_)
-  | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false

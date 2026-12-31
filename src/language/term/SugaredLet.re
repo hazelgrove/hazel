@@ -20,8 +20,8 @@ open Grammar;
 
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
    wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` case
-   recurses on the desugared `Let`. But terms that are not elaborated, such as
-   the proposition in a `proof_of` type, keep it, so whatever follows the
+   recurses on the desugared `Let`. Terms that are not elaborated
+   keep it, so whatever follows the
    binding structure of a `let` has to go through `desugar` (or `binder`) too:
    `f` is bound in the body, and the parameters in the definition. This file
    is below Pat and Exp so that all of them can; FunctionSugar has what statics
