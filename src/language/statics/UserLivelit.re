@@ -352,21 +352,23 @@ let map_splices =
     | None => descend(ty, v)
     }
   and descend = (ty, v: Exp.t) =>
-    switch (splice_id(v), v.term) {
-    | (Some(id), _) when is_splice_ref_ty(ctx, ty) => mk_ref(id, v)
+    switch (v.term) {
+    | Splice(_)
+    | Parens(_) when is_splice_ref_ty(ctx, ty) =>
+      /* Only a typed slot needs to search through grouping for an existing
+         editor. Scanning again at every ordinary parenthesis is quadratic. */
+      mk_ref(Option.value(splice_id(v), ~default=Exp.rep_id(v)), v)
     /* A previously editable slot can become a container when Model
        changes. Look through its old wrapper to locate the new slots. */
-    | (Some(_), Splice(inner)) => {
+    | Splice(inner) => {
         ...v,
         term: Splice(expose(ty, inner)),
       }
-    | (None, Parens(_)) when is_splice_ref_ty(ctx, ty) =>
-      mk_ref(Exp.rep_id(v), v)
-    | (_, Parens(inner)) => {
+    | Parens(inner) => {
         ...v,
         term: Parens(expose(ty, inner)),
       }
-    | (None, Tuple(entries)) =>
+    | Tuple(entries) =>
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
       | Prod(tys) when List.length(tys) == List.length(entries) =>
         /* Resolve labels once, preserving the first match for malformed
@@ -409,7 +411,7 @@ let map_splices =
          says nothing of where the tuple's splices are: none are exposed. */
       | _ => v
       }
-    | (None, ListLit((xs, t))) =>
+    | ListLit((xs, t)) =>
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
       | List(elt) => {
           ...v,
@@ -418,7 +420,7 @@ let map_splices =
       /* Not a list type there: as for a tuple, nothing is exposed. */
       | _ => v
       }
-    | (None, Ap(dir, { term: Constructor(name, _), _ } as c, payload)) =>
+    | Ap(dir, { term: Constructor(name, _), _ } as c, payload) =>
       switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
       | Sum(variants) =>
         switch (
@@ -444,7 +446,7 @@ let map_splices =
     /* Any other form carries no parts a model's type gives a SpliceRef
        to: write_model (SpliceStore) writes refs back into only these
        forms, so the two agree on where splices are. */
-    | (_, _) => v
+    | _ => v
     };
   expose(model_t, arg);
 };
