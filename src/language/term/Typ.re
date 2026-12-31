@@ -4104,6 +4104,19 @@ let has_arguments_or_view = ty =>
   | _ => false
   };
 
+/* A shorter path can still be used through the checked call or
+   projection that produced it. Scope exit already tracks these names. */
+let with_spelling = (name, shorter) =>
+  IdTagged.with_called(
+    [
+      {
+        name,
+        args: [],
+      },
+    ],
+    shorter,
+  );
+
 /* The one path to a thing (Definition.path), whatever names lead to it. */
 let canonical_path = {
   let is_first = (s, path) =>
@@ -4150,14 +4163,11 @@ let canonical_path = {
          )
     ) {
     | Some(it) when !equal(it, path) =>
-      if (has_arguments_or_view(path)) {
-        let called: IdTagged.IdTag.called = {
-          name: path,
-          args: [],
-        };
-        first(s, IdTagged.with_called([called], it));
-      } else {
-        it;
+      switch (term_of(path)) {
+      | Path(Select(_, ModuleStep, _)) => first(s, with_spelling(path, it))
+      | _ when has_arguments_or_view(path) =>
+        first(s, with_spelling(path, it))
+      | _ => it
       }
     | Some(_) => first(s, path)
     | None => path
@@ -4852,52 +4862,61 @@ let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
   Option.map(Lazy.force(p.typ), ~f=typ_of(s));
 };
 
-/* Open an arrow at the same path used by a call inside a type. */
-let result_at = (ctx, fn, arg) => {
-  let s = Definition.scope(ctx);
-  switch (
-    Definition.head_of(s, Definition.of_typ(s, fn)),
-    Definition.argument_path(s, arg),
-  ) {
+/* Read a checked argument once, only when the type or a known path
+   needs it. A path in a type follows the same rule in Definition.apply_path. */
+type argument = {
+  written: t,
+  read: Lazy.t((Definition.scope, option(Definition.path))),
+};
+let argument_path = (arg: argument) => arg.written;
+let at_argument = (ctx, ty) => {
+  written: ty,
+  read:
+    lazy({
+      let s = Definition.scope(ctx);
+      (s, Definition.argument_path(s, ty));
+    }),
+};
+
+let result_at = (argument, fn) => {
+  let (s, path) = Lazy.force(argument.read);
+  switch (Definition.head_of(s, Definition.of_typ(s, fn)), path) {
   | (Arrow(_, body), Some(p)) =>
     typ_of(s, Definition.result_at(s, body, p))
   | _ => temp(Unknown(Internal))
   };
 };
 
-/* Open a member path of the result in just the same way. A relative
-   reference (This) belongs to the result itself and stays relative. */
-let known_result = (ctx, argument, fn) => {
+let known_result = (argument, fn) => {
   let result = Known.result_of(fn);
   switch (Known.parameter(fn)) {
   | None => result
   | Some(x) =>
     let at =
-      lazy({
-        let s = Definition.scope(ctx);
-        let argument = Option.bind(argument, ~f=Definition.argument_path(s));
-        (
-          path =>
+      lazy(
+        Option.bind(
+          argument,
+          ~f=arg => {
+            let (s, path) = Lazy.force(arg.read);
             Option.map(
-              argument,
+              path,
               ~f=p => {
-                let part =
-                  Part.of_known(~relative=false, ~parameters=[x], path);
-                typ_of(
-                  s,
-                  Definition.result_at(s, At_argument(part, []), p),
-                );
+                let member = Definition.result_member(s, x, p);
+                (ty => typ_of(s, member(ty)));
               },
-            )
-        );
-      });
+            );
+          },
+        )
+      );
     let has = names => List.mem(names, x, ~equal=TyVar.equal);
     Known.map(
       result,
       ~through=parts => has(TypWalk.mentioned_vars_in_parts(parts)),
       ~f=
         path =>
-          has(mentioned_vars(path)) ? Lazy.force(at, path) : Some(path),
+          has(mentioned_vars(path))
+            ? Option.map(Lazy.force(at), ~f=open_path => open_path(path))
+            : Some(path),
     );
   };
 };

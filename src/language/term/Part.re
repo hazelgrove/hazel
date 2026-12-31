@@ -494,13 +494,12 @@ let of_known = {
     read: ObjectTable.create(),
     paths: ObjectTable.create(),
   };
-  (~parameters, ~relative=true, ty) =>
+  (~parameters, ~relative) =>
     read(
       List.fold_right(
         parameters, ~init=relative ? self : nowhere, ~f=(x, scope) =>
         under_value(scope, x, no_signature)
       ),
-      ty,
     );
 };
 

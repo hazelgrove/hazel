@@ -149,7 +149,7 @@ let argument: TermBase.Typ.t => option(path);
 /* The same for a type or a path in what is known of a thing. That is the module of
    the one binder around it. */
 let of_known:
-  (~parameters: list(TyVar.t), ~relative: bool=?, TermBase.Typ.t) => t;
+  (~parameters: list(TyVar.t), ~relative: bool, TermBase.Typ.t) => t;
 
 /* For what the form of a part rules out, as a name without its binder. It
    fails: a `?` would agree with every type, and so hide the mistake. */

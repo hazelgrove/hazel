@@ -223,6 +223,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope;
 
 let of_typ: (scope, Typ.t) => value;
 let result_at: (scope, result_body, path) => value;
+let result_member: (scope, TyVar.t, path, Typ.t) => value;
 /* [part], with the binders around it standing for these. */
 let value: (scope, Part.t, env) => value;
 /* The same with nothing known of them. */

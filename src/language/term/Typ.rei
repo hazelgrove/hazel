@@ -355,8 +355,11 @@ let bind_value:
 /* A named domain binds a path only in the result. */
 let domain: (~written: t=?, t, t) => t;
 let under_argument: (Ctx.t, TyVar.t, t, t) => Ctx.t;
-let result_at: (Ctx.t, t, t) => t;
-let known_result: (Ctx.t, option(t), Known.t) => Known.t;
+type argument;
+let argument_path: argument => t;
+let at_argument: (Ctx.t, t) => argument;
+let result_at: (argument, t) => t;
+let known_result: (option(argument), Known.t) => Known.t;
 
 /* The value or abstract type that a signature item binds in the items
    after it. A manifest type gets its binding from its definition. */
@@ -474,6 +477,7 @@ let has_call: t => bool;
 let canonical_path: (Ctx.t, t) => t;
 /* A path as it was written, where the names in that can still be read. */
 let written_spelling: (Ctx.t, t) => t;
+let with_spelling: (t, t) => t;
 /* The same for reading it back [at] another scope: with the views that its
    arguments need to be passed. */
 let spelled_path: (~at: Ctx.t, Ctx.t, t) => t;

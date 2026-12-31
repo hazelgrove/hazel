@@ -3679,19 +3679,26 @@ let eta_known =
     "eta at a result with its own name",
     `Quick,
     () => {
-      let test = (arrow, f) => {
+      let test = (arrow, f, body) => {
         let source =
           decl_a0
           ++ fmt(
-               "let f=%s in fun (h:(%s) -> %s) -> h(f).read(h(fun x -> f(x)).x)",
+               "let f=%s in fun (h:(%s) -> %s) -> let it=h(fun x -> %s).x in h(f).read(it)",
                f,
                arrow,
                sig0,
+               body,
              );
-        ignore(accept(~property="eta at a known result", source));
+        let (ctx, ty) = Laws.at_it(Laws.clean(source));
+        Laws.reads(source, ctx, ty, "h(f).T");
       };
-      test("Int -> " ++ sig0, "fun (_:Int) -> A");
-      test("(m:" ++ sig0 ++ ") -> m.T", "fun (m:" ++ sig0 ++ ") -> m.x");
+      test("Int -> " ++ sig0, "fun (_:Int) -> A", "f(x)");
+      test("Int -> " ++ sig0, "fun (_:Int) -> A", "let y=f(x) in y");
+      test(
+        "(m:" ++ sig0 ++ ") -> m.T",
+        "fun (m:" ++ sig0 ++ ") -> m.x",
+        "let y=f(x) in y",
+      );
     },
   );
 
@@ -4000,6 +4007,24 @@ let returned_client = (d: Laws.draw) => {
   );
 };
 
+/* Only projections of A can rebuild A, even when their values are literals. */
+let literal_members =
+  Alcotest.test_case(
+    "projections with known values still identify their source",
+    `Quick,
+    () => {
+      let pre =
+        fmt(
+          "module A={let x=1;let y=2} in fun (h:{let x:Int;let y:Int} -> %s) -> ",
+          sig0,
+        );
+      let source = pre ++ "let it=h({let x=A.x;let y=A.y}).x in h(A).read(it)";
+      let (ctx, ty) = Laws.at_it(Laws.clean(source));
+      Laws.reads(source, ctx, ty, "h(A).T");
+      separate_arguments(pre ++ "module N={let x=1;let y=2} in ", "A", "N");
+    },
+  );
+
 let dependent_results =
   List.concat([
     [
@@ -4086,6 +4111,7 @@ let dependent_results =
       "a returned argument has the same clients with an unused or missing field",
       returned_client,
     ),
+    [literal_members],
   ]);
 
 let tests = (

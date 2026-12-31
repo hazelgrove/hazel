@@ -347,6 +347,32 @@ let result_at = (s, body, argument) =>
   | At_argument(part, env) => value(s, part, [Self(argument), ...env])
   };
 
+/* The path of a result can mention the arguments of enclosing
+   functions and, when selected, the module it belongs to. */
+let known_in = (~this=?, parameters) => {
+  let part =
+    Part.of_known(
+      ~parameters=List.map(parameters, ~f=fst),
+      ~relative=Option.is_some(this),
+    );
+  let env =
+    List.fold_right(
+      parameters,
+      ~init=Option.value_map(this, ~default=[], ~f=p => [Self(p)]),
+      ~f=((_, p), rest) =>
+      [Self(p), ...rest]
+    );
+  ty => (part(ty), env);
+};
+
+let result_member = (s, x, arg) => {
+  let read = known_in([(x, arg)]);
+  ty => {
+    let (p, env) = read(ty);
+    value(s, p, env);
+  };
+};
+
 let at_root = (~in_scope=true, root, typ) => {
   root,
   steps: [],
@@ -1198,12 +1224,8 @@ and by_first_name = (s, typ, p: path): path => {
   };
 }
 and path_of_known = (s, ~this, ty) => {
-  let parameters = List.map(this.parameters, ~f=fst);
-  let env =
-    List.fold_right(this.parameters, ~init=[Self(this)], ~f=((_, p), rest) =>
-      [Self(p), ...rest]
-    );
-  path_of_part(s, Part.of_known(~parameters, ty), env);
+  let (part, env) = known_in(~this, this.parameters, ty);
+  path_of_part(s, part, env);
 }
 and path_of_part = (s, part, env) =>
   switch (part) {

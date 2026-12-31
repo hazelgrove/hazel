@@ -1314,13 +1314,12 @@ and uexp_to_info_map_core =
   /* Both complete and deferred applications open the same result.
      When the argument has no path, the rule for leaving a scope
      decides exactly which parts are still needed. */
-  let applied =
-      (~at=ctx, ~expected=ana, fn: Info.exp, binder, ty_in, ty_out, argument) =>
+  let applied = (~expected=ana, fn: Info.exp, binder, ty_in, ty_out, argument) =>
     switch (binder) {
     | None => (ty_out, [])
     | Some((x, node)) =>
       switch (argument) {
-      | Some(path) => (Typ.result_at(at, fn.elab_syn_ty, path), [])
+      | Some(path) => (Typ.result_at(path, fn.elab_syn_ty), [])
       | None =>
         let inner = Typ.under_argument(ctx, x, node, ty_in);
         let ty = Typ.leave_scope(~inner, ~outer=ctx, ()).typ(ty_out);
@@ -3916,7 +3915,8 @@ and uexp_to_info_map_core =
             MatchedTyp.function_parts(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, ~gives=ty_out, arg, m);
           let argument = Definition.argument(ctx, arg.elab_syn_ty, arg.known);
-          let (ty_out, marks) = applied(fn, binder, ty_in, ty_out, argument);
+          let at = Option.map(argument, ~f=Typ.at_argument(ctx));
+          let (ty_out, marks) = applied(fn, binder, ty_in, ty_out, at);
           let (arg_elab, m) =
             cast_in_program(
               ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
@@ -3944,7 +3944,7 @@ and uexp_to_info_map_core =
             : add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
-                ~known=Path.call(ctx, fn.known, argument),
+                ~known=Path.call(ctx, fn.known, at),
                 ~marks,
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,
@@ -4233,13 +4233,12 @@ and uexp_to_info_map_core =
                   );
                 let (body, marks) =
                   applied(
-                    ~at=inner,
                     ~expected=snd(MatchedTyp.arrow_tolerant(ctx, ana)),
                     fn,
                     binder,
                     ty_in,
                     ty_out,
-                    argument,
+                    Option.map(argument, ~f=Typ.at_argument(inner)),
                   );
                 let left =
                   List.mem(Typ.free_vars(body), x, ~equal=TyVar.equal)
@@ -4318,7 +4317,7 @@ and uexp_to_info_map_core =
         switch (binder, parameter) {
         | (None, _) => mode_body
         | (Some(_), Some({ name, _ })) =>
-          Typ.result_at(p'.ctx, ana, Typ.temp(Var(name)))
+          Typ.result_at(Typ.at_argument(p'.ctx, Typ.temp(Var(name))), ana)
         | (Some(_), None) => syn
         };
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
@@ -4397,16 +4396,6 @@ and uexp_to_info_map_core =
             ~input=p_ty,
             ~typ=elab_syn_ty_fun,
             ~bound,
-            /* A known result may already be A instead of f(x). Ask
-               about the checked callee, even in that case. */
-            ~callee=
-              () =>
-                switch (Exp.strip_wrappers(e.user_term).term) {
-                | Ap(_, fn, _) =>
-                  Map.lookup_exp(Exp.rep_id(fn), m)
-                  |> Option.bind(~f=(info: Info.exp) => info.known.at)
-                | _ => None
-                },
             ~body=e.known,
             returned.known,
           ),

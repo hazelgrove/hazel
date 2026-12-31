@@ -43,69 +43,6 @@ let at_domain = (ctx, path, typ) =>
   | _ => None
   };
 
-/* A function has the path of the function it calls exactly where the
-   two give equal paths at a fresh argument. The callee must be outside. */
-let function_path =
-    (
-      ~outer,
-      ~inner,
-      ~pat,
-      ~parameter,
-      ~input,
-      ~typ,
-      ~bound,
-      ~callee,
-      ~body: Known.t,
-      returned,
-    ) => {
-  let bound =
-    Option.filter(bound, ~f=x =>
-      List.mem(
-        TypWalk.mentioned_vars_in_known(returned),
-        x,
-        ~equal=TyVar.equal,
-      )
-    );
-  let known = Known.result(~parameter=?bound, returned);
-  let candidate =
-    switch (body.at) {
-    | Some({ term: Path(Call(f, _)), _ }) =>
-      Option.first_some(callee(), Some(f))
-    | Some(_) => callee()
-    | None => None
-    };
-  switch (candidate, body.at) {
-  /* Filling this hole may supply the forwarded path. */
-  | _ when Known.is_hole(body) => {
-      ...known,
-      at: Known.hole.at,
-    }
-  | (Some(f), Some(result)) when is_bound(outer, f) =>
-    let typ =
-      switch (Pat.strip_wrappers(pat).term) {
-      | Var(_) => Option.value(at_domain(inner, () => f, typ), ~default=typ)
-      | _ => typ
-      };
-    switch (Definition.argument(inner, input, parameter())) {
-    | Some(argument) =>
-      switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
-      | Yes(holes) when !Lazy.force(holes) => {
-          ...known,
-          at: Some(f),
-        }
-      | Yes(_) => {
-          ...known,
-          at: Known.hole.at,
-        }
-      | No
-      | Stopped => known
-      }
-    | None => known
-    };
-  | _ => known
-  };
-};
-
 let of_literal = (a: Atom.t) => Known.at(Typ.temp(Path(Literal(a))));
 
 let member = (e: Known.t, name) => {
@@ -123,25 +60,32 @@ let member = (e: Known.t, name) => {
 };
 
 /* `τ/P` for what a function gives, where `P(•) = •`, and `P@<τ̄> = •` for a `?` in a τᵢ. */
-let given = (ctx, result, path): Known.t => {
-  Option.is_some(here(ctx, result))
-    ? result
-    : {
+let given = (ctx, result, path: option(Typ.t)): Known.t => {
+  switch (here(ctx, result), path) {
+  | (Some(shorter), Some({ term: Path(Call(_)), _ } as call)) => {
+      ...result,
+      at: Some(Typ.with_spelling(call, shorter)),
+    }
+  | (Some(_), _) => result
+  | (None, _) => {
       ...result,
       at:
         Option.map(path, ~f=by_first_name(ctx))
         |> Option.exists(~f=Known.is_a_hole)
           ? Known.hole.at : path,
-    };
+    }
+  };
 };
 /* The argument has already been checked. Its entries and their types
    are in parameter order, with the labels inferred there. */
 let call = (ctx, fn: Known.t, argument) => {
-  let result = Typ.known_result(ctx, argument, fn);
+  let result = Typ.known_result(argument, fn);
   given(
     ctx,
     result,
-    Option.map2(fn.at, argument, ~f=(p, q) => Typ.temp(Path(Call(p, q)))),
+    Option.map2(fn.at, argument, ~f=(p, q) =>
+      Typ.temp(Path(Call(p, Typ.argument_path(q))))
+    ),
   );
 };
 let instantiate = (ctx, fn: Known.t, ty) =>
@@ -242,7 +186,11 @@ let own_parts =
       let inner = Typ.under_argument(ctx, x, node, input);
       Known.result(
         ~parameter=x,
-        f(inner, body, Typ.known_result(inner, Some(node))),
+        f(
+          inner,
+          body,
+          Typ.known_result(Some(Typ.at_argument(inner, node))),
+        ),
       );
     | _ => one(k => Known.result(k), result_in, Known.result_of)
     }
@@ -388,31 +336,33 @@ let module_path =
     };
   let rec check = (parent, open_, rest: list(export)) =>
     switch (rest) {
-    | [
-        (
-          (name, _),
-          Some({
-            term: Path(Select(p, ModuleStep, { term: Label(label), _ })),
-            _,
-          }),
-        ),
-        ...rest,
-      ]
-        when
-          String.equal(name, label)
-          && !TypWalk.holds_this(p)
-          && is_bound(ctx, p) =>
-      switch (parent) {
-      | None => check(Some(by_first_name(ctx, p)), open_, rest)
-      | Some(q) =>
-        switch (choice_of(Compare.paths(ctx, p, q))) {
-        | Is_not => None
-        | Is => check(parent, open_, rest)
-        | Open => check(parent, true, rest)
-        }
-      }
     | [(_, Some(p)), ...rest] when Known.is_a_hole(p) =>
       check(parent, true, rest)
+    | [((name, _), Some(source)), ...rest] =>
+      let spelling = Typ.written_spelling(ctx, source);
+      switch (Typ.term_of(spelling)) {
+      | Path(Select(p, ModuleStep, { term: Label(label), _ }))
+          when
+            String.equal(name, label)
+            && !TypWalk.holds_this(p)
+            && is_bound(ctx, p) =>
+        let q =
+          Option.value_or_thunk(parent, ~default=() => by_first_name(ctx, p));
+        let projection =
+          phys_equal(source, spelling)
+            ? Is : choice_of(Compare.paths(ctx, source, spelling));
+        switch (
+          and_(projection, () =>
+            Option.is_none(parent)
+              ? Is : choice_of(Compare.paths(ctx, p, q))
+          )
+        ) {
+        | Is_not => None
+        | Is => check(Some(q), open_, rest)
+        | Open => check(Some(q), true, rest)
+        };
+      | _ => None
+      };
     | [_, ..._] => None
     | [] =>
       switch (parent) {
@@ -673,6 +623,73 @@ let from_inside = (ctx, ~ana) => {
   let outside =
     lazy(with_ended_in(ended_in_scope_of(Ctx.type_scope(ctx)), [ana]));
   List.filter(~f=x => !Ctx.TyVarMap.mem(Lazy.force(outside), x));
+};
+
+/* A function has the path of the function it calls exactly where the
+   two give equal paths at a fresh argument. The callee must be outside. */
+let function_path =
+    (
+      ~outer,
+      ~inner,
+      ~pat,
+      ~parameter,
+      ~input,
+      ~typ,
+      ~bound,
+      ~body: Known.t,
+      returned,
+    ) => {
+  let bound =
+    Option.filter(bound, ~f=x =>
+      List.mem(
+        TypWalk.mentioned_vars_in_known(returned),
+        x,
+        ~equal=TyVar.equal,
+      )
+    );
+  let known = Known.result(~parameter=?bound, returned);
+  let candidate =
+    Option.bind(body.at, ~f=result =>
+      switch (Typ.term_of(Typ.written_spelling(inner, result))) {
+      | Path(Call(f, _)) => Some(f)
+      | _ => None
+      }
+    );
+  switch (candidate, body.at) {
+  /* Filling this hole may supply the forwarded path. */
+  | _ when Known.is_hole(body) => {
+      ...known,
+      at: Known.hole.at,
+    }
+  | (Some(f), Some(result))
+      when
+        is_bound(outer, f)
+        && List.is_empty(
+             from_inside(outer, ~ana=typ, names(TypWalk.hidden_in(f))),
+           ) =>
+    let typ =
+      switch (Pat.strip_wrappers(pat).term) {
+      | Var(_) => Option.value(at_domain(inner, () => f, typ), ~default=typ)
+      | _ => typ
+      };
+    switch (Definition.argument(inner, input, parameter())) {
+    | Some(argument) =>
+      switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
+      | Yes(holes) when !Lazy.force(holes) => {
+          ...known,
+          at: Some(f),
+        }
+      | Yes(_) => {
+          ...known,
+          at: Known.hole.at,
+        }
+      | No
+      | Stopped => known
+      }
+    | None => known
+    };
+  | _ => known
+  };
 };
 
 /* RULE (the page, §6, and on holes, §2). What all of these things know, joined, where
