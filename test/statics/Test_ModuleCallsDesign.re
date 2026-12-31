@@ -1221,6 +1221,36 @@ let call_paths = {
       true,
     ),
     check(
+      "a shared chain of tuple arguments stays linear",
+      {
+        let n = 20;
+        let types =
+          "type T0=(Int,Int) in "
+          ++ String.concat(
+               List.init(n, ~f=i =>
+                 Printf.sprintf("type T%d=(T%d,T%d) in ", i + 1, i, i)
+               ),
+             );
+        let vals =
+          "let p0=(1,2) in "
+          ++ String.concat(
+               List.init(n, ~f=i =>
+                 Printf.sprintf("let p%d=(p%d,p%d) in ", i + 1, i, i)
+               ),
+             );
+        types
+        ++ vals
+        ++ Printf.sprintf(
+             "module G(x:T%d):S=f@<Int>(A) in let t:G(p%d).T=G(p%d).v in G(p%d).read(t)",
+             n,
+             n,
+             n,
+             n,
+           );
+      },
+      true,
+    ),
+    check(
       "an entry sealed at each call gives two results",
       "module G(x:S,y:Arg):S=x in G((f@<Int>(A):S),B).read(G((f@<Int>(A):S),B).v)",
       false,
