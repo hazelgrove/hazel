@@ -498,7 +498,8 @@ let selections = (): selections => {
     let e = Exp.strip_wrappers(e);
     switch (ObjectTable.find(table, e)) {
     | Some((scope, result)) when phys_equal(scope, env) => result
-    | _ =>
+    | None
+    | Some(_) =>
       let result = resolve(env, e);
       ObjectTable.set(table, e, (env, result));
       result;
