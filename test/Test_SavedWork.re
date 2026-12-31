@@ -923,6 +923,33 @@ let rejected_position = () => {
   );
 };
 
+let empty_chats = () => {
+  let p = Agent.Persistent.persist(Agent.Utils.init());
+  let empty =
+    ChatSystem.Utils.delete_chat(p.chat_system.current, p.chat_system);
+  let restored =
+    reported("chat", () =>
+      Agent.Persistent.unpersist({
+        ...p,
+        prompting: {
+          ...p.prompting,
+          system_prompt: "custom prompt",
+          dev_notes: "custom notes",
+        },
+        chat_system: empty,
+      })
+    );
+  let chats = restored.chat_system;
+  let messages =
+    ChatSystem.Utils.find_chat(chats.current, chats) |> Chat.Utils.linearize;
+  check(
+    list(string),
+    "prompt and notes",
+    ["custom prompt", "custom notes"],
+    List.map(messages, ~f=m => m.content),
+  );
+};
+
 let row = (~speed=`Quick, name, f) =>
   test_case(name, speed, TestStore.with_clean_store(f));
 let tests = (
@@ -934,6 +961,7 @@ let tests = (
       log_storage_order,
     ),
     row("a rejected file makes no selection announcement", rejected_position),
+    row("an empty chat map gets a usable selection", empty_chats),
     row("#3935 damaged tutorial leaves every key alone", damaged_import),
     row("#3936 open B beside a truncated A", () => {
       truncated();
