@@ -109,7 +109,8 @@ let entries = text => {
           section_of_sexp(item) |> sexp_of_section |> Sexplib.Sexp.to_string,
         );
       None;
-    | _ =>
+    | Atom(_)
+    | List(_) =>
       let header = Option.value_exn(current^);
       switch (Result.try_with(() => Entry.t_of_sexp(item))) {
       | Ok((_, Globals(FinishImportAll(_))))
