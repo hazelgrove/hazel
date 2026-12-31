@@ -501,8 +501,12 @@ and parts_in = (head): list(Part.t) =>
    it is met again itself, as in `type T = (T ... (b=Int), x=Int)`.
 
    These are the least set, so what is asked for its own answer adds none to it: `T`
-   does not come back in `type T = T ... (a=Int)`, which has no head. [asked]: the
-   applications and extensions that were asked, each once. */
+   does not come back in `type T = T ... (a=Int)`, which has no head.
+
+   [asked]: the applications and extensions that were asked, each once in a search,
+   whatever its arguments are. For the answer does not depend on them: the way to the
+   head of what is applied or extended goes over no parameter of a definition around it.
+   Such a one has no known entries and takes no types: that is an error, and `?`. */
 and first_staying =
     (
       ~asked=Hash_set.create((module Int)),
