@@ -45,6 +45,8 @@ let write_sexp = (encode, data) => sexp_of_envelope(encode, wrap(data));
 let read_sexp = (decode, sexp) => {
   let data =
     try(envelope_of_sexp(Fn.id, sexp) |> unwrap) {
+    /* Exceptions are open. No failure here can establish a compatible
+       version. Individual answers are decoded outside this handler. */
     | _ => raise(Refused)
     };
   decode(data);
