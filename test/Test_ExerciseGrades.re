@@ -1,0 +1,309 @@
+/* A grade counts work in the requested cell against the assigned rubric.
+   The generator knows the answers to the tests before Hazel evaluates them. */
+open Alcotest;
+open Language;
+open Web;
+open CodeGrading;
+
+let settings = CoreSettings.on;
+
+let blank = () =>
+  CodeExercise.blank_spec(
+    ~title="Boolean",
+    ~module_name="Boolean",
+    ~point_distribution={
+      test_validation: 2,
+      mutation_testing: 3,
+      impl_grading: 5,
+    },
+    ~required_tests=3,
+    ~provided_tests=1,
+    ~num_wrong_impls=1,
+  );
+
+let evaluate = (_, { term, _ }: CodeExercise.TermItem.t) => {
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=1000,
+      ~env=Builtins.env_init,
+      statics.elaborated,
+    )
+  ) {
+  | StepLimitExceeded => fail("a Boolean test ran out of steps")
+  | LimitedCompleted((_, state)) =>
+    Some(TestResults.mk_results(EvaluatorState.get_tests(state)))
+  };
+};
+
+let grade = spec => {
+  let eds = CodeExercise.eds_of_spec(spec, ~settings);
+  let stitched_tests =
+    CodeExercise.stitch_term(eds) |> CodeExercise.map_stitched(evaluate);
+  GradingReport.mk(eds, ~stitched_tests);
+};
+
+let points = float(1e-9);
+
+let implementation_credit = (report: GradingReport.t) =>
+  ImplGradingReport.percentage(
+    report.impl_grading_report,
+    report.syntax_report,
+  );
+
+let empty = () => {
+  let report = grade(blank());
+  check(
+    points,
+    "no implementation credit",
+    0.,
+    implementation_credit(report),
+  );
+  check(
+    points,
+    "finite total",
+    0.,
+    fst(GradingReport.overall_score(report)),
+  );
+};
+
+/* Hints label results. Adding a hint cannot add a test or hide the first result. */
+let hints_label_tests = () => {
+  let base = blank();
+  let spec = {
+    ...base,
+    hidden_tests: {
+      tests: AtOnce.zipper("test true end"),
+      hints: ["one", "two"],
+    },
+  };
+  let report = grade(spec);
+  let code = report.impl_grading_report;
+  let lesson =
+    TutorialGrading.ImplGradingReport.mk(
+      ~hints=code.hints,
+      ~test_results=code.test_results,
+    );
+  check(points, "exercise", 1., implementation_credit(report));
+  check(
+    points,
+    "tutorial",
+    1.,
+    TutorialGrading.ImplGradingReport.percentage(lesson),
+  );
+  check(int, "one exercise row", 1, List.length(code.hinted_results));
+  check(int, "one tutorial row", 1, List.length(lesson.hinted_results));
+};
+
+/* A passing test in the implementation cannot earn credit for a failing hidden test. */
+let self_test = () => {
+  let base = blank();
+  let spec = {
+    ...base,
+    your_impl: AtOnce.zipper("test true end"),
+    hidden_tests: {
+      tests: AtOnce.zipper("test false end"),
+      hints: [],
+    },
+  };
+  check(
+    points,
+    "only the hidden test counts",
+    0.,
+    implementation_credit(grade(spec)),
+  );
+};
+
+let visible = () => {
+  let model =
+    CodeExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      blank(),
+    );
+  let labels = instructor_mode =>
+    CodeExerciseMode.Model.get_problem_editors(~instructor_mode, model)
+    |> List.filter_map(~f=fst);
+  let public = [
+    "Prelude",
+    "Test Validation",
+    "Implementation Validation",
+    "Your Implementation",
+  ];
+  check(list(string), "student problem sources", public, labels(false));
+  check(
+    list(string),
+    "instructor problem sources",
+    public @ ["Correct Implementation", "Hidden Tests", "Mutant 1"],
+    labels(true),
+  );
+};
+
+type submission = {
+  conditions: list(string),
+  tests: string,
+  value: bool,
+  own: string,
+  hidden: string,
+  hints: int,
+};
+
+let draw = st => {
+  let conditions =
+    QCheck.Gen.list_size(
+      QCheck.Gen.int_range(0, 5),
+      QCheck.Gen.oneof_list(["x", "true", "false", "?"]),
+      st,
+    );
+  let tests =
+    List.map(conditions, ~f=c => Programs.gen_test(c, st))
+    |> String.concat(~sep="; ");
+  {
+    conditions,
+    tests,
+    value: QCheck.Gen.bool(st),
+    own:
+      QCheck.Gen.oneof_list(["", "test true end; ", "test false end; "], st),
+    hidden: Programs.gen_test("x", st),
+    hints: QCheck.Gen.int_range(0, 2, st),
+  };
+};
+
+let program = s => s.own ++ "let x = " ++ Bool.to_string(s.value) ++ " in x";
+
+let exercise = s => {
+  let base = blank();
+  let z = AtOnce.zipper;
+  {
+    ...base,
+    correct_impl: z("let x = true in x"),
+    your_impl: z(program(s)),
+    your_tests: {
+      ...base.your_tests,
+      tests: String.is_empty(s.tests) ? Haz3lcore.Zipper.init() : z(s.tests),
+    },
+    hidden_bugs: [
+      {
+        impl: z("let x = false in x"),
+        hint: "opposite",
+      },
+    ],
+    hidden_tests: {
+      tests: z(s.hidden),
+      hints: List.init(s.hints, ~f=Int.to_string),
+    },
+    syntax_tests: [
+      ("recursive", IsRecursive("f")),
+      ("nonrecursive", IsNotRecursive("f")),
+    ],
+  };
+};
+
+let expect = (law, expected, actual) =>
+  if (!Float.(abs(expected -. actual) < 1e-9)) {
+    QCheck.Test.fail_reportf("%s expected %g, got %g", law, expected, actual);
+  };
+
+/* One provided test earns nothing. The next two fill one point each, scaled by validity. */
+let validation = (s, report: GradingReport.t) => {
+  let n = List.length(s.conditions);
+  let valid =
+    List.count(s.conditions, ~f=c =>
+      String.equal(c, "true") || String.equal(c, "x")
+    );
+  let credit = n <= 1 ? 0. : n == 2 ? 1. : 2.;
+  let points = credit *. float_of_int(valid) /. float_of_int(max(1, n));
+  expect(
+    "validation",
+    points,
+    2. *. TestValidationReport.percentage(report.test_validation_report),
+  );
+  points;
+};
+
+/* Only testing x distinguishes true from false. A constant failure never does. */
+let mutation = (s, report: GradingReport.t) => {
+  let points = List.mem(s.conditions, "x", ~equal=String.equal) ? 3. : 0.;
+  expect(
+    "mutation",
+    points,
+    3. *. MutationTestingReport.percentage(report.mutation_testing_report),
+  );
+  points;
+};
+
+/* The hidden test asks for true, and exactly one of two syntax rules holds. */
+let implementation = (s, report: GradingReport.t) => {
+  let points = s.value ? 2.5 : 0.;
+  expect("implementation", points, 5. *. implementation_credit(report));
+  points;
+};
+
+let own = QuickAndSlow.aim(~minimum=1, "tests in the implementation");
+let surplus = QuickAndSlow.aim(~minimum=1, "extra hints");
+let holes = QuickAndSlow.aim(~minimum=1, "unfinished tests");
+let provided = QuickAndSlow.aim(~minimum=1, "only a provided test");
+
+let count_shapes = s => {
+  if (!String.is_empty(s.own)) {
+    QuickAndSlow.reach(own);
+  };
+  if (s.hints > 1) {
+    QuickAndSlow.reach(surplus);
+  };
+  if (List.mem(s.conditions, "?", ~equal=String.equal)) {
+    QuickAndSlow.reach(holes);
+  };
+  if (List.length(s.conditions) == 1) {
+    QuickAndSlow.reach(provided);
+  };
+};
+
+let rubric = s => {
+  count_shapes(s);
+  let report = grade(exercise(s));
+  let expected =
+    validation(s, report)
+    +. mutation(s, report)
+    +. implementation(s, report);
+  let (earned, maximum) = GradingReport.overall_score(report);
+  expect("sum of points", expected, earned);
+  expect("available points", 10., maximum);
+  true;
+};
+
+let print = s =>
+  Printf.sprintf(
+    "%s / %s / %s (%d hints)",
+    program(s),
+    s.tests,
+    s.hidden,
+    s.hints,
+  );
+
+let tests = (
+  "ExerciseGrades",
+  [
+    test_case(
+      "student tests cannot earn implementation credit",
+      `Quick,
+      self_test,
+    ),
+    test_case("hints label tests", `Quick, hints_label_tests),
+    test_case("no tests give a finite grade", `Quick, empty),
+    test_case("only instructors see hidden problem sources", `Quick, visible),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=100,
+      ~aims=[own, surplus, holes, provided],
+      "each panel and the total follow the Boolean exercise rubric",
+      QCheck.make(~print, draw),
+      rubric,
+    ),
+);

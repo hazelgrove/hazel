@@ -23,6 +23,46 @@ let tests = (
   "SyntaxTest",
   [
     test_predicates(
+      "A pattern hides the outer function in its branch",
+      "case (fun x -> x) | f => f(0) end",
+      [(VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "The pattern does not hide a call in the scrutinee",
+      "case f(0) | f => f end",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "A folded callee still counts",
+      "^^fold(f)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "Parentheses preserve a call",
+      "(f)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "Type ascription preserves a call",
+      "(f : Int -> Int)(0)",
+      [(VarApplied("f"), true)],
+    ),
+    test_predicates(
+      "An argument alone is not a call",
+      "g((f))",
+      [(VarApplied("f"), false)],
+    ),
+    test_predicates(
+      "A call under test is not in tail position",
+      "let f(x) = hint \"h\" test f(x) end in f",
+      [(IsTailRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A test without f cannot introduce a non-tail call",
+      "let f(x) = if x then f(false) else test true end in f",
+      [(IsTailRecursive("f"), true)],
+    ),
+    test_predicates(
       "A polymorphic function with short parameters",
       "let f@<a>(x : a)(n : Int) : a = if n == 0 then x else f@<a>(x)(n - 1) in f@<Int>(1)(2)",
       [
