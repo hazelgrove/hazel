@@ -199,7 +199,8 @@ let chips_at_caret =
                   && (
                     switch (Segment.find_ctx(result.completed_seg, id)) {
                     | Some((_, _, Tile(v))) => Sort.equal(u.sort, v.sort)
-                    | _ => false
+                    | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
+                    | None => false
                     }
                   )
                 );
