@@ -277,7 +277,8 @@ let fuzz_zipper_hash = {
   let starts =
     Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
+    ~parts=13,
     ~count=500,
     "equal zippers hash alike, fresh programs and local edits separate",
     edits_of(starts),
