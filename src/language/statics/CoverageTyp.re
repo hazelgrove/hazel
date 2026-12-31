@@ -115,7 +115,9 @@ let at_each_arm = (ctx, known, pats) =>
          /* Nothing of it is lost. What is left can say more of labels. */
          let fits = own =>
            Typ.is_more_precise(ctx, without_conflicts(ctx, ty, own), own);
-         Typ.fast_equal(ty, known)
+         /* Unrolling a recursive payload alone tells us nothing more.
+            Only a different type calls for a concrete witness. */
+         Typ.equal_up_to_aliases(ctx, ty, known)
            ? None : Some((ty, List.map(tys, ~f=fits)));
        });
   } else {

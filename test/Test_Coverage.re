@@ -2502,6 +2502,15 @@ let tests = (
       [Marks([Redundant])],
     ),
     inexhaustive_witnesses(
+      "Unfolding a recursive payload does not refine a missing case",
+      "type G = + Y + W(?, G) in fun x : ? -> case x | (_, Y) => 0 | (false, W((_, _))) => 1 end",
+      [
+        IdTagged.FreshGrammar.Pat.(
+          tuple([wild(), ap(constructor("W", None), wild())])
+        ),
+      ],
+    ),
+    inexhaustive_witnesses(
       "A sum hole leaves a missing known tag visible",
       "type T = + A + B + ? in fun x : T -> case x | A => 1 end",
       [IdTagged.FreshGrammar.Pat.constructor("B", None)],
