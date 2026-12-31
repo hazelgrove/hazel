@@ -198,7 +198,9 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_edit: Action.is_edit(a) ? `Edited : `Idle,
+      /* Clearing a suggestion must also cancel a deferred request. */
+      pending_edit:
+        Action.is_edit(a) && a != Buffer(Clear) ? `Edited : `Idle,
     };
   };
 

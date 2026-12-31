@@ -2036,6 +2036,29 @@ let fast_typing_tests = {
         },
       ),
       test_case(
+        "Clear cancels completion before and after statics arrive",
+        `Quick,
+        () => {
+          let typed = type_fast("tr", mk_cws());
+          let offered = refresh_statics(typed);
+          check(option(string), "offered", Some("ue"), buffer_of(offered));
+          List.iter(
+            [typed, offered],
+            ~f=m => {
+              let cleared =
+                step(~statics_mode=Defer, Perform(Buffer(Clear)), m);
+              check(option(string), "cleared", None, buffer_of(cleared));
+              check(
+                option(string),
+                "still clear",
+                None,
+                buffer_of(refresh_statics(cleared)),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "does not come back after Escape before late statics arrive",
         `Quick,
         () => {
