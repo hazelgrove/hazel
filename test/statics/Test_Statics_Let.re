@@ -769,9 +769,59 @@ let sibling_law =
     sibling_keeps_type,
   );
 
+let labeled_siblings = {
+  open QCheck.Gen;
+  let* (value, ty) =
+    Programs.pick([("1", FTemp.Typ.int()), ("true", FTemp.Typ.bool())]);
+  let* present = bool;
+  let* extra = int_range(0, 4);
+  let beside = List.init(extra, ~f=i => "z" ++ Int.to_string(i) ++ "=");
+  let* fields =
+    shuffle_list([
+      "x=true",
+      (present ? "y=" : "w=") ++ value,
+      ...List.map(beside, ~f=l => l ++ "0"),
+    ]);
+  let+ pattern =
+    shuffle_list([
+      "x=a:String",
+      "y=b",
+      ...List.map(beside, ~f=l => l ++ "_"),
+    ]);
+  let comma = String.concat(~sep=", ");
+  (
+    Printf.sprintf(
+      "let t=(%s) in let (%s)=t in b",
+      comma(fields),
+      comma(pattern),
+    ),
+    present ? Some(ty) : None,
+  );
+};
+
+/* After a mismatch, b gets the type of its own field, or stays unknown if absent. */
+let only_its_own_label = ((code, expected)) => {
+  let e = AtOnce.exp(code);
+  let s = statics(e);
+  List.length(errors(s)) == 1
+  && Option.exists(synthesized_type(s, e), ~f=actual =>
+       switch (expected) {
+       | Some(ty) => Language.Typ.fast_equal(ty, actual)
+       | None => Language.Typ.is_unknown(actual)
+       }
+     );
+};
+
 let tests = (
   "Statics.Let",
-  sibling_law
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "a sibling gets a type only from its own label",
+    QCheck.make(~print=fst, labeled_siblings),
+    only_its_own_label,
+  )
+  @ sibling_law
   @ [
     Alcotest.test_case(
       "a written poly with an open tuple entry keeps its body",
@@ -844,11 +894,6 @@ let tests = (
           )
         );
       },
-    ),
-    reports_errors(
-      1,
-      "an unrelated label gives no type to b",
-      "let t=(x=1,z=true) in let (x=a:Int,y=b)=t in b+1",
     ),
     reports_errors(
       1,
