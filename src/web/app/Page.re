@@ -892,8 +892,7 @@ module View = {
             );
           /* The palette runs the active binding. Even if the key is unbound
              or a field stops propagation, never leave Hazel for browser history. */
-          Key.browser_history(key)
-            ? Effect.Prevent_default : Effect.Ignore;
+          Key.browser_history(key) ? Effect.Prevent_default : Effect.Ignore;
         },
       ),
       /* A press on plain text leaves focus on #page itself. Don't move it

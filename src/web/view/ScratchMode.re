@@ -857,12 +857,13 @@ module Update = {
       );
     | (AddSlide | AddDrvSlide) as add =>
       WorkerClient.cancel();
-      let next = add_new_slide(
-        ~kind=add == AddSlide ? NewCode : NewDrv,
-        ~settings=settings.core,
-        model,
-        is_documentation,
-      );
+      let next =
+        add_new_slide(
+          ~kind=add == AddSlide ? NewCode : NewDrv,
+          ~settings=settings.core,
+          model,
+          is_documentation,
+        );
       Updated.return(~jump=next.current != model.current, next);
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);

@@ -1038,10 +1038,20 @@ let default_dispatch = () =>
 let saved_navigation_key = () =>
   on_both(sys => {
     let send = browser();
-    List.iter([A.GoBack, GoForward],~f=action => {
-      let key = A.default_hotkey(action) |> Option.value_exn;
-      reaches_action(~overrides=[(A.label(Undo),Some(key))],send,sys,page_actions(),Undo,key);
-    });
+    List.iter(
+      [A.GoBack, GoForward],
+      ~f=action => {
+        let key = A.default_hotkey(action) |> Option.value_exn;
+        reaches_action(
+          ~overrides=[(A.label(Undo), Some(key))],
+          send,
+          sys,
+          page_actions(),
+          Undo,
+          key,
+        );
+      },
+    );
   });
 
 let recorded_option_runs = () =>
@@ -1177,7 +1187,11 @@ let tests = [
   (
     "Keyboard.Keys",
     [
-      test_case("saved navigation key runs only Undo", `Quick, saved_navigation_key),
+      test_case(
+        "saved navigation key runs only Undo",
+        `Quick,
+        saved_navigation_key,
+      ),
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
       test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),

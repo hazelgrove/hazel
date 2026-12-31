@@ -74,12 +74,15 @@ let same_stop = (a: entry, b: entry) =>
   Poly.equal(a.slide, b.slide)
   && Poly.equal(a.selection, b.selection)
   && CaretBase.equal(a.caret, b.caret)
-  && Relatives.tokens_before(a.relatives) == Relatives.tokens_before(b.relatives);
+  && Relatives.tokens_before(a.relatives)
+  == Relatives.tokens_before(b.relatives);
 
 let record = (~from, page, history) =>
   switch (here(from), here(page)) {
-  | (Some(origin), Some(target)) when !same_stop(origin,target) =>
-    {back: push(origin, history.back), forward: []}
+  | (Some(origin), Some(target)) when !same_stop(origin, target) => {
+      back: push(origin, history.back),
+      forward: [],
+    }
   | _ => history
   };
 
@@ -174,7 +177,10 @@ let travel = (direction: Direction.t, page, history) => {
       switch (destination(page, place)) {
       | None => next(rest)
       | Some(target) =>
-        let pushed = Option.value_map(here(page),~default=to_,~f=place => push(place,to_));
+        let pushed =
+          Option.value_map(here(page), ~default=to_, ~f=place =>
+            push(place, to_)
+          );
         let history =
           switch (direction) {
           | Left => {

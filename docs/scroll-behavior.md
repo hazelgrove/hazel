@@ -95,9 +95,11 @@ from mouse position — do not scroll.** Everything else does:
     and Linux, Control+Shift+minus on Mac) brings you back to the place
     you left with Back. Ctrl+Left and Ctrl+Right still move by token on PC.
 
-  A definition, problem or outline link, stepping into a call, and switching
-  slides all count as jumps, even within a single line. A new jump clears
-  Forward. Moving, typing, scrolling, Undo and Redo leave the list alone.
+  Following a definition, problem or outline link, stepping into a call,
+  switching slides or opening a new scratchpad counts as a jump when the
+  slide, cell or caret changes. A new jump clears Forward. A failed lookup
+  or another visit to the current problem leaves both lists alone, as do
+  ordinary moves, typing, scrolling, Undo and Redo.
   Returning clears the selection and reveals the caret in its cell. Hazel
   follows the piece through edits, tries its nearest surviving neighbour
   if deleted, and skips missing cells and slides. The last 50 stops belong
