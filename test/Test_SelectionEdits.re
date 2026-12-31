@@ -407,7 +407,7 @@ let wrap_law =
     wraps_inside,
   );
 
-let replacements = {
+let literal_span = {
   open QCheck.Gen;
   let* delim = oneof_list(["#", "\""]);
   let* body = oneof_list(["ab\t́c", "ẍb\t́c", "\ẗb\t́c"]);
@@ -416,7 +416,14 @@ let replacements = {
   let* l = int_range(0, n - 1);
   let* r = int_range(l + 1, l == 0 ? n - 1 : n);
   let* (l, r) = oneof_list([(0, 4), (2, 4), (l, r)]);
-  let* backwards = bool;
+  let+ backwards = bool;
+  (source, l, r, backwards);
+};
+
+let replacements = {
+  open QCheck.Gen;
+  let* (source, l, r, backwards) = literal_span;
+  let delim = String.prefix(source, 1);
   let* paste = bool;
   let key = oneof_array(Test_RoundtripFuzz.chars);
   /* A clipboard that exposes the suffix as code can reformat it.
@@ -461,6 +468,87 @@ let keeps_both_sides = ((source, l, r, backwards, paste, input)) => {
        got,
      );
 };
+
+let multiline_replacements = {
+  open QCheck.Gen;
+  let* (source, l, r, backwards) = literal_span;
+  let+ clip = oneof_list(["x\ny", "\n", "\nx", "x\n", "x\ny\nz", "\nx\n\n"]);
+  (source, l, r, backwards, clip);
+};
+
+let observe_multiline = (clip, expected, refused) => {
+  open Test_EditSequence;
+  let selected = ref("");
+  (_, key, _, model) => {
+    let z = zipper(model);
+    switch (key) {
+    | Edit(Select(_)) =>
+      Alcotest.(check(bool))(
+        "partial selection",
+        true,
+        Zipper.has_char_selection(z),
+      );
+      selected := Test_Editing.printer(z);
+    | Edit(Paste(s)) when refused && String.equal(s, clip) =>
+      Alcotest.(check(string))(
+        "refused paste",
+        selected^,
+        Test_Editing.printer(z),
+      )
+    | Edit(Paste(s)) when String.equal(s, clip) =>
+      let got =
+        Char.equal(expected.[0], '#')
+          ? text(z)
+          : Token.string_quote(Test_StringEnterProjector.content(z));
+      Alcotest.(check(string))("multiline_in_order", expected, got);
+    | Undo =>
+      Alcotest.(check(string))(
+        "undo multiline paste",
+        selected^,
+        Test_Editing.printer(z),
+      )
+    | _ => ()
+    };
+  };
+};
+
+/* A multiline paste replaces exactly the selected body. Undo restores the range. */
+let multiline_in_order = ((src, l, r, backwards, clip)) => {
+  open Test_EditSequence;
+  let src = Util.Unicode.nfc_outside_strings(src);
+  let span = backwards ? (at(r), at(l)) : (at(l), at(r));
+  let prefix = fst(Token.split_nth(src, max(1, l)));
+  let suffix = snd(Token.split_nth(src, min(Token.length(src) - 1, r)));
+  /* As on dev, a string selection anchored outside refuses the paste. */
+  let refused =
+    Char.equal(src.[0], '"') && (backwards ? r == Token.length(src) : l == 0);
+  let observe = observe_multiline(clip, prefix ++ clip ++ suffix, refused);
+  let keys = [
+    Edit(Paste(src)),
+    Edit(Select(PointToPoint(span))),
+    Edit(Paste(clip)),
+  ];
+  run(~observe, ~attempt=_ => (), refused ? keys : keys @ [Undo]);
+  true;
+};
+
+let multiline_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "multiline_in_order",
+    QCheck.make(multiline_replacements),
+    multiline_in_order,
+  );
+
+let multiline_example =
+  Alcotest.test_case("Multiline paste up to the opening quote", `Quick, () =>
+    Alcotest.(check(bool))(
+      "multiline_in_order",
+      true,
+      multiline_in_order(("\"abc\"", 0, 3, true, "x\ny")),
+    )
+  );
 
 let replacement_examples =
   Alcotest.test_case(
@@ -610,7 +698,8 @@ let tests = (
     paste_before_probe,
     paste_opens_probe,
     replacement_examples,
-    ...probe_law @ replacement_law @ wrap_law @ paste_law @ law,
+    multiline_example,
+    ...multiline_law @ probe_law @ replacement_law @ wrap_law @ paste_law @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>

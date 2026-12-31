@@ -133,7 +133,7 @@ let string_range = (z: Zipper.t) => {
 let can_newline_in_string = (z: Zipper.t) =>
   Option.is_some(string_range(z));
 
-let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
+let insert_text_in_string = (~parts=?, z: Zipper.t, text: string, ~elaborated) => {
   let* (tile, body, start, finish) = string_range(z);
   /* Snap an endpoint inside an existing \n escape after the escape. */
   let split = idx => {
@@ -148,8 +148,16 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
       (prefix, suffix);
     };
   };
-  let prefix = fst(split(start));
-  let suffix = snd(split(finish));
+  let (prefix, suffix) =
+    switch (parts) {
+    | None => (fst(split(start)), snd(split(finish)))
+    /* The sides include the enclosing ASCII quotes, even at an edge.
+       Remove only those bytes, leaving any following mark in place. */
+    | Some((left, right)) => (
+        String.drop_prefix(left, 1),
+        String.drop_suffix(right, 1),
+      )
+    };
   let inserted = StringUtil.escape_linebreaks(text);
   let source = prefix ++ inserted ++ suffix;
   let token = Token.string_quote(source);

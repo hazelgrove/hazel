@@ -50,8 +50,8 @@ let put_down = (z: Zipper.t, ~root) => {
   after == "" ? Some(z) : Zipper.move(Left, z);
 };
 
-let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
-  ProjectorPerform.insert_text_in_string(z, text, ~elaborated)
+let text_in_string = (~elaborated, ~parts=?, z: Zipper.t, text: string) =>
+  ProjectorPerform.insert_text_in_string(~parts?, z, text, ~elaborated)
   |> Option.map(~f=((z, id, offset)) => {
        FocusEffect.schedule_textarea(id, offset);
        z;
@@ -334,12 +334,22 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
   |> LocalReformat.follow_comments(~before=z);
 };
 
+let multiline_string = (text, z) =>
+  String.contains(text, '\n') && Zipper.within_string_or_label(z);
+
+/* Only a literal paste can leave the selected text in the token. It must use
+   the two surviving fragments before the ordinary paste paths run. */
+type resolved =
+  | Ordinary(Action.t, Zipper.t)
+  | LiteralPaste(string, Zipper.t, (string, string));
+
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
     (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
-    : (Action.t, Zipper.t, option((string, string))) =>
+    : resolved =>
   switch (a) {
-  | Format(Preferred) => (
+  | Format(Preferred) =>
+    Ordinary(
       switch (settings.format_shortcut) {
       | Nothing => Copy
       | Indent => Format(Indent)
@@ -347,41 +357,36 @@ let resolve =
       | Breaks => Format(Pretty)
       },
       z,
-      None,
     )
   /* a held shift during ordinary corrections must not dedent:
      fall through to plain backspace */
-  | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) => (
-      Destruct(Local(Left, ByChar)),
-      z,
-      None,
-    )
+  | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) =>
+    Ordinary(Destruct(Local(Left, ByChar)), z)
   /* What the assistant suggests is text for the place of the caret, as text
      pasted there: it can go on with a word, or be a form's next delimiter. */
-  | Buffer(Accept) when z.selection.mode == Buffer(Parsed) => (
+  | Buffer(Accept) when z.selection.mode == Buffer(Parsed) =>
+    Ordinary(
       Paste(
         Printer.of_segment(~holes="", ~concave_holes="", z.selection.content),
       ),
       Buffer.buffer_clear(z),
-      None,
     )
   | Paste(clipboard) =>
     let clipboard = StringUtil.unix_linebreaks(clipboard);
     /* Snapshot the kept characters only once. The comment indenter
        identifies pasted pieces by the ids absent from that snapshot. */
     let (z, parts) =
-      Zipper.has_char_selection(z)
-      && !(
-           String.contains(clipboard, '\n')
-           && Zipper.within_string_or_label(z)
-         )
+      Zipper.has_char_selection(z) && !multiline_string(clipboard, z)
         ? Zipper.normalize_and_destroy_selection(
             z,
             ~replacement=clipboard,
             ~root,
           )
         : (z, None);
-    (Paste(clipboard), z, parts);
+    switch (parts) {
+    | Some(parts) => LiteralPaste(clipboard, z, parts)
+    | None => Ordinary(Paste(clipboard), z)
+    };
   | Reparse
   | Buffer(_)
   | Copy
@@ -399,7 +404,7 @@ let resolve =
   | Format(_)
   | AdjustIndent(_)
   | ToggleLineComment
-  | Structural(_) => (a, z, None)
+  | Structural(_) => Ordinary(a, z)
   };
 
 /* Typing a closing quote steps past the rest of its literal. If the paste
@@ -438,7 +443,6 @@ let paste_text = (clipboard, z: Zipper.t, parts, ~root) => {
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
-      ~parts,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -464,13 +468,10 @@ let act =
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
-  | Paste(clipboard)
-      when
-        String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
+  | Paste(clipboard) when multiline_string(clipboard, z) =>
     text_in_string(~elaborated=statics.elaborated, z, clipboard)
     |> return(CantPaste)
-  | Insert(char)
-      when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
+  | Insert(char) when multiline_string(char, z) =>
     text_in_string(~elaborated=statics.elaborated, z, char)
     |> return(Cant_insert)
   | Paste(clipboard) =>
@@ -496,7 +497,7 @@ let act =
             : {
               let (z, parts) =
                 Selection.is_empty(z.selection)
-                  ? (z, parts)
+                  ? (z, None)
                   : Zipper.normalize_and_destroy_selection(
                       z,
                       ~replacement=clipboard,
@@ -1046,22 +1047,47 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z, parts) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
-  act(
-    ~parts,
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
+  let run = (a, z, edit) => {
+    let reformat = reformat(~settings, a, z);
+    edit()
+    |> Result.map(~f=((z', grout_id)) =>
+         settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+         |> reformat
+       );
+  };
+  switch (resolve(~settings, ~root, a, state.zipper)) {
+  | Ordinary(a, z) =>
+    run(a, z, () =>
+      act(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper: z,
+        },
+      )
+    )
+  | LiteralPaste(clipboard, z, parts) =>
+    run(Paste(clipboard), z, () =>
+      (
+        multiline_string(clipboard, z)
+          ? text_in_string(
+              ~elaborated=statics.elaborated,
+              ~parts,
+              z,
+              clipboard,
+            )
+          : paste_text(
+              Unicode.nfc_outside_strings(clipboard),
+              z,
+              Some(parts),
+              ~root,
+            )
+      )
+      |> return(CantPaste)
+    )
+  };
 };
