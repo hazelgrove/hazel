@@ -187,7 +187,7 @@ let remembered_is_direct = {
   let deferred = QuickAndSlow.aim("pairs with deferred type arguments");
   let pairs = types => QCheck.pair(types, types);
   QuickAndSlow.law(
-    ~quick=60,
+    ~quick=150,
     ~count=500,
     ~aims=[deferred],
     ~slow_cases=pairs(QCheck_Util.arb_typ_full()),
