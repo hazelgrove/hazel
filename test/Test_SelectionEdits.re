@@ -468,7 +468,8 @@ let literal_text = z =>
   switch (Zipper.generalized_neighbor(Right, z)) {
   | Some(Projector(_)) =>
     Token.string_quote(Test_StringEnterProjector.content(z))
-  | _ => text(z)
+  | None
+  | Some(Tile(_) | Secondary(_) | Grout(_)) => text(z)
   };
 
 let marked_literal =
