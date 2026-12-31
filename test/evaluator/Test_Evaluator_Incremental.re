@@ -2753,6 +2753,8 @@ let qcheck_remembering_equality_agrees = {
           change(true, with_other_plus(variants), continue, t)
         | (`Typ, _) when !List.mem(written, t.annotation, ~equal=phys_equal) =>
           continue(t)
+        /* Outside the plus edit and synthetic nodes, of_kind compares the
+           requested sort alone. Every type carries the same annotation. */
         | _ => of_kind(`Typ, continue, t)
         };
       Exp.map_term(
