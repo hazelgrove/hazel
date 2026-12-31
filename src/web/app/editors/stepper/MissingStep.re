@@ -12,7 +12,7 @@ module Model = {
     | RewritesOpen({
         editor: CodeEditable.Model.t,
         cached_exp: Calc.saved(Exp.t),
-        cached_result: option(bool),
+        cached_result: option(RewriteChecker.result),
       })
     | NoneOpen;
 
@@ -24,7 +24,7 @@ module Model = {
     selected_exp: Calc.saved(option(Exp.t)),
     full_exp: Calc.saved(Exp.t),
     open_box,
-    cached_env: Calc.saved(Environment.t(Exp.t)) // TODO[Matt]: remove this later, just to get env into view for now.
+    cached_ctx: Calc.saved(SemanticCtx.t),
   };
 
   let init = {
@@ -34,7 +34,7 @@ module Model = {
     selected_exp: Calc.Pending,
     full_exp: Calc.Pending,
     open_box: NoneOpen,
-    cached_env: Calc.Pending,
+    cached_ctx: Calc.Pending,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = unit;
@@ -51,7 +51,7 @@ module Update = {
   type t =
     | ToggleAxioms
     | ProposeRewrite
-    | UpdateResult(bool)
+    | UpdateResult(RewriteChecker.result)
     | RewriteEditorAction(CodeEditable.Update.t)
     | AxiomBoxAction(AxiomsBox.Update.t);
 
@@ -135,7 +135,7 @@ module Update = {
           full_exp: _,
           selected_id,
           open_box,
-          cached_env,
+          cached_ctx: _,
         }: Model.t,
         editor,
       )
@@ -215,11 +215,13 @@ module Update = {
             CodeEditable.Model.get_statics(editor).elaborated,
             cached_exp,
           );
-        // Reset result if editor changes
+        // A verdict belongs to both operands in this scope.
         let cached_result =
           Calc.Calculated(cached_result)
           |> {
-            let.calc _ = cached_exp;
+            let.calc _ = cached_exp
+            and.calc _ = selected_exp
+            and.calc _ = ctx;
             None;
           };
         Model.RewritesOpen({
@@ -233,19 +235,13 @@ module Update = {
         )
       | NoneOpen => NoneOpen
       };
-    let cached_env =
-      cached_env
-      |> {
-        let.calc ctx = ctx;
-        SemanticCtx.get_env(ctx);
-      };
     {
       next_steps: new_next_steps |> Calc.save,
       refls: refls |> Calc.save,
       full_exp: exp |> Calc.save,
       selected_exp: selected_exp |> Calc.save,
       selected_id: selected_id |> Calc.save,
-      cached_env: cached_env |> Calc.save,
+      cached_ctx: ctx |> Calc.save,
       open_box,
     };
   };
@@ -509,8 +505,9 @@ module View = {
                         ~globals,
                         ~info_map,
                         ~env=
-                          model.cached_env
-                          |> Calc.get_saved_exc(~print="env not cached"),
+                          model.cached_ctx
+                          |> Calc.get_saved_exc(~print="ctx not cached")
+                          |> SemanticCtx.get_env,
                         ~inject=
                           (a: AxiomsBox.Update.t) =>
                             inject(AxiomBoxAction(a)),
@@ -531,10 +528,12 @@ module View = {
                     ),
                   ]
                 | RewritesOpen({ editor, cached_exp, cached_result }) =>
-                  let unboxed_cached_exp =
-                    Calc.get_saved_exc(
-                      ~print="cached exp not calculated",
-                      cached_exp,
+                  let ctx = Calc.get_saved_exc(model.cached_ctx);
+                  let goal = Calc.get_saved_exc(model.full_exp);
+                  let replacement = () =>
+                    Substitution.in_exp(
+                      SemanticCtx.get_env(ctx),
+                      Calc.get_saved_exc(cached_exp),
                     );
                   let selected_exp =
                     Calc.get_saved_exc(
@@ -597,7 +596,7 @@ module View = {
                       ]
                       @ {
                         switch (cached_result) {
-                        | Some(true) => [
+                        | Some(Valid) => [
                             Node.text("Valid"),
                             ...switch (selected_exp) {
                                | None => []
@@ -611,26 +610,21 @@ module View = {
                                        AddAlgebriteStep(
                                          ProofHacks.exp_idx(
                                            selected_exp,
-                                           model.full_exp
-                                           |> Calc.get_saved_exc(
-                                                ~print="full_exp",
-                                              ),
+                                           goal,
                                          ),
                                          selected_exp,
-                                         unboxed_cached_exp
-                                         |> Substitution.in_exp(
-                                              model.cached_env
-                                              |> Calc.get_saved_exc(
-                                                   ~print="env not cached",
-                                                 ),
-                                            ),
+                                         replacement(),
                                        ),
                                      )
                                    ),
                                  ]
                                },
                           ]
-                        | Some(false) => [Node.text("Invalid")]
+                        | Some(Refused(reason)) => [
+                            Node.text(
+                              RewriteChecker.refusal_message(reason),
+                            ),
+                          ]
                         | None => [
                             Widgets.button(
                               ~clss=["proof-button"],
@@ -639,20 +633,10 @@ module View = {
                                 inject(
                                   UpdateResult(
                                     RewriteChecker.check_rewrite(
-                                      unboxed_selected_exp
-                                      |> Substitution.in_exp(
-                                           model.cached_env
-                                           |> Calc.get_saved_exc(
-                                                ~print="env not cached",
-                                              ),
-                                         ),
-                                      unboxed_cached_exp
-                                      |> Substitution.in_exp(
-                                           model.cached_env
-                                           |> Calc.get_saved_exc(
-                                                ~print="env not cached",
-                                              ),
-                                         ),
+                                      ~ctx,
+                                      ~goal,
+                                      ~from_=unboxed_selected_exp,
+                                      ~to_=replacement(),
                                     ),
                                   ),
                                 ),
