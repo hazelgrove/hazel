@@ -1148,6 +1148,51 @@ and Typ: {
         ~f_eq,
         ~f_any,
       );
+    /* Apart, as the names of every case of a function are in its frame in JavaScript,
+       and [rec_call] is on the stack once for each level of a type. */
+    let path_map_term =
+        (term: term, path: Grammar.path_step(IdTagged.IdTag.t)): term =>
+      switch (path) {
+      | Select(t, kind, l) =>
+        Path(Select(typ_map_term(t), kind, label_map_term(l)))
+      | Literal(a) => Path(Literal(a))
+      | Call(l, r) => Path(Call(typ_map_term(l), typ_map_term(r)))
+      | Instantiate(l, r) =>
+        Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+      | Narrow(l, r) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
+      | This => term
+      | Hidden({ name, typ, known }) =>
+        Path(
+          Hidden({
+            name,
+            typ: typ_map_term(typ),
+            known: Grammar.map_known(typ_map_term, known),
+          }),
+        )
+      };
+    let sig_map_term = (s: signature): term => {
+      let item_map_term =
+        Sig.map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat,
+          ~f_rul,
+          ~f_mod,
+          ~f_sig,
+          ~f_mpat,
+          ~f_hyp,
+          ~f_label,
+          ~f_eq,
+          ~f_any,
+        );
+      Sig(
+        switch (s) {
+        | Open(items) => Open(List.map(~f=item_map_term, items))
+        | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
+        },
+      );
+    };
     let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
@@ -1216,50 +1261,12 @@ and Typ: {
           )
         | ProdProjection(t, l) =>
           ProdProjection(typ_map_term(t), label_map_term(l))
-        | Path(Select(t, kind, l)) =>
-          Path(Select(typ_map_term(t), kind, label_map_term(l)))
-        | Path(Literal(a)) => Path(Literal(a))
-        | Path(Call(l, r)) =>
-          Path(Call(typ_map_term(l), typ_map_term(r)))
-        | Path(Instantiate(l, r)) =>
-          Path(Instantiate(typ_map_term(l), typ_map_term(r)))
-        | Path(Narrow(l, r)) =>
-          Path(Narrow(typ_map_term(l), typ_map_term(r)))
-        | Path(This) => term
-        | Path(Hidden({ name, typ, known })) =>
-          Path(
-            Hidden({
-              name,
-              typ: typ_map_term(typ),
-              known: Grammar.map_known(typ_map_term, known),
-            }),
-          )
+        | Path(path) => path_map_term(term, path)
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | Sig(s) =>
-          let item_map_term =
-            Sig.map_term(
-              ~f_exp,
-              ~f_pat,
-              ~f_typ,
-              ~f_tpat,
-              ~f_rul,
-              ~f_mod,
-              ~f_sig,
-              ~f_mpat,
-              ~f_hyp,
-              ~f_label,
-              ~f_eq,
-              ~f_any,
-            );
-          Sig(
-            switch (s) {
-            | Open(items) => Open(List.map(~f=item_map_term, items))
-            | Closed(items) => Closed(ClosedSig.map(item_map_term, items))
-            },
-          );
+        | Sig(s) => sig_map_term(s)
         },
     };
     let rec_call = node => {

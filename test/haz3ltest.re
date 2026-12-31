@@ -63,6 +63,7 @@ let suites =
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,
+      Test_SuiteRunner.tests,
       Test_TaskReferenceSplit.tests,
       Test_TutorialReferencePanel.tests,
       Test_HazelJson_JsonADT.tests,
