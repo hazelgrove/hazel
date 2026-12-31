@@ -112,9 +112,9 @@ module Update = {
     let statics_mode =
       switch (Util.Calc.get_saved_opt(result.cached_settings)) {
       | Some(previous)
-          when Language.CoreSettings.needs_elaboration(settings)
-               && !Language.CoreSettings.needs_elaboration(previous) =>
-        StaticsMode.Force
+          when
+            Language.CoreSettings.needs_elaboration(settings)
+            && !Language.CoreSettings.needs_elaboration(previous) => StaticsMode.Force
       | Some(_)
       | None => statics_mode
       };

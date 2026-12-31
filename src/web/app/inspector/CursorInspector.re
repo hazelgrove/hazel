@@ -1948,7 +1948,9 @@ let view_of_info =
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
-          when Language.CoreSettings.showing_warnings(globals.settings.core) && !Info.is_error(ci) => [
+          when
+            Language.CoreSettings.showing_warnings(globals.settings.core)
+            && !Info.is_error(ci) => [
           warning_view(~in_sidebar=false, warnings),
         ]
       | []

@@ -99,15 +99,15 @@ let compute_targets =
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
+  let probe_all = CoreSettings.probing_all(settings);
   let effective_probe_ids =
-    CoreSettings.probing_all(settings) ? all_probeable_ids(term, info_map) : probe_ids;
+    probe_all ? all_probeable_ids(term, info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id =>
-    CoreSettings.probing_all(settings) && !Id.Map.mem(probe_ids, id);
+  let ambient = id => probe_all && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
