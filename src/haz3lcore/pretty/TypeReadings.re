@@ -59,6 +59,8 @@ let rec inferred_shape = (~pattern, ty: Typ.t) =>
       inferred_shape(~pattern, TupleEntry.value(e))
     )
   | List(item) => inferred_shape(~pattern, item)
+  /* Only list and nonempty tuple patterns can pass these markers through
+     to their parts. Any other shape carries type information of its own. */
   | _ => false
   };
 
@@ -88,6 +90,8 @@ let common =
       Self(own(unsaid, syn))
     /* A function is expected in function position. That says nothing
        about one that fits. */
+    /* Once the form-specific readings above are ruled out, every form
+       reports the same relation between synthesized and expected types. */
     | _ when Typ.is_syn_plus(ana) => Self(own(unsaid, syn))
     | _ when Equality.semantic.typ(ana, syn) => Equal(syn)
     | _ => Consistent(own(unsaid, syn), ana)
