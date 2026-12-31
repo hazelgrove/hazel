@@ -1053,12 +1053,14 @@ let page_import = (during, expected, ()) =>
     let (log, actions) = mixed_log();
     let start: Page.Update.t =
       Globals(FinishImportAll(Some(log_file(file, log))));
-    reported("Left out 1 entry", () => send(start));
+    let ((), said) = with_alerts(() => send(start));
+    check(list(string), "no notices before commit", [], said);
     check(list(string), "still on A", ["A"], names(page^.current));
     check(option(string), "no preview", None, HazelDB.kv_get(key));
     leave();
     switch (during) {
-    | `Commit => stored_actions(~flush, actions)
+    | `Commit =>
+      reported("Left out 1 entry", () => stored_actions(~flush, actions))
     | `Reset =>
       HazelDB.clear_all();
       flush();
@@ -1351,6 +1353,22 @@ let rejected_position = () => {
     ["Could not read tutorial. Nothing imported."],
     said,
   );
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let ((), said) =
+      with_alerts(() => {
+        import({
+          ...file,
+          scratch,
+        });
+        flush(~fail_at=1, ());
+      });
+    check(
+      list(string),
+      "no announcements on abort",
+      ["Could not save the import. Nothing imported."],
+      said,
+    );
+  });
 };
 
 let empty_chats = () => {

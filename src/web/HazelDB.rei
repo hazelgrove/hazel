@@ -357,6 +357,9 @@ let kv_committed: (~importing: bool=?, string, string) => unit;
 let kv_cleared: (~keep: string => bool=?, unit) => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
+/* During collection, deliver notices only after the import commits.
+   Outside an import they are immediate. */
+let after_import: (unit => unit) => unit;
 let with_import:
   (~failed: unit => unit, ~finished: unit => unit, unit => unit) => unit;
 let log_append:

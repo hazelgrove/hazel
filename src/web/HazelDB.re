@@ -187,7 +187,18 @@ let run_writes = (~failed, ~finished=() => (), ~timeout_ms=?, writes) => {
   );
 };
 
-let collecting: ref(option(list(write))) = ref(None);
+type batch = {
+  mutable writes: list(write),
+  mutable notices: list(unit => unit),
+};
+
+let collecting: ref(option(batch)) = ref(None);
+
+let after_import = notify =>
+  switch (collecting^) {
+  | None => notify()
+  | Some(batch) => batch.notices = [notify, ...batch.notices]
+  };
 
 let schedule = (~failed, ~committed, table, queue) => {
   let write = {
@@ -197,7 +208,7 @@ let schedule = (~failed, ~committed, table, queue) => {
   };
   switch (collecting^) {
   | None => run_writes(~failed, [write])
-  | Some(writes) => collecting := Some([write, ...writes])
+  | Some(batch) => batch.writes = [write, ...batch.writes]
   };
 };
 
@@ -205,11 +216,18 @@ let with_import = (~failed, ~finished, write) =>
   switch (collecting^) {
   | Some(_) => write() /* Nested sections join the enclosing transaction. */
   | None =>
-    collecting := Some([]);
+    let batch = {
+      writes: [],
+      notices: [],
+    };
+    collecting := Some(batch);
     let result = Result.try_with(write);
-    let writes = Option.value_exn(collecting^);
     collecting := None;
-    switch (result, writes) {
+    let finished = () => {
+      List.iter(List.rev(batch.notices), ~f=notify => notify());
+      finished();
+    };
+    switch (result, batch.writes) {
     | (Error(_), _) => failed() /* No requests have been submitted yet. */
     | (Ok (), []) => finished()
     | (Ok (), writes) =>
