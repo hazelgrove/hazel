@@ -337,7 +337,7 @@ let alternatives = (ctx, tys) => {
 
 /* Leaving the scope is the same operation used by a let body. A hidden
    path that would retain a local module is not an insertable type. */
-let export = (inner, outer, ty) => {
+let export = (at_binder, inner, outer, ty) => {
   let in_scope = t =>
     List.is_empty(TypWalk.hidden_in(t))
     && List.for_all(Typ.free_vars(t), ~f=Typ.is_bound(outer));
@@ -345,6 +345,7 @@ let export = (inner, outer, ty) => {
     Some(ty);
   } else {
     let t = Typ.leave_scope(~inner, ~outer, ()).typ(ty);
+    let t = in_scope(t) ? t : at_binder(outer, t);
     Option.some_if(in_scope(t), t);
   };
 };
@@ -620,7 +621,7 @@ let combinations = (get, ty, children) =>
     )
   );
 
-let expand = (get, resolve, ctx, d: demand) => {
+let expand = (export, get, resolve, ctx, d: demand) => {
   let children = ref([]);
   let sources = ref([]);
   let problem = ref(None);
@@ -664,7 +665,14 @@ let expand = (get, resolve, ctx, d: demand) => {
   };
 };
 
-let solve = (~lifts=Id.Map.empty, ~literals=Id.Set.empty, roots, facts) => {
+let solve =
+    (
+      ~at_binder=(_, ty) => ty,
+      ~lifts=Id.Map.empty,
+      ~literals=Id.Set.empty,
+      roots,
+      facts,
+    ) => {
   let get = collect(roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
@@ -683,7 +691,10 @@ let solve = (~lifts=Id.Map.empty, ~literals=Id.Set.empty, roots, facts) => {
               literals,
               at_head(ctx, lifted(ctx, lifts, ds)),
             );
-          settle(ctx, List.map(ds, ~f=expand(get, resolve, ctx)));
+          settle(
+            ctx,
+            List.map(ds, ~f=expand(export(at_binder), get, resolve, ctx)),
+          );
         };
       c.state = Done(ctx, result);
       result;

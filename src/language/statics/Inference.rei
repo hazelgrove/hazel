@@ -13,9 +13,10 @@ let body: t => t;
 let root: (t, Ctx.t, Id.t, Solver.place) => Typ.t;
 let parameter: (t, Ctx.t, Id.t, Typ.t) => Typ.t;
 let declaration: (t, Ctx.t, Typ.t) => Typ.t;
-let annotation: (t, Ctx.t, Typ.t) => Typ.t;
+let annotation: (~map: StaticsBase.Map.t=?, t, Ctx.t, Typ.t) => Typ.t;
 let fits: (~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) => unit;
 let join: (t, Ctx.t, list(Id.t), list(Typ.t)) => unit;
+let under: (t, list(TPat.t), list(TPat.t)) => unit;
 let close: (t, t) => unit;
 let export_type: (t, t, Ctx.t, Typ.t) => Typ.t;
 let instantiate:

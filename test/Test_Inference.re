@@ -619,11 +619,16 @@ let callers = d => {
 
 /* Replacing a polymorphic definition by an expression hole adds no error. */
 let replacement = d => {
-  let source = def =>
+  let source = def => {
+    let types = List.map(d.types, ~f=t => "Option(" ++ t ++ ")");
     "fun () -> let n = "
     ++ def
-    ++ " in "
-    ++ uses("n", List.map(d.types, ~f=t => "Option(" ++ t ++ ")"));
+    ++ " in let g = fun () -> "
+    ++ uses("n", List.take(types, 2))
+    ++ " in (g(), "
+    ++ uses("n", List.drop(types, 2))
+    ++ ")";
+  };
   let errors = def => {
     let (m, _, _) = observe(source(def));
     messages(m);
@@ -681,6 +686,55 @@ let mk = "let mk : a -> [b] = fun _ -> [] in ";
 /* What a program without errors is. */
 let pair = "let pair : (a,a) -> [a] = fun (x,y) -> [x,y] in ";
 let extra = [
+  (
+    "permuted binders",
+    "let g : poly a,b -> (a,b) -> ? = typfun b,a -> fun (x,y) -> (y,x) in g(1,true)",
+    "a=Int b=Bool t=(b,a)",
+    "",
+    "(true,1)",
+  ),
+  (
+    "nested instances",
+    "fun () -> let n = ? in let g = fun () -> (n : Option(Int)) in (g(), (n : Option(Bool)))",
+    "e=Option(?)",
+    "",
+    "fn",
+  ),
+  (
+    "captured calls",
+    "fun () -> let f = ? in let g = fun () -> f(1)+1 in (f(true) ++ \"\",g())",
+    "e=?->?",
+    "",
+    "fn",
+  ),
+  (
+    "two named clients",
+    "fun () -> let f = ? in let g = fun () -> f(1)+1 in let h = fun () -> !f(true) in (g(),h())",
+    "e=?->?",
+    "",
+    "fn",
+  ),
+  (
+    "implicit binder in scope",
+    "let g : a -> ? = fun x -> x in g(2)",
+    "a=Int t=a",
+    "",
+    "2",
+  ),
+  (
+    "explicit binder in scope",
+    "let g : poly a -> a -> ? = typfun a -> fun x -> x in g(2)",
+    "a=Int t=a",
+    "",
+    "2",
+  ),
+  (
+    "lifted binder in scope",
+    "let g : (l=a -> ?) = fun x -> x in g@<Int>.l(2)",
+    "t=a",
+    "",
+    "2",
+  ),
   (
     "module signature",
     "module A : { type T = ?; let start : T } = { type T = Int; let start = 0 } in A.start",

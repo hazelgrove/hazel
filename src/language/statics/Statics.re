@@ -4589,7 +4589,10 @@ and uexp_to_info_map_core =
             };
           let args =
             List.length(expected_binders) == List.length(user_binders)
-              ? List.map(user_binders, ~f=name_of)
+              ? {
+                Inference.under(inference, expected_binders, user_binders);
+                List.map(user_binders, ~f=name_of);
+              }
               : List.map(expected_binders, ~f=_: Typ.term =>
                   Unknown(Internal)
                 );
@@ -7851,7 +7854,9 @@ and utyp_to_ty_and_info_map =
     utyp_to_info_map(
       ~inference,
       ~seen?,
-      ~only_type,
+      /* A type-only probe closes the whole annotation at once.
+         A written hole needs its own context under each binder. */
+      ~only_type=only_type && !Typ.has_hole(utyp),
       ~ctx,
       ~ancestors,
       utyp,
@@ -7864,7 +7869,7 @@ and utyp_to_ty_and_info_map =
     |> Typ.forget_projectors
     |> Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx)
     |> Typ.unbound_to_unknown(ctx);
-  (info, Inference.annotation(inference, ctx, ty), m);
+  (info, Inference.annotation(~map=m, inference, ctx, ty), m);
 }
 and mark_own_entries = (m, def, operands) =>
   List.fold(

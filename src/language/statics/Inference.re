@@ -17,6 +17,10 @@ type book = {
   detached: bool,
   mutable active: bool,
   mutable named_holes: bool,
+  /* A missing definition can be captured by another unit. The use
+     belongs to the unit of its definition, even through a named function. */
+  mutable uses: Id.Map.t(Id.Set.t),
+  mutable binders: Id.Map.t((TPat.t, TPat.t)),
 };
 type t = {
   book,
@@ -41,6 +45,8 @@ let create = () => {
     detached: false,
     active: false,
     named_holes: false,
+    uses: Id.Map.empty,
+    binders: Id.Map.empty,
   },
   unit_: empty(),
   inside: false,
@@ -67,6 +73,8 @@ let checkpoint = t => {
   let answers = t.book.answers;
   let active = t.book.active;
   let named_holes = t.book.named_holes;
+  let binders = t.book.binders;
+  let uses = t.book.uses;
   let labels = t.book.labels;
   () => {
     t.unit_.roots = roots;
@@ -76,6 +84,8 @@ let checkpoint = t => {
     t.book.answers = answers;
     t.book.active = active;
     t.book.named_holes = named_holes;
+    t.book.binders = binders;
+    t.book.uses = uses;
     t.book.labels = labels;
   };
 };
@@ -141,6 +151,9 @@ let root = (t, ctx, site, place) => {
     ty;
   | None =>
     let instances = t.instances && Poly.equal(place, Solver.Expression);
+    if (instances && !Id.Map.mem(t.book.uses, id)) {
+      t.book.uses = Id.Map.set(t.book.uses, ~key=id, ~data=Id.Set.empty);
+    };
     t.book.active = true;
     t.unit_.roots =
       Id.Map.set(
@@ -214,7 +227,7 @@ let put_labels = (t, entries) =>
 
 /* Keep ids and annotations on the user's type. Change only what the
    annotation denotes, after resolving names and erasing kind errors. */
-let annotation = (t, ctx, ty) =>
+let annotation = (~map=StaticsBase.Map.empty, t, ctx, ty) =>
   t.book.detached || !Typ.has_hole(ty)
     ? ty
     : Typ.map_term(
@@ -223,7 +236,16 @@ let annotation = (t, ctx, ty) =>
             switch (Typ.written_term(ty)) {
             | Unknown(Hole(EmptyHole))
                 when !Id.equal(Typ.rep_id(ty), Id.invalid) =>
-              let answer = root(t, ctx, Typ.rep_id(ty), Written);
+              /* Under a poly or signature the binder is in scope here,
+                 even when it is absent at the outer annotation. Declarations
+                 are closed before the map exists, in their own context. */
+              let site = Typ.rep_id(ty);
+              let ctx =
+                switch (StaticsBase.Map.lookup_typ(site, map)) {
+                | Some(info) => info.ctx
+                | None => ctx
+                };
+              let answer = root(t, ctx, site, Written);
               /* Keep the written ? and its identity where it stays open. */
               switch (Typ.view(ctx, answer)) {
               | Unknown(Internal) => ty
@@ -290,6 +312,61 @@ let join = (t, ctx, ids, tys) =>
     };
   };
 
+/* The TypFun rule pairs binders by position. A solution at a hole
+   in its expectation needs that correspondence in reverse. */
+let under = (t, expected, actual) =>
+  if (t.book.active) {
+    List.iter2_exn(expected, actual, ~f=(written, local) =>
+      t.book.binders =
+        Id.Map.set(
+          t.book.binders,
+          ~key=TPat.rep_id(local),
+          ~data=(local, written),
+        )
+    );
+  };
+
+/* Check both binding sites. A binder of the same spelling in an
+   unrelated signature or function cannot make the type available. */
+let at_binder = (binders, ctx, ty) => {
+  let rename = x =>
+    switch (TyVar.site(x)) {
+    | Some(Binder(id)) =>
+      Option.bind(Id.Map.find(binders, id), ~f=((local, written)) =>
+        Option.bind(TPat.tyvar_of_utpat(written), ~f=name =>
+          Option.some_if(
+            Option.equal(
+              Id.equal,
+              Ctx.lookup_tvar_id(ctx, name),
+              Some(TPat.rep_id(written)),
+            ),
+            (Typ.temp(Var(name)), local),
+          )
+        )
+      )
+    | None
+    | Some(PathRoot(_) | Builtin) => None
+    };
+  let (args, locals) =
+    List.unzip(List.filter_map(Typ.free_vars(ty), ~f=rename));
+  Typ.subst_many(args, locals, ty);
+};
+
+/* At the boundary all captures are known. Until then, facts about
+   fresh uses travel to the enclosing unit like any captured variable. */
+let with_instances = (uses, roots) =>
+  Id.Map.is_empty(uses)
+    ? roots
+    : Id.Map.fold(roots, ~init=roots, ~f=(~key, ~data, roots) =>
+        switch (Id.Map.find(uses, key)) {
+        | None => roots
+        | Some(sites) =>
+          List.fold(Id.Set.to_list(sites), ~init=roots, ~f=(acc, site) =>
+            Id.Map.set(acc, ~key=site, ~data)
+          )
+        }
+      );
+
 /* A root can belong to a parent unit. After closing this unit only the
    comparisons that still have a parent variable need to travel up. */
 let close = (parent, t) => {
@@ -298,9 +375,10 @@ let close = (parent, t) => {
       && (!Id.Map.is_empty(u.roots) || !List.is_empty(u.facts))) {
     let answers =
       Solver.solve(
+        ~at_binder=at_binder(t.book.binders),
         ~lifts=u.lifts,
         ~literals=u.literals,
-        u.roots,
+        with_instances(t.book.uses, u.roots),
         List.rev(u.facts),
       );
     t.book.answers =
@@ -381,11 +459,11 @@ let instance = (t, ctx, e: Exp.t, ty) =>
     | None =>
       switch (Typ.view(ctx, ty)) {
       | Unknown(Infer(id, [])) =>
-        switch (Id.Map.find(t.unit_.roots, id)) {
-        | Some({ instances: true, _ } as root) =>
-          t.unit_.roots = Id.Map.set(t.unit_.roots, ~key=site, ~data=root);
+        switch (Id.Map.find(t.book.uses, id)) {
+        | Some(sites) =>
+          t.book.uses =
+            Id.Map.set(t.book.uses, ~key=id, ~data=Id.Set.add(sites, site));
           Some(Solver.variable(site));
-        | Some(_)
         | None => None
         }
       /* Only a whole missing definition has this reference. */
