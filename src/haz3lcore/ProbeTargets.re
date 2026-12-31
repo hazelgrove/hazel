@@ -26,13 +26,19 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
    leads back to that name. The callee and argument can have equal text. */
 let rec call_parent = (info_map, head: Exp.t) =>
   switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(head))) {
-  | Some(Exp({ term: Parens(inner) | Projector(_, inner), _ } as parent))
-      when Id.equal(Exp.rep_id(inner), Exp.rep_id(head)) =>
-    call_parent(info_map, parent)
   | Some(Exp({ term: Ap(_, f, _) | DeferredAp(f, _), _ } as call))
       when Id.equal(Exp.rep_id(f), Exp.rep_id(head)) =>
     Some(call)
-  | _ => None
+  | Some(Exp(parent)) =>
+    switch (Exp.unwrap_once(parent)) {
+    | Some(inner) when Id.equal(Exp.rep_id(inner), Exp.rep_id(head)) =>
+      call_parent(info_map, parent)
+    | Some(_)
+    | None => None
+    }
+  /* Only an expression can wrap a call head or apply it. */
+  | Some(_)
+  | None => None
   };
 
 let rec targets =

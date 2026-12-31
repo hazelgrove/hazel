@@ -62,6 +62,8 @@ let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
 let strip_projectors: t => t;
+/* One transparent layer, for walks from a child to its parent. */
+let unwrap_once: t => option(t);
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */
 let split_wrappers: t => (t, t => t);
