@@ -70,6 +70,15 @@ let tests = [
     "MatchExp",
     [
       test_case(
+        "A theorem in a lemma must have the goal's theorem name",
+        `Quick,
+        () => {
+          let lemma = "theorem t = true in 1";
+          match_check(lemma, lemma, Some([]), ());
+          match_check(lemma, "theorem u = true in 1", None, ());
+        },
+      ),
+      test_case(
         "A term matches a variable only if what it is expected to be fits too",
         `Quick,
         () => {
