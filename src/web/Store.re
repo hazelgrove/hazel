@@ -1,23 +1,5 @@
 // A generic key-value store backed by IndexedDB (via HazelDB cache)
 
-/* Legacy localStorage read — for one-time migration of pre-existing
-   data to IndexedDB. Safe to remove once all users have upgraded. */
-let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  | _ => None
-  };
-
 type key =
   | Settings
   | ExplainThis
@@ -26,9 +8,7 @@ type key =
   | Tutorial(Haz3lcore.Id.t)
   | CurrentTutorial
   | CurrentExercise
-  | Exercise(Haz3lcore.Id.t)
-  | CurrentDerivation
-  | Derivation(Haz3lcore.Id.t);
+  | Exercise(Haz3lcore.Id.t);
 
 let key_to_string =
   fun
@@ -39,8 +19,6 @@ let key_to_string =
   | Tutorial(id) => Haz3lcore.Id.to_string(id)
   | CurrentTutorial => "CUR_TUTORIAL"
   | CurrentExercise => "CUR_EXERCISE"
-  | CurrentDerivation => "CUR_DERIVATION"
-  | Derivation(key) => "DERIVATIONS" ++ Haz3lcore.Id.to_string(key)
   | Exercise(id) => "TUTORIAL" ++ Haz3lcore.Id.to_string(id);
 
 /* The items of `to_` (the current index and all items) that are off screen
@@ -95,26 +73,16 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
   let load = (): t =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
+    | None => default()
     };
 
   let export = () =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
+    | None => serialize(default())
     };
 
   let import = data => {

@@ -341,21 +341,6 @@ let concave_marker_cases = [
     ~name="operator and operand holes in one program",
     "let x : Int = \xc2\xbf in\n1 \xe2\xa7\x96 x",
   ),
-  /* legacy `¿`-as-infix text (persisted before the concave marker):
-     still loads via the recovering parser and CANONICALIZES to the
-     new spelling — the reprint must fast-parse */
-  test_case("legacy infix ¿ canonicalizes to ⧖", `Quick, () =>
-    switch (MarkerParse.of_text(~root=Sort.Exp, "1 \xc2\xbf 2")) {
-    | None => fail("legacy parse failed")
-    | Some(z) =>
-      let printed = MarkerParse.to_text(z);
-      switch (FastParse.parsed_of_text(~root=Sort.Exp, printed)) {
-      | Error(why) =>
-        fail("canonicalized legacy text not fast-parseable: " ++ why)
-      | Ok(_) => ()
-      };
-    }
-  ),
   /* slow-path parity: the marker also round-trips through the
      recovering parser */
   text_fixed_point_case(

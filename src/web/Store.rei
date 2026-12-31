@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis
@@ -7,9 +6,7 @@ type key =
   | Tutorial(Haz3lcore.Id.t)
   | CurrentTutorial
   | CurrentExercise
-  | Exercise(Haz3lcore.Id.t)
-  | CurrentDerivation
-  | Derivation(Haz3lcore.Id.t);
+  | Exercise(Haz3lcore.Id.t);
 let key_to_string: key => string;
 /* The items of the second page (current index, all items) that are off screen
    and may not be stored, given that all those off screen in `~from` are. */

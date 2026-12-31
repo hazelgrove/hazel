@@ -119,9 +119,10 @@ def read_trace(events, root):
 
 
 def cached_seconds(entry, own_rate):
-    """Processor seconds of a cached step at `own_rate`, from its history entry
-    `[seconds, rate]` (or a plain number in an older history file)."""
-    seconds, saved_rate = entry if isinstance(entry, list) else (entry, None)
+    """Processor seconds at `own_rate` from a cached [seconds, rate] pair."""
+    if not isinstance(entry, list) or len(entry) != 2:
+        return None
+    seconds, saved_rate = entry
     if seconds is None:
         return None
     if saved_rate and own_rate:

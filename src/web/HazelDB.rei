@@ -352,4 +352,5 @@ let recover_journal: unit => unit;
 let log_add: (string, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
+let theme_storage_key: string;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

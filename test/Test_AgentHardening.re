@@ -8,37 +8,6 @@ let tests = (
   "AgentHardening",
   [
     test_case(
-      "old saved tool result remains readable",
-      `Quick,
-      () => {
-        let result =
-          AgentToolResult.mk_skipped({
-            id: "old",
-            name: "edit",
-            args: `Null,
-          });
-        let legacy =
-          switch (AgentToolResult.sexp_of_tool_result(result)) {
-          | Sexplib.Sexp.List(fields) =>
-            Sexplib.Sexp.List(
-              List.filter(
-                ~f=
-                  fun
-                  | Sexplib.Sexp.List([
-                      Sexplib.Sexp.Atom("content_is_payload"),
-                      ..._,
-                    ]) =>
-                    false
-                  | _ => true,
-                fields,
-              ),
-            )
-          | s => s
-          };
-        ignore(AgentToolResult.tool_result_of_sexp(legacy));
-      },
-    ),
-    test_case(
       "large valid boundary insert uses batch parser",
       `Quick,
       () => {

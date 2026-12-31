@@ -220,7 +220,6 @@ module StoreConfig =
    Format is newline-delimited — key, then name/value pairs — because a CSS
    color value cannot contain a newline, so nothing needs escaping and the
    inline script stays three lines. */
-let theme_storage_key = "HAZEL_THEME";
 
 /* Which slide the colors come from: the user's if they have edited it, the
    built-in source otherwise. One definition, used for both the cache key and
@@ -276,21 +275,29 @@ let encode_theme = (~key: string, vars: list((string, string))): string =>
 let decode_theme =
     (blob: string): option((string, list((string, string)))) =>
   switch (String.split(blob, ~on='\n')) {
-  | [] => None
-  | [key, ...rest] =>
+  | [key, ...rest]
+      when
+        String.is_prefix(
+          key,
+          ~prefix=Lazy.force(ColorConfiguration.table_stamp) ++ ":",
+        ) =>
     let rec pairs = (
       fun
       | [name, value, ...tl] => [(name, value), ...pairs(tl)]
       | _ => []
     );
     Some((key, pairs(rest)));
+  | _ => None
   };
 
 let write_theme_cache = (~key: string, vars: list((string, string))): unit =>
-  JsUtil.set_local_storage(theme_storage_key, encode_theme(~key, vars));
+  JsUtil.set_local_storage(
+    HazelDB.theme_storage_key,
+    encode_theme(~key, vars),
+  );
 
 let read_theme_cache = (): option((string, list((string, string)))) =>
-  JsUtil.get_local_storage(theme_storage_key)
+  JsUtil.get_local_storage(HazelDB.theme_storage_key)
   |> Option.map(~f=decode_theme)
   |> Option.join;
 
@@ -325,9 +332,7 @@ let apply_theme_at_startup = (): unit => {
     | None => ColorConfiguration.theme_of_slide(source)
     };
   switch (vars, cached) {
-  /* The slide is no theme. The cache may be from another build, which the
-     head script does not paint: old colors are still the user's, so paint
-     them here, and leave the cache as it is. */
+  /* Keep this table's last good colors during an unfinished edit. */
   | ([], Some((_, last))) => apply_colors(last)
   | _ => paint_theme(~key, vars)
   };

@@ -16,14 +16,8 @@ module Model: {
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = Model.mode;
-  let key_string: string;
-  let default: unit => Model.mode;
-  let serialize: t => string;
-  let deserialize: (string, t) => t;
-  let save: t => unit;
-  let load: unit => t;
+  let save: Model.mode => unit;
+  let load: unit => Model.mode;
 };
 module Store: {
   let scratch_defaults: unit => (int, list(string));

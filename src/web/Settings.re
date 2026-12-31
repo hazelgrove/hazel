@@ -22,7 +22,6 @@ module Model = {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
-    [@sexp.default false]
     quiver_flagpole: bool,
     quiver: bool, /* Show completion visualization (quiver arrows) */
     autoprobe_mode: Haz3lcore.AutoProbe.t,
@@ -114,8 +113,7 @@ module Model = {
     simple_indication: false,
   };
 
-  /* Keep the persisted fields compatible with existing preferences, while
-     presenting one mutually exclusive display choice to the user. */
+  /* The two completion controls present one mutually exclusive choice. */
   let completion_display = (settings: t): CompletionDisplay.t =>
     !settings.quiver ? Hidden : settings.quiver_flagpole ? Flag : Quiver;
 

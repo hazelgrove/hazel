@@ -111,6 +111,40 @@ let saved = (k: string, v: string): unit => {
 
 let journal_tests = [
   test_case(
+    "only journal entries affect the store",
+    `Quick,
+    () => {
+      fresh();
+      let settings = Settings.Model.init;
+      set_item(
+        Settings.Store.key_string,
+        Settings.Store.serialize({
+          ...settings,
+          captions: !settings.captions,
+        }),
+      );
+      set_item(Store.key_to_string(Mode), "Scratch");
+      check(
+        bool,
+        "captions",
+        settings.captions,
+        Settings.Store.load().captions,
+      );
+      check(
+        string,
+        "settings bytes",
+        Settings.Store.serialize(settings),
+        Settings.Store.export(),
+      );
+      check(
+        bool,
+        "initial mode",
+        true,
+        EditorMode.equal(Tutorial, Editors.StoreMode.load()),
+      );
+    },
+  ),
+  test_case(
     "journal keys are scoped to this build's database",
     `Quick,
     () => {
@@ -530,7 +564,22 @@ let journal_tests = [
       Fun.protect(
         ~finally=fresh,
         () => {
+          let foreign = "hazel-unsaved:hazel:other/branch theirs";
+          set_item(foreign, "pending");
+          set_item("HAZEL_THEME", "colors");
           HazelDB.clear_all();
+          check(
+            option(string),
+            "other journal",
+            Some("pending"),
+            get_item(foreign),
+          );
+          check(
+            option(string),
+            "reset theme",
+            None,
+            get_item("HAZEL_THEME"),
+          );
           HazelDB.kv_save("cleared", "v1");
           HazelDB.kv_journal(() => HazelDB.kv_save("cleared", "v2"));
           check(

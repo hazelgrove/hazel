@@ -178,11 +178,19 @@ let theme_cache_round_trips = () => {
     ("NONE", "transparent"),
     ("HEX", "#a1b2c3"),
   ];
+  let key = CM.theme_key(CM.StoreConfig.default());
+  let cache = option(pair(string, list(pair(string, string))));
   check(
-    option(pair(string, list(pair(string, string)))),
-    "encode -> decode is the identity",
-    Some(("k1:k2", vars)),
-    CM.decode_theme(CM.encode_theme(~key="k1:k2", vars)),
+    cache,
+    "current table",
+    Some((key, vars)),
+    CM.decode_theme(CM.encode_theme(~key, vars)),
+  );
+  check(
+    cache,
+    "different table",
+    None,
+    CM.decode_theme(CM.encode_theme(~key="other:" ++ key, vars)),
   );
 };
 

@@ -583,106 +583,9 @@ let store_round_trip = () => {
   );
 };
 
-/* The persisted SETTINGS sexp, with its sidebar's fields rewritten by `f` */
-let with_sidebar_fields =
-    (f: list(Sexplib.Sexp.t) => list(Sexplib.Sexp.t), settings) => {
-  open Sexplib.Sexp;
-  let rewrite = (field: t) =>
-    switch (field) {
-    | List([Atom("sidebar"), List(fields)]) =>
-      List([Atom("sidebar"), List(f(fields))])
-    | Atom(_)
-    | List(_) => field
-    };
-  switch (Settings.Store.sexp_of_t(settings)) {
-  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
-  | Atom(_) => fail("settings should serialize to a record")
-  };
-};
-
-let is_by_mode_field = (field: Sexplib.Sexp.t) =>
-  switch (field) {
-  | List([Atom("by_mode"), _]) => true
-  | Atom(_)
-  | List(_) => false
-  };
-
-let legacy_settings_load = () => {
-  HazelDB.kv_clear();
-  Exn.protect(
-    ~f=
-      () => {
-        /* A blob from before per-mode sidebars: one global `show`/`panel`,
-           no `by_mode`. It still loads, keeping its other settings, with
-           every mode at its default sidebar. */
-        let other = {
-          ...Settings.Model.init,
-          captions: false,
-        };
-        HazelDB.kv_save(
-          settings_key,
-          other
-          |> with_sidebar_fields(fields =>
-               Sexplib.Sexp.[
-                 List([Atom("show"), Atom("true")]),
-                 List([Atom("panel"), Atom("Probes")]),
-                 ...List.filter(fields, ~f=f => !is_by_mode_field(f)),
-               ]
-             ),
-        );
-        let loaded = Settings.Store.load();
-        check(
-          bool,
-          "legacy blob keeps other settings",
-          false,
-          loaded.captions,
-        );
-        check_all_modes(
-          "legacy blob loads per-mode defaults",
-          default_for,
-          loaded,
-        );
-
-        /* A blob whose by_mode lacks some modes defaults just those */
-        HazelDB.kv_save(
-          settings_key,
-          customized
-          |> with_sidebar_fields(
-               List.map(~f=(field: Sexplib.Sexp.t) =>
-                 is_by_mode_field(field)
-                   ? Sexplib.Sexp.(
-                       List([
-                         Atom("by_mode"),
-                         List([
-                           List([
-                             Atom("scratch"),
-                             SidebarModel.Settings.sexp_of_panel_state(
-                               state(Probes, true),
-                             ),
-                           ]),
-                         ]),
-                       ])
-                     )
-                   : field
-               ),
-             ),
-        );
-        check_all_modes(
-          "partial by_mode defaults missing modes",
-          m =>
-            EditorMode.equal(m, Scratch)
-              ? state(Probes, true) : default_for(m),
-          Settings.Store.load(),
-        );
-      },
-    ~finally=() => HazelDB.kv_clear(),
-  );
-};
-
 let leaked_task_reference_normalized_on_load = () =>
   with_clean_tutorial_state(() => {
-    /* TaskReference persisted outside Tutorial (hand-edited, or written by
-       an older build) loads as a closed LanguageDocumentation */
+    /* TaskReference is only valid in Tutorial. */
     let leaked = {
       ...customized,
       sidebar: {
@@ -1194,11 +1097,6 @@ let tests = (
       "Settings.Store round-trips per-mode sidebars",
       `Quick,
       store_round_trip,
-    ),
-    test_case(
-      "legacy and partial settings blobs load",
-      `Quick,
-      legacy_settings_load,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

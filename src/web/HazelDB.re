@@ -339,18 +339,13 @@ let log_clear = (~callback=() => (), ()): unit => {
 
 /* === Database-level operations === */
 
-/* Clear all data from all tables and legacy localStorage.
-   Used by "Reset Hazel". */
+let theme_storage_key = "HAZEL_THEME";
+
+/* Reset Hazel. kv_clear removes only this database's journal entries. */
 let clear_all = (~callback=() => (), ()): unit => {
-  /* Clear legacy localStorage (safe to remove once all users upgraded) */
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##clear;
-  }) {
-  | _ => ()
-  };
+  Option.iter(local_storage(), ~f=ls =>
+    ls##removeItem(Js_of_ocaml.Js.string(theme_storage_key))
+  );
   saves_suspended := true;
   cache := Util.Maps.StringMap.empty;
   let remaining = ref(2);
