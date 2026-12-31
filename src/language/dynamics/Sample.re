@@ -422,18 +422,39 @@ module Focus = {
     Some(CallStack.extend(ap_id, sample.call_stack));
   };
 
-  /* Returns Some(ap_id) only when cursor is on an application with a variable
-     in function position (enabling step-into and pinning). Excludes constructor
-     applications and applications with non-variable functions (e.g. lambdas). */
-  let cur_var_ap = (info: Info.t): option(Id.t) =>
+  /* The sample, its menu, and the breadcrumb all name the same call.
+     Keep the application's own id even when the name is wrapped. */
+  let call_head = (info: Info.t) =>
     switch (info) {
-    | InfoExp({
-        user_term: { term: Ap(_, { term: Var(_), _ }, _), _ } as ap,
-        _,
-      }) =>
-      Some(Exp.rep_id(ap))
+    | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+      Some(Exp.strip_wrappers(head))
     | _ => None
     };
+
+  let named_head = (head: Exp.t) =>
+    switch (head.term) {
+    | Var(name) => Some(name)
+    | Dot(_, label) => Label.name(label)
+    | _ => None
+    };
+
+  let named_call_head = info =>
+    Option.filter(call_head(info), ~f=head =>
+      Option.is_some(named_head(head))
+    );
+
+  let cur_var_ap = info =>
+    Option.map(named_call_head(info), ~f=_ => Info.id_of(info));
+
+  let call_name = info => {
+    let+ head = call_head(info);
+    switch (head.term) {
+    | Constructor(name, _)
+    | BuiltinFun(name) => name
+    | Fun(_) => {js|λ|js}
+    | _ => Option.value(named_head(head), ~default="fn")
+    };
+  };
 
   let relation =
       (~trimmed: bool, ~ap_id: option(Id.t), cursor: t, sample: sample)

@@ -10,50 +10,33 @@ open Poly;
 let is_in_user_code = (~info_map: Statics.Map.t, id: Id.t): bool =>
   Option.is_some(Statics.Map.lookup(id, info_map));
 
-/* Extract function info from an application ID by looking up in statics.
- *
- * Returns (name_opt, body_id_opt) where:
- * - name_opt: Display name for the function (None for unknown)
- * - body_id_opt: ID of the function body/definition for "go to definition"
- *
- * Note: Returns (None, None) for applications inside built-in function implementations
- * (e.g., recursive calls within `map`). These app_ids aren't in info_map because
- * statics only runs on user surface syntax, not internalized built-in code.
- */
-let get_fn_info =
-    (~info_map: Statics.Map.t, app_id: Id.t)
-    : (option(string), option(Id.t)) =>
-  switch (Statics.Map.lookup(app_id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Ap(_, fn_exp, _), _ }, _ })) =>
-    let fn_id = Exp.rep_id(fn_exp);
-    switch (fn_exp.term) {
-    | Var(name) =>
-      /* Look up binding site for the variable.
-       * Skip for built-in names: their FixF patterns create context entries
-       * with fresh IDs that aren't navigable tiles in the user's zipper. */
-      let body_id: option(Id.t) =
-        if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
-          None;
-        } else {
-          Statics.Map.lookup(fn_id, info_map)
-          |> Option.bind(~f=Info.get_binding_site);
-        };
-      (Some(name), body_id);
-    | Constructor(name, _) =>
-      let body_id =
-        Statics.Map.lookup(fn_id, info_map)
-        |> Option.bind(~f=Info.get_binding_site);
-      (Some(name), body_id);
-    | Fun(_) =>
-      /* Anonymous function - the fn_exp itself is the body */
-      (Some({js|λ|js}), Some(fn_id))
-    | BuiltinFun(name) =>
-      /* Built-in functions have no user-visible body */
-      (Some(name), None)
-    | _ => (Some("fn"), None)
+let call_name = (~info_map, app_id) =>
+  Statics.Map.lookup(app_id, info_map)
+  |> Option.bind(~f=Sample.Focus.call_name);
+
+/* A named call jumps to the same body as Step Into. Keep navigation to
+   parameters and constructors when there is no let body. */
+let static_target = (~info_map, app_id) => {
+  open Util.OptUtil.Syntax;
+  let* info = Statics.Map.lookup(app_id, info_map);
+  switch (ProjectorInfo.static_callee_body_id(info_map, info)) {
+  | Some(_) as target => target
+  | None =>
+    let* head = Sample.Focus.call_head(info);
+    let id = Exp.rep_id(head);
+    switch (head.term) {
+    | Var(name)
+        when Option.is_some(Environment.lookup(Builtins.env_init, name)) =>
+      None
+    | Var(_)
+    | Constructor(_, _) =>
+      Statics.Map.lookup(id, info_map)
+      |> Option.bind(~f=Info.get_binding_site)
+    | Fun(_) => Some(id)
+    | _ => None
     };
-  | _ => (None, None)
   };
+};
 
 /* Jump to syntax location */
 let jump_to = (~globals: Globals.t, id: Id.t, _) =>
@@ -124,7 +107,7 @@ let get_definition_target =
   if (is_builtin_stack_name(stack_name)) {
     None;
   } else {
-    let (_, body_id_opt) = get_fn_info(~info_map, app_id);
+    let body_id_opt = static_target(~info_map, app_id);
     Option.first_some(body_id_opt, fn_def_id);
   };
 
@@ -147,7 +130,7 @@ let get_param_target =
       switch (fn_def_id) {
       | Some(_) => fn_def_id
       | None =>
-        let (_, body_id_opt) = get_fn_info(~info_map, app_id);
+        let body_id_opt = static_target(~info_map, app_id);
         body_id_opt;
       };
     switch (fn_id_opt) {
@@ -176,7 +159,7 @@ let resolve_display_name =
   switch (frame.name) {
   | Some(name) => name
   | None =>
-    let (name_opt, _) = get_fn_info(~info_map, frame.id);
+    let name_opt = call_name(~info_map, frame.id);
     Option.value(name_opt, ~default={js|λ|js});
   };
 
@@ -383,7 +366,7 @@ let view =
         switch (frame.name) {
         | Some(_) => false
         | None =>
-          let (name_opt, _) = get_fn_info(~info_map, app_id);
+          let name_opt = call_name(~info_map, app_id);
           Option.is_none(name_opt);
         };
       let is_focused = i == index;

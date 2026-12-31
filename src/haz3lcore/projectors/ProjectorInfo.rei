@@ -9,6 +9,8 @@ let utility_hidden: ProjectorBase.utility;
 let pinned_interval:
   (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
   option((int, int));
+let static_callee_body_id:
+  (Language.Statics.Map.t, Language.Info.t) => option(Language.Id.t);
 let mk_info:
   (
     ~show_implicit_quantifiers: bool,

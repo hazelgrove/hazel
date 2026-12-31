@@ -214,6 +214,7 @@ let registry_tests = [
         id: Id.mk(),
         syntax: [],
         statics: None,
+        static_callee: None,
         dynamics: None,
         elaborated: None,
         utility: ProjectorInfo.utility_shown,

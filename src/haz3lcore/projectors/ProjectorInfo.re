@@ -107,6 +107,16 @@ let pinned_interval =
     |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
   };
 
+/* Resolve a named call just as Go to Definition does, then look for
+   the binding's defining expression. A parameter has no such expression. */
+let static_callee_body_id = (statics: Statics.Map.t, info) => {
+  open Util.OptUtil.Syntax;
+  let* head = Sample.Focus.named_call_head(info);
+  let* fn = Statics.Map.lookup(Exp.rep_id(head), statics);
+  let* binding_id = Statics.Map.binding_site_of(statics, fn);
+  Statics.Map.enclosing_let_of_binding(~statics, ~binding_id);
+};
+
 let mk_info =
     (
       ~show_implicit_quantifiers: bool,
@@ -122,6 +132,9 @@ let mk_info =
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
     statics: info,
+    static_callee:
+      ProjectorCore.Kind.equal(p.kind, Probe)
+        ? Option.bind(info, ~f=static_callee_body_id(statics)) : None,
     dynamics:
       switch (Dynamics.Map.lookup(p.id, dynamics)) {
       | Some(samples) =>

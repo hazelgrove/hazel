@@ -180,6 +180,7 @@ let tests = (
             {
               ...info,
               statics: None,
+              static_callee: None,
             },
           )),
         );

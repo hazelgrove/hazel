@@ -1628,6 +1628,7 @@ let many_samples_tests = {
     id: Id.mk(),
     syntax: [],
     statics: statics ? statics_of("1") : None,
+    static_callee: None,
     dynamics:
       dynamics
         ? Some({

@@ -38,6 +38,8 @@ type info = {
   id: Language.Id.t,
   syntax: Base.segment,
   statics: option(Language.Statics.Info.t),
+  /* The body Step Into can reach before a call has a recorded frame. */
+  static_callee: option(Language.Id.t),
   dynamics: option(Language.Dynamics.Info.t),
   elaborated: option(Language.Exp.t),
   utility,

@@ -569,22 +569,9 @@ let step_into_call_stack =
     )
     : option(Zipper.t) => {
   let ap_id = frame.id;
-  /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
-  let static_body_id = {
-    let* ci_ap = Statics.Map.lookup(ap_id, info_map);
-    let* binding_id =
-      switch (ci_ap) {
-      | InfoExp({
-          user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
-          _,
-        }) =>
-        let* ci_var =
-          Statics.Map.lookup(IdTagged.rep_id(fun_expr), info_map);
-        Info.get_binding_site(ci_var);
-      | _ => None
-      };
-    Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
-  };
+  let static_body_id =
+    Statics.Map.lookup(ap_id, info_map)
+    |> Option.bind(~f=ProjectorInfo.static_callee_body_id(info_map));
   /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
   let* body_id =
     switch (static_body_id) {

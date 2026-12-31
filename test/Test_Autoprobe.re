@@ -289,8 +289,71 @@ let param_anchor_tests = [
   ),
 ];
 
-/* Mirrors step_into_call_stack. Regression: sugar defs resolved to
-   "<no body>" because Pat.bindings dropped the function name. */
+/* Without a recorded frame, the menu, the action and the breadcrumb
+   must all reach a named definition, even through wrappers. */
+let check_step = (~syntax: CachedSyntax.t, ~info_map, zipper, id) => {
+  let frame = Test_SampleSelection.frame(id);
+  let statics = {
+    ...CachedStatics.empty,
+    info_map,
+  };
+  let scheduled = FocusEffect.scheduled^;
+  let z =
+    Exn.protect(
+      ~f=
+        () =>
+          ProbePerform.go(~statics, ~syntax, StepInto([], frame), zipper),
+      ~finally=() => FocusEffect.scheduled := scheduled,
+    );
+  check(
+    bool,
+    "stepped into this call",
+    true,
+    CallStack.equal([frame], z.refractors.sample_focus.call_stack),
+  );
+  let bar =
+    Web.SampleFocusBar.view(
+      ~globals=Test_LineNumbers.globals(~line_numbers=false),
+      ~refractors=z.refractors,
+      ~info_map,
+      ~indicated_id=None,
+    );
+  check(
+    bool,
+    "breadcrumb body jump",
+    true,
+    Test_LineNumbers.renders(
+      ".breadcrumb-body",
+      Test_LineNumbers.html([bar]),
+    ),
+  );
+};
+
+let static_offer = (~syntax: CachedSyntax.t, ~info_map, id) => {
+  let piece = TermData.root_piece(id, syntax.term_data) |> Option.value_exn;
+  let projector =
+    Refractors.to_projector(piece, id, Refractors.mk_entry(Probe));
+  let info =
+    ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
+      projector,
+      ~sample_focus=Sample.Focus.init,
+      ~statics=info_map,
+      ~dynamics=Id.Map.empty,
+      ~elaborated=None,
+    );
+  let sample = Test_SampleSelection.mk_sample([]);
+  check(
+    bool,
+    "menu offers Step Into",
+    Option.is_some(info.static_callee),
+    ProbeProj.can_step_into(info, sample),
+  );
+  info.static_callee;
+};
+
+/* Regression: sugar defs resolved to "<no body>" because Pat.bindings
+   dropped the function name. */
 let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
@@ -313,38 +376,23 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
-  let binding_id =
-    Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
-      switch (acc, info) {
-      | (Some(_), _) => acc
-      | (
-          None,
-          Info.InfoExp({ user_term: { term: Ap(_, fexpr, _), _ }, _ }),
-        ) =>
-        switch (IdTagged.term_of(fexpr)) {
-        | Var(n) when n == fn =>
-          Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)
-          |> Option.bind(~f=Info.get_binding_site)
-        | _ => None
-        }
-      | _ => acc
-      }
-    );
-  switch (binding_id) {
-  | None => ("<no binding>", "<no binding>")
-  | Some(bid) =>
-    switch (
-      Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id=bid)
-    ) {
-    | None => ("<no body>", "<no body>")
-    | Some(body_id) =>
-      let param =
-        switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
-        | [] => "<none>"
-        | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
-        };
-      (render(body_id), param);
-    }
+  let id =
+    Id.Map.to_alist(info_map)
+    |> List.find_map(~f=((_, info)) =>
+         Option.equal(String.equal, Some(fn), Sample.Focus.call_name(info))
+           ? Sample.Focus.cur_var_ap(info) : None
+       )
+    |> Option.value_exn;
+  switch (static_offer(~syntax, ~info_map, id)) {
+  | None => ("<no body>", "<none>")
+  | Some(body_id) =>
+    check_step(~syntax, ~info_map, zipper, id);
+    let param =
+      switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
+      | [] => "<none>"
+      | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
+      };
+    (render(body_id), param);
   };
 };
 
@@ -360,6 +408,49 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
   );
 
 let step_into_tests = [
+  step_into(
+    ~name="a call through a module before evaluation",
+    ~fn="f",
+    ~program="module M = { let f = fun x -> x } in M.f(1)",
+    ~body="fun x -> x",
+    ~param="<none>",
+  ),
+  step_into(
+    ~name="a nested member through parens",
+    ~fn="f",
+    ~program="module M = { module N = { let f(x) = x + 2 } } in (M.N.f)(1)",
+    ~body="x + 2",
+    ~param="x",
+  ),
+  step_into(
+    ~name="a folded member does not resolve to a same-named local",
+    ~fn="f",
+    ~program=
+      "let f = fun y -> 0 in module M = { let f = fun x -> x } in ^^fold(M.f)(1)",
+    ~body="fun x -> x",
+    ~param="<none>",
+  ),
+  step_into(
+    ~name="a builtin is not a static jump target",
+    ~fn="map",
+    ~program="(map)(1)",
+    ~body="<no body>",
+    ~param="<none>",
+  ),
+  step_into(
+    ~name="no static body for an unbound name",
+    ~fn="missing",
+    ~program="(missing)(1)",
+    ~body="<no body>",
+    ~param="<none>",
+  ),
+  step_into(
+    ~name="a parameter needs a recorded frame",
+    ~fn="f",
+    ~program="fun f -> f(1)",
+    ~body="<no body>",
+    ~param="<none>",
+  ),
   step_into(
     ~name="a module call resolves the definition through a short header",
     ~fn="f",
@@ -410,6 +501,17 @@ let step_into_tests = [
     ~param="<none>",
   ),
 ];
+
+let wrapped_calls =
+  List.map(["(f)", "^^fold(f)", "(^^fold((f)))"], ~f=head =>
+    step_into(
+      ~name="no recorded frame for " ++ head,
+      ~fn="f",
+      ~program="let f = fun (a, b) -> a + b in " ++ head ++ "(1)",
+      ~body="fun (a, b) -> a + b",
+      ~param="<none>",
+    )
+  );
 
 /* The syntax that each call in [program] records as the definition of what it
    calls, for all expressions probed. */
@@ -827,7 +929,7 @@ let tests = [
   ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
-  ("Autoprobe.StepInto", step_into_tests),
+  ("Autoprobe.StepInto", step_into_tests @ wrapped_calls),
   ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
   ("Autoprobe.Seq", seq_tests),
