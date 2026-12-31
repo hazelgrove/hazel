@@ -110,16 +110,10 @@ let combine = (n: int, parts: list(t)): t =>
    ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
    and [hash] gives None, so that callers compute as if there were no cache. */
 let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
-let on_js =
-  switch (Stdlib.Sys.backend_type) {
-  | Other("js_of_ocaml") => true
-  | Native
-  | Bytecode
-  | Other(_) => false
-  };
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
+  Util.IdentityTable.on_js
+    ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {

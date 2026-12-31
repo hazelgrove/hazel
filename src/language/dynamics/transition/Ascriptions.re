@@ -703,10 +703,122 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | _ => false
   };
 
-let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
+/* Use the complete immutable term as key. Lists now carry their element
+   type, so two wrappers around the same cells can have different casts.
+   The ordinary has_type check handles typed list tails directly. */
+let known_types: Util.IdentityTable.t(Obj.t, list(TypHash.t)) =
+  Util.IdentityTable.create();
+let forget_known_types = (): unit => Util.IdentityTable.clear(known_types);
+let type_key = (d: DHExp.t): option(Obj.t) => {
+  let term = DHExp.term_of(d);
+  switch (term) {
+  | ListLit(([_, ..._], _)) => Some(Obj.repr(term))
+  | ListLit(([], _))
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => None
+  /* Immediates: a WeakMap cannot key them. */
+  | EmptyHole
+  | Undefined => None
+  | Invalid(_)
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | DrvQuote(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => Some(Obj.repr(term))
+  };
+};
+let same_hash = ((a, b, c): TypHash.t, (x, y, z): TypHash.t): bool =>
+  Int.equal(a, x) && Int.equal(b, y) && Int.equal(c, z);
+let known = (k: Obj.t, h: TypHash.t): bool =>
+  switch (Util.IdentityTable.find_opt(known_types, k)) {
+  | Some(hs) => List.exists(hs, ~f=same_hash(h))
+  | None => false
+  };
+let known_to_have = (d: DHExp.t, t: Typ.t): bool =>
+  switch (type_key(d)) {
+  | None => false
+  | Some(k) =>
+    switch (TypHash.hash(t)) {
+    | Some(h) => known(k, h)
+    | None => false
+    }
+  };
+/* Remembers that the value keyed [key] has the type hashed [h], and says
+   whether that was new. */
+let remember_has = (key: Obj.t, h: TypHash.t): bool => {
+  let hs =
+    Util.IdentityTable.find_opt(known_types, key)
+    |> Option.value(~default=[]);
+  let added = !List.exists(hs, ~f=same_hash(h));
+  if (added) {
+    Util.IdentityTable.replace(known_types, key, [h, ...hs]);
+  };
+  added;
+};
+
+/* Record only successful identity casts. A fresh argument often wraps
+   a shared value one level down. Deeper caching costs more than it saves. */
+let rec transition_at = (~recursive=false, ~depth=0, d: DHExp.t) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(e, t) when recursive && depth <= 1 =>
+    switch (
+      Option.bind(type_key(e), ~f=k =>
+        Option.map(TypHash.hash(t), ~f=h => (k, h))
+      )
+    ) {
+    | None => step(~recursive, ~depth, d)
+    | Some((k, h)) when known(k, h) => Some(e)
+    | Some((k, h)) =>
+      let result = step(~recursive, ~depth, d);
+      if (Option.exists(result, ~f=phys_equal(e))) {
+        ignore(remember_has(k, h));
+      };
+      result;
+    }
+  /* Only a recursive cast within the memo depth can use an identity
+     result. A single step must remain visible to the stepper. All other
+     terms and deeper casts follow the ordinary transition rules. */
+  | _ => step(~recursive, ~depth, d)
+  }
+and step = (~recursive, ~depth, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
-      transition(~recursive, d) |> Option.value(~default=d);
+      transition_at(~recursive, ~depth=depth + 1, d)
+      |> Option.value(~default=d);
     } else {
       d;
     };
@@ -753,7 +865,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Some(one) => merged(one)
       | None when !recursive => None
       | None =>
-        switch (transition(~recursive, e)) {
+        switch (transition_at(~recursive, ~depth, e)) {
         | Some(e) => Some(recur(Asc(e, t) |> DHExp.fresh))
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
@@ -767,11 +879,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
          that already has the type comes back as itself. */
-      transition(~recursive, Asc(e, t) |> DHExp.fresh)
+      transition_at(~recursive, ~depth, Asc(e, t) |> DHExp.fresh)
     /* At the type as written too: unrolled, the function would be put into a
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
-      transition(~recursive, Asc(d, t) |> DHExp.fresh)
+      transition_at(~recursive, ~depth, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d' =>
            phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
          )
@@ -1068,8 +1180,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
+let transition = (~recursive=false, d) => transition_at(~recursive, d);
+
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (transition(~recursive=true, d)) {
+  switch (transition_at(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };
