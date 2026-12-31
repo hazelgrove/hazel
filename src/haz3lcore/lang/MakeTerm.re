@@ -2329,24 +2329,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
-     `+ Void` is one bad entry, as Menhir reads it. */
-  | Pre(
-      tiles,
-      Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
+  | Pre(([(_, (F(Compound(SumSingle)), []))], []), Typ(t)) =>
+    /* Only a bare sum can absorb the prefix. In `+ + A` the inner sum
+       already has its plus, so it is a bad entry, as is `Void`. */
+    switch (t.term) {
+    | Sum([_, ..._] as entries) when !Equality.has_leading_plus(t) =>
+      let ids = IdTagged.ids(t);
       adopted_ids := ids @ adopted_ids^;
-      (Sum(t0), ids);
-    | _ => ret(hole(tm))
-    }
-  | Pre(tiles, Typ(t)) as tm =>
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
-      ret(Sum([parse_sum_term(t)]))
-    | _ => ret(hole(tm))
+      (Sum(entries), ids);
+    | _ => ret(Sum([parse_sum_term(t)]))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */

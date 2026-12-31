@@ -237,6 +237,62 @@ let roundtrips = (seg: Segment.t): bool => {
   ok;
 };
 
+/* One leading plus is valid. A second must be marked as a bad variant. */
+let plus_is_checked = (~doubled, editor) => {
+  let term = Test_ParserAgreement.(read(segment(editor)));
+  let marks = Test_Statics_Prelude.(errors(statics(term)));
+  let wrong_variant = ((_, marks)) =>
+    List.exists(
+      marks,
+      ~f=
+        fun
+        | Mark.TypWantConstructorFoundType(_) => true
+        | _ => false,
+    );
+  (doubled ? List.exists(marks, ~f=wrong_variant) : List.is_empty(marks))
+  || QCheck.Test.fail_reportf("plus_is_checked: doubled=%b", doubled);
+};
+
+/* Check the diagnostic, both readings and both prints of the same definition. */
+let sum_reads_back = (~doubled, text) => {
+  open Test_ParserAgreement;
+  let editor = Option.value_exn(editor_zipper(text));
+  let term = Option.value_exn(menhir_term(text));
+  plus_is_checked(~doubled, editor)
+  && (
+    parses_the_program(~term, ~editor)
+    || QCheck.Test.fail_report("parses_the_program")
+  )
+  && (
+    roundtrips(segment(editor))
+    || QCheck.Test.fail_report("exact print lost a plus")
+  )
+  && ReadBack.print_reads_back(term);
+};
+
+let leading_plus = {
+  let entries = {
+    open QCheck.Gen;
+    let* name = MenhirParser.AST.gen_constructor_ident(~minimal_idents=false);
+    let* payload = option(oneof_list(Token.base_typs));
+    let+ more = bool;
+    name
+    ++ Option.value_map(payload, ~default="", ~f=t => "(" ++ t ++ ")")
+    ++ (more ? " + B" : "");
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=40,
+    "a sum accepts one leading plus and reports two without losing either",
+    QCheck.make(~print=Fn.id, entries),
+    entries => {
+      let source = prefix => "type t = " ++ prefix ++ entries ++ " in 1";
+      sum_reads_back(~doubled=false, source("+ "))
+      && sum_reads_back(~doubled=true, source("+ + "));
+    },
+  );
+};
+
 /* Programs with labels */
 let label_programs = [|
   "(a=1, b=2)",
@@ -2181,6 +2237,7 @@ let tests = [
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
     @ [nested_signs, ...sign_runs]
+    @ leading_plus
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,
