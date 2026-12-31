@@ -1392,7 +1392,7 @@ let before_hash = (~writes_hash, action: Action.t, z: t) => {
             ancestors: [],
           }),
       };
-  | _ => z
+  | None => z
   };
 };
 
