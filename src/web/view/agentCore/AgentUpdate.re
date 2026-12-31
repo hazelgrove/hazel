@@ -36,6 +36,12 @@ let update =
       model,
       editor |> Updated.return_quiet,
     )
+  | HandleCompactionLLMReply(_, _, seq)
+  | ApiErrorResponse(_, _, CompactionRequest(seq))
+      when seq < model.compaction_llm_seq => (
+      model,
+      editor |> Updated.return_quiet,
+    )
   | FlushPendingSend(id)
   | SendMessage(_, id)
   | RetryApiError(id, _, _)

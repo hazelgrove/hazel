@@ -1052,6 +1052,23 @@ let test_late_compaction_reply_for_deleted_chat = () => {
   );
 };
 
+let test_superseded_compaction = () => {
+  let agent = with_compaction_in_flight(~seq=2, Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let remaining = delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
+  let newer = with_compaction_in_flight(~seq=3, remaining);
+  let stopped = run_update(StopAgenticLoop, newer, scheduled);
+  let busy = with_compaction_in_flight(~seq=4, stopped);
+  let after =
+    run_update(
+      HandleCompactionLLMReply(mk_reply(~content="old", []), deleted, 2),
+      busy,
+      scheduled,
+    );
+  check(bool, "new compaction untouched", true, phys_equal(busy, after));
+};
+
 let test_delete_chat_in_dispatch_gap = () => {
   let agent = Agent.Utils.init();
   let deleted = agent.chat_system.current;
@@ -1291,6 +1308,11 @@ let tests = [
         "DeleteChat: late compaction reply for the deleted chat is dropped",
         `Quick,
         test_late_compaction_reply_for_deleted_chat,
+      ),
+      test_case(
+        "DeleteChat: a second stop cannot revive the old compaction",
+        `Quick,
+        test_superseded_compaction,
       ),
       test_case(
         "DeleteChat: in the phase-1/phase-2 gap cancels the pending dispatch",
