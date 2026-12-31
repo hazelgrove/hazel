@@ -153,11 +153,11 @@ let with_fake_dom = f => {
   );
 };
 
-let page = (m: History.Model.t) =>
+let page = (~inject=_ => Virtual_dom.Vdom.Effect.Ignore, m: History.Model.t) =>
   Page.View.view(
     ~log_model=empty_log_model,
     ~get_log_and=_ => (),
-    ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject,
     m.current,
   );
 

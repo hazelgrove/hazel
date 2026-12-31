@@ -544,6 +544,34 @@ async function programSample(page, expected) {
   return page.locator(".program-value .sample").first();
 }
 
+// Only the switch hides the final value. Leaving it returns the next key to the source.
+async function valueSwitch(page) {
+  await scratch(page, "1", "1");
+  const toggle = page.locator("#dynamics .dyn-glyph");
+  const sample = await programSample(page, "1");
+  await toggle.click();
+  await settle(page);
+  assert.match(await toggle.getAttribute("title"), /^Show/);
+  assert.equal(await sample.count(), 0, "switch off");
+  await toggle.click();
+  await programSample(page, "1");
+  let number = "1";
+  for (const key of ["Escape", "Control+ArrowUp"]) {
+    await sample.locator(".value").first().click();
+    await settle(page);
+    assert(await sample.evaluate(el => el.closest(".live-offside").matches(":focus")));
+    await page.keyboard.press(key);
+    await settle(page);
+    assert.match(await toggle.getAttribute("title"), /^Hide/);
+    assert(await sample.isVisible(), key + " keeps the value visible");
+    assert(await code(page).evaluate(el => el.closest(".code-editor").matches(":focus")));
+    await page.keyboard.press("End");
+    await page.keyboard.press("2");
+    number += "2";
+    await programSample(page, number);
+  }
+}
+
 // A key pressed in stepper settings belongs to the modal. It can neither
 // edit the program behind it nor close the drawer with the modal.
 async function stepSettings(page) {
@@ -1026,6 +1054,7 @@ async function run(url, check) {
     if (check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
+      await valueSwitch(h.page);
       await escapeSteps(h.page);
       await stepSettings(h.page);
       await underCard(h.page);

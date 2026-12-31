@@ -1308,5 +1308,33 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "an inline pin restored as the program value of 1",
+      `Quick,
+      () => {
+        let pin = probe([G.int(1)]);
+        let inline =
+          ProbeProj.tail_model
+          |> Sexplib.Sexp.of_string
+          |> ProbeProj.M.model_of_sexp
+          |> update(pin, ToggleDrawerMode);
+        check(
+          bool,
+          "inline while pinned",
+          true,
+          Option.is_none(view(pin, inline).below),
+        );
+        let final = {
+          ...pin,
+          program_value: true,
+        };
+        check(
+          int,
+          "below the program when switched back on",
+          1,
+          count(drawer(final, inline), ".sample"),
+        );
+      },
+    ),
   ],
 );

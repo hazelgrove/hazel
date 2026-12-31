@@ -1782,6 +1782,15 @@ let key_handler =
     Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
+  /* A regular drawer folds back into the probe on its line. The program
+     value has no inline slot, so leave it open and return to the code. */
+  let exit_drawer = () =>
+    if (ctx.p_info.program_value) {
+      blur_to_editor();
+      Ignore;
+    } else {
+      local(SetDrawerMode(false));
+    };
   switch (key.key) {
   | D("E" | "e") when key.meta == Down || key.ctrl == Down =>
     /* the focused sample goes with the probe */
@@ -1791,7 +1800,7 @@ let key_handler =
     blur_to_editor();
     Many([local(ResetSettings), parent(SampleFocus(Reset))]);
   | D("Escape") when drawer_mode_active =>
-    Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
+    Many([exit_drawer(), Stop_propagation, Prevent_default])
   | D("Escape") =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
@@ -1855,8 +1864,7 @@ let key_handler =
     /* Enter drawer mode (Cmd/Ctrl+ArrowUp exits). */
     Many([local(SetDrawerMode(true)), Stop_propagation, Prevent_default])
   | D("ArrowUp") when key.meta == Down || key.ctrl == Down =>
-    /* Exit drawer mode. */
-    Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
+    Many([exit_drawer(), Stop_propagation, Prevent_default])
   | D("ArrowDown") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
@@ -2496,10 +2504,10 @@ module M: Projector = {
       keyboard: None,
     };
 
-  /* The inline empty view has no drawer. A filtered selection with
-     dynamics still shows its status in the drawer. */
+  /* Restoring an inline probe as the program value gives it the program's
+     only slot, below the code. Even an empty selection can show a status. */
   let has_drawer = (model: model, info: info) =>
-    model.drawer_mode
+    (info.program_value || model.drawer_mode)
     && Option.is_some(info.statics)
     && Option.is_some(info.dynamics);
 

@@ -1332,9 +1332,7 @@ module Replay = {
   let proof_focus = id =>
     CellEditor.Selection.Result(Theorems((id, Here())));
 
-  /* A vanished proof leaves both the selection and the next keystroke
-     in the source, whether it went away in update or in calculate. */
-  let proof_gone = change => {
+  let returns_to_source = change => {
     let saved = FocusEffect.scheduled^;
     FocusEffect.scheduled := None;
     Exn.protect(
@@ -1342,20 +1340,27 @@ module Replay = {
         () => {
           let after = change();
           require(
-            "no proof",
-            Id.Map.is_empty(cell(after).editor.editor.syntax.drawers.proofs),
-          );
-          expect_focus("focus after losing the proof", MainEditor, after);
-          require(
             "restore keyboard focus to the source after drawing",
             switch (FocusEffect.scheduled^) {
             | Some(Editor) => true
             | _ => false
             },
           );
+          after;
         },
       ~finally=() => FocusEffect.scheduled := saved,
     );
+  };
+
+  /* A vanished proof leaves both the selection and the next keystroke
+     in the source, whether it went away in update or in calculate. */
+  let proof_gone = change => {
+    let after = returns_to_source(change);
+    require(
+      "no proof",
+      Id.Map.is_empty(cell(after).editor.editor.syntax.drawers.proofs),
+    );
+    expect_focus("focus after losing the proof", MainEditor, after);
   };
 
   /* Replace the program or change scratchpads with the proof still focused. */
@@ -1729,6 +1734,79 @@ module Replay = {
     let start = calc(~edited=false, two(input, bare("2")));
     (next, next(start, complete()));
   };
+
+  /* Fire the mounted view's handlers, then let the page consume their actions. */
+  let interact = (perform, m, fire) => {
+    let actions = ref([]);
+    let inject = a => Ui_effect.of_thunk(() => actions := [a, ...actions^]);
+    Test_EditSequence.with_fake_dom(() =>
+      fire(Test_EditSequence.page(~inject, m) |> Drawn.H.unsafe_convert_exn)
+    );
+    List.fold(List.rev(actions^), ~init=m, ~f=perform);
+  };
+
+  let click_switch = node =>
+    Drawn.H.select_first_exn(node, ~selector="#dynamics .dyn-glyph")
+    |> Drawn.H.User_actions.click_on;
+
+  let press = (key, ctrl, node) => {
+    module Js = Js_of_ocaml.Js;
+    let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+    let held = b => Js.Unsafe.inject(Js.bool(b));
+    let el =
+      Drawn.H.select_first_exn(
+        node,
+        ~selector=".program-value .live-offside",
+      );
+    /* User_actions.keydown leaves the browser key and code empty. */
+    Drawn.H.trigger(
+      el,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", Js.Unsafe.inject(Js.string(key))),
+        ("code", Js.Unsafe.inject(Js.string(key))),
+        ("ctrlKey", held(ctrl)),
+        ("metaKey", held(false)),
+        ("altKey", held(false)),
+        ("shiftKey", held(false)),
+        ("preventDefault", nothing),
+        ("stopPropagation", nothing),
+      ],
+    );
+    FocusEffect.keep_focus();
+  };
+
+  /* Only the value switch hides the program's drawer. */
+  let value_switch = () =>
+    with_worker((calc, complete, _) => {
+      let (_, ready) = streaming_page(calc, complete, "1");
+      let fire = interact(run(calc, complete));
+      let hidden = fire(ready, click_switch);
+      require(
+        "click hides the value",
+        List.is_empty(
+          Drawn.H.select(
+            Drawn.view(cell(hidden)),
+            ~selector=".program-value",
+          ),
+        ),
+      );
+      let visible = fire(hidden, click_switch);
+      Drawn.check_value("1", cell(visible));
+    });
+
+  /* Leaving a value with the keyboard keeps it on and ready for the next edit. */
+  let leave_value = (key, ctrl, ()) =>
+    with_worker((calc, complete, _) => {
+      let perform = run(calc, complete);
+      let (_, ready) = streaming_page(calc, complete, "1");
+      let left =
+        returns_to_source(() => interact(perform, ready, press(key, ctrl)));
+      require("switch still on", left.current.globals.settings.tail_probe);
+      Drawn.check_value("1", cell(left));
+      let at = perform(left, Test_Undo.edit(Move(End)));
+      Drawn.check_value("12", cell(perform(at, Test_Undo.insert("2"))));
+    });
 
   /* Acknowledging the key cannot blank a probe or a test. */
   let acknowledged = () =>
@@ -2298,5 +2376,22 @@ let tests = (
       "the value drawn under the last line agrees with an unprobed evaluation",
       Fuzz.drawer_programs,
       Drawn.displayed_value,
+    )
+  @ [
+    Alcotest.test_case(
+      "click the value switch twice",
+      `Quick,
+      Replay.value_switch,
     ),
+    Alcotest.test_case(
+      "Escape from 1 keeps the value of 12",
+      `Quick,
+      Replay.leave_value("Escape", false),
+    ),
+    Alcotest.test_case(
+      "Ctrl+Up from 1 keeps the value of 12",
+      `Quick,
+      Replay.leave_value("ArrowUp", true),
+    ),
+  ],
 );
