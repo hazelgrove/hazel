@@ -1602,10 +1602,28 @@ module Mixed = {
     | Unselect
     | AdjustIndent(_, Always)
     | Probe(_) => true
-    | _ when Option.is_some(v.focus) =>
-      let (z, _, _) = active(v);
-      stops(z, a);
-    | _ => false
+    | Move(_)
+    | Select(_)
+    | AdjustIndent(_, AtBoundary)
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Introduce
+    | Format(_)
+    | ToggleLineComment
+    | Structural(_) =>
+      Option.is_some(v.focus)
+      && {
+        let (z, _, _) = active(v);
+        stops(z, a);
+      }
     };
 
   /* Check both addresses after every action, including a refusal. */
