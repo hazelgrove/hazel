@@ -1785,7 +1785,8 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
          | None =>
            QCheck.Test.fail_reportf(
              "nothing says how %s shows in %s",
-             TyVar.show(x),Typ.pretty_print(ty),
+             TyVar.show(x),
+             Typ.pretty_print(ty),
            )
          }
        );

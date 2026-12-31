@@ -118,7 +118,12 @@ type prefix = {
   lookup: Grammar.member_root => meaning,
 };
 let read_in_order:
-  (~recursive: string => meaning=?,list(t), ~f: (Grammar.member_root => meaning, t) => t) => prefix;
+  (
+    ~recursive: string => meaning=?,
+    list(t),
+    ~f: (Grammar.member_root => meaning, t) => t
+  ) =>
+  prefix;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 

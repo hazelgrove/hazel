@@ -25,8 +25,8 @@ type t = {
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
-  /* The scope of the other equations if they are needed before their lines. */
-  peers: option(Ctx.t),
+  /* The scope on this line, including any needed forward references. */
+  peers: Ctx.t,
   /* The scope in which typ is closed, shared by forward declarations. */
   at: Ctx.t,
   /* With the other names still in scope, for the public signature. */
@@ -47,10 +47,10 @@ let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list(list(Typ.t));
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
-/* [ctx] extended with what the declaration's own definition may mention:
+/* The scope of the declaration extended with what its definition may mention,
    the alias, abstract unless the written definition refers to it, and
    the parameters. */
-let bind_in_def: (Ctx.t, t) => Ctx.t;
+let bind_in_def: t => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
@@ -133,4 +133,4 @@ let part:
   Part.t;
 
 type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
-let with_module: (Ctx.t,list(Mod.t),(Ctx.t,reader) => 'a) => 'a;
+let with_module: (Ctx.t, list(Mod.t), (Ctx.t, reader) => 'a) => 'a;

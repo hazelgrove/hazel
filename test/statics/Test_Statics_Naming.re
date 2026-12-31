@@ -1530,7 +1530,9 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
     let t = gen_type(~fuel=2, bind("T", names), rs);
     let within = bind("T", ~types=["T"], names);
     let u = gen_type(~fuel=2, bind("U", within), rs);
-    let (t,u) = below(3,rs) == 0 ? (sprintf("(%s, [U])",t),sprintf("(%s, [T])",u)) : (t,u);
+    let (t, u) =
+      below(3, rs) == 0
+        ? (sprintf("(%s, [U])", t), sprintf("(%s, [T])", u)) : (t, u);
     let f =
       gen_type(
         ~fuel=1,

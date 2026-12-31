@@ -5678,7 +5678,10 @@ let test_path_root_by_namespace =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        ({|type Id(a) = a in type S = { type M = Id(M); let x : M..T } in 1|}, ["TypOnlyItself"]),
+        (
+          {|type Id(a) = a in type S = { type M = Id(M); let x : M..T } in 1|},
+          ["TypOnlyItself"],
+        ),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(

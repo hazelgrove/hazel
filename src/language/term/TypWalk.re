@@ -368,10 +368,10 @@ let free_vars_by =
   let union = (xs, ys) =>
     List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
   let rec of_parts = (ty: t): list('x) =>
-    switch(ty.term) {
+    switch (ty.term) {
     /* The root in M.T denotes a value. The arguments of a family
        and the declarations of a nested signature can depend on types. */
-    | Path(Select(m,_,_)) when dependencies => of_types(path_types(m))
+    | Path(Select(m, _, _)) when dependencies => of_types(path_types(m))
     | _ => of_types(types_only ? types_in(ty) : parts(ty))
     }
   and of_types = (tys: list(t)): list('x) =>
@@ -473,12 +473,16 @@ let free_vars_by =
   }
   and of_items = (items: list(Sig.t)): list('x) => {
     let declarations = Sig.declarations(items);
-    let types = List.concat_map(declarations, ~f=((item, declares)) =>
-      switch (declares) {
-      | Some((label, name)) when Sig.declares_type(item) =>
-        [TyVar.of_written(label), name]
-      | _ => []
-      });
+    let types =
+      List.concat_map(declarations, ~f=((item, declares)) =>
+        switch (declares) {
+        | Some((label, name)) when Sig.declares_type(item) => [
+            TyVar.of_written(label),
+            name,
+          ]
+        | _ => []
+        }
+      );
     List.fold_right(
       declarations,
       ~init=[],
@@ -498,7 +502,8 @@ let free_vars_by =
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            Option.exists(def, ~f=TPat.in_previous_scope(tp)) ? params : types @ params;
+            Option.exists(def, ~f=TPat.in_previous_scope(tp))
+              ? params : types @ params;
           | SigLet(_)
           | SigModule(_)
           | SigHole(_)

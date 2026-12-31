@@ -10,8 +10,8 @@ type t = {
   needs_entries_of_itself: Lazy.t(list(list(Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
-  /* The scope of the other equations if they are needed before their lines. */
-  peers: option(Ctx.t),
+  /* The scope on this line, including any needed forward references. */
+  peers: Ctx.t,
   /* The scope in which typ is closed, shared by forward declarations. */
   at: Ctx.t,
   /* With the other names still in scope, for the public signature. */
@@ -33,19 +33,28 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
-let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t => {
-  let ctx = Option.value(decl.peers, ~default=ctx);
+let bind_in_def = (decl: t): Ctx.t => {
+  let ctx = decl.peers;
   bind_params(
-    decl.previous ? Ctx.at_type_item(ctx,TyVar.written(decl.name)) : switch (decl.meaning) {
-    /* Erasing a bad application can remove the only reference to self.
-       The written callee still needs the alias to explain that error. */
-    | Plain
-        when
-          !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
-      bind(~kind=Abstract, ctx, decl)
-    | Plain
-    | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
-    },
+    decl.previous
+      ? Ctx.at_type_item(ctx, TyVar.written(decl.name))
+      : (
+        switch (decl.meaning) {
+        /* Erasing a bad application can remove the only reference to self.
+           The written callee still needs the alias to explain that error. */
+        | Plain
+            when
+              !
+                List.mem(
+                  Typ.free_vars(decl.def),
+                  decl.name,
+                  ~equal=TyVar.equal,
+                ) =>
+          bind(~kind=Abstract, ctx, decl)
+        | Plain
+        | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
+        }
+      ),
     decl.params,
   );
 };
@@ -261,69 +270,116 @@ type line = {
 let line = ((tp, body)) =>
   TPat.alias_head(tp)
   |> Option.bind(~f=((written, head, params)) =>
-       Ctx.is_base_typ(written) ? None : Some({
-         tp, head, body,
-         name: TyVar.named_at(written, TPat.rep_id(head)),
-         uses: {
-           let bound = List.concat_map(params,~f=TPat.tyvars_of);
-           List.filter(TypWalk.type_dependencies(body),~f=x => !List.mem(bound,x,~equal=TyVar.equal));
-         },
-       })
+       Ctx.is_base_typ(written)
+         ? None
+         : Some({
+             tp,
+             head,
+             body,
+             name: TyVar.named_at(written, TPat.rep_id(head)),
+             uses: {
+               let bound = List.concat_map(params, ~f=TPat.tyvars_of);
+               List.filter(TypWalk.type_dependencies(body), ~f=x =>
+                 !List.mem(bound, x, ~equal=TyVar.equal)
+               );
+             },
+           })
      );
 
 let dependencies = lines => {
-  let add = (names, i, {name, _}: line) =>
+  let add = (names, i, { name, _ }: line) =>
     Ctx.TyVarMap.set(names, ~key=name, ~data=i)
     |> Ctx.TyVarMap.set(~key=TyVar.of_written(TyVar.written(name)), ~data=i);
-  let after = Array.foldi(lines, ~init=Ctx.TyVarMap.empty, ~f=(i,names,_) => {
-    let j = Array.length(lines) - i - 1;
-    add(names,j,lines[j]);
-  });
+  let after =
+    Array.foldi(
+      lines,
+      ~init=Ctx.TyVarMap.empty,
+      ~f=(i, names, _) => {
+        let j = Array.length(lines) - i - 1;
+        add(names, j, lines[j]);
+      },
+    );
   let before = ref(Ctx.TyVarMap.empty);
-  Array.mapi(lines, ~f=(i, item) => {
-    let previous = TPat.in_previous_scope(item.tp,item.body);
-    let local = previous ? before^ : add(before^,i,item);
-    before := add(before^,i,item);
-    List.filter_map(item.uses, ~f=x =>
-      switch (Ctx.TyVarMap.find(local,x)) {
-      | Some(j) => Option.some_if(i != j,j)
-      | None => previous ? None : Ctx.TyVarMap.find(after,x)
-      });
-  });
+  Array.mapi(
+    lines,
+    ~f=(i, item) => {
+      let previous = TPat.in_previous_scope(item.tp, item.body);
+      let local = previous ? before^ : add(before^, i, item);
+      before := add(before^, i, item);
+      List.filter_map(item.uses, ~f=x =>
+        switch (Ctx.TyVarMap.find(local, x)) {
+        | Some(j) => Option.some_if(i != j, j)
+        | None => previous ? None : Ctx.TyVarMap.find(after, x)
+        }
+      );
+    },
+  );
 };
 
 /* Give each type a projection of the same closed signature. Part already
    gives sibling references lazy definitions, including at new arguments.
    Use private labels when two equations bind the same name. */
-let together = (ctx, decls: list(t)) => {
+let group_signature = (decls: list(t)) => {
   let labels = List.map(decls, ~f=d => TyVar.written(d.name));
-  let labels = List.contains_dup(labels, ~compare=String.compare)
-    ? List.mapi(labels, ~f=(i, _) => "T" ++ Int.to_string(i)) : labels;
-  let siblings = List.fold2_exn(decls,labels,~init=Ctx.TyVarMap.empty,~f=(acc,d,label) =>
-    Ctx.TyVarMap.set(acc,~key=d.name,~data=Grammar.TypeRoot(label)));
+  let labels =
+    List.contains_dup(labels, ~compare=String.compare)
+      ? List.mapi(labels, ~f=(i, _) => "T" ++ Int.to_string(i)) : labels;
+  let siblings =
+    List.fold2_exn(
+      decls, labels, ~init=Ctx.TyVarMap.empty, ~f=(acc, d, label) =>
+      Ctx.TyVarMap.set(acc, ~key=d.name, ~data=Grammar.TypeRoot(label))
+    );
   let refer = Typ.to_member_refs(~siblings);
-  let items = List.map2_exn(decls,labels,~f=(d,label) =>
-    Sig.type_item(~id=TPat.rep_id(d.binder),label,refer(d.typ)));
-  let items = List.sort(items,~compare=(a,b) =>
-    String.compare(fst(Option.value_exn(Sig.declared_by(a))),fst(Option.value_exn(Sig.declared_by(b)))));
-  let signature = Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+  let items =
+    List.zip_exn(labels, decls)
+    |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b))
+    |> List.map(~f=((label, d)) =>
+         Sig.type_item(~id=TPat.rep_id(d.binder), label, refer(d.typ))
+       );
+  (labels, Typ.temp(Sig(Closed(ClosedSig.of_items(items)))));
+};
+
+/* A head cycle belongs to the definitions on the cycle. The same
+   Part can be reached from several labels, so report it just once. */
+let together = (ctx, decls) => {
+  let (labels, signature) = group_signature(decls);
   let scope = Definition.scope(ctx);
   let seen = Hash_set.create((module Int));
-  let nonrec_line = List.find(decls,~f=d => d.previous);
-  List.map2_exn(decls,labels,~f=(d,label) => {
-    let typ = Typ.temp(ProdProjection(signature,Label.temp(Label(label))));
-    let cycle = Definition.head_circle(scope, Definition.of_typ(scope,typ));
-    let circle = switch (nonrec_line) {
-    | Some(first) => phys_equal(first,d)
-    | None =>
-      let fresh = !List.is_empty(cycle) && !List.exists(cycle,~f=(p:Part.t) => Hash_set.mem(seen,p.id));
-      List.iter(cycle,~f=(p:Part.t) => Hash_set.add(seen,p.id));
-      fresh;
-    };
-    let typ = Option.is_some(nonrec_line) || !List.is_empty(cycle)
-      ? Typ.type_function(d.params,Typ.temp(Unknown(Internal))) : typ;
-    {...d,typ,inside:typ,circle,equation: Option.is_some(nonrec_line) || !List.is_empty(cycle) ? typ : d.equation};
-  });
+  let nonrec_line = List.find(decls, ~f=d => d.previous);
+  List.map2_exn(
+    decls,
+    labels,
+    ~f=(d, label) => {
+      let typ =
+        Typ.temp(ProdProjection(signature, Label.temp(Label(label))));
+      let bad = circle => {
+        let typ = Typ.type_function(d.params, Typ.temp(Unknown(Internal)));
+        {
+          ...d,
+          typ,
+          inside: typ,
+          equation: typ,
+          circle,
+        };
+      };
+      switch (nonrec_line) {
+      | Some(first) => bad(phys_equal(first, d))
+      | None =>
+        switch (Definition.head_circle(scope, Definition.of_typ(scope, typ))) {
+        | [] => {
+            ...d,
+            typ,
+            inside: typ,
+          }
+        | cycle =>
+          let marked =
+            List.exists(cycle, ~f=(p: Part.t) => Hash_set.mem(seen, p.id));
+          List.iter(cycle, ~f=(p: Part.t) => Hash_set.add(seen, p.id));
+          bad(!marked);
+        }
+      };
+    },
+  );
 };
 
 type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
@@ -331,88 +387,130 @@ type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
 /* Read a dependency at most once, when a line first asks for it. Already
    bound declarations stay in the ordinary scope, including any recovery
    from the signature that the module is checked against. */
-let reader = (~read:reader, ~prepare, lines, deps, ~paths, ~record): reader => {
+let reader = (~read: reader, ~prepare, lines, deps, ~paths, ~record): reader => {
   let count = Array.length(lines);
-  let done_ = Array.create(~len=count,None);
-  let by_site = Array.foldi(lines,~init=Ctx.TyVarMap.empty,~f=(i,m,l) =>
-    Ctx.TyVarMap.set(m,~key=l.name,~data=i));
-  let resolve = (ctx,i) => {
-    let next = i => {
-      let through = List.concat_map(paths[i],~f=(v:Ctx.var_entry) =>
-        List.filter_map(Typ.free_vars(v.typ),~f=Ctx.TyVarMap.find(by_site)));
-      List.filter(deps[i] @ through,~f=j =>
-      Option.is_none(Ctx.lookup_tvar(ctx,lines[j].name)));
-    };
-    let at = i => List.fold(paths[i],~init=ctx,~f=(ctx,v:Ctx.var_entry) =>
-      Option.is_some(Ctx.lookup_var_named(ctx,v.name)) ? ctx : Ctx.extend(ctx,VarEntry(v)));
-    let peers = i => List.fold(next(i),~init=at(i),~f=(ctx,j) =>
+  let done_ = Array.create(~len=count, None);
+  let by_site =
+    Array.foldi(lines, ~init=Ctx.TyVarMap.empty, ~f=(i, m, l) =>
+      Ctx.TyVarMap.set(m, ~key=l.name, ~data=i)
+    );
+  let next = (ctx, i) => {
+    let through =
+      List.concat_map(paths[i], ~f=(v: Ctx.var_entry) =>
+        List.filter_map(Typ.free_vars(v.typ), ~f=Ctx.TyVarMap.find(by_site))
+      );
+    List.filter(deps[i] @ through, ~f=j =>
+      Option.is_none(Ctx.lookup_tvar(ctx, lines[j].name))
+    );
+  };
+  let at = (ctx, i) =>
+    List.fold(paths[i], ~init=ctx, ~f=(ctx, v: Ctx.var_entry) =>
+      Option.is_some(Ctx.lookup_var_named(ctx, v.name))
+        ? ctx : Ctx.extend(ctx, VarEntry(v))
+    );
+  let peers = (ctx, i) =>
+    List.fold(next(ctx, i), ~init=at(ctx, i), ~f=(ctx, j) =>
       switch (done_[j]) {
-      | Some(d) => bind(ctx,d)
-      | None => Typ.bind_named(ctx,~name=lines[j].name,~typ_kind=Unknown,lines[j].head,Abstract)
-      });
+      | Some(d) => bind(ctx, d)
+      | None =>
+        Typ.bind_named(
+          ctx,
+          ~name=lines[j].name,
+          ~typ_kind=Unknown,
+          lines[j].head,
+          Abstract,
+        )
+      }
+    );
+  /* References outside this component are ready. Those in the
+     component stay abstract until all its equations have been read. */
+  let finish = (ctx, group) => {
     let one = i => {
-      let {tp,body,_} = lines[i];
-      let inner = peers(i);
-      let d = Option.value_exn(read(inner,tp,body));
-      let keep = name => Option.exists(Ctx.TyVarMap.find(by_site,name), ~f=j => Option.is_none(done_[j]));
-      let typ = phys_equal(inner,ctx) ? d.typ : Typ.leave_scope(~keep,~inner,~outer=ctx,()).typ(d.typ);
-      {...d, typ,at:ctx};
+      let { tp, body, _ } = lines[i];
+      let inner = peers(ctx, i);
+      let d = Option.value_exn(read(inner, tp, body));
+      let keep = name =>
+        Option.exists(Ctx.TyVarMap.find(by_site, name), ~f=j =>
+          Option.is_none(done_[j])
+        );
+      let typ =
+        phys_equal(inner, ctx)
+          ? d.typ : Typ.leave_scope(~keep, ~inner, ~outer=ctx, ()).typ(d.typ);
+      {
+        ...d,
+        typ,
+        at: ctx,
+      };
     };
-    let finish = group => {
-      let ds = List.map(group,~f=one);
-      let ds = List.length(ds) > 1 ? together(ctx,ds) : ds;
-      List.iter2_exn(group,ds,~f=(j,d) => done_[j]=Some(d));
-    };
+    let ds = List.map(group, ~f=one);
+    let ds = List.length(ds) > 1 ? together(ctx, ds) : ds;
+    List.iter2_exn(group, ds, ~f=(j, d) => done_[j] = Some(d));
+  };
+  let resolve = (ctx, i) => {
     if (Option.is_none(done_[i])) {
-      Question.groups([i],~next=j => Option.is_some(done_[j]) ? [] : next(j))
-      |> List.iter(~f=group => if (Option.is_none(done_[List.hd_exn(group)])) {finish(group);});
+      Question.groups([i], ~next=j =>
+        List.filter(next(ctx, j), ~f=k => Option.is_none(done_[k]))
+      )
+      |> List.iter(~f=finish(ctx));
     };
     let d = Option.value_exn(done_[i]);
     let earlier = d.at;
-    if (!phys_equal(ctx,earlier) && TypWalk.has_module_path(lines[i].body)) {
-      List.iter(Typ.free_vars(lines[i].body),~f=x =>
-        Option.iter(Ctx.lookup_var(ctx,TyVar.written(x)),~f=v =>
-          if (Option.is_none(Ctx.lookup_var_named(earlier,v.name))) {record(i,v);}
-        ));
+    if (!phys_equal(ctx, earlier) && TypWalk.has_module_path(lines[i].body)) {
+      List.iter(Typ.free_vars(lines[i].body), ~f=x =>
+        Option.iter(Ctx.lookup_var(ctx, TyVar.written(x)), ~f=v =>
+          if (Option.is_none(Ctx.lookup_var_named(earlier, v.name))) {
+            record(i, v);
+          }
+        )
+      );
     };
     /* By this line all preceding values are in scope as well. */
-    let here = prepare(peers(i),lines[i].tp,lines[i].body);
-    Some({...d,peers:Some(here)});
+    let here = prepare(peers(ctx, i), lines[i].tp, lines[i].body);
+    Some({
+      ...d,
+      peers: here,
+    });
   };
-  (ctx,tp,def) => switch (TPat.alias_head(tp)) {
-  | Some((x,head,_)) =>
-    switch (Ctx.TyVarMap.find(by_site,TyVar.named_at(x,TPat.rep_id(head)))) {
-    | Some(i) => resolve(ctx,i)
-    | None => read(ctx,tp,def)
-    }
-  | None => read(ctx,tp,def)
-  };
+  (ctx, tp, def) =>
+    switch (TPat.alias_head(tp)) {
+    | Some((x, head, _)) =>
+      switch (
+        Ctx.TyVarMap.find(by_site, TyVar.named_at(x, TPat.rep_id(head)))
+      ) {
+      | Some(i) => resolve(ctx, i)
+      | None => read(ctx, tp, def)
+      }
+    | None => read(ctx, tp, def)
+    };
 };
 
 /* Only a forward reference across a value used as a path can need a
    second pass. Its binding comes from checking the actual value. */
-let with_lines = (~read, ~prepare=(ctx,_,_) => ctx,ctx, defs, f) => {
-  let read = (ctx,tp,def) => {
-    let inner = prepare(ctx,tp,def);
-    read(inner,tp,def)
-    |> Option.map(~f=d => phys_equal(ctx,inner) ? d : {...d,peers:Some(inner)});
-  };
-  let lines = Array.of_list(List.filter_map(defs,~f=line));
-  let ctx = Ctx.with_type_items(ctx,Array.to_list(lines) |> List.map(~f=l => TyVar.written(l.name)));
+let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
+  let read = (ctx, tp, def) => read(prepare(ctx, tp, def), tp, def);
+  let lines = Array.of_list(List.filter_map(defs, ~f=line));
+  let ctx =
+    Ctx.with_type_items(
+      ctx,
+      Array.to_list(lines) |> List.map(~f=l => TyVar.written(l.name)),
+    );
   let deps = dependencies(lines);
-  if (!Array.existsi(deps,~f=(i,js) => List.exists(js,~f=j => j>i))) {
-    f(ctx,read);
+  if (!Array.existsi(deps, ~f=(i, js) => List.exists(js, ~f=j => j > i))) {
+    f(ctx, read);
   } else {
-    let paths = Array.create(~len=Array.length(lines),[]);
+    let paths = Array.create(~len=Array.length(lines), []);
     let rec pass = () => {
       let changed = ref(false);
-      let record = (i,v:Ctx.var_entry) => {
-        if (!List.exists(paths[i],~f=(p:Ctx.var_entry) => TyVar.equal(p.name,v.name))) {
-          paths[i] = [v,...paths[i]];
+      let record = (i, v: Ctx.var_entry) =>
+        if (!
+              List.exists(paths[i], ~f=(p: Ctx.var_entry) =>
+                TyVar.equal(p.name, v.name)
+              )) {
+          paths[i] = [v, ...paths[i]];
           changed := true;
         };
-      };
-      let result = f(ctx,reader(~read,~prepare,lines,deps,~paths,~record));
+      let result =
+        f(ctx, reader(~read, ~prepare, lines, deps, ~paths, ~record));
       changed^ ? pass() : result;
     };
     pass();
@@ -438,7 +536,7 @@ let rec resolve_in =
            head,
            Abstract,
          );
-       let previous = TPat.in_previous_scope(tpat,def);
+       let previous = TPat.in_previous_scope(tpat, def);
        let (ctx_def, rev_params) =
          List.fold_left(
            params,
@@ -470,7 +568,9 @@ let rec resolve_in =
            ~bind=
              typ_kind =>
                bind_params(
-                 previous ? ctx : Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
+                 previous
+                   ? ctx
+                   : Typ.bind_named(ctx, ~name, ~typ_kind, binder, Abstract),
                  params,
                ),
            ~read=ctx => close_in(~scope, ~own=[name, ...own], ctx, def),
@@ -491,11 +591,12 @@ let rec resolve_in =
        let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
-         peers: None,at:ctx,
-         equation:typ,
+         peers: ctx,
+         at: ctx,
+         equation: typ,
          circle: false,
          previous,
-         reexport: TPat.reexports(tpat,def),
+         reexport: TPat.reexports(tpat, def),
          name,
          binder,
          params,
@@ -584,39 +685,59 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
       ty,
     );
   }
-/* Each item is read where the members before it are bound, as the program's
-   declarations are, and what it makes of their names is then made references to
-   them by where they are ([refer]). */
+/* All the type names have sites by now. They become sibling references
+   when the definition is put in the signature, including forward uses. */
 and sig_item_scopes_in =
     (~scope, ~own, ~known=?, ctx: Ctx.t, items: list(Sig.t))
     : list(sig_item_scope) => {
   let declarations = Sig.declarations(items);
-  let defs = List.filter_map(declarations, ~f=((item,declares)) =>
-    switch(item.term,declares) {
-    | (SigType(tp,Some(def)),Some(_)) => Some((tp,def))
-    | _ => None
-    });
-  let types = List.fold(declarations, ~init=Ctx.TyVarMap.empty,~f=(types,(item,declares)) =>
-    switch (declares) {
-    | Some((label,name)) when Sig.declares_type(item) => Ctx.TyVarMap.set(types,~key=name,~data=Grammar.TypeRoot(label))
-    | _ => types
-    });
+  let defs =
+    List.filter_map(declarations, ~f=((item, declares)) =>
+      switch (item.term, declares) {
+      | (SigType(tp, Some(def)), Some(_)) => Some((tp, def))
+      | _ => None
+      }
+    );
+  let types =
+    List.fold(
+      declarations, ~init=Ctx.TyVarMap.empty, ~f=(types, (item, declares)) =>
+      switch (declares) {
+      | Some((label, name)) when Sig.declares_type(item) =>
+        Ctx.TyVarMap.set(types, ~key=name, ~data=Grammar.TypeRoot(label))
+      | _ => types
+      }
+    );
   /* Abstract members have no equation for the group reader. Their
      binding site and kind are already fixed by the signature. */
-  let abstract = List.fold(declarations,~init=Ctx.TyVarMap.empty,~f=(m,(item,declares)) =>
-    switch (item.term,declares) {
-    | (SigType(_,None),Some((_,x))) when !Ctx.is_base_typ(x) =>
-      Ctx.TyVarMap.set(m,~key=x,~data=item)
-    | _ => m
-    });
-  let prepare = (ctx,tp,def) =>
-    TPat.in_previous_scope(tp,def) || Ctx.TyVarMap.is_empty(abstract) ? ctx :
-      List.fold(Typ.free_vars(def),~init=ctx,~f=(ctx,x) =>
-        switch (Ctx.TyVarMap.find(abstract,x)) {
-        | Some(item) when Option.is_none(Ctx.lookup_tvar(ctx,x)) => Typ.bind_sig_item(ctx,item)
-        | _ => ctx
-        });
-  with_lines(~read=resolve_in(~scope,~own), ~prepare,ctx,defs,(ctx,resolve) =>
+  let abstract =
+    List.fold(
+      declarations, ~init=Ctx.TyVarMap.empty, ~f=(m, (item, declares)) =>
+      switch (item.term, declares) {
+      | (SigType(_, None), Some((_, x))) when !Ctx.is_base_typ(x) =>
+        Ctx.TyVarMap.set(m, ~key=x, ~data=item)
+      | _ => m
+      }
+    );
+  let prepare = (ctx, tp, def) =>
+    TPat.in_previous_scope(tp, def) || Ctx.TyVarMap.is_empty(abstract)
+      ? ctx
+      : List.fold(Typ.free_vars(def), ~init=ctx, ~f=(ctx, x) =>
+          switch (Ctx.TyVarMap.find(abstract, x)) {
+          | Some(item) when Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
+            Typ.bind_sig_item(ctx, item)
+          | _ => ctx
+          }
+        );
+  with_lines(
+    ~read=resolve_in(~scope, ~own),
+    ~prepare,
+    ctx,
+    defs,
+    read_signature(~scope, ~own, ~known?, ~types, ~declarations),
+  );
+}
+and read_signature =
+    (~scope, ~own, ~known=?, ~types, ~declarations, ctx, resolve: reader) =>
   List.folding_map(
     declarations,
     ~init=(ctx, types),
@@ -746,8 +867,7 @@ and sig_item_scopes_in =
       | MultiHole(_) => value()
       };
     },
-  ));
-};
+  );
 
 let resolve = (ctx, tp, def) =>
   resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
@@ -768,18 +888,25 @@ let part = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Part.t =>
   Part.of_typ(read(~any_kind?, ~known?, ctx, ty));
 
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  decl.reexport ? ctx : switch (
-    ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
-  ) {
-  | Some((param_groups, ctrs)) =>
-    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
-  | None => ctx
-  };
+  decl.reexport
+    ? ctx
+    : (
+      switch (
+        ConstructorStaticsHelpers.constructors(~disputed=false, ctx, decl.typ)
+      ) {
+      | Some((param_groups, ctrs)) =>
+        Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
+      | None => ctx
+      }
+    );
 
-let with_module = (ctx,items,f) => {
-  let defs = List.filter_map(items,~f=(item: Mod.t) => switch(item.term) {
-  | ModType(tp,def) => Some((tp,def))
-  | _ => None
-  });
-  with_lines(~read=resolve,ctx,defs,f);
+let with_module = (ctx, items, f) => {
+  let defs =
+    List.filter_map(items, ~f=(item: Mod.t) =>
+      switch (item.term) {
+      | ModType(tp, def) => Some((tp, def))
+      | _ => None
+      }
+    );
+  with_lines(~read=resolve, ctx, defs, f);
 };

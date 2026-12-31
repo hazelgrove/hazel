@@ -1476,7 +1476,7 @@ let module_depth = {
         /* A type projected from a signature is a folded name. Its
            receiver's values never cross this boundary and can name
            the same type again through a recursive declaration. */
-        | ProdProjection({term:Sig(Closed(_)),_},_) => 0
+        | ProdProjection({ term: Sig(Closed(_)), _ }, _) => 0
         | Sig(s) =>
           (argument || Typ.is_any_module(ty) ? 0 : 1)
           + deepest(

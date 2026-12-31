@@ -523,6 +523,24 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+let linked_types = (representation, value) => {
+  /* Read the same value through mutually recursive type members.
+     The signature deliberately reverses their order. */
+  let element = "type T = " ++ representation ++ "; ";
+  let link = "type Link = (item=T, more=Links); ";
+  let links = "type Links = [Link]; ";
+  (
+    "{ " ++ links ++ link ++ element ++ "let a : T }",
+    "{ "
+    ++ element
+    ++ link
+    ++ links
+    ++ "let a = ((item=("
+    ++ value
+    ++ "), more=[]) : Link).item }",
+  );
+};
+
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
   let written = t => written(scope, t, st);
@@ -1533,21 +1551,7 @@ and gen_module_definition = (scope, fuel, st) => {
     let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
     let (signature, body) =
       if (scope.options.module_types && percent(35, st)) {
-        /* Read the same value through mutually recursive type members.
-           The signature deliberately reverses their order. */
-        let element = "type T = " ++ show(t) ++ "; ";
-        let link = "type Link = (item=T, more=Links); ";
-        let links = "type Links = [Link]; ";
-        (
-          "{ " ++ links ++ link ++ element ++ "let a : T }",
-          "{ "
-          ++ element
-          ++ link
-          ++ links
-          ++ "let a = ((item=("
-          ++ value
-          ++ "), more=[]) : Link).item }",
-        );
+        linked_types(show(t), value);
       } else {
         (
           "{ type T = " ++ show(t) ++ "; let a : T }",
@@ -2764,6 +2768,20 @@ module SignaturePrograms = {
       ),
       ("recursive signature, second seal", reseal(three)),
       ("recursive signature, sharing", share(three)),
+      (
+        "a value read through mutually recursive type members",
+        {
+          let (signature, impl) = linked_types(rep, x);
+          accept(
+            fmt(
+              "module A : %s = %s in let z : A.T = A.a in %s",
+              signature,
+              impl,
+              read,
+            ),
+          );
+        },
+      ),
       (
         "sum through a recursive submodule",
         accept(

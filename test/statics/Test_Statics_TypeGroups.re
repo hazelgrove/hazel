@@ -32,7 +32,9 @@ let check = (source, expected) => {
       | Var("witness") => true
       | _ => false,
     );
-  let ty = Typ.leave_scope(~inner=ctx,~outer=Ctx.empty,()).typ(elab_syn_ty) |> Typ.normalize(Ctx.empty);
+  let ty =
+    Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, ()).typ(elab_syn_ty)
+    |> Typ.normalize(Ctx.empty);
   if (Typ.has_unknown(ty)) {
     QCheck.Test.fail_reportf(
       "unknown in %s\n%s",
@@ -154,28 +156,45 @@ let spellings = ({ order, family, grow, start, use }) => {
   ];
 };
 
+/* The type at the use is the same in both directions, even on paths
+   the value never visits. */
+let same_type = (source, first, other) =>
+  Typ.equal_up_to_aliases(Ctx.empty, first, other)
+  && Typ.equal_up_to_aliases(Ctx.empty, other, first)
+  || QCheck.Test.fail_reportf(
+       "different types at witness\n%s\n%s\n%s",
+       Typ.pretty_print(first),
+       Typ.pretty_print(other),
+       source,
+     );
+
+/* The payload and coverage errors are the same for each spelling. */
+let same_marks = (source, marks, found) =>
+  List.equal(equal_mark, marks, found)
+  || QCheck.Test.fail_reportf("different diagnostics\n%s", source);
+
+/* Every unmarked client evaluates to 1. */
+let right_value = (source, expected, result) =>
+  Option.equal(
+    String.equal,
+    result,
+    Option.some_if(List.is_empty(expected), "1"),
+  )
+  || QCheck.Test.fail_reportf("wrong result for %s", source);
+
 let same_observation = (programs, expected) => {
-  let (first, marks, result) = check(List.hd_exn(programs), expected);
-  if (List.is_empty(expected)
-      && !Option.equal(String.equal, result, Some("1"))) {
-    QCheck.Test.fail_report("the expected result is 1");
-  };
-  List.for_all(
-    List.tl_exn(programs),
-    ~f=source => {
-      let (other, found, value) = check(source, expected);
-      Typ.equal_up_to_aliases(Ctx.empty, first, other)
-      && Typ.equal_up_to_aliases(Ctx.empty, other, first)
-      && List.equal(equal_mark, marks, found)
-      && Option.equal(String.equal, result, value)
-      || QCheck.Test.fail_reportf(
-           "different type, marks or value\n%s\n%s\n%s",
-           Typ.pretty_print(first),
-           Typ.pretty_print(other),
-           source,
-         );
-    },
-  );
+  let source = List.hd_exn(programs);
+  let (first, marks, result) = check(source, expected);
+  right_value(source, expected, result)
+  && List.for_all(
+       List.tl_exn(programs),
+       ~f=source => {
+         let (other, found, value) = check(source, expected);
+         same_type(source, first, other)
+         && same_marks(source, marks, found)
+         && right_value(source, expected, value);
+       },
+     );
 };
 
 let same = ({ use, _ } as sample) => {
@@ -869,7 +888,9 @@ let tests = (
     Test_Statics_Modules.single_mark_test(
       "A forward alias of a hidden type is still abstract",
       "fun (m : {type A = T; type T; let x : A}) -> (m.x : Bool)",
-      fun | ExpectationMismatch(_) => true | _ => false,
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
     ),
     Test_Statics_Modules.no_marks_test(
       "A recursive equation can refer to a later abstract type",

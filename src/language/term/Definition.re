@@ -2012,7 +2012,7 @@ let circle = (s, v) => {
     /* An entry is taken by no other form. */
     | _ => []
     };
-  List.concat_map(head_circle(s,v), ~f=taken);
+  List.concat_map(head_circle(s, v), ~f=taken);
 };
 
 let is_unknown_applied = (s, v): bool => {

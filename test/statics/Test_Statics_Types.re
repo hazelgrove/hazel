@@ -973,9 +973,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       ),
     ),
     test_case(
-      "A missing re-export is an error and does not loop (#1621)",
-      `Quick,
-      () =>
+      "A missing re-export is an error and does not loop (#1621)", `Quick, () =>
       annotated_tree_test(
         ~source="type y = y in type ? = y in ?",
         "Marks and warnings",
@@ -983,7 +981,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         FIError.Exp.(
           ty_alias(
             FIError.TPat.var("y"),
-            FIError.Typ.var(~ann=Some(Marks([TypFreeTypeVariable("y")])), "y"),
+            FIError.Typ.var(
+              ~ann=Some(Marks([TypFreeTypeVariable("y")])),
+              "y",
+            ),
             ty_alias(
               FIError.TPat.empty_hole(),
               FIError.Typ.var("y"),
@@ -1006,7 +1007,11 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           FIError.Exp.(
             ty_alias(
               FIError.TPat.var("T"),
-              FIError.Typ.rec_(~ann=only_itself("t"),FIError.TPat.var("t"),FIError.Typ.var("t")),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
+              ),
               let_(
                 FIError.Pat.(asc(var("a"), FIError.Typ.var("T"))),
                 int(1),
@@ -1044,7 +1049,11 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           FIError.Exp.(
             ty_alias(
               FIError.TPat.var("T"),
-              FIError.Typ.rec_(~ann=only_itself("t"),FIError.TPat.var("t"),FIError.Typ.var("t")),
+              FIError.Typ.rec_(
+                ~ann=only_itself("t"),
+                FIError.TPat.var("t"),
+                FIError.Typ.var("t"),
+              ),
               fn(
                 FIError.Pat.(parens(asc(var("x"), FIError.Typ.var("T")))),
                 parens(

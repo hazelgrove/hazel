@@ -135,7 +135,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_name(name_in_pat(p))
   | SigModule(mp) => read_name(name_in_mpat(mp))
-  | SigType({term: Nonrec({term: Var(name),_}),_},Some(ty))
+  | SigType({ term: Nonrec({ term: Var(name), _ }), _ }, Some(ty))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -633,12 +633,15 @@ let read_in_order = (~recursive=_ => Missing, items, ~f) => {
       items,
       ~f=(pos, item) => {
         let reading = ref(false);
-        let result = lazy({
-          reading := true;
-          let item = f(read(pos),item);
-          reading := false;
-          item;
-        });
+        let result =
+          lazy(
+            {
+              reading := true;
+              let item = f(read(pos), item);
+              reading := false;
+              item;
+            }
+          );
         Option.iter(
           member_of_item(item),
           ~f=m => {

@@ -616,34 +616,60 @@ and closed_items =
   let opened = Typ.of_member_refs(~siblings);
   let closed = Typ.to_member_refs(~siblings);
   let extend = (scope, declared, typ) =>
-    switch (declared,typ) {
-    | (Some({name,_} as d),Some(typ)) =>
-      new_scope(~around=(scope,[name]),bind(scope.ctx,d,typ))
-    | (Some({name,root:TypeRoot(_),_} as d),None) =>
-      new_scope(~around=(scope,[name]),bind_type(~kind=Abstract,scope.ctx,d))
+    switch (declared, typ) {
+    | (Some({ name, _ } as d), Some(typ)) =>
+      new_scope(~around=(scope, [name]), bind(scope.ctx, d, typ))
+    | (Some({ name, root: TypeRoot(_), _ } as d), None) =>
+      new_scope(
+        ~around=(scope, [name]),
+        bind_type(~kind=Abstract, scope.ctx, d),
+      )
     | _ => scope
     };
   /* Values and equations naming an outer homonym use just the preceding
      scope. A later sibling can be printed by name only in a type equation. */
   List.folding_map(
     items,
-    ~init=(new_scope(~around=(scope,names),ctx),scope),
-    ~f=((inside,before), (item,declared)) => {
-      let item = Sig.map_typ(opened,item);
+    ~init=(new_scope(~around=(scope, names), ctx), scope),
+    ~f=((inside, before), (item, declared)) => {
+      let item = Sig.map_typ(opened, item);
       let typ = Sig.typ_of_item(item);
-      let at = switch (item.term) {
-      | SigType(_,Some(ty)) when List.exists(Typ.mentioned_vars(ty),~f=x =>
-          Ctx.TyVarMap.mem(siblings,x) && !Typ.is_bound(before.ctx,x)) => inside
-      | _ => before
-      };
-      let shown = Sig.map_typ(ty => closed(called(~written_out,~definitions,at,ty)),item);
-      let shown:Sig.t = switch (shown.term) {
-      | SigType(tp,Some(ty)) when !TPat.in_previous_scope(tp,ty) && List.exists(Typ.free_vars(~types_only=true,ty),~f=x =>
-        List.exists(all,~f=({root,_}) => Grammar.equal_member_root(root,TypeRoot(TyVar.written(x))))) =>
-          {...shown,term:SigType(TPat.temp(Nonrec(tp)),Some(ty))}
-      | _ => shown
-      };
-      ((extend(inside,declared,typ),extend(before,declared,typ)),shown);
+      let at =
+        switch (item.term) {
+        | SigType(_, Some(ty))
+            when
+              List.exists(Typ.mentioned_vars(ty), ~f=x =>
+                Ctx.TyVarMap.mem(siblings, x) && !Typ.is_bound(before.ctx, x)
+              ) => inside
+        | _ => before
+        };
+      let shown =
+        Sig.map_typ(
+          ty => closed(called(~written_out, ~definitions, at, ty)),
+          item,
+        );
+      let shown: Sig.t =
+        switch (shown.term) {
+        | SigType(tp, Some(ty))
+            when
+              !TPat.in_previous_scope(tp, ty)
+              && List.exists(Typ.free_vars(~types_only=true, ty), ~f=x =>
+                   List.exists(all, ~f=({ root, _ }) =>
+                     Grammar.equal_member_root(
+                       root,
+                       TypeRoot(TyVar.written(x)),
+                     )
+                   )
+                 ) => {
+            ...shown,
+            term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
+          }
+        | _ => shown
+        };
+      (
+        (extend(inside, declared, typ), extend(before, declared, typ)),
+        shown,
+      );
     },
   )
   |> ClosedSig.of_items;

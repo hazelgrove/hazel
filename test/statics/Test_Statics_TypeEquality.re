@@ -219,7 +219,8 @@ let print_defs_for = (~group=false, defs, tys: list(typ)): string => {
       ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
       : ""
   )
-  ++ (group ? "{ " : "") ++ String.concat(List.mapi(defs, ~f=def));
+  ++ (group ? "{ " : "")
+  ++ String.concat(List.mapi(defs, ~f=def));
 };
 
 let source = (~group=false, { defs, left, right }) =>
@@ -700,11 +701,18 @@ let one_family = (rs): case => {
    are drawn by the usual type generator. */
 let mutually_recursive = rs => {
   let side = j => {
-    let entry = typ(~params=1,~arities=[],1,rs);
-    {arity:1, body:record(entry,Use(j,[Param(0)]))};
+    let entry = typ(~params=1, ~arities=[], 1, rs);
+    {
+      arity: 1,
+      body: record(entry, Use(j, [Param(0)])),
+    };
   };
-  let defs = [side(1),side(0)];
-  {defs,left:use(defs,0,rs),right:use(defs,below(2,rs),rs)};
+  let defs = [side(1), side(0)];
+  {
+    defs,
+    left: use(defs, 0, rs),
+    right: use(defs, below(2, rs), rs),
+  };
 };
 
 /* A bare `?` in a tuple leaves the label open. Wrapping it, even in
@@ -1083,10 +1091,10 @@ let two_with_entries = (rs): case => {
   below(2, rs) == 0 ? case : case_written_through(case, rs);
 };
 
-let show_case = (~group=false,c) =>
+let show_case = (~group=false, c) =>
   Printf.sprintf(
     "%s\nreference: %s",
-    source(~group,c),
+    source(~group, c),
     switch (reference(c)) {
     | Differ => "differ"
     | Same => "same"
@@ -1154,18 +1162,26 @@ type made =
    [always]: they are of one definition, or of two that are written alike, so statics
    needs no limit, and finds what the reference does even where that gave up. */
 let agrees =
-    (~group=false, ~speed_level=`Quick, ~count=8, ~made=Any_two, ~always=false, name, gen) => {
+    (
+      ~group=false,
+      ~speed_level=`Quick,
+      ~count=8,
+      ~made=Any_two,
+      ~always=false,
+      name,
+      gen,
+    ) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   comparison(
     ~speed_level,
     ~count,
     name,
-    QCheck.make(gen, ~print=c => show_case(~group,c)),
+    QCheck.make(gen, ~print=c => show_case(~group, c)),
     {
       let is_meet = is_meet(~limit);
       case => {
-        let (ctx, left, right) = pair_of(source(~group,case));
+        let (ctx, left, right) = pair_of(source(~group, case));
         let there = Typ.meet(ctx, left, right);
         let back = Typ.meet(ctx, right, left);
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
@@ -2460,8 +2476,19 @@ let tests = {
     compared(name, defs, left, right, expected),
   ];
   let comparisons = [
-    agrees(~group=true,~count=6,"mutual type members agree with unrolling",mutually_recursive),
-    agrees(~group=true,~speed_level=`Slow,~count=200,"mutual type members agree with unrolling, more",mutually_recursive),
+    agrees(
+      ~group=true,
+      ~count=6,
+      "mutual type members agree with unrolling",
+      mutually_recursive,
+    ),
+    agrees(
+      ~group=true,
+      ~speed_level=`Slow,
+      ~count=200,
+      "mutual type members agree with unrolling, more",
+      mutually_recursive,
+    ),
     agrees(
       ~always=true,
       ~count=15,

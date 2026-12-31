@@ -1964,7 +1964,9 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   let rec go = (tp: TPat.t): (Ctx.t, TPat.t) => {
     let (term, rewrap) = IdTagged.unwrap(tp);
     switch (term) {
-    | Nonrec(inner) => let (ctx, inner) = go(inner); (ctx, (Nonrec(inner): TPat.term) |> rewrap);
+    | Nonrec(inner) =>
+      let (ctx, inner) = go(inner);
+      (ctx, (Nonrec(inner): TPat.term) |> rewrap);
     | Parens(inner) =>
       let (ctx, inner) = go(inner);
       (ctx, (Parens(inner): TPat.term) |> rewrap);
@@ -2840,18 +2842,20 @@ let occurrences_among =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
-      let all = List.fold(Sig.items(s),~init=ctx,~f=(ctx,item) =>
-        switch (item.term) {
-        | SigType(tp,_) => bind(ctx,fst(head_and_params(tp)))
-        | _ => ctx
-        });
+      let all =
+        List.fold(Sig.items(s), ~init=ctx, ~f=(ctx, item) =>
+          switch (item.term) {
+          | SigType(tp, _) => bind(ctx, fst(head_and_params(tp)))
+          | _ => ctx
+          }
+        );
       List.folding_map(
         Sig.items(s),
         ~init=ctx,
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(~all,ctx, tp, def)
+          | SigType(tp, def) => in_decl(~all, ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -2867,14 +2871,16 @@ let occurrences_among =
           };
         },
       )
-      |> List.concat
+      |> List.concat;
     };
   }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (~unbound, ~all,ctx, tp, def) => {
+  and in_decl = (~unbound, ~all, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let below = bind(ctx,head);
-    let ctx_def = Option.exists(def,~f=TPat.in_previous_scope(tp)) ? bind_binders(ctx,params) : bind_binders(all,params);
+    let below = bind(ctx, head);
+    let ctx_def =
+      Option.exists(def, ~f=TPat.in_previous_scope(tp))
+        ? bind_binders(ctx, params) : bind_binders(all, params);
     (
       below,
       List.concat_map([head, ...params], ~f=binders)
@@ -4805,8 +4811,11 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
     }
   | _ =>
     let read = scope =>
-      Sig.read_in_order(items, ~f=read_item(scope, `Alone),
-        ~recursive=name => Sig.Manifest(temp(ProdProjection(temp(Sig(s)),Label.temp(Label(name))))));
+      Sig.read_in_order(items, ~f=read_item(scope, `Alone), ~recursive=name =>
+        Sig.Manifest(
+          temp(ProdProjection(temp(Sig(s)), Label.temp(Label(name)))),
+        )
+      );
     switch (
       ObjectTable.find_or_add(
         shared_readings,
@@ -5225,7 +5234,7 @@ let rec resolve_vars =
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ~forward=Fn.id,ctx: Ctx.t, tp: TPat.t, def: t)
+    (~on_line=(_, p) => p, ~forward=Fn.id, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -5236,13 +5245,20 @@ and resolve_vars_in_decl =
       TPat.unwrap_parens(head),
     );
   let (def_ctx, params) =
-    List.fold_map(params, ~init=TPat.in_previous_scope(tp, def) ? ctx : forward(bound_as(Abstract)), ~f=(ctx, p) =>
+    List.fold_map(
+      params,
+      ~init=
+        TPat.in_previous_scope(tp, def) ? ctx : forward(bound_as(Abstract)),
+      ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
-    | Nonrec(inner) => {...tp, term: Nonrec(with_params(inner))}
+    | Nonrec(inner) => {
+        ...tp,
+        term: Nonrec(with_params(inner)),
+      }
     | Parens(inner) => {
         ...tp,
         term: Parens(with_params(inner)),
@@ -5276,25 +5292,39 @@ and resolve_vars_in_decl =
 and resolve_vars_in_items =
     (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
   let declarations = Sig.declarations(items);
-  let types = List.fold(declarations, ~init=Ctx.TyVarMap.empty, ~f=(types, (item, declares)) =>
-    switch (item.term, declares) {
-    | (SigType(tp, _), Some((label, name))) when !Ctx.is_base_typ(name) =>
-       Ctx.TyVarMap.set(types, ~key=TyVar.of_written(label), ~data=(name,tp))
-    | _ => types
-    });
-  let forward = (ctx, tp, def) =>
-    TPat.in_previous_scope(tp,def) ? ctx :
-    List.fold(free_vars(def), ~init=ctx, ~f=(ctx,x) =>
-      switch (Ctx.TyVarMap.find(types,x)) {
-      | Some((name,head)) when Option.is_none(Ctx.lookup_tvar(ctx,name)) =>
+  let types =
+    List.fold(
+      declarations, ~init=Ctx.TyVarMap.empty, ~f=(types, (item, declares)) =>
+      switch (item.term, declares) {
+      | (SigType(tp, _), Some((label, name))) when !Ctx.is_base_typ(name) =>
+        Ctx.TyVarMap.set(
+          types,
+          ~key=TyVar.of_written(label),
+          ~data=(name, tp),
+        )
+      | _ => types
+      }
+    );
+  let forward = (ctx, def) =>
+    List.fold(TypWalk.type_dependencies(def), ~init=ctx, ~f=(ctx, x) =>
+      switch (Ctx.TyVarMap.find(types, x)) {
+      | Some((name, head)) when Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
         bind_named(ctx, ~name=in_hole ? x : name, head, Abstract)
       | _ => ctx
-      });
+      }
+    );
   declarations
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
-         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ~forward=c => forward(c,tp,def),ctx, tp, def);
+         let (ctx, tp, def) =
+           resolve_vars_in_decl(
+             ~on_line,
+             ~forward=c => forward(c, def),
+             ctx,
+             tp,
+             def,
+           );
          (
            ctx,
            {
@@ -5309,7 +5339,10 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let previous = Option.exists(def, ~f=TPat.in_previous_scope(tp));
-         let inside = Option.value_map(def,~default=outer,~f=forward(outer,tp)); let (ctx_def, tp') = bind_member_params(previous ? ctx : inside, tp);
+         let inside =
+           previous
+             ? ctx : Option.value_map(def, ~default=outer, ~f=forward(outer));
+         let (ctx_def, tp') = bind_member_params(inside, tp);
          let def =
            Option.map(def, ~f=resolve_vars(~in_hole, ~on_line, ctx_def));
          let item: Sig.t = {

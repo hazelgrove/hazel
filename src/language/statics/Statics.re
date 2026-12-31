@@ -5399,7 +5399,7 @@ and uexp_to_info_map_core =
         leaving(~inner).typ(Typ.signature_member(inner, ty));
       let rec go_items =
               (
-                ~resolve:TypeDecl.reader,
+                ~resolve: TypeDecl.reader,
                 ~view,
                 ~ctx,
                 /* The members the items before these export: the name each is
@@ -5432,7 +5432,7 @@ and uexp_to_info_map_core =
             switch (changes) {
             | None
             | Some((_, [])) =>
-              go_items(~resolve,~view, ~ctx, ~siblings, ~redefined, rest, m)
+              go_items(~resolve, ~view, ~ctx, ~siblings, ~redefined, rest, m)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5454,7 +5454,15 @@ and uexp_to_info_map_core =
                   }
                 );
               let (c, m) =
-                go_items(~resolve,~view, ~ctx, ~siblings, ~redefined, rest, m);
+                go_items(
+                  ~resolve,
+                  ~view,
+                  ~ctx,
+                  ~siblings,
+                  ~redefined,
+                  rest,
+                  m,
+                );
               (
                 {
                   ...c,
@@ -5671,7 +5679,14 @@ and uexp_to_info_map_core =
                       /* Recursive module selections can still be folded.
                          Their owner will be out of scope in the returned value. */
                       TypWalk.has_module_path(typ)
-                        ? Typ.leave_scope(~inner=decl.at,~outer=Ctx.empty,()).typ(typ)
+                        ? Typ.leave_scope(
+                            ~inner=decl.at,
+                            ~outer=Ctx.empty,
+                            (),
+                          ).
+                            typ(
+                            typ,
+                          )
                         : typ;
                     },
                   ),
@@ -5865,14 +5880,16 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let check_items = (ctx,resolve) => go_items(
-          ~resolve,~view,
+      let check_items = (ctx, resolve) =>
+        go_items(
+          ~resolve,
+          ~view,
           ~ctx,
           ~siblings=Ctx.TyVarMap.empty,
           ModuleHelpers.exported_names(items),
           m,
         );
-      let (c,m) = TypeDecl.with_module(ctx,items,check_items);
+      let (c, m) = TypeDecl.with_module(ctx, items, check_items);
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest
          definition of ?. Read the public view left by the seal. */
@@ -8584,9 +8601,8 @@ and resolved_utyp_to_info_map_once =
   };
   /* A signature with its items. */
   let of_signature = (s: Grammar.signature(IdTagged.IdTag.t), m) => {
-    /* Written items scope sequentially, each read where the earlier ones
-       are bound; a closed item refers to an earlier one by where it is. An
-       item that binds nothing is marked where it is written. */
+    /* TypeDecl supplies the scope at each line, including forward
+       references in type equations. Mark a bad item where it is written. */
     let marks = (closed: TypeDecl.sig_item_closed): list(Mark.t) =>
       switch (closed) {
       | Item(_)
@@ -9475,7 +9491,7 @@ and type_decl_to_info_map =
               ]),
           ),
         ~only_type,
-        ~ctx=TypeDecl.bind_in_def(ctx, decl),
+        ~ctx=TypeDecl.bind_in_def(decl),
         ~ancestors,
         ~expects=TypExpectation.AnyKindExpected,
         decl.def,
@@ -9489,7 +9505,19 @@ and type_decl_to_info_map =
         decl.def,
         Lazy.force(decl.needs_entries_of_itself),
       );
-    let m = decl.circle ? append_mark_typ(m,decl.def,[TypEntryDependsOnItself(Typ.temp(Var(decl.previous ? decl.written : decl.name)))]) |> Option.value(~default=m) : m;
+    let m =
+      decl.circle
+        ? append_mark_typ(
+            m,
+            decl.def,
+            [
+              TypEntryDependsOnItself(
+                Typ.temp(Var(decl.previous ? decl.written : decl.name)),
+              ),
+            ],
+          )
+          |> Option.value(~default=m)
+        : m;
 
     (
       {

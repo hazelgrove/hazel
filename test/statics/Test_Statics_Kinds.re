@@ -1286,7 +1286,11 @@ let entry_has_error_iff_head_needs_itself = ((entries, _) as sample) =>
   one_mark_per_circle(
     entries,
     statics(parse(Entries.circle_program(sample))),
-  ) && one_mark_per_circle(entries,statics(parse([Module("M",Entries.module_items(entries))])));
+  )
+  && one_mark_per_circle(
+       entries,
+       statics(parse([Module("M", Entries.module_items(entries))])),
+     );
 
 let circles =
   QuickAndSlow.law(
