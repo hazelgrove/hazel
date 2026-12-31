@@ -1171,7 +1171,11 @@ let exp_mark_err_view =
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
   | WildcardOutsidePattern =>
-    div_err([text("Use $e and $v only in a debug filter pattern or a proof selector")])
+    div_err([
+      text(
+        "Use $e and $v only in a debug filter pattern or a proof selector",
+      ),
+    ])
   | InvalidFilter =>
     div_err([text("Expected a filter action (eval, hide, step, or stop)")])
   | TypFreeTypeVariable(_)

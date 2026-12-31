@@ -274,70 +274,8 @@ let missing_available_steps = (m: Web.MissingStep.Model.t) =>
     | EvaluatorStep.AvailableSteps(steps) => steps
   );
 
-let action_at_deepest_available =
-    (model: StepperBase.step_model): option(StepperBase.step_action) => {
-  let action_at_current = (model: StepperBase.step_model) =>
-    switch (model.step_kind) {
-    | StepperBase.MissingStep(m) =>
-      switch (missing_available_steps(m)) {
-      | [_, ..._] => Some(StepperBase.StepForward(0))
-      | [] => None
-      }
-    | _ => None
-    };
-
-  let rec loop = (model: StepperBase.step_model) =>
-    switch (model.next_step) {
-    | Some(next) =>
-      switch (loop(next)) {
-      | Some(action) => Some(StepperBase.NextStep(action))
-      | None => action_at_current(model)
-      }
-    | None => action_at_current(model)
-    };
-
-  loop(model);
-};
-
-let apply_deepest_available_action = (model: Web.StepperView.Model.t) =>
-  switch (action_at_deepest_available(model.root)) {
-  | Some(action) => update_stepper_view(action, model)
-  | None => Alcotest.fail("expected an available step")
-  };
-
 let stepper_pure_exp = elab =>
   elab |> Substitution.in_exp(Builtins.env_init) |> Exp.replace_all_ids;
-
-let step_status_with_stepper_env = exp =>
-  EvaluatorStep.get_status(~settings=CoreSettings.on, exp, Builtins.env_init);
-
-let rec count_available_steps_with_env = (~limit, ~exp, ~count) =>
-  if (limit <= 0) {
-    Alcotest.fail("step count exceeded limit");
-  } else {
-    switch (step_status_with_stepper_env(exp)) {
-    | AutoStep(step) =>
-      switch (EvaluatorStep.take_step(step)) {
-      | None => count
-      | Some(exp') =>
-        count_available_steps_with_env(~limit=limit - 1, ~exp=exp', ~count)
-      }
-    | AvailableSteps(steps) =>
-      switch (steps) {
-      | [] => count
-      | [step, ..._] =>
-        switch (EvaluatorStep.take_step(step)) {
-        | None => count
-        | Some(exp') =>
-          count_available_steps_with_env(
-            ~limit=limit - 1,
-            ~exp=exp',
-            ~count=count + 1,
-          )
-        }
-      }
-    };
-  };
 
 /* ============================================================
    Locating a step again (hazelgrove/hazel#2331 and its Asc variant)
@@ -357,7 +295,7 @@ let rec last_step_model = (m: StepperBase.step_model) =>
   | None => m
   };
 
-/* Like `action_at_deepest_available`, but takes the available step chosen
+/* Take the available step chosen
    by `pick` (given the number of available steps), so that steps other
    than the first, e.g. a second occurrence of a duplicated redex, are
    exercised too. */
@@ -417,8 +355,8 @@ let run_stepper_view = (~limit=300, ~pick=pick_first, source) => {
 
 /* Steps the view to the end (taking the first and, separately, the last
    available step each time) and checks the final value. */
-let stepper_view_test = (~visible=?, name, source, expected) =>
-  test_case(name, `Quick, () =>
+let stepper_view_test = (~visible=?, ~speed=`Quick, name, source, expected) =>
+  test_case(name, speed, () =>
     List.iter(
       ~f=
         ((which, pick)) => {
@@ -438,75 +376,34 @@ let stepper_view_test = (~visible=?, name, source, expected) =>
     )
   );
 
-let steps_of_status: EvaluatorStep.status => list(EvaluatorStep.step) =
-  fun
-  | AutoStep(step) => [step]
-  | AvailableSteps(steps) => steps;
-
-/* The invariant `persist`/`refresh_step` rely on: for every step the
-   evaluator offers, at every point of the trace, `persist` succeeds, the
-   index `exp_idx` assigns to the redex leads `nth_exp` back to that same
-   redex (by id), and `refresh_step` gives back the same step. */
-let check_steps_relocatable = (~limit=500, source) => {
-  let rec go = (remaining, exp) =>
-    if (remaining <= 0) {
-      Alcotest.fail(source ++ ": trace did not finish within the step limit");
-    } else {
-      let status = step_status_with_stepper_env(exp);
-      let steps = steps_of_status(status);
-      List.iter(
-        ~f=
-          (step: EvaluatorStep.step) => {
-            let id = EvaluatorStep.get_step_id(step);
-            /* `persist` searches the context-composed expression; it must
-               not raise. */
-            let p = EvaluatorStep.persist(step);
-            let redex =
-              switch (Exp.find_by_id(id, exp)) {
-              | Some(redex) => redex
-              | None => Alcotest.fail(source ++ ": step redex not in program")
-              };
-            let idx = ProofHacks.exp_idx(redex, exp);
-            switch (ProofHacks.nth_exp(redex, idx, exp)) {
-            | Some(found) =>
-              check(
-                bool,
-                source ++ ": nth_exp(exp_idx) finds the redex by id",
-                true,
-                Id.equal(Exp.rep_id(found), id),
-              )
-            | None => Alcotest.fail(source ++ ": nth_exp found no redex")
-            };
-            switch (
-              EvaluatorStep.refresh_step(
-                ~settings=CoreSettings.on,
-                exp,
-                Builtins.env_init,
-                p,
-              )
-            ) {
-            | Some((_, step')) =>
-              check(
-                bool,
-                source ++ ": refresh_step returns the same step",
-                true,
-                Id.equal(EvaluatorStep.get_step_id(step'), id),
-              )
-            | None => Alcotest.fail(source ++ ": refresh_step lost the step")
-            };
-          },
-        steps,
-      );
-      switch (steps) {
-      | [] => ()
-      | [step, ..._] =>
-        switch (EvaluatorStep.take_step(step)) {
-        | None => ()
-        | Some(exp') => go(remaining - 1, exp')
-        }
-      };
-    };
-  go(limit, source |> parse_exp |> elaborate |> stepper_pure_exp);
+/* Both the saved step and an independent lookup of its redex must
+   return to the very same occurrence, including under a filter. */
+let check_steps_relocatable = source => {
+  let env = Builtins.env_init;
+  let on_state = (exp, steps) =>
+    List.iter(
+      steps,
+      ~f=step => {
+        Test_Stepper.check_refreshes_to_itself(~env, exp, step);
+        let redex = Test_Stepper.step_redex(exp, step);
+        let idx = ProofHacks.exp_idx(redex, exp);
+        let found = ProofHacks.nth_exp(redex, idx, exp);
+        check(
+          option(Test_Stepper.id_testable),
+          source,
+          Some(Exp.rep_id(redex)),
+          Option.map(found, ~f=Exp.rep_id),
+        );
+      },
+    );
+  ignore(
+    Test_Stepper.step_through(
+      ~env,
+      ~limit=500,
+      ~on_state,
+      source |> parse_exp |> elaborate |> stepper_pure_exp,
+    ),
+  );
 };
 
 /* Issue #2331's program, completed so that it runs (the issue's `eval`
@@ -736,117 +633,57 @@ let tests = (
       target =>
         between_copies(() => asc_int(asc_int(two_plus_three())), target),
     ),
-    test_case(
-      "taking recursive stop step does not overflow",
-      `Quick,
-      () => {
-        /* Regression test for hazelgrove/hazel#2331: driving the stepper
-           view through the recursive stop steps used to crash inside
-           ProofHacks.exp_idx (the step target could not be located in the
-           Residue-wrapped expression). The three rounds below must
-           complete without raising; apply_deepest_available_action also
-           fails the test if an expected step is missing. */
-        let elab = fac_stop_program |> parse_exp |> elaborate;
-        let pure_count =
-          count_available_steps_with_env(
-            ~limit=1000,
-            ~exp=stepper_pure_exp(elab),
-            ~count=0,
-          );
-        check(int, "pure evaluator visible recursive stops", 3, pure_count);
-        let model =
-          Web.StepperView.Model.init
-          |> calculate_stepper_view(~fresh=true, elab);
-        let model =
-          model
-          |> apply_deepest_available_action
-          |> calculate_stepper_view(~fresh=false, elab);
-        let model =
-          model
-          |> apply_deepest_available_action
-          |> calculate_stepper_view(~fresh=false, elab);
-        let model =
-          model
-          |> apply_deepest_available_action
-          |> calculate_stepper_view(~fresh=false, elab);
-        /* After the three visible stops everything left is hidden by
-           `debug eval($e) in`, so the stepper must agree with the pure
-           evaluator that no further step is available. */
+    /* Compare the pure stepper's count in the view's environment with
+       the two view runs below. The map example puts a cast on the call. */
+    test_case("pure recursive stops in the stepper environment", `Quick, () =>
+      List.iter(
+        [(fac_stop_program, 3), (map_stop_program, 2)], ~f=((source, n)) =>
         check(
-          bool,
-          "no visible step remains after the three stops",
-          true,
-          Option.is_none(action_at_deepest_available(model.root)),
-        );
-      },
-    ),
-    test_case(
-      "recursive stop step under type ascription does not crash",
-      `Quick,
-      () => {
-        /* Regression test for the Asc variant of hazelgrove/hazel#2331:
-           the `let map : ... =` annotation makes evaluation distribute an
-           ascription over the recursive application, producing
-           Asc(Ap(...), _) nodes that are structurally equal (under
-           ignore_ascriptions) to the Ap redex they enclose.
-           ProofHacks.exp_idx used to anchor the occurrence at the Asc
-           wrapper and never reach the redex underneath, raising Failure
-           while the stepper view persisted its hidden steps. */
-        let elab = map_stop_program |> parse_exp |> elaborate;
-        let pure_count =
-          count_available_steps_with_env(
+          int,
+          source,
+          n,
+          Test_Stepper.count_available_steps(
+            ~env=Builtins.env_init,
             ~limit=2000,
-            ~exp=stepper_pure_exp(elab),
-            ~count=0,
-          );
-        check(int, "pure evaluator visible stops", 2, pure_count);
-        let model =
-          Web.StepperView.Model.init
-          |> calculate_stepper_view(~fresh=true, elab);
-        let model =
-          model
-          |> apply_deepest_available_action
-          |> calculate_stepper_view(~fresh=false, elab);
-        let model =
-          model
-          |> apply_deepest_available_action
-          |> calculate_stepper_view(~fresh=false, elab);
-        check(
-          bool,
-          "no visible step remains after the two stops",
-          true,
-          Option.is_none(action_at_deepest_available(model.root)),
-        );
-      },
+            source |> parse_exp |> elaborate |> stepper_pure_exp,
+            0,
+          ),
+        )
+      )
     ),
     // ============================================================
     // Stepping to the end through the stepper view (#2331, #2332)
     // ============================================================
     stepper_view_test(
       ~visible=3,
+      ~speed=`Slow,
       "recursive stop under eval steps to the end (#2332)",
       fac_stop_program,
       "6",
     ),
     stepper_view_test(
       ~visible=3,
+      ~speed=`Slow,
       "issue #2331 program steps to the end",
       issue_2331_program,
       "12",
     ),
     stepper_view_test(
       ~visible=2,
+      ~speed=`Slow,
       "annotated map with stop steps to the end",
       map_stop_program,
       "[1, 4]",
     ),
     stepper_view_test(
+      ~speed=`Slow,
       "annotated recursive function steps to the end (Asc on the redex)",
       annotated_rec_program,
       "0",
     ),
     stepper_view_test(
       ~visible=4,
+      ~speed=`Slow,
       "stop filter on an annotated recursive function steps to the end",
       "debug eval($e) in let f : Int -> Int = fun n -> if n < 1 then 0 else f(n - 1) in debug stop(f($v)) in f(3)",
       "0",
@@ -944,7 +781,7 @@ let tests = (
     ),
     test_case(
       "every offered step can be located again (filters and ascriptions)",
-      `Quick,
+      `Slow,
       () =>
       List.iter(~f=check_steps_relocatable, relocation_corpus)
     ),

@@ -1140,7 +1140,7 @@ let invalid_input_tests = (
     /* Without the closing paren a space still sets the next keyword off. */
     test_case("A keyword after an unclosed paren keeps its space", `Slow, () =>
       List.iter(
-        ["debug (x in 1", "(if (x then y", "(eval (x in ?", "let (x in y"],
+        ["debug (x in 1", "(if (x then y", "(debug (x in ?", "let (x in y"],
         ~f=text =>
         check(option(string), text, Some(text), reprint(text))
       )

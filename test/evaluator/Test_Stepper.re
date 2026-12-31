@@ -19,28 +19,23 @@ let rec steps_until_available = (~limit, exp) =>
     };
   };
 
-let rec count_available_steps = (~limit, exp, count) =>
-  if (limit <= 0) {
-    Alcotest.fail("step count exceeded limit");
-  } else {
-    switch (step_status(exp)) {
-    | AutoStep(step) =>
-      switch (EvaluatorStep.take_step(step)) {
-      | None => count
-      | Some(exp') => count_available_steps(~limit=limit - 1, exp', count)
-      }
-    | AvailableSteps(steps) =>
-      switch (steps) {
-      | [] => count
-      | [step, ..._] =>
-        switch (EvaluatorStep.take_step(step)) {
-        | None => count
-        | Some(exp') =>
-          count_available_steps(~limit=limit - 1, exp', count + 1)
-        }
-      }
+let rec count_available_steps = (~env=Environment.empty, ~limit, exp, count) => {
+  let take = (step, count) => {
+    if (limit <= 0) {
+      Alcotest.fail("step count exceeded limit");
+    };
+    switch (EvaluatorStep.take_step(step)) {
+    | None => Alcotest.fail("could not take a counted step")
+    | Some(next) =>
+      count_available_steps(~env, ~limit=limit - 1, next, count)
     };
   };
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
+  | AutoStep(step) => take(step, count)
+  | AvailableSteps([]) => count
+  | AvailableSteps([step, ..._]) => take(step, count + 1)
+  };
+};
 
 let step_redex = (expression, step) =>
   switch (Exp.find_by_id(EvaluatorStep.get_step_id(step), expression)) {
@@ -279,7 +274,8 @@ let rec step_to_end = (fuel, exp) =>
 
 /* A step saved with `persist` must be found again in the state that offered
    it. */
-let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
+let check_refreshes_to_itself =
+    (~env=Environment.empty, exp: Exp.t, step: EvaluatorStep.step) =>
   check(
     option(id_testable),
     Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
@@ -288,7 +284,7 @@ let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
     EvaluatorStep.refresh_step(
       ~settings=CoreSettings.on,
       exp,
-      Environment.empty,
+      env,
       EvaluatorStep.persist(step),
     )
     |> Option.map(~f=((_, step)) => EvaluatorStep.get_step_id(step)),
@@ -298,9 +294,15 @@ let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
    `on_state(exp, steps)` on every state reached (including the final one)
    with the steps offered there. Returns the final state. */
 let step_through =
-    (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
+    (
+      ~env=Environment.empty,
+      ~limit=100,
+      ~on_state: (Exp.t, list(EvaluatorStep.step)) => unit,
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let rec go = (fuel, exp) => {
-    let steps = offered_steps(exp);
+    let steps = offered_steps(~env, exp);
     on_state(exp, steps);
     switch (steps) {
     | [] => exp
@@ -314,7 +316,7 @@ let step_through =
       };
     };
   };
-  go(100, exp);
+  go(limit, exp);
 };
 
 let no_marks_when_stepped = (name, src) =>
@@ -338,15 +340,15 @@ let no_marks_when_stepped = (name, src) =>
   );
 
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
-   `pause fac($v)` filter, so the filter sits directly around each redex
+   `debug stop(fac($v))` filter, so the filter sits directly around each redex
    (#2331). */
-let pause_fac_program = (body: string): Exp.t =>
+let stop_fac_program = (body: string): Exp.t =>
   elaborate(
     parse_exp(
       {|let fac : Int -> Int =
           fun n -> if n < 2 then 2 else n * fac(n - 1)
         in
-        pause fac($v) in
+        debug stop(fac($v)) in
         |}
       ++ body,
     ),
@@ -2166,12 +2168,12 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
-    /* #2331: a `pause` filter directly around a redex made
+    /* #2331: a `stop` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
        refresh back to itself. */
     test_case(
-      "Steps under a pause filter persist and refresh (#2331)", `Quick, () => {
+      "Steps under a stop filter persist and refresh (#2331)", `Quick, () => {
       check(
         dhexp_typ,
         "fac(3) = 12",
@@ -2180,14 +2182,14 @@ m.two@<Int>(4)|},
           ~on_state=
             (exp, steps) =>
               List.iter(steps, ~f=check_refreshes_to_itself(exp)),
-          pause_fac_program("fac(3)"),
+          stop_fac_program("fac(3)"),
         ),
       )
     }),
     /* `nth_exp` must invert `exp_idx` for every subexpression, including
-       equal-up-to-wrapper occurrences (siblings, and a `pause` filter
+       equal-up-to-wrapper occurrences (siblings, and a `stop` filter
        directly around a redex, #2331). Checked on every state along the
-       evaluation of a program with a `pause` filter. */
+       evaluation of a program with a `stop` filter. */
     test_case(
       "nth_exp inverts exp_idx on every subexpression (#2331)",
       `Quick,
@@ -2221,9 +2223,9 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            /* Two equal siblings, each with a pause directly around it.
+            /* Two equal siblings, each with a stop directly around it.
                Every state costs two tree walks per subexpression. */
-            pause_fac_program(
+            stop_fac_program(
               QuickAndSlow.is_quick_run
                 ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
             ),

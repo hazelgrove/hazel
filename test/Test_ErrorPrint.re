@@ -256,8 +256,8 @@ let hint_tests = (
   [
     hint_case(
       "a filter around a literal",
-      {|hint pause true in "ok" test true end|},
-      [not_a_literal({|pause true in "ok"|})],
+      {|hint debug stop(true) in "ok" test true end|},
+      [not_a_literal({|debug stop(true) in "ok"|})],
     ),
     hint_case(
       "an explicit fixpoint",

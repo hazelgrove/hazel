@@ -1218,7 +1218,7 @@ let types: list(Ctx.entry) =
 /* Constructor entries. For each parameterized alias, register its
    constructors with the params so they get polymorphic schemas
    (`Some : poly a -> a -> Option(a)`, etc.). For non-parameterized
-   aliases (Ord, $Meta), `add_ctrs_with_params` with `params=[]`
+   aliases such as Ord, `add_ctrs_with_params` with `params=[]`
    collapses to the original `add_ctrs` behavior. */
 let constructors: Ctx.t = {
   List.fold_left(
