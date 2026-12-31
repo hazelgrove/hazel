@@ -4016,7 +4016,7 @@ let tests = (
         ? SaysNothing : plainness(src)
     ),
     law(
-      ~tries=16,
+      ~tries=12,
       "A label projected from a list is projected from each of its tuples",
       ~count=160,
       ~enough=160,
@@ -4042,7 +4042,7 @@ let tests = (
       to_lvs_undoes_from_lvs,
     ),
     law(
-      ~tries=20,
+      ~tries=12,
       "A value gets every label of its type, whatever names the type has",
       ~count=400,
       ~enough=400,
