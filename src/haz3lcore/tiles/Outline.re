@@ -219,7 +219,18 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | Mod({ term: ModExp(e), _ }) => title(Exp(e))
     | Mod(m) when Id.equal(Mod.rep_id(m), tile.id) => member(m)
     | Exp(e) when Id.equal(Exp.rep_id(e), tile.id) => exp(e)
-    | _ => None
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Hyp(_)
+    | Any(_) => None
     };
   Option.bind(Id.Map.find(terms, tile.id), ~f=title);
 };
