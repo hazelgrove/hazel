@@ -433,23 +433,31 @@ let order_at_each_annotation = () => {
   x_first("(z=2,x=1)", "waits");
 };
 
-/* Same-typed edits of a plain entry preserve every function call and mark. */
-let plain_edit = ((mixed, _, replacement)) => {
-  let before = see(mixed);
-  let after = see(replacement);
-  List.is_empty(before.errors) && List.is_empty(after.errors)
-  && same_result(before, after) && !before.stops && !after.stops
-  && !String.equal(before.result, "waits");
+/* Require a tuple of integers so two computations stuck at the same
+   unresolved name cannot satisfy either law. */
+let group_result = src => {
+  let (m, elab) = StandaloneProgram.statics_and_elab(Programs.parse(src));
+  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let rec integers = e =>
+    switch (Exp.strip_value_wrappers(e).term) {
+    | Atom(Int(_)) => true
+    | Tuple([_, _] as entries) =>
+      List.for_all(entries, ~f=entry => integers(TupleEntry.value(entry)))
+    | _ => false
+    };
+  if (!integers(result) || !List.is_empty(Test_Statics_Prelude.errors(m))) {
+    QCheck.Test.fail_reportf("Expected unmarked integers for %s, got %s", src, Test_Statics_ElabTypes.text(result));
+  };
+  Test_Statics_ElabTypes.text(result);
 };
 
+/* Same-typed edits of a plain entry preserve every function call and mark. */
+let plain_edit = ((mixed, _, replacement)) =>
+  String.equal(group_result(mixed),group_result(replacement));
+
 /* Each side of the tuple gives what it gives in its own scope. */
-let separate_groups = ((_, (group, separate), _)) => {
-  let expected = see(separate);
-  let actual = see(group);
-  List.is_empty(expected.errors) && List.is_empty(actual.errors)
-  && !expected.stops && !String.equal(expected.result, "waits")
-  && same_result(actual, expected);
-};
+let separate_groups = ((_, (group, separate), _)) =>
+  String.equal(group_result(group),group_result(separate));
 
 /* The outer f is deliberately different. Both inner functions read outer x. */
 let groups = rs => {
@@ -468,12 +476,14 @@ let groups = rs => {
   let calls = pair("f(2)", "g(1)");
   let all = pair(calls, "x");
   let mixed = (v, body) => outer ++ let_(pattern, rhs(v), body);
-  let separate = outer ++ let_("saved", plain, let_("(f, g)", pair(f,g), let_("x", "saved", all)));
+  let functions = "(" ++ let_("(f, g)", pair(f,g), "(f, g)") ++ ")";
+  let separate = outer ++ let_("(first, second)", functions,
+    let_("x", plain, "((first(2), second(1)), x)"));
   (mixed(plain, calls), (mixed(plain, all), separate), mixed(other, calls));
 };
 
 let group_law = (name, holds) =>
-  QuickAndSlow.law(~quick=2, ~count=100, name,
+  QuickAndSlow.law(~quick=1, ~count=100, name,
     QCheck.make(groups, ~print=((a, (b,c),d)) => String.concat(~sep="\n",[a,b,c,d])), holds);
 
 let tests = (

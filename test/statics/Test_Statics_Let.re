@@ -748,8 +748,12 @@ let tests = (
       let marks = errors(statics(exp));
       Alcotest.check(Alcotest.int, "one error", 1, List.length(marks));
       switch (exp.term) {
-      | Let(_, {term: Tuple([_,entry]),_}, _) =>
-        switch (TupleEntry.value(entry).term) {
+      | Let(_, rhs, _) =>
+        let entry = switch (Language.Exp.strip_wrappers(rhs).term) {
+        | Tuple([_,entry]) => TupleEntry.value(entry)
+        | _ => Alcotest.fail("expected a pair")
+        };
+        switch (Language.Exp.strip_wrappers(entry).term) {
         | Ap(_,fn,_) => Alcotest.check(Alcotest.bool,"on the eager len",true,Id.equal(Language.Exp.rep_id(fn),fst(List.hd_exn(marks))))
         | _ => Alcotest.fail("expected an application")
         }

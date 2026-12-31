@@ -354,6 +354,11 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    Test_Stepper.steps_to_value("The stepper keeps the outer f for a plain entry",
+      "let f = fun _ -> 8 in let (f, x) = (fun n -> if n < 1 then 3 else f(n - 1), f(1)) in (f(2), x)"),
+    test_case("The pattern type supplies the labels for recursion", `Quick, () =>
+      parse_and_evaluate_test("2", "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> if n < 1 then 0 else 1 + f(n - 1)) in f(2)")
+    ),
     test_case("Module members still see preceding definitions", `Quick, () =>
       parse_and_evaluate_test("2","let x = 1 in module M = {let x = 2; let f = fun n -> x} in M.f(0)")
     ),

@@ -187,4 +187,4 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
 let with_types_cut = (any: t): t =>
   map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
-let written_apart = any => WrittenNames.apart(~mentions=Exp.mentions, any);
+let written_apart = any => WrittenNames.apart(any);

@@ -372,6 +372,25 @@ module Mentions = {
 let tests = (
   "Unused Variable Warnings",
   [
+    test_case("A recursive call and an eager call go to different binders", `Quick, () => {
+      let source = "let f = fun _ -> 8 in let x = 3 in let (f, x) = (fun n -> if n < 1 then x else f(n - 1), f(2)) in f(1)";
+      let program = AtOnce.exp(source);
+      let m = statics(program);
+      switch (program.term) {
+      | Let(outer, _, {term: Let(x,_,{term: Let(pair,_,_),_}),_}) =>
+        let bindings = Pat.bindings(pair);
+        let inner = List.hd_exn(bindings).id;
+        let unused = List.last_exn(bindings).id;
+        let count = target => List.length(Id.Set.to_list(Statics.Map.ids_referencing_binding(m,target))) - 1;
+        check(int, "only the eager call uses outer f", 1, count(Pat.rep_id(outer)));
+        check(int, "call and recursion use inner f", 2, count(inner));
+        check(int, "function reads outer x", 1, count(Pat.rep_id(x)));
+        check(bool,"only the plain x is unused",true,
+          List.equal(Id.equal, [unused], unused_by((id,_) => id,m)));
+      | _ => fail("expected nested lets")
+      };
+    }),
+
     check_unused(
       "a tuple sibling names a module in a type",
       "let (m : { type T = Int }, x : m.T) = ({ type T = Int }, 1) in x",

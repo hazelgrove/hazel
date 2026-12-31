@@ -149,7 +149,6 @@ let apart =
     (
       ~ctx=?,
       ~same_type=Equality.semantic.typ,
-      ~mentions=?,
       ~keep=(~exposed as _, _) => (),
       any: TermBase.Any.t,
     ) => {
@@ -369,11 +368,6 @@ let apart =
         visible(scope, label)
         |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
       resolve(above, target, label, save);
-    };
-    let recursive = (arity, names, def) => {
-      let mentions =
-        Option.map(mentions, ~f=(f, e) => f(Lazy.force(names), e));
-      RecursiveBinding.possible(~mentions?, arity, def);
     };
     let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
@@ -654,7 +648,7 @@ let apart =
           Sig.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), item),
         );
       }
-    and pattern = (~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
+    and pattern = (~bound=ignore, ~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
       let bs =
         Pat.map_bindings(
           p,
@@ -684,6 +678,7 @@ let apart =
             b;
           },
         );
+      bound(bs);
       let below = List.fold(bs, ~init=scope, ~f=add_value);
       let p =
         Pat.map_term(
@@ -703,21 +698,24 @@ let apart =
       (below, p);
     }
     and definition = (~item=?, ~member=?, scope, p, d) => {
-      let (below, p) = pattern(~item?, ~member?, scope, p);
-      (
-        below,
-        p,
-        expr(
-          ~at_let=Option.is_none(MPat.of_pat(p)),
-          {
-            ...
-              recursive(Pat.get_num_of_vars(p), lazy(Pat.bound_vars(p)), d)
-                ? below : scope,
-            in_definition: true,
-          },
-          d,
-        ),
-      );
+      let group = RecursiveBinding.possible(Pat.get_num_of_vars(p), d)
+        ? Some(RecursiveBinding.group(p,d)) : None;
+      let inside = ref(scope);
+      let bound = bs => Option.iter(group, ~f=g =>
+        inside := List.fold(bs, ~init=scope, ~f=(s,b) =>
+          RecursiveBinding.binds(g, TyVar.written(b.name)) ? add_value(s,b) : s));
+      let (below, p) = pattern(~bound, ~item?, ~member?, scope, p);
+      let outer = {...scope, in_definition:true};
+      let inner = {...inside^, in_definition:true};
+      let at_let = Option.is_none(MPat.of_pat(p));
+      let d = E.map_term(
+        ~f_typ=in_type(inner),
+        ~f_exp=(go,e) =>
+          Option.exists(group, ~f=g => RecursiveBinding.outside(g,e))
+          ? expr(outer,e)
+          : exp(~let_rhs=?Option.some_if(at_let,d),inner,go,e),
+        d);
+      (below,p,d);
     }
     /* An elaborated constructor means its sum, even under a variable
        of that name. Reintroduce the sum just around that use. The
@@ -1011,7 +1009,7 @@ let apart =
             TyVar.at(x, Binder(id))
           );
         let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
-        let inside = recursive(Some(1), lazy([x]), d) ? below : scope;
+        let inside = RecursiveBinding.possible(Some(1),d) ? below : scope;
         (
           below,
           Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),

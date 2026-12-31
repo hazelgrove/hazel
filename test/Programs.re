@@ -1836,10 +1836,16 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
+let with_quantified_aliases = (options, program) => {
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) ++ program : program;
+};
+
 /* An integer expression with its local type declarations. */
 let gen_int = st => {
   let (scope, types) = gen_types(running, st);
-  "(" ++ written_out(types) ++ gen_exp(scope, Int, 2, st) ++ ")";
+  "(" ++ with_quantified_aliases(running, written_out(types) ++ gen_exp(scope, Int, 2, st)) ++ ")";
 };
 
 /* Exercise a member read as the result of the program. A suspended
@@ -1886,9 +1892,7 @@ let gen = (~one_result=false, options: options, st): string => {
   let result =
     one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
   let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
-  let (prefix, aliases) = quantified_aliases(options);
-  String.is_substring(program, ~substring=prefix)
-    ? written_out(aliases) ++ program : program;
+  with_quantified_aliases(options, program);
 };
 
 type typed = {
