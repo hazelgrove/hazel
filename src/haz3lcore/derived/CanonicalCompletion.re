@@ -2125,6 +2125,45 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   };
 };
 
+/* After erasing the operand and separator before a member its header
+   can already have its final form. It cannot be the missing operand. */
+let written_member = (sort, p: Piece.t) =>
+  switch (sort, p) {
+  | (Sort.Sig, _) => Segment.starts_declaration(p)
+  | (
+      Mod,
+      Tile(
+        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
+      ),
+    ) =>
+    Tile.is_complete(t)
+  | _ => false
+  };
+
+/* A missing delimiter can reach across a separator. So can a declaration
+   away from the start of its item, or a gap read at the preceding sort.
+   Let the whole level decide. Damage inside a child stays in the child. */
+let needs_level = (~sort, seg) =>
+  switch (sort) {
+  | Sort.Mod
+  | Sig =>
+    let rec go = (start, ps) =>
+      switch (ps) {
+      | [] => false
+      | [p, ...rest] =>
+        !Piece.is_complete(p)
+        || Segment.item_hole(p)
+        || !start
+        && written_member(sort, p)
+        || go(Piece.is_semi(p) || start && Piece.is_secondary(p), rest)
+      };
+    go(true, seg);
+  | Exp
+  | Any =>
+    List.exists(seg, ~f=p => !Piece.is_complete(p) || Piece.is_case_rule(p))
+  | _ => List.exists(seg, ~f=p => !Piece.is_complete(p))
+  };
+
 /* Complete an unfinished member before the next line's declaration.
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
@@ -2138,12 +2177,15 @@ let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
        which of its declarations belong together. */
     | [Piece.Tile(t), ..._] when open_body(t) =>
       List.rev([finish(parts, before, rest), ...parts])
-    | [Piece.Tile(t) as p, ...rest] when Tile.is_definition_form(t) =>
+    | [Piece.Tile(t) as p, ...rest]
+        when Tile.is_definition_form(t) || written_member(sort, p) =>
       let (trim, left) =
         List.split_while(before, ~f=Segment.skip_secondary_and_grout);
       let again = open_ =>
         go(parts, [p, ...before], unfinished || open_, rest);
-      switch (declaration(sort, t), left) {
+      let header =
+        Tile.is_definition_form(t) ? declaration(sort, t) : Some(t);
+      switch (header, left) {
       | (None, _)
       | (_, []) => again(!Tile.is_complete(t))
       | (Some(h), [last, ...earlier]) =>
@@ -2271,9 +2313,7 @@ let complete_level =
       shard_records: records @ top.shard_records,
     };
   };
-  if (members
-      && Option.is_none(only_tile)
-      && List.exists(seg, ~f=p => !Piece.is_complete(p))) {
+  if (members && Option.is_none(only_tile) && needs_level(~sort, seg)) {
     let finish = (next, result, written) =>
       end_member(~reserve_id, ~sort, ~next, result, written);
     switch (before_declarations(~end_member=finish, ~sort, ~read, seg)) {
@@ -3256,21 +3296,6 @@ let rec project = (~original, ~records, completed) => {
 
 /* === Integration Points === */
 
-/* A missing shard can reach across a written separator. So can an
-   orphan rule looking for its case, or a member read at the sort of its
-   neighbour across an operator hole (item_lines). In these cases let the
-   whole level decide. Damage inside a child stays inside that child. */
-let needs_level = (~sort, p: Piece.t) =>
-  !Piece.is_complete(p)
-  || (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
-  && Piece.is_case_rule(p)
-  || (
-    switch (sort, p) {
-    | (Mod | Sig, _) => Segment.item_hole(p)
-    | _ => false
-    }
-  );
-
 /* With no repairs at this level, complete_segment only regrouts. A written
    ; or the in of a definition ends in a concave nib, just like the left
    boundary of a segment. The next item owns all trim after it, including
@@ -3373,7 +3398,7 @@ let make_completer = (~on_read=_ => (), ()) => {
             f(item);
           },
         );
-      if (List.exists(seg, ~f=needs_level(~sort))) {
+      if (needs_level(~sort, seg)) {
         read(~last=true, seg, open_level(~reserve_id, ~complete, ~sort));
       } else {
         by_item(

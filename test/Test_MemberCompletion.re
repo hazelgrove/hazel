@@ -43,6 +43,7 @@ let unfinished = [
   ("let a=(", "let a=(?)"),
   ("let a=[1,2", "let a=[1,2]"),
   ("let a=case 1 | _=>2", "let a=case 1 | _=>2 end"),
+  ("test 1 == 1", "test 1 == 1 end"),
   ("type T", "type T=?"),
   ("module N", "module N=?"),
 ];
@@ -64,7 +65,7 @@ let definition =
 let specification =
   QCheck.Gen.oneof_list(["let b:Int", "type B=Int", "module B:{}"]);
 
-let member_cases = {
+let member_cases = (~deleting) => {
   open QCheck.Gen;
   let* (prefix, first, next) =
     oneof([
@@ -81,12 +82,23 @@ let member_cases = {
   let last =
     !trail ? "" : String.is_empty(prefix) ? ";\nlet z=3" : ";\nlet z:Int";
   let wrap = left => prefix ++ "{" ++ left ++ white ++ next ++ last ++ "}";
-  (wrap(fst(first) ++ (semi ? ";" : "")), wrap(snd(first) ++ ";"));
+  let (start, full) = first;
+  let ending = semi ? ";" : "";
+  let cut =
+    if (deleting) {
+      let suffix =
+        String.chop_prefix_exn(full, ~prefix=start)
+        |> String.substr_replace_all(~pattern="?", ~with_="x");
+      "§" ++ suffix ++ (semi ? "" : ";") ++ "§";
+    } else {
+      "";
+    };
+  (wrap(start ++ cut ++ ending), wrap(full ++ ";"));
 };
 
 /* Completing a member on the line above a declaration reads both as
    if the missing pieces of the first and the semicolon were written. */
-let separate_members = ((source, written)) => {
+let separate_members = (~deleting=false, (source, written)) => {
   let expect = AtOnce.exp(written);
   let check = (how, z) => {
     Test_ItemCompletionLaw.after_key(~root=Exp, z);
@@ -100,14 +112,38 @@ let separate_members = ((source, written)) => {
          written,
        );
   };
-  check("typed", Order.typed_zipper(source, ~root=Exp) |> Option.value_exn)
-  && check("pasted", Order.enter(Pasted, Zipper.init(), source))
-  && check(
-       "loaded",
-       PersistentZipper.parse_text(~source="members", ~root=Exp, source)
-       |> Option.value_exn,
-     );
+  if (deleting) {
+    let (_, z, _) = Test_CompletionBoundaries.erase(~root=Exp, source);
+    check("deleted", z);
+  } else {
+    check("typed", Order.typed_zipper(source, ~root=Exp) |> Option.value_exn)
+    && check("pasted", Order.enter(Pasted, Zipper.init(), source))
+    && check(
+         "loaded",
+         PersistentZipper.parse_text(~source="members", ~root=Exp, source)
+         |> Option.value_exn,
+       );
+  };
 };
+
+/* Backspacing a separator and its left operand must not leave an
+   already complete member in the operand's place. */
+let deleted = (source, written) =>
+  Alcotest.test_case(
+    Test_CompletionBoundaries.name(source),
+    `Quick,
+    () => {
+      let _ = separate_members(~deleting=true, (source, written));
+      ();
+    },
+  );
+
+let erased_members = [
+  deleted("1:{let a:§x;§\nlet b:B}", "1:{let a:?;\nlet b:B}"),
+  deleted("{let a=§x;§\nlet b=2}", "{let a=?;\nlet b=2}"),
+  deleted("{let a=1+§x;§ #c#\nmodule N={}}", "{let a=1+?;\nmodule N={}}"),
+  deleted("1:{type T=§A;§\ntype B=B}", "1:{type T=?;\ntype B=B}"),
+];
 
 let key = (z, action) => {
   open Test_ItemCompletionLaw;
@@ -589,6 +625,10 @@ let tests = (
       },
     ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
+    value(
+      "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after",
+      "2",
+    ),
     value("module M={let a=\nlet b=1 in b} in M.a", "1"),
     value("module M={let a=let x=1 in\nlet y=2\nlet b=3} in M.b", "3"),
     value("module M={let a=let x=1\nlet b=3} in M.b", "3"),
@@ -647,10 +687,20 @@ let tests = (
       ~quick=3,
       ~count=200,
       "an unfinished member leaves the next declaration alone",
-      QCheck.make(member_cases, ~print=((s, w)) =>
+      QCheck.make(member_cases(~deleting=false), ~print=((s, w)) =>
         Printf.sprintf("%S as %S", s, w)
       ),
-      separate_members,
+      separate_members(~deleting=false),
+    )
+  @ erased_members
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "deleting the end of a member leaves the next declaration alone",
+      QCheck.make(member_cases(~deleting=true), ~print=((s, w)) =>
+        Printf.sprintf("erase %S as %S", s, w)
+      ),
+      separate_members(~deleting=true),
     )
   @ QuickAndSlow.law(
       ~quick=1,
