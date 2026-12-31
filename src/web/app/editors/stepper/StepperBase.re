@@ -799,12 +799,18 @@ and Stepper: {
       | (Some(old), OldValue(_)) => Some(old.editor.state.zipper)
       | _ => None
       };
-    /* After dropping caches the saved editor is only a selection source.
-       Reprint before StepKind looks up the selection in its syntax. */
+    /* Reprint a dropped editor before StepKind looks up its selection.
+       A selection update can mark real syntax old too. Only the shared
+       placeholder lacks the program's pieces. */
     let editor =
       (
         switch (editor) {
-        | Calculated(e) when e.editor.syntax.old => Calc.Pending
+        | Calculated(e)
+            when
+              phys_equal(
+                e.editor.syntax,
+                Lazy.force(CodeWithStatics.Model.stale_syntax),
+              ) => Calc.Pending
         | _ => editor
         }
       )
