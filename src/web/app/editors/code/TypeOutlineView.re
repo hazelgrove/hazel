@@ -102,6 +102,9 @@ let mk =
   let (modules, search, fit_rows) =
     switch (place) {
     | Scope({ modules, search, budget, _ }) => (modules, search, budget)
+    /* Like a scope entry, a projector can open a full page from
+       a single line. It starts with the same reading as the bar. */
+    | Probe(_) => (false, false, 1)
     | _ => (false, false, rows)
     };
   let redraw = () => {
@@ -153,13 +156,6 @@ let mk =
       ];
     };
     let view_inline = view_inline(~activate);
-    /* A type projector starts with the same one-line reading as the
-       bar. Its disclosure opens the extra rows in place. */
-    let rows =
-      switch (place) {
-      | Probe(_) when !ValueOutline.root_open(state.folds) => 1
-      | _ => rows
-      };
     let layout =
       OutlineType.make(
         ~compare,

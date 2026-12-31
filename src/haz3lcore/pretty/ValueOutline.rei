@@ -4,8 +4,6 @@ type choice =
   | Show(int);
 type folds;
 let no_folds: folds;
-/* True only after the user has opened the root. */
-let root_open: folds => bool;
 let change: (folds, string, choice) => folds;
 let closed: (folds, string) => bool;
 let count_note: (int, string) => string;

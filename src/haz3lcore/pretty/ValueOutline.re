@@ -15,8 +15,6 @@ let no_folds = {
   opened: Paths.empty,
   shown: Paths.empty,
 };
-let root_open = folds =>
-  Poly.(Paths.find_opt("", folds.opened) == Some(true));
 let change = (folds, key, choice) =>
   switch (choice) {
   | Open(b) => {
