@@ -1,5 +1,3 @@
-// INVARIANT: this evaluate function should never return an expression with closures.
-
 type yielding_evaluation;
 
 type yielding_result =
@@ -11,6 +9,7 @@ type limited_result =
   | LimitedCompleted((Exp.t, EvaluatorState.t))
   | StepLimitExceeded;
 
+/* The result of evaluate has no closures. */
 let evaluate:
   (
     ~prev: EvaluatorState.incr_eval=?,
@@ -19,6 +18,17 @@ let evaluate:
     Exp.t
   ) =>
   (Exp.t, EvaluatorState.t);
+
+/* The runtime value before substituting environments for display.
+   For inspecting data without copying the bodies of functions in it. */
+let evaluate_with_closures:
+  (
+    ~prev: EvaluatorState.incr_eval=?,
+    ~eval_info: EvalInfo.t=?,
+    ~env: Environment.t(Exp.t),
+    Exp.t
+  ) =>
+  (DHExp.t, EvaluatorState.t);
 
 /* evaluate, also returning the work done: the steps the trampoline
    actually took, a reused result counting as one. Unlike the state's
