@@ -28,37 +28,60 @@ let menu_of = code => {
 let displayed_call = menu =>
   H.select_first_exn(menu, ~selector=".call-display") |> H.inner_text;
 
-/* Here the parameter a fixes the order of the evaluated entries. */
-let check_order = args =>
+/* Calls show the evaluated tuple in parameter order, or in its own
+   order when passed as one value to an unconstrained function. */
+let evaluated_arguments = ((source, y, pos, reorder)) => {
+  let insert = (x, y, labeled, i) =>
+    List.take([x, y], i)
+    @ [labeled, ...List.drop([x, y], i)]
+    |> String.concat(~sep=" , ");
+  let fn = reorder ? "fun (p, q, a=r) -> p + q + r" : "fun p -> p";
+  let code =
+    "let x = ("
+    ++ source
+    ++ ") in let y = "
+    ++ Int.to_string(y)
+    ++ " in let f = "
+    ++ fn
+    ++ " in ^^probe(f("
+    ++ insert("x", "y", "a = x + y", pos)
+    ++ "))";
+  let args =
+    insert(
+      "7",
+      Int.to_string(y),
+      "a = " ++ Int.to_string(7 + y),
+      reorder ? 2 : pos,
+    );
   check(
     string,
-    args,
-    "f ( 1 , 2 , a = 3 )",
-    menu_of(
-      "let x = 1 in let y = 2 in let f = fun (p, q, a=r) -> p * 100 + q * 10 + r in ^^probe(f("
-      ++ args
-      ++ "))",
-    )
-    |> displayed_call,
+    code,
+    "f ( " ++ args ++ " )",
+    displayed_call(menu_of(code)),
+  );
+  true;
+};
+
+let argument_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "the menu shows argument values in the order received",
+    QCheck.(
+      quad(
+        make(~print=x => x, Programs.gen_member_read),
+        int_bound(99),
+        int_bound(2),
+        bool,
+      )
+    ),
+    evaluated_arguments,
   );
 
 let tests = (
   "ProbeProj",
-  [
-    test_case("Only evaluated labels name argument rows", `Quick, () =>
-      List.iter(["a=3, x, y", "x, a=3, y", "x, y, a=3"], ~f=check_order)
-    ),
-    test_case(
-      "A tuple passed to the identity function keeps its order",
-      `Quick,
-      () => {
-        let call = args =>
-          menu_of("let f = fun p -> p in ^^probe(f(" ++ args ++ "))")
-          |> displayed_call;
-        check(string, "label first", "f ( a = 3 , 1 )", call("a=3,1"));
-        check(string, "label last", "f ( 1 , a = 3 )", call("1,a=3"));
-      },
-    ),
+  argument_law
+  @ [
     test_case(
       "A variable names its binding in the environment only",
       `Quick,
