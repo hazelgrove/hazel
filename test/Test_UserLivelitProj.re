@@ -1089,6 +1089,52 @@ let foreign_tests = {
       }
     ),
     test_case(
+      "a foreign write refreshes the query without editing the use",
+      `Quick,
+      () => {
+        let counter = update =>
+          def(
+            ~name="count",
+            ~model="ForeignRef",
+            ~init="foreign_new(0)",
+            ~update,
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("add")]))|},
+            ~expand="fun m -> (foreign_query(m, fun n : Int -> n, 0.) : Int)",
+            {|^^livelit(^count(ForeignRef(("live-count", 0))))|},
+          );
+        let src =
+          counter("fun m -> fun a -> foreign_modify(m, fun n -> n + a)");
+        check(
+          P.dhexp_typ,
+          "starting value",
+          int(0),
+          P.parse_and_evaluate(src),
+        );
+        let edits = click(src);
+        let result = P.parse_and_evaluate(src);
+        forget(["live-count"]);
+        check(list(string), "unchanged ref", [], edits);
+        check(P.dhexp_typ, "updated value", int(1), result);
+        List.iter(
+          [
+            {|ForeignRef(("other-count", 0))|},
+            {|ForeignRef(("live-count", 2))|},
+          ],
+          ~f=replacement =>
+          check(
+            Alcotest.int,
+            "a new ID or initializer edits the use",
+            1,
+            List.length(
+              click(
+                counter("fun m -> fun a -> Pure(" ++ replacement ++ ")"),
+              ),
+            ),
+          )
+        );
+      },
+    ),
+    test_case(
       "update reads and writes the store, and view reads it",
       `Quick,
       () => {

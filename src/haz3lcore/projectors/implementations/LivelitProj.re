@@ -746,6 +746,16 @@ module M: Projector = {
                       update, so publish only after the transaction commits. */
                    let finish = result =>
                      switch (result) {
+                     /* Returning the unchanged ref publishes only the foreign
+                        write. Refresh the box without rewriting its syntax. */
+                     | (new_model, [])
+                         when
+                           List.is_empty(existing)
+                           && Option.is_some(
+                                UserLivelitEval.of_foreign_ref(base),
+                              )
+                           && Exp.fast_equal(base, new_model) =>
+                       Ok(() => local(None))
                      | (new_model, []) when List.is_empty(existing) =>
                        Result.map(writable(new_model), ~f=(model, ()) =>
                          write(model)
