@@ -1268,7 +1268,6 @@ let rec go_s =
           level: level,
         )
         : Any.t => {
-  let unsorted = unsorted(~holes);
   switch (s) {
   | Drv(drv) =>
     Drv(
@@ -1276,26 +1275,26 @@ let rec go_s =
       | Jdmt
       | Ctx
       | Prop
-      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, level)))
-      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, level)))
-      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, level)))
-      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, level)))
+      | Exp => Exp(drv_exp(unsorted(~holes, Drv(Exp), skel, level)))
+      | Pat => Pat(drv_pat(unsorted(~holes, Drv(Pat), skel, level)))
+      | Typ => Typ(drv_typ(unsorted(~holes, Drv(Typ), skel, level)))
+      | TPat => TPat(drv_tpat(unsorted(~holes, Drv(TPat), skel, level)))
       },
     )
-  | Pat => Pat(pat(unsorted(Pat, skel, level)))
-  | TPat => TPat(tpat(unsorted(TPat, skel, level)))
+  | Pat => Pat(pat(unsorted(~holes, Pat, skel, level)))
+  | TPat => TPat(tpat(unsorted(~holes, TPat, skel, level)))
   | Typ =>
     Typ(
       typ(
         ~in_argument=inside == `Argument,
-        unsorted(~inside, Typ, skel, level),
+        unsorted(~holes, ~inside, Typ, skel, level),
       ),
     )
-  | Exp => Exp(exp(unsorted(Exp, skel, level)))
-  | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level)))
-  | Sig => Sig(sig_(unsorted(Sig, skel, level)))
-  | MPat => MPat(mpat(unsorted(MPat, skel, level)))
+  | Exp => Exp(exp(unsorted(~holes, Exp, skel, level)))
+  | Rul => Rul(rul(unsorted(~holes, Rul, skel, level)))
+  | Mod => Mod(mod_(unsorted(~holes, Mod, skel, level)))
+  | Sig => Sig(sig_(unsorted(~holes, Sig, skel, level)))
+  | MPat => MPat(mpat(unsorted(~holes, MPat, skel, level)))
   | Label =>
     /* Parse at the root tile's own sort, which is Label only for a real
        label: `x + y` left of a lone `=` stays an Exp and is not shown as
@@ -1305,8 +1304,8 @@ let rec go_s =
       | Any => Sort.Exp
       | sort => sort
       };
-    Label(label(root, unsorted(root, skel, level)));
-  | Hyp => Hyp(hyp(unsorted(Hyp, skel, level)))
+    Label(label(root, unsorted(~holes, root, skel, level)));
+  | Hyp => Hyp(hyp(unsorted(~holes, Hyp, skel, level)))
   | Any =>
     switch (
       sort_of(skel, level),
@@ -1318,9 +1317,9 @@ let rec go_s =
       switch (Id.Map.find(Lazy.force(holes), id)) {
       | Some(sort) when sort != Any => go_s(~holes, sort, skel, level)
       | Some(_)
-      | None => Exp(exp(unsorted(Exp, skel, level)))
+      | None => Exp(exp(unsorted(~holes, Exp, skel, level)))
       }
-    | (Any, _) => Exp(exp(unsorted(Exp, skel, level)))
+    | (Any, _) => Exp(exp(unsorted(~holes, Exp, skel, level)))
     | (sort, _) => go_s(~holes, sort, skel, level)
     }
   };
