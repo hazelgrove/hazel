@@ -124,11 +124,14 @@ let pat_position = (scope: Ctx.t): ctr_position => {
     ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
 
-/* Whether statics accepts constructor [name] on its own where [ty] is
-   expected. */
-let ctr_fits = (~is_ap_head=false, { ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
+/* A constructor before an existing argument must take a payload. */
+let ctr_fits =
+    (~is_ap_head=false, { ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t)
+    : bool => {
   let (typ, marks) = ctr_typ(~is_ap_head, name, ty);
-  (!is_ap_head || Typ.is_arrow(MatchedTyp.head(scope, typ))) && List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
+  (!is_ap_head || Typ.is_arrow(MatchedTyp.head(scope, typ)))
+  && List.is_empty(marks)
+  && Typ.is_consistent(scope, ty, typ);
 };
 
 /* Builtin constructors return closed sums (BuiltinsADT.constructors),
@@ -158,7 +161,8 @@ let possible_constructor = (scope, ty) => {
 };
 
 let bound_constructors =
-    (~is_ap_head=false, position: ctr_position, ty: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+    (~is_ap_head=false, position: ctr_position, ty: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) => {
   let possible = possible_constructor(position.scope, ty);
   List.filter_map(
     ~f=
@@ -183,9 +187,14 @@ let bound_constructors =
 /* A function or field needs an argument only if it does not itself fit. */
 let application = (~scope, expected, typ, name) =>
   switch (MatchedTyp.arrow(scope, typ)) {
-  | Some((_, result)) when Typ.is_consistent(scope, expected, result)
-      && !Typ.is_consistent(scope, expected, typ) =>
-    Some({content: name ++ "(", strategy: Exp(Common(FromCtxAp(result)))})
+  | Some((_, result))
+      when
+        Typ.is_consistent(scope, expected, result)
+        && !Typ.is_consistent(scope, expected, typ) =>
+    Some({
+      content: name ++ "(",
+      strategy: Exp(Common(FromCtxAp(result))),
+    })
   | _ => None
   };
 
@@ -194,7 +203,7 @@ let bound_aps =
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _}) =>
+      | Ctx.VarEntry({ typ, name, _ }) =>
         application(~scope, ty_expect, typ, TyVar.written(name))
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -337,7 +346,14 @@ let bound_qualified_aps =
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(members(scope, name, typ), ~f=((label, field_ty)) =>
-          application(~scope, ty_expect, field_ty, TyVar.written(name) ++ "." ++ Token.quote_label_when_necessary(label))
+          application(
+            ~scope,
+            ty_expect,
+            field_ty,
+            TyVar.written(name)
+            ++ "."
+            ++ Token.quote_label_when_necessary(label),
+          )
         )
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -348,12 +364,18 @@ let bound_qualified_aps =
 
 /* Check a splice after supplying the missing arguments with holes. This
    lets the usual head reduction handle aliases of type functions too. */
-let fits_entries = (~scope, expects, name, kind) => {
-  let applied = Kinding.apply_unknown_args(Typ.temp(Var(name)), kind);
-  let head = MatchedTyp.head(scope, applied);
-  switch (Typ.tuple_type(head)) {
-  | Entries(_) | MayBeTuple => true
-  | NoTuple => TypExpectation.equal(expects, EntryExpected) && Typ.is_sig(head)
+let type_fits = (~scope, ~is_ap_head, ~kind=?, expects: TypExpectation.t, typ) => {
+  let kind = () =>
+    Option.value_or_thunk(kind, ~default=() =>
+      Kinding.kind_of_typ(scope, typ)
+    );
+  switch (expects) {
+  | AnyKindExpected when is_ap_head => !TypKind.equal(kind(), Type)
+  | ProductExpected
+  | EntryExpected =>
+    let applied = Kinding.apply_unknown_args(typ, kind());
+    TypExpectation.accepts_entries(expects, MatchedTyp.head(scope, applied));
+  | _ => true
   };
 };
 
@@ -364,7 +386,8 @@ let fits_entries = (~scope, expects, name, kind) => {
    a type. Where any kind fits, as in an alias's definition, everything
    stands alone. */
 let bound_types =
-    (~scope, ~here, ~is_ap_head, expects: TypExpectation.t, ctx: Ctx.t): list(TyDiSuggestion.t) => {
+    (~scope, ~here, ~is_ap_head, expects: TypExpectation.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) => {
   let suggest = content =>
     Some({
       content,
@@ -376,12 +399,16 @@ let bound_types =
       | Ctx.TVarEntry({ kind: Called(_), _ }) => None
       /* The first spelling creates an implicit binder. It cannot complete
          itself: its exact match would hide every other suggestion. */
-      | TVarEntry({id, written_at: Some(at), _}) when Id.is_implicit(id) && Option.equal(Id.equal, Some(at), here) => None
+      | TVarEntry({ id, written_at: Some(at), _ })
+          when Id.is_implicit(id) && Option.equal(Id.equal, Some(at), here) =>
+        None
       | TVarEntry({ typ_kind, name: internal, _ }) => {
           let name = TyVar.written(internal);
+          let typ = Typ.temp(Var(internal));
+          let fits =
+            type_fits(~scope, ~is_ap_head, ~kind=typ_kind, expects, typ);
           switch (expects, typ_kind) {
-          | (ProductExpected | EntryExpected, _) when !fits_entries(~scope, expects, internal, typ_kind) => None
-          | (AnyKindExpected, Type) when is_ap_head => None
+          | _ when !fits => None
           | (AnyKindExpected, Unknown | Type | Arrow(_))
           | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
             suggest(name)
@@ -412,7 +439,8 @@ let bound_types =
  * over ctx.entries several times (some 7 passes in direct, up to
  * some 33 in look_ahead, for Bool), comparing types on each. With a prefix,
  * these are the few entries that [suggestible] leaves. */
-let direct = (~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+let direct =
+    (~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -433,7 +461,14 @@ let direct = (~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t): list(TyDiSuggestio
     free_variables(~scope, ~prefix?, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
-  | InfoTyp({ expects, user_term, _ }) => bound_types(~scope, ~here=IdTagged.place(user_term), ~is_ap_head, expects, ctx)
+  | InfoTyp({ expects, user_term, _ }) =>
+    bound_types(
+      ~scope,
+      ~here=IdTagged.place(user_term),
+      ~is_ap_head,
+      expects,
+      ctx,
+    )
   | InfoDrv(_)
   | InfoTPat(_)
   | InfoMod(_)
@@ -467,7 +502,8 @@ let direct = (~prefix, ~scope, ~is_ap_head, ctx, ci: Info.t): list(TyDiSuggestio
  *
  */
 
-let look_ahead = (~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
+let look_ahead =
+    (~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
@@ -548,8 +584,7 @@ let look_ahead = (~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t): list(TyDiSugg
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))
       @ List.map(~f=restrategize("::"), pat_refs(ty))
-    | Prod([entry, ...tys]) =>
-      tuple(entry, tys, pat_aps, pat_refs)
+    | Prod([entry, ...tys]) => tuple(entry, tys, pat_aps, pat_refs)
     | Prod([])
     | Unknown(_)
     | Atom(_)
@@ -584,9 +619,17 @@ let look_ahead = (~prefix, ~scope, ~allow_tuple, ctx, ci: Info.t): list(TyDiSugg
   };
 };
 
-let suggest_variable = (~lookahead=false, ~prefix=?, ~is_ap_head=false, ~allow_tuple=true, ci: Info.t) => {
+let suggest_variable =
+    (
+      ~lookahead=false,
+      ~prefix=?,
+      ~is_ap_head=false,
+      ~allow_tuple=true,
+      ci: Info.t,
+    ) => {
   let scope = Info.ctx_of(ci);
   let ctx = suggestible(~prefix, scope);
   let names = direct(~prefix, ~scope, ~is_ap_head, ctx, ci);
-  lookahead && !is_ap_head ? names @ look_ahead(~prefix, ~scope, ~allow_tuple, ctx, ci) : names;
+  lookahead && !is_ap_head
+    ? names @ look_ahead(~prefix, ~scope, ~allow_tuple, ctx, ci) : names;
 };

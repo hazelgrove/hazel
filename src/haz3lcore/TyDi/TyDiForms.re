@@ -307,7 +307,12 @@ let suggest_form =
         /* A product can start with parentheses or a recursive binder.
            A dot or extension can still follow a name. */
         List.filter(delims, ~f=d =>
-          !is_operand || d == "rec" ++ leading_expander || d == "(" ++ leading_expander || d == "()"
+          !is_operand
+          || d == "rec"
+          ++ leading_expander
+          || d == "("
+          ++ leading_expander
+          || d == "()"
         )
       | TypeExpected =>
         List.filter(delims, ~f=d =>

@@ -352,27 +352,68 @@ let entry_value =
   Id.Map.find(info_map, Language.Any.rep_id(value));
 };
 
+/* Parentheses around a callee are transparent. */
+let rec applied = (siblings, ancestors) =>
+  switch (Siblings.neighbors(siblings), ancestors) {
+  | ((_, Some(Tile(t))), _) =>
+    Tile.has_end(Left, t)
+    && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
+  | (
+      (None, None),
+      [({ form: Compound(Parens), _ }: Ancestor.t, outer), ...rest],
+    ) =>
+    applied(Siblings.trim_secondary(outer), rest)
+  | _ => false
+  };
+
+/* The neighbors of the token being completed, ignoring layout, and
+   whether it already has arguments. */
+let around_token = (z: ZipperBase.t) => {
+  let siblings =
+    switch (Siblings.pop(Left, z.relatives.siblings)) {
+    | Some((_, rest)) => Siblings.trim_secondary(rest)
+    | None => z.relatives.siblings
+    };
+  (siblings, applied(siblings, z.relatives.ancestors));
+};
+
 /* While typing the last label of a type path one can still extend it. Offer
    `Inner.` after `M.` as well as the types that end the path. Keep this out
    of the list of legal final names used by the inspector and diagnostics. */
-let complete_type_path = (info_map, id, label: Language.Info.label) => {
+let complete_type_path = (z, info_map, id, label: Language.Info.label) => {
   open Language;
-  let paths =
+  let names = () =>
     switch (Statics.Map.parent_ci_of(info_map, id)) {
-    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
-      Option.value_map(
-        Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
-        Typ.sig_module_member_names(
-          label.ctx,
-          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
-        )
-      )
-    | _ => []
+    | Some(
+        InfoTyp({
+          ty: { term: Path(Select(carrier, _, _)), _ } as ty,
+          expects,
+          _,
+        }),
+      ) =>
+      let scope = label.ctx;
+      let paths =
+        Option.value_map(Typ.path_sig(scope, carrier), ~default=[], ~f=items =>
+          Typ.sig_module_member_names(
+            scope,
+            Typ.resolved_items(~ctx=scope, ~self=carrier, Closed(items)),
+          )
+        );
+      let (_, is_ap_head) = around_token(z);
+      let members =
+        List.filter(
+          Lazy.force(label.dot_labels),
+          ~f=name => {
+            let typ = Typ.reproject(ty, carrier, Label.temp(Label(name)));
+            TyDiCtx.type_fits(~scope, ~is_ap_head, expects, typ);
+          },
+        );
+      members @ List.map(paths, ~f=name => name ++ ".");
+    | _ => Lazy.force(label.dot_labels)
     };
-  let more = List.map(paths, ~f=name => name ++ ".");
   Info.InfoLabel({
     ...label,
-    dot_labels: lazy(Lazy.force(label.dot_labels) @ more),
+    dot_labels: lazy(names()),
   });
 };
 
@@ -395,8 +436,14 @@ let complete_binder = (info_map, id, pat: Language.Info.pat) => {
          Id.equal(b.id, id) ? None : Some(b.name)
        );
   let co_ctx =
-    VarMap.filter(((name, _)) => !List.mem(siblings, name, ~equal=String.equal), pat.co_ctx);
-  Info.InfoPat({...pat, co_ctx});
+    VarMap.filter(
+      ((name, _)) => !List.mem(siblings, name, ~equal=String.equal),
+      pat.co_ctx,
+    );
+  Info.InfoPat({
+    ...pat,
+    co_ctx,
+  });
 };
 
 /* For type-directed completion (TyDi): returns the ci of the
@@ -409,8 +456,8 @@ let ci_for_completion =
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (Id.Map.find(info_map, Piece.id(p))) {
     | Some(InfoLabel({ cls: Typ(ModuleMember), _ } as label)) =>
-      Some(complete_type_path(info_map, Piece.id(p), label))
-    | Some(InfoPat({user_term: {term: Var(_), _}, _} as pat)) =>
+      Some(complete_type_path(z, info_map, Piece.id(p), label))
+    | Some(InfoPat({ user_term: { term: Var(_), _ }, _ } as pat)) =>
       Some(complete_binder(info_map, Piece.id(p), pat))
     | Some(_) as ci => ci
     /* completion may have consumed the neighbor token (witness

@@ -60,45 +60,34 @@ let token_to_left = (z: Zipper.t): option(string) =>
   | _ => None
   };
 
-/* The place occupied by the token being completed, ignoring layout. */
-let around = (z: Zipper.t) =>
-  switch (Siblings.pop(Left, z.relatives.siblings)) {
-  | Some((_, rest)) => Siblings.trim_secondary(rest)
-  | None => z.relatives.siblings
-  };
-
 /* A label or comma must bind here, without taking in a surrounding
    operator. A list absorbs commas, and a comma after a rule body can
    start a derivation judgment. Check both assembled and open forms. */
 let tuple_position = (siblings, ancestors) => {
   switch (Siblings.shapes(siblings)) {
   | (Concave(left), Concave(right)) =>
-    let label = Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+    let label =
+      Precedence.right_takes_operand(~left, ~right=Precedence.lab)
       && Precedence.compare(Precedence.lab, right) > 0;
     let comma =
       Precedence.compare(left, Precedence.comma) < 0
       && Precedence.compare(right, Precedence.comma) < 0
-      && switch (Siblings.neighbor(Left, siblings), Ancestors.parent(ancestors)) {
-         | (Some(Tile(t)), _) =>
-           !Tile.has_label_of(t, ListLit)
-           && !(Tile.is_case_rule(t) && Tile.has_end(Right, t))
-         | (None, Some({form: Compound(ListLit), _})) => false
-         | _ => true
-         };
+      && (
+        switch (
+          Siblings.neighbor(Left, siblings),
+          Ancestors.parent(ancestors),
+        ) {
+        | (Some(Tile(t)), _) =>
+          !Tile.has_label_of(t, ListLit)
+          && !(Tile.is_case_rule(t) && Tile.has_end(Right, t))
+        | (None, Some({ form: Compound(ListLit), _ })) => false
+        | _ => true
+        }
+      );
     (label, comma);
   | _ => (false, false)
   };
 };
-
-/* Parentheses around a callee are transparent. */
-let rec applied = (siblings, ancestors) =>
-  switch (Siblings.neighbors(siblings), ancestors) {
-  | ((_, Some(Tile(t))), _) =>
-    Tile.has_end(Left, t) && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))
-  | ((None, None), [({form: Compound(Parens), _}: Ancestor.t, outer), ...rest]) =>
-    applied(Siblings.trim_secondary(outer), rest)
-  | _ => false
-  };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
    label statics inferred for an unlabeled entry, or the labels of the
@@ -106,16 +95,19 @@ let rec applied = (siblings, ancestors) =>
    backticks cannot extend a bare prefix, so it is not offered, nor is one
    already typed in full: that entry may be a punned variable, and its `=`
    is written by hand. */
-let suggest_entry_labels = (~typed: option(string), ~allow_label, ~allow_tuple, ci: Info.t): list(t) => {
+let suggest_entry_labels =
+    (~typed: option(string), ~allow_label, ~allow_tuple, ci: Info.t)
+    : list(t) => {
   let labels = (ctx, ana, inferred_label) =>
     switch (inferred_label) {
     | Some(label) => [label]
+    | None when allow_label && allow_tuple =>
+      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
+      |> Option.value(~default=[])
     | None when allow_label =>
-      switch (LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)) {
-      | Some([_, _, ..._]) when !allow_tuple => []
-      | Some(labels) => labels
-      | None => []
-      }
+      /* One known label can still belong to a product of several fields. */
+      LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)
+      |> Option.value_map(~default=[], ~f=((_, label, _)) => [label])
     | None => []
     };
   let entries = (labels, strategy) =>
@@ -165,15 +157,17 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   switch (ci) {
   | InfoLabel({ dot_labels, labels_to_apply, _ })
       when !List.is_empty(Lazy.force(dot_labels)) =>
+    let (_, applied) = Indicated.around_token(z);
     List.map(
       ~f=
         label =>
           TyDiSuggestion.{
-            content: label_completion(labels_to_apply, label),
+            content:
+              applied ? label : label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
       Lazy.force(dot_labels),
-    )
+    );
   | InfoHyp(_)
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })
@@ -191,23 +185,33 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
-    let siblings = around(z);
-    let ancestors = z.relatives.ancestors;
-    let is_ap_head = applied(siblings, ancestors);
-    let (allow_label, allow_tuple) = tuple_position(siblings, ancestors);
+    let (siblings, is_ap_head) = Indicated.around_token(z);
+    let (allow_label, allow_tuple) =
+      tuple_position(siblings, z.relatives.ancestors);
     let forms =
       TyDiForms.suggest_leading(ci)
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~lookahead=true, ~prefix?, ~is_ap_head, ~allow_tuple, ci)
+      TyDiCtx.suggest_variable(
+        ~lookahead=true,
+        ~prefix?,
+        ~is_ap_head,
+        ~allow_tuple,
+        ci,
+      )
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     /* An expected label is the most specific signal there is */
     let entry_labels =
-      suggest_entry_labels(~typed=token_to_left(z), ~allow_label, ~allow_tuple, ci)
+      suggest_entry_labels(
+        ~typed=token_to_left(z),
+        ~allow_label,
+        ~allow_tuple,
+        ci,
+      )
       |> List.sort(~compare=TyDiSuggestion.compare);
     switch (ci) {
     /* The arguments are already written. No keyword or base type takes them. */
@@ -218,14 +222,14 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       @ entry_labels
       @ forms
       @ ctx_suggestions
-      @ operators;
+      @ operators
     | _ =>
       /* Known type: context variables first (type-directed), then forms */
       suggest_witnesses(z)
       @ entry_labels
       @ ctx_suggestions
       @ forms
-      @ operators;
+      @ operators
     };
   };
 };

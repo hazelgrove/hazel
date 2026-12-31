@@ -1152,7 +1152,8 @@ let type_tests = (
     ),
     tydi_loaded_test(
       ~name="A second name for a product type function",
-      ~code="type Pair(a) = (fst=a, snd=a) in type Duo = Pair in type T = (a=Int, ...Du¦)",
+      ~code=
+        "type Pair(a) = (fst=a, snd=a) in type Duo = Pair in type T = (a=Int, ...Du¦)",
       ~expect=Some("o("),
     ),
     tydi_loaded_test(
@@ -1748,48 +1749,107 @@ let renamed_type_name_tests = (
    leave a well-typed program, and a valid finish must be offered. */
 let tuple_completion = (~prefix, ~suffix, ~finish, code) => {
   let point = String.substr_index_exn(code, ~pattern="¦");
-  let filled = String.prefix(code, point) ++ suffix ++ finish
+  let filled =
+    String.prefix(code, point)
+    ++ suffix
+    ++ finish
     ++ String.drop_prefix(code, point + String.length("¦"));
   let z = Test_Editing.parse_text(filled);
-  let errors = Statics.Map.error_ids(Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map);
+  let errors =
+    Statics.Map.error_ids(
+      Test_Editing.statics_of(~settings=CoreSettings.on, z).info_map,
+    );
   let (z, ci) = loaded_with_ci(code);
   check(option(string), "prefix", Some(prefix), TyDi.token_to_left(z));
   check(bool, "statics at the prefix", true, Option.is_some(ci));
-  check(option(string), filled, List.is_empty(errors) ? Some(suffix) : None,
-    Option.bind(TyDi.set_buffer(~ci, z), ~f=TyDi.get_unparsed_buffer));
+  check(
+    option(string),
+    filled,
+    List.is_empty(errors) ? Some(suffix) : None,
+    Option.bind(TyDi.set_buffer(~ci, z), ~f=TyDi.get_unparsed_buffer),
+  );
 };
 
 let tuple_completion_tests = {
   let cases = (~prefix, ~suffix, ~finish, codes) =>
     List.map(codes, ~f=code =>
-      test_case(code, `Quick, () => tuple_completion(~prefix, ~suffix, ~finish, code))
+      test_case(code, `Quick, () =>
+        tuple_completion(~prefix, ~suffix, ~finish, code)
+      )
     );
-  ("TyDi.TupleCompletion",
-    cases(~prefix="va", ~suffix="l,", ~finish="2", [
-      "let val = 1 in let x : (Int, Int) = va¦ in x",
-      "let val = 1 in let x : (Int, (Int, Int)) = (1, va¦) in x",
-      "let val = 1 in let x : ((Int, Int), Int) = (va¦, 1) in x",
-      "let val = 1 in let x : [(Int, Int)] = [va¦] in x",
-      "let val = 1 in let x : Int -> (Int, Int) = fun _ -> va¦ in x",
-      "let val = 1 in let x : (Int, Int) = case 1 | 1 => va¦ end in x",
-      "let val = 1 in let x : (Int, (Int, Int)) = (1, (va¦)) in x",
-    ])
-    @ cases(~prefix="wi", ~suffix="dth=", ~finish="1", [
-      "let x : (width=Int) = (wi¦) in x",
-      "let x : Int -> (width=Int) = fun _ -> wi¦ in x",
-      "let x : (width=(width=Int)) = (width=wi¦) in x",
-      "let x : (width=Int) = let y = 1 in wi¦ in x",
-      "let x : (width=Int) = wi¦ in x",
-    ])
-    @ cases(~prefix="wi", ~suffix="dth=", ~finish="1, height=2", [
-      "let x : (width=Int, height=Int) = (wi¦) in x",
-      "let x : (width=(width=Int, height=Int)) = (width=wi¦) in x",
-      "let x : (width=Int, height=Int) = let y = 1 in wi¦ in x",
-    ])
+  (
+    "TyDi.TupleCompletion",
+    cases(
+      ~prefix="va",
+      ~suffix="l,",
+      ~finish="2",
+      [
+        "let val = 1 in let x : (Int, Int) = va¦ in x",
+        "let val = 1 in let x : (Int, (Int, Int)) = (1, va¦) in x",
+        "let val = 1 in let x : ((Int, Int), Int) = (va¦, 1) in x",
+        "let val = 1 in let x : [(Int, Int)] = [va¦] in x",
+        "let val = 1 in let x : Int -> (Int, Int) = fun _ -> va¦ in x",
+        "let val = 1 in let x : (Int, Int) = case 1 | 1 => va¦ end in x",
+        "let val = 1 in let x : (Int, (Int, Int)) = (1, (va¦)) in x",
+      ],
+    )
+    @ cases(
+        ~prefix="wi",
+        ~suffix="dth=",
+        ~finish="1",
+        [
+          "let x : (width=Int) = (wi¦) in x",
+          "let x : Int -> (width=Int) = fun _ -> wi¦ in x",
+          "let x : (width=(width=Int)) = (width=wi¦) in x",
+          "let x : (width=Int) = let y = 1 in wi¦ in x",
+          "let x : (width=Int) = wi¦ in x",
+        ],
+      )
+    @ cases(
+        ~prefix="wi",
+        ~suffix="dth=",
+        ~finish="1, 2",
+        ["let x : (width=(width=Int, Int)) = (width=wi¦) in x"],
+      )
+    @ cases(
+        ~prefix="wi",
+        ~suffix="dth=",
+        ~finish="1, height=2",
+        [
+          "let x : (width=Int, height=Int) = (wi¦) in x",
+          "let x : (width=(width=Int, height=Int)) = (width=wi¦) in x",
+          "let x : (width=Int, height=Int) = let y = 1 in wi¦ in x",
+        ],
+      ),
   );
 };
 
+let applied_member_tests = (
+  "TyDi.MemberContext",
+  [
+    tydi_loaded_test(
+      ~name="A plain member type cannot take an argument",
+      ~code=
+        "module M = { type Pair = Int; type Param(a) = [a] } in let x : M.Pa¦(Int)",
+      ~expect=Some("ram"),
+    ),
+    tydi_loaded_test(
+      ~name="A module's splice must supply a tuple",
+      ~code=
+        "module M = { type Plain = Int; type Plus = (b=Int) } in type T = (a=Int, ...M.Pl¦)",
+      ~expect=Some("us"),
+    ),
+    tydi_loaded_test(
+      ~name="A qualified constructor pattern already has its payload",
+      ~code=
+        "module M = { type T = + Boxed(Int) } in fun x : M.T -> case x | M.Bo¦(n) => n end",
+      ~expect=Some("xed"),
+    ),
+  ],
+);
+
 let tests = [
+  applied_member_tests,
   tuple_completion_tests,
   ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,

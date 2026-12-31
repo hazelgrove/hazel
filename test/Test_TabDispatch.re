@@ -416,18 +416,29 @@ let curated = [
     ~expected="n",
     typed("let x = ((1)i"),
   ),
-  check_tab("if witness flush against closer", ~expected="en", typed("if ((true)th")),
+  check_tab(
+    "if witness flush against closer",
+    ~expected="en",
+    typed("if ((true)th"),
+  ),
   test_case(
     "Tab on orphaned-rule case chip wraps the rule chain",
     `Quick,
     () => {
-      let z = Test_Editing.perform(~settings,
-        Test_Editing.parse_zipper("case x | 1 => 2 end¦"),
-        List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar)))
-        @ [Action.Move(Start)]
-        @ List.init(4, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+      let z =
+        Test_Editing.perform(
+          ~settings,
+          Test_Editing.parse_zipper("case x | 1 => 2 end¦"),
+          List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar)))
+          @ [Action.Move(Start)]
+          @ List.init(4, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+        );
+      check(
+        string,
+        "only the rule remains",
+        "¦ x | 1 => 2 ",
+        Test_Editing.printer(z),
       );
-      check(string, "only the rule remains", "¦ x | 1 => 2 ", Test_Editing.printer(z));
       let action =
         switch (CompletionQuery.tab_action(z)) {
         | Some(a) => a
@@ -449,8 +460,7 @@ let curated = [
     "ApplyCompletion(All) on a witness keeps the caret at the completion site",
     `Quick,
     () => {
-      let z =
-        type_string(Zipper.init(), "let x = 1 i");
+      let z = type_string(Zipper.init(), "let x = 1 i");
       switch (go(z, ApplyCompletion(All))) {
       | Error(e) =>
         fail("ApplyCompletion(All) failed: " ++ Action.Failure.show(e))

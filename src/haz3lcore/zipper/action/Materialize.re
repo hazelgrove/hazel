@@ -6,7 +6,10 @@ open Util;
  * so nothing around it is left to settle. */
 
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
-  let z0 = {...Zipper.unzip(~direction=Left, seg), refractors: z.refractors};
+  let z0 = {
+    ...Zipper.unzip(~direction=Left, seg),
+    refractors: z.refractors,
+  };
   switch (Zipper.representative_piece(z)) {
   | Some((p, d)) =>
     Move.jump_to_side_of_id(Direction.toggle(d), z0, Piece.id(p))
@@ -15,7 +18,12 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
             neighbors and enclosing child as formatting, with the selection
             already committed and no inner offset into the lost token. */
          let before = Zipper.unselect(Zipper.clear_unparsed_buffer(z));
-         CaretPreserving.transform({...before, caret: Outer}, _ => seg);
+         CaretPreserving.transform(
+           {
+             ...before,
+             caret: Outer,
+           },
+           _ => seg);
        })
   | None => z0
   };

@@ -42,20 +42,20 @@ let new_scope = (~own=[], ~known=_ => None, ()): scope => {
   judged: false,
 };
 
-  let rec apply_unknown_args = (ty: Typ.t, kind: TypKind.t): Typ.t =>
-    switch (kind) {
-    | Arrow(params, result) =>
-      let arg =
-        switch (
-          List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
-        ) {
-        | [arg] => arg
-        | args => TypTuple(args) |> Typ.temp
-        };
-      apply_unknown_args(TypParamAp(ty, arg) |> Typ.temp, result);
-    | Type
-    | Unknown => ty
-    };
+let rec apply_unknown_args = (ty: Typ.t, kind: TypKind.t): Typ.t =>
+  switch (kind) {
+  | Arrow(params, result) =>
+    let arg =
+      switch (
+        List.map(params, ~f=_ => (Unknown(Internal): Typ.term) |> Typ.temp)
+      ) {
+      | [arg] => arg
+      | args => TypTuple(args) |> Typ.temp
+      };
+    apply_unknown_args(TypParamAp(ty, arg) |> Typ.temp, result);
+  | Type
+  | Unknown => ty
+  };
 
 /* The `?` for a written type of which nothing is known: a hole, as a `?` that
    is written is one. An internal unknown says that nobody wrote a type, and at
