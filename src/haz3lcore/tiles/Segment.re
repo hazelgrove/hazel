@@ -2007,6 +2007,17 @@ let place_inside = (~in_case, t: Tile.t, i: int): Form.Expansion.place => {
   };
 };
 
+let at_item = (place: Form.Expansion.place, before) =>
+  after_item_gap(place, before) ? {...place, local: place.parent} : place;
+
+/* The rest is inside an open form even before its last delimiter
+   arrives. A stray operator can change the local sort without
+   ending that context, as in `of_jdmt 1 / val 1 end end`. */
+let after_form = (place: Form.Expansion.place, t) =>
+  Tile.has_end(Right, t)
+    ? {...place, local: next_sort(place.local, t)}
+    : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+
 let is_open_case = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) => Tile.is_case(t) && !Tile.has_end(Right, t)
@@ -2227,24 +2238,9 @@ let reopen_forms =
       go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
-      let place =
-        after_item_gap(place, acc)
-          ? {
-            ...place,
-            local: place.parent,
-          }
-          : place;
+      let place = at_item(place, acc);
       let is_open = is_open || !Tile.has_end(Right, t);
-      /* The rest is inside an open form even before its last delimiter
-         arrives. A stray operator can change the local sort without
-         ending that context, as in `of_jdmt 1 / val 1 end end`. */
-      let place_after =
-        Tile.has_end(Right, t)
-          ? {
-            ...place,
-            local: next_sort(place.local, t),
-          }
-          : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+      let place_after = after_form(place, t);
       let definition =
         t.form == Compound(SigTypeAbstract)
         && place.local == Sig

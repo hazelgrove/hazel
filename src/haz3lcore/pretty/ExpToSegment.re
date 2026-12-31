@@ -6479,6 +6479,15 @@ let rec strip_synthesized_shards =
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
       switch (Id.Map.find(masks, t.id)) {
+      /* An offered bracket made an empty literal. Its mask names
+         the written half of the pair, even though it now prints as
+         a single token. */
+      | Some({ present: [index], _ }) when Option.exists(Tile.single_token(t),~f=token =>
+          Token.is_empty_tuple(token) || Token.is_empty_list(token) || Token.is_empty_module(token)
+        ) =>
+        let label = Token.to_list(Tile.token(t, 0));
+        let (form, sort) = Form.classify_label(t.sort, label);
+        go([Tile({...t,form,sort,shards:[index]}),...acc],rest)
       /* No `;` between two items: there is a hole again. */
       | Some({ present: [], _ }) when Tile.is_semi(t) =>
         go([Grout(Grout.mk(~id=t.id, Concave)), ...acc], rest)

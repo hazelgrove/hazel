@@ -432,34 +432,13 @@ let keeps_forms =
         && Lazy.force(spare_in)
       )
     | [Tile(t) as piece, ...rest] =>
-      let place =
-        Segment.after_item_gap(place, before)
-          ? {
-            ...place,
-            local: place.parent,
-          }
-          : place;
-      let local =
-        Tile.is_semi(t) ? place.parent : Segment.next_sort(place.local, t);
-      /* Conversely, freeing a delimiter can join two tokens on Tab.
-         The two halves of `==` in `type t [{let x == b}]in 1` touch. */
-      let joins =
-        switch (List.drop_while(before, ~f=Piece.is_gap)) {
-        | [Piece.Tile(prev), ..._] =>
-          Option.exists(
-            Option.both(Tile.single_token(prev), Tile.single_token(t)),
-            ~f=((a, b)) =>
-            Form.joins(a, b)
-          )
-        | _ => false
-        };
+      let place = Segment.at_item(place, before);
       /* With an outer delimiter still missing, a newly opened form
          gets its own offer before an operator. Otherwise one Tab can
          already finish the text, taking the operator for its end. */
-      !joins
       /* module_items will read an unfinished definition at its
          item sort after a semicolon, before adding its last shard. */
-      && (
+      (
         Segment.opens_as_typed(place, t)
         || Tile.is_definition_form(t)
         && !Tile.has_end(Right, t)
@@ -484,10 +463,7 @@ let keeps_forms =
          )
       && check(
            owner,
-           {
-             ...place,
-             local,
-           },
+           Segment.after_form(place, t),
            [piece, ...before],
            rest,
          );
@@ -522,12 +498,13 @@ let keeps_forms =
                ~f=
                  fun
                  | Piece.Tile(
-                     { form: Compound(ModLet | ModuleMod), _ } as item,
+                     { form: Compound(ModLet | ModuleMod | ModType), _ } as item,
                    ) =>
                    Tile.is_complete(item)
                  | _ => false,
              )
         )
+        && TokenRuns.keeps_tokens(moved)
         && check(t.id, inside, [], moved);
       };
       /* Until a bracket gets its closer the tokens to its right are
@@ -3311,7 +3288,21 @@ let plan =
               visible.completed_seg,
             ),
         });
-      (result.completed_seg, visible, editor);
+      /* Keep the two shards for chip placement, but run a newly
+         closed empty pair as the literal that typing produces. */
+      let semantic =
+        if (List.is_empty(result.shard_records)) {
+          visible;
+        } else {
+          let added = Id.Set.of_list(List.map(result.shard_records,~f=r=>r.tile_id));
+          let close = (p: Piece.t) =>
+            Id.Set.mem(added, Piece.id(p)) ? TokenRuns.close_empty_pair(~protected=_=>false,p) : p;
+          {
+            ...visible,
+            completed_seg: Segment.map_deep(List.map(~f=close),visible.completed_seg),
+          };
+        };
+      (result.completed_seg, semantic, editor);
     },
   );
 

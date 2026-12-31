@@ -1307,11 +1307,6 @@ let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
   {
-    name: "a hole in brackets that are closed around nothing",
-    covers: is_offered(Reading.empty_pairs),
-    example: (All_at_once, typed_in_order(["let x = ("])),
-  },
-  {
     /* The guess uses a prefix that is already there. An earlier Tab
        can put a closing bracket after it, leaving it as a token of
        its own when the rest of the offer is accepted. */
@@ -1588,6 +1583,7 @@ let accepted_examples =
         });
       },
     [
+      ("let x = (", []),
       ("let a = |(|1 in a + 2", []),
       ("(|(a|, c)", []),
       ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),

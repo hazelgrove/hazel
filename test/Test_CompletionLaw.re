@@ -1082,6 +1082,89 @@ let caret_examples =
     },
   );
 
+module Order = Test_TypingOrder;
+module Judge = Test_TypingJudge;
+
+let planned = z => CanonicalCompletion.for_editor(segment(z));
+
+/* Accepting one delimiter leaves the running term and the rest of the preview intact. */
+let same_preview = (before, after) => {
+  Alcotest.(check(list(string)))("planned tokens", words(planned(before).completed_seg), words(planned(after).completed_seg));
+  Alcotest.(check(bool))("running term", true, Test_MenhirCorpus.equal_terms(Judge.running(before), Judge.running(after)));
+};
+
+/* These single-line inputs have no spaces inside their tokens. */
+let insert_word = (before, word) => {
+  let field = read(before);
+  let width = text => String.length(text) - String.count(text,~f=Char.equal(' '));
+  let rec insert = (n, tokens) => switch (tokens) {
+  | _ when n == 0 => [word,...tokens]
+  | [t,...ts] => [t,...insert(n-width(t),ts)]
+  | [] => Alcotest.fail("caret outside the token stream")
+  };
+  insert(width(String.prefix(field.text,field.focus)),words(segment(before)));
+};
+
+/* Tab adds exactly the displayed delimiter at the focus. */
+let inserts_offer = (before,after) => {
+  let chip = Option.value_exn(CompletionQuery.chip_at_caret(before));
+  let d = List.hd_exn(chip.delimiters);
+  Alcotest.(check(list(string)))("offer at " ++ Test_Editing.printer(before),insert_word(before,d.text),words(segment(after)));
+};
+
+/* A letter at the landing site is a new token and preserves all the others. */
+let separate_letter = (after, letter) => {
+  let filled = Order.perform(after, Insert(letter));
+  Alcotest.(check(list(string)))("letter at " ++ Test_Editing.printer(after),insert_word(after,letter), words(segment(filled)));
+};
+
+let first_offer = z => {
+  let offered = z => Option.is_some(CompletionQuery.tab_action(z));
+  if (offered(z)) {z} else {
+    switch (List.find(Test_TabDispatch.positions(z),~f=offered)) {
+    | Some(z) => z
+    | None => Alcotest.fail("unreachable offer in " ++ Test_Editing.printer(z))
+    }
+  }
+};
+
+/* Discharge the preview one Tab at a time, trying a letter on a copy after each. */
+let all_offers = ((left,right,letter)) => {
+  let rec accept = z => {
+    let preview = planned(z);
+    if (!List.is_empty(preview.insertions)) {
+      let before = first_offer(z);
+      let after = Order.perform(before,ApplyCompletion(Next));
+      inserts_offer(before,after);
+      same_preview(before,after);
+      separate_letter(after,letter);
+      accept(after);
+    };
+  };
+  let initial = Order.move_to(String.length(left), Order.enter(Typed,Zipper.init(),left++right));
+  Alcotest.(check(bool))("initial offer",true,!List.is_empty(planned(initial).insertions));
+  accept(initial);
+  true;
+};
+
+let unfinished = {
+  open QCheck.Gen;
+  let* name = oneof_list(["t","x","y"]);
+  let* gap = int_range(1,3);
+  let* (left,right) = oneof_list([
+    ("let " ++ name ++ String.make(gap,' '),"in"),
+    ("if(","then"),
+    ("type","{type"),
+    ("type " ++ name,"{type==a=}in"),
+    ("type " ++ name,"{type " ++ name ++ "==a=1}in"),
+    ("module:a","{let " ++ name ++ " == b = 1}"),
+    ("(" ++ name,""),
+    ("if " ++ name ++ " ",""),
+  ]);
+  let+ letter = oneof_list(["q","z"]);
+  (left,right,letter);
+};
+let sequence_law = QuickAndSlow.law(~quick=3,~count=48,"Each Tab preserves the preview and leaves room for a letter", QCheck.make(~print=((l,r,c))=>l++"¦"++r++" Tab "++c,unfinished),all_offers);
 let tests = (
   "Completion Law",
   [
@@ -1094,7 +1177,7 @@ let tests = (
     opener_at_caret,
     opener_with_holes,
     caret_examples,
-    ...letter_law
+    ...sequence_law @ letter_law
        @ caret_law
        @ law(
            ~cases,

@@ -38,6 +38,8 @@ let map_item_lines: (t, ~f: (bool, t) => t) => t;
 /* Whether the next token starts another item. The pieces preceding
    it, most recent first, can have a line break on either side of
    a missing semicolon. */
+let at_item: (Form.Expansion.place, t) => Form.Expansion.place;
+let after_form: (Form.Expansion.place, Tile.t) => Form.Expansion.place;
 let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {

@@ -312,18 +312,20 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
 /* Use the delimiter that typing actually produced. Its form may have
    acquired a new id, or its two brackets may now be a single token. */
 let after_completion = (~was, z: t) => {
-  let rec delimiter = rs =>
-    switch (Relatives.pop(Left, rs)) {
-    | Some((Secondary(_), rest)) => delimiter(rest)
-    | Some((Tile(t), before)) => Some((t, before))
+  let rec delimiter = z =>
+    switch (Relatives.pop(Left, z.relatives)) {
+    | Some((Secondary(_) | Grout(_), _)) =>
+      let* prev = move(Left, z);
+      delimiter(prev)
+    | Some((Tile(t), before)) => Some((t, before, z))
     | _ => None
     };
-  let* (t, before) = delimiter(z.relatives);
+  let* (t, before, at_delimiter) = delimiter(z);
   let token = Tile.token(t, Tile.r_shard(t));
   if (Token.is_empty_tuple(token)
       || Token.is_empty_list(token)
       || Token.is_empty_module(token)) {
-    by_char(Left, z);
+    by_char(Left, at_delimiter);
   } else if (Tile.is_multidelimiter(t)) {
     switch (completion_target(~was, ~before, z, t)) {
     | Some((side, id)) => jump_to_side_of_id(side, z, id)
