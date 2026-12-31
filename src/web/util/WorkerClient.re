@@ -351,3 +351,24 @@ let request =
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);
   };
+
+module For_tests = {
+  /* Run normal request assembly without starting a browser worker. */
+  let capture_batch = calculate => {
+    let saved = worker_ref^;
+    let sink = Js.Unsafe.js_expr("({postMessage: function() {}})");
+    Exn.protect(
+      ~finally=
+        () => {
+          cancel();
+          worker_ref := saved;
+        },
+      ~f=
+        () => {
+          worker_ref := Some(sink);
+          calculate();
+          Option.value_exn(latest_request^).request.batch;
+        },
+    );
+  };
+};

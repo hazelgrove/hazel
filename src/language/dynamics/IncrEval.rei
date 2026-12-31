@@ -41,6 +41,8 @@ type t('state) = {
      here, though its own entry is kept. */
   reused: Util.Id.Map.t(unit),
   steps: int,
+  /* The page can paint reused subtrees after the worker strips entries. */
+  frozen_without_entries: list(Util.Id.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type current('state) = {

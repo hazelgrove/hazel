@@ -130,7 +130,6 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  let held_doc_key: (~is_documentation: bool, string) => string;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

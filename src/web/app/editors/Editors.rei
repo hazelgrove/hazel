@@ -58,7 +58,6 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  let is_documentation: Model.t => bool;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

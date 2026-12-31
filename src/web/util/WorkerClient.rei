@@ -41,3 +41,6 @@ let request:
       (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit
   ) =>
   unit;
+module For_tests: {
+  let capture_batch: (unit => unit) => WorkerServer.Request.batch;
+};

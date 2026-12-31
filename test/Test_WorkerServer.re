@@ -828,44 +828,45 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
     },
   );
 
-/* Editors.Update.calculate keys the held cache by Editors.Update.
-   is_documentation of the model it was handed; the same slide name in a
-   Scratch model and in a Documentation model must key differently. */
-let test_held_separates_scratch_and_documentation = (): test_case(_) =>
+let test_slide_requests = (kind, pad): test_case(_) =>
   test_case(
-    "Scratch and Documentation slides with one name hold separate caches",
+    kind ++ " requests keep Scratch and Documentation caches separate",
     `Quick,
     () => {
-      let m =
-        Web.ScratchMode.Persist.load_all(
-          "doc",
-          ~settings=CoreSettings.on,
-          ~default_names=["Intro"],
-          ~default_current=0,
+      /* Give both stores the very same slide, including its editor IDs. */
+      let m: Web.ScratchMode.Model.t = {
+        current: 0,
+        scratchpads: [pad()],
+      };
+      let batch = model =>
+        Web.WorkerClient.For_tests.capture_batch(() =>
+          ignore(
+            Web.Editors.Update.calculate(
+              ~settings=CoreSettings.on,
+              ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+              ~is_edited=true,
+              ~schedule_action=_ => (),
+              model,
+            ),
+          )
         );
-      let name = List.nth_exn(m.scratchpads, m.current).name;
-      let key = (model: Web.Editors.Model.t) =>
-        Web.ScratchMode.Update.held_doc_key(
-          ~is_documentation=Web.Editors.Update.is_documentation(model),
-          name,
-        );
-      let scratch_key = key(Scratch(m));
-      let doc_key = key(Documentation(m));
+      let scratch = batch(Scratch(m));
+      let docs = batch(Documentation(m));
+      check(bool, "queued a request", false, List.is_empty(scratch));
       check(
-        bool,
-        "different keys",
-        false,
-        String.equal(scratch_key, doc_key),
+        list(string),
+        "same cell keys",
+        List.map(scratch, ~f=fst),
+        List.map(docs, ~f=fst),
       );
-      WorkerServer.Held.clear();
-      let _ =
-        run_held(request(~key="", ~doc=scratch_key, parse(program(10))));
-      check(
-        bool,
-        "Documentation does not see Scratch's held cache",
-        true,
-        nothing_held(~doc=doc_key, ""),
-      );
+      List.iter2_exn(scratch, docs, ~f=((key, a), (_, b)) => {
+        check(
+          bool,
+          "distinct stores for " ++ key,
+          false,
+          String.equal(a.doc, b.doc),
+        )
+      });
     },
   );
 
@@ -907,7 +908,15 @@ let tests = [
       test_held_dropped_on_failure(),
       test_held_bound(),
       test_held_bound_spares_document_in_use(),
-      test_held_separates_scratch_and_documentation(),
+      test_slide_requests("code", () =>
+        Web.ScratchMode.Scratchpad.blank_code("Intro")
+      ),
+      test_slide_requests("derivation", () =>
+        Web.ScratchMode.Scratchpad.blank_drv(
+          ~settings=CoreSettings.on,
+          "Intro",
+        )
+      ),
     ],
   ),
 ];
