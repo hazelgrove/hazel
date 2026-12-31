@@ -634,6 +634,7 @@ let report_link = (selector, ~instructor_mode, ~marked, ()) => {
         List.is_empty(el.handlers),
       );
     }
+  /* One test must render exactly one element to inspect for a handler. */
   | _ => fail("expected one " ++ selector)
   };
 };
