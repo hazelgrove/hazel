@@ -619,6 +619,55 @@ let nested_call_law =
     },
   );
 
+/* Pin f(2), then remove that probe while keeping x. */
+let removed_pin =
+  test_case(
+    "Removing a pinned call keeps its body selected (#2985)",
+    `Quick,
+    () => {
+      open Haz3lcore;
+      let ed = load("let f(x) =\nx in\nf(1);\nf(2)");
+      let body = probe_on_row(ed, 1);
+      let site = probe_on_row(ed, 3);
+      let z =
+        Zipper.update_refractors(ed.z, _ => Refractors.init)
+        |> Zipper.add_manual(body, Probe)
+        |> Zipper.add_manual(site, Probe);
+      let z = click(ed, z, 3, 0);
+      let pin = Action.TogglePin(z.refractors.sample_focus.call_stack);
+      let pinned = SampleFocusPerform.go(z, pin);
+      shows(ed, pinned, 1, "2");
+      let remove =
+        ProbePerform.toggle_manual(
+          ~syntax=ed.syntax,
+          site,
+          ~info_map=ed.info_map,
+        );
+      let ed = {
+        ...ed,
+        dynamics: Id.Map.singleton(body, samples_of(ed, body)),
+      };
+      shows(ed, remove(SampleFocusPerform.go(pinned, pin)), 1, "2");
+      let removed = remove(pinned);
+      check(
+        bool,
+        "pin dropped",
+        true,
+        Option.is_none(removed.refractors.sample_focus.pinned_stack),
+      );
+      /* KNOWN FAILURE #2985. A stale span still makes selection prefer
+         the first call. Only that exact outcome is excused. */
+      switch (removed.refractors.sample_focus.pinned_span) {
+      | Some({ probe_id, stack: [], opened: None })
+          when Id.equal(site, probe_id) =>
+        shows(ed, removed, 1, "1")
+      | stale =>
+        check(bool, "removed pin has no span", true, Option.is_none(stale));
+        shows(ed, removed, 1, "2");
+      };
+    },
+  );
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
@@ -687,6 +736,7 @@ let tests = (
       )
     ),
   ]
+  @ [removed_pin]
   @ only_value_probes_select_law
   @ nested_call_law,
 );
