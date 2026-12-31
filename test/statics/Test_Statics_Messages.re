@@ -66,6 +66,8 @@ let is_explained_at_the_cursor = (_, info) =>
     H.has_class(node, ~cls="error") && is_message(H.inner_text(node))
   );
 
+let broken = QuickAndSlow.aim("two broken terms");
+
 /* Parentheses and projectors do not say again what is wrong inside. But two broken
    terms are two errors: in `? : { (2 3) }`, `(2 3)` is no item of a signature, and
    `2 3` is no term. */
@@ -73,8 +75,11 @@ let is_said_once = ({ map, _ }, info) => {
   let inside =
     Option.bind(wrapped(info), ~f=Statics.Map.lookup(_, map))
     |> Option.value_map(~default=[], ~f=Info.marks_of)
-    |> List.filter(~f=mark => !Mark.is_ismulti(mark));
-  !List.exists(inside, ~f=List.mem(Info.marks_of(info), ~equal=equal_mark));
+    |> List.filter(~f=List.mem(Info.marks_of(info), ~equal=equal_mark));
+  if (List.exists(inside, ~f=Mark.is_ismulti)) {
+    QuickAndSlow.reach(broken);
+  };
+  List.for_all(inside, ~f=Mark.is_ismulti);
 };
 
 /* The editor draws it, where the program is in one. */
@@ -232,27 +237,30 @@ let has = (checked, info, { says, holds, but }) =>
 
 let errors_seen = QuickAndSlow.aim(~minimum=1, "errors");
 let warnings_seen = QuickAndSlow.aim("warnings");
+let multiple = QuickAndSlow.aim("terms with several marks");
 let hidden = QuickAndSlow.aim("warnings superseded by an error");
 
+let properties_of = info => {
+  let error = Info.is_error(info);
+  let warning = Info.is_warning(info);
+  if (error) {
+    QuickAndSlow.reach(errors_seen);
+    if (List.length(Info.marks_of(info)) > 1) {
+      QuickAndSlow.reach(multiple);
+    };
+  };
+  if (warning) {
+    QuickAndSlow.reach(warnings_seen);
+    if (error) {
+      QuickAndSlow.reach(hidden);
+    };
+  };
+  (error ? of_an_error : []) @ (warning ? of_a_warning : []);
+};
+
 let messages_have_a_place_and_a_text = checked =>
-  List.for_all(
-    Test_CursorInspector.infos_in(checked.map),
-    ~f=info => {
-      if (Info.is_error(info)) {
-        QuickAndSlow.reach(errors_seen);
-      };
-      if (Info.is_warning(info)) {
-        QuickAndSlow.reach(warnings_seen);
-        if (Info.is_error(info)) {
-          QuickAndSlow.reach(hidden);
-        };
-      };
-      List.for_all(
-        (Info.is_error(info) ? of_an_error : [])
-        @ (Info.is_warning(info) ? of_a_warning : []),
-        ~f=has(checked, info),
-      );
-    },
+  List.for_all(Test_CursorInspector.infos_in(checked.map), ~f=info =>
+    List.for_all(properties_of(info), ~f=has(checked, info))
   );
 
 /* --- The programs --- */
@@ -418,7 +426,7 @@ let kinds_are_complete =
 let has_its_kind = ((kind, program)) => {
   let checked = of_text(program);
   let found =
-    Test_CursorInspector.infos_in(checked.map)
+    marked(checked.map)
     |> List.concat_map(~f=Info.marks_of)
     |> List.map(~f=Mark.Variants.to_name);
   if (!List.mem(found, kind, ~equal=String.equal)) {
@@ -436,7 +444,7 @@ let has_its_kind = ((kind, program)) => {
 };
 /* In parts, as each is to be quick. */
 let each_kind =
-  List.chunks_of(kinds, ~length=15)
+  List.chunks_of(kinds, ~length=7)
   |> List.mapi(~f=(i, kinds) =>
        Alcotest.test_case(
          Printf.sprintf(
@@ -470,12 +478,13 @@ let faults_are_there =
     )
   );
 
-let law = (~quick, ~count, name, programs, check) =>
+let law = (~quick, ~count, ~parts=?, name, programs, check) =>
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~parts?,
     ~aims=
-      [errors_seen, warnings_seen, hidden]
+      [errors_seen, multiple, warnings_seen, hidden, broken]
       @ List.filter_map(of_an_error, ~f=({ but, _ }) =>
           Option.map(but, ~f=({ count, _ }) => count)
         ),
@@ -487,7 +496,8 @@ let law = (~quick, ~count, name, programs, check) =>
 
 let laws =
   law(
-    ~quick=10,
+    ~quick=6,
+    ~parts=20,
     ~count=1000,
     "every kind of error, in a context",
     QCheck.make(
