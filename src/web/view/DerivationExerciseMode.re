@@ -431,6 +431,7 @@ module Update = {
 
   let calculate =
       (
+        ~doc=?,
         ~settings,
         ~autoprobe_mode,
         ~is_edited,
@@ -454,7 +455,11 @@ module Update = {
             pos |> DerivationExercise.key_for_statics,
             {
               ...req_value,
-              doc: "derivation:" ++ Id.to_string(model.editors.id),
+              doc:
+                Option.value(
+                  doc,
+                  ~default="derivation:" ++ Id.to_string(model.editors.id),
+                ),
             },
           ),
         ];

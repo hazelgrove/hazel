@@ -1117,6 +1117,7 @@ module Update = {
     | Drv(m) =>
       let new_m =
         DerivationExerciseMode.Update.calculate(
+          ~doc=held_doc_key(~is_documentation, scratchpad.name),
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
