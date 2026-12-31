@@ -522,6 +522,7 @@ let keeps_forms =
                      { form: Compound(ModLet | ModuleMod | ModType), _ } as item,
                    ) =>
                    Tile.is_complete(item)
+                 /* Only completed module definitions own a final equals sign that a signature would release. */
                  | _ => false,
              )
         )
