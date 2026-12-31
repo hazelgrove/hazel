@@ -165,6 +165,18 @@ at the call. Only 57 asks whether to use the phantom argument.
 | [59](programs/59.hz) `let p = (a=1,b=2) in let id : a -> a = fun x -> x in id([(10,3),p])` | `open L` | `open` | `open` | `open` | `open` | **L?** | **open** · `id@<[(a=Int,b=Int)]>`, no error, runs to `[(a=10,b=3),(a=1,b=2)]` |
 | [60](programs/60.hz) `let id = fun x -> x in (id(1),id(true))` | `open G` | `open` | `open` | `open` | `open` | **G?** | **open** · `id : ? -> ?`, no error, runs to `(1,true)` |
 
+### Why the phantom argument matters
+
+The existing [omission test](../test/Test_Inference.re#L346) failed
+on seed 3733, case 311. It inferred `[Int]` where the generated
+specialization gave `[Bool]`. A small check using 57's definitions makes
+the difference visible. End the program with
+`let r = f(1 : Q(Int)) in true :: r`. The CLI marked `::` both with
+the argument omitted and with `f@<Int>`. It accepted `f@<Bool>`.
+This tests agreement with a separately chosen specialization.
+Writing back the inferred `Int` preserved the mark, as the first law
+requires. This observation leaves Q open.
+
 ### Options and recommendations
 
 * **Q (57, with 58 as control)** — A phantom argument could supply `Bool` when structure says nothing or leave `f`'s argument open as in 58, and I recommend the latter so equal transparent types give equal evidence.
@@ -179,7 +191,7 @@ parts, scope export and an occurs check. Keep them. Record the origins of
 the compared terms too. In `give` (840–889) a failed cell stores one
 `Clash` and stops. In `tell` (894–939) a supplied `?` blocks refinement
 and `Error(_) => ()` silently drops incompatible uses. Replace the single
-binding or failure with §4.3's recursive sets of potential types. Merge
+binding or failure with the recursive sets of potential types from §4.3. Merge
 evidence through links, including uses of results, preserving alternatives,
 their sites and cycle and scope failures. Decide uniqueness and derive the
 ordered menu only after collecting the whole group.
