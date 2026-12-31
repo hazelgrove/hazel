@@ -42,8 +42,12 @@ let same_boolean = (info: Info.t, decision: ET.decision) =>
         Printer.of_segment(d.form.syntactic_form),
         string_of_bool(b),
       )
-    | _ => false
+    | NoDoc
+    | Prose(_)
+    | Markdown(_)
+    | DrvSyntax(_) => false
     }
+  /* Only Boolean literal expressions are constrained here. */
   | _ => true
   };
 
@@ -83,6 +87,7 @@ let clicks = explanation => {
        H.User_actions.click_on(link);
        switch (actions^) {
        | [Web.Globals.Action.JumpToTile(id)] => (H.inner_text(link), id)
+       /* Any other action list violates the single-jump invariant. */
        | _ => QCheck.Test.fail_report("one jump per link")
        };
      });
@@ -107,7 +112,10 @@ let partial_call = (fn, args, decision: ET.decision, links) => {
     && List.for_all(expected, ~f=((_, id) as target) =>
          List.mem(jumped, target, ~equal=Poly.equal) && Id.Map.mem(links, id)
        );
-  | _ => false
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => false
   };
 };
 
@@ -151,7 +159,10 @@ let saved_form = (id, info, group, selected) => {
     && has_answer(decision)
     && actual_targets(Info.any_of(info), links)
     && template_links(d, links);
-  | _ => false
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => false
   };
 };
 
@@ -179,7 +190,10 @@ let check_forms = (require, id, info, decision: ET.decision, links) => {
         require("saved_form", saved_form(id, info, d.group.id, selected));
       },
     );
-  | _ => ()
+  | NoDoc
+  | Prose(_)
+  | Markdown(_)
+  | DrvSyntax(_) => ()
   };
 };
 
@@ -218,6 +232,7 @@ let at_tile = (~key as id, ~data as info) => {
       | Doc(_) => false
       },
     );
+  /* Other info kinds need no extra aim or fold check here. */
   | _ => ()
   };
   let term = Info.any_of(info);
@@ -231,6 +246,7 @@ let at_tile = (~key as id, ~data as info) => {
     | (None, Exp({ term: DeferredAp(fn, args), _ })) =>
       QuickAndSlow.reach(partial);
       require("partial_call", partial_call(fn, args, decision, links));
+    /* Only entry equals signs and partial calls have extra checks here. */
     | _ => ()
     }
   | None => ()
@@ -2258,6 +2274,7 @@ let tests = (
               fst(ET.color_map_of(~globals, decision)),
             ),
           );
+        /* The fixed test expression parses as a partial application. */
         | _ => Alcotest.fail("expected a partial application")
         };
       },

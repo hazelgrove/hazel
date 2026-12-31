@@ -1337,6 +1337,7 @@ let jumps = (collection, flat) => {
       inject_global: action => {
         switch (action) {
         | JumpToTile(id) => targets := [id, ...targets^]
+        /* Any other action violates the row-jump invariant. */
         | _ => fail("a problem row jumps to its term")
         };
         Ui_effect.Ignore;
