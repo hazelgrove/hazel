@@ -60,6 +60,7 @@ let unparenthesize = (piece: piece): segment =>
 
 let rec segment_to_string =
         (
+          ~token=(_, _, text) => text,
           ~holes=" ",
           ~concave_holes=" ",
           ~refractors: list((Id.t, _))=[],
@@ -74,6 +75,7 @@ let rec segment_to_string =
   |> List.map(
        ~f=
          piece_to_string(
+           ~token,
            ~holes,
            ~concave_holes,
            ~refractors,
@@ -85,6 +87,7 @@ let rec segment_to_string =
 }
 and piece_to_string =
     (
+      ~token=(_, _, text) => text,
       ~holes: string,
       ~concave_holes: string,
       ~refractors: list((Id.t, _)),
@@ -96,6 +99,7 @@ and piece_to_string =
   switch (p) {
   | Tile(t) =>
     tile_to_string(
+      ~token,
       ~holes,
       ~concave_holes,
       ~refractors,
@@ -113,9 +117,10 @@ and piece_to_string =
       };
     String.for_all(hole, ~f=Char.equal(' '))
       ? String.make(max(spaces, String.length(hole)), ' ') : hole;
-  | Secondary(w) => Secondary.get_string(w.content)
+  | Secondary(w) => token(w.id, 0, Secondary.get_string(w.content))
   | Projector(p) =>
     segment_to_string(
+      ~token,
       ~holes,
       ~concave_holes,
       ~refractors,
@@ -126,6 +131,7 @@ and piece_to_string =
   }
 and tile_to_string =
     (
+      ~token,
       ~holes: string,
       ~concave_holes: string,
       ~refractors: list((Id.t, _)),
@@ -136,8 +142,9 @@ and tile_to_string =
     : string =>
   Aba.mk(t.shards, t.children)
   |> Aba.join(
-       List.nth_exn(Form.label_of(t.form)),
+       i => token(t.id, i, List.nth_exn(Form.label_of(t.form), i)),
        segment_to_string(
+         ~token,
          ~holes,
          ~concave_holes,
          ~refractors,

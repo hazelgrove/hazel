@@ -8879,6 +8879,27 @@ let check_printed_end = (~projector_to_segment=?, z) => {
 
 let fold_tests = [
   test_case(
+    "Inner selection after a variable-width hole",
+    `Quick,
+    () => {
+      let z = Option.value_exn(MarkerParse.of_text(~root=Exp, "¿ + 234"));
+      let z = perform(z, [Move(End)] @ mv_l(1) @ sel_l(1));
+      List.iter(["HOLE", "", "?"], ~f=holes =>
+        check(
+          string,
+          "only the hole changes",
+          holes ++ " + 2¦3§4",
+          Printer.of_zipper(
+            ~holes,
+            ~caret=caret_char,
+            ~selection_anchor=selection_char,
+            z,
+          ),
+        )
+      );
+    },
+  ),
+  test_case(
     "End after a renderer returns another fold",
     `Quick,
     () => {

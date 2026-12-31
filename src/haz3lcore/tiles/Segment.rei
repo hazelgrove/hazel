@@ -163,8 +163,11 @@ module IDs: {
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };
+/* [token] receives the piece id, shard index (zero for secondary text),
+   and text at the point it is printed, including inside wrappers. */
 let to_string:
   (
+    ~token: (Util.Id.t, int, string) => string=?,
     ~holes: string=?,
     ~concave_holes: string=?,
     ~refractors: list((Util.Id.t, 'a))=?,

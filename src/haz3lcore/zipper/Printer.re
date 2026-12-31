@@ -97,9 +97,9 @@ let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
   };
 };
 
-/* A marker between pieces is itself printable secondary text. Put it
-   outside the selected pieces before any probe or projector renders them.
-   Only a marker inside a token needs a measured point. */
+/* A boundary between pieces stays outside any wrappers around them.
+   Within a token, use its own grapheme offset. The grid width of earlier
+   pieces (especially grout) need not match the text printed for them. */
 let mark_boundaries = (caret, anchor, z: Zipper.t) => {
   let z = Zipper.clear_unparsed_buffer(z);
   let sel = z.selection;
@@ -108,39 +108,48 @@ let mark_boundaries = (caret, anchor, z: Zipper.t) => {
     | Left => (a, b)
     | Right => (b, a)
     };
-  let marker = (text, offset) =>
+  let marker = (text, offset, piece) =>
     switch (text, offset) {
+    | (None, _) => ([], None)
     | (Some(s), None) => ([Piece.mk_secondary(Id.mk(), s)], None)
-    | _ => ([], text)
+    | (Some(s), Some(n)) =>
+      let inner =
+        Option.map(
+          piece(),
+          ~f=p => {
+            let shard =
+              Option.value_map(
+                Piece.is_tile(p),
+                ~default=0,
+                ~f=Tile.l_shard,
+              );
+            (Piece.id(p), shard, Zipper.Caret.inner_grapheme_offset(n), s);
+          },
+        );
+      ([], inner);
     };
   let (l, r) = Zipper.char_selection_offsets(z);
   let (focus, other) = order(l, r);
-  let (focus, caret) = marker(caret, focus);
+  let (focus, caret) =
+    marker(caret, focus, () =>
+      Selection.is_empty(sel)
+        ? Zipper.generalized_neighbor(Right, z) : Selection.focus_piece(sel)
+    );
   let (other, anchor) =
-    Selection.is_empty(sel) ? ([], None) : marker(anchor, other);
+    Selection.is_empty(sel)
+      ? ([], None) : marker(anchor, other, () => Selection.anchor_piece(sel));
   let (left, right) = order(focus, other);
   let marked =
     Zipper.replace_selection(sel.focus, left @ sel.content @ right, z);
-  (Zipper.unselect_and_zip(marked), caret, anchor);
-};
-
-/* Inner positions use the original token ids. Expand wrappers once,
-   including projectors returned directly by the renderer. */
-let rec render = (projector_to_segment, remaining, seg) => {
-  let (remaining, seg) = Triggers.refractor_seg_to_seg(remaining, seg);
-  List.concat_map(seg, ~f=(piece: Piece.t) =>
-    switch (piece) {
-    | Projector(pr) =>
-      render(projector_to_segment, remaining, projector_to_segment(pr))
-    | Tile(t) => [
-        Piece.Tile(
-          Tile.map_children(render(projector_to_segment, remaining), t),
-        ),
-      ]
-    | Grout(_)
-    | Secondary(_) => [piece]
-    }
-  );
+  /* Work right to left when both endpoints are in the same token. */
+  let (left, right) = order(caret, anchor);
+  let insert = (id, shard, text, (target, index, n, mark)) =>
+    Id.equal(id, target) && shard == index
+      ? Token.insert_nth(n, mark, text) : text;
+  let marks = List.filter_opt([right, left]);
+  let token = (id, shard, text) =>
+    List.fold(marks, ~init=text, ~f=insert(id, shard));
+  (Zipper.unselect_and_zip(marked), token);
 };
 
 /* Use this to pretty-print zippers. See above comments on holes */
@@ -154,41 +163,22 @@ let of_zipper =
       z: Zipper.t,
     )
     : string => {
-  let refractors = z.refractors.manuals;
-  let (segment, caret, selection_anchor) =
+  let (segment, token) =
     switch (caret, selection_anchor) {
     | (None, None) => (
         Zipper.unselect_and_zip(~erase_buffer=true, z),
-        None,
-        None,
+        ((_, _, text) => text),
       )
-    | _ => mark_boundaries(caret, selection_anchor, z)
+    | (Some(_), _)
+    | (None, Some(_)) => mark_boundaries(caret, selection_anchor, z)
     };
-  switch (caret, selection_anchor) {
-  | (None, None) =>
-    of_segment(
-      ~holes?,
-      ~concave_holes?,
-      ~projector_to_segment,
-      ~refractors,
-      segment,
-    )
-  | _ =>
-    let segment = render(projector_to_segment, refractors, segment);
-    let measured =
-      Measured.of_segment(
-        segment,
-        ProjectorCore.Shape.Map.empty,
-        Id.Map.empty,
-      );
-    let caret =
-      Option.map(caret, ~f=char => (char, Zipper.Caret.point(measured, z)));
-    let selection_anchor =
-      Option.bind(selection_anchor, ~f=char =>
-        Option.map(Zipper.selection_anchor_point(measured, z), ~f=pt =>
-          (char, pt)
-        )
-      );
-    of_segment(~holes?, ~concave_holes?, ~caret, ~selection_anchor, segment);
-  };
+  Segment.to_string(
+    ~token,
+    ~holes?,
+    ~concave_holes?,
+    ~projector_to_segment,
+    ~refractors=z.refractors.manuals,
+    ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
+    segment,
+  );
 };

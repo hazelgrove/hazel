@@ -30,6 +30,7 @@ let unparenthesize: piece => segment;
 
 let segment_to_string:
   (
+    ~token: (Id.t, int, string) => string=?,
     ~holes: string=?,
     ~concave_holes: string=?,
     ~refractors: list((Id.t, 'r))=?,
@@ -41,6 +42,7 @@ let segment_to_string:
   string;
 let piece_to_string:
   (
+    ~token: (Id.t, int, string) => string=?,
     ~holes: string,
     ~concave_holes: string,
     ~refractors: list((Id.t, 'r)),
