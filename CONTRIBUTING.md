@@ -186,13 +186,14 @@ The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
 `.github/workflows/ci.yml` runs on branch pushes and in the merge queue.
-**Working branches** such as `finish/my-change` get CI and a preview only
+**Working branches** such as `finish/my-change` get automatic CI and previews only
 with an open PR in this repository, including a draft. See `branches-ignore`
 in `ci.yml` for the patterns after the merge queue entry.
 On opening, reopening or pushing to that PR, `working-branch.yml`
 dispatches both workflows on the head branch. The checks belong to the head
 commit and the preview uses the branch name. Older branches need to merge
-`dev` to pick up the dispatch triggers in both workflows.
+`dev` to pick up the dispatch triggers in both workflows. Anyone with write access can also
+start either workflow manually on a branch, including `dev`.
 
 GitHub [doesn't run pull_request workflows during merge conflicts](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request).
 Push the resolution to start them. A bot pushing with
@@ -213,10 +214,11 @@ run in parallel:
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).
 - **Coverage** — the quick tests again, instrumented, for the Codecov upload and
   the coverage artifact (see the
-  [test README](test/README.md#continuous-integration)). Not required. On pushes
-  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
-  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
-  commit has a Coverage run already; not for fork PRs.
+  [test README](test/README.md#continuous-integration)). Optional. CI requests it
+  on `dev` and branches with an open PR into `dev`, including working branches.
+  `coverage-pr.yml` fills gaps on opening or reopening other same-repository
+  PRs into `dev` and on retargeting any same-repository PR to `dev` unless
+  the head already has a Coverage run.
 - **Full tests** — the [whole suite on four machines](test/README.md#3-running-in-parallel),
   with one report. It runs in the merge queue, on `dev` if the queue didn't
   already pass the commit, and on demand via `.github/workflows/pre-land-full-tests.yml`.

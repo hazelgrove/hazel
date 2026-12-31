@@ -2,8 +2,8 @@
 # dispatched by working-branch.yml on a PR. Fork PRs go through fork-ci.yml.
 # The queue reports checks only from `merge_group` runs, so its pushed
 # gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
-# of a PR must report the required checks, or it stalls. A PR opened after its
-# last push gets Coverage from coverage-pr.yml.
+# of a PR must report the required checks, or it stalls. For ordinary branches,
+# coverage-pr.yml supplies Coverage when a PR opens after the last push.
 name: CI
 
 on:
