@@ -4420,6 +4420,37 @@ module Abstract = {
     read_mismatch("f(p,x).T", pre ++ "let _:f(q,y).T=f(p,x).x in 0");
   };
 
+  /* Each projection retrieves its own argument even when all fields share a type. */
+  let shared_type = e => {
+    let (nested, recursive) = e.table;
+    let (c, same) = e.d.other_first ? ("1", "a") : ("2", "b");
+    let triple =
+      e.d.shadow ? fmt("(c=%s,b=2,a=1)", c) : fmt("(a=1,b=2,c=%s)", c);
+    let pre =
+      "type Triple(t)=(a=t,b=t,c=t) in "
+      ++ (recursive ? "type R=(v=Triple(Int),next=R) in " : "")
+      ++ "fun (f:Int -> {type T;let x:T},"
+      ++ (recursive ? "r:R" : "r:Int")
+      ++ ") -> let q:Triple(Int)="
+      ++ triple
+      ++ " in ";
+    let (pre, p) =
+      nested
+        ? (
+          pre
+          ++ (
+            recursive ? "let p:R=(v=q,next=r) in " : "let p=(v=q,next=r) in "
+          ),
+          "p.v",
+        )
+        : (pre, "q");
+    let source = fmt("let _:f(%s.a).T=f(%s.b).x in 0", p, p);
+    read_mismatch("f(2).T", pre ++ source);
+    ignore(
+      clean(pre ++ fmt("let _:f(%s.%s).T=f(%s.c).x in 0", p, same, p)),
+    );
+  };
+
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
@@ -4701,6 +4732,16 @@ module Abstract = {
       ~count=24,
       "tuples made only of empty tuples have one value",
       only_argument,
+    );
+  let shared_type_law =
+    law(
+      ~count=24,
+      ~aims=[
+        ("recursive parent", e => fst(e.table) && snd(e.table)),
+        ("reordered labels", e => e.d.shadow),
+      ],
+      "fields of one type give their own arguments",
+      shared_type,
     );
   let nested_law =
     law(
@@ -5288,6 +5329,7 @@ let tests = {
         parameter_groups,
         tuple_law,
         only_tuple_law,
+        shared_type_law,
         nested_law,
         constant_law,
         short_visible_law,
