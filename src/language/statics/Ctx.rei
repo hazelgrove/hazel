@@ -191,6 +191,10 @@ let is_base_typ: TyVar.t => bool;
 
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
+
+/* Can a probe reuse these bindings? Ignore use mode and stop at the
+   shared tail of the two extensions. */
+let same_entries: (t, t) => bool;
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;
 
