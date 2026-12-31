@@ -230,6 +230,22 @@ module Update = {
 
   let equal = phys_equal;
 
+  /* Unlike input from the view, scheduled editor actions include one-shot
+     replies from the worker and assistant. Keep them for the page that
+     requested them. Replacing its queue also retires its late callbacks. */
+  let replies: ref(Queue.t(Editors.Update.t)) = ref(Queue.create());
+  let schedule_editor = (schedule: t => unit) => {
+    let page = replies^;
+    action =>
+      if (phys_equal(page, replies^)) {
+        switch (Store.phase^) {
+        | Idle => schedule(Editors(action))
+        | Reading
+        | Saving => Queue.enqueue(page, action)
+        };
+      };
+  };
+
   let update_global =
       (
         ~import_log,
@@ -251,7 +267,7 @@ module Update = {
         let* editors =
           Editors.Update.update(
             ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_action=schedule_editor(schedule_action),
             ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
@@ -343,7 +359,7 @@ module Update = {
         let* editors =
           Editors.Update.update(
             ~globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_action=schedule_editor(schedule_action),
             ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
@@ -484,7 +500,7 @@ module Update = {
         let* editors =
           Editors.Update.update(
             ~globals=model.globals,
-            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_action=schedule_editor(schedule_action),
             ~schedule_global=a => schedule_action(Globals(a)),
             action,
             model.editors,
@@ -525,7 +541,7 @@ module Update = {
       let* editors =
         Editors.Update.update(
           ~globals,
-          ~schedule_action=a => schedule_action(Editors(a)),
+          ~schedule_action=schedule_editor(schedule_action),
           ~schedule_global=a => schedule_action(Globals(a)),
           action,
           model.editors,
@@ -574,6 +590,7 @@ module Update = {
       let waiting = Store.phase^ == Saving;
       Store.phase := Idle;
       if (waiting && ok && ! HazelDB.saves_suspended^) {
+        replies := Queue.create();
         ConfigurationMode.apply_theme_at_startup();
         /* The new program may be shorter. Measure its visible rows anew.
            The file already supplied the log. */
@@ -601,6 +618,12 @@ module Update = {
         action,
         model,
       );
+    /* Reading can fail before any transaction starts. Both kinds of
+       failure leave the original page and its queue in place. */
+    if (Store.phase^ == Idle && !Queue.is_empty(replies^)) {
+      Queue.iter(replies^, ~f=a => schedule_action(Editors(a)));
+      Queue.clear(replies^);
+    };
     /* The selection is held apart from the editors it points into, so any
        edit or slide switch may strand it. */
     let model = {
@@ -655,7 +678,7 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
-          ~schedule_action=a => schedule_action(Editors(a)),
+          ~schedule_action=schedule_editor(schedule_action),
           ~is_edited,
           model.editors,
         );

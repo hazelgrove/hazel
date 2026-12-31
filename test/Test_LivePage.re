@@ -379,7 +379,9 @@ let live_state_outlives_the_page = {
       let tutorial = Lazy.force(start);
       let start = waiting ? Lazy.force(waiting_start) : tutorial;
       HazelDB.kv_clear();
-      ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
+      Test_HazelDB.commit(() =>
+        ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide))
+      );
       CrashHandling.last_known_good := Some(start.model);
       let check_step = ((before, drawn), step) => {
         let after = run(step, before);

@@ -1020,6 +1020,22 @@ module Law = {
     );
 };
 
+let damaged_chat_name = () => {
+  Law.save_chat(Law.chat_only, "notes");
+  P.save_meta(
+    "scratch",
+    {
+      current: 0,
+      names: [Law.chat_only ++ ":agent"],
+    },
+  );
+  reported(P.meta_key("scratch"), () => Law.chat_recovered());
+  let data = export("scratch");
+  HazelDB.kv_clear();
+  Test_HazelDB.commit(() => P.import_all("scratch", data));
+  Law.chat_recovered();
+};
+
 let conflicting_names = () => {
   let file = Test_LivePage.small_export(Off);
   let (_, slides) =
@@ -1146,12 +1162,14 @@ let page_import = (during, expected, ()) =>
     let (log, actions) = mixed_log();
     let start: Page.Update.t =
       Globals(FinishImportAll(Some(log_file(file, log))));
-    reported("Left out 1 entry", () => send(start));
+    let ((), said) = with_alerts(() => send(start));
+    check(list(string), "no notices before commit", [], said);
     check(list(string), "still on A", ["A"], names(page^.current));
     check(option(string), "no preview", None, HazelDB.kv_get(key));
     leave();
     switch (during) {
-    | `Commit => stored_actions(~flush, actions)
+    | `Commit =>
+      reported("Left out 1 entry", () => stored_actions(~flush, actions))
     | `Reset =>
       HazelDB.clear_all();
       flush();
@@ -1198,6 +1216,144 @@ let page_import = (during, expected, ()) =>
         check(option(string), "no refused editor", None, get(key));
       };
     };
+  });
+
+/* Let the assistant's second send phase fire while a file is being
+   imported. Only the original page should ever receive that callback. */
+let pending_reply = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.export(Off);
+    save("scratch", 0, [("A", "1")]);
+    Editors.StoreMode.save(Scratch);
+    let page = ref(Logged.Model.load());
+    let scheduled = ref([]);
+    let send = action =>
+      page :=
+        Logged.Update.update(
+          ~import_log=Log.import,
+          ~get_log_and=Log.get_and,
+          ~schedule_action=a => scheduled := [a, ...scheduled^],
+          action,
+          page^,
+        ).
+          model;
+    let chat = Test_SaveLeft.conversation(page^.current).chat_system.current;
+    let fire = ref(() => fail("no send scheduled"));
+    let previous = Agent.Update.defer_dispatch_send^;
+    Fun.protect(
+      () => {
+        Agent.Update.defer_dispatch_send := (callback => fire := callback);
+        send(
+          Editors(
+            Scratch(
+              AgentAction(
+                SendMessage(Message.Utils.mk_user_message("hello"), chat),
+              ),
+            ),
+          ),
+        );
+      },
+      ~finally=() => Agent.Update.defer_dispatch_send := previous,
+    );
+    flush();
+    let dispatch: Page.Update.t =
+      Editors(Scratch(AgentAction(DispatchSend(chat))));
+    let check_queue = expected => {
+      check(
+        list(string),
+        "scheduled replies",
+        List.map(expected, ~f=Page.Update.show),
+        List.map(scheduled^, ~f=Page.Update.show),
+      );
+      scheduled := [];
+    };
+    Page.Store.phase := Reading;
+    fire^();
+    check_queue([]);
+    reported("export file", () =>
+      send(Globals(FinishImportAll(Some("{"))))
+    );
+    check_queue([dispatch]);
+    let start = Globals.Update.FinishImportAll(Some(file));
+    let finish = ok => {
+      check_queue([ImportFinished(ok)]);
+      send(ImportFinished(ok));
+    };
+    send(Globals(start));
+    fire^();
+    check_queue([]);
+    reported("Could not save", () => flush(~fail_open=true, ()));
+    finish(false);
+    check_queue([dispatch]);
+    send(Globals(start));
+    fire^();
+    flush();
+    finish(true);
+    fire^();
+    check_queue([]);
+  });
+
+let blocked_open = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    open Js_of_ocaml;
+    let file = Test_LivePage.export(Off);
+    save("scratch", 0, [("A", "1")]);
+    Editors.StoreMode.save(Scratch);
+    let page = Logged.Model.load();
+    flush();
+    let scheduled = ref([]);
+    let send = action =>
+      Logged.Update.update(
+        ~import_log=Log.import,
+        ~get_log_and=Log.get_and,
+        ~schedule_action=a => scheduled := [a, ...scheduled^],
+        action,
+        page,
+      ).
+        model;
+    let expire = ref(() => fail("no open deadline"));
+    let arm = (callback, _) => {
+      expire := (() => Js.Unsafe.fun_call(callback, [||]));
+      1;
+    };
+    FakePage.with_props(
+      FakePage.window,
+      [
+        ("setTimeout", Js.Unsafe.inject(Js.wrap_callback(arm))),
+        ("clearTimeout", Js.Unsafe.inject(Js.wrap_callback(_ => ()))),
+      ],
+      () => {
+        ignore(send(Globals(FinishImportAll(Some(file)))));
+        check(
+          bool,
+          "saving",
+          true,
+          Poly.equal(Page.Store.phase^, Page.Store.Saving),
+        );
+        reported("Could not save", () => expire^());
+      },
+    );
+    /* A successful open after the deadline cannot write the file. */
+    flush();
+    check(
+      list(string),
+      "only one refusal",
+      [Page.Update.show(ImportFinished(false))],
+      List.map(scheduled^, ~f=Page.Update.show),
+    );
+    List.iter(scheduled^, ~f=action => ignore(send(action)));
+    check(
+      bool,
+      "input restored",
+      true,
+      Poly.equal(Page.Store.phase^, Page.Store.Idle),
+    );
+    check(
+      option(string),
+      "no late write",
+      None,
+      get(P.slide_key("scratch", "empty")),
+    );
   });
 
 let failed_file = () =>
@@ -1306,6 +1462,22 @@ let rejected_position = () => {
     ["Could not read tutorial. Nothing imported."],
     said,
   );
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let ((), said) =
+      with_alerts(() => {
+        import({
+          ...file,
+          scratch,
+        });
+        flush(~fail_at=1, ());
+      });
+    check(
+      list(string),
+      "no announcements on abort",
+      ["Could not save the import. Nothing imported."],
+      said,
+    );
+  });
 };
 
 let empty_chats = () => {
@@ -1352,6 +1524,8 @@ let tests = (
       page_import(`Commit, ["empty"]),
     ),
     row("replay never deletes recovery data", replay_copies),
+    row("scheduled replies follow the surviving page", pending_reply),
+    row("a blocked import expires before a late open", blocked_open),
     row("a failed file write commits neither work nor log", failed_file),
     row(
       "off-screen slide survives a failed database open",
@@ -1370,6 +1544,7 @@ let tests = (
       page_import(`Again, ["A"]),
     ),
     row("reset during import wins", page_import(`Reset, ["A"])),
+    row("a damaged roster cannot claim a chat key", damaged_chat_name),
     row("conflicting slide keys reject the entire file", conflicting_names),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),

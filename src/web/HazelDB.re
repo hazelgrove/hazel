@@ -42,13 +42,50 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (~error=() => print_endline("ERROR: HazelDB.open"), f): unit => {
+let with_db =
+    (~error=() => print_endline("ERROR: HazelDB.open"), ~timeout_ms=?, f)
+    : unit => {
   let upgrade = (db: db, e: db_upgrade): unit =>
     if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
       ignore(IDBStore.create(db, kv_table));
     };
-  openDB(~upgrade, ~error=_ => error(), ~version=1, db_name, db => f(db));
+  /* An open can wait behind another tab's blocked upgrade without
+     receiving a blocked event itself. Only time out the open. Once a
+     transaction starts, its commit or abort decides the outcome. */
+  let waiting = ref(true);
+  let timer = ref(None);
+  let once = callback =>
+    if (waiting^) {
+      waiting := false;
+      Option.iter(timer^, ~f=id =>
+        Js_of_ocaml.Dom_html.window##clearTimeout(id)
+      );
+      callback();
+    };
+  Option.iter(timeout_ms, ~f=ms => {
+    Js_of_ocaml.(
+      timer :=
+        Some(
+          Dom_html.window##setTimeout(
+            Js.wrap_callback(() => once(error)),
+            Js.float(ms),
+          ),
+        )
+    )
+  });
+  let opened = (db: db) =>
+    /* Closing lets existing transactions finish and releases this
+       connection for upgrades. A late open starts no transaction. */
+    Fun.protect(() => once(() => f(db)), ~finally=() => db##close);
+  switch (
+    Result.try_with(() =>
+      openDB(~upgrade, ~error=_ => once(error), ~version=1, db_name, opened)
+    )
+  ) {
+  | Ok () => ()
+  | Error(_) => once(error)
+  };
 };
 
 /* === In-memory cache (private) === */
@@ -114,14 +151,14 @@ type write = {
   committed: unit => unit,
 };
 
-let run_writes = (~failed, ~finished=() => (), writes) => {
+let run_writes = (~failed, ~finished=() => (), ~timeout_ms=?, writes) => {
   let tables =
     List.map(writes, ~f=w => w.table)
     |> List.dedup_and_sort(~compare=String.compare)
     |> List.map(~f=Js_of_ocaml.Js.string)
     |> Array.of_list
     |> Js_of_ocaml.Js.array;
-  with_db(~error=failed, db =>
+  with_db(~error=failed, ~timeout_ms?, db =>
     switch (
       Result.try_with(() =>
         db##transaction(tables, Ezjs_min.AOpt.def(str_of_mode(READWRITE)))
@@ -150,7 +187,18 @@ let run_writes = (~failed, ~finished=() => (), writes) => {
   );
 };
 
-let collecting: ref(option(list(write))) = ref(None);
+type batch = {
+  mutable writes: list(write),
+  mutable notices: list(unit => unit),
+};
+
+let collecting: ref(option(batch)) = ref(None);
+
+let after_import = notify =>
+  switch (collecting^) {
+  | None => notify()
+  | Some(batch) => batch.notices = [notify, ...batch.notices]
+  };
 
 let schedule = (~failed, ~committed, table, queue) => {
   let write = {
@@ -160,7 +208,7 @@ let schedule = (~failed, ~committed, table, queue) => {
   };
   switch (collecting^) {
   | None => run_writes(~failed, [write])
-  | Some(writes) => collecting := Some([write, ...writes])
+  | Some(batch) => batch.writes = [write, ...batch.writes]
   };
 };
 
@@ -168,14 +216,22 @@ let with_import = (~failed, ~finished, write) =>
   switch (collecting^) {
   | Some(_) => write() /* Nested sections join the enclosing transaction. */
   | None =>
-    collecting := Some([]);
+    let batch = {
+      writes: [],
+      notices: [],
+    };
+    collecting := Some(batch);
     let result = Result.try_with(write);
-    let writes = Option.value_exn(collecting^);
     collecting := None;
-    switch (result, writes) {
+    let finished = () => {
+      List.iter(List.rev(batch.notices), ~f=notify => notify());
+      finished();
+    };
+    switch (result, batch.writes) {
     | (Error(_), _) => failed() /* No requests have been submitted yet. */
     | (Ok (), []) => finished()
-    | (Ok (), writes) => run_writes(~failed, ~finished, List.rev(writes))
+    | (Ok (), [_, ..._] as writes) =>
+      run_writes(~failed, ~finished, ~timeout_ms=15000., List.rev(writes))
     };
   };
 

@@ -40,15 +40,16 @@ let decode = (key, parse, data) =>
 let sexp = (key, of_sexp, data) =>
   decode(key, text => of_sexp(Sexplib.Sexp.of_string(text)), data);
 
-let report = message => {
-  Js_of_ocaml.
-    /* The node test page has no dialogs. */
-    (
-      if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
-        Dom_html.window##alert(Js.string(message));
-      }
-    );
-};
+let report = message =>
+  HazelDB.after_import(() => {
+    Js_of_ocaml.
+      /* The node test page has no dialogs. */
+      (
+        if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
+          Dom_html.window##alert(Js.string(message));
+        }
+      )
+  });
 
 /* Autosave (also the unload journal) must be free to save edits to a
    replacement. Keep the exact original outside the live key space first.
