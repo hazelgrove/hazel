@@ -7,9 +7,8 @@
    properties inherit, so a rule on a descendant of a sort-classed element
    (the inspector's badge, its divider) sees the nearest sort's colors.
 
-   Adding a sort means adding one block here. Only the cursor inspector's
-   header still names a sort itself: Exp wears the inspector's own accent
-   (cursor-inspector.css).
+   Adding a sort means adding one block here. The cursor inspector uses
+   its own accent for Exp (cursor-inspector.css).
 
    --sort-token  code text of this sort
    --sort-shard  fill of an indicated shard, caret shards included
@@ -25,6 +24,7 @@
   --sort-shard: var(--shard-exp);
   --sort-line: var(--shard-lines-exp);
 }
+.Hyp,
 .Pat {
   --sort-token: var(--token-pat);
   --sort-shard: var(--shard-pat);

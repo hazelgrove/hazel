@@ -1,12 +1,12 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = int;
 let max: t;
+/* A type path (`m.T`): tighter than every other type operator. */
 let type_dot: t;
 let type_sum_ap: int;
 let type_plus: t;
 let type_arrow: t;
 let type_prod: int;
-let type_binder: int;
 let dot: t;
 let ap: int;
 let asc: t;
@@ -30,6 +30,7 @@ let case_: int;
 let comma: int;
 let let_: int;
 let rule_sep: int;
+let mod_gap: int;
 let mod_seq: int;
 let ann: int;
 let min: int;

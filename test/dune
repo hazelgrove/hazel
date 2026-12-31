@@ -1,16 +1,20 @@
 (include_subdirs unqualified)
 
-; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
-; (docs/performance.md). runner_standin is for test_run_node.js. One stanza, as
-; they share modules.
+; The test modules are a library, which js_of_ocaml compiles in one go, in a few
+; seconds. As modules of the executables, they would all be compiled one by one
+; after every edit in src/, as dune makes each depend on the JavaScript of every
+; library. Not -linkall: a program links the modules it refers to, so
+; runner_standin starts at once and haz3ltest is without Test_PerfBudgets.
 
-(executables
- (names haz3ltest perf_budgets runner_standin)
+(library
+ (name hazelTests)
+ (modules :standard \ haz3ltest perf_budgets runner_standin)
  (flags
   (:standard -open Core))
  (libraries
   core
   editorWork
+  sameResults
   web
   buildInfoFixed
   menhirParser
@@ -20,6 +24,18 @@
   bisect_ppx.runtime
   str
   virtual_dom.vdom_test_helpers)
+ (preprocess
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv ppx_yojson_conv)))
+
+; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
+; (docs/performance.md). runner_standin is for test_run_node.js.
+
+(executables
+ (names haz3ltest perf_budgets runner_standin)
+ (modules haz3ltest perf_budgets runner_standin)
+ (flags
+  (:standard -open Core -open HazelTests))
+ (libraries core hazelTests)
  (modes js)
  ; No source map: it is nearly half the bundle, every test process reads it,
  ; and node does not use it unless asked. To have it (test/README.md):
@@ -28,7 +44,7 @@
   (link_flags
    (:standard %{env:HAZEL_TEST_SOURCE_MAP=--no-source-map})))
  (preprocess
-  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun)))
 
 ; Every file the tests open by path. One left out can change without the suite
 ; running again.
@@ -37,8 +53,11 @@
  (name files-tests-read)
  (deps
   goldens/colors.tsv
+  goldens/corpus-layout.txt
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
+  ../src/web/www/style.css
+  ../src/web/www/style/editor.css
   ../src/web/www/style/sorts.css
   ../src/web/www/style/theme-generated.css
   (source_tree ../hazel-programs)))
@@ -71,6 +90,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -108,6 +128,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -124,6 +145,24 @@
      TEST_JS
      %{dep:haz3ltest.bc.js}
      (run bash %{dep:run_node.sh} -q))))))
+
+; Exercise the actual CLI, including source spans and process exit status.
+
+(rule
+ (alias runtest)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js)
+ (action
+  (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))
+
+(rule
+ (alias runtest)
+ (deps
+  ../src/CLI/cli.bc.js
+  ../src/CLI/polyfill.js
+  %{bin:node}
+  (env_var NODE_OPTIONS))
+ (action
+  (run python3 %{dep:cli/test_type_depth.py} -v)))
 
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
@@ -169,11 +208,6 @@
  (deps
   (alias ../scripts/test_check_test_linkage)))
 
-(alias
- (name runtest)
- (deps
-  (alias test-linkage)))
-
 (cram
  (applies_to test_slow_parse)
  (deps
@@ -182,13 +216,20 @@
   %{bin:node}
   (env_var NODE_OPTIONS)))
 
-; The script tests that test-quick runs; runtest finds them by itself.
+; The checks beside haz3ltest. The full CI matrix runs these on just one
+; machine. The script tests under scripts/ also run with @scripts/runtest.
+
+(alias
+ (name test-support)
+ (deps
+  (alias test-linkage)
+  (alias test-run-node)
+  (alias test_slow_parse)))
 
 (alias
  (name test-quick)
  (deps
-  (alias test-linkage)
-  (alias test_slow_parse)
+  (alias test-support)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -221,9 +262,4 @@
 (alias
  (name runtest)
  (deps
-  (alias test-run-node)))
-
-(alias
- (name test-quick)
- (deps
-  (alias test-run-node)))
+  (alias test-support)))
