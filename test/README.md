@@ -55,6 +55,10 @@ The histories come from `Test_EditSequence`, neighboring expressions and
 members from `EditorPrograms`, and completion edits from `Test_TypingOrder`.
 `ProgramEdits` also edits `Programs` and the hidden clients of
 `Test_ModuleNameLaws` directly, keeping sites when definitions move.
+These two laws check probe-only draws too and count only traces where
+undo changes the program. The idle-frame case checks that the next edit
+reuses an unchanged definition. The nested type cases count reads of
+shared entries. The Auto Probe work bound runs with the scaling checks.
 Evaluation and probe samples are checked on selected running examples.
 The statics law itself applies to incomplete and ill-typed inputs too.
 

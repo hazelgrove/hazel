@@ -267,7 +267,7 @@ let cmd_d_tests = [
   ),
   test_case(
     "Cmd+D in a let chain after a module, Exp root",
-    `Quick,
+    `Slow,
     cmd_d(
       ~root=Exp,
       e_src,
@@ -305,7 +305,7 @@ let cmd_d_tests = [
   /* a member grows to its module, not to the members after it */
   test_case(
     "Cmd+D from a member, Mod root",
-    `Quick,
+    `Slow,
     cmd_d(
       ~root=Mod,
       m_src,
@@ -422,13 +422,16 @@ let histories =
   );
 
 /* The same law for typed and ill-typed edits, with no evaluation premise. */
-let terms_agree = ((exp, edits, probe)) => {
+let terms_agree = (changed, (exp, edits, probe)) => {
   let apply = (previous: CachedStatics.t, edit) => {
     let term = ProgramEdits.apply(edit, previous.term);
     term_step(~probes=ProgramEdits.probes_of(term, probe), previous, term);
   };
   let before = term_step(CachedStatics.empty, exp);
   let last = List.fold(edits, ~init=before, ~f=apply);
+  if (!Exp.fast_equal_with_annotations(exp, last.term)) {
+    QuickAndSlow.reach(changed);
+  };
   let undone = term_step(last, exp);
   ignore(
     term_step(
@@ -493,23 +496,34 @@ let hidden = {
   );
 };
 
-let edited_programs =
+/* A missing edit site can still exercise probes. Check that case too,
+   but count only traces where undo changes the program. */
+let edit_law = (~count, ~parts, name, programs) => {
+  let changed =
+    QuickAndSlow.aim(~minimum=count / 5, "traces with a changed program");
   QuickAndSlow.law(
-    ~quick=0,
+    ~count,
+    ~parts,
+    ~aims=[changed],
+    name,
+    edited(programs),
+    QuickAndSlow.count_applicable(terms_agree, changed),
+  );
+};
+
+let edited_programs =
+  edit_law(
     ~count=25,
     ~parts=6,
     "All sites agree after each program edit",
-    edited(programs(4)),
-    terms_agree,
+    programs(4),
   );
 let clients =
-  QuickAndSlow.law(
-    ~quick=0,
+  edit_law(
     ~count=40,
     ~parts=8,
     "All sites agree in clients of hidden types",
-    edited(hidden),
-    terms_agree,
+    hidden,
   );
 
 let boundaries =
@@ -640,6 +654,7 @@ let walk = CachedStatics.Walks.previous(~root=Exp);
 let frame =
     (
       ~key="scratch:0",
+      ~is_edited=true,
       ~statics_mode=Web.StaticsMode.Force,
       ~autoprobe_mode=AutoProbe.Off,
       previous,
@@ -656,7 +671,7 @@ let frame =
       Web.CodeWithStatics.Update.calculate(
         ~settings,
         ~autoprobe_mode,
-        ~is_edited=true,
+        ~is_edited,
         ~statics_mode,
         ~stitch=Fn.id,
         ~dynamics=Dynamics.Map.empty,
@@ -666,6 +681,28 @@ let frame =
         statics;
     },
   );
+
+/* Idle frames keep the last walk available for the next edit. */
+let idle = () => {
+  let seg = segment("let a = 1 in let b = 2 in a + b");
+  let z = Zipper.unzip(seg);
+  let before = frame(CachedStatics.empty, z);
+  let pause = s => frame(~is_edited=false, ~statics_mode=Normal, s, z);
+  let after =
+    frame(pause(pause(before)), Zipper.unzip(retoken(seg, "2", "3")));
+  ignore(WholeCheck.check(after));
+  let definitions = (s: CachedStatics.t) =>
+    switch (s.term.term) {
+    | Let(_, a, { term: Let(_, b, _), _ }) =>
+      let info = e => Id.Map.find_exn(s.info_map, Exp.rep_id(e));
+      (info(a), info(b));
+    | _ => fail("expected two definitions")
+    };
+  let (a, b) = definitions(before);
+  let (a', b') = definitions(after);
+  check(bool, "kept the first definition", true, phys_equal(a, a'));
+  check(bool, "checked the edit", false, phys_equal(b, b'));
+};
 
 /* A deferred key has no completed result. Autoprobes belong to the
    refreshed zipper and an old slide has no live cache. */
@@ -963,13 +1000,13 @@ let uses = () => {
 let retained = () => {
   open Js_of_ocaml;
   let mark =
-    Js.Unsafe.eval_string(
+    Js.Unsafe.js_expr(
       {|(() => {
           class Walk {}
           const key = Symbol();
           return walk => {
             if (walk) { walk[key] = new Walk(); return 0; }
-            return process.getBuiltinModule("v8").queryObjects(Walk);
+            return require("v8").queryObjects(Walk, {format: "count"});
           };
         })()|},
     );
@@ -1491,21 +1528,10 @@ let distinct_positions = () => {
   );
 };
 
-/* Keep the two long module selection traces from #2469 in the full
-   group. Both roots still get a short selection trace on each push. */
-let selections =
-  List.map(cmd_d_tests, ~f=((name, speed, run)) =>
-    switch (name) {
-    | "Cmd+D in a let chain after a module, Exp root"
-    | "Cmd+D from a member, Mod root" => (name, `Slow, run)
-    | _ => (name, speed, run)
-    }
-  );
-
 let tests = (
   "Types by definition",
   literal_edits
-  @ selections
+  @ cmd_d_tests
   @ [boundaries]
   @ completed
   @ neighbors(Exp)
@@ -1594,5 +1620,6 @@ let tests = (
       "1",
       "3",
     )),
+    test_case("Reuse after idle frames", `Quick, idle),
   ],
 );
