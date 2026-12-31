@@ -638,22 +638,35 @@ let extra_livelit_differs = entries => {
   !Ctx.same_entries(extend_all(base, entries), extend_all(more, entries));
 };
 
-let different_lengths =
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=100,
-    "an extra livelit below common bindings changes the context",
-    QCheck.make(
-      ~print=es => String.concat(~sep=", ", List.map(es, ~f=entry_name)),
-      QCheck.Gen.(list_size(0 -- 8, gen_entry)),
-    ),
-    extra_livelit_differs,
+/* Changing a livelit still matters after extending both contexts alike. */
+let different_livelits = entries => {
+  let (livelit, copy) = livelit_pair();
+  let extend = l =>
+    extend_all(Ctx.extend(Ctx.empty, LivelitEntry(l)), entries);
+  !Ctx.same_entries(extend(livelit), extend(copy));
+};
+
+let common_bindings =
+  QCheck.make(
+    ~print=es => String.concat(~sep=", ", List.map(es, ~f=entry_name)),
+    QCheck.Gen.(list_size(0 -- 8, gen_entry)),
   );
+
+let binding_law = QuickAndSlow.law(~quick=10, ~count=100);
 
 let tests = (
   "Ctx.Index",
   random_ctxs
-  @ different_lengths
+  @ binding_law(
+      "an extra livelit below common bindings changes the context",
+      common_bindings,
+      extra_livelit_differs,
+    )
+  @ binding_law(
+      "different livelits below common bindings change the context",
+      common_bindings,
+      different_livelits,
+    )
   @ union_keeps_uses
   @ program_names_law
   @ [
@@ -661,8 +674,6 @@ let tests = (
       "same_entries: equal extensions of a ctx, and no others",
       `Quick,
       () => {
-        /* Its livelits have functions in them, which cannot be compared: the
-           entries that the two ctxs share are not gone through. */
         let ctx = Builtins.ctx_init(Some(Int));
         let x = var_entry("x");
         let y = var("$y");
@@ -678,6 +689,12 @@ let tests = (
         check(bool, "nothing bound", true, same([], []));
         let (l, other) = livelit_pair();
         let with_livelit = l => [Ctx.LivelitEntry(l)];
+        check(
+          bool,
+          "below a matching livelit",
+          false,
+          same([VarEntry(x), LivelitEntry(l)], [y, LivelitEntry(l)]),
+        );
         check(
           bool,
           "same livelit",
