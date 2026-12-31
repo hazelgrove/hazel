@@ -1,3 +1,4 @@
+let governing_lb: Zipper.t => option(Id.t);
 let snapshot_seg: (~enabled: bool, Segment.t) => option(Id.Map.t(unit));
 let snapshot: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 /* An inner caret in a comment whose rows moved stays on its character */

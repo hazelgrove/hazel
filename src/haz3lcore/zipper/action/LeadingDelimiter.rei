@@ -1,3 +1,7 @@
+type key = option((Id.t, int));
+/* Each linebreak maps to the leading delimiter of its line, if any. */
+let first_tokens: Segment.t => Id.Map.t(key);
+
 let is_first_shard_delimiter: Tile.t => bool;
 
 type edit =
@@ -7,4 +11,4 @@ type edit =
   | Completion;
 
 let after_edit:
-  (~governing_lb: Zipper.t => option(Id.t), ~enabled: bool, ~edit: edit, ~before: Zipper.t, Zipper.t) => Zipper.t;
+  (~enabled: bool, ~edit: edit, ~before: Zipper.t, Zipper.t) => Zipper.t;

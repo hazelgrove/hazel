@@ -16,6 +16,51 @@ let snapshot_seg = (~enabled: bool, seg: Segment.t): option(Id.Map.t(unit)) =>
 let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(incomplete_ids(Zipper.unselect_and_zip(z))) : None;
 
+/* Last linebreak (textual order) within a segment, deep */
+let rec last_lb_in_seg = (seg: Segment.t): option(Id.t) =>
+  List.fold_left(
+    ~f=
+      (acc, p: Piece.t) =>
+        switch (p) {
+        | Secondary(w) when Secondary.is_linebreak(w) => Some(w.id)
+        | Tile(t) =>
+          switch (
+            List.fold_left(
+              ~f=
+                (a, ch) =>
+                  switch (last_lb_in_seg(ch)) {
+                  | Some(id) => Some(id)
+                  | None => a
+                  },
+              ~init=None,
+              t.children,
+            )
+          ) {
+          | Some(id) => Some(id)
+          | None => acc
+          }
+        | _ => acc
+        },
+    ~init=None,
+    seg,
+  );
+
+/* Linebreak governing the caret's line: nearest textually-preceding
+   linebreak (current level, then ancestor left segments outward);
+   None = the buffer's first line. */
+let governing_lb = (z: Zipper.t): option(Id.t) =>
+  switch (last_lb_in_seg(fst(z.relatives.siblings))) {
+  | Some(id) => Some(id)
+  | None =>
+    List.find_map(
+      z.relatives.ancestors, ~f=((anc, sibs): Ancestors.generation) =>
+      switch (List.find_map(List.rev(fst(anc.children)), ~f=last_lb_in_seg)) {
+      | Some(_) as lb => lb
+      | None => last_lb_in_seg(fst(sibs))
+      }
+    )
+  };
+
 /* First linebreak (textual order, descending into children) and the
  * count of space pieces following it at its own level */
 let rec first_linebreak = (seg: Segment.t): option((Id.t, int)) =>

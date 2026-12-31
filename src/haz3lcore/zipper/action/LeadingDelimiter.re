@@ -13,7 +13,8 @@
  * line the user has re-indented by hand is not moved back on the next
  * keystroke. That includes a delimiter going away: typing `input` at the
  * start of a line makes `in` a delimiter for one keystroke, and the
- * line returns to the block's level when it becomes `inp`. With auto_reindent off only the caret line moves. */
+ * line returns to the block's level when it becomes `inp`. With auto_reindent
+ * off only the caret line moves. */
 
 /* The first token of a line, when it is a delimiter of a tile that
    started before it: (tile id, shard index). */
@@ -43,35 +44,26 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
       open_lb := None;
     | None => ()
     };
-  let rec walk = (seg: Segment.t) =>
-    List.iter(
-      seg,
-      ~f=
-        fun
-        | Piece.Secondary(w) when Secondary.is_linebreak(w) => {
-            see(None);
-            open_lb := Some(w.id);
-          }
-        | Secondary(w) when Secondary.is_space(w) => ()
-        | Grout(_) => ()
-        /* Comments, non-space/non-linebreak whitespace, and projectors
-           are never tile delimiters, so any variant here ends the line's
-           first-token search with None. */
-        | Secondary({ content: Comment(_) | Whitespace(_), _ })
-        | Projector(_) => see(None)
-        | Tile(t) =>
-          List.iteri(
-            t.shards,
-            ~f=(i, shard) => {
-              see(is_delimiter(t, shard) ? Some((t.id, shard)) : None);
-              switch (List.nth(t.children, i)) {
-              | Some(child) => walk(child)
-              | None => ()
-              };
-            },
-          ),
-    );
-  walk(seg);
+  let piece = (p: Piece.t) =>
+    switch (p) {
+    | Secondary(w) when Secondary.is_linebreak(w) =>
+      see(None);
+      open_lb := Some(w.id);
+    | Secondary(w) when Secondary.is_space(w) => ()
+    | Grout(_)
+    | Tile(_) => ()
+    | Secondary(_)
+    | Projector(_) => see(None)
+    };
+  Indentation.iter_layout(
+    ~piece,
+    ~shard=
+      (t, index) =>
+        if (Option.is_some(open_lb^)) {
+          see(is_delimiter(t, index) ? Some((t.id, index)) : None);
+        },
+    seg,
+  );
   see(None);
   map^;
 };
@@ -83,27 +75,13 @@ let first_tokens = (seg: Segment.t): Id.Map.t(key) => {
    `in\n¦x` into `inx`) still sees the delimiter. At a child boundary
    the neighboring shard is in the parent, outside the siblings. */
 let touches_delimiter = (z: Zipper.t) => {
-  let rec last_non_ws = (found: option(Piece.t), xs: Segment.t) =>
-    switch (xs) {
-    | [] => found
-    | [Piece.Secondary({ content: Whitespace(_), _ }) | Grout(_), ...rest] =>
-      last_non_ws(found, rest)
-    | [
-        (Tile(_) | Secondary({ content: Comment(_), _ }) | Projector(_)) as p,
-        ...rest,
-      ] =>
-      last_non_ws(Some(p), rest)
-    };
-  let rec first_non_ws = (xs: Segment.t) =>
-    switch (xs) {
-    | [] => None
-    | [Piece.Secondary({ content: Whitespace(_), _ }) | Grout(_), ...rest] =>
-      first_non_ws(rest)
-    | [
-        (Tile(_) | Secondary({ content: Comment(_), _ }) | Projector(_)) as p,
-        ..._,
-      ] =>
-      Some(p)
+  let content = (p: Piece.t) =>
+    switch (p) {
+    | Secondary({ content: Whitespace(_), _ })
+    | Grout(_) => false
+    | Tile(_)
+    | Secondary({ content: Comment(_), _ })
+    | Projector(_) => true
     };
   let candidate = (p: option(Piece.t)) =>
     switch (p) {
@@ -113,8 +91,12 @@ let touches_delimiter = (z: Zipper.t) => {
     };
   let (l, r) = z.relatives.siblings;
   !Selection.is_empty(z.selection)
-  || candidate(last_non_ws(None, l))
-  || candidate(first_non_ws(r));
+  || candidate(
+       List.fold(l, ~init=None, ~f=(last, p) =>
+         content(p) ? Some(p) : last
+       ),
+     )
+  || candidate(List.find(r, ~f=content));
 };
 
 /* Undo a clamped shift only if the same comment is moving back and
@@ -163,7 +145,7 @@ type edit =
    at a linebreak already in the buffer. Deletion can reopen a tile but
    merely exposing an existing delimiter should not move it. */
 let after_edit =
-    (~governing_lb, ~enabled: bool, ~edit: edit, ~before: Zipper.t, z: Zipper.t): Zipper.t => {
+    (~enabled: bool, ~edit: edit, ~before: Zipper.t, z: Zipper.t): Zipper.t => {
   let check_leading =
     switch (edit) {
     | Completion
@@ -204,9 +186,10 @@ let after_edit =
       if (enabled || Id.Map.is_empty(changed)) {
         changed;
       } else {
-        switch (governing_lb(z)) {
+        switch (LocalReformat.governing_lb(z)) {
         | None => Id.Map.empty
-        | Some(id) => Id.Map.filteri(changed, ~f=(~key, ~data as _) => Id.equal(key, id))
+        | Some(id) =>
+          Id.Map.filteri(changed, ~f=(~key, ~data as _) => Id.equal(key, id))
         };
       };
     /* A lost delimiter left its line at the enclosing level. That

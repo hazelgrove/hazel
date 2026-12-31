@@ -1,3 +1,5 @@
+let iter_layout:
+  (~piece: Piece.t => unit, ~shard: (Tile.t, int) => unit, Segment.t) => unit;
 let is_rule_delimiter: (~pending: Id.Set.t=?, Tile.t) => bool;
 let shallow_complete_segment: Segment.t => Segment.t;
 exception Found_indent(int);

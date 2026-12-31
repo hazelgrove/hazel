@@ -120,35 +120,6 @@ let indent_join_run = (z: Zipper.t): option((int, Id.t)) =>
     };
   };
 
-/* Last linebreak (textual order) within a segment, deep */
-let rec last_lb_in_seg = (seg: Segment.t): option(Id.t) =>
-  List.fold_left(
-    ~f=
-      (acc, p: Piece.t) =>
-        switch (p) {
-        | Secondary(w) when Secondary.is_linebreak(w) => Some(w.id)
-        | Tile(t) =>
-          switch (
-            List.fold_left(
-              ~f=
-                (a, ch) =>
-                  switch (last_lb_in_seg(ch)) {
-                  | Some(id) => Some(id)
-                  | None => a
-                  },
-              ~init=None,
-              t.children,
-            )
-          ) {
-          | Some(id) => Some(id)
-          | None => acc
-          }
-        | _ => acc
-        },
-    ~init=None,
-    seg,
-  );
-
 let rec all_lbs_in_seg = (seg: Segment.t): list(Id.t) =>
   List.concat_map(
     ~f=
@@ -161,26 +132,10 @@ let rec all_lbs_in_seg = (seg: Segment.t): list(Id.t) =>
     seg,
   );
 
-/* Linebreak governing the caret's line: nearest textually-preceding
-   linebreak (current level, then ancestor left segments outward);
-   None = the buffer's first line. */
-let governing_lb = (z: Zipper.t): option(Id.t) =>
-  switch (last_lb_in_seg(fst(z.relatives.siblings))) {
-  | Some(id) => Some(id)
-  | None =>
-    List.find_map(
-      z.relatives.ancestors, ~f=((anc, sibs): Ancestors.generation) =>
-      switch (List.find_map(List.rev(fst(anc.children)), ~f=last_lb_in_seg)) {
-      | Some(_) as lb => lb
-      | None => last_lb_in_seg(fst(sibs))
-      }
-    )
-  };
-
 /* Indent/dedent one level (2 spaces) for the caret's line, or every
    line intersecting the selection; dedent clamps at column 0. */
 let adjust_indent = (d: Direction.t, z: Zipper.t): Zipper.t => {
-  let first_line_lb = governing_lb(z);
+  let first_line_lb = LocalReformat.governing_lb(z);
   let affected =
     Option.to_list(first_line_lb)
     @ all_lbs_in_seg(z.selection.content)
@@ -835,7 +790,6 @@ let reformat =
      also handles completion reformatting, sharing its indentation map. */
   let delimiters = edit =>
     LeadingDelimiter.after_edit(
-      ~governing_lb,
       ~enabled=settings.auto_reindent,
       ~edit,
       ~before=z,

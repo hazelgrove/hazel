@@ -143,9 +143,12 @@ let rec shallow_complete_segment' =
     /* Missing middle shards (e.g. `let x in`) don't open a new child,
        and backwards-incomplete tiles (missing opener) don't either. */
     | [Tile(t), ...rest]
-        when !Tile.has_end(Right, t) && Tile.l_shard(t) == 0
-         /* Unfinished members still end at the separator or closing brace. */
-         && t.sort != Mod && t.sort != Sig =>
+        when
+          !Tile.has_end(Right, t)
+          && Tile.l_shard(t) == 0
+          /* Unfinished members still end at the separator or closing brace. */
+          && t.sort != Mod
+          && t.sort != Sig =>
       completed := [t.id, ...completed^];
       let (child, after) =
         Tile.is_case(t) ? (rest, []) : split_at_rule(rest);
@@ -262,24 +265,34 @@ let rec go =
       seg,
     );
   let last = List.length(parts) - 1;
-  List.foldi(parts, ~init=(into,None), ~f=(i, (into,boundary), (part, incomplete)) => {
-    let first = List.hd(incomplete);
-    let (into,next) = go_part(~boundary, ~first,
-      ~not_top,
-      ~pending_close=pending_close || not_top && i < last,
-      ~pending,
-      ~ignore_indent?,
-      ~target_id?,
-      ~into,
-      base,
-      part,
-    )
-    ;
-    (into, Option.map(next, ~f=min(first_row_limit(part))));
-  }) |> fst;
+  List.foldi(
+    parts,
+    ~init=(into, None),
+    ~f=(i, (into, boundary), (part, incomplete)) => {
+      let first = List.hd(incomplete);
+      let (into, next) =
+        go_part(
+          ~boundary,
+          ~first,
+          ~not_top,
+          ~pending_close=pending_close || not_top && i < last,
+          ~pending,
+          ~ignore_indent?,
+          ~target_id?,
+          ~into,
+          base,
+          part,
+        );
+
+      (into, Option.map(next, ~f=min(first_row_limit(part))));
+    },
+  )
+  |> fst;
 }
 and go_part =
-    (~boundary, ~first: option(Tile.t),
+    (
+      ~boundary,
+      ~first: option(Tile.t),
       ~not_top,
       ~pending_close,
       ~pending,
@@ -464,7 +477,7 @@ and go_part =
                   children(t),
                 );
               (level, map);
-            }
+            };
           };
         },
       ~init=(base, into),
@@ -535,6 +548,32 @@ let is_multiline_comment = (w: Secondary.t): bool =>
   Secondary.is_comment(w)
   && String.contains(Secondary.get_string(w.content), '\n');
 
+/* Visit each piece once, interleaving the shards of a tile with its
+   children. Both comment columns and leading delimiters need this order. */
+let iter_layout = (~piece, ~shard, seg) => {
+  let rec walk = (seg: Segment.t) =>
+    List.iter(
+      seg,
+      ~f=p => {
+        piece(p);
+        switch (p) {
+        | Tile(t) =>
+          List.iteri(
+            t.shards,
+            ~f=(i, index) => {
+              shard(t, index);
+              Option.iter(List.nth(t.children, i), ~f=walk);
+            },
+          )
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => ()
+        };
+      },
+    );
+  walk(seg);
+};
+
 /* Walk pieces in textual order tracking the column; at each multiline
    comment, on_comment(w, col) gives the text to continue from. `restart`
    resets the column (once) at the first piece it accepts. Grout and
@@ -548,8 +587,7 @@ let walk_columns =
     : unit => {
   let col = ref(0);
   let restarted = ref(false);
-  let rec go_seg = (seg: Segment.t) => List.iter(seg, ~f=go_piece)
-  and go_piece = (p: Piece.t) => {
+  let piece = (p: Piece.t) => {
     if (! restarted^ && restart(p)) {
       restarted := true;
       col := 0;
@@ -562,20 +600,14 @@ let walk_columns =
     | Secondary(w) => col := col^ + Secondary.columns(w)
     | Grout(_)
     | Projector(_) => col := col^ + 1
-    | Tile(t) =>
-      List.iteri(
-        t.shards,
-        ~f=(i, shard) => {
-          col := col^ + Token.columns(Tile.token(t, shard));
-          switch (List.nth(t.children, i)) {
-          | Some(child) => go_seg(child)
-          | None => ()
-          };
-        },
-      )
+    | Tile(_) => ()
     };
   };
-  go_seg(seg);
+  iter_layout(
+    ~piece,
+    ~shard=(t, i) => col := col^ + Token.columns(Tile.token(t, i)),
+    seg,
+  );
 };
 
 /* Column of each multiline comment's opening `#` */

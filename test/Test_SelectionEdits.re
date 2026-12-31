@@ -55,7 +55,7 @@ let without_selection = (z: Zipper.t) => {
       shared && Option.is_some(left) ? s : start ++ s
     );
   let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];
-  print(Relatives.zip(~sel, z.relatives));
+  Relatives.zip(~sel, z.relatives);
 };
 
 let deletions = [
@@ -81,7 +81,30 @@ let complete_cases = z =>
   )
   |> List.length;
 
-/* The one exception: a deletion that completes a `case` (the last `d` of
+/* If deleting the leading delimiter reopens the block, only that line's
+   indentation may differ from the splice, and it must agree with Enter. */
+let restores_block_indent = (before, splice, after) =>
+  Option.exists(
+    LocalReformat.governing_lb(after),
+    ~f=id => {
+      let leading = seg =>
+        Id.Map.find(LeadingDelimiter.first_tokens(seg), id);
+      let seg = Zipper.unselect_and_zip(after);
+      switch (leading(Zipper.unselect_and_zip(before)), leading(seg)) {
+      | (Some(Some(_)), Some(None)) =>
+        let level = Indentation.level_of(~target_id=id, seg);
+        let adjusted =
+          LocalReformat.set_lb_indents(
+            Id.Map.of_list([(id, level)]),
+            splice,
+          );
+        String.equal(print(adjusted), text(after));
+      | _ => false
+      };
+    },
+  );
+
+/* A deletion that completes a `case` (the last `d` of
    `endd`) indents the lines in it, as typing its `end` does. */
 let indents_the_completed_case = (before, expected, after) => {
   let flush = Util.StringUtil.(replace(regexp("\n *"), _, "\n"));
@@ -114,7 +137,13 @@ let preceding_projector = (z: Zipper.t, a) =>
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
   let apply = Test_RoundtripFuzz.apply_from(z);
-  let expected = selected ? Some(without_selection(z)) : None;
+  let expected =
+    selected
+      ? {
+        let splice = without_selection(z);
+        Some((splice, print(splice)));
+      }
+      : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
     let after = apply(a);
@@ -129,11 +158,13 @@ let faults = (z: Zipper.t) => {
       fault("projector_is_kept");
     } else {
       switch (expected) {
-      | Some(t) when deletes_the_selection(t, after) => None
-      | Some(t) when indents_the_completed_case(z, t, after) =>
+      | Some((_, t)) when deletes_the_selection(t, after) => None
+      | Some((splice, _)) when restores_block_indent(z, splice, after) =>
+        None
+      | Some((_, t)) when indents_the_completed_case(z, t, after) =>
         QuickAndSlow.reach(completed_case);
         None;
-      | Some(t) =>
+      | Some((_, t)) =>
         fault(
           Printf.sprintf(
             "deletes_the_selection: expected %S, got %S",

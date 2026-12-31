@@ -1402,12 +1402,15 @@ let pending_delimiter_tests = [
     ~typed="\n",
     ~expected="case x\n| A =>\n  1\n  ¦\nend",
   ),
+  /* Slow cases type an entire second rule, checking each incomplete arrow. */
+  slow @@
   typed(
     ~name="case: `| B =>` at line start moves to arm level",
     ~init="case x\n| A =>\n  1¦\nend",
     ~typed="\n| B =>",
     ~expected="case x\n| A =>\n  1\n| B =>¦?\nend",
   ),
+  slow @@
   typed(
     ~name="case: the new rule's body follows at body level",
     ~init="case x\n| A =>\n  1¦\nend",
@@ -1449,7 +1452,7 @@ let pending_delimiter_tests = [
   ),
   test_case(
     "accepting a rule arrow dedents the bar",
-    `Quick,
+    `Slow,
     () => {
       /* Typing leaves the caret immediately after the equals, before
          the implicit operand hole. */
@@ -1494,6 +1497,7 @@ let pending_delimiter_tests = [
     ~typed="case x\n| A =>\n1\n",
     ~expected="case x\n| A =>\n  1\n  ¦",
   ),
+  slow @@
   typed(
     ~name="unclosed case: `| B =>` moves to arm level, body follows",
     ~init="¦",
@@ -1595,6 +1599,7 @@ let pending_delimiter_tests = [
     ~typed="\n+ 1",
     ~expected="let f =\n  fun y ->\n    y\n    + 1¦\nin\nf",
   ),
+  slow @@
   typed(
     ~name="2708: case: last arm still goes to arm level for the next `|`",
     ~init="case x\n| A => 1\n| B => 2¦\nend",
@@ -1628,6 +1633,7 @@ let pending_delimiter_tests = [
     ~typed="\n| B =>\n2",
     ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name="2708: typed rule moves to arm level when nested tiles are complete",
@@ -1637,6 +1643,7 @@ let pending_delimiter_tests = [
       "case x\n| A =>\n  f(let y = 1 in y)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
   ),
   /* changed from #2708, which kept these at body level */
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name=
@@ -1646,12 +1653,14 @@ let pending_delimiter_tests = [
     ~expected=
       "case x\n| A =>\n  f(let y = 1)\n| C =>\n  3\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed(
     ~name="2708 changed: typed rule moves with auto_reindent off",
     ~init="case x\n| A =>\n  1¦\n# todo #\nend",
     ~typed="\n| B =>\n2",
     ~expected="case x\n| A =>\n  1\n| B =>\n  2¦\n# todo #\nend",
   ),
+  slow @@
   typed_with(
     ~settings=reindent_on,
     ~name="2708 changed: typed rule in an unclosed case moves to arm level",
@@ -1805,26 +1814,33 @@ let pending_delimiter_tests = [
   ),
   typed(
     ~name="leave a distant closing parenthesis alone",
-    ~init="¦\n  1\n  )", ~typed="(", ~expected="(¦\n  1\n  )",
+    ~init="¦\n  1\n  )",
+    ~typed="(",
+    ~expected="(¦\n  1\n  )",
   ),
   typed(
     ~name="leave a distant in alone",
-    ~init="¦\n  1\n  in x", ~typed="let x =", ~expected="let x =¦\n  1\n  in x",
+    ~init="¦\n  1\n  in x",
+    ~typed="let x =",
+    ~expected="let x =¦\n  1\n  in x",
   ),
-  typed_with(~settings=reindent_on,
+  typed_with(
+    ~settings=reindent_on,
     ~name="typing `(` above moves a distant `)` line to column 0",
     ~init="¦\n  1\n  )",
     ~typed="(",
     ~expected="(¦\n  1\n)",
   ),
-  typed_with(~settings=reindent_on,
+  typed_with(
+    ~settings=reindent_on,
     ~name="typing `let x =` above moves a distant `in` line to column 0",
     ~init="¦\n  1\n  in x",
     ~typed="let x =",
     ~expected="let x =¦\n  1\nin x",
   ),
   /* F13: multiline comment continuation rows follow any line moved by rule 2 */
-  typed_with(~settings=reindent_on,
+  typed_with(
+    ~settings=reindent_on,
     ~name="multiline comment follows a distant closer moved by rule 2",
     ~init="¦\n  1\n  ) # a\n    b #",
     ~typed="(",
