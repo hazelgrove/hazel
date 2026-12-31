@@ -369,8 +369,19 @@ module Update = {
         };
       };
 
+    /* A store-only refresh re-evaluates queries, but none of the source
+       is newly edited. Keep the result pending without painting every
+       expression in the unchanged editor as pending. */
+    let store_refresh =
+      Calc.is_new(foreign)
+      && !Calc.is_new(elab)
+      && !Calc.is_new(targets)
+      && !Calc.is_new(settings);
     let pending_eval_ids =
       switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck))
+          when store_refresh =>
+        []
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
         if (Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
