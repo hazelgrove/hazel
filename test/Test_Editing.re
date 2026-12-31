@@ -5038,7 +5038,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("\n")
       @ string_to_ltr_actions("y")
       @ [Action.ToggleLineComment],
-    ~goal="x\n# y#¦",
+    ~goal="x\n#y#¦",
   ),
   test(
     ~name="Comment second line roundtrip",
@@ -5048,7 +5048,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.ToggleLineComment]
       @ [Action.ToggleLineComment],
-    ~goal="x\n ~y¦",
+    ~goal="x\n~y¦",
   ),
   /* Multi-line with selection: comment all lines */
   test(
@@ -5059,7 +5059,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§#x#\n# y#?¦",
+    ~goal="§#x#\n#y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -5070,7 +5070,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(Resize(Line(Left)))]
       @ [Action.ToggleLineComment],
-    ~goal="x\n§# y#¦",
+    ~goal="x\n§#y#¦",
   ),
   /* Multi-line: mixed state does nothing */
   test(
@@ -5094,7 +5094,7 @@ let comment_toggle_tests = [
       @ [Action.ToggleLineComment]
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§x\n ~y¦",
+    ~goal="§x\n~y¦",
   ),
 ];
 
@@ -5223,7 +5223,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§#x#\n##\n# y#?¦",
+    ~goal="§#x#\n##\n#y#?¦",
   ),
 ];
 
