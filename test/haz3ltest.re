@@ -19,6 +19,7 @@ let suites =
       Test_MemberCompletion.tests,
       Test_IncrementalLaw.tests,
       Test_CompletionItems.tests,
+      Test_CompletionBoundaries.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
       Test_TextField.tests,
