@@ -344,7 +344,8 @@ module View = {
             && icons == old.icons
             && implicit == old.implicit =>
         old.node
-      | _ =>
+      | Some(_)
+      | None =>
         let node =
           CodeViewable.view(
             ~globals,
