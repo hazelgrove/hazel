@@ -248,20 +248,19 @@ let conversation = (m: History.Model.t): Agent.Model.t => {
   };
 };
 
-/* The mark, added to the conversation on screen */
-let say = (m: History.Model.t): History.Model.t => {
-  let chat_id = conversation(m).chat_system.current;
+/* Capture the same address as the panel before a response is scheduled. */
+let panel = (m: History.Model.t) =>
+  switch (AgentView.availability(m.current.editors)) {
+  | Available(target) => target
+  | Excluded(_) => fail("expected a code slide")
+  };
+
+let say = m => {
+  let target = panel(m);
+  let chat = target.agent.chat_system.current;
   run(
     m,
-    Editors(
-      Scratch(
-        AgentAction(
-          List.nth_exn(scratchpads(m).scratchpads, scratchpads(m).current).
-            id,
-          AppendSlashCommandOutput(chat_id, Notice(mark)),
-        ),
-      ),
-    ),
+    Editors(target.action(AppendSlashCommandOutput(chat, Notice(mark)))),
   );
 };
 
@@ -1168,6 +1167,7 @@ module ConversationLaw = {
   [@deriving show({ with_path: false })]
   type step =
     | Say
+    | ReplyAfterAdd
     | Rename(string)
     | Add
     | GoTo(int)
@@ -1189,6 +1189,7 @@ module ConversationLaw = {
         (6, return(Undo)),
         (1, return(Redo)),
         (1, return(Say)),
+        (2, return(ReplyAfterAdd)),
         (1, return(Add)),
         (1, map(i => GoTo(i), int_bound(1))),
       ]);
@@ -1222,9 +1223,34 @@ module ConversationLaw = {
     );
   };
 
+  /* A delayed title belongs to the conversation open before AddSlide. */
+  let reply_follows_asker = (m: History.Model.t) => {
+    let target = panel(m);
+    let i = scratchpads(m).current;
+    let chat = target.agent.chat_system.current;
+    let title = agent =>
+      ChatSystem.Utils.find_chat(chat, (agent: Agent.Model.t).chat_system).
+        title;
+    let expected = title(target.agent) ++ "!";
+    let away = run(m, Editors(Scratch(AddSlide)));
+    let after =
+      run(
+        away,
+        Editors(target.action(HandleChatNamingResponse(expected, chat))),
+      );
+    switch (List.nth_exn(scratchpads(after).scratchpads, i).kind) {
+    | Code({ agent, _ })
+        when
+          String.equal(title(agent), expected)
+          && phys_equal(conversation(away), conversation(after)) => after
+    | _ => QCheck.Test.fail_report("reply_follows_asker")
+    };
+  };
+
   let take = (m: History.Model.t, step) =>
     switch (step) {
     | Say => say(m)
+    | ReplyAfterAdd => reply_follows_asker(m)
     | Rename(name) => renaming(m, name)
     | Add => run(m, Editors(Scratch(AddSlide)))
     | GoTo(i) => run(m, slide(i % List.length(scratchpads(m).scratchpads)))
@@ -1284,9 +1310,9 @@ module ConversationLaw = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=8,
       ~count=300,
-      "every conversation is stored",
+      "reply_follows_asker and every conversation is stored",
       steps,
       holds,
     );
