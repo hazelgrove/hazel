@@ -494,7 +494,17 @@ let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
 /* A selection that still fits is kept: Scratch and Documentation share
    their selection type, so a switch between them keeps what was clicked. */
 let fitting_selection_is_kept = () => {
-  let page = scratch_page();
+  /* Give both modes a derivation pad. Resetting to Setup would lose the
+     selected goal, whereas a code pad's main cell is already its default. */
+  let page = D.scratch.enter(OneLessonPage.first());
+  switch (page.editors) {
+  | Scratch(m) => Web.Editors.Store.save(Documentation(m))
+  | Documentation(_)
+  | Exercises(_)
+  | Config(_)
+  | Tutorial(_) => fail("expected a scratchpad")
+  };
+  let page = D.page_update(MakeActive(D.scratch.select(D.goal)), page);
   Focus.scheduled := None;
   let next = apply(SwitchMode(Documentation), page);
   check_focus();
