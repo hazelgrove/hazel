@@ -37,6 +37,8 @@ let elements: t => t;
 
 /* What is known of a part. */
 let entry: (t, int) => t;
+/* Pair each element with the corresponding known entry, in order. */
+let with_entries: (t, list('a), ~f: (t, 'a) => 'b) => list('b);
 let member: (t, string) => t;
 let result_of: t => t;
 let element_of: t => t;
