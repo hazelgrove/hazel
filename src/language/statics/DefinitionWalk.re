@@ -101,7 +101,7 @@ type pass = {
   previous: cache,
   mutable containers: Id.Map.t((Ctx.t, Ctx.t)),
   mutable local_size: int,
-  probe_changes: list(Id.t),
+  probe_changes: Id.Map.t(unit),
   mutable bindings: Id.Map.t(saved),
   visited: ObjectTable.t(saved, unit),
   mutable remaining: int,
@@ -245,7 +245,16 @@ type reuse =
 /* A probe only enters the witness of the expression or pattern at
    its own id. Enclosing rules combine the witnesses again on return. */
 let probes_unchanged = (pass, infos) =>
-  !List.exists(pass.probe_changes, ~f=Id.Map.mem(infos));
+  Id.Map.is_empty(pass.probe_changes)
+  || {
+    let disjoint = (small, large) =>
+      Id.Map.for_alli(small, ~f=(~key, ~data as _) =>
+        !Id.Map.mem(large, key)
+      );
+    Id.Map.length(infos) < Id.Map.length(pass.probe_changes)
+      ? disjoint(infos, pass.probe_changes)
+      : disjoint(pass.probe_changes, infos);
+  };
 
 let same_expectation =
   Option.equal(
@@ -584,13 +593,19 @@ let start = (~previous, ~probe_ids) => {
     | Some(c) => c
     | None => empty(probe_ids)
     };
+  /* Index additions and removals once. Switching Auto Probe to All
+     can change a site in every definition. */
   let probe_changes =
     if (Id.Map.equal(Unit.equal, previous.probes, probe_ids)) {
-      [];
+      Id.Map.empty;
     } else {
-      let diff = (a, b) =>
-        Id.Map.keys(a) |> List.filter(~f=id => !Id.Map.mem(b, id));
-      diff(previous.probes, probe_ids) @ diff(probe_ids, previous.probes);
+      Id.Map.merge(previous.probes, probe_ids, ~f=(~key as _, change) =>
+        switch (change) {
+        | `Left ()
+        | `Right () => Some()
+        | `Both(_) => None
+        }
+      );
     };
   let pass = {
     previous,

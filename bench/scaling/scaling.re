@@ -1057,6 +1057,35 @@ let export_work = (~signed, n) => {
   work;
 };
 
+/* Switching Auto Probe from Off to All changes a probe on each line.
+   Count only the second check, including the cost of indexing the change. */
+let probe_refresh_work = n => {
+  let line = i => Printf.sprintf("let x%d = 1 in\n", i);
+  let z =
+    EditorWork.zipper_of(String.concat("", List.init(n, line)) ++ "0");
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let ctx = Builtins.ctx_init(Some(Int));
+  let (info_map, _, previous) =
+    Statics.incremental(~previous=None, ctx, term);
+  let z =
+    AutoProbePerform.update_autoprobe(
+      ~mode=All,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map,
+      z,
+    );
+  let probe_ids = CachedStatics.probe_ids_of_zipper(z);
+  if (Id.Map.length(probe_ids) < n) {
+    failwith("expected a probe on each definition");
+  };
+  skip_uncounted();
+  snd(
+    count(() =>
+      Statics.incremental(~previous=Some(previous), ~probe_ids, ctx, term)
+    ),
+  );
+};
+
 /* Check after a real key. Each engine gets the same starting process,
    same zipper and edits, and its own type memos. Parsing, movement and
    assertions are outside the counters. */
@@ -1174,6 +1203,16 @@ let () =
       },
       [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
     );
+    let small = probe_refresh_work(128);
+    let large = probe_refresh_work(512);
+    if (large > 6. *. small) {
+      Printf.eprintf(
+        "Auto Probe grew from %.0f blocks (128 bindings) to %.0f (512)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
     check_constant("Finding the first occurrence in a proof", proof_work);
     check_read(
       "unfinished definitions",

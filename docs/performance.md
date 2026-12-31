@@ -339,6 +339,12 @@ the editor has read the changed semantic term and includes assembly of
 the Info map and elaboration. The limit applies separately to each edit.
 `@test-perf` includes these checks.
 
+The scaling driver also switches Auto Probe from Off to All on 128 and
+512 lines of the form `let x0 = 1 in`, ending in `0`. It checks that each
+size produces at least as many probes as definitions. The second statics
+pass, including indexing the changed probes, may use at most six times as
+many blocks for four times as many definitions.
+
 ### When it fails
 
 The diagnostic gives the family, stage, counts and factor for each doubling.
