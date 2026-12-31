@@ -609,11 +609,18 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | Some(_) => stuck()
     }
   | DynamicErrorHole(op, err) =>
+    /* A builtin can fail with an indeterminate argument, but only
+       after all strict work in that argument has finished. */
+    switch (op.term) {
+    | Ap(_, { term: BuiltinFun(_), _ }, arg) => ignore(go(arg))
+    /* The only other evidence accepted below is literal operands. */
+    | _ => ()
+    };
     if (FinalOps.domain_error(op, err)) {
       Some(Undefined_operation);
     } else {
       stuck();
-    }
+    };
   /* A universal proposition has no computational interpretation.
      It is a proof obligation. */
   | Forall(_) => Some(Proposition)

@@ -1480,6 +1480,21 @@ let operations = () => {
         Exp.temp(Tuple(List.map(args, ~f=x => Grammar.Unlabeled(x)))),
       ),
     );
+  let missing = key =>
+    error(
+      call(
+        "assoc",
+        [IdTagged.FreshGrammar.Exp.list_lit(~ty=Types.unknown, []), key],
+      ),
+      MissingKey,
+    );
+  expect_stop("computed key", true, missing(n(3)));
+  expect_stop(
+    "unfinished key",
+    false,
+    missing(Exp.temp(BinOp(Int(Plus), n(1), n(2)))),
+  );
+  expect_stop("indeterminate key", true, missing(Exp.temp(EmptyHole)));
   let s = s => Exp.temp(Atom(String(s)));
   let open_ = Exp.temp(EmptyHole);
   List.iter(
