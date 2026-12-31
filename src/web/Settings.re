@@ -161,6 +161,7 @@ module Store =
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
+    let contents = Store.Preference;
     let default = () => Model.init;
   });
 

@@ -98,6 +98,7 @@ module StoreTutorialKey =
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () => List.hd_exn(TutorialSettings.lessons).id;
     let key = Store.CurrentTutorial;
+    let contents = Store.Preference;
     let t_of_sexp = data =>
       Store.known_id(TutorialSettings.lessons, lesson_id, t_of_sexp(data));
   });
@@ -111,6 +112,7 @@ module Store = {
         type t = TutorialMode.Model.persistent;
         let default = () => failwith("default should not be used in save");
         let key = Store.Tutorial(key);
+        let contents = Store.Work;
       });
     S.save(value);
   };
@@ -137,6 +139,7 @@ module Store = {
         type t = TutorialMode.Model.persistent;
         let default = fallback;
         let key = Store.Tutorial(key);
+        let contents = Store.Work;
       });
     switch (title) {
     | Some(name) => S.load_named("lesson " ++ name)

@@ -158,7 +158,7 @@ module Persist = {
   };
 
   let load_meta = prefix =>
-    Store.read(meta_key(prefix), sexp =>
+    Store.read(~contents=Work, meta_key(prefix), sexp =>
       checked_meta(prefix, slide_meta_of_sexp(sexp))
     );
 
@@ -212,7 +212,11 @@ module Persist = {
     );
 
   let load_slide_kind = (prefix, name) =>
-    Store.read(slide_key(prefix, name), Scratchpad.kind_persistent_of_sexp);
+    Store.read(
+      ~contents=Work,
+      slide_key(prefix, name),
+      Scratchpad.kind_persistent_of_sexp,
+    );
 
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
@@ -223,7 +227,11 @@ module Persist = {
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    Store.read(agent_key(prefix, name), Agent.Persistent.t_of_sexp);
+    Store.read(
+      ~contents=Work,
+      agent_key(prefix, name),
+      Agent.Persistent.t_of_sexp,
+    );
 
   /* Change-gate for agent saves: serializing a long conversation on
      every editor autosave is the expensive part, so skip when the agent

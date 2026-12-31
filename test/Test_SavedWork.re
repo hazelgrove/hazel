@@ -304,6 +304,42 @@ let rejected_log = () => {
   check(bool, "no reset", true, phys_equal(before, HazelDB.cache^));
 };
 
+/* A settings record cut off just after the API key. Keep this fixture
+   independent of whether a newer writer still serializes that field. */
+let private_settings = () => {
+  let marker = "test-key-for-damaged-settings";
+  let damaged = "((agent_globals((api_key(" ++ marker ++ "))";
+  HazelDB.kv_save(Settings.Store.key_string, damaged);
+  let (loaded, messages) = with_alerts(Settings.Store.load);
+  check(bool, "defaults", true, Poly.equal(Settings.Model.init, loaded));
+  Settings.Store.save(loaded);
+  check(
+    bool,
+    "no copy of the key anywhere",
+    false,
+    Util.Maps.StringMap.exists(
+      HazelDB.cache^,
+      ~f=String.is_substring(~substring=marker),
+    ),
+  );
+  check(list(string), "quiet settings recovery", [], messages);
+};
+
+let quiet_defaults = () => {
+  let check_store = (key, load, default) => {
+    HazelDB.kv_save(key, "(");
+    let before = HazelDB.cache^;
+    let (value, messages) = with_alerts(load);
+    check(bool, key ++ " default", true, Poly.equal(default(), value));
+    check(list(string), key ++ " quiet", [], messages);
+    check(bool, key ++ " no copy", true, phys_equal(before, HazelDB.cache^));
+  };
+  ExplainThisModel.Store.(check_store(key_string, load, default));
+  Editors.StoreMode.(check_store(key_string, load, default));
+  TutorialsMode.StoreTutorialKey.(check_store(key_string, load, default));
+  ExercisesMode.StoreExerciseKey.(check_store(key_string, load, default));
+};
+
 let kept_originals = () => {
   let key = P.slide_key("scratch", "A");
   truncated();
@@ -724,6 +760,8 @@ let tests = (
       "#3880 cancelling keeps the last Documentation slide",
       last_slide_stays_without_a_new_name,
     ),
+    row("damaged settings leave no copy of an API key", private_settings),
+    row("damaged preferences quietly use defaults", quiet_defaults),
   ]
   @ Law.tests,
 );

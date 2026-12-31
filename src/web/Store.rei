@@ -1,3 +1,9 @@
+/* Work needs a recovery copy. Preferences can contain private settings
+   and should quietly fall back to their defaults. */
+type contents =
+  | Work
+  | Preference;
+
 type key =
   | Settings
   | ExplainThis
@@ -14,7 +20,13 @@ let decode: (string, string => 'a, string) => Result.t('a, string);
 let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
 let report: string => unit;
 let read:
-  (~legacy: bool=?, ~label: string=?, string, Sexplib.Sexp.t => 'a) =>
+  (
+    ~contents: contents,
+    ~legacy: bool=?,
+    ~label: string=?,
+    string,
+    Sexplib.Sexp.t => 'a
+  ) =>
   option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);
@@ -50,6 +62,7 @@ module F:
       let yojson_of_t: t => Yojson.Safe.t;
       let default: unit => t;
       let key: key;
+      let contents: contents;
     },
   ) =>
    {

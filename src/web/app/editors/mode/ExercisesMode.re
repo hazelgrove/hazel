@@ -180,6 +180,7 @@ module StoreExerciseKey =
     let default = () =>
       List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
+    let contents = Store.Preference;
     let t_of_sexp = data =>
       Store.known_id(
         ExerciseSettings.exercises,
@@ -198,6 +199,7 @@ module Store = {
         type t = Model.persistent_exercise;
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
+        let contents = Store.Work;
       });
     S.save(value);
   };
@@ -227,6 +229,7 @@ module Store = {
           |> Model.exercise_of_spec(~settings, ~instructor_mode)
           |> Model.persist_exercise;
         let key = Store.Exercise(key);
+        let contents = Store.Work;
       });
     S.load_named("exercise " ++ Exercise.title_of(spec));
   };

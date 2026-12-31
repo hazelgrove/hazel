@@ -180,6 +180,7 @@ module StoreConfig =
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Configuration;
+    let contents = Store.Work;
     let default = Model.default;
     /* Also normalize the stored index on the way out. Export All can run
        without the user ever having opened Configuration. */

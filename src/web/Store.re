@@ -19,6 +19,12 @@ let legacy_get = (k: string): option(string) =>
   | _ => None
   };
 
+/* Work needs a recovery copy. Preferences can contain private settings
+   and should quietly fall back to their defaults. */
+type contents =
+  | Work
+  | Preference;
+
 type key =
   | Settings
   | ExplainThis
@@ -87,7 +93,7 @@ let preserve = (key, data, reason) => {
   keep(1);
 };
 
-let read = (~legacy=false, ~label=?, key, of_sexp) => {
+let read = (~contents, ~legacy=false, ~label=?, key, of_sexp) => {
   let stored =
     switch (HazelDB.kv_get(key)) {
     | None when legacy => legacy_get(key)
@@ -97,7 +103,10 @@ let read = (~legacy=false, ~label=?, key, of_sexp) => {
     switch (sexp(Option.value(label, ~default=key), of_sexp, data)) {
     | Ok(value) => Some(value)
     | Error(reason) =>
-      preserve(key, data, reason);
+      switch (contents) {
+      | Work => preserve(key, data, reason)
+      | Preference => print_endline(reason)
+      };
       None;
     }
   );
@@ -189,6 +198,7 @@ module F =
            type t;
            let default: unit => t;
            let key: key;
+           let contents: contents;
          },
        ) => {
   include STORE_KIND;
@@ -210,7 +220,7 @@ module F =
   };
 
   let load_named = label =>
-    read(~legacy=true, ~label, key_string, t_of_sexp)
+    read(~contents, ~legacy=true, ~label, key_string, t_of_sexp)
     |> Option.value_or_thunk(~default);
 
   let load = () => load_named(key_string);

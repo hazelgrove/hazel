@@ -98,6 +98,7 @@ module StoreMode =
     type t = Model.mode;
     let default = (): Model.mode => Tutorial;
     let key = Store.Mode;
+    let contents = Store.Preference;
   });
 
 module Store = {
