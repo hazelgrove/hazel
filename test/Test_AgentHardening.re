@@ -60,8 +60,17 @@ let replace_expanded_binding = () => {
   );
   let force = CodeWithStatics.StaticsDebounce.force_on_next;
   let before = force^;
-  let deleted = tool(EditorAction(Delete(BindingClause, "a")), expanded);
-  check(bool, "no leaked statics request", before, force^);
+  let deleted =
+    Fun.protect(
+      ~finally=() => force := before,
+      () => {
+        force := false;
+        let deleted =
+          tool(EditorAction(Delete(BindingClause, "a")), expanded);
+        check(bool, "no leaked statics request", false, force^);
+        deleted;
+      },
+    );
   check(
     list(string),
     "last binding gone",
