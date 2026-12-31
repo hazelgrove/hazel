@@ -380,6 +380,13 @@ let qualifier = (pre: t) => {
   take(pre, []);
 };
 
+let skip_secondary_and_grout = (p: Piece.t): bool =>
+  switch (p) {
+  | Secondary(_)
+  | Grout(_) => true
+  | _ => false
+  };
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -766,6 +773,20 @@ and remold_template_uni =
     }
   };
 }
+/* Only the first + of a sum can be a prefix. After either kind of
+   +, read another as infix so regrouting supplies the missing entry. */
+and remold_type_operand = (acc, shape, t, tl) => {
+  let shape =
+    if (Tile.has_label_of(t, Plus)) {
+      switch (List.drop_while(acc, ~f=skip_secondary_and_grout)) {
+      | [Tile({ sort: Typ, form: Compound(Plus | SumSingle), _ }), ..._] => Nib.Shape.Convex
+      | _ => shape
+      };
+    } else {
+      shape;
+    };
+  remold_operand(Typ, shape, t, tl);
+}
 and remold_typ = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -776,7 +797,7 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None => remold_after_tile(Typ, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Typ, acc, t, tl)
@@ -803,7 +824,7 @@ and remold_typ_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_operand(Typ, shape, t, tl)) {
+      switch (remold_type_operand(acc, shape, t, tl)) {
       | None when is_unmolded(t) =>
         remold_typ_uni(
           [Tile(t), ...acc],
@@ -2359,13 +2380,7 @@ let settle_reading =
       table;
     });
   /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
+  let is_gap = skip_secondary_and_grout;
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -3089,12 +3104,6 @@ let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(_) => true
-  | _ => false
-  };
-let skip_secondary_and_grout = (p: Piece.t): bool =>
-  switch (p) {
-  | Secondary(_)
-  | Grout(_) => true
   | _ => false
   };
 
