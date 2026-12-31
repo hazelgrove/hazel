@@ -145,6 +145,110 @@ let erased_members = [
   deleted("1:{type T=§A;§\ntype B=B}", "1:{type T=?;\ntype B=B}"),
 ];
 
+/* Break several definitions at once, including a missing word inside
+   a definition and a missing delimiter just before a separator. */
+let damaged = size => {
+  open QCheck.Gen;
+  let line = {
+    let* rhs =
+      oneof_list([
+        "(1§)§",
+        "[1§]§",
+        "[1,(2§)]§",
+        "(1;2§)§",
+        "if true then 1 §else§ 2",
+        "case 1 | 1 => 2 §end§",
+      ]);
+    let* keep = int_bound(2);
+    let* semicolon = oneof_list([";", ";", "§;§"]);
+    let+ gap = oneof_list(["", "", "\n", " #c#"]);
+    (rhs, keep, semicolon, gap);
+  };
+  let* rows = list_size(int_range(2, size), line);
+  let+ (root, nested) =
+    oneof_list([(Sort.Exp, true), (Mod, true), (Mod, false)]);
+  let names = List.init(List.length(rows), ~f=i => "a" ++ Int.to_string(i));
+  let line = nested ? "\n  " : "\n";
+  let block =
+    List.mapi(
+      rows,
+      ~f=(i, (rhs, keep, sep, gap)) => {
+        let intact = i > 0 && keep == 0;
+        let rhs =
+          intact
+            ? String.substr_replace_all(rhs, ~pattern="§", ~with_="") : rhs;
+        let ending =
+          i == List.length(rows) - 1 ? "" : (intact ? ";" : sep) ++ gap;
+        "let " ++ List.nth_exn(names, i) ++ "=" ++ rhs ++ ending;
+      },
+    )
+    |> String.concat(~sep=line);
+  let text =
+    !nested
+      ? block
+      : "module M={"
+        ++ line
+        ++ block
+        ++ "\n}"
+        ++ (Sort.equal(root, Mod) ? ";\nlet z=M.a0" : " in M.a0");
+  (root, text, names);
+};
+
+/* MakeTerm takes an expression. A module root gets just the braces
+   around its completed pieces, with the same masks as the whole pass. */
+let member_body = (~root, z) => {
+  open CanonicalCompletion;
+  let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
+  let masks = masks_of_records(r.shard_records);
+  let seg =
+    Sort.equal(root, Mod)
+      ? [
+        Piece.Tile({
+          id: Id.mk(),
+          form: Compound(ModBody),
+          sort: Exp,
+          shards: [0, 1],
+          children: [r.completed_seg],
+        }),
+      ]
+      : r.completed_seg;
+  let term = MakeTerm.go_impl(~masks, seg).term;
+  switch (term.term) {
+  | ModuleExp(_, body, _)
+  | Module([{ term: ModuleMod(_, body), _ }, { term: ModLet(_), _ }]) => body
+  | _ => term
+  };
+};
+
+/* Even with several missing delimiters, each written binder is a
+   separate member, in order, including after a deleted semicolon. */
+let every_member = ((root, text, names)) => {
+  let (_, z, _) = Test_CompletionBoundaries.erase(~root, text);
+  let body = member_body(~root, z);
+  let actual =
+    switch (body.term) {
+    | Module(items) =>
+      List.map(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModLet(_) => Mod.bound_names(item)
+        | _ => []
+        }
+      )
+    | _ => []
+    };
+  List.equal(List.equal(String.equal), List.map(names, ~f=n => [n]), actual)
+  || QCheck.Test.fail_reportf(
+       "every_member in %S gave %S",
+       text,
+       Test_ModulePrinting.printed(body),
+     );
+};
+
+let damaged_cases = size =>
+  QCheck.make(damaged(size), ~print=((root, text, _)) =>
+    Sort.show(root) ++ " " ++ text
+  );
+
 let key = (z, action) => {
   open Test_ItemCompletionLaw;
   let z = perform(~root=Exp, z, action);
@@ -693,6 +797,14 @@ let tests = (
       separate_members(~deleting=false),
     )
   @ erased_members
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=1500,
+      ~slow_cases=damaged_cases(5),
+      "a module has every member written, unfinished or not",
+      damaged_cases(2),
+      every_member,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,
