@@ -952,7 +952,7 @@ let match_entries =
   (matched, tys, fits_without_unexpected);
 };
 
-/* Record the label inferred for an entry, in its info and in the map. */
+/* Record the field expected at an unnamed entry for the inspector and completion. */
 let apply_inferred_label_exp =
     (~inferred_label: option(string), info: Info.exp, m: Map.t)
     : (Info.exp, Map.t) =>

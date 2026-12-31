@@ -3124,9 +3124,16 @@ and uexp_to_info_map_core =
             let (taken_label, value) = TupleEntry.value(entry);
             let (value_info, value_elab, m) =
               go(~guide, ~ana=TupleEntry.value(ana), value, m);
+            /* The inspector and completion need the field at this position
+               even when the author must write its name. Only [inferred]
+               below determines which names are inserted in the tuple. */
             let (value_info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_exp(
-                ~inferred_label=Option.bind(inferred, ~f=Label.name),
+                ~inferred_label=
+                  switch (entry) {
+                  | Unlabeled(_) => TupleEntry.known_label_name(ana)
+                  | Labeled(_) => None
+                  },
                 value_info,
                 m,
               );
