@@ -67,13 +67,17 @@ let families = [
   },
 ];
 /* As Two, with one of the two arguments under a binder or in a signature: each
-   level is in two scopes, and it means the same in both. */
-let in_two_scopes =
+   level is in two scopes, and it means the same in both. Statics names a binder
+   apart each time it reads a type, so what has the statics of a value is only for
+   the signature. */
+let (under_binders, in_a_signature) =
   List.map(
     [
       ("under a poly", "poly c -> B"),
       ("under a rec", "rec c -> + N + C(c, B)"),
       ("in a signature", "{ type U = Int; let y : (U, B) }"),
+      ("in a signature's type", "{ type U = (Int, B); let y : U }"),
+      ("in a signature's module", "{ module N : { let y : B } }"),
     ],
     ~f=((where, right)) =>
     {
@@ -85,7 +89,8 @@ let in_two_scopes =
       annotation: "Two(Int, Bool)",
       value: (n, inner) => around(n, "M(", ")", inner),
     }
-  );
+  )
+  |> List.split_n(_, 2);
 
 let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
   def
@@ -373,7 +378,8 @@ let growth = {
       )
     );
   List.concat_map(families, ~f=at(places))
-  @ List.concat_map(in_two_scopes, ~f=at([List.hd_exn(places)]));
+  @ List.concat_map(under_binders, ~f=at([List.hd_exn(places)]))
+  @ List.concat_map(in_a_signature, ~f=at(places));
 };
 
 let t: Typ.term => Typ.t = Typ.fresh;

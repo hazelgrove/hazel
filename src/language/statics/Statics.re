@@ -56,13 +56,11 @@ let new_typ_infos = () => {
 
 /* A binder changes only the entries that depend on it. An outer record T
    read under a fresh rec U can still use all the results for T's fields. */
-let under_type_binder = (tp, seen: typ_infos) => {
-  let names = TPat.tyvars_of(tp);
-  {
-    infos: TypWalk.under(names, seen.infos),
-    pending: seen.pending,
-  };
+let under_names = (names, seen: typ_infos) => {
+  infos: TypWalk.under(names, seen.infos),
+  pending: seen.pending,
 };
+let under_type_binder = tp => under_names(TPat.tyvars_of(tp));
 include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
@@ -6195,6 +6193,9 @@ and upat_to_info_map =
          their type. False for an elaborated pattern (constraint_of_elab), which
          has the labels that gave: at each depth it would double the work. */
       ~refine_lists: bool=true,
+      /* For the annotation of a closed signature's item
+         (resolved_utyp_to_info_map). */
+      ~seen: option(typ_infos)=None,
       upat: Pat.t,
       m: Map.t,
     )
@@ -7353,6 +7354,7 @@ and upat_to_info_map =
     | Asc(p, ann) =>
       let (ann_info, ann_ty, m) =
         utyp_to_ty_and_info_map(
+          ~seen?,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -7521,12 +7523,14 @@ and utyp_to_info_map =
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
+      ~seen=?,
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
     )
     : (Info.typ, Map.t) =>
   resolved_utyp_to_info_map(
+    ~seen?,
     ~only_type,
     ~ctx,
     ~expects,
@@ -7541,9 +7545,10 @@ and utyp_to_info_map =
    capture it. The type that elaboration puts in the term is this one too
    (embedded_typ). */
 and utyp_to_ty_and_info_map =
-    (~only_type, ~ctx, ~ancestors, utyp: Typ.t, m: Map.t)
+    (~seen=?, ~only_type, ~ctx, ~ancestors, utyp: Typ.t, m: Map.t)
     : (Info.typ, Typ.t, Map.t) => {
-  let (info, m) = utyp_to_info_map(~only_type, ~ctx, ~ancestors, utyp, m);
+  let (info, m) =
+    utyp_to_info_map(~seen?, ~only_type, ~ctx, ~ancestors, utyp, m);
   /* A fold is how the editor shows the written type, so the type checked
      against, and shown in messages, is the one it hides (#2177) */
   let ty =
@@ -7583,10 +7588,21 @@ and mark_own_entries = (m, def, operands) =>
    the names in it, and is the same at each place where those are. Two fields are
    of the first of the places instead: the ancestors, and the names in ctx that the
    type does not have. Those are for the cursor and the editor, which ask about a
-   program, where each place is an object of its own. */
+   program, where each place is an object of its own.
+
+   [seen] is given for a type in an item of a closed signature: what was found
+   around the signature, in the scope of its items. With a table of its own, each
+   signature would go again through all the signatures in it. */
 and resolved_utyp_to_info_map =
-    (~only_type, ~ctx, ~expects, ~ancestors, utyp: Typ.t, m: Map.t) => {
-  let seen = new_typ_infos();
+    (
+      ~seen=new_typ_infos(),
+      ~only_type,
+      ~ctx,
+      ~expects,
+      ~ancestors,
+      utyp: Typ.t,
+      m: Map.t,
+    ) => {
   let (info, m) =
     record_type(~only_type, ~ctx, ~expects, ~ancestors, ~seen, utyp, m);
   (info, Written.publish(seen.pending, m));
@@ -8574,7 +8590,7 @@ and resolved_utyp_to_info_map_once =
       | Duplicate(member) => [SigDuplicateMember(member)]
       | NotAName => []
       };
-    let (scoped, ty) =
+    let (scoped, seen, ty) =
       switch (s) {
       | Open(items) =>
         let scopes = TypeDecl.sig_item_scopes(ctx, items);
@@ -8591,6 +8607,7 @@ and resolved_utyp_to_info_map_once =
                 ),
             scopes,
           ),
+          None,
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
       | Closed(items) =>
@@ -8623,6 +8640,12 @@ and resolved_utyp_to_info_map_once =
           List.map(items, ~f=item =>
             (ctx, item, [], Sig.member_of_item(item), None)
           ),
+          Some(
+            under_names(
+              List.filter_map(items, ~f=Sig.declared_by) |> List.map(~f=snd),
+              seen,
+            ),
+          ),
           utyp,
         );
       };
@@ -8639,6 +8662,7 @@ and resolved_utyp_to_info_map_once =
               ~marks,
               ~member,
               ~scope,
+              ~seen?,
               item,
               m,
             );
@@ -9393,6 +9417,7 @@ and mod_to_info_map =
    [decl] is what it means there (TypeDecl.resolve). */
 and type_decl_to_info_map =
     (
+      ~seen=?,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9428,6 +9453,15 @@ and type_decl_to_info_map =
        bind themselves, so the info names each binder as [decl.typ] does. */
     let (def_info, m) =
       resolved_utyp_to_info_map(
+        ~seen=?
+          Option.map(
+            seen,
+            ~f=
+              under_names([
+                decl.name,
+                ...List.concat_map(decl.params, ~f=TPat.tyvars_of),
+              ]),
+          ),
         ~only_type,
         ~ctx=TypeDecl.bind_in_def(ctx, decl),
         ~ancestors,
@@ -9502,6 +9536,7 @@ and sig_to_info_map =
       ~marks: list(Mark.t)=[],
       ~member: option(Sig.member)=None,
       ~scope: option(TypeDecl.sig_item_scope)=None,
+      ~seen: option(typ_infos)=?,
       s_term: Sig.t,
       m: Map.t,
     )
@@ -9569,6 +9604,7 @@ and sig_to_info_map =
   | SigLet(p) =>
     let (co_ctx, m) =
       signature_pattern(
+        ~seen?,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -9597,11 +9633,21 @@ and sig_to_info_map =
       | None => TypeDecl.resolve(ctx, tp, t)
       };
     let (d, m) =
-      type_decl_to_info_map(~only_type, ~ctx, ~ancestors, ~decl, tp, t, m);
+      type_decl_to_info_map(
+        ~seen?,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~decl,
+        tp,
+        t,
+        m,
+      );
     (d.co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (co_ctx, _, m) =
       mpat_to_info_map(
+        ~seen?,
         ~in_signature=true,
         ~only_type,
         ~ctx,
@@ -9615,11 +9661,13 @@ and sig_to_info_map =
 }
 /* A signature declares a single name, even when it declares a function.
    Keep the one error at that name, alongside errors in its parts. */
-and signature_pattern = (~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
+and signature_pattern =
+    (~seen=?, ~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
   let name = Pat.unannotated(p);
   let not_a_name = Sig.not_a_name(name);
   let (info, _, m) =
     upat_to_info_map(
+      ~seen,
       ~only_type,
       ~is_synswitch=false,
       ~not_a_name,
@@ -9637,6 +9685,7 @@ and signature_pattern = (~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) =>
    (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
     (
+      ~seen=?,
       ~in_signature=false,
       ~only_type,
       ~ctx,
@@ -9648,6 +9697,7 @@ and mpat_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   let (co_ctx, m) =
     signature_pattern(
+      ~seen?,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9883,8 +9933,9 @@ let upat_to_info_map =
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,
+    ~seen=None,
   );
-let utyp_to_info_map = utyp_to_info_map(~only_type=false);
+let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */

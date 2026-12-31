@@ -14,6 +14,11 @@ type answer =
 
 let max_heads = 1000;
 
+/* Uses of definitions that came up before in the comparison, at other arguments:
+   two for each question. This is far beyond any type that is written for its own
+   sake, and takes about a second. */
+let max_uses_again = 40_000;
+
 /* A question and its answer are cheaper than its form while it is small. This
    many heads are taken before (same) and (one) are tried and any question is
    remembered. It only repeats questions, and changes no answer: what these two
@@ -434,9 +439,10 @@ let form = (judgment, a: key, b: key): string => {
    definition, each of which has a place in the type.
 
    It ends if no definition grows, as there are finitely many questions. If one
-   does, it stops after [max_heads] of such definitions. Finitely many can be
-   5,040, for a definition that calls itself with seven parameters in other orders.
-   These are asked here once each; a meet makes more of them (Typ.meet_of). */
+   does, it stops after [max_heads] of such definitions. Finitely many can still be
+   too many: a definition that calls itself with seven parameters in two other
+   orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
+   stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
 let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
@@ -450,6 +456,8 @@ let run = (~of_branches=_ => false, s, question): answer => {
      it matters which of them grow. */
   let taken = ref([]);
   let of_growing = ref(0);
+  let came_up = ObjectTable.create();
+  let again = ref(0);
   let take = v =>
     switch (v) {
     | Closure({ part, _ }) => taken := [part, ...taken^]
@@ -458,14 +466,21 @@ let run = (~of_branches=_ => false, s, question): answer => {
     };
   let is_too_much = () => {
     if (heads^ >= max_heads) {
-      of_growing :=
-        of_growing^
-        + List.count(taken^, ~f=part =>
-            Lazy.force(Question.written(s, part).grows)
-          );
+      List.iter(
+        taken^,
+        ~f=part => {
+          if (Lazy.force(Question.written(s, part).grows)) {
+            incr(of_growing);
+          };
+          switch (ObjectTable.find(came_up, part)) {
+          | Some () => incr(again)
+          | None => ObjectTable.set(came_up, part, ())
+          };
+        },
+      );
       taken := [];
     };
-    of_growing^ >= max_heads;
+    of_growing^ >= max_heads || again^ >= max_uses_again;
   };
   let rec go = () =>
     switch (Queue.dequeue(queue)) {
