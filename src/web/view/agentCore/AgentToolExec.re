@@ -35,6 +35,7 @@ let add_tool_result_to_active_subtask =
   // Only add editor and context tools to subtask tool results for now
   // i.e. don't include workbench tool calls in the workbench view lol
   | EditorAction(_)
+  | InsertAtProgramBoundary(_)
   | AgentContextAction(_) =>
     let chat_system =
       ChatSystem.Update.update(
@@ -104,6 +105,7 @@ let mk_diff =
       )
     | None => None
     };
+  | InsertAtProgramBoundary(_)
   | SyntaxProjectorAction(_)
   | ProbeAction(_)
   | StaticsAction(_) =>
