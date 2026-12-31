@@ -2843,6 +2843,8 @@ let qcheck_remembering_equality_agrees = {
         && (
           switch (kind) {
           | `Copy => plain.exp(e, version)
+          /* Only Copy is unchanged. Each other version is emitted only
+             when change_nth made an edit. */
           | _ => !plain.exp(e, version)
           }
         )
