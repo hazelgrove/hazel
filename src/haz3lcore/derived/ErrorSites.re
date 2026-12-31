@@ -188,7 +188,8 @@ let target =
                List.Assoc.find(shards, 0, ~equal=Int.equal)
              ),
         )
-      | _ => (shown, None)
+      | Some(`Binder(_) | `Whole)
+      | None => (shown, None)
       };
     } else {
       (shown, None);
