@@ -970,6 +970,8 @@ let follow_call = (m, opened, tail) => {
                }),
              ) =>
              Some(Language.Exp.rep_id(app))
+           /* The fixture calls one function. Only an application can identify
+              the call frame used for Step Into. */
            | _ => None,
        )
     |> Option.value_exn;
