@@ -621,6 +621,28 @@ let law =
     )
   );
 
+let sample_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "a toggle keeps a visible sample still up to the scroll limit",
+    QCheck.(triple(int_bound(700), int_bound(900), int_bound(100))),
+    ((left, next, clamped)) =>
+    on_page((_, box, _) =>
+      Test_ProbeDrawer.in_window(
+        Single,
+        () => {
+          Js.Unsafe.set(box, "scrollLeft", 100.);
+          Js.Unsafe.set(box, "sampleX", float_of_int(left + 100));
+          toggle_sample(box, float_of_int(next), float_of_int(clamped));
+          let after = next - int_of_float(Js.Unsafe.get(box, "scrollLeft"));
+          after
+          == (left >= 60 && left < 560 ? min(left, next) : next - clamped);
+        },
+      )
+    )
+  );
+
 let tests = (
   "CaretReveal",
   [
@@ -679,5 +701,6 @@ let tests = (
       })
     ),
   ]
-  @ law,
+  @ law
+  @ sample_law,
 );
