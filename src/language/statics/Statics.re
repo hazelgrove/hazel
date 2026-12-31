@@ -5009,7 +5009,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
-            | _ => Some(resolved)
+            | None
+            | Some(_) => Some(resolved)
             };
           };
         };
