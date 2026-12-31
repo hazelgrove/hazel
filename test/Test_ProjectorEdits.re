@@ -310,7 +310,7 @@ let reload_law =
     ((text, choices)) => {
       let source =
         "let a = 1 in\nlet x = ^^probe("
-        ++ Test_MenhirFuzz.fuzz_whitespace(choices, text)
+        ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
       QCheck.assume(

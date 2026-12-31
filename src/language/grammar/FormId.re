@@ -95,8 +95,6 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
@@ -214,8 +212,6 @@ let label_of_family: family => FormLabel.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]

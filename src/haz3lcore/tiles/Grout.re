@@ -30,22 +30,6 @@ let shapes = g =>
   | Concave => Nib.Shape.(Concave(Precedence.min), Concave(Precedence.min))
   };
 
-let grout_cache: ref(option(Id.t)) = ref(None);
-
-let cache_id = (id: option(Id.t)) => {
-  grout_cache := id;
-};
-
-let get_cached_id = () =>
-  switch (grout_cache.contents) {
-  | Some(id) =>
-    grout_cache := None;
-    id;
-  | None =>
-    grout_cache := None;
-    Id.mk();
-  };
-
 /* The shape of grout that fits beside a nib of shape `s`. */
 let shape_fitting = (s: Nib.Shape.t): shape =>
   switch (s) {
@@ -53,8 +37,8 @@ let shape_fitting = (s: Nib.Shape.t): shape =>
   | Concave(_) => Convex
   };
 
-let mk_fits_shape = (s: Nib.Shape.t): t =>
-  mk(~id=get_cached_id(), shape_fitting(s));
+let mk_fits_shape = (~id=?, s: Nib.Shape.t): t =>
+  mk(~id?, shape_fitting(s));
 
 let fits_shape = (g: t, s: Nib.Shape.t) =>
   switch (g.shape, s) {

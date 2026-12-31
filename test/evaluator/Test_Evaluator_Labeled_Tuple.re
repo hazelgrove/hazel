@@ -57,6 +57,13 @@ let evaluates = (name, programs) =>
 
 let singleton_lift_tests = [
   evaluates(
+    "Outside an application, _ gets the same label cast as a hole",
+    [
+      ("(x=?:(a=Int))", "{ let x : (a=Int) = ? }"),
+      ("(x=?:(a=Int))", "{ let x : (a=Int) = _ }"),
+    ],
+  ),
+  evaluates(
     "A value that already is the labeled tuple is not lifted again",
     [
       ("(a=1)", "let r = (a=1) in r : (a=Int)"),
@@ -78,6 +85,10 @@ let singleton_lift_tests = [
     "One of unknown type is not either",
     [
       ("(a=1)", "let r : ? = (a=1) in r : (a=Int)"),
+      (
+        "(x=1)",
+        "type T = ? in let u : T = (x=1) in let v : (x=Int) = if true then u else 3 in v",
+      ),
       ("(a=1)", "let r : ? = (a=1) in let x : (a=Int) = r in x"),
       ("(a=1)", "let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)"),
       ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f((a=1))"),

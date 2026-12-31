@@ -27,6 +27,7 @@ let typ_of = (entry: Language.Ctx.entry): option(CodeViewable.own_typ) =>
       typ,
       of_constructor: true,
     })
+  | TheoremEntry(_)
   | TVarEntry({ kind: Abstract | Called(_), _ }) => None
   };
 
@@ -38,23 +39,7 @@ let context_entry_view =
   let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
       ~globals,
-      ~settings={
-        secondary: AutoFormat,
-        parenthesization: Defensive,
-        label_format: QuoteWhenNecessary,
-        inline: true,
-        fold_case_clauses: false,
-        fold_fn_bodies: `NoFold,
-        hide_fixpoints: false,
-        show_ascriptions: true,
-        show_filters: false,
-        show_unknown_as_hole: true,
-        use_literal_lexemes: false,
-        hole_tiles: false,
-        show_implicit_quantifiers: true,
-        cut_types: true,
-        project_tables: false,
-      },
+      ~settings=CodeViewable.code_view_settings,
       ~ctx,
       ~beside,
       ~of_constructor,
@@ -171,6 +156,18 @@ let context_entry_view =
         div_name([text("^" ++ name)]),
         div_c("seperator", [text(":")]),
         ...own_type(),
+      ],
+    )
+  | TheoremEntry({ name, _ }) =>
+    div(
+      ~attrs=[
+        Attr.on_click(_ => globals.inject_global(jump_to(entry))),
+        clss(["context-entry", "code"]),
+      ],
+      [
+        div_name([text(name)]),
+        div(~attrs=[clss(["seperator"])], [text(":")]),
+        text("theorem"),
       ],
     )
   };

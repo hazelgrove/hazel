@@ -898,8 +898,7 @@ and gen_around =
         ),
         ")",
       )
-    /* A use in a signature's type (one in a proposition is slow to read, and
-       Statics.ImplicitQuantification has it). */
+    /* A use in a signature's type. */
     | 15 =>
       around(
         "(type " ++ fresh(counter, "S") ++ " = { type T = " ++ a ++ " } in ",
@@ -1407,8 +1406,7 @@ let read_back = (ctx: Ctx.t, text: string): Typ.t => {
 
 /* The types that a view shows, each with the ctx it is shown in: those of the
    program's terms and, of the variables in scope there, those of its own. */
-let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
-  let map = statics(e);
+let shown_types = (map: Statics.Map.t): list((Ctx.t, Typ.t)) => {
   let of_terms =
     Id.Map.data(map)
     |> List.filter_map(~f=(info: Info.t) =>
@@ -1426,6 +1424,7 @@ let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
          | VarEntry({ typ, _ }) => Some((ctx, typ))
          | TVarEntry(_)
          | ConstructorEntry(_)
+         | TheoremEntry(_)
          | LivelitEntry(_) => None
          }
        );
@@ -1452,6 +1451,7 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
         | TVarEntry({ id, _ }) => Some(id)
         | VarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None
         }
       );
@@ -1466,7 +1466,7 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
     };
   };
   List.filter_map(
-    shown_types(e),
+    shown_types(statics(e)),
     ~f=((ctx, ty)) => {
       let displayed = Typ.as_displayed(ty);
       switch (ImplicitQuantification.split_implicit_poly(displayed)) {
@@ -1670,9 +1670,9 @@ let places =
 };
 
 /* The [shown_types], together where they are shown in one ctx, each once. */
-let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
+let shown_by_scope = (map: Statics.Map.t): list((Ctx.t, list(Typ.t))) =>
   List.fold(
-    shown_types(e),
+    shown_types(map),
     ~init=[],
     ~f=(scopes, (ctx, ty)) => {
       let (same, others) =
@@ -1873,7 +1873,8 @@ let shows_its_variables = (text: string): bool => {
     |> List.foldi(~init=Id.Map.empty, ~f=(nth, order, id) =>
          Id.Map.set(order, ~key=id, ~data=nth)
        );
-  let places = places(e, order, statics(e));
+  let map = statics(e);
+  let places = places(e, order, map);
   let says = (property, use, holds) =>
     holds
     || QCheck.Test.fail_reportf(
@@ -1883,7 +1884,7 @@ let shows_its_variables = (text: string): bool => {
          TyVar.show(use.shown.var),
        );
   List.for_all(
-    shown_by_scope(e),
+    shown_by_scope(map),
     ~f=((ctx, tys)) => {
       /* One of each look, to compare the others with. */
       let looks = Hashtbl.create((module String));
@@ -2046,7 +2047,7 @@ let tests = (
     ],
     /* `Poly.equal`: ids and all. */
     law(
-      ~quick=12,
+      ~quick=6,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>

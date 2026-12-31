@@ -3,15 +3,14 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
-  | RecordTheorem
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
@@ -25,7 +24,7 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -106,4 +105,12 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-let stepper_justification: step_kind => string;
+/* A step's label, the names it binds, to be shown after it, whether they fit in
+   the line, and what stands above them if they do not. */
+type justification = {
+  label: string,
+  names: list(string),
+  names_fit: bool,
+  heading: string,
+};
+let stepper_justification: step_kind => justification;

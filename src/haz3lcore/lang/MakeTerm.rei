@@ -48,7 +48,6 @@ let go_impl:
   ) =>
   t;
 let go: Core.Memo.fn(Segment.t, t);
-let terms_alone: Segment.t => TermMap.t;
 let for_projection:
   Core.Memo.fn(
     Segment.t,
@@ -63,3 +62,6 @@ let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
+
+/* Hash used by the semantic zipper memo, exposed for its laws. */
+let zipper_hash: Zipper.t => int;

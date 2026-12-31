@@ -29,6 +29,7 @@ let tests =
     Test_Statics_Properties.tests,
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_Kinds.tests,
+    Test_Statics_EntrySpellings.tests,
     Test_Statics_Marks.tests,
     Test_Statics_TypeLoops.tests,
     Test_Statics_TypeEquality.tests,
@@ -41,4 +42,5 @@ let tests =
     Test_Statics_AliasConstructors.tests,
     Test_Statics_Parens.tests,
     Test_Statics_Settling.tests,
+    Test_Statics_Proof.tests,
   ];

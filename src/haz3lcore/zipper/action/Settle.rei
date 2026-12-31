@@ -14,8 +14,10 @@ let go:
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
-    /* A delimiter put down whole must stay a token of its own. */
+    /* Keep the hole introduced for an argument, as in B(?). */
     ~merge_tokens: bool=?,
+    /* Only a new hole at the deletion can inherit its id. */
+    ~grout_id: Util.Id.t=?,
     ~deleted: bool=?,
     Zipper.t,
     ~root: Sort.t
@@ -42,6 +44,10 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
+    /* Keep the preceding token separate. */
+    ~apart: bool=?,
+    /* Leave expansion to Perform while holes are temporarily marked. */
+    ~defer_triggers: bool=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

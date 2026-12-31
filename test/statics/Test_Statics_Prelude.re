@@ -100,11 +100,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     && List.equal(String.equal, ls1, ls2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedSignatureName, ExpectedSignatureName) => true
+  | (ExpectedTheoremName, ExpectedTheoremName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -123,6 +123,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     Constructor.equal(c1, c2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
+  | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
+    typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
     typ_equal(t1, t2)
   | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
@@ -164,7 +166,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       LabelNotFound(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       BadToken(_) |
@@ -183,6 +184,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      TypEntryDependsOnItself(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -194,6 +196,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       Redundant |
       ExpectedConstructor |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
@@ -224,7 +227,6 @@ let has_names: Typ.t => bool =
     | TypAbs(_)
     | Rec(_)
     | Sig(_)
-    | ProofOf(_)
     /* A hole can hold types. */
     | Unknown(_) => true
     | Atom(_)
@@ -249,65 +251,27 @@ let has_names: Typ.t => bool =
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* The type that a module's name is bound to besides is known by its written
-     name, and leaves its scope in the type of a `let`'s body. */
-  let values =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoTyp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
+  /* A let's result can carry a module type out of scope. Only excuse
+     occurrences bound to a module where they were written, never a
+     namesake elsewhere. Only modules bind types at value pattern sites. */
+  let module_in = (ctx, x) =>
+    Option.exists(Ctx.lookup_tvar_id(ctx, x), ~f=id =>
+      Option.is_some(Statics.Map.lookup_pat(id, map))
     );
-  let of_module = x =>
-    Option.is_none(TyVar.site(x))
-    && List.mem(values, TyVar.written(x), ~equal=String.equal);
-  /* In the proposition of a proof type, a name with an error that nothing binds
-     it is left as written. That matches no binder, but resolving it again below
-     a binder of its name, as is done here, would. */
-  let unbound =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
-          _,
-        }) => [
-          x,
-          ...acc,
-        ]
-      | InfoTyp(_)
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
-    );
-  let has_unbound = (ty: Typ.t): bool => {
-    let found = ref(false);
-    let f_typ = (continue, ty: Typ.t) => {
+  let without_modules = ty => {
+    let f_typ = (continue, ty: Typ.t) =>
       switch (ty.term) {
-      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
-      /* The names of any other form are in a type inside. */
-      | _ => ()
+      | Var(x) =>
+        switch (Statics.Map.lookup_typ(Typ.rep_id(ty), map)) {
+        | Some({ ctx, _ }) when module_in(ctx, x) =>
+          Typ.temp(Unknown(Internal))
+        | Some(_)
+        | None => ty
+        }
+      /* Other forms can contain names in their parts. */
+      | _ => continue(ty)
       };
-      continue(ty);
-    };
-    ignore(Typ.map_term(~f_typ, ty));
-    found^;
+    Typ.map_term(~f_typ=TypWalk.once(f_typ), ty);
   };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
@@ -317,13 +281,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
          ty,
          () => {
-           let free = Typ.free_vars(ty);
-           List.exists(free, ~f=x =>
-             !of_module(x) && Option.is_none(Ctx.lookup_tvar(ctx, x))
-           )
-           || !List.exists(free, ~f=of_module)
-           && !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-           && !has_unbound(ty);
+           let fails = ty =>
+             List.exists(Typ.free_vars(ty), ~f=x =>
+               Option.is_none(Ctx.lookup_tvar(ctx, x))
+             )
+             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
+           fails(ty) && fails(without_modules(ty));
          },
        );
   Id.Map.fold(
@@ -366,12 +329,18 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       | InfoMod(_)
       | InfoSig(_)
       | InfoMPat(_)
+      | InfoHyp(_)
       | InfoLabel(_)
       | Secondary(_) => acc
       };
     },
   );
 };
+
+/* The result of a case identifies the first arm taken, starting at zero. */
+let numbered_arms = arms =>
+  List.mapi(arms, ~f=(i, p) => Printf.sprintf("| %s => %d", p, i))
+  |> String.concat(~sep=" ");
 
 /* Statics without the check for unresolved types, which is worth its time once
    for a program: for laws that draw from the programs of another, and for tests
@@ -456,6 +425,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Hyp(_) |
       Label(_) |
       Any(_),
     )

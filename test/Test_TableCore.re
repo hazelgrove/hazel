@@ -283,15 +283,8 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -342,6 +335,7 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
+            view_typ: ProjectorStubs.view_typ,
             view_seg:
               (
                 ~background as _=?,
@@ -384,12 +378,23 @@ let tests = (
         );
       },
     ),
+    test_case("unequal row lengths cannot reach table sizing", `Quick, () =>
+      check(
+        bool,
+        "ragged table",
+        true,
+        Option.is_none(
+          TableCore.parse_table(parse_exp("[(a=1, b=2), (a=3)]")),
+        ),
+      )
+    ),
     test_case(
       "a column is as wide as its widest cell is when printed",
       `Quick,
       () => {
         let columns = [
           "[1, 22, 333]",
+          "[1234, x |> f]",
           "[(1, 2), (-17, 30), (100, 30)]",
           {|["a", "abcdefghijklmnopqrstuvwxyz", "abc"]|},
           "[[1], [1, 2, 3, 4, 5, 6, 7, 8, 9], [77]]",

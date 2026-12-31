@@ -159,7 +159,7 @@ let programs = [
   (
     "list",
     two ++ "[A, Other]",
-    "[(start=0, next=fun n:((Int)):(Int) -> n + 1, read=fun n:((Int)):(Int) -> n), (start=0, next=fun n:((Int)):(Int) -> n + 1, read=fun n:((Int)):(Int) -> n)]",
+    "[(start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n), (start=0, next=fun n:Int:Int -> n + 1, read=fun n:Int:Int -> n)]",
   ),
   ("let of let", a ++ "let b = (let c = A in c) in\nA.read(b.start)", "0"),
   (
@@ -305,6 +305,12 @@ let at_signatures = [
         "a member bound again, at last with the wrong type",
         "{ let x = 1; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
+        "a tuple pattern takes the signature field from an earlier binding",
+        "{ let x = true; let (x, _) = (2, 3) }",
+        Runs("2"),
       ),
       (
         None,

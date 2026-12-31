@@ -519,6 +519,7 @@ let probearium =
       | Some(InfoExp(_) | InfoPat(_)) => true
       | Some(
           InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
+          InfoHyp(_) |
           InfoMPat(_) |
           InfoLabel(_) |
           Secondary(_),

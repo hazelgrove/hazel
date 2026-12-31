@@ -27,7 +27,7 @@ let is_dot: t => bool;
 let is_case_rule: t => bool;
 let mk_secondary: (Util.Id.t, string) => piece;
 let mk_grout: (~id: Id.t=?, Grout.shape) => t;
-let mk_tile: (~id: Id.t=?, (Form.t, Sort.t), list(list(t))) => t;
+let mk_tile: ((Form.t, Sort.t), list(list(t))) => t;
 let is_term: t => bool;
 let is_infix_delimiter_op_prefix: t => bool;
 let token_of: t => option(Token.t);

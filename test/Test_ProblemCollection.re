@@ -1209,10 +1209,61 @@ let test_active_row = () =>
     },
   );
 
+/* The status shown on each row of the sidebar for [code], or on each of the
+   [rows] selected. */
+let check_row_statuses = (~rows=".problem-row", code, expected) => {
+  let collection =
+    ProblemCollection.make(
+      ~display_warnings=true,
+      [
+        {
+          label: None,
+          sources: [source_from_string(code)],
+        },
+      ],
+    );
+  open Virtual_dom_test_helpers.Node_helpers;
+  let sidebar =
+    Web.ProblemSidebar.view(
+      ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+      ~cursor=Web.Cursor.empty,
+      ~collection,
+    )
+    |> unsafe_convert_exn;
+  check(
+    list(string),
+    code,
+    expected,
+    select(sidebar, ~selector=rows ++ " > .status")
+    |> List.map(~f=node =>
+         inner_text(node)
+         |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+         |> String.split_on_chars(~on=[' ', '\n', '\t'])
+         |> List.filter(~f=word => !String.is_empty(word))
+         |> String.concat(~sep=" ")
+       ),
+  );
+};
+
+let test_warning_message = () => {
+  check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
+  check_row_statuses(
+    "type T = T in 1",
+    ["Warning: Type T is defined as itself."],
+  );
+  check_row_statuses(
+    "let x : rec a -> a = ? in x",
+    ["Warning: Recursive type rec a is defined as itself."],
+  );
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
-    [test_case("the inspected problem", `Quick, test_active_row)],
+    [
+      test_case("the warning message", `Quick, test_warning_message),
+      test_case("the inspected problem", `Quick, test_active_row),
+    ],
   ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),

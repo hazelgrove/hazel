@@ -41,22 +41,10 @@ let mk_globals =
 };
 
 let inspect_exp =
-    (
-      ~show_implicit_quantifiers: bool,
-      ~show_type_colon=?,
-      ~message=?,
-      info: Info.exp,
-    )
+    (~show_implicit_quantifiers: bool, ~show_type_colon=?, info: Info.exp)
     : H.t => {
   let globals = mk_globals(~show_implicit_quantifiers, ());
-  let msg = Option.value(message, ~default=info.message);
-  Web.CursorInspector.exp_view(
-    ~globals,
-    ~show_type_colon?,
-    info.cls,
-    msg,
-    info,
-  )
+  Web.CursorInspector.exp_view(~globals, ~show_type_colon?, info)
   |> H.unsafe_convert_exn;
 };
 
@@ -91,6 +79,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoLabel(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -165,17 +154,12 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
-  let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
   CachedStatics.init(
     ~settings=CoreSettings.on,
     ~stitch=Fun.id,
     ~is_dynamic_term=false,
     ~root=Exp,
-    z,
+    AtOnce.zipper(code),
   );
 };
 
@@ -424,11 +408,9 @@ let tests = (
           Id.Map.fold(
             statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
             switch (data) {
-            | InfoPat({ cls: Pat(Constructor), message, _ } as pat) => [
+            | InfoPat({ cls: Pat(Constructor), _ } as pat) => [
                 Web.CursorInspector.pat_view(
                   ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
-                  pat.cls,
-                  message,
                   pat,
                 )
                 |> H.unsafe_convert_exn
@@ -852,6 +834,7 @@ let g : b -> a -> ? = f in g|},
                  | VarEntry({ name, _ }) => String.equal(name, "id")
                  | TVarEntry(_) => true
                  | ConstructorEntry(_)
+                 | TheoremEntry(_)
                  | LivelitEntry(_) => false
                  }
                );
@@ -1003,6 +986,18 @@ let g : b -> a -> ? = f in g|},
           ~f=((src, f, expected)) => {
             let node = message(src, f);
             check(string, src, expected, words(node));
+            let note = H.select_first_exn(node, ~selector=".ci-note");
+            switch (note) {
+            | Element({ attributes, _ }) =>
+              check(
+                option(string),
+                "the full suggestion on hover",
+                Some(words(note)),
+                List.Assoc.find(attributes, "title", ~equal=String.equal),
+              )
+            | Text(_)
+            | Widget => fail("expected a suggestion")
+            };
             check(
               int,
               "blocks in the line: " ++ src,
@@ -1929,10 +1924,8 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         );
       },
     ),
-    /* Regression (2955/F6): ProjectorView.mk_view must thread core_settings
-       through flex_code into simple_code so implicit `poly` quantifiers inside
-       projectors (such as TypeProj / `^^statics(id)`) are dimmed when
-       "Implicit quantifiers" is on. */
+    /* Keep the projector and statics fixed across the toggle. A cached
+       linked view must follow the current quantifier setting. */
     test_case(
       "ProjectorView dims implicit poly in TypeProj when setting is on",
       `Quick,
@@ -1945,10 +1938,6 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         let (info_map, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let render_type_proj = (~show_implicit_quantifiers: bool) => {
-          let core_settings = {
-            ...CoreSettings.on,
-            show_implicit_quantifiers,
-          };
           let syntax =
             CachedSyntax.mk(
               ~show_implicit_quantifiers,
@@ -1978,8 +1967,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             Web.ProjectorView.mk_view(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings,
+              ~globals=mk_globals(~show_implicit_quantifiers, ()),
               pd,
               [pd.p.id],
             );

@@ -63,8 +63,7 @@ let shadowed_alias_tests = {
           );
         let ci = Option.value_exn(ci);
         let offered =
-          TyDiCtx.suggest_variable(ci)
-          @ TyDiCtx.suggest_lookahead_variable(ci)
+          TyDiCtx.suggest_variable(~lookahead=true, ci)
           |> List.map(~f=(s: TyDiSuggestion.t) => s.content);
         check(
           list(string),
@@ -267,6 +266,23 @@ let variable_tests = (
       ~code="let x = 1 in let xy = 2 in x¦",
       ~expect=None,
     ),
+    /* One letter is completed to a delimiter that is expected, not to a name,
+     * and not where it is a name itself. */
+    tydi_test(
+      ~name="One letter: the delimiter that is missing",
+      ~code="let x = 1 i¦",
+      ~expect=Some("n"),
+    ),
+    tydi_test(
+      ~name="One letter: no names",
+      ~code="let xy = 1 in x¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="One letter: a variable where a delimiter is missing",
+      ~code="let i = 1 in let x = i¦",
+      ~expect=None,
+    ),
     /* Builtins are included in suggestions */
     tydi_test(
       ~name="Builtin variable: string_of_int",
@@ -432,6 +448,31 @@ let operator_tests = (
       ~name="String concat exact match",
       ~code={|let x : String = "a" ++¦|},
       ~expect=None,
+    ),
+    test_case(
+      "A comma can introduce fields with labels",
+      `Quick,
+      () => {
+        let offered = (src, expected) => {
+          let ci =
+            ci_at_caret(Test_Editing.parse_zipper(src)) |> Option.value_exn;
+          check(
+            bool,
+            src,
+            expected,
+            List.exists(
+              TyDiForms.suggest_operator(ci), ~f=(s: TyDiSuggestion.t) =>
+              String.equal(s.content, ",")
+            ),
+          );
+        };
+        offered("let t : (a=Int, b=Bool) = v¦", true);
+        offered("let t : (Int, b=Bool) = v¦", true);
+        offered("let t : (Int, Bool) = v¦", true);
+        offered("let t : Int = v¦", false);
+        offered("let v¦ : (a=Int, b=Bool) = ? in v", true);
+        offered("let v¦ : Int = ? in v", false);
+      },
     ),
   ],
 );
@@ -622,20 +663,16 @@ let flagged_tests = (
     Alcotest.test_case("labeled-tuple = has no entry", `Quick, () =>
       absent(of_infix_delim, "=")
     ),
-    /* "{" (module literal) and "proof_object" are deliberately
-     * untyped: their minimal-form types (Prod([]), ProofOf(<hole>))
-     * are inconsistent with the instances they are used to build */
+    /* "{" (module literal) is deliberately untyped: its minimal-form
+     * type, Prod([]), is inconsistent with the instances it builds */
     Alcotest.test_case("module-literal { has no entry", `Quick, () =>
       absent(of_leading_delim, "{ ")
-    ),
-    Alcotest.test_case("proof_object has no entry", `Quick, () =>
-      absent(of_leading_delim, "proof_object ")
     ),
     Alcotest.test_case("deliberately_untyped stays minimal", `Quick, () =>
       Alcotest.check(
         Alcotest.list(Alcotest.string),
         "deliberately_untyped",
-        ["=", "{ ", "proof_object "],
+        ["=", "{ "],
         TyDiForms.Typ.deliberately_untyped,
       )
     ),
@@ -1019,16 +1056,26 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
-   the typed token. It must not change what set_buffer keeps: the
-   suggestions that start with the token, in order. */
+/* TyDi.suggest(~prefix) skips names that cannot start with the typed token.
+   It must not change what set_buffer keeps: the suggestions that start with
+   the token, in order. The caret is at the `¦`. */
 let prefix_pruning_is_exact = code => {
   /* Read at once, with the caret put at the end: typing it takes longer than
      the suggestions. */
+  let caret = String.substr_index_exn(code, ~pattern="¦");
+  let after = String.drop_prefix(code, caret + String.length("¦"));
   let z =
-    PersistentZipper.of_slide_text(String.chop_suffix_exn(code, ~suffix="¦"))
+    PersistentZipper.of_slide_text(String.prefix(code, caret) ++ after)
     |> PersistentZipper.unpersist(~root=Exp)
-    |> Test_Editing.perform(_, [Action.Move(End)]);
+    |> Test_Editing.perform(
+         _,
+         [
+           Action.Move(End),
+           ...List.init(String.length(after), ~f=_ =>
+                Action.Move(Local(Left, ByChar))
+              ),
+         ],
+       );
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -1049,26 +1096,193 @@ let prefix_pruning_is_exact = code => {
 
 let math = "let math : (square=Int -> Int) = (square=fun n -> n * n) in let x : Int = ma¦";
 
+module ConstructorPruning = {
+  open Test_TypForms;
+
+  /* Only the resolved schemas in the editor context have builtin sites. */
+  let builtins = Builtins.ctx_init(Some(Int));
+  let constructors =
+    List.filter_map(
+      builtins.entries,
+      ~f=
+        fun
+        | ConstructorEntry(entry) => Some(entry)
+        /* Values, types and livelits are outside this filter. */
+        | _ => None,
+    );
+
+  let expectations = () => {
+    let bind = (ctx, x, kind) =>
+      Typ.bind_tvar(ctx, ~name=name(x), tvar(x), kind);
+    let (ctx, a, _) = bind(builtins, "a", Abstract);
+    let (ctx, alias, _) =
+      bind(ctx, "Choice", Singleton(t(Sum([variant("None", None)]))));
+    let app = (x, arg) => t(TypParamAp(var(x), arg));
+    (
+      ctx,
+      [
+        ("Int", int_()),
+        ("Bool", bool_()),
+        ("Float", float_),
+        ("String", string_),
+        ("SInt", t(Atom(SInt))),
+        ("Nat", t(Atom(Nat))),
+        ("list", t(List(int_()))),
+        ("product", tuple([int_(), bool_()])),
+        ("arrow", arrow(int_(), bool_())),
+        ("constructor arrow", arrow(int_(), app("Option", int_()))),
+        (
+          "shared sum",
+          t(Sum([variant("None", None), variant("Some", Some(int_()))])),
+        ),
+        ("disjoint sum", t(Sum([variant("Unrelated", None)]))),
+        (
+          "sum with a hole",
+          t(Sum([variant("Missing", None), BadEntry(unknown())])),
+        ),
+        ("alias", t(Var(alias))),
+        ("type variable", t(Var(a))),
+        ("unknown", unknown()),
+        ("Html(Int)", app("Html", int_())),
+        ("Attr(?)", app("Attr", unknown())),
+        ("Option(String)", app("Option", string_)),
+        (
+          "recursive",
+          t(Rec(tvar("r"), t(Sum([variant("Next", Some(var("r")))])))),
+        ),
+      ],
+    );
+  };
+
+  /* Share the expected types and their filters, as one completion does. */
+  let cases =
+    lazy({
+      let (ctx, types) = expectations();
+      let prepare = ((label, ty)) => {
+        let ty = Typ.resolve_vars(ctx, ty);
+        (label, ty, TyDiCtx.For_testing.possible_constructor(ctx, ty));
+      };
+      (ctx, List.map(types, ~f=prepare));
+    });
+
+  /* Every builtin accepted bare or applied must pass the filter. Only a
+     rejected name needs to pay for the unpruned statics checks. */
+  let keeps_accepted = ({ name, typ, _ }: Ctx.var_entry) => {
+    let (ctx, types) = Lazy.force(cases);
+    List.iter(types, ~f=((label, ty, possible)) =>
+      if (!possible(name, typ)) {
+        List.iter([false, true], ~f=pattern =>
+          if (TyDiCtx.For_testing.accepts(~pattern, ctx, name, ty)) {
+            failf(
+              "pruned accepted %s constructor %s at %s",
+              pattern ? "pattern" : "expression",
+              name,
+              label,
+            );
+          }
+        );
+      }
+    );
+  };
+
+  let tests = (
+    "TyDi.ConstructorPruning",
+    [
+      test_case(
+        "the filter rejects builtin constructors at Int",
+        `Quick,
+        () => {
+          let possible =
+            TyDiCtx.For_testing.possible_constructor(builtins, int_());
+          check(
+            bool,
+            "prunes a resolved schema",
+            true,
+            List.exists(constructors, ~f=({ name, typ, _ }: Ctx.var_entry) =>
+              !possible(name, typ)
+            ),
+          );
+        },
+      ),
+    ]
+    @ List.map(constructors, ~f=(entry: Ctx.var_entry) =>
+        test_case("keeps accepted uses of " ++ entry.name, `Quick, () =>
+          keeps_accepted(entry)
+        )
+      ),
+  );
+};
+
 let prefix_pruning_tests = (
   "TyDi.PrefixPruning",
-  [
-    test_case("same suggestions kept, with and without", `Quick, () => {
-      List.iter(
-        ~f=code => ignore(prefix_pruning_is_exact(code)),
-        [
-          "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
-          "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
-          math,
-          "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
-          "let m = { type T = Int; let value = 1 } in m.va¦",
-          "let x : String = St¦",
-          "let x : Int = Str¦",
-          "let x : Bool = Li¦",
-          "let x : [Int] = Li¦",
-          "let x : Int = 12¦",
-        ],
-      )
-    }),
+  /* A case for each program: together they take too long for a quick test. */
+  List.map(
+    ~f=
+      code =>
+        test_case("the same with and without: " ++ code, `Quick, () =>
+          ignore(prefix_pruning_is_exact(code))
+        ),
+    [
+      "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
+      "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      math,
+      "true && On¦",
+      "1 + On¦",
+      "On¦",
+      "St¦",
+      "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
+      "let m = { type T = Int; let value = 1 } in m.va¦",
+      "let x : String = St¦",
+      "let x : Int = Str¦",
+      "let x : Bool = Li¦",
+      "let x : [Int] = Li¦",
+      "let x : Int = 12¦",
+      /* The variable hides the livelit. */
+      "let slider = 1 in let x : Int = ^sl¦",
+    ],
+  )
+  @ {
+    let color = "type Color = + Red + Blue in ";
+    let box = "type Box = + Boxed(Int) in ";
+    List.map(
+      ~f=
+        ((code, offered)) =>
+          test_case(
+            "kept: " ++ offered ++ " in " ++ code,
+            `Quick,
+            () => {
+              let kept = prefix_pruning_is_exact(code);
+              if (!List.mem(kept, offered, ~equal=String.equal)) {
+                fail(
+                  code
+                  ++ " does not offer "
+                  ++ offered
+                  ++ ", only: "
+                  ++ String.concat(~sep=" ", kept),
+                );
+              };
+            },
+          ),
+      [
+        ("let number = 1 in let x : Int = nu¦", "number"),
+        ("let foo : Int -> Int = fun x -> x in let y : Int = fo¦", "foo("),
+        ("let mm = (`a b`=1) in let x : Int = mm¦", "mm.`a b`"),
+        ("let x : Int = ^sl¦", "^slider"),
+        (color ++ "let c : Color = Re¦", "Red"),
+        (color ++ "let c : poly a -> Color = Re¦", "Red"),
+        (color ++ "let c : [Color] = Re¦", "Red::"),
+        (color ++ "let c : (Color, Int) = Re¦", "Red,"),
+        (box ++ "let b : Box = Bo¦", "Boxed("),
+        (box ++ "let b : [Box] = Bo¦", "Boxed( )::"),
+        (box ++ "let b : (Box, Int) = Bo¦", "Boxed( ),"),
+        (color ++ "let c : Col¦", "Color"),
+        ("let x : Opt¦", "Option("),
+        (color ++ "let f = fun Re¦ : Color -> 1 in f", "Red"),
+        ("let nu¦ = 1 in number", "number"),
+      ],
+    );
+  }
+  @ [
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>
@@ -1175,6 +1389,7 @@ let tests = [
   type_tests,
   suppression_tests,
   qualified_tests,
+  ConstructorPruning.tests,
   prefix_pruning_tests,
   recursive_call_tests,
   base_typ_suppression_tests,

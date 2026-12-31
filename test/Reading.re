@@ -22,6 +22,8 @@ type token = {
 
 type hole = {
   at: int,
+  /* End of the preceding tile or projector, or start of this child. */
+  gap: int,
   shape: Grout.shape,
 };
 
@@ -31,17 +33,17 @@ type t = {
   holes: list(hole),
 };
 
-/* What is folded is read as its code. A hole stands before the spaces that it
-   is among. */
-let of_segment = (~print, seg: Segment.t): t => {
+/* What is folded is one operand, whatever is in it. A hole stands before the
+   spaces that it is among. */
+let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
   let width = seg => String.length(print(seg));
   let rec go = (place, at, seg: Segment.t): (list(token), list(hole)) => {
     let upto = at + width(seg);
     let (_, found) =
       List.fold_map(
         seg,
-        ~init=at,
-        ~f=(at, p: Piece.t) => {
+        ~init=(at, at),
+        ~f=((at, gap), p: Piece.t) => {
           let found =
             switch (p) {
             | Tile(t) =>
@@ -91,20 +93,22 @@ let of_segment = (~print, seg: Segment.t): t => {
                 [
                   {
                     at,
+                    gap,
                     shape,
                   },
                 ],
               )
-            | Secondary(_) => ([], [])
-            | Projector(pr) => go(place, at, Piece.unparenthesize(pr.syntax))
+            | Secondary(_)
+            | Projector(_) => ([], [])
             };
-          (at + width([p]), found);
+          let next = at + width([p]);
+          ((next, Segment.skip_secondary_and_grout(p) ? gap : next), found);
         },
       );
     (List.concat_map(found, ~f=fst), List.concat_map(found, ~f=snd));
   };
   let (tokens, holes) =
-    go(Form.Expansion.at_root(Exp), 0, EditingPrelude.holes_first(seg));
+    go(Form.Expansion.at_root(root), 0, EditingPrelude.holes_first(seg));
   {
     text: print(seg),
     tokens,
@@ -144,44 +148,6 @@ let same_owner = (a: token, b: token) =>
     || List.length(Form.label_of(a.form)) > 1
     || !is_member(later_delimiters, a.word)
   );
-
-/* Whether the change of the one text into the other leaves every delimiter its
-   form: neither reading has a delimiter in the part that changed, and in a
-   fresh one no token outside of it changes its owner. */
-let leaves_owners = (~before: t, ~fresh as after: t, ~got: t): bool => {
-  let shorter =
-    Int.min(String.length(before.text), String.length(after.text));
-  let left = String.length(String.common_prefix2(before.text, after.text));
-  let right =
-    Int.min(
-      shorter - left,
-      String.length(String.common_suffix2(before.text, after.text)),
-    );
-  let kept = ({ text, tokens, _ }) => {
-    let length = String.length(text);
-    List.partition_map(tokens, ~f=t =>
-      if (stop(t) <= left) {
-        First(t);
-      } else if (t.at >= length - right) {
-        /* By its distance from the end */
-        First({
-          ...t,
-          at: t.at - length,
-        });
-      } else {
-        Second(t);
-      }
-    );
-  };
-  let (before, removed) = kept(before);
-  let (after, added) = kept(after);
-  let (_, there) = kept(got);
-  !
-    List.exists(removed @ added @ there, ~f=t =>
-      is_member(delimiters @ empty_pairs, t.word)
-    )
-  && List.equal(same_owner, before, after);
-};
 
 /* --- Disputes --- */
 
@@ -311,9 +277,16 @@ let difference_outside =
   let places =
     List.map(disputes, ~f=extent)
     @ List.map(differ, ~f=((t, _)) => (t.at, stop(t)));
+  /* In unfinished text a kept form can change where holes are needed.
+     Elsewhere the same shape must fill the same gap between code pieces,
+     on either side of a line break or comment. With no dispute compare
+     the positions themselves. */
+  let same_hole = (a: hole, b: hole) =>
+    Grout.equal_shape(a.shape, b.shape)
+    && (List.is_empty(disputes) ? a.at == b.at : a.gap == b.gap);
   let hole = (which, a, b) =>
     List.find(a.holes, ~f=h =>
-      !List.mem(b.holes, h, ~equal=Poly.equal)
+      !List.mem(b.holes, h, ~equal=same_hole)
       && !
            List.exists(places, ~f=((from, until)) =>
              skip_left(from) <= h.at && h.at <= skip_right(until)

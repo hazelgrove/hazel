@@ -309,7 +309,7 @@ let x : ? = (? |> C) in ((x : S) : S2)|},
   /* A type that is its own part two steps down, cast to the one between. */
   cast_case(
     "a recursive sum and its unrolling, on a hole",
-    ~expect="?:(+ C(rec A -> (+ C((+ C(A))))))",
+    ~expect="?:(+ C(rec A -> (+ C(+ C(A)))))",
     "type A = + C(+ C(A)) in type B = + C(A) in let x : ? = (? : A) in let y : B = x in y",
   ),
   cast_case(
@@ -349,7 +349,7 @@ f5(1)|},
   cast_case(
     "two recursive types with the same binder name keep an overriding outer cast",
     ~expect=
-      "^^fold(fun _:((Int)):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:Int:Int -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
     {|type A = (Int, [A]) in
 let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
 type A = (?, [A]) in
@@ -408,7 +408,7 @@ ys|},
   cast_case(
     "nested recursive one-field tuple casts on a function lift once",
     ~expect=
-      "((a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
+      "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
     {|type R = (a = R -> Int) in
 let f0 : ? -> ? = fun x -> x in
 let f1 : ? -> (R, Int) = f0 in
@@ -418,7 +418,7 @@ f2((fun (r : R) -> 1, 1))|},
   cast_case(
     "contravariant recursive one-field tuple casts on a higher-order function lift once",
     ~expect=
-      "(a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int))",
+      "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
 type S = (a = S -> ?) in
 let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
@@ -427,9 +427,11 @@ let h2 : ? -> (S -> ?) = h1 in
 let f : ? = h2(0) in
 f(fun (r : R) -> 1)|},
   ),
+  /* The let casts the hole to R. The constructor takes its unrolling,
+     which is the same type, so it adds no second cast. */
   cast_case(
-    "a constructor's argument is cast to a type that says as much, unrolled",
-    ~expect="C(?:(a=(rec R -> (a=R -> Int)) -> Int))",
+    "a constructor taking the unrolling keeps the argument's cast to R",
+    ~expect="C(?:(rec R -> (a=R -> Int)))",
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),
@@ -519,7 +521,7 @@ z|},
   ),
   cast_case(
     "a cast that lifts does not pile up on a function",
-    ~expect="^^fold(fun x:(([(a=Int)])):([(a=Int)]) -> x:[(a=Int)])",
+    ~expect="^^fold(fun x:[(a=Int)]:[(a=Int)] -> x:[(a=Int)])",
     {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
 let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
 let loop : (Int, [(a = Int)] -> [(a = Int)]) -> ([(a = Int)] -> [(a = Int)]) =
@@ -552,14 +554,14 @@ y == y|},
   cast_case(
     "a constructor between recursive types, one of a growing argument",
     ~expect=
-      "C(?:(rec S -> (N + C(S)+ D((rec T -> (abs a -> (N + C(T(T(a)))+ D(T(Int)))))([Int])))))",
+      "C(?:(rec S -> (N + C(S) + D((rec T -> abs a -> (N + C(T(T(a))) + D(T(Int))))([Int])))))",
     {|type T(a) = + N + C(T(T(a))) + D(T(Int)) in
 type S = + N + C(S) + D(T([Int])) in let v : ? = C(?) in (v : T(Bool))|},
   ),
   cast_case(
     "a tuple between recursive types, one of a growing argument",
     ~expect=
-      "?:(rec S -> (S, [Int])):(rec T -> (abs a -> (T(T(a)), [Int])))(Bool)",
+      "?:(rec S -> (S, [Int])):(rec T -> abs a -> (T(T(a)), [Int]))(Bool)",
     {|type T(a) = (T(T(a)), [Int]) in type S = (S, [Int]) in
 let v : S = ? in let u : ? = v in (u : T(Bool))|},
   ),
@@ -746,6 +748,52 @@ let tests = (
           true,
           phys_equal(push(once, t), once),
         );
+      },
+    ),
+    test_case(
+      "what is stuck is not finished",
+      `Quick,
+      () => {
+        let finished = src =>
+          Ascriptions.is_finished(parse_and_evaluate(src));
+        let both = "type T = + None_ + One(Int) in let f : ? = ";
+        let apply = "let f : ? = fun (x : Int, y : Int) -> x in ";
+        List.iter(
+          ~f=
+            ((src, expected)) => check(bool, src, expected, finished(src)),
+          [
+            (both ++ "One in f(1)", true),
+            (both ++ "None_ in f", true),
+            /* None_ takes no argument */
+            (both ++ "None_ in f(1)", false),
+            (both ++ "None_ in [(f(1), 2)]", false),
+            (apply ++ "f(1, _)", true),
+            /* the label is still to be filled in */
+            (apply ++ "f(?=1, _)", false),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "what is stuck is not put into a tuple of one label",
+      `Quick,
+      () => {
+        let lifted = ctr =>
+          switch (
+            DHExp.term_of(
+              parse_and_evaluate(
+                "type T = + None_ + One(Int) in let f : ? = "
+                ++ ctr
+                ++ " in (f(1) : (a=?))",
+              ),
+            )
+          ) {
+          | Tuple([_]) => true
+          /* A tuple of one entry is what is asked for. */
+          | _ => false
+          };
+        check(bool, "a value", true, lifted("One"));
+        check(bool, "None_ takes no argument", false, lifted("None_"));
       },
     ),
     test_case(

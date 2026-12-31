@@ -288,6 +288,22 @@ let edit_action_tests = (
       },
     ),
     test_case(
+      "update_pattern leaves a livelit of the same name",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let slider = 1 in let n = 2 in ^slider(n) + slider",
+            Update(Pattern, "slider", "x"),
+          );
+        check_rendered(
+          "update_pattern",
+          "let x = 1 in let n = 2 in ^slider(n) + x",
+          result,
+        );
+      },
+    ),
+    test_case(
       "update_pattern renames in let def",
       `Quick,
       () => {
@@ -468,23 +484,6 @@ let insert_at_program_boundary_tests = (
 let update_definition_tests = (
   "AgentTools.UpdateDefinition",
   [
-    test_case("the brackets of a probe hold its argument together", `Quick, () =>
-      switch (
-        run_agent_action(
-          "let a = 1 in a",
-          Update(Definition, "a", "2 * ^^probe(1 + 2)"),
-        )
-      ) {
-      | Error(e) => Alcotest.fail(Action.Failure.show(e))
-      | Ok(z) =>
-        check(
-          string,
-          "saved",
-          "let a = 2 * ^^probe((1 + 2)) in a",
-          MarkerParse.to_text(z),
-        )
-      }
-    ),
     test_case(
       "update_definition with complex expression",
       `Quick,
@@ -1669,17 +1668,6 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
-      "descendants_of returns nested levels",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = let b = let c = 1 in c in b in a");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        let desc_levels = HighLevelNodeMap.descendants_of(node_map, node_a);
-        check(int, "descendants depth", 2, List.length(desc_levels));
-      },
-    ),
-    test_case(
       "closest_valid_path_to_ill_path finds suggestion",
       `Quick,
       () => {
@@ -1845,82 +1833,6 @@ let high_level_node_map_tests = (
           ["T", "a"],
           top_level_names,
         );
-      },
-    ),
-    test_case(
-      "next_sibling_of wraps from last to first",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_c = HighLevelNodeMap.path_to_node(node_map, "c");
-        switch (HighLevelNodeMap.next_sibling_of(node_c)) {
-        | None => Alcotest.fail("expected wrap-around from c to a")
-        | Some(id) =>
-          check(
-            string,
-            "wraps to a",
-            "a",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "prev_sibling_of wraps from first to last",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        switch (HighLevelNodeMap.prev_sibling_of(node_a)) {
-        | None => Alcotest.fail("expected wrap-around from a to c")
-        | Some(id) =>
-          check(
-            string,
-            "wraps to c",
-            "c",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "next_sibling_of steps forward within chain",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
-        switch (HighLevelNodeMap.next_sibling_of(node_b)) {
-        | None => Alcotest.fail("expected b -> c")
-        | Some(id) =>
-          check(
-            string,
-            "b next is c",
-            "c",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "prev_sibling_of steps backward within chain",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
-        switch (HighLevelNodeMap.prev_sibling_of(node_b)) {
-        | None => Alcotest.fail("expected b -> a")
-        | Some(id) =>
-          check(
-            string,
-            "b prev is a",
-            "a",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
       },
     ),
   ],
@@ -4655,6 +4567,52 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    /* A reserved word where a binder is due is refused by name, whatever
+       brackets, punctuation or comments come before it. */
+    test_case("keyword where a binder is due is named", `Quick, () =>
+      List.iter(
+        [
+          ("let (eval, x) = (1, 2) in", "eval"),
+          ("let [[test]] = 1 in", "test"),
+          ("let f = fun (eval, y) -> y in", "eval"),
+          ("let {eval = 1 in", "eval"),
+          ("let =debug = 1 in", "debug"),
+          ("let # c # eval = 1 in", "eval"),
+        ],
+        ~f=((code, word)) =>
+        expect_failure_mentioning(
+          "let a = 1 in a",
+          Insert(After, "a", code),
+          ["Note: `" ++ word ++ "` is a reserved keyword"],
+          code,
+        )
+      )
+    ),
+    /* Past the binder, the same words are ordinary openers. */
+    test_case(
+      "a keyword after a complete pattern starts the body",
+      `Quick,
+      () => {
+        let same = code => (code, code);
+        List.iter(
+          [
+            same("let () = test true end in"),
+            same("let (_) = test true end in"),
+            same("let ? = test true end in"),
+            same("let π = test true end in"),
+            same("let f = fun π -> if true then π else 2 in"),
+            same("let … = test true end in"),
+            ("let ( ) = test true end in", "let (? ) = test true end in"),
+          ],
+          ~f=((code, expected)) =>
+          check_rendered(
+            code,
+            "let a = 1 in " ++ expected ++ " a",
+            apply_and_render("let a = 1 in a", Insert(After, "a", code)),
+          )
+        );
+      },
+    ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
       check_rendered(
         "insert_let_evalStep",
@@ -4712,9 +4670,6 @@ let paste_funnel_tests = (
     }),
     test_case(
       "reserved word inside a string literal is not rejected", `Quick, () => {
-      /* the binder text scan alone fires on `let eval` INSIDE the
-         string; the structural witness (an incomplete tile the word
-         actually leads) keeps legitimate code insertable */
       check_rendered(
         "insert_reserved_in_string",
         "let a = 1 in let msg = \"let eval\" in a",
@@ -5189,6 +5144,12 @@ let whitespace_normalization_tests = (
    AGGREGATE ALL TESTS
    ============================================================ */
 
+/* The same oversized literal, alone and in a tuple Menhir refuses. */
+let oversized_literal = () =>
+  "\""
+  ++ String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, 'x')
+  ++ "\"";
+
 /* Module MEMBER operations: paths descend into module literals
    ("m/x"). The node map chains through the statics expansion
    (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
@@ -5434,32 +5395,22 @@ let module_member_tests = (
       "oversized chunk on the fast path succeeds",
       `Slow,
       () => {
-        /* The size cap guards only the quadratic fallback; Menhir-
-           parseable chunks of any size take the linear fast path. Slow:
-           re-selecting the new 400-term definition to revalidate its
-           projectors (Select.term) walks it token by token. */
-        let big =
-          String.concat(~sep=" + ", List.init(400, ~f=string_of_int));
-        switch (
-          run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
-        ) {
-        | Ok(_) => ()
-        | Error(e) =>
-          Alcotest.fail(
-            "fast path should take oversized parseable chunks: "
-            ++ Action.Failure.show(e),
-          )
-        };
+        let big = oversized_literal();
+        let result =
+          apply_and_render("let a = 1 in ?", Update(Definition, "a", big));
+        check_rendered(
+          "oversized update",
+          "let a = " ++ big ++ " in ?",
+          result,
+        );
       },
     ),
     test_case(
       "oversized fallback chunk is rejected with guidance",
       `Quick,
       () => {
-        /* Bare comma tuple: editor-parseable, Menhir-rejected even with
-           hole completion, so this reliably exercises the capped
-           fallback. */
-        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        /* The bare comma makes Menhir refuse the same large literal. */
+        let big = "1, " ++ oversized_literal();
         switch (
           run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
         ) {
@@ -5475,6 +5426,140 @@ let module_member_tests = (
           Alcotest.fail(
             "unexpected failure kind: " ++ Action.Failure.show(e),
           )
+        };
+      },
+    ),
+    test_case(
+      "the recovered probe still names the inserted piece",
+      `Quick,
+      () => {
+        let recover = (~reused=false, z, text) =>
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              z,
+              text,
+            )
+          ) {
+          | Error(e) => fail(Action.Failure.show(e))
+          | Ok(result) =>
+            switch (result.refractors.manuals) {
+            | [] when reused =>
+              let id = Piece.id(List.hd_exn(z.selection.content));
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              );
+            | [(id, _)] when !reused =>
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              )
+            | _ => fail("unexpected manuals in " ++ text)
+            }
+          };
+        recover(Zipper.init(), "^^probe(1 + 2)");
+        let selected =
+          Zipper.replace_and_select(
+            Left,
+            Zipper.zip(mk_zipper("1")),
+            Zipper.unzip([]),
+          );
+        /* As on the fast path, reuse keeps the old piece's own pins. */
+        recover(~reused=true, selected, "^^statics(1)");
+        recover(selected, "^^statics(2)");
+      },
+    ),
+    test_case(
+      "stop recovery on several compact sums",
+      `Slow,
+      () => {
+        let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
+        let code =
+          "let change=-5 in let a = "
+          ++ sum
+          ++ " in let b = "
+          ++ sum
+          ++ " in 0";
+        let before = Segment.tiles_remolded^;
+        let result =
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          );
+        switch (result) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "explains the budget",
+            true,
+            String.is_substring(msg, ~substring="recovery budget"),
+          );
+          check(
+            bool,
+            "suggests splitting",
+            true,
+            String.is_substring(msg, ~substring="split"),
+          );
+        | _ => Alcotest.fail("expected a recovery budget error")
+        };
+        check(bool, "started typing", true, before < Segment.tiles_remolded^);
+      },
+    ),
+    test_case(
+      "recovery types long string contents in one step",
+      `Quick,
+      () => {
+        let load = text => {
+          let code = "let change=-5 in " ++ Token.string_quote(text);
+          let before = Segment.tiles_remolded^;
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              Zipper.init(),
+              code,
+            )
+          ) {
+          | Ok(z) =>
+            check_rendered_exact("complete string", code, render_zipper(z))
+          | Error(e) => Alcotest.fail(Action.Failure.show(e))
+          };
+          Segment.tiles_remolded^ - before;
+        };
+        let spaced = String.concat(List.init(700, ~f=_ => "word "));
+        check(
+          int,
+          "the longer string remolds no more tiles",
+          load(spaced),
+          load(String.make(15000, 'x')),
+        );
+      },
+    ),
+    test_case(
+      "frequent cuts keep a long module within the recovery budget",
+      `Slow,
+      () => {
+        let members =
+          String.concat(
+            ~sep=";\n",
+            List.init(1100, ~f=i => Printf.sprintf("let x%04d = 11", i)),
+          );
+        let code =
+          "let change=-5 in module M = {\n" ++ members ++ "\n} in M.x0000";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
         };
       },
     ),

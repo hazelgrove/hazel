@@ -21,7 +21,11 @@ let seg_settings =
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
 let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
-  let seg_settings = seg_settings(~show_implicit_quantifiers);
+  let inline_settings =
+    seg_settings(~show_implicit_quantifiers, ~inline=true);
+  let block_settings =
+    seg_settings(~show_implicit_quantifiers, ~inline=false);
+  let seg_settings = (~inline) => inline ? inline_settings : block_settings;
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
@@ -33,19 +37,6 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
         cut_types: false,
       },
       any,
-    );
-  let typ_to_seg = (inline, ctx, typ) =>
-    TypToSegment.typ_to_segment_for_view(
-      ~settings=seg_settings(~inline),
-      ~ctx,
-      typ,
-    );
-  let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings=seg_settings(~inline),
-      ~ctx,
-      ~against,
-      typ,
     );
   let lift_syntax =
       (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) => {
@@ -73,9 +64,6 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
-    typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
-    typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
-      typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),
     seg_to_string,

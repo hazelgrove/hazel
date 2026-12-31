@@ -3,9 +3,10 @@ open Poly;
 
 /* Linear-time text→segment for agent chunk inserts.
 
-   The simulated-typing parser (Parser.to_segment) is quadratic in chunk
-   size — each char pays a remold/regrout over the chunk-so-far — which
-   reads as a hung editor on multi-KB chunks. This fast path:
+   The simulated-typing parser (Parser.to_segment) settles the code after
+   each char. It sets finished pieces aside, but is still far slower, and
+   quadratic where there is no place to cut, as in one long expression
+   without blanks. This fast path:
 
      1. lexes the source once, keeping every token's text and the gap
         (whitespace/comments) before it;
@@ -36,20 +37,45 @@ type tok = {
   text: string,
 };
 
-/* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
-let lex_with_gaps = (src: string): option((list(tok), string)) => {
-  MenhirParser.Lexer.reset_delims();
+let is_potential_token = Form.is_potential_token;
+let token = MenhirParser.Lexer.token(~is_potential_token);
+let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
+
+type lexed = {
+  toks: list(tok),
+  trailing_gap: string,
+  /* the same tokens as Menhir reads them */
+  for_menhir: list(MenhirParser.Interface.located_token),
+};
+
+/* Tokenize once, with Menhir's lexer, for the weave and the Menhir parse, so
+   tokenization can not disagree with the parse. */
+let lex_with_gaps = (src: string): option(lexed) => {
+  MenhirParser.Lexer.reset();
   let lexbuf = Lexing.from_string(src);
   let toks = ref([]);
+  let for_menhir = ref([]);
   let prev_end = ref(0);
+  let next = () => {
+    let token = token(lexbuf);
+    for_menhir :=
+      [(token, lexbuf.lex_start_p, lexbuf.lex_curr_p), ...for_menhir^];
+    token;
+  };
   let rec go = () => {
-    switch (MenhirParser.Lexer.token(lexbuf)) {
+    switch (next()) {
     | MenhirParser.Parser.EOF =>
-      Some((
-        List.rev(toks^),
-        String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
-      ))
+      Some({
+        toks: List.rev(toks^),
+        trailing_gap:
+          String.sub(
+            src,
+            ~pos=prev_end^,
+            ~len=String.length(src) - prev_end^,
+          ),
+        for_menhir: List.rev(for_menhir^),
+      })
+    /* Keep the original spelling of every non-EOF token for the weave. */
     | _ =>
       let start = Lexing.lexeme_start(lexbuf);
       let stop = Lexing.lexeme_end(lexbuf);
@@ -148,6 +174,7 @@ type materialize = (string, Segment.t) => option(Piece.t);
    in agreement with it forever. (Not the zipper's zip/unzip.) */
 let weave =
     (
+      ~literal_triggers=false,
       ~materialize: materialize,
       ~loading,
       ~collect_refractors: bool,
@@ -158,7 +185,7 @@ let weave =
   let toks = Array.of_list(tokens);
   let idx = ref(0);
   /* Refractor triggers (^^probe/^^statics, optionally ^^kind_opt) consumed
-     from the source: (target term id, verbatim trigger token, grouping). Accumulated
+     from the source: (target term id, verbatim trigger token). Accumulated
      alongside idx because both are written deep in weave_seg's recursion,
      and returned so callers never read parser state after the fact — the
      token is parsed back into a kind by Triggers.refractor_of_invoke_token,
@@ -190,20 +217,6 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
-  let in_projector = ref(false);
-  /* Check the source boundary before the weave hides it inside a projector
-     or removes a probe. A trigger itself separates its argument from its
-     neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
-     expect just once, so there is no boundary inside it. */
-  let check_boundary = (t: tok) =>
-    if ((loading || in_projector^)
-        && idx^ > 0
-        && String.is_empty(t.gap)
-        && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
-        && Option.is_none(Token.of_projector_invoke(t.text))) {
-      note("typed, it has other tokens");
-      raise(Mismatch);
-    };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
@@ -215,7 +228,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
@@ -252,7 +264,6 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
-    check_boundary(t);
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
@@ -302,30 +313,19 @@ let weave =
     );
   /* At file load the outer segment is remolded already. Inside a child,
      a type sum or tuple extension can straddle an ascription, as in
-     (1 : A + B) and (a:A ... b). Paste settles children later, but neither
-     pass goes inside a projector once it has been materialized. */
+     (1 : A + B) and (a:A ... b). Paste settles children later. */
   let annotation = ref(`Absent);
   let operator = () =>
     if (annotation^ == `Seen) {
       annotation := `Ambiguous;
     };
-  let weave_child = (~projector=false, sort, read) => {
+  let weave_child = (sort, read) => {
     let outer = annotation^;
-    let nested = in_projector^;
     annotation := `Absent;
-    in_projector := nested || projector;
     let (child, rest) = read();
     let child =
-      if (annotation^ == `Ambiguous) {
-        let child = Segment.remold(child, sort(child));
-        /* A leading sum sign that becomes addition needs a left operand. */
-        in_projector^
-          ? Segment.regrout(Nib.Shape.(concave(), concave()), child) : child;
-      } else {
-        child;
-      };
+      annotation^ == `Ambiguous ? Segment.remold(child, sort()) : child;
     annotation := outer;
-    in_projector := nested;
     (child, rest);
   };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
@@ -388,16 +388,20 @@ let weave =
   and weave_trigger = (seg: Segment.t): option((list(Piece.t), Segment.t)) =>
     switch (seg) {
     | [] => None
-    | [_, ..._] when !is_trigger_next() => None
+    | [_, ..._] when literal_triggers || !is_trigger_next() => None
     | [_, ..._]
         when collect_refractors && trigger_is_refractor(toks[idx^].text) =>
+      /* refractor decoration: consume the trigger, splice the wrapped
+         pieces bare, and record the target for the caller to re-pin */
       let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
-      let (id, inner) = Segment.probe_argument(~loading, inner);
-      refractors := [(id, trigger), ...refractors^];
+      refractors :=
+        [
+          (Segment.root_id(Segment.skel(inner), inner), trigger),
+          ...refractors^,
+        ];
       Some((gap_pieces(trig_gap) @ inner, rest));
     | [_, ..._] when trigger_is_projector(toks[idx^].text) =>
-      let (trigger, trig_gap, inner, rest) =
-        consume_trigger(~projector=true, seg);
+      let (trigger, trig_gap, inner, rest) = consume_trigger(seg);
       switch (materialize(trigger, inner)) {
       | Some(proj) => Some((gap_pieces(trig_gap) @ [proj], rest))
       | None =>
@@ -428,7 +432,7 @@ let weave =
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
       };
-      if (loading || in_projector^) {
+      if (loading) {
         switch (t.form, t.sort) {
         | (Compound(TypeAsc), _) when annotation^ == `Absent =>
           annotation := `Seen
@@ -450,7 +454,7 @@ let weave =
                  before the closing token belongs inside the child */
               let (child, (gap, tok)) =
                 weave_child(
-                  _ =>
+                  () =>
                     Mold.child_sort(
                       Tile.mold(t),
                       List.length(children_acc),
@@ -495,8 +499,7 @@ let weave =
      segment). The first unmatched `)` closes the trigger: inner parens
      are consumed symmetrically by the wrapped pieces. */
   and consume_trigger =
-      (~projector=false, seg: Segment.t)
-      : (string, string, Segment.t, Segment.t) => {
+      (seg: Segment.t): (string, string, Segment.t, Segment.t) => {
     let trigger = toks[idx^].text;
     let (trig_gap, _) = expect(trigger);
     let (paren_gap, _) = expect("(");
@@ -518,14 +521,7 @@ let weave =
           }
         };
       };
-    /* Both enclose a separate child, with its own root sort: the brackets of a
-       probe hold its argument together (Segment.probe_argument). */
-    let (wrapped, rest) =
-      weave_child(
-        ~projector,
-        inner => Segment.sort_of(Segment.skel(inner), inner),
-        () => grab(seg, []),
-      );
+    let (wrapped, rest) = grab(seg, []);
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
@@ -542,6 +538,30 @@ let weave =
   };
   (woven, refractors^);
 };
+
+/* After expanding pins, the tokens have their original IDs but a gap
+   inside a trigger may have moved outside it. Match the expanded tokens
+   literally and take the gaps from the file. Recovering parses need not
+   match the lexer, in which case keep their best available positions. */
+let with_source_gaps = (text, segment) =>
+  switch (lex_with_gaps(StringUtil.unix_linebreaks(text))) {
+  | None => segment
+  | Some({ toks, trailing_gap, _ }) =>
+    try({
+      let (woven, _) =
+        weave(
+          ~literal_triggers=true,
+          ~materialize=(_, _) => None,
+          ~loading=false,
+          ~collect_refractors=false,
+          toks,
+          segment,
+        );
+      woven @ gap_pieces(trailing_gap);
+    }) {
+    | Mismatch => segment
+    }
+  };
 
 /* A successful fast parse: the woven segment plus the refractor triggers
    the weave consumed from the source. Each attempt builds its own, so a
@@ -561,8 +581,8 @@ let attempt =
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
-  | Some((tokens, trailing_gap)) =>
-    switch (MenhirParser.Interface.parse_program(text)) {
+  | Some({ toks, trailing_gap, for_menhir }) =>
+    switch (MenhirParser.Interface.parse_lexed_program(for_menhir)) {
     | exception e =>
       note("menhir: " ++ Exn.to_string(e));
       None;
@@ -585,19 +605,13 @@ let attempt =
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
       | seg =>
-        switch (
-          weave(~materialize, ~loading, ~collect_refractors, tokens, seg)
-        ) {
+        switch (weave(~materialize, ~loading, ~collect_refractors, toks, seg)) {
         | exception _ => None
         | (woven, refractors) =>
-          let (woven, refractors) =
-            loading
-              ? ProbeTerms.open_groups(~root=Exp, woven, refractors)
-              : (woven, refractors);
           Some({
             segment: woven @ gap_pieces(trailing_gap),
             refractors,
-          });
+          })
         }
       };
     }

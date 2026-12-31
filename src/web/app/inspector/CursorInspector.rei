@@ -2,24 +2,23 @@
    class, type and any error. Each sort-specific view renders that
    description for a given info on its own. */
 
-let exp_view:
+/* One type in an inspector message, without the surrounding prose. */
+let view_type:
   (
     ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.exp
+    ~ctx: Language.Ctx.t,
+    ~together: list(Language.Typ.t)=?,
+    ~of_constructor: bool=?,
+    Language.Typ.t
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let exp_view:
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.exp) =>
+  Virtual_dom.Vdom.Node.t;
+
 let pat_view:
-  (
-    ~globals: Globals.t,
-    ~show_type_colon: bool=?,
-    Language.Cls.t,
-    Language.Message.t,
-    Language.Info.pat
-  ) =>
+  (~globals: Globals.t, ~show_type_colon: bool=?, Language.Info.pat) =>
   Virtual_dom.Vdom.Node.t;
 
 let typ_view:
@@ -31,8 +30,15 @@ let tpat_view:
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
     ~marks: list(Language.Mark.t),
-    ~message: option(Language.Message.t),
-    ~warnings: list(Language.Warning.list_item)
+    ~message: option(Language.Message.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
+let warning_view:
+  (
+    ~globals: Globals.t,
+    ~in_sidebar: bool,
+    list(Language.Warning.list_item)
   ) =>
   Virtual_dom.Vdom.Node.t;
 

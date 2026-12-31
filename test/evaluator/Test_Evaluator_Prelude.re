@@ -128,9 +128,8 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
+/* The ids of the expressions and patterns in `term`. Inserted terms
+   have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =
@@ -192,7 +191,8 @@ let value_comparison = (): value_comparison => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {
       | Environment.Empty => env
-      | E({ id, _ }) =>
+      | E({ id, _ })
+      | Fact({ id, _ }) =>
         Exp.free_vars(body)
         |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
         |> List.map(~f=x => {
@@ -463,6 +463,22 @@ let step_limited =
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
+/* A reproducible path through the steps offered by the editor.
+   Count how often it takes an alternative to the first step. */
+let choose_step = (seed, others) => {
+  let state = Stdlib.Random.State.make([|seed|]);
+  steps =>
+    if (List.is_empty(steps)) {
+      None;
+    } else {
+      let n = Stdlib.Random.State.int(state, List.length(steps));
+      if (n > 0) {
+        incr(others);
+      };
+      List.nth(steps, n);
+    };
+};
+
 /* `choose` takes one of the steps that are offered. */
 let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =

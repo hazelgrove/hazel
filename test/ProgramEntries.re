@@ -10,7 +10,7 @@ open Util;
    - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
      the probes inside it capture, and
-   - its probe targets have at least the probes inside it.
+   - its probe targets include all the probes that evaluation can visit.
 
    A rule that breaks this gives a stale result after some edit. It must say
    what it puts there (Statics.in_program). */
@@ -74,25 +74,20 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     run := outside;
     t;
   };
-  /* Gives the expression back with a read of each name that a probe in it
-     captures, so that free_vars counts those too, but for the ones bound
-     between. */
+  /* A parent needs only the free names of a child, including what its
+     probes capture. Give it a read of each, so Exp.free_vars still handles
+     all binding forms without walking the whole subtree at each ancestor. */
   let f_run = (continue, e: Exp.t): Exp.t => {
     let id = Exp.rep_id(e);
-    let (probes, with_captures) = within(id, () => continue(e));
-    let with_captures =
+    let (probes, child_reads) = within(id, () => continue(e));
+    let free = Exp.free_vars(child_reads);
+    let reads =
       Id.Map.mem(probe_ids, id)
-        ? Exp.fresh(
-            Tuple(
-              [with_captures]
-              @ List.map(
-                  Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
-                  Exp.fresh(Var(b.name))
-                )
-              |> List.map(~f=e => Grammar.Unlabeled(e)),
-            ),
-          )
-        : with_captures;
+        ? free
+          @ List.map(Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
+              b.name
+            )
+        : free;
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
     | Some({ program_term, co_ctx, probe_targets }) =>
@@ -104,7 +99,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         );
       };
       let missing =
-        Exp.free_vars(with_captures)
+        reads
         /* These two stand for any term in the pattern of a filter. */
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
@@ -130,7 +125,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         );
       };
     };
-    with_captures;
+    TempGrammar.Exp.(tuple(List.map(reads, ~f=x => var(x))));
   };
   let f_exp = (continue, e) =>
     run^ ? f_run(continue, e) : Exp.fresh(EmptyHole);
@@ -147,6 +142,10 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_pat,
       ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
       ~f_label=not_run,
+      /* A fact name is never evaluated or matched. Even a pattern kept
+         inside an unfinished name cannot sample anything. The statement
+         and body are separate children, both walked as usual. */
+      ~f_hyp=(_, name) => name,
       elab,
     ),
   );

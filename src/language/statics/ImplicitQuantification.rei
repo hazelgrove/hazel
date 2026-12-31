@@ -183,6 +183,10 @@ let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
 
+/* Remove just the inserted wrappers at the head, for a bounded display
+   that need not visit the whole value. */
+let strip_exp_head: Exp.t => Exp.t;
+
 /* The whole message where [e], of type [syn], does not fit the expected type
    [ana], if the reason is that [e] is a polymorphic value that would fit if it
    were applied to types: its type, and after that what it needs, as a

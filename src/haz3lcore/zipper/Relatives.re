@@ -77,7 +77,7 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   ancestors,
 };
 
-let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
+let regrout = (~grout_id=?, d: Direction.t, { siblings, ancestors }: t): t => {
   /* Direction is side of grout caret will end up on */
 
   let ancestors = Ancestors.regrout(ancestors);
@@ -119,10 +119,10 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
           // no fitting grout present: mint one on the caret's side
           switch (d) {
           | Left =>
-            let trim = add_grout(s_r, strip_grout(trim_r));
+            let trim = add_grout(~id=?grout_id, s_r, strip_grout(trim_r));
             (ws(trim_l), to_seg(trim));
           | Right =>
-            let trim = add_grout(s_l, strip_grout(trim_l));
+            let trim = add_grout(~id=?grout_id, s_l, strip_grout(trim_l));
             (to_seg(trim), ws(trim_r));
           }
         };

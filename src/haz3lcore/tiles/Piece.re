@@ -176,9 +176,10 @@ let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
   grout(Grout.mk(~id, shape));
 
-let mk_tile = (~id=Id.mk(), (form, sort): (Form.t, Sort.t), children): t =>
+let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
+    ((form, sort), children) =>
   Tile({
-    id,
+    id: Id.mk(),
     form,
     sort,
     shards: List.mapi(~f=(i, _) => i, Form.label_of(form)),
