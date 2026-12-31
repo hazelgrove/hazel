@@ -191,7 +191,7 @@
 
 (rule
  (alias test-quick)
- (targets junit_tests_small_quick.xml)
+ (targets junit_tests_small_quick.xml junit_tests_small_quick.times)
  (deps
   %{bin:node}
   (env_var NODE_OPTIONS)
@@ -208,7 +208,7 @@
  (action
   (setenv
    HAZEL_JUNIT_PATH
-   %{targets}
+   junit_tests_small_quick.xml
    (setenv
     QCHECK_SEED
     %{env:QCHECK_SEED=42}
