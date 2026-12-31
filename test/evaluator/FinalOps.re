@@ -220,7 +220,7 @@ and common = values =>
    arguments at the same position together. In a list the position is
    shared by every element, including occurrences of a tag at different
    indices. Only the data of that tag are compared here. */
-let evidence_agrees = (a, b) => {
+let rec evidence_agrees = (~payload=false, values) => {
   let payloads = Hashtbl.Poly.create();
   let rec collect = (path, v: Exp.t) =>
     switch (v.term) {
@@ -243,8 +243,8 @@ let evidence_agrees = (a, b) => {
       true;
     | Ap(_, { term: Constructor(c, _), _ }, arg) =>
       let key = [`Tag(c), ...path];
-      let has_evidence = collect(key, arg);
-      Hashtbl.add_multi(payloads, ~key, ~data=(has_evidence, arg));
+      /* Wait until we know whether this tag has a peer. */
+      Hashtbl.add_multi(payloads, ~key, ~data=arg);
       true;
     | Constructor(_) => true
     | Invalid(_)
@@ -288,13 +288,13 @@ let evidence_agrees = (a, b) => {
     | Asc(_)
     | ModuleExp(_) => false
     };
-  ignore(collect([], a));
-  ignore(collect([], b));
-  Hashtbl.for_all(payloads, ~f=args =>
-    !List.exists(args, ~f=fst)
-    || List.length(args) == 1
-    || Option.is_some(common(List.map(args, ~f=snd)))
-  );
+  let evidence = List.map(values, ~f=collect([]));
+  payload
+  && !List.exists(evidence, ~f=Fn.id)
+  || Option.is_some(common(values))
+  && Hashtbl.for_all(payloads, ~f=args =>
+       List.length(args) == 1 || evidence_agrees(~payload=true, args)
+     );
 };
 
 /* A constructor's declared payload can be ?. Only the data actually
@@ -358,10 +358,7 @@ let rec observable = (a: Exp.t, b: Exp.t) => {
   };
 };
 
-let comparable = (a, b) =>
-  Option.is_some(common([a, b]))
-  && evidence_agrees(a, b)
-  && observable(a, b);
+let comparable = (a, b) => evidence_agrees([a, b]) && observable(a, b);
 
 type demand =
   | Ready

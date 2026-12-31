@@ -1010,11 +1010,17 @@ let nested_fields = rs => {
       );
     } else {
       let list = below(2, rs) == 0;
+      let labeled = below(2, rs) == 0;
       let wrap = (x, extra) =>
         list ? "[" ++ x ++ "]" : "(" ++ x ++ ", " ++ extra ++ ")";
+      let extra = labeled ? "side=true" : "true";
       inside(
         depth - 1,
-        (wrap(value, "true"), wrap(ty, "Bool"), wrap(expected, "true")),
+        (
+          wrap(value, extra),
+          wrap(ty, labeled ? "?" : "Bool"),
+          wrap(expected, extra),
+        ),
       );
     };
   inside(
@@ -1023,6 +1029,21 @@ let nested_fields = rs => {
       ? ("(a=1,b=true)", "(b=Bool,a=Int)", "(b=true,a=1)")
       : ("1", "(x=Int)", "(x=1)"),
   );
+};
+
+/* Hiding a literal's type cannot change whether its list compares with []. */
+let hidden_element = ((value, ty)) => {
+  let compare = x =>
+    compares(
+      ~equal=false,
+      Printf.sprintf(
+        "let x : ? = %s in ([%s] : ?) == (%s : ?)",
+        value,
+        x,
+        empty(ty),
+      ),
+    );
+  Bool.equal(compare(value), compare("x"));
 };
 
 /* What the laws are tried on */
@@ -1064,6 +1085,8 @@ let tests = (
   List.map(
     ~f=cast_result,
     [
+      ("[(a=1,(b=2))]", "([(a=1,2)] : ?) : [(?,(b=Int))]"),
+      ("[true] == []", "let x : ? = true in ([x] : ?) == (([] : [Int]) : ?)"),
       ("[] : [(Bool, ?)]", "(([]:[(Int,{})]):?):[(?,{?})]:[(Bool,?)]"),
       ("[] == []", "let x:[(?,{?})]=[]:[(Int,?)] in x==([]:[(Bool,?)]:?)"),
       ("[((b=2,a=1),3)]", "([((a=1,b=2),3)]:?):[((b=Int,a=Int),Int)]"),
@@ -1078,6 +1101,68 @@ let tests = (
     ],
   )
   @ [
+    Alcotest.test_case(
+      "Only repeated tags contribute payload evidence",
+      `Quick,
+      () => {
+        let value = e =>
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            "type S = + A(?) + B(?) in " ++ e,
+          );
+        let a = value("A([A([] : [Int]), A([] : [Bool])])");
+        let b = value("B(0)");
+        Alcotest.(
+          check(bool, "unmatched tag", true, FinalOps.comparable(a, b))
+        );
+        Alcotest.(
+          check(bool, "matched tag", false, FinalOps.comparable(a, a))
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Shared subtrees need one payload check per level",
+      `Quick,
+      () => {
+        let depth = 6;
+        let prefix = "type T = + Leaf + Node(T,T) in let x = Leaf in ";
+        /* Evaluator.finish gives every occurrence a fresh id. Build
+           the shared value from one evaluated node before counting. */
+        let tree =
+          switch (
+            Test_Evaluator_Prelude.parse_and_evaluate(prefix ++ "Node(x,x)").
+              term
+          ) {
+          | Ap(dir, node, { term: Tuple([entry, _]), _ }) =>
+            let rec grow = (n, x) =>
+              n == 0
+                ? x
+                : grow(
+                    n - 1,
+                    IdTagged.FreshGrammar.Exp.(ap(dir, node, tuple([x, x]))),
+                  );
+            grow(depth, TupleEntry.value(entry));
+          /* Only the applied binary constructor supplies the template. */
+          | _ => Alcotest.fail("expected a Node with two leaves")
+          };
+        let calls = ref(0);
+        Alcotest.(
+          check(
+            bool,
+            "comparable",
+            true,
+            DHExp.ty_comparable(~on_payload=() => incr(calls), tree, tree),
+          )
+        );
+        Alcotest.(check(int, "payload groups", depth, calls^));
+        let src =
+          prefix
+          ++ String.concat(List.init(16, ~f=_ => "let x = Node(x,x) in "))
+          ++ "[x,x] == [x]";
+        Alcotest.(
+          check(bool, "different lengths", true, compares(~equal=false, src))
+        );
+      },
+    ),
     Alcotest.test_case(
       "List casts keep evidence through holes",
       `Quick,
@@ -1308,6 +1393,16 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         "casts move and add fields inside lists and pairs",
         two_programs(nested_fields),
         gives_the_same(~same=Exp.fast_equal),
+      ),
+      law(
+        ~quick=5,
+        ~count=100,
+        "hiding an element preserves comparability",
+        QCheck.pair(
+          source(rs => snd(literal(random_ty(rs)))),
+          element_type,
+        ),
+        hidden_element,
       ),
       law(
         ~quick=6,

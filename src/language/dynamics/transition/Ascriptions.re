@@ -985,24 +985,8 @@ let same_cast = (a, b) =>
   || Typ.fast_equal(a, b)
   && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
 
-/* Stored fields and value fields must undergo the same permutation. */
 let arrange_fields = (~entry, fields, entries) =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(entries, ~f=entry),
-      List.map(fields, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => Some(entries)
-  | MayFit(_) => None
-  | Misfit =>
-    TupleEntry.in_order_of_names(
-      ~place=Typ.label_claim,
-      ~entry,
-      fields,
-      entries,
-    )
-  };
+  TupleEntry.cast_order(~place=Typ.label_claim, ~entry, fields, entries);
 
 /* A record cast can move fields or wrap an element in a field.
    Refine the old constraints at their new positions. With no values
@@ -1056,16 +1040,41 @@ let rec list_element_type = (ds, from, ty) => {
               ds,
             );
           let* columns = List.transpose(rows);
-          let+ types =
-            List.map3_exn(columns, ordered, fields, ~f=(column, old, field) =>
-              list_element_type(
-                List.map(column, ~f=TupleEntry.value),
-                TupleEntry.value(old),
-                TupleEntry.value(field),
-              )
+          /* Combine labels before replacing the types. An open slot
+             may take the other entry's name in either direction. */
+          let+ entries =
+            List.map3_exn(
+              columns,
+              ordered,
+              fields,
+              ~f=(column, old, field) => {
+                let* slot =
+                  switch (
+                    TupleEntry.line_up(
+                      Typ.label_claim(old),
+                      Typ.label_claim(field),
+                    )
+                  ) {
+                  | Agree(slot) => Some(slot)
+                  | Differ
+                  | NotKnownYet(_) => None
+                  };
+                let+ ty =
+                  list_element_type(
+                    List.map(column, ~f=TupleEntry.value),
+                    TupleEntry.value(old),
+                    TupleEntry.value(field),
+                  );
+                TupleEntry.(
+                  with_slot(slot, ty)
+                  |> close_type_if(
+                       type_is_closed(old) || type_is_closed(field),
+                     )
+                );
+              },
             )
             |> Option.all;
-          Typ.temp(Prod(TupleEntry.with_values(fields, types)));
+          Typ.temp(Prod(entries));
         };
       /* Only lists and products distribute a shape change over their
          parts. Every other head still needs the original refinement. */

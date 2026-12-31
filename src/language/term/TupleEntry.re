@@ -574,6 +574,15 @@ let in_order_of_names =
   };
 };
 
+let cast_order = (~place, ~entry, places, entries) =>
+  switch (
+    line_up_all(List.map(places, ~f=place), List.map(entries, ~f=entry))
+  ) {
+  | Fit(_) => Some(entries)
+  | MayFit(_) => None
+  | Misfit => in_order_of_names(~place, ~entry, places, entries)
+  };
+
 let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
   switch (line_up(value_claim(e1), value_claim(e2))) {
   | Agree(_) => Some(true)
