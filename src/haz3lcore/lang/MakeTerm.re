@@ -573,7 +573,8 @@ let split_items = (flatten, body) => {
           t.form == Compound(CellEnd)
         ) =>
     ids := [id, ...ids^]
-  | _ => ()
+  | None
+  | Some(_) => ()
   };
   List.iter(ids^, ~f=id =>
     if (Id.Set.mem(gaps^, id)) {
