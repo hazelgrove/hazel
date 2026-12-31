@@ -212,35 +212,26 @@ let rec has_constructor = (v: value): bool =>
   | Int(_)
   | Bool(_) => false
   };
-let rec has_tuple = (v: value): bool =>
-  switch (v) {
-  | Tuple(_) => true
-  | List(vs) => List.exists(vs, ~f=has_tuple)
-  | Constructor(_, Some(v))
-  | Fun(_, v) => has_tuple(v)
-  | Constructor(_, None)
-  | Int(_)
-  | Bool(_) => false
-  };
-let rec has_label = (ty: typ): bool =>
-  switch (ty) {
-  | Tuple(entries)
-      when
-        List.exists(entries, ~f=((label, _)) =>
-          !Poly.equal(label, Unwritten)
-        ) =>
-    true
-  /* Any other has one, if a part of it has. */
-  | _ => List.exists(parts(ty), ~f=has_label)
-  };
 /* Whether a value can be written where nothing says its type. A constructor
-   would there be of the type declared last: one in another, or a tuple in it
-   that takes that type's labels, would not be the same value. */
+   would there be of the type declared last: one in another, or a payload that needs
+   lifting or relabeling to fit that declaration, can change the value. */
 let stands_alone = (defs: list(def), v: value): bool =>
   switch (v) {
-  | Constructor(_, Some(v)) =>
-    !has_constructor(v)
-    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
+  | Constructor(c, Some(payload)) =>
+    !has_constructor(payload)
+    && List.for_alli(
+         defs,
+         ~f=(i, { arity, _ }) => {
+           let ty = Use(i, List.init(arity, ~f=_ => Hole));
+           switch (unroll(defs, ty)) {
+           | Sum(entries)
+           | Open(entries)
+               when List.Assoc.mem(entries, c, ~equal=String.equal) =>
+             fits(~defs, v, ty)
+           | _ => true
+           };
+         },
+       )
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -695,5 +686,38 @@ let tests = (
     fun
     | None => QCheck.assume_fail()
     | Some(p) => holds(p),
-  ),
+  )
+  @ [
+    Alcotest.test_case(
+      "The same constructor written beside its value after shadowing",
+      `Quick,
+      () => {
+        let ty = Use(0, [Int]);
+        let p = {
+          defs: [
+            {
+              arity: 1,
+              body: Sum([("N", None), ("D", Some(Hole))]),
+            },
+            {
+              arity: 1,
+              body:
+                Sum([
+                  ("N", None),
+                  ("D", Some(Tuple([(Name("x"), Param(0))]))),
+                ]),
+            },
+          ],
+          start: ty,
+          value: Constructor("D", Some(Bool(false))),
+          steps: [
+            Beside_in_list(ty),
+            Beside_in_branch(ty),
+            Through_hole(Hole),
+          ],
+        };
+        Alcotest.(check(bool))(print_program(p), true, holds(p));
+      },
+    ),
+  ],
 );
