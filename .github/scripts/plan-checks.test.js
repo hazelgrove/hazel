@@ -419,11 +419,11 @@ for (const file of ['ci.yml', 'deploy.yml']) {
   });
 }
 
-async function dispatch(ref, repo, calls, failCI = false) {
+async function dispatch(ref, repo, calls, failCI = false, current = {}) {
   const context = {
     repo: { owner: 'o', repo: 'r' },
     ref: 'refs/pull/12/merge',
-    payload: { pull_request: { head: { ref, repo, sha: 'head1' } } },
+    payload: { pull_request: { number: 12, head: { ref, repo, sha: 'head1' } } },
   };
   const actions = {
     createWorkflowDispatch: async (params) => {
@@ -431,7 +431,13 @@ async function dispatch(ref, repo, calls, failCI = false) {
       if (failCI && params.workflow_id === 'ci.yml') throw new Error('CI unavailable');
     },
   };
-  await dispatchWorkingBranch({ context, github: { rest: { actions } } });
+  const pulls = {
+    get: async (params) => {
+      assert.deepEqual(params, { owner: 'o', repo: 'r', pull_number: 12 });
+      return { data: { state: 'open', ...context.payload.pull_request, ...current } };
+    },
+  };
+  await dispatchWorkingBranch({ context, github: { rest: { actions, pulls } } });
 }
 
 const local = { full_name: 'o/r' };
@@ -461,4 +467,16 @@ test('a rejected CI dispatch fails the job but still tries the preview', async (
   const calls = [];
   await assert.rejects(dispatch('finish/a', local, calls, true), /CI unavailable/);
   assert.equal(calls[1].workflow_id, 'deploy.yml');
+});
+
+test('a delayed PR event cannot dispatch a closed or superseded head', async () => {
+  const calls = [];
+  for (const current of [
+    { state: 'closed' },
+    { head: { ref: 'finish/a', sha: 'head2' } },
+    { head: { ref: 'finish/b', sha: 'head1' } },
+  ]) {
+    await dispatch('finish/a', local, calls, false, current);
+  }
+  assert.deepEqual(calls, []);
 });

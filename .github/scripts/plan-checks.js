@@ -51,9 +51,13 @@ function isWorkingBranch(ref) {
 // the branch tip, and Deploy publishes under that name. Try both even if
 // one dispatch fails, then let github-script report the failure.
 async function dispatchWorkingBranch({ github, context }) {
-  const { head } = context.payload.pull_request;
+  const { head, number } = context.payload.pull_request;
   const { owner, repo } = context.repo;
   if (head.repo?.full_name !== `${owner}/${repo}` || !isWorkingBranch(head.ref)) return;
+  // A queued or retried event may now point at a reused branch name.
+  // A newer head gets its own synchronize event.
+  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (pr.state !== 'open' || pr.head.ref !== head.ref || pr.head.sha !== head.sha) return;
   const results = await Promise.allSettled(['ci.yml', 'deploy.yml'].map((workflow_id) =>
     github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref: head.ref })
   ));
