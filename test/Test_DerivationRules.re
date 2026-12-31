@@ -293,6 +293,132 @@ let grade = failures =>
     : Option.is_some(RuleVerify.all_partial_correct(failures))
         ? `Partial : `Wrong;
 
+/* Each branch gets exactly its own assumptions, even when its context
+   already contains the binding the rule requires. */
+let test_exact_extensions = () => {
+  let accepted = ref([]);
+  let check_step = (rule, conclusion, fixed, branches) => {
+    let conclusion = jdmt(conclusion);
+    let fixed = List.map(fixed, ~f=jdmt);
+    let step = branches => accepts(rule, (conclusion, fixed @ branches));
+    let bodies = List.map(branches, ~f=jdmt);
+    check(bool, Rule.show(rule), true, step(bodies));
+    List.iteri(
+      branches,
+      ~f=(i, body) => {
+        let extra = rule == Or_E ? "D" : "(z : Bool)";
+        let changed = jdmt(extra ++ " :: " ++ body);
+        let prems = List.mapi(bodies, ~f=(j, p) => i == j ? changed : p);
+        if (step(prems)) {
+          accepted := [Rule.show(rule) ++ " in " ++ body, ...accepted^];
+        };
+      },
+    );
+  };
+  let binding = (rule, pat, def, result, validity) =>
+    check_step(
+      rule,
+      "|- (let " ++ pat ++ " = 1 in x) " ++ result ++ " Num",
+      validity @ ["|- 1 " ++ def ++ " Num"],
+      ["[x : Num] |- x " ++ result ++ " Num"],
+    );
+  binding(T_Let, "x", ":", ":", []);
+  binding(S_Let, "x", "=>", "=>", []);
+  binding(A_Let, "x", "=>", "<=", []);
+  binding(T_LetAnn, "x : Num", ":", ":", []);
+  binding(T_LetAnn_TV, "x : Num", ":", ":", ["|- valid Num end"]);
+  binding(S_LetAnn, "x : Num", "<=", "=>", []);
+  binding(A_LetAnn, "x : Num", "<=", "<=", []);
+  let pair = (rule, def, result, matched) =>
+    check_step(
+      rule,
+      "|- (let (x, y) = p in x) " ++ result ++ " Num",
+      ["|- p " ++ def ++ " Num * Bool", ...matched],
+      ["[(x : Num), (y : Bool)] |- x " ++ result ++ " Num"],
+    );
+  let prod = ["matched_prod Num * Bool with Num * Bool"];
+  pair(T_LetPair, ":", ":", []);
+  pair(S_LetPair, "=>", "=>", []);
+  pair(A_LetPair, "=>", "<=", []);
+  pair(S_LetPair_GT, "=>", "=>", prod);
+  pair(A_LetPair_GT, "=>", "<=", prod);
+  let cases = (rule, scrutinee, result, matched) =>
+    check_step(
+      rule,
+      "|- case s | L(x) => p | R(y) => q end " ++ result ++ " Num",
+      ["|- s " ++ scrutinee ++ " Num + Bool", ...matched],
+      [
+        "[x : Num] |- p " ++ result ++ " Num",
+        "[y : Bool] |- q " ++ result ++ " Num",
+      ],
+    );
+  let sum = ["matched_sum Num + Bool with Num + Bool"];
+  cases(T_Case, ":", ":", []);
+  cases(S_Case, "=>", "=>", []);
+  cases(A_Case, "=>", "<=", []);
+  cases(S_Case_GT, "=>", "=>", sum);
+  cases(A_Case_GT, "=>", "<=", sum);
+  check_step(Or_E, "|- C", ["|- A \\/ B"], ["[A] |- C", "[B] |- C"]);
+  check(list(string), "extra assumptions accepted", [], accepted^);
+};
+
+let test_known_context = () => {
+  let check_body = (name, body, expected) => {
+    let concl =
+      parse_jdmt(~holes=true, "[a : ] |- (let x : Num = 1 in x) : Num");
+    let prems = [jdmt("[a : Num] |- 1 : Num"), body];
+    let result =
+      RuleVerify.verify(RuleSpec.of_spec(T_LetAnn), (concl, prems));
+    check(bool, name, true, grade(result) == expected);
+  };
+  check_body(
+    "a cannot become b",
+    jdmt("[(b : Num), (x : Num)] |- x : Num"),
+    `Wrong,
+  );
+  check_body(
+    "the definition supplies Num",
+    jdmt("[(a : Num), (x : Num)] |- x : Num"),
+    `Partial,
+  );
+  check_body(
+    "a second blank cannot hide b",
+    parse_jdmt(~holes=true, "[(b : Num), (x : )] |- x : Num"),
+    `Wrong,
+  );
+  /* The same issue arises when the repeated variable is a type. */
+  let concl = parse_jdmt(~holes=true, "|- (let (x : ) = 1 in x) : Num");
+  let prems = [jdmt("|- 1 : Num"), jdmt("[x : Bool] |- x : Num")];
+  let result =
+    RuleVerify.verify(RuleSpec.of_spec(T_LetAnn), (concl, prems));
+  check(
+    bool,
+    "the definition fixes the annotation",
+    true,
+    grade(result) == `Wrong,
+  );
+};
+
+let test_incomplete_extension = () => {
+  let concl = jdmt("|- (fun x -> x) : (Num -> Num)");
+  let step = body =>
+    grade(RuleVerify.verify(RuleSpec.of_spec(T_Fun), (concl, [body])));
+  let blank = parse_jdmt(~holes=true);
+  check(
+    bool,
+    "fill x's type",
+    true,
+    step(blank("[x : ] |- x : Num")) == `Partial,
+  );
+  check(bool, "filled", true, step(jdmt("[x : Num] |- x : Num")) == `Full);
+  check(
+    bool,
+    "wrong variable",
+    true,
+    step(blank("[y : ] |- x : Num")) == `Wrong,
+  );
+};
+
 let test_missing_binder = () => {
   let argument = jdmt("|- 1 : Num");
   let step = (concl, prem) =>
@@ -901,6 +1027,21 @@ let tests = (
       "parenthesized binders and variables",
       `Quick,
       test_parentheses,
+    ),
+    test_case(
+      "known context constrains the body",
+      `Quick,
+      test_known_context,
+    ),
+    test_case(
+      "a blank in an extended context",
+      `Quick,
+      test_incomplete_extension,
+    ),
+    test_case(
+      "each body has exactly its extended context",
+      `Slow,
+      test_exact_extensions,
     ),
   ]
   @ substitution_law

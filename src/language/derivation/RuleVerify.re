@@ -29,9 +29,8 @@ let show_linked = ((spec, syntax): specced): string =>
     syntax |> Drv.Any.rep_id |> Id.to_string,
   );
 
-/* A [map] binds spec-side variable names (e.g. "gamma", "a") to the
-   [specced] pair they were first matched against. Subsequent occurrences of
-   the same name must match equal syntax or verification fails. */
+/* Side conditions read the first complete match for each variable,
+   or an incomplete match if there is no complete one. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type map = [@opaque] String.Map.t(specced);
 
@@ -98,22 +97,20 @@ let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
   fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
 };
 
+let agree_ctx = (~skip_hole) => skip_hole ? fillable_ctx : Drv.Exp.eq_ctx;
+
 /* Whether two occurrences of a spec-side variable matched the same thing. */
 let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
   switch (syntax, syntax') {
   | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
-    skip_hole ? fillable_ctx(ctx, ctx') : Drv.Exp.eq_ctx(ctx, ctx')
+    agree_ctx(~skip_hole, ctx, ctx')
   | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
     Drv.Any.eq(syntax, syntax', ~skip_hole)
   };
 
-/* A blank in the conclusion can fit two incompatible premises. Keep each
-   incomplete context until a complete one fixes the set for the whole step. */
-let incomplete_context = ((_, syntax)) =>
-  switch ((syntax: Drv.Any.t)) {
-  | Exp({ term: Ctx(_) | Hole(_), _ }) => DrvTerm.Any.contains_hole(syntax)
-  | _ => false
-  };
+/* A blank can fit incompatible premises. Keep each incomplete match
+   until a complete occurrence fixes the variable for the whole step. */
+let incomplete = ((_, syntax)) => DrvTerm.Any.contains_hole(syntax);
 
 type matches = String.Map.t(list(specced));
 
@@ -144,8 +141,8 @@ let rec go_spec
       );
     let map =
       switch (previous) {
-      | [first, ..._] when !incomplete_context(first) => map
-      | _ when incomplete_context(specced) =>
+      | [first, ..._] when !incomplete(first) => map
+      | _ when List.is_empty(previous) || incomplete(specced) =>
         Map.add_multi(map, ~key=s, ~data=specced)
       | _ => Map.set(map, ~key=s, ~data=[specced])
       };
@@ -304,7 +301,7 @@ let rec go_spec
 
 /* Evaluate a side-condition [test] against a binding [map] produced by
    [go_spec]. Returns [None] if the test passes, [Some(failure)] otherwise. */
-let go_test = (map: map, test: test): option(failure) => {
+let check_test = (~skip_hole, map: map, test: test): option(failure) => {
   exception Failure(failure);
   let lookup = s => Map.find(map, s) |> OptUtil.get_or_raise(Unreachable);
   let exp_of_specced: specced => Drv.Exp.t =
@@ -480,7 +477,7 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotLt(a, b) => Bigint.(go(a) >= go(b))
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
+    | EqCtx(a, b) => agree_ctx(~skip_hole, go(a), go(b))
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))
@@ -489,6 +486,8 @@ let go_test = (map: map, test: test): option(failure) => {
   | Failure(failure) => Some(failure)
   };
 };
+
+let go_test = check_test(~skip_hole=false);
 
 type res = list(failure);
 
@@ -505,6 +504,15 @@ let partial_correct_specced: failure => option(specced) =
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None
+  | FailTest(map, { term: EqCtx(_), _ } as test) =>
+    /* Keep the actual hole for the editor, even when it occurs in an
+       input to the computed context rather than in the body context. */
+    RuleFormula.get_symbols(test)
+    |> List.map(~f=Map.find_exn(map))
+    |> List.find(~f=incomplete)
+    |> Option.filter(~f=_ =>
+         Option.is_none(check_test(~skip_hole=true, map, test))
+       )
   | Mismatch(_, _)
   | FailTest(_, _) => None;
 
@@ -530,20 +538,32 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       (String.Map.empty, []),
     );
   let (m, n) = (List.length(prems), List.length(prems_syntax));
-  /* If the premise count doesn't match, or we already found match errors,
-     skip the side-condition tests — they'd only produce noisy failures. */
-  let res = res @ (m != n ? [Mismatch(m, n)] : []);
-
-  let go_tests: (map, list(failure), list(test)) => list(failure) =
-      (map, init, tests) =>
-    List.fold_left(tests, ~init, ~f=(res, test) =>
-      switch (go_test(map, test)) {
-      | None => res
-      | Some(failure) => [failure, ...res]
-      }
-    );
-  List.is_empty(res) && !List.is_empty(tests)
-    ? go_tests(Map.map(matches, ~f=List.hd_exn), res, tests) : res;
+  if (m != n) {
+    res @ [Mismatch(m, n)];
+  } else if (List.is_empty(tests)
+             || !List.is_empty(res)
+             && Option.is_none(all_partial_correct(res))) {
+    res;
+  } else {
+    let map = Map.map(matches, ~f=List.hd_exn);
+    /* A partial match need not block a side condition. Missing syntax can
+       leave symbols unbound, and only EqCtx can compare incomplete inputs. */
+    let ready = (test: test) =>
+      List.is_empty(res)
+      || List.for_all(RuleFormula.get_symbols(test), ~f=s =>
+           Option.exists(Map.find(map, s), ~f=matched =>
+             switch (test.term) {
+             | EqCtx(_) => true
+             | _ => !incomplete(matched)
+             }
+           )
+         );
+    let failures =
+      List.filter_map(tests, ~f=test =>
+        ready(test) ? go_test(map, test) : None
+      );
+    res @ List.rev(failures);
+  };
 };
 
 /* Debug helper: print every rule's spec (premises, conclusion, test count)
