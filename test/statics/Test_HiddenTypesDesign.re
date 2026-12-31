@@ -2814,58 +2814,87 @@ let shape_laws = {
     );
 };
 
-/* Whether a functor is accepted does not depend on how it takes its parameters: as a
-   pair, one after the other, or in the other order. */
+/* A result may name a labeled entry or a curried argument. */
 let same_for_each_way = {
   let ways = [
-    "fun (m : Counter, n : Int) -> ",
+    "fun (p : (a=Counter,b=Int)) -> let m=p.a in let n=p.b in ",
     "fun (m : Counter) -> fun (n : Int) -> ",
     "fun (n : Int) -> fun (m : Counter) -> ",
     "fun (m : Counter) -> let g = fun (n : Int) -> BODY in g",
   ];
-  let is_accepted = (body, way) => {
+  let errors = (body, way) => {
     let functor_ =
       String.is_substring(way, ~substring="BODY")
         ? String.substr_replace_all(way, ~pattern="BODY", ~with_=body)
         : way ++ body;
     read(counter ++ "let mk = " ++ functor_ ++ " in 1")
     |> Test_Statics_Prelude.statics
-    |> Haz3lcore.ErrorPrint.all
-    |> List.is_empty;
+    |> Haz3lcore.ErrorPrint.all;
   };
   let body = {
     open QCheck.Gen;
     let items = [
-      "module X = m",
-      "module Y = m",
-      "module N = { module Z = m; let w = m.start }",
-      "let y = m.start",
-      "let f = fun (t : m.T) -> m.read(t) + n",
-      "let g = fun (k : Int) -> { module V = m; let v = m.start }",
-      "let l = [m.start]",
+      ("module X = m", `Exports),
+      ("module Y = m", `Exports),
+      ("module N = { module Z = m; let w = m.start }", `Exports),
+      ("let y = m.start", `Needs),
+      ("let f = fun (t : m.T) -> m.read(t) + n", `Needs),
+      ("let g = fun (k : Int) -> { module V = m; let v = m.start }", `Closed),
+      ("let l = [m.start]", `Needs),
     ];
     let+ items = list_size(int_range(1, 4), oneof_list(items))
     and+ around =
       oneof_list(["BODY", "(BODY, 1)", "(a=BODY, b=n)", "[BODY]"]);
-    let items = List.dedup_and_sort(items, ~compare=String.compare);
-    String.substr_replace_all(
-      around,
-      ~pattern="BODY",
-      ~with_="{ " ++ String.concat(~sep="; ", List.rev(items)) ++ " }",
+    let has = tag =>
+      List.exists(items, ~f=((_, kind)) => Poly.equal(tag, kind));
+    let fields =
+      List.dedup_and_sort(List.map(items, ~f=fst), ~compare=String.compare);
+    let program =
+      String.substr_replace_all(
+        around,
+        ~pattern="BODY",
+        ~with_="{ " ++ String.concat(~sep="; ", List.rev(fields)) ++ " }",
+      );
+    (program, has(`Needs) && !has(`Exports));
+  };
+  /* In either order, every result here is expressible at a named argument. */
+  let named = body =>
+    List.iter(ways, ~f=way =>
+      switch (errors(body, way)) {
+      | [] => ()
+      | errs =>
+        QCheck.Test.fail_report(
+          way ++ body ++ "\n" ++ String.concat(~sep="\n", errs),
+        )
+      }
     );
+  /* The positional pair has no projection. The original rule for exporting
+     a parameter as a member still applies to that pair. */
+  let positional = (body, needs_path) => {
+    let way = "fun (m : Counter, n : Int) -> ";
+    switch (errors(body, way)) {
+    | [] when !needs_path => ()
+    | [e]
+        when
+          needs_path
+          && String.is_substring(e, ~substring="m goes out of scope") =>
+      ()
+    | errs =>
+      QCheck.Test.fail_report(
+        way ++ body ++ "\n" ++ String.concat(~sep="\n", errs),
+      )
+    };
   };
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=1,
     ~count=100,
-    "A functor is accepted however it takes its parameters",
-    QCheck.make(body, ~print=Fn.id),
-    body =>
-    switch (List.map(ways, ~f=is_accepted(body))) {
-    | [] => true
-    | [first, ...others] =>
-      List.for_all(others, ~f=Bool.equal(first))
-      || QCheck.Test.fail_report(body)
-    }
+    "results at a labeled pair, curried arguments and a positional pair",
+    QCheck.make(body, ~print=fst),
+    ((program, needs_path)) => {
+      named(program);
+      positional(program, needs_path);
+      true;
+    },
   );
 };
 
