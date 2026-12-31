@@ -781,8 +781,9 @@ module Shortcut = {
         };
       switch (physical) {
       | Some(name) => bind(name)
-      | None => String.equal(raw, "Dead") ? None : bind(String.lowercase(raw))
-      }
+      | None =>
+        String.equal(raw, "Dead") ? None : bind(String.lowercase(raw))
+      };
     };
   };
 

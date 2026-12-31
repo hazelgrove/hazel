@@ -1040,10 +1040,20 @@ let recorded_literal_runs = (code, key) =>
       let (actions, ran) = page_actions();
       let data = Web.NinjaKeys.data(~overrides, actions);
       let press = press(~ctrl=true, ~shift=true);
-      List.iter(["Shift", "J"], ~f=other => {
-        dispatch(~prevented=false, ~overrides, ~event=press(other), send, data, other);
-        check(int, other ++ " runs nothing", 0, List.length(ran^));
-      });
+      List.iter(
+        ["Shift", "J"],
+        ~f=other => {
+          dispatch(
+            ~prevented=false,
+            ~overrides,
+            ~event=press(other),
+            send,
+            data,
+            other,
+          );
+          check(int, other ++ " runs nothing", 0, List.length(ran^));
+        },
+      );
       reaches_action(
         ~overrides,
         ~event=press(~code, key),
@@ -1246,9 +1256,15 @@ let tests = [
         `Quick,
         recorded_option_runs,
       ),
-      test_case("literal *", `Quick, () => recorded_literal_runs("Digit8", "*")),
-      test_case("literal +", `Quick, () => recorded_literal_runs("Equal", "+")),
-      test_case("literal comma", `Quick, () => recorded_literal_runs("Comma", ",")),
+      test_case("literal *", `Quick, () =>
+        recorded_literal_runs("Digit8", "*")
+      ),
+      test_case("literal +", `Quick, () =>
+        recorded_literal_runs("Equal", "+")
+      ),
+      test_case("literal comma", `Quick, () =>
+        recorded_literal_runs("Comma", ",")
+      ),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),

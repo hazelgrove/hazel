@@ -140,7 +140,10 @@ let with_mods = (mods, keys) => List.map(keys, ~f=key => mods ++ key);
 let arrows = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
 
 let debug_keys =
-  with_mods("shift+", ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]);
+  with_mods(
+    "shift+",
+    ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"],
+  );
 
 let editor_keys = (sys: Key.sys): list(string) =>
   arrows
