@@ -368,9 +368,10 @@ let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
   switch (term) {
   | Var(name) =>
     let* entry = Ctx.lookup_var(ctx, name);
-    switch (TyVar.site(entry.name), entry.typ.term) {
-    | (Some(Builtin), Arrow(_)) => Some(entry.typ)
-    | _ => None
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.is_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
     };
   | BuiltinFun(_) =>
     switch (syn_ty.term) {
