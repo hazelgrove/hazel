@@ -1215,50 +1215,48 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`.
-   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
-   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
-   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
-   that secondary and must still round-trip exactly. */
-let rec has_spaced_entry = (seg: Segment.t): bool => {
-  let is_sum_plus = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
+/* MakeTerm.parse_sum_term keeps the ids of a variant and its application
+   together, but has no slot for the gap between them. Only that gap may
+   disappear. An ordinary F (Int) in the same type still needs its space. */
+let variant_arguments = e => {
+  let pairs = ref([]);
+  let f_typ = (continue, ty: Typ.t) => {
+    switch (ty.term) {
+    | Sum(entries) =>
+      List.iter(entries, ~f=entry =>
+        switch (entry) {
+        | ConstructorMap.Variant(_, { ids: [name, ap, ..._], _ }, Some(_)) =>
+          pairs := [(name, ap), ...pairs^]
+        | Variant(_)
+        | BadEntry(_) => ()
+        }
+      )
+    | _ => ()
     };
-  let is_name_tile = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ children: [], shards: [0], _ } as t) =>
-      let tok = Tile.token(t, 0);
-      Token.is_ctr(tok) || Token.is_var(tok);
-    | Tile(_)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
-  let rec has_spaced_argument = (seg: Segment.t) =>
+    continue(ty);
+  };
+  ignore(Exp.map_term(~f_typ, e): Exp.t);
+  pairs^;
+};
+
+let without_variant_spaces = (e, seg) => {
+  let pairs = variant_arguments(e);
+  let rec close = (seg: Segment.t) =>
     switch (seg) {
-    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
-      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
-      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
-      | _ => has_spaced_argument(rest)
-      }
-    | [_, ...rest] => has_spaced_argument(rest)
-    | [] => false
+    | [Tile(name) as first, ...rest] =>
+      let (_, after) = Segment.split_space_run(rest);
+      switch (after) {
+      | [Tile(ap), ..._]
+          when List.mem(pairs, (name.id, ap.id), ~equal=Poly.equal) => [
+          first,
+          ...close(after),
+        ]
+      | _ => [first, ...close(rest)]
+      };
+    | [first, ...rest] => [first, ...close(rest)]
+    | [] => []
     };
-  List.exists(seg, ~f=is_sum_plus)
-  && has_spaced_argument(seg)
-  || List.exists(seg, ~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => false
-       }
-     );
+  Segment.map_deep(close, seg);
 };
 
 /* An `=` after an ascription that is not in parentheses takes all before it for
@@ -1331,7 +1329,19 @@ module Promise = {
      parentheses, spaces and line breaks. */
   let keeps_the_words = (seg: Segment.t, printed: Segment.t): bool => {
     let words = seg =>
-      String.filter(print_g(seg), ~f=c => !String.contains(" ()\n", c));
+      Test_CompletionScoreboard.tokens_with_ids(
+        ~include_comments_and_projectors=true,
+        seg,
+      )
+      |> List.filter_map(~f=((_, token)) =>
+           switch (token) {
+           | "("
+           | ")"
+           | "()" => None
+           | _ => Some(token)
+           }
+         )
+      |> String.concat;
     String.equal(words(seg), words(printed));
   };
 
@@ -1503,17 +1513,21 @@ let broken_promise =
   };
   let exactly = () => {
     let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
-    excused(Excused.spaced, has_spaced_entry(seg))
-      ? None
-      : first_broken(
-          exact,
-          [
-            (
-              "an exact print is the text",
-              () => Promise.exact_print_is_the_text(seg, exact),
-            ),
-          ],
-        );
+    let agrees = Promise.exact_print_is_the_text(_, exact);
+    first_broken(
+      exact,
+      [
+        (
+          "an exact print is the text",
+          () =>
+            agrees(seg)
+            || excused(
+                 Excused.spaced,
+                 agrees(without_variant_spaces(e, seg)),
+               ),
+        ),
+      ],
+    );
   };
   let programs =
     if (!regrouped || excused(Excused.ungrouped, has_no_type_in_type(e))) {
@@ -1581,12 +1595,40 @@ let spaced_type_ap_not_excused =
       Alcotest.(check(bool))(
         "not excused as spaced sum entry",
         false,
-        has_spaced_entry(seg),
+        !phys_equal(seg, without_variant_spaces(program_of(seg), seg)),
       );
       Alcotest.(check(option(string)))(
         "passes all promises without excuses",
         None,
         broken_promise(~excusing=false, seg),
+      );
+    },
+  );
+
+let exact_neighbours =
+  Alcotest.test_case(
+    "a sum loses only its variant gap",
+    `Quick,
+    () => {
+      let seg = typed({|("a b", 1 : (+ A (Int)), 5)|});
+      let e = program_of(seg);
+      let normalized = without_variant_spaces(e, seg);
+      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+      Alcotest.(check(bool))(
+        "only the missing gap",
+        true,
+        Promise.exact_print_is_the_text(normalized, exact),
+      );
+      let changed = typed({|("ab", 1 : (+ A(Int)), 5)|});
+      Alcotest.(check(bool))(
+        "a string keeps its blanks",
+        false,
+        Promise.keeps_the_words(seg, changed),
+      );
+      Alcotest.(check(bool))(
+        "a changed neighbour",
+        false,
+        Promise.exact_print_is_the_text(normalized, changed),
       );
     },
   );
@@ -2246,7 +2288,12 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
+    @ [
+      nested_signs,
+      spaced_type_ap_not_excused,
+      exact_neighbours,
+      ...sign_runs,
+    ]
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,
