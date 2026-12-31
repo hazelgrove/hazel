@@ -329,6 +329,8 @@ let separators =
   List.map(
     [
       ("{a;``b}", "{``;ab}", false),
+      ("{a;``}", "{a``;}", false),
+      ("{a``;}", "{a;``}", false),
       ("1;2", "12", false),
       ("{let x=1+\n2}", "{let x=1;+2}", false),
       ("1\n2", "1;2", false),
@@ -649,11 +651,6 @@ let invalid_input_tests = (
           },
         );
       },
-    ),
-    test_case("A separator does not cross an empty label", `Quick, () =>
-      List.iter([("{a;``}", "{a``;}"), ("{a``;}", "{a;``}")], ~f=((a, b)) =>
-        check(bool, a, false, keeps_words(a, b) || keeps_the_text(a, b))
-      )
     ),
     test_case("An implicit operand reads like a written hole", `Slow, () =>
       List.iter(
@@ -1550,6 +1547,7 @@ let module_definition = (i, (kind, value)) => {
 let semicolon_cases = {
   open QCheck.Gen;
   let expressions = [
+    "``",
     "test true end",
     "f(1)",
     "2",
@@ -1594,7 +1592,8 @@ let semicolon_cases = {
 let keeps_separator = ((left, right)) => {
   let written = left ++ ";" ++ right;
   let missing = left ++ right;
-  keeps_the_text(missing, written) && !keeps_the_text(written, missing);
+  let check = keeps => keeps(missing, written) && !keeps(written, missing);
+  check(keeps_the_text) && check(keeps_words);
 };
 
 let item_pairs =
@@ -1602,7 +1601,7 @@ let item_pairs =
 
 let separator_law =
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=150,
     "a print can restore an item separator but cannot lose it",
     item_pairs,

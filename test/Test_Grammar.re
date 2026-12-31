@@ -548,7 +548,10 @@ let check_exp_fuel = () => {
     ~f=fuel => {
       let rand = Stdlib.Random.State.make([|42|]);
       let gen = MenhirParser.AST.gen_exp_full(~size=0, ~fuel, ());
-      for (i in 1 to 1000) {
+      /* Fuel 2 first admits focused draws. At seed 42 the old generator
+         makes a nonempty tuple in a module on draw 718 at that fuel. */
+      let draws = !QuickAndSlow.is_quick_run ? 1000 : fuel == 2 ? 750 : 200;
+      for (i in 1 to draws) {
         let e = QCheck.Gen.generate1(~rand, gen);
         let tree = MenhirParser.AST.sexp_of_exp(e);
         if (!empty_tuples(tree)) {
