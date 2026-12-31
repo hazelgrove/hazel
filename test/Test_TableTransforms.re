@@ -106,7 +106,10 @@ let parse_table_tests = {
               program,
               headers,
               Parser.to_term(program, ~root=Sort.Exp)
-              |> Option.bind(~f=TableCore.parse_table)
+              |> Option.value_or_thunk(~default=() =>
+                   fail("Failed to parse table: " ++ program)
+                 )
+              |> TableCore.parse_table
               |> Option.map(~f=fst),
             ),
         [

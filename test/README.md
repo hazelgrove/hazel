@@ -30,8 +30,9 @@ The specialized generators keep inputs or relationships that these laws need.
   fit or fail them, using `Test_Statics_TypeEquality`.
 - `Test_Stepper_TypeNames` forces type variables and aliases to compete
   for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
-  including in propositions. `Test_Statics_AlphaRenaming` draws paired
-  renamings and free type names at risk of capture.
+  including in theorem statements and type holes. `Test_Statics_AlphaRenaming`
+  draws paired renamings of values, types and facts. `Test_ProofCtx` checks
+  which facts and variables survive shadowing inside functions and modules.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
@@ -39,6 +40,70 @@ The specialized generators keep inputs or relationships that these laws need.
   exact comparison. The general elaboration law checks consistency.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
+
+## Progress and preservation
+
+Every step preserves the program's type. When evaluation stops, the result
+must be a value or have a reason to stop. In a complete program the only
+such reason is an undefined operation, as in `1 / 0`.
+
+Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
+The laws check the elaboration, the stepper, the evaluator's result and its
+probe samples, including discarded results and individual `test` calls.
+Each edit starts from the original program. The laws check its steps too,
+and run the evaluator with the original cache.
+
+The elaboration checks every argument. After a step a call checked at
+`?` may reveal incompatible types, as in
+`let x : ? = int_of_string in x(true)`. The call still has to keep its
+result type, and the unsatisfied demand for a string explains the stop.
+A constructor stores its argument as data, so the payload must still
+have the declared type. In a complete call the types must agree too.
+
+[Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
+a static error at the operation, an unbound name or an undefined operation.
+It checks all strict operands. [FinalPattern.re](evaluator/FinalPattern.re)
+checks which fields, tags and literals a pattern can observe. If every
+alternative definitely rejects a value, the displayed result must show
+a missing case at that very match, binding or function. The judge checks
+any reported rejected value against the scrutinee.
+
+A failed cast must also have a visible mark on its operand or the
+offending label. In `let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1`
+the value of `t` has no field `a`. The result marks `(1, 2)` even with
+casts hidden. A failed cast on a folded function marks the fold. The
+result uses the type of the value itself, since checking against the
+demand again can supply missing labels or an implicit type abstraction.
+The judge checks where the result editor can draw each required mark
+using the default settings. A visible hole or an undefined operation
+such as `1 / 0` needs no extra type error.
+
+[FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
+and the operands of an error. None calls the evaluator to decide finality.
+
+Both edit streams include incomplete programs, modules and builtins. Each
+draws 80 programs with one edit each. Most programs show one result.
+About one draw in twenty shows every result together. A fifth of those
+use the largest size. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
+increase the number of independent programs and edits.
+
+Another 18 draws call a function just below, at and above a literal.
+The function matches a constructor with an unknown payload type and
+uses the signed difference from the literal as a divisor or exponent. This
+checks accepted and rejected values alongside defined and undefined
+operations. These short programs must finish within both limits.
+
+In a full run the stepper follows one path for up to 512 steps while the
+term fits in 3,000 expressions. About a quarter of draws choose at random
+among all offered steps. The rest take the first. A failure reports the
+seed for replaying the choices. The report counts steps, choices beyond
+the first, traces to the end and stops at each bound, separately for
+originals and edits. Evaluation has its own 100,000-step limit. Programs
+drawn by `Programs` must return within that limit. The statics generator
+`Test_Statics_Let.gen_labeled` can draw a recursive call with no base case,
+and an edit can introduce one too. If either runs past the limit, the law
+checks its step prefix and counts the missing evaluation separately.
+Only returned results count as compared.
 
 ## How to Run Tests
 
@@ -97,7 +162,7 @@ all failed tests are printed; each run keeps all its logs in a directory under
 `_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
-`QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
+`QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and `HAZEL_FRESH` in effect. With
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
@@ -169,6 +234,9 @@ Other useful QCheck env vars:
 - `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
+- `HAZEL_FRESH=1` — draw from `QCHECK_SEED` also for the laws that are
+  `~fixed` (`QuickAndSlow.law`). Those say what is not promised, as of the prints
+  of unfinished programs. They are held at one seed and count, whatever the run's.
 - `QCHECK_VERBOSE=1` — print each generated case.
 - `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
   (`QuickAndSlow.law`), so that `n` processes share what one would check.
@@ -191,7 +259,7 @@ four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
 counterexamples are looked for, since Full tests keeps the fixed seed.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
-properties scale; the other `Slow`-tagged tests and the three "stats only"
+properties scale, but for the `~fixed` laws; the other `Slow`-tagged tests and the three "stats only"
 harnesses in `Test_Statics_Properties` are a fixed floor. Runtime is linear in
 the factor on top of that constant, and so falls well short of N times the
 normal suite at factor N. To size a factor against a time budget, time the
@@ -394,45 +462,11 @@ interface after elaboration and every step, plus evaluator/stepper agreement.
 Additional checks cover visible type members, polymorphic instantiation,
 module-path definitions, sealing, and unchanged value equality.
 
-The statics properties distinguish synthesis from rechecking with an expectation:
-
-- Elaboration preserves the semantic type, including manifest members. It uses
-  `Typ.equal_up_to_aliases` because a nested `module` declaration elaborates to a
-  value binding; structural signature equality would reject that equivalent
-  interface. Seeds 1 and 42 pass (1,000 generated expressions each).
-- Subexpression rechecking under the same expectation excludes bare labels and multihole wrapper
-  types, but still traverses the expression children of multiholes. Their
-  elaboration can remove the wrapper or produce a sequence, so exact equality
-  of the wrapper's unknown type is outside this property's scope.
-  The label refactor (#2782–#2783) separately gives malformed labels their own
-  sort and keeps them out of expression evaluation; general expression
-  multihole elaboration remains unchanged there.
-  This separate, weaker property carries the recorded analytic expectation (for all
-  types, including numeric and sum types). It still compares `elab_syn_ty`,
-  rather than the type imposed by analysis. Numeric negation and sum-type
-  regressions pass with this context restored. Since `elab_syn_ty` itself can
-  depend on the expectation, this does not establish independent synthesis.
-  `RecursiveTypeEquality` compares normalized types as finite graphs, allowing
-  alpha-renaming, unused recursive binders, and recursive unfolding. It keeps
-  free variables, concrete types, and unknowns distinct; recursion-only cycles
-  compare only with other recursion-only cycles. Constructor and signature
-  member order is ignored, but member names and payloads must agree. The
-  recursive alias regressions now pass without changes to `resolve_vars`.
-  Seeds 1 and 42 previously failed on duplicate sum constructor names: rechecking drops
-  a duplicate entry that the parent-recorded type still contains. A reduced
-  case is `type t = + A(Int) + A(Bool) in fun A -> 1`; its function domain
-  changes from `Int -> (+ A(Int) + A(Bool))` to `Int -> (+ A(Int))`.
-  The recovery policy is tracked in [#3034](https://github.com/hazelgrove/hazel/issues/3034).
-  A disabled deterministic regression retains the unfiltered preservation
-  assertion. The active property temporarily discards whole programs carrying
-  `TypDuplicateConstructor`; other static errors remain in scope. Equality and
-  production behavior are unchanged. With this restriction, seeds 1 and 42
-  both pass (10,000 accepted cases each).
-
-- The original synthesis-only property is retained but disabled, with a note
-  explaining the numeric-negation and sum-constructor dependencies. It rechecks
-  with the recorded context but no analytic expectation; the elaborated term
-  would need to retain enough information to synthesize its type independently.
-
-The older unreduced invalid-`y` report has not been classified. Passing these
-samples does not establish a general preservation theorem.
+The synthesis law in `Statics.Properties` checks the elaboration of each
+expression on its own, in its recorded context, without an expected type.
+It includes modules and signatures. With the numeric mode switched off,
+the elaborated operators and literals keep their kinds. The law compares
+normalized types up to aliases and recursive unfolding. It counts programs
+in which an open tuple hole closed or an implicit type function supplied
+binders. See
+`Test_Statics_Properties.differing_subs` for those comparisons.

@@ -67,6 +67,26 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+let module_of = (n, member) =>
+  "module M = {\n"
+  ++ String.concat(";\n", List.init(n, member))
+  ++ "\n} in M.x0";
+
+let module_patterns = (n: int): string =>
+  module_of(n, i =>
+    switch (i mod 8) {
+    | 0
+    | 2
+    | 4 => Printf.sprintf("let (x%d, y%d) = (%s, 1)", i, i, lit(i))
+    | 1 => "let _ = " ++ lit(i)
+    | 3 => "test " ++ lit(i) ++ " > 0 end"
+    /* The first binding is shadowed before any use. */
+    | 5
+    | 6 => Printf.sprintf("let r%d = %s", i / 8, lit(i))
+    | _ => Printf.sprintf("let x%d = %s", i, lit(i))
+    }
+  );
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -143,6 +163,16 @@ let module_members = (n: int): string => {
     each("; ", Printf.sprintf("let x%d : T")),
     each("; ", i => Printf.sprintf("let x%d = %s", i, lit(i))),
     each(", ", Printf.sprintf("M.x%d")),
+  );
+};
+
+/* Each cast member must keep its position relative to a hole. */
+let members_at_hole = n => {
+  let each = f => String.concat("; ", List.init(n, f));
+  Printf.sprintf(
+    "module M : { %s; ? } = { %s; ? } in M.x0",
+    each(Printf.sprintf("let x%d : Int")),
+    each(i => Printf.sprintf("let x%d = %s", i, lit(i))),
   );
 };
 
@@ -345,12 +375,12 @@ let nested_ascribed = (n: int): string =>
     n,
   );
 
-/* Each function holds the next in a type, in what BINDING(inner) binds, and
-   evaluation does not go into types. */
-let nested_in_type = (binding: string => string, n: int): string => {
+/* Each function holds the next in a statement or type hole. Neither
+   runs the nested call. Keep the same work beside it for evaluation. */
+let nested_binding = (binding: string => string, n: int): string => {
   let body = (i, inner) =>
     Printf.sprintf(
-      "let %s in if x < 1 then %s else f%d(x - 1)",
+      "%s in if x < 1 then %s else f%d(x - 1)",
       binding(inner),
       lit(i),
       i,
@@ -358,23 +388,19 @@ let nested_in_type = (binding: string => string, n: int): string => {
   beside_items(nested_called(~body, n), n);
 };
 
-/* In a pattern's annotation, as a let looks at its pattern more often than at
-   its definition. */
-let nested_proof_types =
-  nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
+let nested_theorems =
+  nested_binding(Printf.sprintf("theorem p = (%s) == 1"));
 
-/* As nested proof types, but each expression declares a type of its own, so
-   what is in it is read in another scope at every level, and resolved again
-   (Typ.resolve_vars_in_exp). */
-let nested_proof_types_with_types =
-  nested_in_type(
-    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+/* Each statement declares a type of its own. */
+let nested_theorems_with_types =
+  nested_binding(
+    Printf.sprintf("theorem p = (type T = Int in ((%s) : T) == 1)"),
   );
 
-/* The type is a hole that holds the expression. Only a form that no type has
-   can stand there: the `(...)` of `Int (...)` are a type application's. */
+/* Only a form that no type has can stand here: the `(...)` of `Int (...)`
+   are a type application's. */
 let nested_type_holes =
-  nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
+  nested_binding(Printf.sprintf("let p = (? : test (%s) == 1 end)"));
 
 /* Modules in members of modules, each with a type that differs from its
    signature's and a member that is of neither type:
@@ -419,6 +445,19 @@ let doubled_entries = (first: string, n: int): string =>
     repeat(n, i => Printf.sprintf(", x%d=(T..x%d, T..x%d)", i + 1, i, i)),
     n,
   );
+
+/* type T = (c0=Int, c1=[T..c0], ..., x0=(T..c300, Int), x1=(T..c300, T..x0), ...):
+   each of the N entries x leads into one that is 300 entries deep. */
+let deep_entries = (n: int): string => {
+  let past = 300;
+  Printf.sprintf(
+    "type T = (c0=Int%s, x0=(T..c%d, Int)%s) in let v : T..x%d = ? in 1",
+    repeat(past, i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i)),
+    past,
+    repeat(n, i => Printf.sprintf(", x%d=(T..c%d, T..x%d)", i + 1, past, i)),
+    n,
+  );
+};
 
 /* type T = (x0=([T..x0], [T..x1], ...), x1=([T..x0], [T..x1], ...), ...): a syntax tree
    written as one record, with an entry for each class of terms. */
@@ -640,6 +679,27 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
+    /* Edit a member halfway through a mix of patterns and expressions. */
+    name: "module patterns",
+    text: module_patterns,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Each item extends the exports but shadows r. */
+    name: "module shadowing",
+    text: n =>
+      module_of(n, i =>
+        Printf.sprintf("let (x%d, y%d, r) = (%s, 1, 2)", i, i, lit(i))
+      ),
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
     name: "module chain",
     text: module_chain,
     edit_after: middle_lit,
@@ -707,7 +767,15 @@ let editor_families: list(t) = [
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
-    largest: 64,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "module members at a hole",
+    text: members_at_hole,
+    edit_after: middle_lit,
+    largest: 256,
     by_typing: false,
     probed: false,
   },
@@ -724,6 +792,16 @@ let editor_families: list(t) = [
     text: module_type_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Isolate the check for label casts from collecting a module's exports.
+       None of the enclosing definitions needs to open the tuple type. */
+    name: "lets returning a tuple",
+    text: n => repeat(n, _ => "let _ = 0 in ") ++ labeled_tuple(n),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },
@@ -752,16 +830,16 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
-    name: "nested proof types with types",
-    text: nested_proof_types_with_types,
+    name: "nested theorems with types",
+    text: nested_theorems_with_types,
     edit_after: middle_lit,
     largest: 16,
     by_typing: false,
     probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested theorems",
+    text: nested_theorems,
     edit_after: middle_lit,
     largest: 16,
     by_typing: false,
@@ -842,6 +920,14 @@ let editor_families: list(t) = [
   {
     name: "doubled entries, of a variable",
     text: n => "typfun q -> " ++ doubled_entries("q", n),
+    edit_after: _ => "in 1",
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "endless entries",
+    text: deep_entries,
     edit_after: _ => "in 1",
     largest: 64,
     by_typing: false,

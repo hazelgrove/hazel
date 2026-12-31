@@ -3,14 +3,14 @@ open Test_Statics_Prelude;
 
 let parse_menhir_exp = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
-/* Recursive types and the loops among them (Typ.non_contractive), over
-   random chains of aliases
+/* Recursive types, and definitions that only lead back to themselves, which are
+   `?` (Definition.is_contractive), over random chains of aliases
 
      type A0(t, u) = … in type A1(t, u) = … in …
 
    whose definitions may be a parameter, a type former, a projection, or an
-   application of an earlier alias or of the alias itself. Many are loops, and
-   none contains a hole. */
+   application of an earlier alias or of the alias itself. Many are not
+   contractive. No hole is written. */
 
 let alias = Printf.sprintf("A%d");
 
@@ -66,22 +66,26 @@ let source = ({ aliases, left, right }) =>
     [left, right, "Int", "Bool", "String"] |> String.concat(~sep=", "),
   );
 
-let make = (name, prop) =>
+let make = (~contractive=false, name, prop) =>
   QuickAndSlow.law(
     ~quick=30,
     ~count=500,
     name,
     QCheck.make(chain, ~print=source),
     c => {
+      let infos = statics_unchecked(parse_menhir_exp(source(c)));
+      if (contractive) {
+        QCheck.assume(List.is_empty(errors(infos)));
+      };
       let { ctx, ana, _ }: Info.exp =
         info_where(
-          statics_unchecked(parse_menhir_exp(source(c))),
+          infos,
           fun
           | EmptyHole => true
           /* Only the hole is sought. */
           | _ => false,
         );
-      switch (Typ.weak_head_normalize(ctx, ana).term) {
+      switch (Typ.head(ctx, ana).term) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -94,7 +98,7 @@ let make = (name, prop) =>
     },
   );
 
-/* How a type is seen through recursion (Typ.unfold_recursive), over chains of
+/* How a type is seen through recursion (Typ.head), over chains of
    aliases that take their arguments in every way there is, and name entries of
    recursive tuples. */
 type style =
@@ -182,23 +186,20 @@ let exposed =
       /* It ends, which it would not if a projection were unfolded within
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
-      switch (Typ.unfold_recursive(ctx, ty)) {
-      | None => Option.is_some(Typ.non_contractive(ctx, ty))
-      | Some(shape) =>
-        Option.is_none(Typ.recursive_head(shape))
-        && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
-        && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-        && (
-          switch (Typ.term_of(shape)) {
-          | TypParamAp(_)
-          | Path(_)
-          | ProdProjection(_)
-          | ProdExtension(_) => false
-          /* Any form that does not reduce is a shape. */
-          | _ => true
-          }
-        )
-      };
+      let shape = Typ.head(ctx, ty);
+      Typ.equal(shape, Typ.head(ctx, shape))
+      && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
+      && (
+        switch (Typ.term_of(shape)) {
+        | Rec(_)
+        | TypParamAp(_)
+        | Path(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => false
+        /* Any form that does not reduce is a shape. */
+        | _ => true
+        }
+      );
     },
   );
 
@@ -238,7 +239,8 @@ let module_chain = n =>
        n,
      );
 
-/* A type function that gives itself, so that it takes arguments without end. */
+/* A type function that gives itself, so that it takes arguments without end. It
+   is an error, and unknown. */
 let endless = [
   "type T = abs a -> T in let x : T(Int) = ? in x",
   "type T(a) = abs b -> T(a) in let x : T(Int)(Bool) = ? in x",
@@ -255,13 +257,275 @@ let has_no_errors = src =>
     List.length(errors(statics(parse_menhir_exp(src)))),
   );
 
+/* A type whose head is found through twenty entries, and a use of it. Every check
+   says the same, whatever was found of it before. */
+let through_entries = {
+  let chain =
+    List.init(20, ~f=i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i))
+    |> String.concat;
+  let definition = Printf.sprintf("type T = (c0=Int%s) in ", chain);
+  let at_each_check = (name, errors_each_time) =>
+    List.map(
+      [
+        (
+          "right",
+          "let f : T..c20 -> Int = fun _ -> 0 in let _ = f([]) in 1",
+          [],
+        ),
+        (
+          "wrong",
+          "let f : T..c20 -> Int = fun _ -> 0 in let _ = f(true) in 1",
+          ["T..c20 but got inconsistent type Bool"],
+        ),
+        (
+          "wrong, of an entry before it",
+          "let v : T..c18 = true in 1",
+          ["T..c18 but got inconsistent type Bool"],
+        ),
+        (
+          "wrong, of an entry that takes it",
+          "let f : (T..c20, T..c2) -> Int = fun _ -> 0 in let _ = f((1, true)) in 1",
+          [
+            "T..c20 but got inconsistent type Int",
+            "T..c2 but got inconsistent type Bool",
+          ],
+        ),
+      ],
+      ~f=((use, text, expected)) =>
+      Alcotest.test_case(
+        "a type through twenty entries, " ++ name ++ ": a use that is " ++ use,
+        `Quick,
+        () => {
+          let errors = errors_each_time(text);
+          Alcotest.(check(list(list(string))))(
+            text,
+            List.map(errors, ~f=_ => List.hd_exn(errors)),
+            errors,
+          );
+          let is_expected = (e, substring) =>
+            String.is_substring(e, ~substring);
+          Alcotest.(check(bool))(
+            String.concat(~sep="\n", List.hd_exn(errors)),
+            true,
+            List.equal(is_expected, List.hd_exn(errors), expected),
+          );
+        },
+      )
+    );
+  let in_a_signature =
+    Alcotest.test_case(
+      "a signature with types through twenty entries, checked four times",
+      `Quick,
+      () => {
+        let entries =
+          List.init(20, ~f=i =>
+            Printf.sprintf(
+              "type c%d=[S..c%d]; let v%d : S..c%d",
+              i + 1,
+              i,
+              i + 1,
+              i + 1,
+            )
+          )
+          |> String.concat(~sep="; ");
+        List.iter(
+          ["[v, true]", "f(v)", "case v | [a] => a | _ => 1 end"],
+          ~f=text => {
+            let errors = {
+              let (ctx, _) =
+                annotation(
+                  Printf.sprintf(
+                    "type S = {type c0=Int; %s} in fun (f : S -> Int, v : S) -> ?",
+                    entries,
+                  ),
+                );
+              errors_each_time(~ctx, parse_menhir_exp(text));
+            };
+            Alcotest.(check(list(list(string))))(
+              text,
+              List.map(errors, ~f=_ => List.hd_exn(errors)),
+              errors,
+            );
+          },
+        );
+      },
+    );
+  [in_a_signature]
+  @ at_each_check("checked four times", text =>
+      errors_each_time(parse_menhir_exp(definition ++ text))
+    )
+  @ at_each_check("checked four times in one scope", text => {
+      let (ctx, _) = annotation(definition ++ "?");
+      errors_each_time(~ctx, parse_menhir_exp(text));
+    })
+  @ at_each_check("and three keys", text => {
+      let z =
+        Test_Editing.parse_zipper("let k = 1¦ in " ++ definition ++ text);
+      let typed =
+        List.folding_map(
+          ["2", "3", "4"],
+          ~init=z,
+          ~f=(z, key) => {
+            let z = EditorWork.perform(z, [Insert(key)]);
+            (z, z);
+          },
+        );
+      List.map([z, ...typed], ~f=z =>
+        Haz3lcore.ErrorPrint.all(EditorWork.statics(z).info_map)
+      );
+    });
+};
+
+/* A long way down a type is no error, wherever it is gone. */
+let long_chains = {
+  let chain = (name, last, n) =>
+    Printf.sprintf(
+      "type %s = (%s, s%d=([%s], %s..s0)) in ",
+      name,
+      List.init(n, ~f=i =>
+        Printf.sprintf("s%d=([%s..s%d], %s..s0)", i, name, i + 1, name)
+      )
+      |> String.concat(~sep=", "),
+      n,
+      last,
+      name,
+    );
+  let both = n => chain("A", "Int", n) ++ chain("B", "String", n);
+  let row = (~speed=`Quick, name, program, said) =>
+    Alcotest.test_case(name, speed, () =>
+      Alcotest.(check(bool))(
+        said,
+        true,
+        statics(parse_menhir_exp(program))
+        |> Haz3lcore.ErrorPrint.all
+        |> List.exists(~f=String.is_substring(~substring=said)),
+      )
+    );
+  /* [a] is used 24 calls further on, and [c] nowhere. */
+  let calls = (a, c) =>
+    Printf.sprintf(
+      "type R = {%s; type s24(a, c) = (a, R..s0(a, c))} in fun (x : R..s0(Int, Int)) -> (x : R..s0(%s, %s))",
+      List.init(24, ~f=i =>
+        Printf.sprintf("type s%d(a, c) = [R..s%d(a, c)]", i, i + 1)
+      )
+      |> String.concat(~sep="; "),
+      a,
+      c,
+    );
+  [
+    Alcotest.test_case(
+      "an argument that is used nowhere in 24 calls", `Slow, () =>
+      Alcotest.(check(list(string)))(
+        "no error",
+        [],
+        statics(parse_menhir_exp(calls("Int", "Bool")))
+        |> Haz3lcore.ErrorPrint.all,
+      )
+    ),
+    row(
+      ~speed=`Slow,
+      "an argument that is used after 24 calls",
+      calls("Bool", "Int"),
+      "inconsistent",
+    ),
+    row(
+      "two types that differ after 50 entries",
+      both(50) ++ "fun (x : A..s0) -> (x : B..s0)",
+      "inconsistent",
+    ),
+    row(
+      "two types that differ after 95 entries",
+      both(95) ++ "fun (x : A..s0) -> (x : B..s0)",
+      "inconsistent",
+    ),
+    row(
+      "a function after 100 entries",
+      chain("A", "Int -> Int", 100) ++ "fun (x : A..s0) -> x == x",
+      "has no equality",
+    ),
+    row(
+      "a function after 200 entries",
+      chain("A", "Int -> Int", 200) ++ "fun (x : A..s0) -> x == x",
+      "has no equality",
+    ),
+  ];
+};
+
 let tests = (
   "Statics.TypeLoops",
   [
     Alcotest.test_case(
-      "a type function that gives itself is compared in finite time",
-      `Quick,
-      () =>
+      "a path through a recursive sibling stays folded", `Quick, () =>
+      List.iter(
+        [
+          "type R = { module Self : R; type T = [Self.T] } in let x : R..T = ? in 0",
+          "type R = { type Self = Bool; module Self : R; type T = [Self.Self.T] } in let x : R..T = ? in 0",
+          "type R(a) = { module Self : R([a]); type T = (a, [Self.Self.T]) } in let x : R(Int)..T = ? in 0",
+        ],
+        ~f=src => {
+          has_no_errors(src);
+          let (ctx, ty) = annotation(src);
+          Alcotest.check(
+            Alcotest.bool,
+            src,
+            true,
+            Option.is_some(Typ.folded(ctx, Typ.normalize(ctx, ty))),
+          );
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "a projection after applying a recursive member stays folded", `Quick, () =>
+      List.iter(
+        [
+          {|type R = { type F(a) = { type T = (a, Option(R..F(a)..T)); let x : T } } in
+fun (m : R..F(Int)) -> m.x|},
+          {|type R = { type F(a) = { type G(b) = { type T = (a, b, Option(R..F(a)..G(b)..T)) } } } in
+let x : R..F(Int)..G(Bool)..T = (1, true, None) in x|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
+    Alcotest.test_case(
+      "one unfolding of what grows is stopped, and says so", `Quick, () =>
+      List.iter(
+        [
+          {|type F(a) = { let x : a; let m : F([a]) } in
+type G(a) = { let x : a; let m : { let x : [a]; let m : G([ [a] ]) } } in
+let f : F(Int) = ? in let g : G(Int) = f in g|},
+          {|type R = { type F(a) = (a, Option(R..F([a]))) } in
+type S = { type G(a) = (a, Option(([a], Option(S..G([ [a] ]))))) } in
+let f : R..F(Int) = (1, None) in let g : S..G(Int) = f in g|},
+        ],
+        ~f=src =>
+        Alcotest.check(
+          Alcotest.(list(bool)),
+          src,
+          [true],
+          statics(parse_menhir_exp(src))
+          |> Haz3lcore.ErrorPrint.all
+          |> List.map(
+               ~f=String.is_substring(~substring="Hazel stopped comparing"),
+             ),
+        )
+      )
+    ),
+    Alcotest.test_case("a seal keeps recursive submodules folded", `Quick, () =>
+      List.iter(
+        [
+          "type R={type T; module S:R} in fun (m:R) -> (module Q:R={type T=m.T;module S=m.S} in Q)",
+          "type R(a)={type T; module S:R([a])} in fun (m:R(Int)) -> (module Q:R(Int)={type T=m.T;module S=m.S} in Q)",
+          {|type Stream = { type T = Int; let cur : T; let next : () -> Stream } in
+let mk = fix (f : Int -> Stream) -> fun (n : Int) -> ({
+  type T = Int; let cur = n; let next() = f(n + 1)
+} : Stream) in
+let x : mk(1).T = mk(1).cur in x|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
+    Alcotest.test_case(
+      "a type function that gives itself is unknown", `Quick, () =>
       List.iter(
         endless,
         ~f=src => {
@@ -269,7 +533,7 @@ let tests = (
           Alcotest.check(
             Alcotest.bool,
             src,
-            false,
+            true,
             Typ.is_consistent(ctx, ty, Atom(Int) |> Typ.temp),
           );
         },
@@ -365,19 +629,12 @@ let tests = (
   @ List.concat([
       /* So `x : T` cannot carry a value from one base type to another. */
       make(
+        ~contractive=true,
         "a type without holes is consistent with at most one base type",
         (ctx, left, _, bases) =>
         List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
       ),
       exposed,
-      make(
-        "a loop has no unrolling, and any other type has one",
-        (ctx, left, _, _) =>
-        Bool.equal(
-          Option.is_some(Typ.non_contractive(ctx, left)),
-          Option.is_none(Typ.unfold_recursive(ctx, left)),
-        )
-      ),
       make("consistency is symmetric", (ctx, left, right, _) =>
         Bool.equal(
           Typ.is_consistent(ctx, left, right),
@@ -396,5 +653,7 @@ let tests = (
           )
         )
       ),
-    ]),
+    ])
+  @ through_entries
+  @ long_chains,
 );

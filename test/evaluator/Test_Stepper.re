@@ -128,14 +128,9 @@ let marks_in_panel = (exp: Exp.t) => {
 
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~env=Environment.empty, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
   };
@@ -145,7 +140,7 @@ let module_bind_steps = (x: string, exp: Exp.t) =>
   |> List.filter(~f=step =>
        Transition.equal_step_kind(
          EvaluatorStep.get_step_kind(step),
-         ModuleBind(x),
+         ModuleBind([x]),
        )
      );
 
@@ -608,7 +603,7 @@ let tests = (
       },
     ),
     /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
-       The member's binder steps aside, and the item shows it. */
+       Keep the export and name the free variable outside the module. */
     test_case(
       "Stepper: a module item does not capture a value's variable",
       `Quick,
@@ -633,7 +628,7 @@ let tests = (
           "every state reads as it means",
           [
             "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
-            "{ let (y=y') = 1; let w = y }.w == 1",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
             "y == 1",
           ],
           List.rev(states^),
@@ -775,7 +770,11 @@ m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: an unrolled function of two type variables",
-      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+      /* One recursive call suffices. The full suite also checks the
+         constructors of a user-defined list at every step. */
+      QuickAndSlow.is_quick_run
+        ? "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, l) -> case l | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map@<Int, String>(string_of_int, [5])"
+        : "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
     /* 2892/F13: as above, and with the type written elsewhere. */
     no_marks_when_stepped(
@@ -939,7 +938,12 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Two equal siblings, each with a pause directly around it.
+               Every state costs two tree walks per subexpression. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },
@@ -957,11 +961,9 @@ m.two@<Int>(4)|},
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  String.equal(
-                    Transition.stepper_justification(
-                      EvaluatorStep.get_step_kind(step),
-                    ),
-                    Transition.stepper_justification(LetBind("x")),
+                  Poly.equal(
+                    EvaluatorStep.get_step_kind(step),
+                    LetBind(["x"]),
                   ),
               offered_steps(exp),
             )
@@ -983,22 +985,22 @@ m.two@<Int>(4)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
         ],
         ~f=((src, all, expected)) => {
@@ -1198,7 +1200,7 @@ m.two@<Int>(4)|},
              as type patterns, as `$a` is. */
           (
             "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
-            "of_alfa_typ rec a is Num -> end",
+            "of_alfa_typ rec a is Num -> ? end",
           ),
           (
             "let $p = of_prop Truth end in of_prop $p $p end",
@@ -1305,22 +1307,6 @@ m.two@<Int>(4)|},
               {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
               {|{ let x = 2; let y = 2; let ? = 1 }|},
             ),
-            (
-              {|(({ let x = !false; type T = proof_of x end } : ?) : { type T = proof_of true end; let x : Bool }).x|},
-              "true",
-            ),
-            (
-              {|let x = !false in { type T = proof_of x end }|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|(fun x -> { type T = proof_of x end })(!false)|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|case !false | x => { type T = proof_of x end } end|},
-              {|{ type T = proof_of true end }|},
-            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -1380,37 +1366,36 @@ m.two@<Int>(4)|},
              );
         List.iter(
           [
-            (Transition.LetBind("$x"), "let $x = 1 + 1 in 2", true),
-            (ModuleBind("$x"), "{ let $x = 1 + 1; let y = 2 }", true),
+            (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
+            (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
             (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
             (
-              ModuleBind("x"),
-              "{ let x = !false; type T = proof_of x end }",
-              false,
-            ),
-            (
-              ModuleBind("$x"),
+              ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
               false,
             ),
             (
-              ModuleBind("$x"),
+              ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let $x = of_alfa_exp 2 end; let y = of_alfa_exp $x end }",
               true,
             ),
-            (LetBind("$x"), "let $x = 1 + 1 in of_alfa_exp $x end", false),
-            (CaseApply, "case 1 + 1 | $x => 2 end", true),
-            (CaseApply, "case 1 + 1 | $x => of_alfa_exp $x end end", false),
+            (LetBind(["$x"]), "let $x = 1 + 1 in of_alfa_exp $x end", false),
+            (CaseApply(["$x"]), "case 1 + 1 | $x => 2 end", true),
             (
-              CaseApply,
+              CaseApply(["$x"]),
+              "case 1 + 1 | $x => of_alfa_exp $x end end",
+              false,
+            ),
+            (
+              CaseApply(["$x"]),
               "case [1 + 1] | [] => 2 | [$x] => of_alfa_exp $x end end",
               false,
             ),
-            (FunAp, "(fun $x -> 2)(1 + 1)", true),
-            (FunAp, "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
+            (FunAp(["$x"]), "(fun $x -> 2)(1 + 1)", true),
+            (FunAp(["$x"]), "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
             /* What is quoted here is the inner `$x`. */
             (
-              LetBind("$x"),
+              LetBind(["$x"]),
               "let $x = 1 + 1 in let $x = of_alfa_exp 2 end in of_alfa_exp $x end",
               true,
             ),
@@ -1455,6 +1440,22 @@ m.two@<Int>(4)|},
           );
         },
       )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
   ],
 );
