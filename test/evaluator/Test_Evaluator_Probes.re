@@ -1027,26 +1027,21 @@ g(f(x))|},
     {|^^probe(x)|},
     [(0, ["x"])],
   ),
-  /* Function value at top level: wrap_closure_when_done wraps Fun in
-   * Closure, causing re-evaluation of inner expression with same target ID */
+  /* Closing a function must sample its source id just once. */
   probe_line_test(
     "Probe on function value produces single sample",
     {|^^probe(fun x -> x)|},
     [(0, ["^^fold(fun x -> x)"])],
   ),
-  /* Indet case with no rules: wrap_closure_when_done wraps the indet
-   * Match in Closure, causing re-evaluation with same target ID */
+  /* A stuck match also keeps its environment without a second sample. */
   probe_line_test(
     "Probe on case with no rules produces single sample",
     {|^^probe(case 1 end)|},
     [(0, ["case 1 end"])],
   ),
-  /* wrap_closure re-evaluation bug: when a recursive function returns an
-   * indeterminate value (e.g. if with hole condition), and the caller's
-   * let-destructuring fails (IndetMatch), wrap_closure_when_done wraps in
-   * Closure and re-evaluates. The re-evaluation traverses into the return
-   * value from the deeper call, re-evaluating probed sub-expressions at
-   * the wrong call stack. This produces spurious samples.
+  /* A failed let match closes over the recursive call's stuck result.
+   * Evaluating that result again would sample the deeper call's
+   * subexpressions on the caller's stack.
    *
    * Minimal case: partition_at([5, 10], 7)
    * - partition_at([10], 7): let succeeds, evaluates `10 < ?` → 1 sample
