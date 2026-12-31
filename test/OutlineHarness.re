@@ -189,7 +189,11 @@ let check_parse = (~root, source, rows) => {
       switch (e.kind, e.cls) {
       | (Result, _)
       | (Statement, Some(Exp(Seq))) => None
-      | _ => Some(e.id)
+      | (
+          Module | Function | Value | Type | Theorem | Test | Use | Statement,
+          _,
+        ) =>
+        Some(e.id)
       }
     );
   let want = parsed(~root, source);
