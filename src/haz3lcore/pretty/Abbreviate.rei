@@ -31,3 +31,7 @@ let abbreviate_typ:
   (Typ.t, int);
 /* What stands for something left out, alone or before a count. */
 let flat_ellipses: string;
+
+/* Like full_value, declining when preparation exceeds the inline budget. */
+let whole_value:
+  (~show_implicit_quantifiers: bool, ~limit: int, Exp.t) => option(Exp.t);
