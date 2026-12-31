@@ -949,17 +949,12 @@ let rec contains_open_label = (d: DHExp.t): bool => {
      );
 };
 
-/* A label can only affect comparison within the same kind of data. */
+/* Filling a type label can settle the meet, but cannot change the data
+   compared or repair an independent mismatch elsewhere in the operands. */
 let awaits_label = (a: DHExp.t, b: DHExp.t) =>
-  switch (a.term, b.term) {
-  | (Constructor(_) | Ap(_), Constructor(_) | Ap(_))
-  | (Tuple(_), Tuple(_))
-  | (ListLit(_), ListLit(_))
-  | (Module(_), Module(_)) =>
-    contains_open_label(a) || contains_open_label(b)
-  /* No other pair of finished values can depend on a constructor label. */
-  | _ => false
-  };
+  (contains_open_label(a) || contains_open_label(b))
+  && DHExp.ty_comparable(~labels_known=false, a, b)
+  && Option.is_some(DHExp.poly_equal(a, b));
 
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
