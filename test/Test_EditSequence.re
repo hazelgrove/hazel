@@ -1620,9 +1620,15 @@ let probe_history = (name, probe, edit, has_probe: Refractors.t => bool) =>
           switch (key) {
           | Edit(Select(All))
           | Undo => Alcotest.(check(bool))("probe present", true, present)
-          | Edit(Cut | Insert(_))
           | Redo => Alcotest.(check(bool))("probe gone", false, present)
-          | _ => ()
+          | Edit(a) when Poly.equal(a, edit) =>
+            Alcotest.(check(bool))("probe gone", false, present)
+          | Edit(Paste(_) | Move(_) | Probe(_)) => ()
+          | Tab
+          | PasteClipboard
+          | Edit(_) =>
+            /* delete_probe only emits the setup, edit, undo and redo steps above. */
+            Alcotest.fail("unexpected step in probe_history")
           };
         },
       delete_probe(probe, edit),
