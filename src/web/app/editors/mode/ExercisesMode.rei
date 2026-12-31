@@ -17,10 +17,12 @@ module Model: {
     | PDerivation(DerivationExerciseMode.Model.persistent_exercise)
     | PTheorem(TheoremExerciseMode.Model.persistent);
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type persistent = {
+  type entries('a) = {
     cur_exercise: Haz3lcore.Id.t,
-    exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
+    exercise_data: list((Haz3lcore.Id.t, 'a)),
   };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent = entries(persistent_exercise);
   let persist_exercise: exercise => persistent_exercise;
   let get_exercise_id: exercise => Haz3lcore.Id.t;
   let id_of_spec: exercise_spec => Haz3lcore.Id.t;

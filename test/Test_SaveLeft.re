@@ -1707,11 +1707,49 @@ module Corrections = {
     );
 };
 
+let import_independent_exercises =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let spec = spec_of(`Code);
+    let key = Exercise.id_of(spec);
+    let code = Haz3lcore.Id.to_string(key);
+    let proof =
+      Haz3lcore.Id.to_string(Exercise.id_of(spec_of(`Derivation)));
+    let data =
+      Printf.sprintf(
+        "((cur_exercise %s)(exercise_data ((%s (PDerivation ())) (%s (PCode ((editors ())(prompt %s)))))))",
+        code,
+        proof,
+        code,
+        mark,
+      );
+    ExercisesMode.Store.import(
+      data,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings,
+      ~instructor_mode=true,
+    );
+    switch (
+      ExercisesMode.Store.load_exercise(
+        ~settings,
+        key,
+        spec,
+        ~instructor_mode=true,
+      )
+    ) {
+    | PCode(e) =>
+      check(option(string), "imported prompt", Some(mark), e.prompt)
+    | PDerivation(_)
+    | PTheorem(_) => fail("expected code")
+    };
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
+    quick("import exercises independently", import_independent_exercises),
     quick("corrections reach existing answers", corrections_are_seen),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

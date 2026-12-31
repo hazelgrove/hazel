@@ -30,10 +30,12 @@ module Model = {
     | PTheorem(TheoremExerciseMode.Model.persistent);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type persistent = {
+  type entries('a) = {
     cur_exercise: Haz3lcore.Id.t,
-    exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
+    exercise_data: list((Haz3lcore.Id.t, 'a)),
   };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type persistent = entries(persistent_exercise);
 
   let persist_exercise = (exercise: exercise): persistent_exercise =>
     switch (exercise) {
@@ -300,8 +302,14 @@ module Store = {
   };
 
   let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
+    /* Each exercise has its own store entry. A value that no longer
+       decodes must leave the other exercises and modes importable. */
+    let decode = sexp =>
+      try(Some(Model.persistent_exercise_of_sexp(sexp))) {
+      | Sexplib.Conv.Of_sexp_error(_) => None
+      };
     let exercise_export =
-      data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
+      data |> Sexplib.Sexp.of_string |> Model.entries_of_sexp(decode);
     StoreExerciseKey.save(exercise_export.cur_exercise);
     List.iter(
       ~f=
@@ -318,7 +326,9 @@ module Store = {
             |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
           );
         },
-      exercise_export.exercise_data,
+      List.filter_map(exercise_export.exercise_data, ~f=((key, value)) =>
+        Option.map(value, ~f=v => (key, v))
+      ),
     );
   };
 
