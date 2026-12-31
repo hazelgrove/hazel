@@ -302,17 +302,91 @@ let upgrade = (db: db, e: db_upgrade): unit => {
   );
 };
 
-let with_db = f => {
-  let error = _ => print_endline("ERROR: HazelDB.open");
-  openDB(~upgrade, ~error, ~version=2, db_name, f);
+/* Keep the startup connection for this tab. Attaching a versionchange
+   listener to a fresh connection per write would accumulate listeners
+   for as long as the page was open. */
+type connection =
+  | Closed
+  | Open(db)
+  | Outdated;
+let connection = ref(Closed);
+let on_update = ref(() => ());
+
+let forget_connection_for_tests = () => {
+  connection := Closed;
+  on_update := (() => ());
 };
 
+let updated = () =>
+  switch (connection^) {
+  | Outdated => ()
+  | Closed
+  | Open(_) =>
+    connection := Outdated;
+    on_update^();
+  };
+
+let opened = (f, db: db) => {
+  open Ezjs_min;
+  connection := Open(db);
+  db##.onversionchange :=
+    AOpt.def(
+      wrap_callback(_ => {
+        db##close;
+        updated();
+      }),
+    );
+  /* A forced close (e.g. storage failure) can be retried. A call to
+     close() above does not fire this event. */
+  db##.onclose := AOpt.def(wrap_callback(_ => connection := Closed));
+  f(db);
+};
+
+/* ezjs_idb.openDB hides the request. Keep its handlers and listen for
+   blocked on the same request: it resumes by itself when the others close. */
+let with_db = (~blocked=() => (), ~unavailable=() => (), f) =>
+  switch (connection^) {
+  | Open(db) => f(db)
+  | Outdated => unavailable()
+  | Closed =>
+    open Ezjs_min;
+    let factory: t(Types.iDBFactory(t(js_string))) =
+      Unsafe.get(Unsafe.global, "indexedDB");
+    let request = factory##_open(string(db_name), AOpt.def(2));
+    let error = r => {
+      switch (AOpt.to_option(r##.error)) {
+      | Some(e) when String.equal(to_string(e##.name), "VersionError") =>
+        updated()
+      | _ => print_endline("ERROR: HazelDB.open")
+      };
+      unavailable();
+    };
+    wrap(~error, ~callback=opened(f), lazy(request));
+    request##.onblocked := AOpt.def(wrap_callback(_ => blocked()));
+    request##.onupgradeneeded :=
+      AOpt.def(
+        wrap_callback(e => upgrade(result(request), db_upgrade_event(e))),
+      );
+  };
+
 /* === KV operations === */
+
+let outdated = () =>
+  switch (connection^) {
+  | Outdated => true
+  | Closed
+  | Open(_) => false
+  };
 
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
-  } else if (journaling^) {
+  } else if (journaling^ || outdated()) {
+    /* Keep later edits available to the editor and export. The next
+       compatible load can recover them through the usual base check. */
+    if (outdated()) {
+      cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
+    };
     let same = m =>
       Option.equal(
         String.equal,
@@ -395,8 +469,10 @@ let kv_clear = (~callback=() => (), ()): unit => {
 
 /* Load all KV entries at once via cursor fold and populate the cache. Called
    once at startup. */
-let kv_load_all = (callback: unit => unit): unit =>
-  with_db(db => {
+let kv_load_all =
+    (~blocked=?, ~version_changed=() => (), callback: unit => unit): unit => {
+  on_update := version_changed;
+  let load = db => {
     Option.iter(
       local_storage(),
       ~f=ls => {
@@ -415,7 +491,9 @@ let kv_load_all = (callback: unit => unit): unit =>
         callback();
       },
     );
-  });
+  };
+  with_db(~blocked?, load);
+};
 
 /* === Log operations === */
 
@@ -424,7 +502,10 @@ let log_add = (key: string, value: string): unit =>
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db => IDBStore.get_all(~error, log_store(db), f));
+  with_db(
+    ~unavailable=() => f([]),
+    db => IDBStore.get_all(~error, log_store(db), f),
+  );
 };
 
 /* Reads no entry: an imported file is logged whole, so entries can be

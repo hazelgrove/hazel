@@ -48,6 +48,7 @@ let fake_storage = () =>
    fresh one: a test that fails midway (say between kv_clear and
    kv_cleared, leaving every key unsettled) can't fail the ones after it. */
 let forget_memory = () => {
+  HazelDB.forget_connection_for_tests();
   HazelDB.cache := Util.Maps.StringMap.empty;
   HazelDB.committed := Util.Maps.StringMap.empty;
   HazelDB.pending := Util.Maps.StringMap.empty;
