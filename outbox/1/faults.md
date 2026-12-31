@@ -1,0 +1,1 @@
+The older outline assumed evaluated modules were labeled tuples. This branch handles ModVal directly. The general probe controls, rich renderers and sample selection still follow finish/modules-round. It does not import the intervening drawer redesign.

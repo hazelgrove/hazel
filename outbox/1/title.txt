@@ -1,0 +1,1 @@
+Add folding rows for modules and other values in probe drawers

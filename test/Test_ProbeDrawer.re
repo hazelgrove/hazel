@@ -253,9 +253,63 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* A fold changes the actual drawer and the height reserved for it together. */
+let fold_and_measure = () => {
+  module Js = Js_of_ocaml.Js;
+  let inner = G.module_([Mod.fresh(ModVal("x", G.int(7)))]);
+  let info = probe([G.module_([Mod.fresh(ModVal("N", inner))])]);
+  let model = plain |> update(info, SetDrawerMode(true));
+  let click = key => {
+    let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+    drawer(info, model)
+    |> H.select_first_exn(
+         ~selector=".disclosure[data-fold-head='" ++ key ++ "']",
+       )
+    |> H.trigger(
+         ~event_name="onclick",
+         ~extra_fields=[
+           (
+             "currentTarget",
+             Js.Unsafe.inject(
+               Js.Unsafe.obj([|
+                 (
+                   "closest",
+                   Js.Unsafe.inject(Js.wrap_callback(_ => Js.null)),
+                 ),
+               |]),
+             ),
+           ),
+           ("altKey", Js.Unsafe.inject(Js._false)),
+           ("metaKey", Js.Unsafe.inject(Js._false)),
+           ("shiftKey", Js.Unsafe.inject(Js._false)),
+           ("ctrlKey", Js.Unsafe.inject(Js._false)),
+           ("stopPropagation", nothing),
+           ("preventDefault", nothing),
+         ],
+       );
+  };
+  let height = expected => {
+    check(int, "rows reserved", expected, drawer_rows(info, model));
+    check(
+      int,
+      "rows drawn",
+      expected,
+      count(drawer(info, model), ".fold-row"),
+    );
+  };
+  height(1);
+  click("");
+  height(3);
+  click("0");
+  height(5);
+  click("0");
+  height(3);
+};
+
 let tests = (
   "ProbeDrawer",
   [
+    test_case("fold_and_measure", `Quick, fold_and_measure),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,
