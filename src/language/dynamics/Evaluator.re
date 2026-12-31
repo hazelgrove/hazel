@@ -140,7 +140,8 @@ let rec evaluate =
     if (in_place) {
       switch (EvalInfo.find_opt(expr_id, eval_info)) {
       | Some(program) =>
-        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        let projected =
+          IncrEval.project(~parent, reuse_map, program.co_ctx.uses);
         /* A push can replace the type at the inner cast's id without
            a step there. Use the same cache key as for an explicit
            ascription step (Transition.pushed_ascription). */

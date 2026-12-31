@@ -1132,7 +1132,7 @@ and uexp_to_info_map_core =
     let probe_targets =
       SubexpProbeTargets.add_self(
         ~is_probed=Id.Map.mem(probe_ids, self_id),
-        ~captures=() => List.map(VarMap.to_list(co_ctx), ~f=fst),
+        ~captures=() => List.map(co_ctx.uses, ~f=fst),
         self_id,
         probe_targets,
       );
@@ -1976,13 +1976,18 @@ and uexp_to_info_map_core =
       : (let_finished, Map.t) => {
     /* A sibling can use a function even when the body never names it.
        A self-call alone still leaves a function unused. */
+    /* Filtering known names cannot eliminate a hole. */
+    let filter_uses = (co_ctx: CoCtx.t, keep) => {
+      ...co_ctx,
+      uses: List.filter(co_ctx.uses, ~f=((x, _)) => keep(x)),
+    };
     let scope_uses =
       switch (b.group) {
       | Some(group) when b.is_rec =>
         let calls =
           List.filter_map(group.delayed, ~f=e =>
             Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
-              List.filter(i.co_ctx, ~f=((x, _)) =>
+              filter_uses(i.co_ctx, x =>
                 RecursiveBinding.binds(~except=e, group, x)
               )
             )
@@ -2047,17 +2052,13 @@ and uexp_to_info_map_core =
         let reads =
           List.filter_map(group.plain, ~f=e =>
             Option.map(Map.lookup_exp(Exp.rep_id(e), m), ~f=(i: Info.exp) =>
-              List.filter(i.co_ctx, ~f=((x, _)) =>
-                RecursiveBinding.binds(group, x)
-              )
+              filter_uses(i.co_ctx, x => RecursiveBinding.binds(group, x))
             )
           );
         (
           uses =>
             CoCtx.union([
-              List.filter(uses, ~f=((x, _)) =>
-                !RecursiveBinding.binds(group, x)
-              ),
+              filter_uses(uses, x => !RecursiveBinding.binds(group, x)),
               ...reads,
             ])
         );
@@ -2076,7 +2077,7 @@ and uexp_to_info_map_core =
       } else {
         let whole = binder_typ(ctx, m, b.ty_p, p_elab);
         let avoid =
-          lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx, ~f=fst));
+          lazy(Pat.bound_vars(b.p) @ List.map(b.def.co_ctx.uses, ~f=fst));
         let (body, wrap, m) =
           !Option.exists(b.group, ~f=g => !List.is_empty(g.plain))
             ? (b.def_elab, Fn.id, m)
@@ -2287,19 +2288,6 @@ and uexp_to_info_map_core =
     (info, elab, m);
   };
 
-  // HACK: we use the co-context to check for unused variables in surrounding
-  // pattern bindings, but we don't want unused variable warnings to appear
-  // when there are holes present in the binding scopes. so if we detect a
-  // a hole in this expression, we add a "$hole" entry to the co-context
-  // that gets bubbled up to the relevant bindings and is checked for in the
-  // warning logic.
-  let hole_co_ctx =
-    CoCtx.singleton(
-      "$hole",
-      Exp.rep_id(uexp),
-      Unknown(Internal) |> Typ.temp,
-    );
-
   /* Only expressions in a multi-hole survive elaboration. Their probes
      are still live, whether the hole is an expression or a module item. */
   let hole_parts = (~ctx, ~ancestors, m, tms) => {
@@ -2429,7 +2417,7 @@ and uexp_to_info_map_core =
         ~elab_term=Invalid(token) |> rewrap,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[BadToken(token)],
-        ~co_ctx=hole_co_ctx,
+        ~co_ctx=CoCtx.hole,
         m,
       )
     | EmptyHole =>
@@ -2438,7 +2426,7 @@ and uexp_to_info_map_core =
         ~known=Known.hole,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[],
-        ~co_ctx=hole_co_ctx,
+        ~co_ctx=CoCtx.hole,
         m,
       )
     | Deferral(position) =>
@@ -5896,13 +5884,7 @@ and uexp_to_info_map_core =
               | _ => ([], [], item.term, m)
               };
             let (c, m) = go_rest(~ctx, ~siblings, m);
-            let hole =
-              CoCtx.singleton(
-                "$hole",
-                Mod.rep_id(item),
-                Unknown(Internal) |> Typ.temp,
-              );
-            let co_ctx = CoCtx.union([hole, c.co_ctx, ...uses]);
+            let co_ctx = CoCtx.union([CoCtx.hole, c.co_ctx, ...uses]);
             let probe_targets =
               SubexpProbeTargets.union_all([c.probe_targets, ...targets]);
             let m =
@@ -6472,37 +6454,52 @@ and upat_to_info_map =
   /* At each part of a pattern the names of the parts to its left are
      in scope. A use in a type belongs to that earlier binder, and is
      free in the whole pattern only if none of those parts binds it. */
-  let in_pattern = (before, here, uses: CoCtx.t, m: Map.t) =>
-    if (List.is_empty(uses) || phys_equal(before, here)) {
-      (uses, m);
+  let in_pattern = (before, here, scope: CoCtx.t, m: Map.t) =>
+    if (List.is_empty(scope.uses) || phys_equal(before, here)) {
+      (scope, m);
     } else {
       let bound = Ctx.added_bindings(here, before);
-      List.fold_right(
-        uses, ~init=([], m), ~f=((name, _) as use, (free, m)) =>
-        switch (Ctx.lookup_var(bound, name)) {
-        | None => ([use, ...free], m)
-        | Some({ id, _ }) =>
-          let m =
-            switch (Id.Map.find(m, id)) {
-            | Some(Info.InfoPat(info)) =>
-              let co_ctx = CoCtx.union([[use], info.co_ctx]);
-              let warnings =
-                List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
-                  !String.equal(name, x)
+      let (free, m) =
+        List.fold_right(
+          scope.uses, ~init=([], m), ~f=((name, _) as use, (free, m)) =>
+          switch (Ctx.lookup_var(bound, name)) {
+          | None => ([use, ...free], m)
+          | Some({ id, _ }) =>
+            let m =
+              switch (Id.Map.find(m, id)) {
+              | Some(Info.InfoPat(info)) =>
+                let co_ctx =
+                  CoCtx.union([
+                    {
+                      ...CoCtx.empty,
+                      uses: [use],
+                    },
+                    info.co_ctx,
+                  ]);
+                let warnings =
+                  List.filter(info.warnings, ~f=(Pat(UnusedVar(x))) =>
+                    !String.equal(name, x)
+                  );
+                add_info(
+                  Pat.info_ids(info.user_term),
+                  InfoPat({
+                    ...info,
+                    co_ctx,
+                    warnings,
+                  }),
+                  m,
                 );
-              add_info(
-                Pat.info_ids(info.user_term),
-                InfoPat({
-                  ...info,
-                  co_ctx,
-                  warnings,
-                }),
-                m,
-              );
-            | _ => m
-            };
-          (free, m);
-        }
+              | _ => m
+              };
+            (free, m);
+          }
+        );
+      (
+        {
+          ...scope,
+          uses: free,
+        },
+        m,
       );
     };
   /* The constraint of a list's element or tail, given its pattern's info and
@@ -9735,7 +9732,6 @@ and sig_to_info_map =
         ~ctx,
         ~ancestors,
         ~probe_ids,
-        ~id=IdTagged.rep_id(s_term),
         p,
         m,
       );
@@ -9788,7 +9784,7 @@ and sig_to_info_map =
 /* A signature declares a single name, even when it declares a function.
    Keep the one error at that name, alongside errors in its parts. */
 and signature_pattern =
-    (~seen=?, ~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
+    (~seen=?, ~only_type, ~ctx, ~ancestors, ~probe_ids, p, m) => {
   let name = Pat.unannotated(p);
   let not_a_name = Sig.not_a_name(name);
   let (info, _, m) =
@@ -9797,7 +9793,9 @@ and signature_pattern =
       ~only_type,
       ~is_synswitch=false,
       ~not_a_name,
-      ~co_ctx=CoCtx.singleton("$hole", id, Unknown(Internal) |> Typ.temp),
+      /* A signature names a binding without a body to use it. */
+      ~warn_unused=false,
+      ~co_ctx=CoCtx.empty,
       ~ancestors,
       ~ctx,
       ~probe_ids,
@@ -9828,7 +9826,6 @@ and mpat_to_info_map =
       ~ctx,
       ~ancestors,
       ~probe_ids,
-      ~id=IdTagged.rep_id(mp_term),
       MPat.to_pat(mp_term),
       m,
     );
