@@ -673,6 +673,7 @@ let rejected_in_tutorial = () =>
       Editors.StoreMode.save(Tutorial);
       switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
       | Tutorial(_) => ()
+      /* Any mode other than the saved Tutorial, including a new one, is a switch. */
       | _ => fail("rejecting a share must keep the saved Tutorial session")
       };
     },
