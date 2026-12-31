@@ -199,6 +199,59 @@ let sole_hole_cases = [
   sole_hole_case(~name="concave hole in a let body", "let x = 1 in x ⧖ 2"),
 ];
 
+/* #2980. Check the first load, before a misplaced closing quote can
+   become a fixed point. */
+let loaded = text => MarkerParse.to_text(parse_or_fail(text));
+
+let quote_case = (name, text, expected) =>
+  test_case(name, `Quick, () => check(string, name, expected, loaded(text)));
+
+let quote_cases = [
+  quote_case(
+    "unclosed string",
+    "let s = \"abc\nin s",
+    "let s = \"abc\"\nin s",
+  ),
+  quote_case("unclosed label", "`abc\n1", "`abc`\n⧖1"),
+  quote_case(
+    "empty string before newline",
+    "let s = \"\nin s",
+    "let s = \"\"\nin s",
+  ),
+  quote_case("multiline string", "\"a\nb\"", "\"a\nb\""),
+  quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
+  quote_case("multiline label", "`a\nb`", "`a\nb`"),
+];
+
+/* Deleting the sole closing quote before a newline leaves the next
+   line intact when the file is read back. */
+let restores_line_end_quote = ((quote, body, n)) => {
+  let start = "let s = " ++ quote ++ body;
+  let rest = "\nin " ++ Int.to_string(n);
+  String.equal(loaded(start ++ rest), start ++ quote ++ rest);
+};
+
+let quote_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "restores_line_end_quote",
+    QCheck.(
+      triple(
+        oneof_list(["\"", Token.label_delim]),
+        make(
+          ~print=String.escaped,
+          Gen.string_size(
+            ~gen=Gen.char_range('a', 'z'),
+            Gen.int_range(0, 12),
+          ),
+        ),
+        int_range(0, 100),
+      )
+    ),
+    restores_line_end_quote,
+  );
+
 /* A literal marker prints exactly like a hole. Check the shape and the
    number of folds around each actual piece of grout, before and after a save. */
 let rec holes_in_folds = (depth, seg: Segment.t) =>
@@ -809,6 +862,7 @@ let slow_parse_note_cases = [
 ];
 
 let tests = [
+  ("TextRoundtrip.Quotes", quote_cases @ quote_law),
   ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
