@@ -198,7 +198,7 @@ let damaged = size => {
 
 /* MakeTerm takes an expression. A module root gets just the braces
    around its completed pieces, with the same masks as the whole pass. */
-let member_body = (~root, z) => {
+let completed_term = (~root, z) => {
   open CanonicalCompletion;
   let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
   let masks = masks_of_records(r.shard_records);
@@ -214,7 +214,11 @@ let member_body = (~root, z) => {
         }),
       ]
       : r.completed_seg;
-  let term = MakeTerm.go_impl(~masks, seg).term;
+  MakeTerm.go_impl(~masks, seg).term;
+};
+
+let member_body = (~root, z) => {
+  let term = completed_term(~root, z);
   switch (term.term) {
   | ModuleExp(_, body, _)
   | Module([{ term: ModuleMod(_, body), _ }, { term: ModLet(_), _ }]) => body

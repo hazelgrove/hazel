@@ -69,7 +69,7 @@ let marked_edits = marked => {
   (targets(List.hd_exn(parts), List.tl_exn(parts), []), rest);
 };
 
-let erase = (~root, marked) => {
+let erase = (~end_at=(_, _, point) => point, ~root, marked) => {
   let ((source, edits), rest) = marked_edits(marked);
   let z = AtOnce.zipper_at(~root, source);
   after_key(~root, z);
@@ -77,7 +77,7 @@ let erase = (~root, marked) => {
     List.fold(edits, ~init=z, ~f=(z, (_, text, point)) =>
       List.fold(
         back(Token.length(text)),
-        ~init=move(~root, z, point),
+        ~init=move(~root, z, end_at(z, text, point)),
         ~f=press(~root),
       )
     );

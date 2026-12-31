@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Test_CompletionBoundaries;
+module Order = Test_TypingOrder;
 /* Type in the marked gap with indentation on. A refused key or a
    move to a different gap cannot count as a successful edit. */
 let type_here = (~each=(_, _) => (), root, marked, keys) => {
@@ -282,4 +283,180 @@ let open_forms =
       ]
     );
 
-let tests = ("MemberLines", formatted @ open_forms);
+/* Missing separators must meet multiline definitions at a variety of
+   columns. Mark individual semicolons to erase in the actual editor. */
+let gap = {
+  open QCheck.Gen;
+  let* depth = int_bound(6);
+  let+ line = oneof_list(["\n", "\n", "\n\n"]);
+  line ++ String.make(depth, ' ');
+};
+
+let at_columns = {
+  open QCheck.Gen;
+  let* row =
+    oneof([
+      Test_MemberCompletion.definition,
+      oneof_list([
+        "let a = 1 #c#",
+        "let f = fun x ->\nx",
+        "let g = case 1\n| 1 => 2\n| _ =>\n3\nend",
+        "let h = if true then\n1\nelse\n(2 +\n3)",
+      ]),
+    ]);
+  let+ indent = gap;
+  String.substr_replace_all(row, ~pattern="\n", ~with_=indent);
+};
+
+let block = (~size, member) => {
+  open QCheck.Gen;
+  let* first = member;
+  let rest = {
+    let* item = member;
+    let* sep = bool;
+    let+ line = gap;
+    (item, sep, line);
+  };
+  let+ rows = list_size(int_range(1, size - 1), rest);
+  first
+  ++ String.concat(
+       List.mapi(rows, ~f=(i, (item, sep, line)) =>
+         (i == 0 || sep ? "§;§" : ";") ++ line ++ item
+       ),
+     );
+};
+
+let layouts = size => {
+  open QCheck.Gen;
+  let* line = gap;
+  let nested =
+    map(
+      body => "module N = {" ++ line ++ body ++ line ++ "}",
+      block(~size, at_columns),
+    );
+  let row = size == 2 ? at_columns : oneof([at_columns, at_columns, nested]);
+  let* body = block(~size, row);
+  let+ root = oneof_list([Sort.Exp, Mod]);
+  (
+    root,
+    Sort.equal(root, Mod)
+      ? body : "module M = {" ++ line ++ body ++ "\n} in\n1",
+  );
+};
+
+/* A visible operator hole before the semicolon takes a column.
+   Each selected row has just one separator. Aim at its measured end. */
+let end_of_separator = (z, token, point: Util.Point.t) => {
+  let measured = CachedSyntax.init(z).measured;
+  Test_Editing.find_tiles_by_label([token], MakeTerm.semantic_source(z))
+  |> List.filter_map(~f=t => {
+       let at = Measured.find_p(Tile(t), measured).last;
+       at.row == point.row ? Some(at) : None;
+     })
+  |> (
+    fun
+    | [end_] => end_
+    | _ => fail("expected one separator on the selected row")
+  );
+};
+
+/* The indenter must propose the same columns before and after the
+   deletion. Compare proposals even when Format would decline one to
+   protect the reading of the unfinished program (PrettySegment.try_layout). */
+let same_columns = ((root, marked)) => {
+  let (z, missing, _) = erase(~end_at=end_of_separator, ~root, marked);
+  let draw = z => {
+    let laid_out = Perform.reindent_zipper(~root, z);
+    Test_ItemCompletionLaw.after_key(~root, laid_out);
+    let text = z => Order.print(MakeTerm.semantic_source(z));
+    let content = z => String.filter(text(z), ~f=c => !Char.equal(c, ' '));
+    check(
+      string,
+      "only indentation changed",
+      content(z),
+      content(laid_out),
+    );
+    String.filter(text(laid_out), ~f=c => !Char.equal(c, ';'));
+  };
+  let a = draw(z);
+  let b = draw(missing);
+  String.equal(a, b)
+  || QCheck.Test.fail_reportf(
+       "same_columns in %S\nwith %S\nwithout %S",
+       marked,
+       a,
+       b,
+     );
+};
+
+/* Break before a generated operand, including one at the member's
+   own column. Surround the body with an optional signature. */
+let programs = size => {
+  open QCheck.Gen;
+  let binding = {
+    let* tree = Order.gen_tree(E, 2);
+    let+ space = oneof([return(" "), gap]);
+    "let a =" ++ space ++ Order.text_of(tree);
+  };
+  let* rows =
+    list_size(
+      int_range(1, size),
+      oneof([Test_MemberCompletion.definition, binding]),
+    );
+  let* first = gap;
+  let* signature = oneof_list(["", " : { let a : Int; type T = Int }"]);
+  let+ root = oneof_list([Sort.Exp, Mod]);
+  let body = String.concat(rows, ~sep=";" ++ first);
+  (
+    root,
+    Sort.equal(root, Mod)
+      ? body : "module M" ++ signature ++ " = {" ++ first ++ body ++ "\n} in M",
+  );
+};
+
+/* Loading and typing the same text yield the same completed term,
+   including at a module root. */
+let loads_as_typed = ((root, source)) => {
+  let read = z => {
+    let z = Option.value_exn(z);
+    Test_ItemCompletionLaw.after_key(~root, z);
+    Test_MemberCompletion.completed_term(~root, z);
+  };
+  let typed = read(Order.typed_zipper(~root, source));
+  let loaded =
+    read(PersistentZipper.parse_text(~source="loading", ~root, source));
+  Language.Printed.equal.exp(typed, loaded)
+  || QCheck.Test.fail_reportf(
+       "loads_as_typed %S\ntyped %S\nloaded %S",
+       source,
+       Test_ModulePrinting.printed(typed),
+       Test_ModulePrinting.printed(loaded),
+     );
+};
+
+let examples = gen =>
+  QCheck.make(gen, ~print=((root, source)) =>
+    Sort.show(root) ++ " " ++ source
+  );
+
+let tests = (
+  "MemberLines",
+  formatted
+  @ open_forms
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=1500,
+      ~slow_cases=examples(layouts(4)),
+      "Format lays out members alike, with each semicolon and without some",
+      examples(layouts(2)),
+      same_columns,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=1500,
+      ~slow_cases=examples(programs(3)),
+      "a program typed, and the same text loaded, are the same program",
+      examples(programs(1)),
+      loads_as_typed,
+    ),
+);
