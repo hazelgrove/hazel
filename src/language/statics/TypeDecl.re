@@ -238,6 +238,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
           switch (term) {
           | Prod(es) => Some(es)
           | Path(Literal(_)) => Some([])
+          /* For a reference only its value type can tell us which entries
+             it supplies. */
           | _ =>
             Typ.path_value_type(ctx, x)
             |> Option.bind(~f=t =>
