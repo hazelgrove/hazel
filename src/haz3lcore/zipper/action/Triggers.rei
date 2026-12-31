@@ -23,6 +23,9 @@ let refractor_seg_to_seg_recording:
 let refractor_seg_to_seg:
   (Zipper.Refractor.RefractorList.t, Segment.t) =>
   (Zipper.Refractor.RefractorList.t, Segment.t);
+let invocations_at:
+  (~id: Id.t, Zipper.Refractor.RefractorList.t, Segment.t) =>
+  (Zipper.Refractor.RefractorList.t, Segment.t);
 let refractor_seg_to_seg_uncut:
   (~cut: list(Id.t), Zipper.Refractor.RefractorList.t, Segment.t) =>
   (Zipper.Refractor.RefractorList.t, Segment.t);

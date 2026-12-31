@@ -86,7 +86,8 @@ and normalize_piece = (~boundary, p: Piece.t) =>
   | Secondary(_) => p
   };
 
-let holes_first_at = holes_before(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
+let holes_first_at =
+  holes_before(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
 let holes_first = holes_first_at(Exp);
 
 /* A hole may stand on either side of a comment or line break in the

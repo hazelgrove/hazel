@@ -140,6 +140,10 @@ let is_string_or_comment = t =>
     | _ => false
     }
   );
+/* This text of the program's as code: a tab is a space there, and stays what it
+   is in a string or a comment. */
+let in_code = t =>
+  is_string_or_comment(t) ? t : String.tr(t, ~target='\t', ~replacement=' ');
 let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
   is_quote_delim(t) || is_comment_delim(t);
