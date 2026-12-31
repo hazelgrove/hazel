@@ -1,17 +1,22 @@
 open Language;
 open Test_Statics_Prelude;
 
-let qcheck_statics_does_not_crash =
-  QCheck.Test.make(
-    ~name="Statics does not crash",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-    switch (statics(exp)) {
-    | _m => true
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    }
-  });
+/* Statics finishes even on broken programs. Any exception fails the law. */
+let statics_finishes = exp => {
+  ignore(statics(exp));
+  true;
+};
+
+let all_syntax = (~quick, ~count, ~aims=[], name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    name,
+    QCheck_Util.arb_exp_full(~fuel=2, ()),
+    holds,
+  );
 
 /* Statics closes every signature where the type it is part of is well
    formed (see open_signatures_of): checked here on generated programs, which
@@ -29,19 +34,10 @@ let qcheck_statics_outputs_closed_signatures =
         "open signatures in: %s",
         String.concat(~sep=", ", found),
       )
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     }
   });
 
-let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
-  switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
-  | result => `Ok(result)
-  | exception Stack_overflow => `Skip
-  };
-};
-
-/* Assert that `violations` finds nothing in the info map `exp` produces.
-   Programs statics cannot process are skipped, as in `safe_statics`. */
+/* Assert that `violations` finds nothing in the info map `exp` produces. */
 let check_no_violations =
     (
       ~violations: (Statics.Map.t, Language.Exp.t) => list('a),
@@ -50,18 +46,14 @@ let check_no_violations =
       exp: Language.Exp.t,
     )
     : unit =>
-  switch (safe_statics(exp)) {
-  | `Skip => ()
-  | `Ok(info_map, _elab) =>
-    Alcotest.(
-      check(
-        list(string),
-        msg,
-        [],
-        List.map(~f=show, violations(info_map, exp)),
-      )
+  Alcotest.(
+    check(
+      list(string),
+      msg,
+      [],
+      List.map(~f=show, violations(statics_unchecked(exp), exp)),
     )
-  };
+  );
 
 let elab_type_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
@@ -388,82 +380,20 @@ let subexp_synthesis_laws = {
   );
 };
 
-/* Property (weak form): every `InfoExp`'s stored `elab_term` is rooted at the
-   id of some sub-expression of the user term. The strict form -- elab id ==
-   map key -- is too strong: `TyAlias` is stripped during elaboration, so its
-   `elab_term` is just the body and carries the body's id.
-
-   What this catches: an elaboration step minting an id that corresponds to no
-   user source position. Such ids are absent from the info map, so the
-   evaluator cannot create a cache entry at them and the subtree silently
-   becomes un-incrementalizable. */
-type elab_id_mismatch = {
-  info_id: Id.t,
-  elab_id: Id.t,
-};
-
-let show_elab_id_mismatch = ({ info_id, elab_id }: elab_id_mismatch) =>
-  Printf.sprintf(
-    "info %s holds an elab_term rooted at %s",
-    Id.to_string(info_id),
-    Id.to_string(elab_id),
-  );
-
-let collect_user_term_ids = (exp: Language.Exp.t): Id.Set.t => {
-  let acc = ref(Id.Set.empty);
-  let f_exp = (continue, e: Language.Exp.t): Language.Exp.t => {
-    acc := Id.Set.add(acc^, Exp.rep_id(e));
-    continue(e);
+/* Evaluation has no context to resolve aliases, so every type name in
+   the elaboration must be bound there. Include constructor annotations. */
+let elaboration_names_no_alias = exp => {
+  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+  switch (Test_Elaboration.RuntimeSafeElaboration.unresolved_type_names(elab)) {
+  | [] => true
+  | names =>
+    QCheck.Test.fail_reportf(
+      "free type names %s in %s",
+      String.concat(~sep=", ", names),
+      QCheck_Util.show_core_exp(elab),
+    )
   };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
-  acc^;
 };
-
-let elab_ids_outside_user_term =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): list(elab_id_mismatch) => {
-  let user_ids = collect_user_term_ids(exp);
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as info_id, ~data as info, acc) =>
-    switch (info) {
-    | Info.InfoExp({ elab_term, _ }) =>
-      let elab_id = Exp.rep_id(elab_term);
-      let mismatch = {
-        info_id,
-        elab_id,
-      };
-      Id.Set.mem(user_ids, elab_id) ? acc : [mismatch, ...acc];
-    | _ => acc
-    }
-  );
-};
-
-let qcheck_elab_term_ids_in_user_term =
-  QCheck.Test.make(
-    ~name="Every elab_term is rooted at a user-term id",
-    ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 40),
-    exp => {
-      check_no_violations(
-        ~violations=elab_ids_outside_user_term,
-        ~show=show_elab_id_mismatch,
-        ~msg="every elab_term is rooted at a user-term id",
-        exp,
-      );
-      true;
-    },
-  );
-
-/* Disabled: elaboration mints ids that belong to no user sub-expression --
-   `{}`, the empty module, is the smallest reproducer. Fails on ~30% of
-   generated programs. */
-let qcheck_elab_term_ids_in_user_term_disabled =
-  Alcotest.test_case(
-    "Every elab_term is rooted at a user-term id (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_elab_term_ids_in_user_term));
-    }
-  });
 
 /* Each program under two type aliases of the names it uses, another expression
    as a theorem statement, checked against a type from outside. */
@@ -489,19 +419,17 @@ let qcheck_types_resolved = (~name, ~count) =>
           "x",
           alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
-      switch (
-        safe_statics(
+      let (info_map, _) =
+        Statics.mk(
           ~ana=Typ.fresh(Var(TyVar.of_written("JSON"))),
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
           program,
-        )
-      ) {
-      | `Skip => true
-      | `Ok(info_map, _) =>
-        switch (unresolved_types(info_map)) {
-        | [] => true
-        | unresolved =>
-          QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
-        }
+        );
+      switch (unresolved_types(info_map)) {
+      | [] => true
+      | unresolved =>
+        QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
       };
     },
   );
@@ -1066,7 +994,6 @@ f|},
         );
       },
     ),
-    QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     member_types(
@@ -1152,10 +1079,27 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
         {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
       ],
     ),
-    qcheck_elab_term_ids_in_user_term_disabled,
+    Alcotest.test_case(
+      "An explicit fixpoint's body cast carries no user alias", `Quick, () =>
+      ignore(
+        elaboration_names_no_alias(
+          parse_exp("type T = Int -> Int in (fix (f : T) -> fun x -> x)(1)"),
+        ),
+      )
+    ),
   ]
-  /* Complete clients must check. In particular a stack overflow here
-     is a failure even while the unrestricted syntax law has #1622. */
+  @ all_syntax(
+      ~quick=30,
+      ~count=3000,
+      "Statics does not crash",
+      statics_finishes,
+    )
+  @ all_syntax(
+      ~quick=30,
+      ~count=2000,
+      "An elaborated term carries no user alias",
+      elaboration_names_no_alias,
+    )
   @ Programs.hidden_law(
       ~quick=2,
       ~count=100,
