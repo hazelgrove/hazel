@@ -655,7 +655,8 @@ let act =
     | Some(z) => ok(d == Right ? z : Zipper.toggle_focus(z))
     | None => Error(Cant_select)
     }
-  | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
+  | Select(ToggleFocus) =>
+    ok(Selection.is_empty(z.selection) ? z : Zipper.toggle_focus(z))
   | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
   | Destruct(d) =>
     let join =

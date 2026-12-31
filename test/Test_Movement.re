@@ -224,6 +224,7 @@ let walk = ((input, i, j)) => {
   count(z, chars, start, i, j);
   let check = bare(measured, source);
   check(a, start)
+  && check(a, act(Select(ToggleFocus), start))
   && there_and_back(check, start, i, at)
   && drag(measured, source, start, chars, at, i, j);
 };
@@ -272,15 +273,6 @@ let known_faults = {
         raises("Grapheme.remove_nth", Destruct(Local(Right, ByChar)), z);
         raises("Grapheme.split_nth", Insert("x"), from_start("¦-abc", 3));
       },
-    ),
-    test_case(
-      "Known fault #3943: toggling focus moves a bare caret", `Quick, () =>
-      check(
-        string,
-        "should stay between a and b",
-        "¦ab",
-        printer(perform(mk_zipper("a¦b"), [toggle])),
-      )
     ),
     test_case(
       "Known fault #3944: toggling focus unrounds a smart selection",
