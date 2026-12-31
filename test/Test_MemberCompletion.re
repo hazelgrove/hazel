@@ -3,7 +3,7 @@ open Language;
 module Order = Test_TypingOrder;
 
 /* All five ways of entering an unfinished module yield the expected
-   value of the selected member. */
+   member value. Quick examples take turns trying two ways each. */
 let value = (~speed=`Quick, source, expected) =>
   Alcotest.test_case(
     String.escaped(source),
@@ -13,18 +13,23 @@ let value = (~speed=`Quick, source, expected) =>
         Test_ItemCompletionLaw.after_key(~root=Exp, z);
         Alcotest.(check(string))(how, expected, Order.value_of(z));
       };
-      check("keys", Order.enter(Typed, Zipper.init(), source));
-      check("paste", Order.enter(Pasted, Zipper.init(), source));
-      check(
-        "whole",
-        Order.typed_zipper(source, ~root=Exp) |> Option.value_exn,
-      );
-      check("read", Test_ItemCompletionLaw.loaded(~root=Exp, source));
-      check(
-        "load",
-        PersistentZipper.parse_text(~source="members", ~root=Exp, source)
-        |> Option.value_exn,
-      );
+      let ways = [
+        ("keys", () => Order.enter(Typed, Zipper.init(), source)),
+        ("paste", () => Order.enter(Pasted, Zipper.init(), source)),
+        (
+          "whole",
+          () => Order.typed_zipper(source, ~root=Exp) |> Option.value_exn,
+        ),
+        ("read", () => Test_ItemCompletionLaw.loaded(~root=Exp, source)),
+        (
+          "load",
+          () =>
+            PersistentZipper.parse_text(~source="members", ~root=Exp, source)
+            |> Option.value_exn,
+        ),
+      ];
+      QuickAndSlow.share(~quick=2, ~key=source, ways)
+      |> List.iter(~f=((how, read)) => check(how, read()));
     },
   );
 
