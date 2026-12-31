@@ -753,7 +753,11 @@ let theme_css_is_current = () => {
    theme field writes, is a link that silently gets no color. */
 let every_highlight_step_is_styled = () => {
   let css =
-    In_channel.read_all(source_path("src/web/www/style/explainthis.css"));
+    In_channel.read_all(source_path("src/web/www/style/explainthis.css"))
+    |> Str.global_replace(
+         Str.regexp("/[*]\\([^*]\\|[*]+[^*/]\\)*[*]+/"),
+         " ",
+       );
   let is_styled = ((cls, property)) => {
     let rule =
       Str.regexp(
