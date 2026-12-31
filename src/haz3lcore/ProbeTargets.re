@@ -22,6 +22,12 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
   };
 };
 
+let written_params = pat =>
+  SugaredLet.detect(pat)
+  |> Option.map(~f=((_, args, _)) =>
+       List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+     );
+
 let rec targets =
         (~accept, ~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
@@ -29,11 +35,7 @@ let rec targets =
      A function written with arguments on its binder also probes them. */
   let definition = (~pat=?, def) => {
     let ids = targets(~accept, ~drill_let=false, Exp.rep_id(def), info_map);
-    switch (Option.bind(pat, ~f=SugaredLet.detect)) {
-    | Some((_, args, _)) =>
-      ids @ List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
-    | None => ids
-    };
+    ids @ Option.value(Option.bind(pat, ~f=written_params), ~default=[]);
   };
   let binding = (~pat=?, binding, def) =>
     switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(binding))) {
@@ -272,10 +274,7 @@ let function_sugar_param_anchors =
        definition itself receives the written value parameters. */
     let anchor = (pat, def: Exp.t) =>
       if (Id.equal(def_id, Exp.rep_id(def))) {
-        SugaredLet.detect(pat)
-        |> Option.map(~f=((_, args, _)) =>
-             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
-           );
+        written_params(pat);
       } else {
         None;
       };
