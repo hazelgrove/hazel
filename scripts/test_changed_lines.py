@@ -31,6 +31,17 @@ rename to src/New.re
                              {"src/New.re": [(2, 1), (6, 2)]})
             self.assertEqual(coverage_diff.changed_lines("base"), {"src/New.re": {2, 6, 7}})
 
+    def test_only_direct_ppx_inputs(self):
+        regular = "src/util/JsUtil.re"
+        paths = [regular, "src/web/util/CoverageHook.enabled.re",
+                 "src/ppx_fuse_fun/ppx_fuse_fun.ml"]
+        hunks = {path: [(1, 1)] for path in paths}
+        with patch.object(review, "changed_hunks", return_value=hunks), \
+             patch("sys.stderr", new_callable=io.StringIO) as log:
+            self.assertEqual(review.changes("base", "head", []), {regular: [(1, 1)]})
+            for path in paths[1:]:
+                self.assertIn(path, log.getvalue())
+
     # A larger budget keeps earlier picks and reaches each file before revisiting one.
     def test_balanced_sample(self):
         edits = [dict(file=f, hunk=h, id=i)

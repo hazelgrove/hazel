@@ -35,6 +35,11 @@ def changes(base, head, only):
             continue
         generated = git("check-attr", "-z", "linguist-generated", "--", path).split("\0")[2]
         if generated not in ("set", "true"):
+            # Dotted variants such as CoverageHook.enabled.re are copied
+            # to a module name before preprocessing. The PPX never sees them.
+            if "." in Path(path).stem or dune_for(path) is None:
+                print(f"Skipping {path}: no PPX input under this name", file=sys.stderr)
+                continue
             result[path] = hunks
     return result
 
@@ -131,9 +136,9 @@ def dune_for(path):
     # A nested Dune file may only supply a rule (e.g. src/web/util).
     for folder in Path(path).parents:
         dune = folder / "dune"
-        if dune.is_file() and "(pps" in dune.read_text():
+        if dune.is_file() and re.search(r"^[^;\n]*\(pps\s", dune.read_text(), re.M):
             return dune
-    raise ValueError(f"no PPX configuration for {path}")
+    return None
 
 
 def instrument(hunks, seed):
