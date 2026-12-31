@@ -2736,6 +2736,7 @@ let qcheck_remembering_equality_agrees = {
           let changed = (e: Exp.t) =>
             switch (e.term) {
             | EmptyHole => IdTagged.FreshGrammar.Exp.int(~ann=e.annotation, 0)
+            /* Replacing any other constructor by EmptyHole changes its tag. */
             | _ => {
                 ...e,
                 term: EmptyHole,
