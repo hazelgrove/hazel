@@ -1,0 +1,1 @@
+fun () -> type Box(t) = Option(t) in let x = None in ((x : Box(Int)), (x : Box(Bool)))

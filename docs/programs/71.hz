@@ -1,0 +1,1 @@
+fun () -> let x = None in ((x : Option(?)), (x : Option(Int)))

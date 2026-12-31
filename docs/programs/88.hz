@@ -1,0 +1,1 @@
+fun () -> let x = None in module X : {type T; let v : T} = {type T = Int; let v = 1} in let _ = (x : Option(X.T)) in 0

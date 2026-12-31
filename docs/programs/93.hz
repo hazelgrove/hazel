@@ -1,0 +1,1 @@
+fun (w : ?) -> let x = w in (x + 1, w - 1)

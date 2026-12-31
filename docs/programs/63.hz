@@ -1,0 +1,1 @@
+fun () -> let loop : () -> a = fun () -> loop() in let x = loop() in (x + 1, x ++ "a")

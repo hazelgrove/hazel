@@ -1,0 +1,1 @@
+fun () -> let f = fun z -> let x = 0 in z in (f(1), f(true))

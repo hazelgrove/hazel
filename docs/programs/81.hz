@@ -1,0 +1,1 @@
+fun () -> type I(t) = t in type K(t) = String in let x = typfun f -> ((? : f(Int)), (? : f(Bool))) in (x@<I>, x@<K>)

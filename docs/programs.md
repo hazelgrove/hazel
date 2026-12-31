@@ -10,6 +10,8 @@ or error at a whole definition. A written `?` inside a type stays shared.
 locations and evaluation. **11** match all columns, including the display
 requirements. All 57 give the expected result at runtime, counting a
 returned function as a function. The three open questions are unscored.
+The [40 additional trials](#replacing-a-definition) test the fifth law
+separately.
 
 ## How to read the table
 
@@ -61,8 +63,10 @@ fallback parser read both signatures and the member selections.
 
 In 04 the constructor is already polymorphic. In 05 the let gives
 each use an instance of one missing definition. The demands differ,
-so there is no gray type. In 06 there is exactly one written type
-argument for both uses. Changing the order changes none of these answers.
+so there is no gray type. Here and in 12, `e = ?` records what remains
+at the definition. The uses still get separate instances. In 06 there
+is exactly one written type argument for both uses. Changing the order
+changes none of these answers.
 
 | Program | Unknowns | Error | Choices | Gray | Run | Rule | #3804 |
 |---|---|---|---|---|---|---|---|
@@ -212,6 +216,172 @@ give `a -> a`, and `(Int,Int)` with `(Bool,Bool)` gives `(a,a)`. Swapping
 the second components to give `(Int,Bool)` with `(Bool,Int)` gives
 `(a,b)`. These are the generalizations the proposal would show.
 Under the fallback, every one of these differing pairs stays open.
+
+**Why qualify the fallback law?** With fixed surrounding schemes and
+shared constraints, replay the old uses at their old instances. Each
+instance of the missing definition can meet its own demand. An agreed
+suggestion admits those demands directly. With no suggestion, the
+gradual hole imposes no new constraint. This argument cannot restore
+a lost quantifier on a different definition (97).
+
+### What the experiments check
+
+I ran #3804 on all 100 files, then replaced one nonempty, unannotated
+right-hand side at a time in **48** programs. **46** started clean and
+all 46 stayed clean. The other two were 81 and 97. This measures the
+old checker, which leaves the replacement at `?`. It cannot establish
+the proposed rule's safety.
+
+* In 01–60 I changed `n` in 04 and 06, `g` in 43, `f` in 44, 45 and
+  50, `p` in 59 and `id` in 60. Replacing either definition of `n` gives
+  05. In 43 the surviving demand on `g` is `() -> Int`. In 44 and 50
+  the caller supplies no result type. In 50 the original `? -> ?` is
+  consistent with both calls without making their argument types
+  substitution instances. These outside lets settle alone. In the
+  design 06 and 45 already have errors and 59–60 are open.
+* The whole definition is already a hole in 05, 12, 40–42 and 53.
+  In 54–55 the member has a signature. The other original programs
+  have no eligible binding.
+* In 61–100 replace **only** the right-hand side of `let x =`, including
+  any self-calls inside it. The links give the sources. In 89–92 the
+  second let stays in place. A separate check on 26 hand-written sets
+  of complete, normalized demands verified both instantiation directions
+  above, reversal and duplication. It checked first-order shapes only.
+  For 89–92 it checked the scheme exported by `y`.
+
+**How to read the trials.** “Proposal” records the generalization before
+the bare-variable test or the reason the calculation needs more information.
+Variables `a` and `b` in generalizations are quantified at the let. “Gray”
+gives the suggestion at the replacement hole under G, if any. A dash
+leaves the hole at `?`, with no choice or error there. Counts are #3804
+diagnostics before and after the edit.
+61–98 return functions in both runs. No recursive body was forced.
+
+### Bare schemes and shared variables
+
+| Program | Demands | Proposal | Gray | #3804 errors |
+|---|---|---|---|---|
+| [61](programs/61.hz) `fun () -> let x = typfun a -> (let loop : () -> a = fun () -> loop() in loop()) in (x + 1, x ++ "a")` | Int, String | a — false conflict | — | 0 → 0 |
+| [62](programs/62.hz) `fun () -> let x = typfun a -> (? : a) in (x + 1, x ++ "a")` | Int, String | a — false conflict | — | 0 → 0 |
+| [63](programs/63.hz) `fun () -> let loop : () -> a = fun () -> loop() in let x = loop() in (x + 1, x ++ "a")` | Int, String | a — false conflict after generalization | — | 0 → 0 |
+| [64](programs/64.hz) `fun () -> let x = typfun a -> fun (y : a) -> y in ((x : Int -> Int), (x : Bool -> Bool))` | Int → Int, Bool → Bool | a → a | — | 0 → 0 |
+| [65](programs/65.hz) `fun () -> let x = typfun a -> ((? : a), (? : a)) in ((x : (Int,Int)), (x : (Bool,Bool)))` | (Int,Int), (Bool,Bool) | (a,a) | — | 0 → 0 |
+| [66](programs/66.hz) `fun () -> let x = typfun a, b -> ((? : a), (? : b)) in ((x : (Int,Bool)), (x : (Bool,Int)))` | (Int,Bool), (Bool,Int) | (a,b) | — | 0 → 0 |
+| [67](programs/67.hz) `fun () -> let x = typfun a -> [(? : a)] in ((x : [Int]), (x : [Bool]), (x : [Int]))` | [Int], [Bool], [Int] | [a] | — | 0 → 0 |
+| [68](programs/68.hz) `fun () -> let x = None in ((x : Option(Bool)), (x : Option(Int)))` | Option(Bool), Option(Int) | Option(a) | — | 0 → 0 |
+| [69](programs/69.hz) `fun () -> let x = 2 in (x + 1, x - 1)` | Int twice | Int | `Int` | 0 → 0 |
+| [70](programs/70.hz) `fun () -> let x = false in 1` | unused | no evidence | — | 0 → 0 |
+
+### Partial demands and recursion
+
+| Program | Demands | Proposal | Gray | #3804 errors |
+|---|---|---|---|---|
+| [71](programs/71.hz) `fun () -> let x = None in ((x : Option(?)), (x : Option(Int)))` | Option(?), Option(Int) | unknown payload | — | 0 → 0 |
+| [72](programs/72.hz) `fun () -> let x = typfun a -> fun (z : a) -> z in ((x : Int -> ?), (x : ? -> Bool))` | Int → ?, ? → Bool | unknown sharing | — | 0 → 0 |
+| [73](programs/73.hz) `fun () -> let x = typfun a -> fun (z : a) -> z in ((x : Int -> Int), (x : Bool -> ?))` | Int → Int, Bool → ? | unknown result | — | 0 → 0 |
+| [74](programs/74.hz) `fun () -> let x = typfun a -> ((? : a), (? : a)) in ((x : (Int,?)), (x : (?,Bool)))` | (Int,?), (?,Bool) | unknown sharing | — | 0 → 0 |
+| [75](programs/75.hz) `fun () -> let x = typfun a -> fun (z : a) -> z in (x(1), x(true))` | Int → ?, Bool → ? | no result evidence | — | 0 → 0 |
+| [76](programs/76.hz) `let y : ? = ? in fun () -> let x = y in (x + 1, x ++ "a")` | Int, String via gradual y | a — false conflict | — | 0 → 0 |
+| [77](programs/77.hz) `fun () -> let x = fun (n : Int) -> if n == 0 then 0 else x(n - 1) in x(1) + 2` | Int → Int | Int → Int | `Int → Int` | 0 → 0 |
+| [78](programs/78.hz) `fun () -> let x = fun (n : Int) -> if n == 0 then 0 else x(n - 1) in true` | only a deleted self-call | no evidence | — | 0 → 0 |
+
+### Explicit type applications, aliases and abstract types
+
+| Program | Demands | Proposal | Gray | #3804 errors |
+|---|---|---|---|---|
+| [79](programs/79.hz) `fun () -> let x = typfun a -> fun (y : a) -> y in (x@<Int>(1), x@<Bool>(true))` | `@<Int>, @<Bool>` | keep the binder | — | 0 → 0 |
+| [80](programs/80.hz) `fun () -> let x = typfun a -> fun (y : a) -> y in x@<Int>(1) + 1` | `@<Int> then Int → Int` | binder underdetermined | — | 0 → 0 |
+| [81](programs/81.hz) `fun () -> type I(t) = t in type K(t) = String in let x = typfun f -> ((? : f(Int)), (? : f(Bool))) in (x@<I>, x@<K>)` | `@<I>, @<K>` | kind errors in source | — | 4 → 2 |
+| [82](programs/82.hz) `fun () -> type I(t) = t in type K(t) = String in let x = typfun a -> fun (v : a) -> v in (x@<I(Int)>(1), x@<K(Int)>("s"))` | `@<I(Int)>, @<K(Int)>` | `@<Int>, @<String>` | — | 0 → 0 |
+| [83](programs/83.hz) `fun () -> type Age = Int in let x = 1 in ((x : Age), (x : Int))` | Age, Int | Int, also called Age | `Age` | 0 → 0 |
+| [84](programs/84.hz) `fun () -> type Box(t) = Option(t) in let x = None in ((x : Box(Int)), (x : Box(Bool)))` | Box(Int), Box(Bool) | Box(a) | — | 0 → 0 |
+| [85](programs/85.hz) `fun () -> let x = (1,true) in type P = (Int,Bool) in (x : P)` | local P | (Int,Bool) | `(Int,Bool)` | 0 → 0 |
+| [86](programs/86.hz) `module X : {type T; let v : T} = {type T = Int; let v = 1} in fun () -> let x = X.v in ((x : X.T), (x : X.T))` | X.T twice | X.T | `X.T` | 0 → 0 |
+| [87](programs/87.hz) `module X : {type T; let v : T} = {type T = Int; let v = 1} in fun () -> let x = None in ((x : Option(X.T)), (x : Option(Int)))` | Option(X.T), Option(Int) | Option(a) | — | 0 → 0 |
+| [88](programs/88.hz) `fun () -> let x = None in module X : {type T; let v : T} = {type T = Int; let v = 1} in let _ = (x : Option(X.T)) in 0` | Option(X.T) with X local | path unavailable at x | — | 0 → 0 |
+
+### Uses inside another let, surrounding variables and modules
+
+| Program | Demands | Proposal | Gray | #3804 errors |
+|---|---|---|---|---|
+| [89](programs/89.hz) `fun () -> let x = None in let y = x in ((y : Option(Int)), (y : Option(Bool)))` | via y at Option(Int), Option(Bool) | y : Option(a) | — | 0 → 0 |
+| [90](programs/90.hz) `fun () -> let x = typfun a -> fun (z : a) -> z in let y = x in ((y : Int -> Int), (y : Bool -> Bool))` | via y at Int → Int, Bool → Bool | y : a → a | — | 0 → 0 |
+| [91](programs/91.hz) `fun () -> let x = None in let y = [x] in ((y : [Option(Int)]), (y : [Option(Bool)]))` | via y at [Option(Int)], [Option(Bool)] | y : [Option(a)] | — | 0 → 0 |
+| [92](programs/92.hz) `fun () -> let x = None in let y = fun () -> x in ((y() : Option(Int)), (y() : Option(Bool)))` | via y() at Option(Int), Option(Bool) | y : () → Option(a) | — | 0 → 0 |
+| [93](programs/93.hz) `fun (w : ?) -> let x = w in (x + 1, w - 1)` | Int, with w fixed by subtraction | Int | `Int` | 0 → 0 |
+| [94](programs/94.hz) `fun (w : ?) -> let x = typfun a -> fun (y : a) -> y in (x(w) + 1, x(true) == false, w + 1)` | Int → Int, Bool → Bool with w : Int | a → a | — | 0 → 0 |
+| [95](programs/95.hz) `fun () -> let x = (?,1) in ((x : (Int,Int)), (x : (Bool,Int)))` | (Int,Int), (Bool,Int) | (a,Int), original has a conflict | — | 0 → 0 |
+| [96](programs/96.hz) `fun () -> let x = (None,1) in ((x : (Option(Int),Int)), (x : (Option(Bool),Int)))` | (Option(Int),Int), (Option(Bool),Int) | (Option(a),Int) | — | 0 → 0 |
+| [97](programs/97.hz) `fun () -> let f = fun z -> let x = 0 in z in f@<Int>(1)` | unused inside f, explicit caller | etc changes f | — | 1 → 1 |
+| [98](programs/98.hz) `fun () -> let f = fun z -> let x = 0 in z in (f(1), f(true))` | unused inside f, ordinary callers | etc changes f | — | 0 → 0 |
+| [99](programs/99.hz) `module M = {let x = None} in ((M.x : Option(Int)), (M.x : Option(Bool)))` | clients at Option(Int), Option(Bool) | Option(a) across clients | — | 0 → 0 |
+| [100](programs/100.hz) `module M = {let x = typfun a -> (? : a)} in (M.x + 1, M.x ++ "a")` | clients at Int, String | a across clients | — | 0 → 0 |
+
+### Failures and limits of the argument
+
+* **Bare schemes (61–63).** 62 uses a term hole to inhabit `∀a.a`.
+  63 computes a result of open type and needs the
+  no-value-restriction rule. All three reduce to the same demands as
+  12. Each would gain an error under the proposal. In **76** a top-level
+  gradual binding also admits both uses. Neither demand is a literal
+  substitution instance of the fixed `?`. The proposed test would still
+  add an error.
+* **Partial demands (71–75).** In 71 the unknown payload could become
+  `Int`. In 72–75 the original scheme shares a variable, but reading
+  `?` as a constant loses that equality. For example, `Int -> ?` is
+  consistent with an instance of `a -> a` without itself being such an
+  instance. In 72, filling the gaps could give two copies of
+  `Int -> Bool` or the two identity arrows. Treating the gaps literally
+  gives independent variables for the argument and result in 72–73
+  and the two fields in 74. It gives `a -> ?` in 75. None is an
+  instance of the old shared scheme. The first-order proof cannot
+  pick a completion. There is no new error in these trials.
+* **Recursion and explicit applications (77–82).** Only surviving uses
+  count. Compare 77 with 78. Preserve the binder in 79, 80 and 82.
+  In 80 a single specialization fits both `∀a.a -> a` and
+  `∀a.Int -> Int`. Writing just `Int -> Int` causes an error on the
+  explicit application, which I checked. In 81 the parameter of
+  `typfun` expects an ordinary type. The two uses of `f` as a type
+  function and the two unapplied type arguments are errors. Only the
+  last two remain after deletion. In 82 the type functions are applied
+  first.
+* **Visibility (83–88).** Restore names where they are available.
+  Expand `P` in 85. Treat `X.T` as rigid in 86–87. In 88 the old
+  `Option(a)` can be instantiated at the later path, but that instance
+  cannot be written at the definition. A scope error there would violate
+  the law. Withhold the insertion. These are predictions for hidden types,
+  subject to the older-module limitation above.
+* **Generalizing twice (89–92).** A single occurrence of `x` can feed
+  many instances of `y`. Keep the scheme through the alias or the
+  generalized list. Unifying the clients as demands on one monotype
+  would give a spurious conflict. In 92 the calls cannot constrain
+  the inside of the named function.
+* **Surroundings and parts (93–96).** Erasing `w` in 93 removes that
+  link. Subtraction still fixes `w`. In 94 the call argument and addition
+  share one `w`, fixed at `Int` outside the missing definition's scheme.
+  In 95 the pair is present and the first field is one expression hole.
+  Its two demands conflict there, with choices `Bool` and `Int`.
+  I recommend keeping that hole shared. A choice of `Int` at the field
+  should have the same effect as writing `(? : Int)` there, including
+  the mark at the second use. Generalizing the pair as `∀a.(a,Int)`
+  would hide this conflict. The original thus fails the law's premise.
+  In 96 the let can quantify the open payload of `None`. Replacing only
+  `None` with `?` would make one shared field. The law covers deletion
+  of the **whole pair** only.
+* **A change of surrounding scheme (97–98).** With #3733, `f` in 97
+  starts at `∀a.a -> a`. Replacing even an unused inner definition adds
+  `etc` to the open type of `z`. Now `f : ? -> ?` cannot take `@<Int>`.
+  **This breaks the unqualified law even under the fallback.**
+  I checked those two explicit types separately. #3804 itself marks the
+  called `f` in both versions because it lacks generalization. In 98
+  ordinary calls still work.
+* **Unsigned members (99–100).** The member generalizes once. Its clients
+  instantiate it separately. The client types in the table illustrate
+  what comparing them would yield. Under B, external clients cannot
+  revise the member. Comparing them across that boundary would repeat
+  the bare-variable failure in 100. #3804 evaluated 99 to `(None,None)`
+  before and `(?:Option(Int), ?:Option(Bool))` after. For 100 it gave
+  `(?:Int + 1, ?:String ++ "a")` before and `(? + 1, ? ++ "a")` after.
 
 ## What would have to change in #3804
 

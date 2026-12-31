@@ -3,9 +3,11 @@
 **The proposed fifth law fails.** [61](programs/61.hz) binds `x` at
 `∀a.a` with no holes or errors. Its two uses demand `Int` and `String`.
 Replacing the definition with `?` gives [12](programs/12.hz). Rejecting
-a bare variable would add an error. **Use the fallback** in G.
+a bare variable would add an error. **Rule G uses the fallback.**
 [05](programs/05.hz) and 12 both stay unmarked, without a suggestion.
 [06](programs/06.hz) still has a conflict on the written argument.
+Even the fallback needs the qualification below because a new hole can
+change an enclosing definition's scheme ([97](programs/97.hz)).
 
 **Moving a let can move the error.** In `let f : ? = 2 in f(1)` the error
 is on the called `f`. Inside a function, both `2` and the call constrain
@@ -46,9 +48,9 @@ Enter accepts the suggestion. For implicit calls show the declared type
 (e.g. `[a] -> Int`) and gray `here a = Int`. Hide inserted quantifiers.
 A fully explicit call needs no equation.
 
-**F · Conflict.** For one shared unknown, if no finite in-scope refinement fits, mark the
-originating type hole, expression hole or implicit use (identify the slot)
-with `!`. Follow parts back to their source. Elaborate that hole at `?`.
+**F · Conflict.** If a shared unknown has no finite in-scope refinement,
+mark the source type hole, expression hole or implicit use (identify the
+slot) with `!`. Trace parts to their origin. Elaborate that hole at `?`.
 Hovering over a partial solution previews ordinary marks. In 08,
 `Int -> ?` marks `2`, while `Int` marks the called `f`. Leaving restores
 the original. Selecting writes the type or ascribes the expression hole.
@@ -68,13 +70,13 @@ name is explanatory. Only offer insertions expressible in scope with
 the same sharing.
 
 **G · Generalization.** The **let** generalizes an unannotated definition,
-even a computation. Each use instantiates that scheme. For `let x = ?`
-(including a member without a signature), could **one definition** serve
-all uses? Compare their demands within B after unfolding transparent
-types. On agreement apply S using visible names, preserving explicit
-type applications. If demands differ, stay at `?` without error, gray text
-or choices. Each use still constrains surrounding unknowns. Never
-quantify them at this let.
+even a computation. Each use gets a fresh instance of its scheme.
+For `let x = ?`, also in a module without a signature, ask whether
+**one definition** could serve all uses. Compare demands within B after
+unfolding transparent types. Apply S on agreement if the suggestion
+is expressible with visible names and preserves explicit applications.
+For differing demands stay at `?` without error, gray text or choices.
+Each use still constrains surrounding unknowns, which remain shared.
 
 A written type hole (`let x : ? = …`, `None@<?>`) stays shared.
 So does a hole in part of a definition. In `let p = (?,1)` the first
@@ -94,10 +96,9 @@ choices by origin. $D_\Gamma(f,e)$ observes the definition of $f$ with clients $
 | At the same instance, omission and a written hole agree on a solution or conflict, matching their origins. | $A_i\in\{S,F\}\implies (O,A)(E[f])\equiv (O,A)(E[f\text{@}\langle ?\rangle])$ |
 | Reordering uses without changing their demands preserves answers. | $A(\pi C)=A(C)$ |
 | Changing only callers leaves a function unchanged. | $D_\Gamma(f,e_1)=D_\Gamma(f,e_2)$ |
-| Replacing a whole unannotated definition adds no error if the surrounding typing is preserved, and any suggestion must admit every use. | $\mathrm{OK}(P)\land\mathrm{stable}(P,P')\implies\mathrm{OK}(P')\land\forall g\in\mathrm{suggestions},\ D\subseteq\mathrm{Inst}(g)$ |
+| With stable surroundings, replacing an unannotated definition by a hole adds no error and any suggestion admits every demand. | $\mathrm{OK}(P)\land\mathrm{stable}(P,P')\implies\mathrm{OK}(P')\land\forall g\in\mathrm{gray}_x(P'),\ D_x\subseteq\mathrm{Inst}(g)$ |
 
-Here $P'$ replaces the right-hand side by `?`, $D$ lists demands, and
-stability requires unchanged surrounding schemes, scope and shared
-constraints. The unconditional claim fails even with the fallback if
-`etc` prevents an enclosing function from generalizing before an explicit
-type application. See [the replacement checks](programs.md#replacing-a-definition).
+In $P'$ the entire right-hand side of $x$ becomes `?`. $D_x$ lists surviving
+demands and $\mathrm{gray}_x$ contains at most one suggestion for the hole.
+Stability fixes surrounding schemes, scope and constraints on shared unknowns.
+See [the replacement checks](programs.md#replacing-a-definition).

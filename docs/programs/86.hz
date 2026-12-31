@@ -1,0 +1,1 @@
+module X : {type T; let v : T} = {type T = Int; let v = 1} in fun () -> let x = X.v in ((x : X.T), (x : X.T))

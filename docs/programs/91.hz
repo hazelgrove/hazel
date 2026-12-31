@@ -1,0 +1,1 @@
+fun () -> let x = None in let y = [x] in ((y : [Option(Int)]), (y : [Option(Bool)]))

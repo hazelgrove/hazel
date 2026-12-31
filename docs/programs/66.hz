@@ -1,0 +1,1 @@
+fun () -> let x = typfun a, b -> ((? : a), (? : b)) in ((x : (Int,Bool)), (x : (Bool,Int)))

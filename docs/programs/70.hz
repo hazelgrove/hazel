@@ -1,0 +1,1 @@
+fun () -> let x = false in 1

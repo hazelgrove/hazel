@@ -1,0 +1,1 @@
+fun (w : ?) -> let x = typfun a -> fun (y : a) -> y in (x(w) + 1, x(true) == false, w + 1)

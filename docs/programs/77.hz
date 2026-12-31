@@ -1,0 +1,1 @@
+fun () -> let x = fun (n : Int) -> if n == 0 then 0 else x(n - 1) in x(1) + 2

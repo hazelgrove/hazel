@@ -1,0 +1,1 @@
+module M = {let x = None} in ((M.x : Option(Int)), (M.x : Option(Bool)))

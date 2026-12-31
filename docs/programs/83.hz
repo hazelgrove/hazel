@@ -1,0 +1,1 @@
+fun () -> type Age = Int in let x = 1 in ((x : Age), (x : Int))

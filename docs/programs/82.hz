@@ -1,0 +1,1 @@
+fun () -> type I(t) = t in type K(t) = String in let x = typfun a -> fun (v : a) -> v in (x@<I(Int)>(1), x@<K(Int)>("s"))
