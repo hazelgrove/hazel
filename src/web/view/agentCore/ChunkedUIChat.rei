@@ -33,7 +33,6 @@ module Model: {
 };
 module Utils: {
   let mk_user_message_chunk: Message.Model.t => Model.chunk;
-  let mk_agent_response_chunk: Message.Model.t => Model.chunk;
   let init: unit => Model.t;
   let curr_last_chunk: Model.t => option(Model.chunk);
   let with_agent_chunk:
