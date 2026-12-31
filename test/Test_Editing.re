@@ -9483,6 +9483,8 @@ let selection_laws = {
             switch (step) {
             | SetFocus(d) => d
             | ToggleFocus => Direction.toggle(z.selection.focus)
+            /* Selecting.switching_ends supplies only SetFocus and ToggleFocus.
+               Add an expected direction here before extending that list. */
             | _ => assert(false)
             };
           let switched = !Direction.equal(z.selection.focus, expected);
