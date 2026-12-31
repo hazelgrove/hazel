@@ -1022,6 +1022,7 @@ let gen_module_path = {
       f,
       ModuleProjection(f, LabelType("Inner")),
       TypParamAp(f, arg),
+      TypParamAp(f, TypTuple([TypVar("A"), arg])),
       TypParamAp(TypVar(head), arg),
     ]);
   ModuleProjection(p, LabelType("T"));

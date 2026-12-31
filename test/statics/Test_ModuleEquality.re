@@ -2889,6 +2889,7 @@ let gen_scoped_pair: Gen.t(scoped_pair) = rs => {
       ),
       ("module M = A in", "M"),
       ("module M = F(A) in", "M"),
+      (decl_pair ++ "module M = Pair(A, A) in", "M"),
       (fmt("module L : %s = %s in module M = F(L) in", sig0, mod0), "M"),
     ]);
   /* What the scope gives, and programs around it: those that use it well, and
