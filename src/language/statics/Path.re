@@ -971,10 +971,9 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
     | _ => Is
     };
   /* `σ′@ζ.K` shows T if T is abstract in `σ′`. One that comes back to itself
-     through its module is a definition, and is shown by the same one. A `?` can be T. */
+     through its module is a definition, and is shown by the same one. A gradual type can be T. */
   let shows = (path, name, { scope, _ } as part, place) => {
     let member = Typ.project(path_in(part, place), [name]);
-    let is_hole = ty => Typ.is_unknown(scope, ty);
     switch (head_at(part, place)) {
     | Some(Unknown(_)) => Open
     | Some(Sig(s)) when !Sig.has_type(Sig.members(Sig.items(s)), name) =>
@@ -985,7 +984,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
         Typ.folded_member(scope, path),
         Typ.member_definition(scope, member),
       ) {
-      | (_, Some(definition)) when is_hole(definition) => Open
+      | (_, Some(definition)) when Typ.is_unknown(scope, definition) => Open
       | (Some(_), Some(definition))
           when
             !speaks_of(own, definition)

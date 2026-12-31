@@ -11,6 +11,10 @@ table = Path("src/language/grammar/BaseAtom.re").read_text()
 name = re.search(r'let dynamic_token = "(\w+)"', table)[1]
 programs = Path("hazel-programs")
 for path in sorted(programs.rglob("*.hz*")):
+    if path.parent.name != "b2t2" and path.name not in (
+        "tuples.hz", "basic-reference.hz", "22-labeled-tuple-list-conversions.hzt"
+    ):
+        continue
     text = path.read_text()
     if len(sys.argv) > 1:
         updated = re.sub(r"\b" + re.escape(sys.argv[1]) + r"\b", name, text)

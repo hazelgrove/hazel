@@ -70,6 +70,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_DynamicType.tests,
       Test_Calc.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
