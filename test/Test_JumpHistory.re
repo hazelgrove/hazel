@@ -28,8 +28,10 @@ let jump = (m, i) => {
 let same_place = (name, expected, actual) => {
   let a = Zipper.unselect(Zipper.clear_buffer(zipper(expected)));
   let b = Zipper.clear_buffer(zipper(actual));
-  check(string,name,Test_Editing.printer(a),Test_Editing.printer(b));
-  check(bool,name,true,Selection.is_empty(b.selection) && CaretBase.equal(a.caret,b.caret)
+  /* Step Into also places a manual probe. Its printed wrapper is not code. */
+  let print = (z: Zipper.t) => Test_Editing.printer({...z,refractors:Refractors.init});
+  check(string,name,print(a),print(b));
+  check(bool,name,true,Sexp.equal(Segment.sexp_of_t(Zipper.zip(a)),Segment.sexp_of_t(Zipper.zip(b))) && Selection.is_empty(b.selection) && CaretBase.equal(a.caret,b.caret)
     && Relatives.tokens_before(a.relatives) == Relatives.tokens_before(b.relatives));
 };
 
@@ -46,7 +48,12 @@ let back_preserves_program = (m, expected) => {
 let round_trip = (initial, targets) => {
   let (last,previous) = List.fold(targets, ~init=(initial,[]), ~f=((m,stops),i) => (jump(m,i),[m,...stops]));
   let first = List.fold(previous,~init=last,~f=back_preserves_program);
-  let again = List.fold(targets,~init=first,~f=(m,_) => apply(m,forward));
+  let destinations = List.tl_exn(List.rev([last,...previous]));
+  let again = List.fold(destinations,~init=first,~f=(m,expected) => {
+    let m = apply(m,forward);
+    same_place("Forward visits the next caret",expected,m);
+    m;
+  });
   same_place("n Back then n Forward",last,again);
 };
 
@@ -62,18 +69,23 @@ let follows_edit = (initial, width) => {
   check(bool,"Back follows the same piece and offset",true,Id.equal(piece(old),piece(z)) && CaretBase.equal(old.caret,z.caret));
 };
 
-let draw = {
+let draw = body => {
   open QCheck.Gen;
   map3((body,targets,width) => ("let number = 42 in (" ++ body ++ ")",targets,width),
-       Programs.gen({...Programs.running,size:2,stuck:true,shadows:true}),
+       body,
        list_size(int_range(1,5),nat_small),int_range(1,6));
 };
 
 let describe = ((source,targets,width)) =>
   Printf.sprintf("%S, jump indices %s, prefix of %d spaces",source,QCheck.Print.list(QCheck.Print.int,targets),width);
 
+let small = QCheck.make(~print=describe,draw(Test_EditSequence.source()));
+let large = QCheck.make(~print=describe,draw(Programs.gen(~one_result=true,{...Programs.running,size:2,stuck:true,shadows:true})));
+
+let initial = source => apply(start(Test_Editing.parse_text(source)),edit(Test_Editing.move_point(~col=6,())));
+
 let law = ((source,targets,width)) => {
-  let initial = start(Test_Editing.parse_text(source)) |> (m => apply(m,edit(Test_Editing.move_point(~col=6,()))));
+  let initial = initial(source);
   round_trip(initial,targets);
   follows_edit(initial,width);
   true;
@@ -136,6 +148,43 @@ let cells = () => {
   expect(Prelude,apply(returned,forward));
 };
 
+let step_into = () => {
+  CodeWithStatics.StaticsDebounce.force_on_next := true;
+  let m = apply(start(Test_Editing.parse_text("let f(x: Int) = x + 1 in f(2)")),edit(Move(End)))
+    |> History.Update.calculate(~schedule_action=_ => (), ~is_edited=true, ~dynamics=false);
+  let info = Page.Update.get_editor(m.current).statics.info_map;
+  let id = Id.Map.fold(info, ~init=None, ~f=(~key as id, ~data as ci, acc) =>
+    switch (ci) {
+    | Language.Info.InfoExp({user_term:{term:Ap(_,_,_),_},_}) => Some(id)
+    | _ => acc
+    }) |> Option.value_exn;
+  let frame: Language.CallStack.frame = {id, name:Some("f"),fn_def_id:None};
+  let into = apply(m,edit(Probe(StepInto([],frame))));
+  check(bool,"Step Into leaves the call", true,
+    Relatives.tokens_before(zipper(into).relatives) < Relatives.tokens_before(zipper(m).relatives));
+  let returned = apply(into,back);
+  check(bool,"Back keeps the pin",true,Test_Undo.pinned(returned));
+  same_place("Back returns to the call",m,returned);
+  same_place("Forward returns to the function",into,apply(returned,forward));
+};
+
+let deleted_cell = TestStore.with_clean_store(() => {
+  open Test_DerivationSelection;
+  let m = start(Test_Editing.mk_zipper("a¦bc"));
+  let drv = ScratchMode.Scratchpad.blank_drv(~settings=settings.core,"D");
+  let first = pad("A",zipper(m));
+  let last = pad("C",Test_Editing.mk_zipper("d¦ef"));
+  let scratch = (current,tree) =>
+    Editors.Model.Scratch({current,scratchpads:[
+      first, {...drv,kind:Drv(tree)}, last]});
+  let m = {...m,current:{...m.current,editors:scratch(0,deep_pad())}};
+  let past = go(m,[Test_SaveLeft.slide(1), MakeActive(Scratch(Drv(InCell(premise_of_goal,MainEditor)))),Test_SaveLeft.slide(2)]);
+  let before = apply(past,back);
+  check(bool,"live premise can be visited",true,Poly.equal(before.current.selection,Scratch(Drv(InCell(premise_of_goal,MainEditor)))));
+  let changed = {...past,current:{...past.current,editors:scratch(2,blank_pad())}};
+  same_place("missing premise is skipped",m,apply(changed,back));
+});
+
 let nearest = () => {
   let original = Test_Editing.mk_zipper("1 ¦  + 2");
   let away = jump(start(original),0);
@@ -161,5 +210,7 @@ let tests = ("Jump history", [
  test_case("independent undo and redo",`Quick,undo_redo),
  test_case("skip a deleted slide",`Quick,slides),
  test_case("a problem in another exercise cell",`Quick,cells),
- ...QuickAndSlow.law(~quick=3,~count=60,"Return after jumps and edits",QCheck.make(~print=describe,draw),law)
+ test_case("Back from a call frame",`Quick,step_into),
+ test_case("skip a deleted premise",`Quick,deleted_cell),
+ ...QuickAndSlow.law(~quick=3,~count=60,~slow_cases=large,"Return after jumps and edits",small,law)
 ]);
