@@ -1272,8 +1272,10 @@ let followed_between = (d, ty) => {
     use,
   );
 };
-/* J of the parameter a itself has no members to select, which is an error of
-   its own in S. */
+let is_clean = source => List.is_empty(check(source).errors);
+/* J of the parameter a itself has no members to select. That is an error of its own in
+   S, and the entry is `?`, whatever a is given. So a wrong type is asked to be found
+   only where the definitions are right. */
 let leads_back_between = d => {
   let mismatches = ty =>
     List.filter(check(followed_between(d, ty)).errors, ~f=error =>
@@ -1286,10 +1288,31 @@ let leads_back_between = d => {
     "",
     String.concat(~sep="\n", mismatches(ground(d))),
   );
-  if (List.is_empty(mismatches(opposite(d)))) {
+  if (is_clean(source) && List.is_empty(mismatches(opposite(d)))) {
     fail(followed_between(d, opposite(d)), "expected a mismatch");
   };
 };
+let entry_of_a_parameter =
+  Alcotest.test_case(
+    "An entry of a parameter is an error, and is of any type",
+    `Quick,
+    () => {
+      /* For each error, whether it is that two types differ. */
+      let errors = argument =>
+        check(
+          fmt(
+            "type S(a)={type J=a; type F=(Int,[S(%s)..J..F])} in type Q={type F=S(Q)..F} in fun (q:Q..F) -> (q:(Int,[(Bool,?)]))",
+            argument,
+          ),
+        ).
+          errors
+        |> List.map(~f=word(_, "inconsistent"));
+      Alcotest.(check(list(bool), "J is a", [false], errors("a")));
+      Alcotest.(
+        check(list(bool), "J is a signature", [true], errors("S(a)"))
+      );
+    },
+  );
 
 /* What is found of a type is kept, and a program checked again has the errors that it
    had. */
@@ -1327,7 +1350,6 @@ let refused = source => {
     }
   );
 };
-let is_clean = source => List.is_empty(check(source).errors);
 
 /* Each place where a module [m] is given to a signature [s]. */
 let given_to = (s, m) => [
@@ -4937,7 +4959,12 @@ let tests = {
         short_calls,
         computed_signatures,
         signature_clients,
-        [projected_sibling, siblings_in_two_modules, members_of_a_name],
+        [
+          projected_sibling,
+          siblings_in_two_modules,
+          members_of_a_name,
+          entry_of_a_parameter,
+        ],
       ],
     ),
   );
