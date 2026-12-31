@@ -27,6 +27,7 @@ module Utils: {
   let update_chat: (Chat.Model.t, Model.t) => Model.t;
   let new_chat:
     (~system_prompt: string, ~dev_notes: string, Model.t) => Model.t;
+  let first_chat: Model.t => option(Haz3lcore.Id.t);
   let delete_chat: (Haz3lcore.Id.t, Model.t) => Model.t;
   let chats_to_list: Model.t => list(Chat.Model.t);
   let init: (~system_prompt: string, ~dev_notes: string) => Model.t;

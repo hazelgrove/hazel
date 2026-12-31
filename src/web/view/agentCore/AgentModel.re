@@ -163,8 +163,8 @@ module Persistent = {
         chats;
       } else {
         Store.report("The assistant’s selected chat is unavailable.");
-        switch (Id.Map.min_elt(chats.chat_map)) {
-        | Some((id, _)) => ChatSystem.Utils.switch_chat(id, chats)
+        switch (ChatSystem.Utils.first_chat(chats)) {
+        | Some(id) => ChatSystem.Utils.switch_chat(id, chats)
         | None =>
           ChatSystem.Utils.new_chat(
             ~system_prompt,
