@@ -3364,8 +3364,8 @@ and uexp_to_info_map_core =
             ~probe_ids,
             ~cls=?label_cls,
             ~marks=label_marks,
-            ~dot_labels=labels,
-            ~labels_to_apply,
+            ~dot_labels=Lazy.from_val(labels),
+            ~labels_to_apply=Lazy.from_val(labels_to_apply),
             l,
             m,
           );
@@ -7236,8 +7236,8 @@ and upat_to_info_map =
           ~probe_ids,
           ~cls=Exp(ModuleMember),
           ~marks,
-          ~dot_labels=labels,
-          ~labels_to_apply,
+          ~dot_labels=Lazy.from_val(labels),
+          ~labels_to_apply=Lazy.from_val(labels_to_apply),
           label,
           m,
         );
@@ -7698,21 +7698,53 @@ and resolved_utyp_to_info_map_once =
       ctx,
       judged(m, ty),
     );
-  let path_members = (m, ty, items: list(Sig.t)): list(Var.t) =>
-    switch (step) {
-    | Some(ModuleStep) => Typ.sig_module_member_names(ctx, items)
-    | Some(TypeStep) => Sig.type_names(Sig.members(items))
-    | None =>
-      let members = Sig.members(items);
-      let types = Sig.type_names(members);
-      let hidden = hidden_by(m, ty);
-      List.filter(types, ~f=name => Option.is_none(hidden(name)))
-      @ List.filter(
-          Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
-          ~f=name =>
-          !Sig.has_type(members, name) && Option.is_none(hidden(name))
-        );
+  /* What the signature of [ty] has by a name, read through [ty] if that is a path to
+     a module. Each dot asks for its own name, and not for all that is there. */
+  let member_of = (ty, s) =>
+    Typ.sig_member(~ctx, ~self=?Option.some_if(from_module, ty), s);
+  let is_submodule = (~or_unknown, member) =>
+    switch (Sig.definition(member)) {
+    | Some(ty) =>
+      switch (Typ.term_of(Typ.head(ctx, ty))) {
+      | Sig(_) => true
+      | Unknown(_) => or_unknown
+      /* No other type has members. */
+      | _ => false
+      }
+    | None => false
     };
+  /* Whether a path through [ty] can go on by [name], and all names it can go on by. */
+  let is_offered = (m, ty, s) => {
+    let own = Sig.members(Sig.items(s));
+    let member = member_of(ty, s);
+    let hidden = hidden_by(m, ty);
+    name =>
+      switch (step) {
+      | Some(ModuleStep) =>
+        is_submodule(~or_unknown=true, member(ValueRoot(name)))
+      | Some(TypeStep) => Sig.has_type(own, name)
+      | None =>
+        (
+          Sig.has_type(own, name)
+          || is_submodule(~or_unknown=false, member(ValueRoot(name)))
+        )
+        && Option.is_none(hidden(name))
+      };
+  };
+  let path_members = (m, ty, s): list(Var.t) => {
+    let own = Sig.members(Sig.items(s));
+    let types = Sig.type_names(own);
+    let values =
+      List.filter(Sig.value_names(own), ~f=name => !Sig.has_type(own, name));
+    (
+      switch (step) {
+      | Some(ModuleStep) => Sig.value_names(own)
+      | Some(TypeStep) => types
+      | None => types @ values
+      }
+    )
+    |> List.filter(~f=is_offered(m, ty, s));
+  };
   /* On the closed type the node denotes, so that a signature literal in a
      path is read closed. */
   let status_for_node =
@@ -7837,29 +7869,23 @@ and resolved_utyp_to_info_map_once =
         };
       switch (path_sig(m, pty), l.term) {
       | (Some(s), Label(l)) =>
-        let items =
-          Typ.resolved_items(
-            ~ctx,
-            ~self=?Option.some_if(from_module, pty),
-            s,
-          );
-        let members = Sig.members(items);
-        switch (step, Sig.lookup(members, TypeRoot(l))) {
+        let member = member_of(pty, s);
+        switch (step, member(TypeRoot(l))) {
         | (Some(TypeStep), Abstract(_)) => ok_of_kind(Message.Type(ty))
         | (None, _) when Option.is_some(hidden_by(m, pty, l)) =>
           ok(Message.Default)
         | _ =>
+          let own = Sig.members(Sig.items(s));
           let definition =
-            switch (Typ.signature_selection(step, members, l)) {
-            | TypeStep => Sig.find_type_def(members, l)
-            | ModuleStep => Sig.find_value(members, l)
-            };
+            Sig.root(Typ.signature_selection(step, own, l), l)
+            |> member
+            |> Sig.definition;
           projected(definition, () =>
             Message.ModuleMemberMissing(
               path_member,
               {
                 name: l,
-                members: path_members(m, pty, items),
+                members: path_members(m, pty, s),
               },
             )
           );
@@ -8390,52 +8416,45 @@ and resolved_utyp_to_info_map_once =
        module, and what is wrong with it. */
     let (dot_labels, is_member, marks: list(Mark.t)) =
       if (wrong_dot) {
-        ([], false, []);
+        (lazy([]), false, []);
       } else {
         switch (path_sig(m, t.ty)) {
         | Some(s) =>
-          let items =
-            Typ.resolved_items(
-              ~ctx,
-              ~self=?Option.some_if(from_module, t.ty),
-              s,
-            );
-          let members = path_members(m, t.ty, items);
+          let members = lazy(path_members(m, t.ty, s));
           /* One of type `?` can be a module, though it is not offered as one. */
           let is_open_member = name =>
             switch (step) {
             | Some(TypeStep) => false
             | Some(ModuleStep)
             | None =>
-              Option.exists(Sig.find_value(Sig.members(items), name), ~f=ty =>
-                Typ.is_unknown(Typ.head(ctx, ty))
-              )
+              member_of(t.ty, s, ValueRoot(name))
+              |> Sig.definition
+              |> Option.exists(~f=ty => Typ.is_unknown(Typ.head(ctx, ty)))
             };
-          let holes = Sig.holes(items);
-          let may_name =
+          let may_name = () => {
+            let holes = Sig.holes(Sig.items(s));
             switch (step) {
             | Some(TypeStep) => holes.types
             | Some(ModuleStep) => holes.values
             | None => holes.types || holes.values
             };
+          };
           let marks =
             switch (label.term) {
             | Label(name)
-                when
-                  !List.mem(members, name, ~equal=String.equal)
-                  && !is_open_member(name) =>
+                when !is_offered(m, t.ty, s, name) && !is_open_member(name) =>
               let hidden = from_module ? None : hidden_by(m, t.ty, name);
               switch (hidden) {
               | Some(dependency) => [
                   Mark.HiddenType(SignatureOnly(dependency)),
                 ]
-              | None when may_name => []
+              | None when may_name() => []
               | None => [
                   Mark.ModuleTypeMemberNotFound(
                     path_member,
                     {
                       name,
-                      members,
+                      members: Lazy.force(members),
                     },
                   ),
                 ]
@@ -8452,12 +8471,12 @@ and resolved_utyp_to_info_map_once =
           switch (Typ.tuple_type(product.head)) {
           /* The root of an unknown module says what is wrong, if anything. */
           | MayBeTuple
-          | NoTuple => ([], from_module, [])
+          | NoTuple => (lazy([]), from_module, [])
           | Entries(ts) =>
             let labels = product.labels;
             switch (label.term) {
             | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
-                labels,
+                Lazy.from_val(labels),
                 false,
                 [InvalidLabel(name, labels)],
               )
@@ -8465,7 +8484,7 @@ and resolved_utyp_to_info_map_once =
             | ExplicitNonlabel
             | Invalid(_)
             | EmptyHole
-            | MultiHole(_) => (labels, false, [])
+            | MultiHole(_) => (Lazy.from_val(labels), false, [])
             };
           };
         };
@@ -8475,24 +8494,28 @@ and resolved_utyp_to_info_map_once =
       | TypeExpected
       | ProductExpected
       | EntryExpected
+      | ProjectionExpected when !is_member => carrier(m, t.ty).to_apply
+      | TypeExpected
+      | ProductExpected
+      | EntryExpected
       | ProjectionExpected =>
-        !is_member
-          ? Lazy.force(carrier(m, t.ty).to_apply)
-          : List.filter(dot_labels, ~f=name =>
-              switch (
-                Kinding.kind_of_typ(
-                  ctx,
-                  Typ.reproject(utyp, t.ty, Label.temp(Label(name))),
-                )
-              ) {
-              | Arrow(_) => true
-              | Unknown
-              | Type => false
-              }
-            )
+        lazy(
+          List.filter(Lazy.force(dot_labels), ~f=name =>
+            switch (
+              Kinding.kind_of_typ(
+                ctx,
+                Typ.reproject(utyp, t.ty, Label.temp(Label(name))),
+              )
+            ) {
+            | Arrow(_) => true
+            | Unknown
+            | Type => false
+            }
+          )
+        )
       | AnyKindExpected
       | ConstructorExpected(_)
-      | VariantExpected(_) => []
+      | VariantExpected(_) => lazy([])
       };
     let marks =
       switch (label.term) {
@@ -9699,8 +9722,8 @@ and label_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
-      ~dot_labels: list(string)=[],
-      ~labels_to_apply: list(string)=[],
+      ~dot_labels: lazy_t(list(string))=lazy([]),
+      ~labels_to_apply: lazy_t(list(string))=lazy([]),
       ~cls: option(Cls.t)=?,
       l: Label.t,
       m: Map.t,

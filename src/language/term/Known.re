@@ -183,44 +183,47 @@ let compare_places = (a: place, b: place) =>
   | shorter => shorter
   };
 
-let places = (~all, k: t): list((typ, place)) => {
+/* Those with a way of one length after the other, in order. [is_new]: whether the parts
+   of what is at a place are gone through. */
+let places_by = (~is_new: ((option(typ), place), parts) => bool, k: t) => {
+  let below = level =>
+    List.concat_map(level, ~f=((way, { at, parts })) =>
+      switch (parts) {
+      | Members(ks) when is_new((at, List.rev(way)), parts) =>
+        List.stable_sort(ks, ~compare=((a, _), (b, _)) =>
+          String.compare(a, b)
+        )
+        |> List.map(~f=((name, k)) => ([name, ...way], k))
+      | Members(_)
+      /* No path leads to a part of these. */
+      | Nothing
+      | Entries(_)
+      | Result(_)
+      | Elements(_) => []
+      }
+    );
+  Sequence.unfold(~init=lazy([([], k)]), ~f=level =>
+    switch (Lazy.force(level)) {
+    | [] => None
+    | [_, ..._] as level =>
+      Some((Sequence.of_list(level), lazy(below(level))))
+    }
+  )
+  |> Sequence.concat
+  |> Sequence.filter_map(~f=((way, { at, _ })) =>
+       Option.map(at, ~f=path => (path, List.rev(way)))
+     );
+};
+let places = places_by(~is_new=(_, _) => true);
+/* What is met again was met at a place before this one, and each of its parts too. */
+let first_places = (~goes_below=_ => true, k) => {
   let gone_through = ObjectTable.create();
-  let is_new = parts =>
-    all
-    || Option.is_none(ObjectTable.find(gone_through, parts))
+  let is_new = ((at, place), parts) =>
+    Option.for_all(at, ~f=path => goes_below((path, place)))
+    && Option.is_none(ObjectTable.find(gone_through, parts))
     && {
       ObjectTable.set(gone_through, parts, ());
       true;
     };
-  /* Those with a way of one length, in order. So what is met again was met at a
-     place before this one, and each of its parts too. */
-  let rec go = (level: list((place, t))) =>
-    switch (level) {
-    | [] => []
-    | [_, ..._] =>
-      let here =
-        List.filter_map(level, ~f=((way, { at, _ })) =>
-          Option.map(at, ~f=path => (path, List.rev(way)))
-        );
-      let below =
-        List.concat_map(level, ~f=((way, { parts, _ })) =>
-          switch (parts) {
-          | Members(ks) when is_new(parts) =>
-            List.stable_sort(ks, ~compare=((a, _), (b, _)) =>
-              String.compare(a, b)
-            )
-            |> List.map(~f=((name, k)) => ([name, ...way], k))
-          | Members(_)
-          /* No path leads to a part of these. */
-          | Nothing
-          | Entries(_)
-          | Result(_)
-          | Elements(_) => []
-          }
-        );
-      here @ go(below);
-    };
-  go([([], k)]);
+  Sequence.to_list(places_by(~is_new, k));
 };
-let first_places = places(~all=false);
-let places = places(~all=true);
