@@ -340,7 +340,8 @@ let line_up_all =
     && (
       switch (c1, c2) {
       | (Written(_, l1), Written(_, l2)) =>
-        Label.equal(l1, l2) && Id.equal(Label.rep_id(l1), Label.rep_id(l2))
+        Label.equal(l1, l2)
+        && Id.equal(IdTagged.hole_site(l1), IdTagged.hole_site(l2))
       | (Open | Closed | Written(_), _) => false
       }
     );
@@ -613,7 +614,7 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
 let implicit_label = (entry: t('e)) =>
   switch (entry) {
   | Labeled(_, { term: EmptyHole, _ } as l, _) =>
-    Id.is_implicit(Label.rep_id(l))
+    Id.is_implicit(IdTagged.hole_site(l))
   | _ => false
   };
 

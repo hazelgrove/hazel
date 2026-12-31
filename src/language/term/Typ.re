@@ -826,9 +826,6 @@ let has_cast_hole = ty => has_hole_item(ty) || has_label_hole(ty);
    must make the same distinction, even inside another type. */
 let item_holes = items => List.filter(items, ~f=Sig.is_hole);
 
-let hole_site = item =>
-  Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
-
 let hash_for_cast = {
   let table = ObjectTable.create();
   let rec go = (ty: t) =>
@@ -845,13 +842,17 @@ let hash_for_cast = {
                 List.filter_map(es, ~f=e =>
                   switch (e) {
                   | Labeled(_, l, _) when TupleEntry.label_unknown(e) =>
-                    Some(TypHash.of_string(Id.to_string(Label.rep_id(l))))
+                    Some(
+                      TypHash.of_string(
+                        Id.to_string(IdTagged.hole_site(l)),
+                      ),
+                    )
                   | _ => None
                   }
                 )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
-                  TypHash.of_string(Id.to_string(hole_site(item)))
+                  TypHash.of_string(Id.to_string(IdTagged.hole_site(item)))
                 )
               | _ => []
               };

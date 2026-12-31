@@ -1407,8 +1407,8 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
         | UnknownLabel =>
           casts
             ? "="
-              ++ quoted(Label.show(l))
-              ++ quoted(Id.to_string(Label.rep_id(l)))
+              ++ quoted(Label.show(Label.temp(l.term)))
+              ++ quoted(Id.to_string(IdTagged.hole_site(l)))
             : "="
         }
       };
