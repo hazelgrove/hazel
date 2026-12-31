@@ -3146,6 +3146,12 @@ let tests = (
         );
       },
     ),
+    fully_consistent_typecheck(
+      ~normalize=true,
+      "An extended tuple shares its labels but takes each call's argument",
+      "type A(t) = (x=A([t])..y) ... (y=t) in ((?:A(Int)..x), (?:A(Bool)..x))",
+      Some(parse_typ("([Int], [Bool])")),
+    ),
     extension_is_explained,
     Alcotest.test_case(
       "Returning a family through a recursive binder preserves its arguments",
