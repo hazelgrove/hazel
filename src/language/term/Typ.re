@@ -2453,9 +2453,10 @@ let hidden_in_scope = ctx =>
     }
   );
 
-/* For reading the same path back: by the first names of the modules in it that
-   are in scope, with the views that its arguments need to be passed. */
-let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
+/* Give the first names of the modules selected by [resolve] and keep the
+   views needed to pass the arguments. When leaving a scope, only names
+   ending there need to be replaced. */
+let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
     | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
@@ -2480,17 +2481,19 @@ let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
             ...p,
             term: Path(Call(f, arg)),
           };
-      | Var(x) =>
+      | Var(x) when resolve(x) =>
         Ctx.lookup_var_named(ctx, x)
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.known.at)
         |> by(p)
       | Path(Select(_, ModuleStep, _)) =>
         long_path_root(p)
+        |> Option.filter(~f=resolve)
         |> Option.bind(~f=Ctx.lookup_var_named(ctx))
         |> Option.bind(~f=entry =>
              List.Assoc.find(aliases_of(entry), p, ~equal)
            )
         |> by(p)
+      /* No other step supplies a name to replace. */
       | _ => p
       };
     },
@@ -2499,6 +2502,9 @@ let spelled_path = (~at: Ctx.t, ctx: Ctx.t, path: t): t => {
   |> hidden_in_scope(ctx)
   |> (spelled => equal(spelled, path) ? path : spelled);
 };
+
+let spelled_path = (~at, ctx, path) =>
+  spell_path(~at, ~resolve=_ => true, ctx, path);
 
 type shown_var = {
   var: TyVar.t,
@@ -3931,6 +3937,14 @@ and typ_of_head = (s, head: Definition.head): t => {
   };
 };
 
+/* A call can need the view that was written on an argument to be read back. */
+let has_arguments_or_view = ty =>
+  switch (term_of(ty)) {
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) => true
+  /* A root or a selection has no arguments of its own. */
+  | _ => false
+  };
+
 /* The one path to a thing (Definition.path), whatever names lead to it. */
 let canonical_path = {
   let is_first = (s, path) =>
@@ -3972,15 +3986,14 @@ let canonical_path = {
          )
     ) {
     | Some(it) when !equal(it, path) =>
-      switch (path.term) {
-      /* It can have views that its arguments need to be passed (spelled_path). */
-      | Path(Call(_) | Instantiate(_) | Narrow(_)) =>
+      if (has_arguments_or_view(path)) {
         let called: IdTagged.IdTag.called = {
           name: path,
           args: [],
         };
         first(s, IdTagged.with_called([called], it));
-      | _ => it
+      } else {
+        it;
       }
     | Some(_) => first(s, path)
     | None => path
@@ -5616,15 +5629,22 @@ let leave_scope =
         List.mem(bound, x, ~equal=TyVar.equal) || !is_bound(inner, x)
       );
     let one = (continue, ty) => {
+      /* A simple alias ends with its name. A call can keep its spelling
+         by replacing just the names that end, including in its views. */
+      let ends = x => !keep(x) && has_ended(x);
       let ty =
         map_names(
           ~paths=true,
           ~keep=
             (name, _) =>
-              List.for_all(free_vars(name), ~f=x =>
-                keep(x) || !has_ended(x)
+              has_arguments_or_view(name)
+              || !List.exists(free_vars(name), ~f=ends),
+          ~f=
+            name =>
+              go(
+                has_arguments_or_view(name) && changes(name)
+                  ? spell_path(~at=inner, ~resolve=ends, inner, name) : name,
               ),
-          ~f=go,
           ty,
         );
       let written_out = (ty, definition) =>
