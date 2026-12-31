@@ -1197,6 +1197,7 @@ let rendered_pattern_heading = () => {
           "fun " ++ n ++ " -> ?",
           fun
           | InfoPat({ user_term: { term: Atom(_), _ }, _ }) => true
+          /* Only the literal pattern is the target of this rendered view. */
           | _ => false,
         );
       let view =
@@ -2035,6 +2036,7 @@ module Number = {
          | Web.ExplainThisForm.FunctionExp(Int | SInt | Float)
          | Web.ExplainThisForm.LetExp(Int | SInt | Float) =>
            Some(d.explanation)
+         /* Only these enclosing forms describe the argument or binding. */
          | _ => None
          }
        );
@@ -2049,6 +2051,7 @@ module Number = {
         Haz3lcore.Sort.equal(t.sort, sort)
         && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
       )
+    /* Any other shape fails the single-tile heading contract. */
     | _ => Alcotest.fail(label ++ ": heading is not one tile")
     };
   let check_number = (number, expected) => {
@@ -2106,6 +2109,7 @@ module Number = {
         wrapped,
         fun
         | InfoExp({ user_term: { term: Parens(_), _ }, _ }) => true
+        /* Selecting any other node would bypass the wrapper under test. */
         | _ => false,
       );
     switch (doc_of(~docs, outer)) {
