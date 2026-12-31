@@ -585,6 +585,13 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
   };
 };
 
+/* The head that supplies constructors, as in ctrs_of. */
+let rec constructor_head: typ => typ =
+  fun
+  | TypAbs(_, t)
+  | Rec(_, t) => constructor_head(t)
+  | t => t;
+
 /* The constructor binders for [cs], as a sum's alias binds them. */
 let ctr_binders = (cs: list(string)): list(bound) =>
   List.map(cs, ~f=label(Ctor));
@@ -912,7 +919,11 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
         switch (kind) {
         | `Type(l) =>
           let head = label(Type([]), l);
-          let scope_def = [head, ...forward @ scope];
+          let later =
+            List.filter(forward, ~f=b =>
+              !List.Assoc.mem(ms.types, b.names.left, ~equal=String.equal)
+            );
+          let scope_def = [head, ...later @ scope];
           let t =
             definition(
               ~head=head.names,
@@ -922,6 +933,19 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
               fuel,
               rs,
             );
+          /* An alias of a still undrawn sum could introduce T here,
+             hiding a module on just one side. Keep such uses under
+             a type former until we know the constructors. */
+          let t =
+            switch (constructor_head(t)) {
+            | Var(x)
+                when
+                  List.exists(later, ~f=b =>
+                    String.equal(x.left, b.names.left)
+                  ) =>
+              Arrow(t, Int)
+            | _ => t
+            };
           let cs = ctrs_of(scope_def, t);
           (
             TypeItem(l, t),
@@ -1039,19 +1063,12 @@ module Shrink = {
       vs,
     );
 
-  /* The head that supplies constructors, as in ctrs_of. */
-  let rec head: typ => typ =
-    fun
-    | TypAbs(_, t)
-    | Rec(_, t) => head(t)
-    | t => t;
-
   /* An alias's definition, bringing the same constructors into scope: a
      sum, under `rec` or `abs`, keeps its constructors, a reference or path to
      a type that may be a sum is kept, and anything else shrinks to none of
      those. */
   let rec definition: QCheck.Shrink.t(typ) = t =>
-    switch (head(t), t) {
+    switch (constructor_head(t), t) {
     | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
     | (Sum(_), TypAbs(bs, t)) => definition(t) >|= (t => TypAbs(bs, t))
     | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
@@ -1059,7 +1076,7 @@ module Shrink = {
     | _ =>
       filter(
         t =>
-          switch (head(t)) {
+          switch (constructor_head(t)) {
           | Sum(_)
           | Var(_)
           | Path(_) => false
@@ -1229,6 +1246,38 @@ let signature_root_renaming =
     },
   );
 
+/* An outer rename changes exactly the occurrences that use the outer type. */
+let later_type_shadows =
+  Alcotest.test_case(
+    "a later type shadows a renamed binder in equations", `Quick, () =>
+    List.iter([Fn.id, body => "(? : " ++ body ++ ")"], ~f=wrap =>
+      List.iter(
+        ["", "nonrec "],
+        ~f=modifier => {
+          let program = (outer, use) =>
+            parse_exp(
+              "typfun "
+              ++ outer
+              ++ " -> "
+              ++ wrap("{type " ++ modifier ++ "U=" ++ use ++ "; type T=Int}"),
+            );
+          let first = program("T", "T");
+          let previous = !String.is_empty(modifier);
+          Alcotest.(check(bool))(
+            "rename only the binder",
+            !previous,
+            Equality.semantic.exp(first, program("W", "T")),
+          );
+          Alcotest.(check(bool))(
+            "rename the use too",
+            previous,
+            Equality.semantic.exp(first, program("W", "W")),
+          );
+        },
+      )
+    )
+  );
+
 let constructor_capture =
   Alcotest.test_case(
     "a sum under abs can capture a module name",
@@ -1305,6 +1354,18 @@ let constructor_capture =
         List.is_empty(errors(parse_exp(program("y"))))
         && !List.is_empty(errors(parse_exp(program("T")))),
       );
+      let via_later = name =>
+        "module "
+        ++ name
+        ++ "={let q=1} in {type A=B; let p="
+        ++ name
+        ++ ".q; type B=+ T}";
+      Alcotest.(check(bool))(
+        "the alias introduces T before the sum",
+        true,
+        List.is_empty(errors(parse_exp(via_later("y"))))
+        && !List.is_empty(errors(parse_exp(via_later("T")))),
+      );
     },
   );
 
@@ -1313,5 +1374,5 @@ let tests = (
   [signature_root_renaming]
   @ qcheck_renaming_keeps_errors
   @ qcheck_renaming_keeps_equality
-  @ [constructor_capture],
+  @ [constructor_capture, later_type_shadows],
 );

@@ -5674,21 +5674,7 @@ and uexp_to_info_map_core =
                   item,
                   ModType(
                     TPat.to_written(decl.binder),
-                    {
-                      let typ = embedded_typ(decl.at, decl.typ);
-                      /* Recursive module selections can still be folded.
-                         Their owner will be out of scope in the returned value. */
-                      TypWalk.has_module_path(typ)
-                        ? Typ.leave_scope(
-                            ~inner=decl.at,
-                            ~outer=Ctx.empty,
-                            (),
-                          ).
-                            typ(
-                            typ,
-                          )
-                        : typ;
-                    },
+                    embedded_typ(decl.at, decl.typ),
                   ),
                 );
               (
@@ -8631,31 +8617,35 @@ and resolved_utyp_to_info_map_once =
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
       | Closed(items) =>
-        /* Recheck a closed path through the sibling it names. Its
-           signature alone cannot stand in for the value in I.T.
-           Inferred signatures can refer to a later value too. */
+        /* Recheck the original equations, not their expansions. A
+           recursive selection expands to a projection of this same
+           signature. Both kinds of sibling can be used before their
+           declaration in an inferred signature. */
+        let items = ClosedSig.items(items);
         let siblings =
-          List.fold(
-            ClosedSig.items(items),
-            ~init=Ctx.TyVarMap.empty,
-            ~f=(siblings, item) =>
-            switch (Sig.declared_value(item)) {
-            | Some((name, id)) =>
-              Ctx.TyVarMap.set(
-                siblings,
-                ~key=TyVar.at(name, Binder(id)),
-                ~data=Grammar.ValueRoot(name),
-              )
+          List.fold(items, ~init=Ctx.TyVarMap.empty, ~f=(siblings, item) =>
+            switch (Sig.declared_by(item)) {
+            | Some((label, name)) =>
+              let root: Grammar.member_root =
+                Sig.declares_type(item)
+                  ? TypeRoot(label) : ValueRoot(label);
+              Ctx.TyVarMap.set(siblings, ~key=name, ~data=root);
             | None => siblings
             }
           );
         let as_vars = Typ.of_member_refs(~siblings);
-        let items =
-          Typ.resolved_items(
-            ~ctx,
-            Closed(ClosedSig.map(Sig.map_typ(as_vars), items)),
+        let items = List.map(items, ~f=Sig.map_typ(as_vars));
+        let ctx =
+          List.fold(items, ~init=ctx, ~f=(ctx, item: Sig.t) =>
+            switch (item.term, Sig.declared_by(item)) {
+            | (SigType(tp, Some(_)), Some((label, name))) =>
+              let typ =
+                Typ.temp(ProdProjection(utyp, Label.temp(Label(label))));
+              let typ_kind = Kinding.kind_of_typ(ctx, typ);
+              Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+            | _ => Typ.bind_sig_item(ctx, item)
+            }
           );
-        let ctx = List.fold(items, ~init=ctx, ~f=Typ.bind_sig_item);
         (
           List.map(items, ~f=item =>
             (ctx, item, [], Sig.member_of_item(item), None)
@@ -9661,7 +9651,7 @@ and sig_to_info_map =
         ~only_type,
         ~ctx,
         ~ancestors,
-        ~at_alias_head=true,
+        ~at_alias_head=!TPat.explicit_nonrec(tp),
         ~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),
         TPat.to_written(tp),
         m,

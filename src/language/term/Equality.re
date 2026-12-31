@@ -278,6 +278,12 @@ let equality_with =
   let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
     compare_annotations && !same_names(same, t1, t2);
 
+  /* Type labels cannot be renamed. Even a later one can shadow a
+     renamed variable in an earlier equation. */
+  let labels = (alphas, heads) =>
+    type_alpha && !List.is_empty(alphas)
+      ? List.map(TPat.alias_names(heads()), ~f=x => (x, x)) : Alphas.empty;
+
   let rec exp =
           (
             alphas_exp: Alphas.t(string),
@@ -647,6 +653,7 @@ let equality_with =
      type variables may. */
   and type_def =
       (
+        ~forward=Alphas.empty,
         ~type_alpha as name_alpha: bool,
         ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
@@ -682,7 +689,7 @@ let equality_with =
       typ_under(
         equal_to,
         TPat.in_previous_scope(tp1, t1) || TPat.in_previous_scope(tp2, t2)
-          ? params : Alphas.combine(params, name),
+          ? params : Alphas.combine(params, Alphas.combine(name, forward)),
         alphas_exp,
         alphas_typ,
         t1,
@@ -692,7 +699,7 @@ let equality_with =
     | None => None
     };
   }
-  /* The items of a module, each in the scope of those before it. */
+  /* The items of a module, type equations alone looking ahead. */
   and mod_items =
       (
         alphas_exp: Alphas.t(string),
@@ -705,6 +712,10 @@ let equality_with =
        suffix up to the first change. All the tails we pass through have
        the same answer, up to and including the item that differs. Keep
        the walk tail recursive, even for a long unchanged module. */
+    let forward =
+      labels(alphas_typ, () =>
+        List.map(TermBase.module_equations(items1), ~f=fst)
+      );
     let pending = ref([]);
     let rec compare = (alphas_exp, alphas_typ, xs, ys) =>
       switch (xs, ys) {
@@ -726,7 +737,7 @@ let equality_with =
         switch (known) {
         | Some(answer) => answer
         | None =>
-          switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
+          switch (mod_item(~forward, alphas_exp, alphas_typ, m1, m2)) {
           | Some((alphas_exp, alphas_typ)) =>
             compare(alphas_exp, alphas_typ, rest1, rest2)
           | None => false
@@ -746,6 +757,7 @@ let equality_with =
      they compare literally, and are paired with themselves. */
   and mod_item =
       (
+        ~forward=Alphas.empty,
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         m1: TermBase.Mod.t,
@@ -829,6 +841,7 @@ let equality_with =
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       type_def(
+        ~forward,
         ~type_alpha=false,
         ~equal_to=TypWalk.visits(),
         alphas_exp,
@@ -1246,9 +1259,12 @@ let equality_with =
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
     | (Sig(Open(items1)), Sig(Open(items2))) =>
-      sig_items(equal_to, alphas_exp, alphas_typ, items1, items2)
+      let forward =
+        labels(alphas_typ, () => TermBase.signature_heads(items1));
+      sig_items(~forward, equal_to, alphas_exp, alphas_typ, items1, items2);
     | (Sig(Closed(items1)), Sig(Closed(items2))) =>
       sig_items(
+        ~forward=Alphas.empty,
         equal_to,
         alphas_exp,
         alphas_typ,
@@ -1260,9 +1276,10 @@ let equality_with =
     | (DrvQuoteTy(_), _) => false
     };
   }
-  /* The items of a signature, each in the scope of the types before it. */
+  /* The items of a signature, type equations alone looking ahead. */
   and sig_items =
       (
+        ~forward,
         equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1273,7 +1290,7 @@ let equality_with =
     switch (items1, items2) {
     | ([], []) => true
     | ([s1, ...items1], [s2, ...items2]) =>
-      switch (sig_item(~equal_to, alphas_exp, alphas_typ, s1, s2)) {
+      switch (sig_item(~forward, ~equal_to, alphas_exp, alphas_typ, s1, s2)) {
       | Some(bound) =>
         let alphas_exp =
           switch (Sig.declared_value(s1)) {
@@ -1281,6 +1298,7 @@ let equality_with =
           | None => alphas_exp
           };
         sig_items(
+          ~forward,
           List.is_empty(bound) ? equal_to : equal_under(bound, equal_to),
           alphas_exp,
           Alphas.combine(bound, alphas_typ),
@@ -1298,6 +1316,7 @@ let equality_with =
      other. */
   and sig_item =
       (
+        ~forward=Alphas.empty,
         ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
@@ -1337,6 +1356,7 @@ let equality_with =
       tpat(~type_alpha=false, tp1, tp2)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
+        ~forward,
         ~type_alpha=false,
         ~equal_to,
         alphas_exp,

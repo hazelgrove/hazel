@@ -900,13 +900,5 @@ let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
       }
     );
 
-let with_module = (ctx, items, f) => {
-  let defs =
-    List.filter_map(items, ~f=(item: Mod.t) =>
-      switch (item.term) {
-      | ModType(tp, def) => Some((tp, def))
-      | _ => None
-      }
-    );
-  with_lines(~read=resolve, ctx, defs, f);
-};
+let with_module = (ctx, items, f) =>
+  with_lines(~read=resolve, ctx, TermBase.module_equations(items), f);

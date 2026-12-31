@@ -2128,6 +2128,31 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
     )
   );
 
+/* Each written equation can use the first local declaration further
+   down. In a hole those names stay written until statics reaches it.
+   Add just the missing bindings, preserving preceding paths. */
+let forward_scope = (~by_site=false, heads) => {
+  let types =
+    List.fold_right(heads, ~init=Ctx.TyVarMap.empty, ~f=(tp, types) =>
+      switch (TPat.alias_head(tp)) {
+      | Some((x, head, _)) when !Ctx.is_base_typ(x) =>
+        let key = TyVar.of_written(TyVar.written(x));
+        let name = by_site ? TyVar.named_at(x, TPat.rep_id(head)) : x;
+        Ctx.TyVarMap.set(types, ~key, ~data=(name, head));
+      | _ => types
+      }
+    );
+  (ctx, def) =>
+    List.fold(TypWalk.type_dependencies(def), ~init=ctx, ~f=(ctx, x) =>
+      switch (Ctx.TyVarMap.find(types, x)) {
+      | Some((name, head))
+          when !by_site || Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
+        bind_named(ctx, ~name, head, Abstract)
+      | _ => ctx
+      }
+    );
+};
+
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -2135,7 +2160,7 @@ type in_exp = {
   /* The name of a `typfun`. */
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   /* The declaration `type tp = def`, and ctx below it. */
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: Ctx.t => Ctx.t, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
@@ -2155,7 +2180,7 @@ let map_types_in_exp =
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
     | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = f_decl(~forward=Fn.id, ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
@@ -2181,13 +2206,15 @@ let map_types_in_exp =
       let scrut = go(ctx, scrut);
       (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
     | Module(items) =>
-      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      let heads = List.map(TermBase.module_equations(items), ~f=fst);
+      let ahead = forward_scope(heads);
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item(~ahead));
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind type variables or values. */
     | _ => continue(exp)
     };
   }
-  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+  and item = (~ahead, ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
     let (term, rewrap) = IdTagged.unwrap(item);
     let map = () =>
       TermBase.Mod.map_term(
@@ -2197,7 +2224,8 @@ let map_types_in_exp =
       );
     switch (term) {
     | ModType(tp, def) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) =
+        f_decl(~forward=c => ahead(c, def), ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
     | ModLet(p, def) =>
       let (below, p, def) = binding(ctx, p, def);
@@ -2680,10 +2708,13 @@ let read_in = (~as_root: bool, ctx: Ctx.t, x: TyVar.t): option(TyVar.t) =>
       |> Option.map(~f=(v: Ctx.var_entry) => v.name)
     : Ctx.lookup_tvar_as_written(ctx, TyVar.written(x));
 
-let bind_alias =
-    (ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t)): (Ctx.t, Ctx.t) => {
-  let outer = bind_binders(ctx, TPat.binders_of(tp));
-  (bind_binders(outer, List.concat_map(params, ~f=TPat.binders_of)), outer);
+let bind_alias = (~forward, ctx, tp, def) => {
+  let (head, params) = head_and_params(tp);
+  let below = bind_binders(ctx, TPat.binders_of(head));
+  let inner =
+    Option.exists(def, ~f=TPat.in_previous_scope(tp))
+      ? ctx : forward(below);
+  (bind_binders(inner, List.concat_map(params, ~f=TPat.binders_of)), below);
 };
 
 /* The type variables of a type that is shown together with [tys] where [ctx] is
@@ -2842,20 +2873,14 @@ let occurrences_among =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
-      let all =
-        List.fold(Sig.items(s), ~init=ctx, ~f=(ctx, item) =>
-          switch (item.term) {
-          | SigType(tp, _) => bind(ctx, fst(head_and_params(tp)))
-          | _ => ctx
-          }
-        );
+      let ahead = forward_scope(TermBase.signature_heads(Sig.items(s)));
       List.folding_map(
         Sig.items(s),
         ~init=ctx,
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(~all, ctx, tp, def)
+          | SigType(tp, def) => in_decl(~ahead, ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -2875,12 +2900,10 @@ let occurrences_among =
     };
   }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (~unbound, ~all, ctx, tp, def) => {
+  and in_decl = (~unbound, ~ahead, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let below = bind(ctx, head);
-    let ctx_def =
-      Option.exists(def, ~f=TPat.in_previous_scope(tp))
-        ? bind_binders(ctx, params) : bind_binders(all, params);
+    let forward = c => Option.value_map(def, ~default=c, ~f=ahead(c));
+    let (ctx_def, below) = bind_alias(~forward, ctx, tp, def);
     (
       below,
       List.concat_map([head, ...params], ~f=binders)
@@ -4410,6 +4433,62 @@ let find_or_add_in_steps = (table, key, find: unit => Trampoline.t('a)) =>
     )
   };
 
+/* The type of the module at a path, unreduced. A maker is never run to find it:
+   the result that it declares says it. None if [path] is no module's. */
+let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
+  let s = Definition.scope(ctx);
+  let* p = Definition.path_of_typ(s, path);
+  Option.map(Lazy.force(p.typ), ~f=typ_of(s));
+};
+
+/* A recursive member can stand alone when it uses only manifest types.
+   Keep just the equations it reaches. Including unrelated members can
+   put the value being cast back inside its own type, and can bring
+   names into a result that should have left scope. */
+let equations_of = (s, label): option(TermBase.signature) => {
+  let items = Sig.closed(s);
+  let members = Sig.members(ClosedSig.items(items));
+  let reached = Hash_set.create((module String));
+  let independent = ref(true);
+  let rec visit = name =>
+    if (!Hash_set.mem(reached, name)) {
+      Hash_set.add(reached, name);
+      switch (Sig.lookup(members, TypeRoot(name))) {
+      | Manifest(body) =>
+        ignore(
+          map_member_refs(
+            ~f=
+              ({ root, _ }, ty) => {
+                switch (root) {
+                | TypeRoot(name) => visit(name)
+                | ValueRoot(_) => independent := false
+                };
+                ty;
+              },
+            body,
+          ),
+        )
+      | Abstract(_)
+      | Missing => independent := false
+      };
+    };
+  visit(label);
+  independent^
+    ? Some(
+        Closed(
+          ClosedSig.filter(
+            item =>
+              Sig.declares_type(item)
+              && Option.exists(Sig.declared_by(item), ~f=((name, _)) =>
+                   Hash_set.mem(reached, name)
+                 ),
+            items,
+          ),
+        ),
+      )
+    : None;
+};
+
 /* RULE. [ty] written out, with no name of ctx for a type: by its head, with its
    parts written out, unless a call of it comes back to itself
    (Question.recursive_call). Then it stays the first that does, with its arguments
@@ -4610,7 +4689,21 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         term: ProdProjection(of_, label),
       });
     | ProdExtension(_) => out_parts(forms, ctx, ty)
-    /* A member that comes back to itself through its module. */
+    | Path(Select(owner, TypeStep, { term: Label(name), _ } as label)) =>
+      let equations =
+        path_value_type(ctx, owner)
+        |> Option.bind(~f=signature =>
+             switch (term_of(head(ctx, signature))) {
+             | Sig(s) => equations_of(s, name)
+             | _ => None
+             }
+           );
+      switch (equations) {
+      | Some(s) =>
+        call(forms, ctx, temp(ProdProjection(temp(Sig(s)), label)))
+      /* A hidden type or a value member still needs this module. */
+      | None => return(ty)
+      };
     | _ => return(ty)
     }
   /* The name of a recursive type around this one that it is, by any call. */
@@ -4719,14 +4812,6 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
   Trampoline.run(out(normal_forms_in(ctx), ctx, ty));
 };
 
-/* The type of the module at a path, unreduced. A maker is never run to find it:
-   the result that it declares says it. None if [path] is no module's. */
-let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
-  let s = Definition.scope(ctx);
-  let* p = Definition.path_of_typ(s, path);
-  Option.map(Lazy.force(p.typ), ~f=typ_of(s));
-};
-
 /* The head of the type of a module, where a path stands for one, and else of the
    type itself. */
 let projection_head = (ctx: Ctx.t, path: t): t =>
@@ -4811,10 +4896,20 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
     }
   | _ =>
     let read = scope =>
-      Sig.read_in_order(items, ~f=read_item(scope, `Alone), ~recursive=name =>
-        Sig.Manifest(
-          temp(ProdProjection(temp(Sig(s)), Label.temp(Label(name)))),
-        )
+      Sig.read_in_order(
+        items,
+        ~f=read_item(scope, `Alone),
+        ~recursive=name => {
+          let receiver = Option.value(equations_of(s, name), ~default=s);
+          Sig.Manifest(
+            temp(
+              ProdProjection(
+                temp(Sig(receiver)),
+                Label.temp(Label(name)),
+              ),
+            ),
+          );
+        },
       );
     switch (
       ObjectTable.find_or_add(
@@ -5292,27 +5387,8 @@ and resolve_vars_in_decl =
 and resolve_vars_in_items =
     (~in_hole, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
   let declarations = Sig.declarations(items);
-  let types =
-    List.fold(
-      declarations, ~init=Ctx.TyVarMap.empty, ~f=(types, (item, declares)) =>
-      switch (item.term, declares) {
-      | (SigType(tp, _), Some((label, name))) when !Ctx.is_base_typ(name) =>
-        Ctx.TyVarMap.set(
-          types,
-          ~key=TyVar.of_written(label),
-          ~data=(name, tp),
-        )
-      | _ => types
-      }
-    );
-  let forward = (ctx, def) =>
-    List.fold(TypWalk.type_dependencies(def), ~init=ctx, ~f=(ctx, x) =>
-      switch (Ctx.TyVarMap.find(types, x)) {
-      | Some((name, head)) when Option.is_none(Ctx.lookup_tvar(ctx, name)) =>
-        bind_named(ctx, ~name=in_hole ? x : name, head, Abstract)
-      | _ => ctx
-      }
-    );
+  let forward =
+    forward_scope(~by_site=!in_hole, TermBase.signature_heads(items));
   declarations
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
@@ -5412,9 +5488,9 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
             resolve_vars(~in_hole=true, ctx, ty);
           },
           f_binder: (ctx, tp) => keep_written(ctx, tp),
-          f_decl: (ctx, tp, def) => {
+          f_decl: (~forward, ctx, tp, def) => {
             note(def);
-            resolve_vars_in_decl(ctx, tp, def);
+            resolve_vars_in_decl(~forward, ctx, tp, def);
           },
         },
         ctx,

@@ -645,13 +645,7 @@ let apart =
                   ...scope,
                   depth,
                 });
-              let heads =
-                List.filter_map(ClosedSig.items(items), ~f=item =>
-                  switch (item.term) {
-                  | SigType(tp, _) => Some(tp)
-                  | _ => None
-                  }
-                );
+              let heads = TermBase.signature_heads(ClosedSig.items(items));
               let future = ahead(~member, ~sibling=depth, local^, heads);
               let items =
                 ClosedSig.map(
@@ -1055,13 +1049,7 @@ let apart =
           ...scope,
           in_definition: true,
         };
-        let heads =
-          List.filter_map(items, ~f=(item: Mod.t) =>
-            switch (item.term) {
-            | ModType(tp, _) => Some(tp)
-            | _ => None
-            }
-          );
+        let heads = List.map(TermBase.module_equations(items), ~f=fst);
         let future = ahead(~member, inside, heads);
         let items =
           List.folding_map(items, ~init=inside, ~f=item(~member, ~future));

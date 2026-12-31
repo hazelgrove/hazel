@@ -99,6 +99,22 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+/* The heads whose names can be read by an earlier definition. */
+let module_equations = (items: list(mod_t)) =>
+  List.filter_map(items, ~f=item =>
+    switch (item.term) {
+    | ModType(tp, def) => Some((tp, def))
+    | _ => None
+    }
+  );
+let signature_heads = (items: list(sig_t)) =>
+  List.filter_map(items, ~f=item =>
+    switch (item.term) {
+    | SigType(tp, _) => Some(tp)
+    | _ => None
+    }
+  );
+
 /* The type a signature's item is written with: a type member's definition, or
    what a `let` or `module` item is ascribed, under parentheses and projectors.
    None if it is written without one. */
@@ -1358,6 +1374,7 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+  let alias_names: list(t) => list(TyVar.t);
 
   /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
      sees the previous binding, as in an ordinary use of T here. */
@@ -1499,6 +1516,11 @@ and TPat: {
     | MultiHole(_) => None
     };
   };
+
+  let alias_names = heads =>
+    List.filter_map(heads, ~f=tp =>
+      Option.map(alias_head(tp), ~f=((x, _, _)) => x)
+    );
 
   let explicit_nonrec = tp =>
     switch (unwrap_parens(tp).term) {
