@@ -1399,7 +1399,8 @@ let tests = (
   @ lines_law
   @ growth_law
   @ List.map(member_names, ~f=name =>
-      Alcotest.test_case(name ++ " in a call in each module member", `Quick, () =>
+      Alcotest.test_case(
+        name ++ " in a call in each module member", `Quick, () =>
         each_line_costs_the_same(~n=6, n =>
           member_calls(name, List.init(n, ~f=_ => "1"))
         )
