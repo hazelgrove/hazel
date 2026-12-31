@@ -1286,19 +1286,32 @@ let pending_reply = () =>
     send(Globals(start));
     send(Globals(SetMetaDown(false)));
     send(dispatch);
+    let worker_result: CellEditor.Update.t =
+      ResultAction(UpdateResult(ResultFail(Timeout)));
+    let mode_replies: list(Page.Update.t) = [
+      Editors(Tutorial(Tutorial(Editor(YourImpl, worker_result)))),
+      Editors(Exercises(Exercise(Editor(YourImpl, worker_result)))),
+      Editors(Exercises(Derivation(Editor(Setup, worker_result)))),
+      Editors(Exercises(TheoremExercise(Theorem(worker_result)))),
+      Editors(Configuration(CellAction(worker_result))),
+      Editors(Scratch(DrvAction(Editor(Setup, worker_result)))),
+      Editors(Tutorial(Tutorial(RefreshStatics))),
+    ];
+    List.iter(mode_replies, ~f=send);
     check_queue([]);
     reported("Could not save", () => flush(~fail_open=true, ()));
     finish(false);
+    let expected_replies = List.rev([dispatch, ...mode_replies]);
     check(
       pair(bool, int),
-      "released modifier and delivered dispatch",
-      (false, 1),
+      "released modifier and delivered replies",
+      (false, List.length(expected_replies)),
       (
         page^.current.current.globals.live.meta_down,
         List.length(scheduled^),
       ),
     );
-    check_queue([dispatch]);
+    check_queue(expected_replies);
     send(Globals(start));
     fire^();
     flush();
