@@ -245,6 +245,8 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
+  /* Only transparent wrappers pass the same expectation through to their
+     body. Every other argument must itself be checked for lifting. */
   | _ =>
     let lift =
       switch (
