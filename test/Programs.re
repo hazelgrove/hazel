@@ -417,9 +417,12 @@ let named = (scope, t: ty, st): string => {
   show(~name, t);
 };
 
-/* `t` as an annotation: left open sometimes */
+let gradual = st => percent(50, st) ? "?" : BaseAtom.dynamic_token;
+
+/* An annotation may intentionally give no information about a value. */
 let written = (scope, t: ty, st): string =>
-  scope.options.unknowns && percent(10, st) ? "?" : named(scope, t, st);
+  scope.options.unknowns && percent(10, st)
+    ? gradual(st) : named(scope, t, st);
 
 /* An alias of `t` and the scope after it. It does not see an outer alias of
    its own name: `type T = T` is a recursive type. */
@@ -614,7 +617,7 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       } else {
         let annotation = written(t1);
         let argument = gen_for(scope, t1, ~annotation, fuel - 1, st);
-        let result = scope.options.unknowns ? "?" : show(t);
+        let result = scope.options.unknowns ? gradual(st) : show(t);
         Printf.sprintf(
           "(%s : (%s -> %s))(%s)",
           f,
@@ -1025,7 +1028,11 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
    its labels if it has none or not all of them */
 and gen_for = (scope, t, ~annotation, fuel, st): string =>
   switch (t) {
-  | _ when String.equal(annotation, "?") => gen_exp(scope, t, fuel, st)
+  | _
+      when
+        String.equal(annotation, "?")
+        || String.equal(annotation, BaseAtom.dynamic_token) =>
+    gen_exp(scope, t, fuel, st)
   /* A tuple with labels of its own does not get the one around it. */
   | Labeled([(_, Labeled(_))]) => gen_exp(scope, t, fuel, st)
   /* Nothing says that a hole is the label. */

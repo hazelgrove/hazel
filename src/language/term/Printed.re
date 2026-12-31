@@ -367,6 +367,7 @@ let form = (any: Any.t): Any.t => {
       /* as in an expression */
       | _ => formed
       };
+    | Unknown(Dynamic)
     | Unknown(Hole(Invalid(_)))
     | Atom(_)
     | DrvQuoteTy(_)

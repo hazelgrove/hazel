@@ -41,7 +41,7 @@ let field_of = (tup: Exp.t, label: option(LabeledTuple.label)): Exp.t =>
 let lv_typ = () =>
   prod_entries([
     labeled("label", string()),
-    labeled("value", unknown(Internal)),
+    labeled("value", unknown(Dynamic)),
   ]);
 
 /* The type of a row without its field `name`, as group_by_label leaves it */
@@ -70,10 +70,10 @@ let builtins: list(BuiltinsUtil.fn) = [
     name: "group_by_label",
     arg:
       Prod([
-        Unlabeled(list(unknown(Internal))),
-        Unlabeled(unknown(Internal)),
+        Unlabeled(list(unknown(Dynamic))),
+        Unlabeled(unknown(Dynamic)),
       ]),
-    ret: Unknown(Internal),
+    ret: Unknown(Dynamic),
     imp:
       binary((d: DHExp.t, lab: DHExp.t) => {
         let-unbox name = (Label, lab);
@@ -108,7 +108,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "to_lvs",
-    arg: Unknown(Internal),
+    arg: Unknown(Dynamic),
     ret: List(lv_typ()),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
@@ -145,7 +145,7 @@ let builtins: list(BuiltinsUtil.fn) = [
   {
     name: "from_lvs",
     arg: List(lv_typ()),
-    ret: Unknown(Internal),
+    ret: Unknown(Dynamic),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
       let-unbox (elems: list(Exp.t), _) = (ListLit, e);
@@ -206,8 +206,8 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "project_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, _, labels) = tuple_and_labels(d);
@@ -223,8 +223,8 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "select_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, _, labels) = tuple_and_labels(d);
@@ -240,8 +240,8 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "omit_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       open OptUtil.Syntax;
       let* (_, entries, labels) = tuple_and_labels(d);
@@ -258,8 +258,8 @@ let builtins: list(BuiltinsUtil.fn) = [
   },
   {
     name: "omit_all_labels",
-    arg: Unknown(Internal),
-    ret: Unknown(Internal),
+    arg: Unknown(Dynamic),
+    ret: Unknown(Dynamic),
     imp: d => {
       let-unbox entries = (TupleEntries, d);
       Some(Ok(LabelOperations.(value(omit_all(entries)))));

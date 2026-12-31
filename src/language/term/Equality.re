@@ -1160,6 +1160,8 @@ let equality_with =
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
+    | (Unknown(Dynamic), Unknown(Dynamic)) => true
+    | (Unknown(Dynamic), _) => false
     | (Unknown(SynSwitch), Unknown(SynSwitch)) => true
     | (Unknown(SynSwitch), _) => false
     | (Unknown(Hole(Invalid(s1))), Unknown(Hole(Invalid(s2)))) =>

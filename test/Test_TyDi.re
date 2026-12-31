@@ -1209,6 +1209,17 @@ let base_typ_suppression_tests = (
   "TyDi.BaseTypSuppression",
   [
     tydi_test(
+      ~name="complete the dynamic type",
+      ~code=
+        "let x : " ++ String.drop_suffix(BaseAtom.dynamic_token, 1) ++ "¦",
+      ~expect=Some(String.suffix(BaseAtom.dynamic_token, 1)),
+    ),
+    tydi_test(
+      ~name="no suggestion at the dynamic type",
+      ~code="let x : " ++ BaseAtom.dynamic_token ++ "¦",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="Nat not suggested as Exp operand",
       ~code="let x : Int = Na¦",
       ~expect=None,

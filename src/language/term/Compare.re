@@ -139,6 +139,9 @@ let rec parts =
     );
   };
   switch (a, b) {
+  /* A meet retains an explicit answer even inside a larger type. */
+  | (Unknown(p), Unknown(Dynamic)) when Poly.equal(judgment, More_precise) =>
+    when_(TypSyntax.is_dynamic(p), [])
   | (Unknown(_), Unknown(_)) =>
     when_(agree_by_a_hole(judgment, ~first=true, ~second=true), [])
   | (Unknown(_), _) =>
@@ -591,6 +594,10 @@ let types =
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (Grammar.written(ty).term) {
+    /* More_precise must see the other head, which can be a hole
+       behind a name. Leave this case to [parts]. */
+    | Unknown(Dynamic) when Poly.equal(judgment, More_precise) =>
+      `Part(Part.of_typ(ty))
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>

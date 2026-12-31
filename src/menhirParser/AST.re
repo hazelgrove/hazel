@@ -461,7 +461,14 @@ type typ =
   | [@weight 0] TypTuple([@gen not_generated] list(typ))
   /* Not generated, like `BinHoleTPat`. */
   | [@weight 0] BinHoleTyp([@gen not_generated] typ, [@gen not_generated] typ) /* concave grout (the `⧖` marker) */
-  | TypVar([@gen Var.gen] string)
+  | TypVar(
+      [@gen
+        QCheck.Gen.oneof([
+          Var.gen,
+          QCheck.Gen.pure(Language.BaseAtom.dynamic_token),
+        ])
+      ] string,
+    )
   | InvalidTyp([@gen gen_invalid_token] string)
   | PolyType([@gen gen_ppx_binders] tpat, typ)
   | TypAbsType([@gen gen_ppx_binders] tpat, typ)

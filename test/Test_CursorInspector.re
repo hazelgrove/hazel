@@ -1128,6 +1128,19 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "a dynamic type is complete",
+      `Quick,
+      () => {
+        let text = at_caret("1 : " ++ BaseAtom.dynamic_token ++ "¦");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring="checks its uses at run time"),
+        );
+      },
+    ),
     theorem_name(~wrong=true, "3", "Invalid theorem name", 1),
     theorem_name(~wrong=true, "(a, b)", "Invalid theorem name", 4),
     theorem_name(~wrong=true, "Foo", "Invalid theorem name", 1),

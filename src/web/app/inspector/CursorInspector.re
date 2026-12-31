@@ -646,6 +646,10 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
   | Default => []
+  | Type(ty) when cls == Typ(DynamicType) => [
+      view_type(ty),
+      text("accepts any value and checks its uses at run time."),
+    ]
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
     [view_type(ty)]

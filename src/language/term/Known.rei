@@ -18,7 +18,8 @@ let is_nothing: t => bool;
 let at: typ => t;
 
 /* RULE (the page on holes, §1). `•`: which thing it is depends on a hole. As a path it
-   is written `?`. A part of such a thing is `•`, too. */
+   is written `?`. A part of such a thing is `•`, too. This checks path
+   identity, which an explicit dynamic type also leaves open. */
 let hole: t;
 let is_hole: t => bool;
 let is_a_hole: typ => bool;

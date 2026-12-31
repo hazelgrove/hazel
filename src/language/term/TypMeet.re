@@ -54,7 +54,6 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 let written_unknown = (ty: t): bool =>
   switch (written_term(ty)) {
   | Unknown(_) => true
-  /* Only a hole is unknown. */
   | _ => false
   };
 
@@ -233,6 +232,10 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
+    | (Unknown(Dynamic), _)
+        when !is_own_head(b) && written_unknown(head(ctx, b)) => a
+    | (_, Unknown(Dynamic))
+        when !is_own_head(a) && written_unknown(head(ctx, a)) => b
     | (Unknown(_), _) => with_a_hole(b)
     | (_, Unknown(_)) => with_a_hole(a)
     | _ when keep_members =>
@@ -441,6 +444,7 @@ let meet_of =
       meet(~making, ~bound=TPat.tyvars_of(tp) @ bound, bind_apart(ctx, tp));
     let made = (term: term) => temp(term);
     switch (written_term(a), written_term(b)) {
+    | (Unknown(Dynamic), Unknown(_)) => a
     | (Unknown(_), _) => with_a_hole(b)
     | (_, Unknown(_)) => with_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
@@ -729,7 +733,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
+        | Some(Dynamic | Internal | Erased(_) | Hole(_))
         | None => e1
         }
       | (
@@ -870,7 +874,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> written_term) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal | Erased(_))
+  | Unknown(Hole(_) | Dynamic | Internal | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)
