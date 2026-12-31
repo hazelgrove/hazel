@@ -57,6 +57,27 @@ let all = parts => Option.all(parts) |> Option.map(~f=List.concat);
    branch of its own, are joined to one if their types are, with what is known of
    them forgotten. No other question takes one for the other. */
 let same_path = (s, ~of_branches, p: path, q: path): option(list(question)) => {
+  /* A projected nested tuple stays a leaf in `as_argument` so recursive
+     tuple types terminate; expand one level on demand when comparing it
+     against an explicit tuple argument. */
+  let is_tuple_root =
+    fun
+    | Tuple(_) => true
+    | Module(_)
+    | Ended(_)
+    | The(_)
+    | Literal(_)
+    | Unfinished(_)
+    | Nobody => false;
+  let (p, q) =
+    switch (is_tuple_root(p.root), p.steps, is_tuple_root(q.root), q.steps) {
+    | (true, [], false, _) => (p, Definition.as_argument(s, q))
+    | (false, _, true, []) => (Definition.as_argument(s, p), q)
+    | (true, [], true, [])
+    | (true, [_, ..._], _, _)
+    | (_, _, true, [_, ..._])
+    | (false, _, false, _) => (p, q)
+    };
   let same_root =
     switch (p.root, q.root) {
     | (Ended(h), Ended(k)) when TyVar.equal(h.name, k.name) => Some([])

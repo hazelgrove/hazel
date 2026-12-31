@@ -226,6 +226,8 @@ let at_root: (~in_scope: bool=?, root, Lazy.t(option(value))) => path;
 let at_known: (scope, root, Known.t, value) => path;
 /* The module that a value member of the one at the path is. */
 let field: (scope, path, string) => path;
+/* Normalize a path in argument position by one level of its tuple fields. */
+let as_argument: (scope, path) => path;
 
 let look: (scope, value) => seen;
 let head_of: (scope, value) => head;

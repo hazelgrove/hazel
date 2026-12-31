@@ -1211,6 +1211,21 @@ let call_paths = {
       true,
     ),
     check(
+      "a nested labeled tuple parameter agrees with its projected entries",
+      "module G(o=x:(i=Arg,j=Arg),z=y:Arg):S=f@<Int>(y) in fun (p:(o=(i=Arg,j=Arg),z=Arg)) -> let q=p in let t:G(o=q.o,z=q.z).T=G(q).v in G(o=(i=q.o.i,j=q.o.j),z=q.z).read(t)",
+      true,
+    ),
+    check(
+      "a recursive labeled tuple parameter agrees with its unrolled entries",
+      "type R = rec r -> (a=r, b=Arg) in module G(a=x:R,b=y:Arg):S=f@<Int>(y) in fun (p:R) -> let t:G(a=p.a,b=p.b).T=G(p).v in G(a=(a=p.a.a,b=p.a.b),b=p.b).read(t)",
+      true,
+    ),
+    check(
+      "distinct recursive labeled tuple parameters stay distinct",
+      "type R = rec r -> (a=r, b=Arg) in module G(a=x:R,b=y:Arg):S=f@<Int>(y) in fun (p:R, q:R) -> let t:G(a=p.a,b=p.b).T=G(q).v in 0",
+      false,
+    ),
+    check(
       "a call on a pair inside a pair, including a module function",
       "module G(p:(Arg,Int),g:Arg -> S):S=g(A) in let h=f@<Int> in let p=(A,1) in let t:G((A,1),h).T=G(p,f@<Int>).v in G(p,h).read(t)",
       true,
