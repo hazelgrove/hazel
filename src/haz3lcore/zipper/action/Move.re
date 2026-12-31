@@ -309,6 +309,7 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
         when
           Tile.is_complete(t) && Tile.r_shard(t) > Tile.r_shard(delimiter) =>
       Some((Right, t.id))
+    /* Without a target in this form, keep the insertion point regardless of the next sibling. */
     | _ => None
     }
   };
