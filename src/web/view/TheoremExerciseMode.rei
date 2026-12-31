@@ -14,11 +14,9 @@ module Model: {
   let editing_flags_false: editing_flags;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    id: Util.Id.t,
     title: string,
     module_name: string,
     prompt: string,
-    max_points: int,
     spec: TheoremExercise.spec,
     cells,
     editing_flags,

@@ -49,7 +49,7 @@ module Model = {
     switch (exercise) {
     | Code(e: CodeExerciseMode.Model.t) => e.editors.id
     | Derivation(e: DerivationExerciseMode.Model.t) => e.editors.id
-    | Theorem(e: TheoremExerciseMode.Model.t) => e.id
+    | Theorem(e: TheoremExerciseMode.Model.t) => e.spec.id
     };
 
   let id_of_spec = (spec: exercise_spec): Haz3lcore.Id.t =>

@@ -475,19 +475,23 @@ module Session = {
 
   /* A proof of a step of evaluation and one that cites a lemma. The caret is
      in the lemmas, after the name of a finished definition. */
-  let proof = name => {
+  let proof = (~exercise=spec, ~statement=spec.theorem, name) => {
     let last = " = 1 in ?";
     let lemmas =
       "theorem assumed = forall x : Int -> forall y : Int -> (x == y) == true in let "
       ++ name
       ++ last;
-    let base = Mode.Model.of_spec(spec);
+    let base = Mode.Model.of_spec(exercise);
     let model =
       {
         ...base,
         cells: {
           ...base.cells,
           lemmas: Test_LineNumbers.cell(lemmas),
+          theorem:
+            Web.CellEditor.Model.mk(
+              Haz3lcore.Editor.Model.mk(~root=Exp, statement),
+            ),
         },
       }
       |> calculate(~is_edited=true)
@@ -498,7 +502,7 @@ module Session = {
         edit(_, Move(Local(Left, ByChar))),
         model,
       );
-    let id = Exp.rep_id(term(spec.theorem));
+    let id = Exp.rep_id(term(statement));
     let step = (model: Mode.Model.t, action) => {
       let theorems = model.cells.theorem.result.theorems;
       let (n, _) =
@@ -524,6 +528,85 @@ module Session = {
       NextStep(AddAxiomStep("assumed", 0, goal, Right, "assumed")),
     );
   };
+
+  let proved = (label, model) =>
+    check(
+      option(pair(float(0.), float(0.))),
+      label,
+      Some((1., 2.)),
+      score(model),
+    );
+
+  let reopen = (exercise, saved) =>
+    Mode.Model.unpersist(exercise, saved)
+    |> calculate(~is_edited=true)
+    |> answered;
+
+  /* A pasted copy and a correction matching a local statement both get new tile IDs. */
+  let same_goal = corrected => {
+    let text = Haz3lcore.PersistentZipper.to_string(spec.theorem);
+    let exercise =
+      corrected
+        ? {
+          ...spec,
+          theorem: zipper("theorem goal = forall n : Int -> n == n in ()"),
+        }
+        : spec;
+    let statement =
+      Test_Editing.perform(exercise.theorem, [Select(All), Paste(text)]);
+    check(
+      string,
+      "same statement",
+      text,
+      Haz3lcore.PersistentZipper.to_string(statement),
+    );
+    check(
+      bool,
+      "new goal id",
+      false,
+      Id.equal(
+        Exp.rep_id(term(statement)),
+        Exp.rep_id(term(spec.theorem)),
+      ),
+    );
+    let model = proof(~exercise, ~statement, "sam");
+    proved("after paste", model);
+    let again = reopen(spec, Mode.Model.persist(model));
+    proved("after reload", again);
+    proved("after a second save", reopen(spec, Mode.Model.persist(again)));
+  };
+
+  /* Student export carries the proof but omits the instructor's edits. */
+  let exported_proof =
+    TestStore.with_clean_store(() => {
+      open Web;
+      let id = Exercise.id_of(Test_SaveLeft.spec_of(`Theorem));
+      let exercise = {
+        ...spec,
+        id,
+      };
+      let model = proof(~exercise, "sam");
+      proved("before export", model);
+      ExercisesMode.Store.save_exercise(
+        Theorem({
+          ...model,
+          title: "local title",
+        }),
+      );
+      let file =
+        ExercisesMode.Store.export(
+          ~settings=settings.core,
+          ~instructor_mode=false,
+        )
+        |> Sexplib.Sexp.of_string
+        |> ExercisesMode.Store.exercise_export_of_sexp;
+      switch (List.Assoc.find_exn(file.exercise_data, id, ~equal=Id.equal)) {
+      | PTheorem(saved) =>
+        check(option(string), "no local title", None, saved.title);
+        proved("student export", reopen(exercise, saved));
+      | _ => fail("expected theorem")
+      };
+    });
 
   let refused = model => Option.is_some(Mode.Model.redefinitions(model));
 
@@ -925,6 +1008,17 @@ k(false); h(true)|},
           |> List.sort(~compare=String.compare),
         );
       },
+    ),
+    test_case("proof after pasting the same goal", `Slow, () =>
+      Session.same_goal(false)
+    ),
+    test_case("proof after a correction matches the local goal", `Slow, () =>
+      Session.same_goal(true)
+    ),
+    test_case(
+      "student export replays the proof",
+      `Slow,
+      Session.exported_proof,
     ),
     test_case("a proof stays while a name is refused", `Quick, () =>
       Session.keeps_the_proof(~name="sam", ~typed="es", ~refuses=0, ())
