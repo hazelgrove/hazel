@@ -164,14 +164,19 @@ let swept_docs = (info: Info.t): list(ET.doc) =>
        })
   };
 
-/* The body placeholder and the rendered explanation point to the same body. */
-let links_body = (body_id, d: ET.doc) => {
-  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
+/* Each placeholder must have exactly one target. */
+let points_to = (d: ET.doc, slot, target) => {
   let paired =
     List.filter_map(d.colorings, ~f=((piece, id)) =>
       Id.equal(piece, slot) ? Some(id) : None
     );
-  List.equal(Id.equal, paired, [body_id])
+  List.equal(Id.equal, paired, [target]);
+};
+
+/* The body placeholder and the rendered explanation point to the same body. */
+let links_body = (body_id, d: ET.doc) => {
+  let slot = Piece.id(List.last_exn(d.form.syntactic_form));
+  points_to(d, slot, body_id)
   && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
 };
 
@@ -191,15 +196,34 @@ let links_function_name = (pat, d: ET.doc) => {
   };
 };
 
-/* At the most specific level, every value argument is paired and linked. */
+/* Read the applications from left to right in the let header or the
+   standalone pattern. The order of entries in colorings is immaterial. */
+let argument_slots = syntactic_form => {
+  let header =
+    switch (syntactic_form) {
+    | [Piece.Tile(t), ..._] when Form.equal(t.form, Form.Compound(Let)) =>
+      List.hd_exn(t.children)
+    /* In the pattern view the whole form is the header. */
+    | _ => syntactic_form
+    };
+  Segment.tiles(header)
+  |> List.filter(~f=(t: Tile.t) => Form.equal(t.form, Form.Compound(Ap)))
+  |> List.map(~f=(t: Tile.t) =>
+       switch (t.children) {
+       | [[slot]] => Piece.id(slot)
+       /* Each application in the template stands for one value parameter. */
+       | _ => Alcotest.fail("expected one argument placeholder")
+       }
+     );
+};
+
+/* At the most specific level, each slot links its value parameter in order. */
 let shows_arguments = (args, d: ET.doc) => {
   let colors = fst(ET.color_map_of(~globals, Doc(d)));
+  let slots = argument_slots(d.form.syntactic_form);
   let expected = List.map(args, ~f=Pat.rep_id);
-  let actual =
-    List.filter_map(d.colorings, ~f=((_, id)) =>
-      List.mem(expected, id, ~equal=Id.equal) ? Some(id) : None
-    );
-  List.equal(Id.equal, expected, actual)
+  List.length(slots) == List.length(expected)
+  && List.for_all2_exn(slots, expected, ~f=points_to(d))
   && List.for_all(expected, ~f=Id.Map.mem(colors));
 };
 
@@ -1568,12 +1592,14 @@ let all_levels_link_body = (e: Exp.t) => {
       InfoExp({ user_term: { term: Let(pat, _, body), _ }, _ }),
       [first, ..._] as levels,
     ) =>
-    let args =
+    let arguments_in_order =
       switch (SugaredLet.detect(pat)) {
-      | None => []
-      | Some((_, params, _)) => SugaredLet.value_params(params)
+      /* Only function headers have value parameters to check. */
+      | None => true
+      | Some((_, params, _)) =>
+        shows_arguments(SugaredLet.value_params(params), first)
       };
-    shows_arguments(args, first)
+    arguments_in_order
     && List.length(levels) == List.length(first.group.forms)
     && List.for_all(levels, ~f=d =>
          links_body(Exp.rep_id(body), d) && links_function_name(pat, d)
@@ -1616,7 +1642,7 @@ let body_law =
   QuickAndSlow.law(
     ~quick=12,
     ~count=200,
-    "Let levels link the body and respect function scope",
+    "Let levels link the body and respect function scope and argument order",
     let_programs,
     all_levels_link_body,
   );
