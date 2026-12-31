@@ -71,8 +71,8 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
 let tab_head = (z: Zipper.t): option(string) =>
   switch (CompletionQuery.next_input(z)) {
   | None => None
-  | Some((_, `Plain(text))) => Some(text)
-  | Some((_, `ProtectHoles(text, after))) => Some(text ++ after)
+  | Some((_, _, `Plain(text))) => Some(text)
+  | Some((_, _, `ProtectHoles(text, after))) => Some(text ++ after)
   };
 
 /* the completed program, whitespace and holes erased */
@@ -361,22 +361,46 @@ let curated = [
     "if under rule with content below",
     typed("let f =\ncase 0\n| 0 =>\nif \n\n1"),
   ),
-  /* two stranded closers: a TYPED ( pairs with the most recently
-     stranded ) (backpack order), the bubble pairs positionally — so
-     an opener chip materializes instead of pasting ... */
+  /* two stranded closers: Tab routes through ApplyCompletion(Next) and
+     still pairs the offered opener with the partner the offer showed. */
   test_case(
-    "two stranded closers: opener materializes",
+    "two stranded closers: opener types and keeps shown partner",
     `Quick,
     () => {
       let z =
         type_string(Zipper.init(), "?) x\na) ?") |> positions |> List.hd_exn;
       check(
         bool,
-        "ApplyCompletion(One)",
+        "ApplyCompletion(Next)",
         true,
         switch (CompletionQuery.tab_action(z)) {
-        | Some(ApplyCompletion(One(_))) => true
+        | Some(ApplyCompletion(Next)) => true
         | _ => false
+        },
+      );
+      /* On one line, the first offered `(` pairs with the outer (second) `)`. */
+      let z2 = type_string(Zipper.init(), ") )") |> positions |> List.hd_exn;
+      let tid =
+        switch (CompletionQuery.chip_at_caret(z2)) {
+        | Some({
+            delimiters:
+              [{ of_shard: Some((tid, 0)), typed_len: None, _ }, ..._],
+            _,
+          }) => tid
+        | _ => fail("expected opener chip")
+        };
+      let z2' =
+        Test_Editing.perform(~settings, z2, [ApplyCompletion(Next)]);
+      let seg' = Zipper.unselect_and_zip(~erase_buffer=true, z2');
+      check(
+        bool,
+        "paired with outer closer",
+        true,
+        switch (Segment.find_ctx(seg', tid)) {
+        | Some((_, _, Piece.Tile(t))) =>
+          List.mem(t.shards, 0, ~equal=Int.equal)
+        | Some((_, _, Piece.Grout(_) | Secondary(_) | Projector(_)))
+        | None => false
         },
       );
     },
@@ -544,6 +568,7 @@ let padding_tests =
     padding_case("let x = 1¦  ", " in ?", "let x = 1 in ¦?  "),
     padding_case("(¦", ")", "()¦"),
     padding_case("[¦", "]", "[]¦"),
+    padding_case("{¦", "}", "{}¦"),
     padding_case("if true then 1¦", " else ?", "if true then 1 else ¦?"),
     padding_case("fun x¦", " -> ?", "fun x -> ¦?"),
     padding_case("if true then ? ¦", "else ?", "if true then ? else ¦?"),

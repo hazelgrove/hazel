@@ -60,7 +60,7 @@ let linebreak_on: (Util.Direction.t, neighbors) => bool;
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let next_delimiter: t => option(Token.t);
-let find_missing_shard: (Token.t, t) => option(Tile.t);
+let find_missing_shard: (~partner: Util.Id.t=?, Token.t, t) => option(Tile.t);
 /* These put a segment where the caret is, in place of what is selected. What is
  * around it is as it was until it is settled (Settle). */
 let insert_segment: (t, Segment.t) => t;

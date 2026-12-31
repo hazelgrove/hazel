@@ -136,20 +136,204 @@ let typed_call = (~put_down, model, seg, offered) => {
   };
 };
 
-/* Compare the actual syntax, including holes inside projectors. The two
-   edits allocate fresh ids, so identify probe targets by position. */
+/* Strip secondary pieces (whitespace and comments) and owed spaces so
+   syntax trees compare modulo layout. Comments and exact insertion
+   positions are checked separately by `keeps` and `insert_at`. */
+let rec without_secondary = (seg: Segment.t): Segment.t =>
+  List.filter_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Secondary(_) => None
+      | Piece.Tile(t) =>
+        Some(
+          Piece.Tile({
+            ...t,
+            children: List.map(t.children, ~f=without_secondary),
+          }),
+        )
+      | Piece.Grout(g) =>
+        Some(
+          Piece.Grout({
+            ...g,
+            spaces: 0,
+          }),
+        )
+      | Piece.Projector(p) =>
+        Some(
+          Piece.Projector({
+            ...p,
+            syntax:
+              switch (without_secondary([p.syntax])) {
+              | [s] => s
+              | []
+              | [_, _, ..._] => p.syntax
+              },
+          }),
+        ),
+  );
+
+let probe_pins = (seg, manuals) => {
+  let ids = Segment.IDs.all(seg);
+  List.map(manuals, ~f=((id, entry)) =>
+    (
+      List.findi(ids, ~f=(_, target) => Util.Id.equal(id, target))
+      |> Option.map(~f=fst),
+      entry,
+    )
+  );
+};
+
 let call_result = z => {
   let seg = segment(z);
-  let ids = Segment.IDs.all(seg);
-  let pins =
-    List.map(z.refractors.manuals, ~f=((id, entry)) =>
+  (
+    Test_TypingOrder.canonical_ids(seg),
+    probe_pins(seg, z.refractors.manuals),
+    read(z),
+  );
+};
+
+let program_without_spaces = z => {
+  let seg = without_secondary(segment(z));
+  (
+    Test_TypingOrder.canonical_ids(seg),
+    probe_pins(seg, z.refractors.manuals),
+  );
+};
+
+let has_shard = (seg, id, shard) =>
+  switch (Segment.find_ctx(seg, id)) {
+  | Some((_, _, Piece.Tile(t))) =>
+    List.mem(t.shards, shard, ~equal=Int.equal)
+  | Some((_, _, Piece.Grout(_) | Secondary(_) | Projector(_)))
+  | None => false
+  };
+
+/* An offered opening delimiter paired with `tid` either added shard 0 to
+   `tid`, or collapsed the sole closing shard `tid` into an empty pair
+   (`()`, `[]`, `{}`). */
+let paired_with = (seg, tid) =>
+  has_shard(seg, tid, 0)
+  || !
+       List.exists(Segment.incomplete_tiles_deep(seg), ~f=(t: Tile.t) =>
+         Util.Id.equal(t.id, tid)
+       );
+
+let type_at_focus =
+    (~put_down=false, ~before_space="", ~after_space="", model, offered) => {
+  let press = step(ref(""));
+  let from =
+    Selection.is_empty(zipper(model).selection)
+      ? model : press(model, Edit(Unselect));
+  let rec separates = (d, rs) =>
+    switch (Relatives.pop(d, rs)) {
+    | Some((p, rest)) when Piece.is_gap(p) => separates(d, rest)
+    | Some((Tile(t), _)) =>
+      let tok = Tile.token(t, Tile.l_shard(t));
+      let (l, r) =
+        d == Util.Direction.Left ? (tok, offered) : (offered, tok);
+      let (sort_prev, sort_next) =
+        d == Util.Direction.Left ? (t.sort, Sort.Exp) : (Sort.Exp, t.sort);
+      !Token.is_opening_bracket(l)
+      && SpaceNormalize.needs_space(~sort_prev, ~sort_next, l, r);
+    | Some((Grout(_) | Secondary(_) | Projector(_), _))
+    | None => false
+    };
+  let (before, after) =
+    if (put_down) {
+      let rs = zipper(from).relatives;
       (
-        List.findi(ids, ~f=(_, target) => Util.Id.equal(id, target))
-        |> Option.map(~f=fst),
-        entry,
-      )
+        separates(Util.Direction.Left, rs) ? " " : "",
+        separates(Util.Direction.Right, rs) ? " " : "",
+      );
+    } else {
+      (before_space, after_space);
+    };
+  let rec adjacent_right = rs =>
+    switch (Relatives.pop(Util.Direction.Right, rs)) {
+    | Some((p, rest)) when Piece.is_gap(p) => adjacent_right(rest)
+    | Some((Piece.Tile(_), _)) => true
+    | Some((Piece.Grout(_) | Secondary(_) | Projector(_), _))
+    | None => false
+    };
+  let keys =
+    if (after == " " && adjacent_right(zipper(from).relatives)) {
+      let sep = [Edit(Insert(" ")), left];
+      sep
+      @ type_keys(before ++ offered)
+      @ (put_down ? [] : [Edit(Move(Local(Right, ByChar)))]);
+    } else {
+      let keys = type_keys(before ++ offered ++ after);
+      put_down && after != "" ? keys @ [left] : keys;
+    };
+  List.fold(keys, ~init=from, ~f=press) |> zipper;
+};
+
+/* An offered opening delimiter pairs with the incomplete tile shown by
+   the offer (either gaining shard 0 or collapsing into an empty pair). */
+let pairs_with_shown_partner = (~partner, model, seg, name, offered, after) => {
+  let actual = segment(after);
+  Option.iter(
+    partner,
+    ~f=tid => {
+      let existed =
+        List.exists(Segment.incomplete_tiles_deep(seg), ~f=(t: Tile.t) =>
+          Util.Id.equal(t.id, tid)
+        );
+      if (existed && !paired_with(actual, tid)) {
+        wrong(
+          "partner",
+          name,
+          Printf.sprintf(
+            "%s, Tab %S did not pair with shown partner\n     got %S",
+            display(read(zipper(model))),
+            offered,
+            Printer.of_zipper(~holes="?", after),
+          ),
+        );
+      };
+    },
+  );
+};
+
+/* Tab agrees with typing: accepting an offer yields the same program
+   (spaces aside) as typing it at the focus, except that an offered opening
+   delimiter in an unfinished program stays paired with its shown partner. */
+let tab_agrees_with_typing =
+    (
+      ~put_down=false,
+      ~before_space="",
+      ~after_space="",
+      ~partner=None,
+      model,
+      seg,
+      name,
+      offered,
+      after,
+    ) => {
+  let actual = segment(after);
+  pairs_with_shown_partner(~partner, model, seg, name, offered, after);
+  let typed =
+    type_at_focus(~put_down, ~before_space, ~after_space, model, offered);
+  let different_partner =
+    !Segment.deep_tile_complete(actual)
+    && Option.exists(partner, ~f=tid =>
+         paired_with(actual, tid) && !paired_with(segment(typed), tid)
+       );
+  if (!different_partner
+      && program_without_spaces(typed) != program_without_spaces(after)) {
+    wrong(
+      "program",
+      name,
+      Printf.sprintf(
+        "%s, typing %S gives %S\n     got %S",
+        display(read(zipper(model))),
+        before_space ++ offered ++ after_space,
+        Printer.of_zipper(~holes="?", typed),
+        Printer.of_zipper(~holes="?", after),
+      ),
     );
-  (Test_TypingOrder.canonical_ids(seg), pins, read(z));
+  };
 };
 
 let check_accept = (model, key, after) => {
@@ -185,8 +369,16 @@ let check_accept = (model, key, after) => {
     };
   | Tab =>
     let before = read(z);
-    let insert = (~put_down=false, name, offered) =>
-      switch (typed_call(~put_down, model, seg, offered)) {
+    let insert =
+        (
+          ~put_down=false,
+          ~before_space="",
+          ~after_space="",
+          ~partner=None,
+          name,
+          offered,
+        ) =>
+      switch (typed_call(~put_down, model, seg, offered ++ after_space)) {
       | Some(typed) =>
         if (call_result(typed) != call_result(after)) {
           wrong(
@@ -195,7 +387,7 @@ let check_accept = (model, key, after) => {
             Printf.sprintf(
               "%s, typing %S gives %s\n     got %s",
               display(before),
-              offered,
+              offered ++ after_space,
               describe_call(typed),
               describe_call(after),
             ),
@@ -205,7 +397,20 @@ let check_accept = (model, key, after) => {
         if (z.selection.mode == Normal) {
           preserve();
         };
-        insert_at(name, before, offered, code(actual));
+        insert_at(name, before, offered ++ after_space, code(actual));
+        if (offered != "") {
+          tab_agrees_with_typing(
+            ~put_down,
+            ~before_space,
+            ~after_space,
+            ~partner,
+            model,
+            seg,
+            name,
+            offered,
+            after,
+          );
+        };
       };
     switch (z.selection.mode) {
     | Buffer(Unparsed) =>
@@ -213,28 +418,26 @@ let check_accept = (model, key, after) => {
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
       switch (CompletionQuery.chip_at_caret(z)) {
-      | Some({
-          delimiters:
-            [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
-          _,
-        }) =>
-        preserve();
-        /* This form's other missing shards can arrive with its opener. */
-        Option.iter(
-          CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
-          if (words(one) != observed) {
-            fail("opener plan", words(one));
-          }
-        );
       | Some({ delimiters: [d, ..._], _ }) =>
-        /* Type the preview's trailing space too. A leading hole is a
-           placeholder, never a character to type into the call. */
-        let offered =
-          switch (d.typed_len) {
-          | Some(n) => String.drop_prefix(d.text, n)
-          | None => d.text ++ snd(CompletionQuery.padding(z, d))
+        let partner =
+          switch (d.of_shard, d.typed_len) {
+          | (Some((tid, 0)), None) => Some(tid)
+          | (Some((_, _)) | None, Some(_) | None) => None
           };
-        insert("chip", offered);
+        switch (d.typed_len) {
+        | Some(n) => insert(~partner, "chip", String.drop_prefix(d.text, n))
+        | None =>
+          let (pad_before, pad_after) = CompletionQuery.padding(z, d);
+          let before_space =
+            String.is_prefix(pad_before, ~prefix=" ") ? " " : "";
+          insert(
+            ~before_space,
+            ~after_space=pad_after,
+            ~partner,
+            "chip",
+            d.text,
+          );
+        };
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {
@@ -324,8 +527,53 @@ let calls = {
   @ [Tab, Undo, Redo];
 };
 
+/* Missing openers: stranded closers, deleted keywords, and comments
+   between the caret and the completion's anchor. */
+let openers = {
+  open QCheck.Gen;
+  let* s =
+    oneof_list([
+      "x : # a #)",
+      "let f = fun () -> 5 in f )",
+      "let f = fun () -> 5 in f ) + (",
+      ") )",
+      "))",
+      "a) b)",
+      "?) x\na) ?",
+      "(}if",
+    ]);
+  let* col = int_bound(String.length(s));
+  let* sel =
+    oneof_list([
+      [click(at(col))],
+      [shift(Local(Left, ByToken))],
+      [click(at(0))],
+    ]);
+  let* enter = oneof_list([type_keys(s), [Edit(Paste(s))]]);
+  let+ deleted_let = bool;
+  if (deleted_let) {
+    type_keys("2 let x = 1")
+    @ [
+      Edit(Move(Start)),
+      Edit(Move(Local(Right, ByToken))),
+      Edit(Move(Local(Right, ByChar))),
+      Edit(Destruct(Local(Right, ByToken))),
+      Tab,
+      Undo,
+      Redo,
+    ];
+  } else {
+    enter @ sel @ [Tab, Undo, Redo];
+  };
+};
+
 let cases =
-  QCheck.Gen.oneof_weighted([(4, scenarios), (2, histories), (1, calls)]);
+  QCheck.Gen.oneof_weighted([
+    (4, scenarios),
+    (2, histories),
+    (1, calls),
+    (1, openers),
+  ]);
 
 let close_call = (keys, check) =>
   run(
@@ -558,6 +806,111 @@ let materialized_calls =
     },
   );
 
+/* Issue #3701: Tab accepts a missing opener at the caret as typed,
+   inserting only what is shown while keeping the shown partner. */
+let opener_at_caret =
+  Alcotest.test_case(
+    "Tab puts a missing opener at the caret, only what is shown, keeping its partner",
+    `Quick,
+    () => {
+      let run_and_check = (label, keys, expected_code) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              start((), before, key, clipboard, after);
+              if (key == Tab) {
+                Alcotest.(check(string))(
+                  label,
+                  expected_code,
+                  code(segment(zipper(after))),
+                );
+              };
+            },
+          keys,
+        );
+      /* In `x :? # a #)` with `)` selected leftwards, `(` lands after
+         the comment (at the focus), not before the hole. */
+      run_and_check(
+        "x : # a #) with ) selected leftwards",
+        type_keys("x : # a #)") @ [shift(Local(Left, ByToken)), Tab],
+        "x : # a #()",
+      );
+      /* With `let` missing from `2 x = 1`, Tab inserts only `let `,
+         not `in`. */
+      run_and_check(
+        "2 x = 1 with missing let",
+        type_keys("2 let x = 1")
+        @ [
+          Edit(Move(Start)),
+          Edit(Move(Local(Right, ByToken))),
+          Edit(Move(Local(Right, ByChar))),
+          Edit(Destruct(Local(Right, ByToken))),
+          Tab,
+        ],
+        "2 let x = 1",
+      );
+      /* In an unfinished program, `(` before `)` still collapses to `()`,
+         never `(?)`. */
+      let check_unit = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              start((), before, key, clipboard, after);
+              if (key == Tab) {
+                Alcotest.(check(string))(
+                  "empty unit without hole",
+                  "() + (?",
+                  Printer.of_zipper(~holes="?", zipper(after)),
+                );
+              };
+            },
+          keys,
+        );
+      check_unit(type_keys(") + (") @ [click(at(0)), Tab]);
+      /* Two stranded closers on one line: Tab pairs `(` with the outer
+         closer shown by the offer. */
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        type_keys(") )") @ [click(at(0)), Tab, Tab],
+      );
+      /* Empty pairs with a gap on the left, braces, and a probed right hole. */
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        [
+          Edit(Insert("{")),
+          Edit(Insert("(")),
+          Edit(Destruct(Local(Right, ByChar))),
+          Tab,
+        ],
+      );
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        [
+          Edit(Paste("{")),
+          Edit(Format(Pretty)),
+          Edit(Probe(ToggleManual)),
+          Tab,
+        ],
+      );
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        type_keys("(}if")
+        @ [Edit(Select(PointToPoint((at(1), at(2))))), Tab],
+      );
+      run(
+        ~attempt=_ => (),
+        ~observe=start(),
+        type_keys("type=in") @ [click(at(1)), Edit(Paste("[")), Tab],
+      );
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -567,10 +920,11 @@ let tests = (
     comment_indent,
     exposed_spaces,
     materialized_calls,
+    opener_at_caret,
     ...law(
          ~cases,
          ~start,
-         ~kinds=["offer", "tokens"],
+         ~kinds=["offer", "tokens", "program", "partner"],
          "Tab and accept-all keep code and insert the offer where shown",
        ),
   ],

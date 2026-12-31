@@ -48,6 +48,7 @@ let type_text:
     ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~partner: Util.Id.t=?,
     list(string),
     Zipper.t,
     ~root: Sort.t
