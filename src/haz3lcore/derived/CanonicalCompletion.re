@@ -796,9 +796,12 @@ let opener_schedule =
       );
     let start_sort = j =>
       switch (pieces[j]) {
-      | Tile(o) => Some(Tile.mold(o).out)
+      /* A label names a field. The opener wraps the whole field,
+         whose sort comes from the surrounding tuple. */
+      | Tile({ sort: Label, _ })
       | Projector(_)
       | Grout({ shape: Convex, _ }) => Some(Lazy.force(local_sorts)[j])
+      | Tile(o) => Some(Tile.mold(o).out)
       | Secondary(_)
       | Grout({ shape: Concave, _ }) => None
       };

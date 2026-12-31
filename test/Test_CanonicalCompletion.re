@@ -2259,6 +2259,13 @@ let placement_after_edit = (name, change, expected) =>
   );
 
 let continuation_guards = [
+  edit_case(
+    ~name="labeled pattern keeps the arrow inside its annotation",
+    ~acts=
+      Test_Editing.mk("case ? | (a=x:(¦Int,Int)->Int,b=y) => 1 | _ => 0 end")
+      @ [destruct_l],
+    ~expected="case ? | (a=x:(Int,Int)->Int,b=y) => 1 | _ => 0 end",
+  ),
   placement_after_edit(
     "a type comma cannot start the wrapped operand",
     t =>
