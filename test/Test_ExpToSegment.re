@@ -4480,38 +4480,56 @@ module AfterAngle = {
   ];
 };
 
+/* Typing a module path and printing it exactly preserves the text, tile
+   identities and molds, including the expression tiles inside type arguments. */
+let typed_path_roundtrips = text => {
+  let seg =
+    Settle.type_text(
+      ~auto_indent=false,
+      Token.to_list(text),
+      Zipper.init(),
+      ~root=Exp,
+    )
+    |> Option.value_exn
+    |> Zipper.unselect_and_zip(~erase_buffer=true);
+  (
+    String.equal(text, print_seg(seg))
+    || QCheck.Test.fail_reportf(
+         "typed_path_roundtrips: %s became %s",
+         text,
+         print_seg(seg),
+       )
+  )
+  && exact_print_is_identity(seg);
+};
+
 let property_tests = (
   "Round-Trip: Property",
   arb_segment_fixpoint
   @ arb_perturbed_fixpoint
   @ AfterAngle.tests
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "typed_path_roundtrips",
+      QCheck_Util.core_typs(QCheck.make(MenhirParser.AST.gen_module_path)),
+      path =>
+      typed_path_roundtrips("x:" ++ QCheck_Util.show_core_typ(path))
+    )
   @ [
-    test_case("Literal arguments keep their molds when printed", `Quick, () =>
+    test_case("Other contexts and literal spellings", `Quick, () =>
       List.iter(
         [
-          "x:x(0)",
           {|():x("abc")|},
           "fun x:T(true) -> x",
           "let x:T(1e3) = y in x",
           "x : T -> U( 007 )",
           "x:T(f(0))",
-          "type t = F(0).t in x",
           "(x:T)(0)",
           "x:T(a)",
         ],
-        ~f=text => {
-          let seg =
-            Settle.type_text(
-              ~auto_indent=false,
-              Token.to_list(text),
-              Zipper.init(),
-              ~root=Exp,
-            )
-            |> Option.value_exn
-            |> Zipper.unselect_and_zip(~erase_buffer=true);
-          check(string, "as typed", text, print_seg(seg));
-          check(bool, text, true, exact_print_is_identity(seg));
-        },
+        ~f=text =>
+        check(bool, text, true, typed_path_roundtrips(text))
       )
     ),
   ],

@@ -195,10 +195,9 @@ let remembered_is_direct = {
     pairs(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ())),
     ((a, b)) => {
       let (a, b) = (close(a), close(b));
-      /* No runtime value is cast to a type function with missing arguments. */
       let is_function = Typ.somewhere(TypDeferral.is_deferral);
       if (is_function(a) || is_function(b)) {
-        QuickAndSlow.discard(deferred);
+        QuickAndSlow.reach(deferred);
       };
       memo_agrees(a, b);
     },

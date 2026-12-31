@@ -302,9 +302,9 @@ let multi_survives = (save, original, z) => {
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
 let reload_law = {
-  let skipped = QuickAndSlow.aim("sources changed by the initial parse");
+  let changed = QuickAndSlow.aim("sources changed by the initial parse");
   QuickAndSlow.law(
-    ~aims=[skipped],
+    ~aims=[changed],
     ~quick=1,
     ~count=200,
     ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
@@ -316,9 +316,9 @@ let reload_law = {
         ++ QCheck_Util.fuzz_whitespace(choices, text)
         ++ ") in\n^^probe_table(^^fold(x)) + (^^fold(^^probe(2) + ^^fold(1)))";
       let original = parse(source);
-      /* Compare reloads only when the original already spells the input. */
+      /* Both reloads read the same input, even if typing normalizes it. */
       if (!String.equal(PersistentZipper.to_string(original), source)) {
-        QuickAndSlow.discard(skipped);
+        QuickAndSlow.reach(changed);
       };
       let save = PersistentZipper.persist_changed(~original);
       let reloaded = parse(source);

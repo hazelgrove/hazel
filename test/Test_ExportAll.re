@@ -419,9 +419,9 @@ let follow_share = (pad: ScratchMode.Scratchpad.t, model) => {
 };
 
 let share_roundtrip = {
-  let skipped = QuickAndSlow.aim("texts with no fast parse to share");
+  let typed = QuickAndSlow.aim("texts typed after a fast parse refusal");
   QuickAndSlow.law(
-    ~aims=[skipped],
+    ~aims=[typed],
     ~quick=5,
     ~count=200,
     ~slow_cases=
@@ -433,11 +433,14 @@ let share_roundtrip = {
       let text =
         QCheck_Util.fuzz_whitespace(choices, text)
         ++ String.make(lines, '\n');
-      let seg =
-        FastParse.of_text(~root=Exp, text)
-        |> Option.value_or_thunk(~default=() => QuickAndSlow.discard(skipped));
-      let editor =
-        CellEditor.Model.mk(Editor.Model.mk(Zipper.unzip(seg), ~root=Exp));
+      let zipper =
+        switch (FastParse.of_text(~root=Exp, text)) {
+        | Some(seg) => Zipper.unzip(seg)
+        | None =>
+          QuickAndSlow.reach(typed);
+          MarkerParse.of_text(~root=Exp, text) |> Option.value_exn;
+        };
+      let editor = CellEditor.Model.mk(Editor.Model.mk(zipper, ~root=Exp));
       let pad = ScratchMode.Scratchpad.mk_code(~name="Mine", ~editor, ());
       let empty: ScratchMode.Model.t = {
         current: 0,
