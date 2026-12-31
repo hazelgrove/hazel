@@ -54,7 +54,7 @@ module Update = {
       (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
     switch (JumpHistory.travel(direction, model.current, model.jumps)) {
     | None => return_quiet(model)
-    | Some(({change, selection, move}, jumps)) =>
+    | Some(({ change, selection, move }, jumps)) =>
       let page =
         switch (change) {
         | None => return_quiet(model.current)

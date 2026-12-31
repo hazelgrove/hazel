@@ -148,7 +148,11 @@ let destination = (page: Page.Model.t, place: entry) => {
   let+ move = info.editor_action(Move(Goal(goal)));
   let switch_slide =
     Option.some_if(!Poly.equal(slide(page.editors), place.slide), change);
-  {change:switch_slide, selection:place.selection, move};
+  {
+    change: switch_slide,
+    selection: place.selection,
+    move,
+  };
 };
 
 let travel = (direction: Direction.t, page, history) => {

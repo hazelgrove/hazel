@@ -42,8 +42,12 @@ let jump = (m, i) => {
 /* Page.Update.get_editor always reads user_impl in an exercise, even when
    the jump actually landed in another cell. Inspect the selected editor. */
 let selected = (m: History.Model.t) => {
-  let cursor = Editors.Selection.get_cursor_info(
-    ~inject=_ => Ui_effect.Ignore, ~selection=m.current.selection, m.current.editors);
+  let cursor =
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=m.current.selection,
+      m.current.editors,
+    );
   Option.value_exn(cursor.editor).state.zipper;
 };
 
@@ -115,13 +119,12 @@ let round_trip = (initial, targets) => {
 };
 
 /* Inserting text before the old caret preserves its piece and inner offset. */
-let follows_edit = (initial, width) => {
+let follows_edit = (initial, prefix) => {
   let old = zipper(initial);
   let piece = z =>
     Zipper.generalized_neighbor(Right, z) |> Option.value_exn |> Piece.id;
   let left = jump(initial, 0);
-  let changed =
-    go(left, [edit(Move(Start)), edit(Paste(String.make(width, ' ')))]);
+  let changed = go(left, [edit(Move(Start)), edit(Paste(prefix))]);
   let returned = back_preserves_program(changed);
   let z = zipper(returned);
   check(
@@ -139,31 +142,45 @@ let follows_edit = (initial, width) => {
   );
 };
 
-let draw = body => {
+let draw = (~prefix, body) => {
   QCheck.Gen.(
     map3(
-      (body, targets, width) =>
-        ("let number = 42 in (" ++ body ++ ")", targets, width),
+      (body, targets, prefix) =>
+        ("let number = 42 in (" ++ body ++ ")", targets, prefix),
       body,
       list_size(int_range(1, 5), nat_small),
-      int_range(1, 6),
+      prefix,
     )
   );
 };
 
-let describe = ((source, targets, width)) =>
+let describe = ((source, targets, prefix)) =>
   Printf.sprintf(
-    "%S, jump indices %s, prefix of %d spaces",
+    "%S, jump indices %s, prefix %S",
     source,
     QCheck.Print.list(QCheck.Print.int, targets),
-    width,
+    prefix,
   );
 
-let small = QCheck.make(~print=describe, draw(Test_EditSequence.source()));
+let spaces =
+  QCheck.Gen.map(n => String.make(n, ' '), QCheck.Gen.int_range(1, 6));
+let small =
+  QCheck.make(
+    ~print=describe,
+    draw(~prefix=spaces, Test_EditSequence.source()),
+  );
+/* Existing paste examples move the old anchor across lines and into new
+   enclosing forms. The line break keeps the old first word separate. */
+let forms =
+  QCheck.Gen.map(
+    s => s ++ "\n",
+    QCheck.Gen.oneof_list(List.concat(Test_EditSequence.same_forms)),
+  );
 let large =
   QCheck.make(
     ~print=describe,
     draw(
+      ~prefix=QCheck.Gen.oneof([spaces, forms]),
       Programs.gen(
         ~one_result=true,
         {
@@ -182,10 +199,10 @@ let initial = source =>
     edit(Test_Editing.move_point(~col=6, ())),
   );
 
-let law = ((source, targets, width)) => {
+let law = ((source, targets, prefix)) => {
   let initial = initial(source);
   round_trip(initial, targets);
-  follows_edit(initial, width);
+  follows_edit(initial, prefix);
   true;
 };
 
@@ -433,6 +450,37 @@ let deleted_cell =
     same_place("missing premise is skipped", m, apply(changed, back));
   });
 
+let configuration =
+  TestStore.with_clean_store(() => {
+    let m = Test_Undo.mk_model();
+    let cell = s =>
+      CellEditor.Model.mk(
+        Editor.Model.mk(Test_Editing.mk_zipper(s), ~root=Exp),
+      );
+    let editors: Editors.Model.t =
+      Config({
+        current: 0,
+        configs: [(ColorScheme, cell("a¦bc")), (Shortcuts, cell("de¦f"))],
+      });
+    let m = {
+      ...m,
+      current: {
+        ...m.current,
+        editors,
+        selection: Editors.Selection.default_selection(editors),
+      },
+    };
+    let show: Page.Update.t = Editors(ShowConfig(Shortcuts));
+    let shown = go(m, [show, show]);
+    let previous = apply(shown, back);
+    same_place(
+      "opening the same configuration twice is one jump",
+      m,
+      previous,
+    );
+    same_place("Forward reopens Shortcuts", shown, apply(previous, forward));
+  });
+
 let nearest = () => {
   let original = Test_Editing.mk_zipper("1 ¦  + 2");
   let away = jump(start(original), 0);
@@ -479,6 +527,7 @@ let tests = (
     test_case("independent undo and redo", `Quick, undo_redo),
     test_case("skip a deleted slide", `Quick, slides),
     test_case("a problem in another exercise cell", `Quick, cells),
+    test_case("configuration menu", `Quick, configuration),
     test_case("Back from a call frame", `Quick, step_into),
     test_case("skip a deleted premise", `Quick, deleted_cell),
     ...QuickAndSlow.law(
