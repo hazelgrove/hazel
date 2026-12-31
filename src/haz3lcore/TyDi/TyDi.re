@@ -39,10 +39,7 @@ let has_unknown_expectation = (ci: Info.t): bool =>
   switch (ci) {
   | InfoExp({ ana, _ })
   | InfoPat({ ana, _ }) =>
-    switch (Typ.term_of(ana)) {
-    | Unknown(_) => true
-    | _ => false
-    }
+    Typ.is_unknown(MatchedTyp.head(Info.typ_ctx_of(ci), ana))
   /* Whether nothing is known: any type but ? says something. */
   | _ => false
   };

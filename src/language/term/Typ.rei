@@ -443,6 +443,7 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
 /* Whether it is the type of a function, or can be, also below `poly`s. */
+let function_form: (Ctx.t, t) => option([ | `Arrow | `Unknown]);
 let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */

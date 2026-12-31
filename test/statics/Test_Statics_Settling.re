@@ -511,6 +511,18 @@ let tests = (
         );
         check(
           bool,
+          "expected to be a function by its name",
+          true,
+          is_function("type R = Int -> Int in fun f -> (f : R)"),
+        );
+        check(
+          bool,
+          "an unknown expectation alone is no evidence of a function",
+          false,
+          is_function("type R = ? in fun f -> (f : R)"),
+        );
+        check(
+          bool,
           "expected to be an Int",
           false,
           is_function("fun f -> (f : Int)"),
