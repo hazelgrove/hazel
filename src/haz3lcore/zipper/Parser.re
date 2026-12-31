@@ -86,8 +86,24 @@ let splice = (z: Zipper.t, seg: Segment.t): Zipper.t => {
 };
 
 /* The keys that type a text. */
+let keys_of = text => {
+  /* Preserve graphemes across every other boundary. A combining mark
+     just after a quote, for instance, belongs to that key. */
+  let rec go = (rev, parts) => {
+    let (plain, rest) =
+      List.split_while(parts, ~f=s => !Token.is_comment(s));
+    let rev = List.rev_append(Token.to_list(String.concat(plain)), rev);
+    switch (rest) {
+    | [] => List.rev(rev)
+    | [comment, ...rest] => go([comment, ...rev], rest)
+    };
+  };
+  go([], Language.QuotedText.split(Util.StringUtil.unix_linebreaks(text)));
+};
+
 let keys_of = (text: string): list(string) =>
-  Token.to_list(Util.StringUtil.unix_linebreaks(text));
+  Language.QuotedText.two_comments^
+    ? keys_of(text) : Token.to_list(Util.StringUtil.unix_linebreaks(text));
 
 /* Read a run of characters together when it can only lengthen a token.
    In a string, comment or quoted label this also avoids walking the

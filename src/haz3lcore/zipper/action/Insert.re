@@ -304,10 +304,14 @@ let preserve_grout_id = (~apart, char: string, z: t): (Id.t, t) => {
 /* A missing operator comes just before the second operand, even when
    a newline or comment splits one word into two. Restore any typed space
    before the separator and leave a new comment next to the caret. */
+let pairs = char =>
+  Token.is_quote_delim(char)
+  || ! Language.QuotedText.two_comments^
+  && Token.is_comment_delim(char);
 let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
   /* Pair an opening quote only when inserting it. Rereading the pieces
      left by a split must not supply partners for existing delimiters. */
-  let token = Token.is_string_or_comment_delim(char) ? char ++ char : char;
+  let token = pairs(char) ? char ++ char : char;
   let put = insert_shard(~auto_indent, ~id, ~d=Left, token, _, ~root);
   let gap =
     char == Token.linebreak || Token.is_comment_delim(char)
@@ -331,7 +335,7 @@ let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
  * the quotes in newly-created stringlits. This should be done
  * before regrouting to avoid annoying edge cases. */
 let move_into_string_or_comment = (char: string, z: t): t =>
-  Token.is_string_or_comment_delim(char)
+  pairs(char)
     ? switch (move(Left, z)) {
       | None => z
       | Some(z) => z |> Caret.set(Inner(0))

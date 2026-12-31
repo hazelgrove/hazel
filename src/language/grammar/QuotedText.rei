@@ -1,0 +1,9 @@
+let two_comments: ref(bool);
+/* Text after # and the number of missing closes at its line end. */
+let after_hash: Lexing.lexbuf => (string, int);
+/* One span at a time. A quote with no mate stands alone. Empty at EOF. */
+let next: Lexing.lexbuf => string;
+/* Even a hash inside a quote can close a comment before a paste. */
+let has_hash: string => bool;
+/* For loading, a final unmatched quote takes the rest of the input. */
+let split: string => list(string);
