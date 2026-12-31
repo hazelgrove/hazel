@@ -423,7 +423,14 @@ let normalize_paste = (z: Zipper.t, clipboard) =>
 /* Typing a closing quote steps past the rest of its literal. If the paste
    can close it, read that rest after the clipboard, then put the caret
    back between them. */
-let paste_text = (clipboard, z: Zipper.t, parts, ~root) => {
+let paste_text =
+    (
+      ~place=CaretPreserving.return_to_paste,
+      clipboard,
+      z: Zipper.t,
+      parts,
+      ~root,
+    ) => {
   OptUtil.Syntax.(
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(i), Some(token))
@@ -442,7 +449,7 @@ let paste_text = (clipboard, z: Zipper.t, parts, ~root) => {
       let last = List.last_exn(Token.to_list(clipboard));
       let* finished =
         Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
-      CaretPreserving.return_to_paste(pasted, finished);
+      place(pasted, finished);
     | _ =>
       switch (parts) {
       | Some(parts) =>
@@ -451,6 +458,20 @@ let paste_text = (clipboard, z: Zipper.t, parts, ~root) => {
       }
     }
   );
+};
+
+/* Wrapping in the literal's own delimiter exposes the selection as code.
+   Read it and the remaining literal just as a paste would. */
+let split_literal = (char, z: Zipper.t, ~root) => {
+  let middle = Insert.selected_text(char, z);
+  let replacement = char ++ middle ++ char;
+  let (z, parts) =
+    Zipper.normalize_and_destroy_selection(z, ~replacement, ~root);
+  /* A split leaves the caret at the end, just inside a closing hash. */
+  let place = (_, finished) =>
+    Token.is_comment_delim(char)
+      ? Move.by_char(Left, finished) : Some(finished);
+  paste_text(~place, replacement, z, parts, ~root);
 };
 
 /* What `a` does to the code. An edit is not settled yet (Settle). */
@@ -790,7 +811,8 @@ let act =
       | None => destruct(d)
       };
     };
-  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
+  | Insert(char) =>
+    Insert.go(~split_literal, char, z, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)

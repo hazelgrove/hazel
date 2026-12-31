@@ -407,6 +407,232 @@ let wrap_law =
     wraps_inside,
   );
 
+/* Cross every directed selection with the same keys and clipboards. */
+let literal_actions =
+  List.map(Token.to_list("\"#`'()[]{}x\n"), ~f=c => Action.Insert(c))
+  @ [
+    Action.Destruct(Local(Left, ByChar)),
+    Destruct(Local(Right, ByChar)),
+  ]
+  @ List.map(
+      [
+        "x",
+        "é",
+        "́",
+        "\"",
+        "#",
+        "`",
+        "\"x\"",
+        "# x #",
+        "x\ny",
+        "\nx",
+        "x\n",
+        "x\n\ny",
+        "é\ny",
+        "x\n#",
+        "x\n\"",
+      ],
+      ~f=s =>
+      Action.Paste(s)
+    );
+
+let literal_cases = ["#abc#", "\"abc\"", "`abc`"];
+
+let edge = (src, i) => i == 0 || i == String.length(src);
+let partial = (src, a, b) =>
+  Token.is_string_or_comment(src) && !(edge(src, a) && edge(src, b));
+
+/* A label cannot become a text area, nor can an outer string anchor
+   or a clipboard with a quote inside a multiline string. */
+let refuses_lines = (src, a, b, action) =>
+  partial(src, a, b)
+  && (
+    switch (action) {
+    | Action.Insert("\n") =>
+      Token.is_quoted_label(src)
+      && !edge(src, b)
+      || Token.is_string(src)
+      && edge(src, a)
+    | Paste(s) when String.contains(s, '\n') =>
+      Token.is_quoted_label(src)
+      || Token.is_string(src)
+      && (edge(src, a) || String.contains(s, '"'))
+    | _ => false
+    }
+  );
+
+/* Compare a text area's contents with the string it replaced. */
+let literal_text = z =>
+  switch (Zipper.generalized_neighbor(Right, z)) {
+  | Some(Projector(_)) =>
+    Token.string_quote(Test_StringEnterProjector.content(z))
+  | _ => text(z)
+  };
+
+let marked_literal =
+  Printer.of_zipper(
+    ~holes="",
+    ~concave_holes="",
+    ~caret="¦",
+    ~selection_anchor="§",
+  );
+
+/* Both sides survive, including a suffix that typing an unmatched quote closes again. */
+let outside_unchanged = (src, l, r, action, z) => {
+  let prefix = String.prefix(src, l);
+  let suffix = String.drop_prefix(src, r);
+  let got = literal_text(z);
+  let left = String.prefix(src, max(1, l));
+  let right = String.drop_prefix(src, min(String.length(src) - 1, r));
+  let same = (expected, actual) =>
+    Alcotest.(check(string))("outside_unchanged", expected, actual);
+  switch (action) {
+  | Action.Insert(c)
+      when
+        partial(src, l, r)
+        && (edge(src, l) || edge(src, r))
+        && Token.is_string_or_comment_delim(c)
+        && !Char.equal(src.[0], c.[0]) =>
+    same(left ++ c ++ "¦" ++ right, marked_literal(z))
+  | Insert("x") when partial(src, l, r) => same(left ++ "x" ++ right, got)
+  | Destruct(_) when partial(src, l, r) => same(left ++ right, got)
+  | Paste(s) when partial(src, l, r) =>
+    let input =
+      Token.is_string(src) ? s : Util.Unicode.nfc_outside_strings(s);
+    let source = left ++ input ++ right;
+    same(
+      String.contains(s, src.[0])
+        ? text(Test_Editing.parse_text(source)) : source,
+      got,
+    );
+  | _ =>
+    if (!(
+          String.is_prefix(got, ~prefix)
+          && String.is_suffix(got, ~suffix)
+          && String.length(got) >= String.length(prefix)
+          + String.length(suffix)
+        )) {
+      Alcotest.failf(
+        "outside_unchanged: expected %S ... %S, got %S",
+        prefix,
+        suffix,
+        got,
+      );
+    }
+  };
+};
+
+/* Typing the printed characters reconstructs both the text and the term. */
+let reads_back = z => {
+  let source = text(z);
+  Alcotest.(check(string))(
+    "reads_back",
+    source,
+    text(Test_Editing.parse_text(source)),
+  );
+  Test_Editing.check_reads_as(source, z);
+};
+
+/* Undo restores the source and both ends of the directed selection. */
+let restores_selection = (before, after) => {
+  Test_EditSequence.(
+    Alcotest.(check(string))(
+      "restores_selection",
+      before,
+      Test_Editing.printer(zipper(step(ref(""), after, Undo))),
+    )
+  );
+};
+
+/* A refused edit preserves the selection. An accepted one preserves the
+   outside characters, reads back as typed, and undoes in one step. */
+let literal_edit = (src, a, b, model, action) => {
+  open Test_EditSequence;
+  let selected = Test_Editing.printer(zipper(model));
+  let edited = step(ref(""), model, Edit(action));
+  let z = zipper(edited);
+  if (refuses_lines(src, a, b, action)) {
+    Alcotest.(check(string))(
+      "refuses_lines",
+      selected,
+      Test_Editing.printer(z),
+    );
+  } else {
+    outside_unchanged(src, min(a, b), max(a, b), action, z);
+    reads_back(z);
+    restores_selection(selected, edited);
+  };
+};
+
+let literal_row = (src, a, b, actions) => {
+  open Test_EditSequence;
+  let observe = (_, key, _, model) =>
+    switch (key) {
+    | Edit(Select(_)) =>
+      let z = zipper(model);
+      let mark = (s, i, c) =>
+        String.prefix(s, i) ++ c ++ String.drop_prefix(s, i);
+      let expected =
+        a < b
+          ? mark(mark(src, b, "¦"), a, "§")
+          : mark(mark(src, a, "§"), b, "¦");
+      Alcotest.(check(string))(
+        "directed selection",
+        expected,
+        marked_literal(z),
+      );
+      List.iter(
+        actions,
+        ~f=action => {
+          Printf.printf("%S %d to %d %s\n", src, a, b, Action.show(action));
+          literal_edit(src, a, b, model, action);
+        },
+      );
+    | _ => ()
+    };
+  run(
+    ~observe,
+    ~attempt=_ => (),
+    [Edit(Paste(src)), Edit(Select(PointToPoint((at(a), at(b)))))],
+  );
+};
+
+let literal_law =
+  List.concat_map(literal_cases, ~f=literal =>
+    List.map(
+      [false, true],
+      ~f=cross => {
+        let src =
+          !cross
+            ? literal
+            : Token.is_comment(literal)
+                ? "1 " ++ literal ++ " 2" : "1+" ++ literal ++ "+2";
+        let inside = i => i >= 2 && i <= 2 + String.length(literal);
+        Alcotest.test_case("literal " ++ src, `Slow, () => {
+          for (a in 0 to String.length(src)) {
+            for (b in 0 to String.length(src)) {
+              if (a != b && (!cross || !Bool.equal(inside(a), inside(b)))) {
+                literal_row(src, a, b, literal_actions);
+              };
+            };
+          }
+        });
+      },
+    )
+  );
+
+let literal_examples =
+  Alcotest.test_case(
+    "literal boundary replacements",
+    `Quick,
+    () => {
+      literal_row("#abc#", 0, 2, [Insert("\""), Paste("́")]);
+      literal_row("\"abc\"", 2, 0, [Insert("#"), Paste("x\ny")]);
+      literal_row("`abc`", 4, 5, [Insert("\"")]);
+      literal_row("\"azb\"", 2, 3, [Paste("é"), Insert("\"")]);
+    },
+  );
+
 let literal_span = {
   open QCheck.Gen;
   let* delim = oneof_list(["#", "\""]);
@@ -770,7 +996,14 @@ let tests = (
         );
       },
     ),
-    ...multiline_law @ probe_law @ replacement_law @ wrap_law @ paste_law @ law,
+    ...literal_law
+       @ [literal_examples]
+       @ multiline_law
+       @ probe_law
+       @ replacement_law
+       @ wrap_law
+       @ paste_law
+       @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>

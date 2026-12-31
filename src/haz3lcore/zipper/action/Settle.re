@@ -417,14 +417,32 @@ let type_text =
       ~root,
     )
     : option(Zipper.t) => {
+  let type_key = (~apart, z, c) =>
+    Insert.go(~auto_indent, ~apart, c, z, ~root)
+    |> Option.map(~f=z' => {
+         let z' = step(~was=z, z', ~root);
+         defer_triggers ? z' : trigger(~loading, z', ~root);
+       });
+  /* A mark pasted next to a space or literal delimiter can share its
+     grapheme on readback. Type the boundary first, keeping emoji such
+     as the hash keycap together. */
   let typed =
     OptUtil.fold_left_opt(
       (z, c) =>
-        Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' => {
-             let z' = step(~was=z, z', ~root);
-             defer_triggers ? z' : trigger(~loading, z', ~root);
-           }),
+        if (String.length(c) > 1
+            && (
+              Char.equal(c.[0], ' ')
+              || Token.is_string_or_comment_delim(String.prefix(c, 1))
+            )
+            && Token.length(c) == 1
+            && !Unicode.Width.is_wide_cluster(c)) {
+          type_key(~apart, z, String.prefix(c, 1))
+          |> Option.bind(~f=z =>
+               type_key(~apart=false, z, String.drop_prefix(c, 1))
+             );
+        } else {
+          type_key(~apart, z, c);
+        },
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
     );

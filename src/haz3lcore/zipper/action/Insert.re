@@ -813,15 +813,13 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
-/* The two inner offsets must refer to the same literal. Its own delimiter
- * still goes through wrap_quote, since it can split the token. */
-let literal_range = (char, z: t) =>
+/* A partial selection keeps both delimiters, even when it covers one. */
+let literal_range = (z: t) =>
   switch (z.selection.content, Zipper.char_selection_offsets(z)) {
-  | ([p], (Some(l), Some(r))) when l < r =>
+  | ([_], (None, None)) => None
+  | ([p], offsets) =>
     let* tok = Piece.token_of(p);
-    (Token.is_string(tok) || Token.is_comment(tok))
-    && !Token.closing_stringlit_or_comment(char, tok)
-      ? Some((p, tok, l, r)) : None;
+    Token.is_string_or_comment(tok) ? Some((p, tok, offsets)) : None;
   | _ => None
   };
 
@@ -877,20 +875,30 @@ let try_wrap_selection =
 
 /* Only typing a key has text-field behavior. An explicit comment command
  * still calls try_wrap_selection directly. */
-let wrap_typed = (~auto_indent, char, z: t, ~root) =>
-  switch (literal_range(char, z)) {
-  | Some(range) =>
-    is_opening_delimiter(char) || is_quote(char)
-      ? wrap_inside_literal(char, z, range, ~root) : None
-  /* Outside one literal, try wrapping the selected pieces as code. A
-     literal's own delimiter also belongs here because it can split it. */
+let wrap_typed = (~auto_indent, ~split_literal, char, z: t, ~root) =>
+  switch (literal_range(z)) {
+  /* Wrapping the selected delimiter would put it back a second time. */
+  | Some((_, _, (None, _) | (_, None))) => None
+  | Some((p, tok, (Some(l), Some(r)))) =>
+    if (Token.closing_stringlit_or_comment(char, tok)) {
+      Option.bind(split_literal, ~f=split => split(char, z, ~root));
+    } else if (Token.is_quoted_label(tok)) {
+      try_wrap_selection(~auto_indent, char, z, ~root);
+    } else if (l < r && (is_opening_delimiter(char) || is_quote(char))) {
+      wrap_inside_literal(char, z, (p, tok, l, r), ~root);
+    } else {
+      None;
+    }
+  /* Outside one partial literal the selection wraps as code. */
   | None => try_wrap_selection(~auto_indent, char, z, ~root)
   };
 
-let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
+let go =
+    (~auto_indent: bool, ~apart, ~split_literal=?, char: string, z: t, ~root)
+    : option(t) => {
   switch (
     !List.is_empty(z.selection.content)
-      ? wrap_typed(~auto_indent, char, z, ~root) : None
+      ? wrap_typed(~auto_indent, ~split_literal, char, z, ~root) : None
   ) {
   | Some(z) => Some(z)
   | None =>
@@ -950,7 +958,14 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
 let go =
-    (~auto_indent: bool=true, ~apart=false, char: string, z: t, ~root)
+    (
+      ~auto_indent: bool=true,
+      ~apart=false,
+      ~split_literal=?,
+      char: string,
+      z: t,
+      ~root,
+    )
     : option(t) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {
@@ -961,5 +976,5 @@ let go =
     | ("\t", _, _) => Token.space
     | _ => char
     };
-  go(~auto_indent, ~apart, char, z, ~root);
+  go(~auto_indent, ~apart, ~split_literal?, char, z, ~root);
 };

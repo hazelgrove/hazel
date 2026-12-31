@@ -1133,7 +1133,7 @@ let split_comment =
     "delete a lone # after wrapping part of a comment",
     `Quick,
     () => {
-      let play = (start, a, b, edge, delete, expected) =>
+      let play = (start, a, b, fragment, edge, delete, expected) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -1151,7 +1151,9 @@ let split_comment =
           @ [
             click(at(a)),
             shift(Point(at(b), Some(ByChar))),
-            Edit(Insert("#")),
+            /* Insert the whole fragment to leave the outer hashes loose.
+               Typing just # now reads two closed comments. */
+            Edit(Insert(fragment)),
             Edit(Move(Line(edge))),
             delete,
           ],
@@ -1160,11 +1162,12 @@ let split_comment =
         [Edit(Paste("#f((!  ) f((! )#"))],
         12,
         7,
+        "#) f((#",
         Left,
         Edit(Destruct(Local(Right, ByChar))),
         "f((!  #) f((#! )#",
       );
-      play(type_keys("#abc#"), 2, 3, Right, backspace, "#a#b#c");
+      play(type_keys("#abc#"), 2, 3, "#b#", Right, backspace, "#a#b#c");
     },
   );
 
@@ -1312,7 +1315,8 @@ let recut_caret =
           [
             Edit(Paste(q ++ "else,=>=]")),
             select(9, 7),
-            Edit(Insert(q)),
+            /* Keep the unfinished halves on either side of the fragment. */
+            Edit(Insert(q ++ ">=" ++ q)),
             select(a, b),
             backspace,
             Edit(Destruct(Line(Left))),
