@@ -86,6 +86,8 @@ let in_section: section => list(t);
 let populated_sections: list(section);
 let section_string: t => option(string);
 let default_hotkey: t => option(string);
+let conflicts:
+  (~overrides: list((string, option(string)))) => list(string);
 let hotkey:
   (~overrides: list((string, option(string))), t) => option(string);
 let key_label:

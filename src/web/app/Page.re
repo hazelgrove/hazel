@@ -861,34 +861,7 @@ module View = {
     | _ => None
     };
 
-  /* Cmd/Ctrl+P is the browser's, to print, only if no action has it. It must
-     not print either where that action is not offered (no code selected) or its
-     key does not work (a text field). */
-  let keeps_from_printing = (~overrides, key: Key.t): bool => {
-    let is_p =
-      switch (key) {
-      | { key: D("p" | "P"), _ } => true
-      /* The letter of a layout with another alphabet */
-      | { key: D(letter), code: "KeyP", _ } =>
-        !String.for_all(letter, ~f=c => Char.to_int(c) < 128)
-      | { key: D(_) | U(_), _ } => false
-      };
-    let prints =
-      switch (key) {
-      | { sys: Mac, meta: Down, ctrl: Up, shift: Up, alt: Up, _ }
-      | { sys: PC, meta: Up, ctrl: Down, shift: Up, alt: Up, _ } => is_p
-      | { sys: Mac | PC, _ } => false
-      };
-    let hotkey = ShortcutAction.S.string_of_chord([Meta], "p");
-    prints
-    && List.exists(ShortcutAction.all, ~f=a =>
-         ShortcutAction.hotkey(~overrides, a)
-         |> Option.exists(~f=String.Caseless.equal(hotkey))
-       );
-  };
-
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
-    let overrides = model.globals.settings.shortcut_overrides;
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
@@ -919,7 +892,7 @@ module View = {
             );
           /* The palette runs the active binding. Even if the key is unbound
              or a field stops propagation, never leave Hazel for browser history. */
-          Key.browser_history(key) || keeps_from_printing(~overrides, key)
+          Key.browser_history(key)
             ? Effect.Prevent_default : Effect.Ignore;
         },
       ),

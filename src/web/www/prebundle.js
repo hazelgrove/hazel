@@ -70,6 +70,10 @@ hotkeys.filter = event => {
   return flag;
   };
 
+// Different key names in a hand-written slide (e.g. Enter and Return)
+// can match the same native event even after resolving duplicate chords.
+const handledShortcuts = new WeakSet();
+
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).
 // Unbinding is no way out: hotkeys-js keeps an empty record for each handler it
@@ -87,11 +91,13 @@ NinjaKeys.prototype.update = function (changedProperties) {
         hotkeys(hotkey, (event) => {
           // The palette's own keys go through hotkeys.filter while it is
           // open, and one of them, Shift+Tab, is also an action's hotkey.
-          if (this.visible) return;
+          if (this.visible || handledShortcuts.has(event)) return;
           for (const action of this._flatData) {
             if ((action.hotkey !== hotkey && action.alias !== hotkey) || !action.accepts(event)) continue;
+            handledShortcuts.add(event);
             event.preventDefault();
             if (action.handler) action.handler(action);
+            return;
           }
         });
       }

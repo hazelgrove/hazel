@@ -518,12 +518,49 @@ let string_of_binding = S.string_of_binding;
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
 
-/* The key that runs an action: the user's from the Shortcuts slide (None if
-   the slide leaves it Unbound), else the default. */
-let hotkey =
-    (~overrides: list((string, option(string))), a: t): option(string) =>
-  List.Assoc.find(overrides, label(a), ~equal=String.equal)
-  |> Option.value(~default=default_hotkey(a));
+/* A slide can be incomplete. Give its first explicit assignment priority
+   over later rows and over defaults for missing rows. Ignore unknown names. */
+let known = List.map(all, ~f=label) |> Set.of_list((module String));
+let explicit_owner = (~overrides, key) =>
+  List.find_map(overrides, ~f=((name, binding)) =>
+    Option.exists(binding, ~f=String.Caseless.equal(key))
+    && Set.mem(known, name)
+      ? Some(name) : None
+  );
+
+let resolve = (~overrides, a) => {
+  let name = label(a);
+  let requested =
+    List.Assoc.find(overrides, name, ~equal=String.equal)
+    |> Option.value(~default=default_hotkey(a));
+  switch (requested) {
+  | None => Ok(None)
+  | Some(key) =>
+    switch (explicit_owner(~overrides, key)) {
+    | Some(owner) when !String.equal(owner, name) => Error((key, owner))
+    | _ => Ok(requested)
+    }
+  };
+};
+
+let hotkey = (~overrides, a) =>
+  Result.ok(resolve(~overrides, a)) |> Option.join;
+
+let conflicts = (~overrides) =>
+  List.filter_map(all, ~f=a =>
+    switch (resolve(~overrides, a)) {
+    | Ok(_) => None
+    | Error((key, owner)) =>
+      Some(
+        S.label_of_chord(key)
+        ++ " runs "
+        ++ owner
+        ++ ". Choose another key for "
+        ++ label(a)
+        ++ ".",
+      )
+    }
+  );
 
 /* That key as shown to the user: ⌃P on a Mac, Alt+P elsewhere. */
 let key_label = (~overrides=[], a: t): option(string) =>
