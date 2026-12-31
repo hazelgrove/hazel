@@ -181,7 +181,7 @@ let scoped = (name, p, def, body) => {
 let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   let visit = occurs(~applied, name);
   let callee = (f: Exp.t) =>
-    switch (f.term) {
+    switch (Exp.strip_value_wrappers(f).term) {
     | Var(x) => String.equal(x, name)
     | _ => visit(f)
     };
