@@ -80,6 +80,8 @@ and definition = {
 and signature = {
   /* The types first. */
   members: list((string, member)),
+  /* Those of one name, in this order. */
+  named_members: string => list(member),
   /* What its holes could still be filled with. */
   holes: Sig.holes,
   open_items: list(open_item),

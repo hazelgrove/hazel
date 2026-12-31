@@ -132,9 +132,10 @@ and judge_form = (scope, ctx, ty) => {
      `poly`, cannot be known where they are taken: that is marked, and is `?`.
      Those of a recursive type inside itself can. */
   let taking_entries = (tys, term: Typ.term): Typ.term => {
+    let s = Definition.scope(ctx);
     let is_unknown = ty =>
-      switch (Typ.head(ctx, ty).term) {
-      | Var(x) =>
+      switch (Definition.head_of(s, Definition.of_typ(s, ty))) {
+      | Variable(Named(x)) =>
         Ctx.is_abstract(ctx, x)
         && !List.mem(scope.own, x, ~equal=TyVar.equal)
       /* It has entries, or has none. */
