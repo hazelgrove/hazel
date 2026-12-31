@@ -49,6 +49,7 @@ let perform_one =
       ~root=Sort.Exp,
       ~syntax=?,
       ~statics=?,
+      ~col_target=?,
       a: Action.t,
       z: Zipper.t,
     ) =>
@@ -63,7 +64,7 @@ let perform_one =
     a,
     {
       zipper: z,
-      col_target: None,
+      col_target,
     },
     ~root,
   );
