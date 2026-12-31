@@ -841,7 +841,8 @@ let tests = (
             )
           ) {
           | Some((Eval, _)) => ()
-          | _ =>
+          | None
+          | Some((Step, _)) =>
             Alcotest.fail("refreshing the step lost its filter environment")
           };
         | AvailableSteps(_) =>
