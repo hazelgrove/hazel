@@ -420,7 +420,7 @@ let loads_as_typed = ((root, source)) => {
   let read = z => {
     let z = Option.value_exn(z);
     Test_ItemCompletionLaw.after_key(~root, z);
-    Test_MemberCompletion.completed_term(~root, z);
+    Test_ItemCompletionLaw.completed_term(~root, z);
   };
   let typed = read(Order.typed_zipper(~root, source));
   let loaded =

@@ -568,6 +568,33 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
+let has_members = sort => Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+
+/* After erasing the operand and separator before a member its header
+   can already have its final form. It cannot be the missing operand. */
+let written_member = (sort, p: Piece.t) =>
+  switch (sort, p) {
+  | (Sort.Sig, _) => Segment.starts_declaration(p)
+  | (
+      Mod,
+      Tile(
+        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
+      ),
+    ) =>
+    Tile.is_complete(t)
+  | _ => false
+  };
+
+/* A member's definition sits beside its header in the same segment.
+   Neither the header nor a member separator can become part of the
+   expression or type an inserted opener would enclose. */
+let member_boundary = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) when has_members(t.sort) =>
+    Tile.is_semi(t) || written_member(t.sort, p)
+  | _ => false
+  };
+
 /* How a scheduled opener lands at its position */
 type opener_action =
   | Splice /* insert before the piece at the position (default) */
@@ -648,7 +675,9 @@ let opener_schedule =
     /* Line walls: an opener must not hoist above a line starting
        with a complete prefix-form tile (statement-shaped: convex-
        left, concave-right, multi-shard). Applies only across a
-       linebreak, so inline wrapping keeps its maximal reading. */
+       linebreak, so inline wrapping keeps its maximal reading. The
+       right side of a member starts as a fresh line, just as the
+       definition in a let-in starts its own child segment. */
     let line_walls: list(int) = {
       let rec go = (i, ps, after_lb, acc) =>
         switch (ps) {
@@ -671,7 +700,7 @@ let opener_schedule =
                 | _ => false
                 }
               );
-            go(i + 1, rest, false, wall ? [i, ...acc] : acc);
+            go(i + 1, rest, member_boundary(p), wall ? [i, ...acc] : acc);
           }
         };
       go(0, subseg, true, []);
@@ -722,14 +751,18 @@ let opener_schedule =
           at;
         } else {
           switch (pieces[j]) {
-          | Tile(t) when Segment.is_cut_at(place, t) =>
+          | Tile(t)
+              when
+                Segment.is_cut_at(place, t)
+                || !has_members(inside.parent)
+                && member_boundary(pieces[j]) =>
             let next = skip_space(idx, j + 1);
             /* Around nothing, the two braces stay as far apart as the
                `in` is from the closing one. */
             let at =
               next < idx && Piece.is_grout(pieces[next]) ? j + 1 : next;
             go(at, inside, at);
-          | Tile(t) when Tile.has_label(t, [";"]) => go(at, inside, j + 1)
+          | Tile(t) when Tile.is_semi(t) => go(at, inside, j + 1)
           | Tile(t) =>
             let local = Segment.next_sort(place.local, t);
             go(
@@ -2131,21 +2164,6 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
   };
 };
 
-/* After erasing the operand and separator before a member its header
-   can already have its final form. It cannot be the missing operand. */
-let written_member = (sort, p: Piece.t) =>
-  switch (sort, p) {
-  | (Sort.Sig, _) => Segment.starts_declaration(p)
-  | (
-      Mod,
-      Tile(
-        { sort: Mod, form: Compound(ModLet | ModType | ModuleMod), _ } as t,
-      ),
-    ) =>
-    Tile.is_complete(t)
-  | _ => false
-  };
-
 /* A missing delimiter can reach across a separator. So can a declaration
    away from the start of its item, or a gap read at the preceding sort.
    Let the whole level decide. Damage inside a child stays in the child. */
@@ -2292,7 +2310,7 @@ let complete_children = (~complete, seg: Segment.t) => {
 let complete_level =
     (~reserve_id, ~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
   let seg = Segment.take_back(seg);
-  let members = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+  let members = has_members(sort);
   let read = (~after_gap, seg) => {
     let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
     /* A missing delimiter beside a brace may decide whether the

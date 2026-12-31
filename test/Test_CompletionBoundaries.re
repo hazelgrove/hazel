@@ -122,16 +122,19 @@ let deleted = (root, marked, expected) =>
     },
   );
 
-/* A semicolon can belong to the lost opener. A bare = can also stand
-   on its own. Compare the intermediate readings with the whole pass,
-   then require the original term once the opener is written again. */
-let restored = marked =>
+/* Given a surviving closer we can check the opener's position too.
+   Deleting let or module can leave an independent =. In every case
+   putting the word back must restore both the member and the preview. */
+let restored = (~closer=false, marked) =>
   test_case(
     name(marked),
     `Quick,
     () => {
       let root = Sort.Mod;
       let (z, erased, edits) = erase(~root, marked);
+      if (closer) {
+        placement(~root, erased, Order.print(MakeTerm.semantic_source(z)));
+      };
       let put = ((point, text, _), z) =>
         List.fold(
           Test_Editing.string_to_ltr_actions(text),
@@ -147,8 +150,15 @@ let restored = marked =>
         Order.print(MakeTerm.semantic_source(back)),
       );
       require(
-        "member restored",
+        "preview restored",
         Language.Printed.equal.exp(read(z), read(back)),
+      );
+      require(
+        "member restored",
+        Language.Printed.equal.exp(
+          completed_term(~root, z),
+          completed_term(~root, back),
+        ),
       );
     },
   );
@@ -302,11 +312,37 @@ let tests = (
       "let a = let y = 1  2; 2\n  1;",
       "let a = let y = 1 ~2; 2\n  ~1;? in ?",
     ),
-    restored("let a = [1];\n§test§ 1 == 1 end;\nlet b = 2"),
-    restored("let a = 1; §test§ 1 == 1 end; let b = 2"),
+    deleted(
+      Mod,
+      "let f = fun x ->\n  §case§ x\n  | 1 => 2\n  | _ => 3\n  end;\nlet g = 1;\ng",
+      "let f=fun x -> case x | 1 => 2 | _ => 3 end; let g=1;g",
+    ),
+    deleted(
+      Mod,
+      "let f = fun x -> §case§ x | 1 => 2 | _ => 3 end;\nlet g = 1;\ng",
+      "let f=case fun x -> x | 1 => 2 | _ => 3 end; let g=1;g",
+    ),
+    deleted(
+      Exp,
+      "module M={let f=§case§ x | 1 => 2 end; let g=1} in M",
+      "module M={let f=case x | 1 => 2 end; let g=1} in M",
+    ),
+    deleted(Mod, "type T = §[§Int]; let x = 2", "type T = [Int]; let x = 2"),
+    deleted(
+      Exp,
+      "1:{let a : Int; let b : §[§Int]}",
+      "1:{let a:Int;let b:[Int]}",
+    ),
+    deleted(
+      Exp,
+      "module M={let a=1; §(§2 + 1); let b=3} in M",
+      "module M={let a=1; (2+1); let b=3} in M",
+    ),
+    restored(~closer=true, "let a = [1];\n§test§ 1 == 1 end;\nlet b = 2"),
+    restored(~closer=true, "let a = 1; §test§ 1 == 1 end; let b = 2"),
     restored("let a = 1;\n§module§ N = { let c = 1 };\nlet b = 2"),
-    restored("let a = 1;\n§case§ 2 | 1 => 2 end;\nlet b = 2"),
-    restored("let a = 1;\n§(§2 + 1);\nlet b = 2"),
+    restored(~closer=true, "let a = 1;\n§case§ 2 | 1 => 2 end;\nlet b = 2"),
+    restored(~closer=true, "let a = 1;\n§(§2 + 1);\nlet b = 2"),
     restored("let a = 1;\n§let§ b = (let c = 2 in\n  c);\n3"),
     restored("let a = 1;\n§let§ b = §(§let c = 2 in\n  c);\n3"),
     deleted(

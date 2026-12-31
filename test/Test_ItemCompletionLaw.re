@@ -96,6 +96,26 @@ let at_sort = (~sort, source) => {
   };
 };
 
+/* MakeTerm takes an expression. A module root gets just the braces
+   around its completed pieces, with the same masks as the whole pass. */
+let completed_term = (~root, z) => {
+  let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
+  let masks = masks_of_records(r.shard_records);
+  let seg =
+    Sort.equal(root, Mod)
+      ? [
+        Piece.Tile({
+          id: Id.mk(),
+          form: Compound(ModBody),
+          sort: Exp,
+          shards: [0, 1],
+          children: [r.completed_seg],
+        }),
+      ]
+      : r.completed_seg;
+  MakeTerm.go_impl(~masks, seg).term;
+};
+
 /* Reparse exactly the completed pieces that supplied the editor's
    hole ids. The complete pass above checks how they were obtained. */
 let same_parse = (~root, z) => {
