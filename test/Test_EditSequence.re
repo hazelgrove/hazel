@@ -859,7 +859,7 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories_of = (~slide=?, ()) => {
+let histories_of = (~min_blocks=6, ~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
   let* s = source(~slide?, ());
   let* initial =
@@ -876,7 +876,10 @@ let histories_of = (~slide=?, ()) => {
     };
   let* p = point(s);
   let+ steps =
-    list_size(int_range(6, 21), block(~slides=Option.is_some(slide), s));
+    list_size(
+      int_range(min_blocks, max_blocks),
+      block(~slides=Option.is_some(slide), s),
+    );
   initial @ [click(p), ...List.concat(steps)];
 };
 
@@ -1651,11 +1654,15 @@ let tests = (
     livelit_comment,
     shows_ended_constructors,
     ...law(
-         ~quick=1,
+         ~quick=2,
          ~parts=20,
-         /* Exercise complete short gestures here. The slow draws add
-            arbitrary continuations and start from lesson slides too. */
-         ~cases=gestures,
+         ~cases=
+           histories_of(
+             ~min_blocks=2,
+             ~max_blocks=4,
+             ~slide=slide_slice(~max_lines=4),
+             (),
+           ),
          ~slow_cases=histories_of(~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,
