@@ -264,12 +264,7 @@ let same_beside_hole = (with_hole: Exp.t, other: Exp.t) => {
            must still agree structurally, including any new form. */
         | _ => false
         },
-    ~excused_exp=
-      e =>
-        switch (e.term) {
-        | Module(_) => has_hole(e)
-        | _ => false
-        },
+    ~excused_exp=e => Exp.is_module(e) && has_hole(e),
     ~excused_typ=
       t =>
         switch (t.term) {
