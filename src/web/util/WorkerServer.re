@@ -317,11 +317,19 @@ module Held = {
           cache: state.incr_eval,
         },
       );
+      let frozen = Language.IncrEval.frozen_ids(state.incr_eval);
+      let incr_eval =
+        List.is_empty(frozen)
+          ? Language.IncrEval.empty
+          : {
+            ...Language.IncrEval.empty,
+            frozen_without_entries: frozen,
+          };
       Ok((
         result,
         {
           ...state,
-          incr_eval: Language.IncrEval.empty,
+          incr_eval,
         },
       ));
     | Error(_) =>
