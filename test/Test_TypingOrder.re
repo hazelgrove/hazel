@@ -4707,6 +4707,7 @@ let joined_manual = (label, models, z: Zipper.t) =>
              Zipper.zip(z),
            ),
          )
+  /* The witness must be exactly one Probe, regardless of other manual kinds. */
   | _ => false
   };
 
