@@ -123,7 +123,7 @@ let test_superseded_evaluation = () => {
     );
   let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
   let start = () => {
-    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    let { expr, eval_info_map, prev, _ }: WorkerServer.Request.value =
       last_request();
     Evaluator.start_yielding_evaluation(
       ~prev,
@@ -190,6 +190,78 @@ let test_superseded_evaluation = () => {
 
   let model = update(model, edited(101), finish(evaluation));
   check(bool, "all marks at the end", true, reused(model) >= 2);
+
+  let query =
+    Test_Evaluator_Prelude.parse_exp(
+      {|let x = foreign_query(ForeignRef(("superseded", 1)), fun x -> x + 1, 1.) in (x, 100)|},
+    );
+  let initial = calculate(Web.EvalResult.Model.init, query);
+  let initial = update(initial, query, StartStreamingEval);
+  let initial = update(initial, query, finish(start()));
+  check(
+    bool,
+    "a pre-write cache exists",
+    false,
+    IncrEval.is_empty(Web.EvalResult.Model.latest_incr_eval(initial)),
+  );
+  let count = List.length(requests^);
+  let saved = ForeignStore.snapshot();
+  let version = ForeignStore.version^;
+  Exn.protect(
+    ~finally=
+      () => {
+        ForeignStore.replace_all(saved);
+        ForeignStore.version := version;
+      },
+    ~f=
+      () => {
+        ForeignStore.set("superseded", IdTagged.FreshGrammar.Exp.int(5));
+        let refresh = calculate(initial, query);
+        check(
+          bool,
+          "a store refresh has no pending source decorations",
+          true,
+          List.is_empty(Web.EvalResult.Model.pending_eval_ids(refresh)),
+        );
+        check(
+          int,
+          "write started another request",
+          count + 1,
+          List.length(requests^),
+        );
+        check(
+          bool,
+          "write queues a fresh evaluation",
+          true,
+          IncrEval.is_empty(last_request().prev),
+        );
+        let edit =
+          Test_Evaluator_Incremental.replace_int_lit(
+            ~from=100,
+            ~to_=101,
+            query,
+          );
+        let edited = calculate(refresh, edit);
+        check(
+          bool,
+          "a superseding source edit still has progress decorations",
+          false,
+          List.is_empty(Web.EvalResult.Model.pending_eval_ids(edited)),
+        );
+        check(
+          int,
+          "edit superseded the refresh",
+          count + 2,
+          List.length(requests^),
+        );
+        check(
+          bool,
+          "edit during refresh cannot restore pre-write entries",
+          true,
+          IncrEval.is_empty(last_request().prev),
+        );
+      },
+  );
 };
 
 let tests = (

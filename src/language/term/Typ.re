@@ -3711,6 +3711,7 @@ let rec weak_head_normalize =
         (
           ~rec_counter=0,
           ~apply=true,
+          ~expand=_ => true,
           ~recursive_names=false,
           ~on_variable=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
@@ -3724,6 +3725,7 @@ let rec weak_head_normalize =
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
+      ~expand,
       ~recursive_names,
       ~on_variable,
       ~forms?,
@@ -3736,6 +3738,7 @@ let rec weak_head_normalize =
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
+      ~expand,
       ~recursive_names=true,
       ~on_variable,
       ~forms?,
@@ -3754,8 +3757,9 @@ let rec weak_head_normalize =
   | Projector(_, t) => go(t)
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
+  | Var(x) when !expand(x) => ty
   | Var(_) when recursive_names =>
-    let head = weak_head_normalize(~on_variable, ~forms?, ctx, ty);
+    let head = weak_head_normalize(~expand, ~on_variable, ~forms?, ctx, ty);
     switch (recursive_spine(head)) {
     | Some({ args: [], _ }) => ty
     | None when apply => head
@@ -4386,6 +4390,7 @@ let weak_head_normalize =
     (
       ~rec_counter=?,
       ~apply=?,
+      ~expand=?,
       ~recursive_names=?,
       ~on_variable=?,
       ~forms=?,
@@ -4396,6 +4401,7 @@ let weak_head_normalize =
   weak_head_normalize(
     ~rec_counter?,
     ~apply?,
+    ~expand?,
     ~recursive_names?,
     ~on_variable?,
     ~forms?,

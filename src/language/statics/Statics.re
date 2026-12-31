@@ -16,6 +16,96 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* (^ticket(1071)) A query is a value of the builtin type Query(T)
+   (BuiltinsADT.Query): (foreign_ref = ForeignRef, period = Float,
+   project = ? -> T). Foreign data is read through T's ordinary syntax: a
+   field read or a case on an expression of such a type elaborates to a
+   call of foreign_query, the read inside the projection. Only the type
+   makes a query, read where it is written, before it is expanded, so T is
+   kept: a record that only has these fields is a record.
+   query_answer_typ answers T. */
+let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
+  let is_query = (v: TyVar.t) =>
+    String.equal(TyVar.written(v), "Query")
+    && (
+      switch (TyVar.site(v)) {
+      | Some(TyVar.Builtin) => true
+      | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+      | None => false
+      }
+    );
+  /* the builtin the name refers to where ctx is */
+  let resolved = (v: TyVar.t): option(TyVar.t) =>
+    switch (TyVar.site(v)) {
+    | Some(_) => Some(v)
+    | None => Ctx.lookup_in_term(ctx, v)
+    };
+  let builtin_query = v =>
+    switch (resolved(v)) {
+    | Some(name) => is_query(name)
+    | None => false
+    };
+  /* Reduce aliases and applications, keeping Query itself opaque so the
+     descriptor and the answer remain distinct. */
+  let head =
+    Typ.weak_head_normalize(~expand=v => !builtin_query(v), ctx, ty);
+  switch (Typ.term_of(head)) {
+  | TypParamAp({ term: Var(v), _ }, arg) when builtin_query(v) => Some(arg)
+  /* No other head denotes a query. */
+  | _ => None
+  };
+};
+/* (fun %q -> %foreign_query((%q.foreign_ref,
+     fun %v -> read(%q.project(%v)), %q.period)))(q),
+   under the read's own ids (rewrap), so the read's probes and marks stay
+   where it is. q is run once. Every name the elaboration adds starts with
+   %, which no program can write, so a program's own foreign_query, or a
+   variable of any name in q or in read's code, refers to what it refers
+   to in the program (BuiltinsADT.foreign_query_name). */
+let query_read =
+    (~rewrap: Exp.term => Exp.t, q: Exp.t, read: Exp.t => Exp.t): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let (qv, v) = ("%foreign_q", "%foreign_v");
+  let field = l => F.Exp.dot(F.Exp.var(qv), F.Label.label(l));
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.fn(
+      F.Pat.var(qv),
+      F.Exp.ap(
+        Operators.Forward,
+        F.Exp.var(BuiltinsADT.foreign_query_name),
+        F.Exp.tuple([
+          field("foreign_ref"),
+          F.Exp.fn(
+            F.Pat.var(v),
+            read(
+              F.Exp.ap(Operators.Forward, field("project"), F.Exp.var(v)),
+            ),
+            None,
+            None,
+          ),
+          field("period"),
+        ]),
+      ),
+      None,
+      None,
+    ),
+    q,
+  )
+  |> Exp.term_of
+  |> rewrap;
+};
+
+/* query_read's elaboration reads %foreign_query, so the read's co_ctx has
+   it: an entry's co_ctx names every name its expression reads
+   (test/ProgramEntries.re). */
+let query_co_ctx = (id: Id.t): CoCtx.t =>
+  CoCtx.singleton(
+    BuiltinsADT.foreign_query_name,
+    id,
+    Unknown(Internal) |> Typ.temp,
+  );
+
 /* The custom statics of a call's head: a builtin named by a variable, or
    the builtin value itself, which a stuck call keeps as its head after
    evaluation (#3289) */
@@ -2517,6 +2607,7 @@ and uexp_to_info_map_core =
             ~message=?,
             ~label_marks,
             ~labels,
+            ~elab=?,
             elab_syn_ty,
           ) => {
         let label_marks =
@@ -2541,11 +2632,24 @@ and uexp_to_info_map_core =
           );
         add(
           ~cls=Cls.Exp(cls),
-          ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
+          ~elab_term=
+            switch (elab) {
+            | Some(elab) => elab(l_elab)
+            | None => Dot(e1_elab, l_elab) |> rewrap
+            },
           ~elab_syn_ty,
           ~marks,
           ~message?,
-          ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
+          ~co_ctx=
+            CoCtx.union(
+              [info_e1.co_ctx, label_co_ctx]
+              @ (
+                switch (elab) {
+                | Some(_) => [query_co_ctx(Exp.rep_id(uexp))]
+                | None => []
+                }
+              ),
+            ),
           ~probe_targets=info_e1.probe_targets,
           m,
         );
@@ -2613,7 +2717,7 @@ and uexp_to_info_map_core =
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
            tuples, at the type [projected] from the entry's. */
-        let project = (ts, ~projected) => {
+        let project = (~elab=?, ts, ~projected) => {
           let labels =
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
           let (elab_syn_ty, label_marks) =
@@ -2628,27 +2732,70 @@ and uexp_to_info_map_core =
             | MultiHole(_)
             | ExplicitNonlabel => (unknown, [])
             };
-          dot(~cls=TupleProjection, ~label_marks, ~labels, elab_syn_ty);
+          dot(
+            ~cls=TupleProjection,
+            ~label_marks,
+            ~labels,
+            ~elab?,
+            elab_syn_ty,
+          );
         };
-        let not_a_tuple = () =>
+        let not_a_tuple = (~elab=?, ()) =>
           dot(
             ~cls=Dot,
             ~marks=[DotOperatorRequiresTuple],
             ~label_marks=[],
             ~labels=[],
+            ~elab?,
             unknown,
           );
-        switch (MatchedTyp.head(ctx, info_e1.elab_syn_ty).term) {
-        | Prod(ts) => project(ts, ~projected=Fun.id)
-        | List(elem) =>
-          switch (MatchedTyp.head(ctx, elem).term) {
-          | Prod(ts) => project(ts, ~projected=typ => List(typ) |> Typ.fresh)
+        /* The field of a tuple, the column of a list of tuples, or a mark
+           that it is neither: of e1's type, or of a query's answer. */
+        let field_of = (~elab=?, typ) =>
+          switch (MatchedTyp.head(ctx, typ).term) {
+          | Prod(ts) => project(~elab?, ts, ~projected=Fun.id)
+          | List(elem) =>
+            switch (MatchedTyp.head(ctx, elem).term) {
+            | Prod(ts) =>
+              project(~elab?, ts, ~projected=typ => List(typ) |> Typ.fresh)
+            | Unknown(_) =>
+              dot(
+                ~cls=TupleProjection,
+                ~label_marks=[],
+                ~labels=[],
+                ~elab?,
+                List(unknown) |> Typ.temp,
+              )
+            | Parens(_)
+            | Projector(_)
+            | Splice(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | TypAbs(_)
+            | TypParamAp(_)
+            | TypTuple(_)
+            | Deferral
+            | Label(_)
+            | Rec(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | TypeMember(_)
+            | Sig(_) => not_a_tuple(~elab?, ())
+            }
+          /* a hole may be filled with a tuple */
           | Unknown(_) =>
             dot(
               ~cls=TupleProjection,
               ~label_marks=[],
               ~labels=[],
-              List(unknown) |> Typ.temp,
+              ~elab?,
+              unknown,
             )
           | Parens(_)
           | Projector(_)
@@ -2656,7 +2803,6 @@ and uexp_to_info_map_core =
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
-          | List(_)
           | Arrow(_)
           | Sum(_)
           | TypAbs(_)
@@ -2670,31 +2816,31 @@ and uexp_to_info_map_core =
           | ProdProjection(_)
           | ProdExtension(_)
           | TypeMember(_)
-          | Sig(_) => not_a_tuple()
-          }
-        /* a hole may be filled with a tuple */
-        | Unknown(_) =>
-          dot(~cls=TupleProjection, ~label_marks=[], ~labels=[], unknown)
-        | Parens(_)
-        | Projector(_)
-        | Splice(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | Arrow(_)
-        | Sum(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | Deferral
-        | Label(_)
-        | Rec(_)
-        | Poly(_)
-        | ProofOf(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | TypeMember(_)
-        | Sig(_) => not_a_tuple()
+          | Sig(_) => not_a_tuple(~elab?, ())
+          };
+        let query_field =
+          switch (l.term) {
+          /* Every field belongs to the answer, including period,
+             project and foreign_ref. Only query_read accesses the descriptor. */
+          | Label(_) => query_answer_typ(ctx, info_e1.elab_syn_ty)
+          | ExplicitNonlabel
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
+          };
+        switch (query_field) {
+        /* (^ticket(1071)) a field of a query's answer: the read goes inside
+           the projection */
+        | Some(answer) =>
+          field_of(
+            ~elab=
+              l_elab =>
+                query_read(~rewrap, e1_elab, answer =>
+                  IdTagged.FreshGrammar.Exp.dot(answer, l_elab)
+                ),
+            answer,
+          )
+        | None => field_of(info_e1.elab_syn_ty)
         };
       };
     | Test(e) =>
@@ -3753,10 +3899,14 @@ and uexp_to_info_map_core =
       );
     | Match(scrut, rules) =>
       let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+      /* (^ticket(1071)) a case on a query: the rules are read against its
+         answer, and go inside the projection */
+      let query_answer = query_answer_typ(ctx, scrut.elab_syn_ty);
+      let scrut_ty = Option.value(query_answer, ~default=scrut.elab_syn_ty);
       let (ps, es) = List.unzip(rules);
 
       let branch_ids = List.map(~f=Exp.rep_id, es);
-      let ps' = List.map(~f=binder_info(~ana=scrut.elab_syn_ty), ps);
+      let ps' = List.map(~f=binder_info(~ana=scrut_ty), ps);
 
       let p_ctxs = List.map(~f=Info.pat_ctx, ps');
       let (m, es_and_elabs) =
@@ -3783,20 +3933,14 @@ and uexp_to_info_map_core =
           ~init=m,
           ~f=(m, (p, co_ctx)) => {
             let (info, p_elab, m) =
-              go_pat(
-                ~is_synswitch=false,
-                ~co_ctx,
-                ~ana=scrut.elab_syn_ty,
-                p,
-                m,
-              );
+              go_pat(~is_synswitch=false, ~co_ctx, ~ana=scrut_ty, p, m);
             (m, (info, p_elab));
           },
         );
       let (p_infos, ps_elabs) = List.unzip(infos_and_elabs);
       let constraints = List.map(p_infos, ~f=Info.pat_constraint);
 
-      let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
+      let normalized_scrut_ty = Typ.normalize(ctx, scrut_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
 
@@ -3829,7 +3973,13 @@ and uexp_to_info_map_core =
         CoCtx.union([
           scrut.co_ctx,
           ...List.map(p_infos, ~f=(p: Info.pat) => p.typ_co_ctx)
-             @ List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx)),
+             @ List.map2_exn(p_ctxs, e_co_ctxs, ~f=CoCtx.mk(ctx))
+             @ (
+               switch (query_answer) {
+               | Some(_) => [query_co_ctx(Exp.rep_id(uexp))]
+               | None => []
+               }
+             ),
         ]);
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -3844,7 +3994,17 @@ and uexp_to_info_map_core =
           ~f=ascribe_branch(ctx, ~marks=marks_match, ~met=syn_ty_match),
         );
       let elab_term =
-        Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;
+        switch (query_answer) {
+        | None =>
+          Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap
+        | Some(_) =>
+          query_read(~rewrap, scrut_elab, answer =>
+            IdTagged.FreshGrammar.Exp.match(
+              answer,
+              List.zip_exn(ps_elabs, es_elabs),
+            )
+          )
+        };
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_match,

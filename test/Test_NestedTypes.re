@@ -1271,6 +1271,7 @@ let messages =
                     expr,
                     eval_info_map,
                     prev: IncrEval.empty,
+                    foreign: [],
                   },
                 ),
               ],

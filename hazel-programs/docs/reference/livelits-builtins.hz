@@ -49,4 +49,22 @@ let ^pct = {
   ]));
   let expand = fun m -> m
 } in
-let pct_val = ^^livelit(^pct(25)) in¿
+let pct_val = ^^livelit(^pct(25)) in
+
+# 4. Reading a live value #
+# Click the counter. Its view and the result below both change. #
+# ForeignRef carries an ID and a starting value. The current count lives #
+# in the editor's store. The view reads it with foreign_get. The program #
+# reads it with foreign_query, here projecting the count itself. #
+let ^counter = {
+  type Model = ForeignRef;
+  type Action = Int;
+  type Expansion = Int;
+  let init = foreign_new(0);
+  let update = fun r -> fun amount : Int ->
+    foreign_modify(r, fun n : Int -> n + amount);
+  let view = fun r -> Bind((foreign_get(r), fun n : Int ->
+    Pure(Button([OnClick(1)], [Text("Count " ++ string_of_int(n))]))));
+  let expand = fun r -> (foreign_query(r, fun n : Int -> n, 0.) : Int)
+} in
+^^livelit(^counter(ForeignRef(("reference-counter", 0))))

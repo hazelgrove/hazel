@@ -361,14 +361,10 @@ let of_splice_ref = (r: Exp.t): option((string, Exp.t)) =>
   | None => None
   };
 
-/* The command names other than Pure and Bind, which [step] answers. */
-let step_names = [
-  "NewSplice",
-  "SetSplice",
-  "EvalSplice",
-  "Editor",
-  "ResultView",
-];
+/* The command names other than Pure and Bind, which [step] answers: read
+   from the command types' arms, so a new arm is walked here, and a step
+   that does not know it says so. */
+let step_names = BuiltinsADT.livelit_command_names;
 
 /* What a command asks for next: an answer, with its effects, for the
    continuations waiting on it, innermost first; or a command to walk
@@ -476,8 +472,38 @@ let rec walk =
   };
 };
 
+/* `ForeignRef((id, value))`: foreign data the editor keeps under id
+   (ForeignStore), and the value the text last recorded for it. */
+let foreign_ref = (id: string, value: Exp.t): Exp.t =>
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.constructor("ForeignRef", None),
+    F.Exp.tuple([F.Exp.string(id), value]),
+  );
+
+let of_foreign_ref = (r: Exp.t): option((string, Exp.t)) =>
+  switch (Option.bind(arm("ForeignRef", r), ~f=pair)) {
+  | Some((id, value)) => Option.map(text(id), ~f=id => (id, value))
+  | None => None
+  };
+
+/* (Matthew and Cyrus, 2026-12-16) An update's foreign writes, by id, while
+   it runs: foreign_new and foreign_set note values here and foreign_get
+   reads them first. They go to ForeignStore when the update has run to its
+   model, so one that fails halfway changes nothing, as for splices. The
+   model is not rewritten: the ref in it is as it was. */
+let foreign_now: Stdlib.Hashtbl.t(string, Exp.t) = Stdlib.Hashtbl.create(4);
+
+/* The value a ref names: this update's write, else ForeignStore's, else
+   the value the ref carries. */
+let foreign_value = (id: string, ~init: Exp.t): Exp.t =>
+  switch (Stdlib.Hashtbl.find_opt(foreign_now, id)) {
+  | Some(v) => v
+  | None => ForeignStore.get(id, ~init)
+  };
+
 /* An UpdateCmd's commands: new_splice mints the splice's id, and set_splice
-   names the splice by its ref. */
+   names the splice by its ref. foreign_new mints a ForeignRef's id. */
 let update_step =
     (name: string, args: Exp.t)
     : option(result((Exp.t, list(splice_effect)), string)) =>
@@ -518,6 +544,30 @@ let update_step =
         }
       },
     )
+  | "NewForeign" =>
+    let id = Id.to_string(Id.mk());
+    Stdlib.Hashtbl.replace(foreign_now, id, args);
+    Some(Ok((foreign_ref(id, args), [])));
+  | "SetForeign" =>
+    Some(
+      switch (pair(args)) {
+      | None => Error("foreign_set expects (ForeignRef, a value)")
+      | Some((r, v)) =>
+        switch (of_foreign_ref(r)) {
+        | None => Error("foreign_set expects a ForeignRef")
+        | Some((id, _)) =>
+          Stdlib.Hashtbl.replace(foreign_now, id, v);
+          Ok((F.Exp.tuple([]), []));
+        }
+      },
+    )
+  | "GetForeign" =>
+    Some(
+      switch (of_foreign_ref(args)) {
+      | None => Error("foreign_get expects a ForeignRef")
+      | Some((id, init)) => Ok((foreign_value(id, ~init), []))
+      },
+    )
   /* A view's command, or one no monad has: walk says which. */
   | _ => None
   };
@@ -535,6 +585,15 @@ let view_step =
   | "EvalSplice" => answered(handlers.eval_splice(args))
   | "Editor" => with_dim(handlers.editor)
   | "ResultView" => with_dim(handlers.result_view)
+  /* foreign_get: what ForeignStore holds under the ref's id, or the value
+     the ref carries while nothing is stored */
+  | "GetForeign" =>
+    Some(
+      switch (of_foreign_ref(args)) {
+      | None => Error("foreign_get expects a ForeignRef")
+      | Some((id, init)) => Ok((ForeignStore.get(id, ~init), []))
+      },
+    )
   /* An update's command, or one no monad has: walk says which. */
   | _ => None
   };
@@ -568,22 +627,37 @@ let model_source = result =>
     (Substitution.in_exp(Environment.empty, model), effects)
   );
 
+/* An init or update run, its foreign writes noted while it runs and
+   written to ForeignStore when it reaches its model. */
+let run_update =
+    (~member: string, value: Exp.t, args: list(Exp.t))
+    : result((Exp.t, list(splice_effect)), string) => {
+  Stdlib.Hashtbl.reset(foreign_now);
+  let r =
+    switch (
+      run(~budget=update_budget(), ~member, ~step=update_step, value, args)
+      |> model_source
+    ) {
+    | Ok(_) as ok =>
+      Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
+      ok;
+    | Error(_) as e => e
+    | exception exn =>
+      Stdlib.Hashtbl.reset(foreign_now);
+      raise(exn);
+    };
+  Stdlib.Hashtbl.reset(foreign_now);
+  r;
+};
+
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run(~budget=update_budget(), ~member="init", ~step=update_step, value, [])
-  |> model_source;
+  run_update(~member="init", value, []);
 
 let update_effects =
     (value: Exp.t, model: Exp.t, action: Exp.t)
     : result((Exp.t, list(splice_effect)), string) =>
-  run(
-    ~budget=update_budget(),
-    ~member="update",
-    ~step=update_step,
-    value,
-    [model, action],
-  )
-  |> model_source;
+  run_update(~member="update", value, [model, action]);
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a
@@ -593,6 +667,19 @@ let update_effects =
    (Exp.fast_equal, which ignores ids). */
 let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
+/* Both engines can execute foreign_get without changing the model.
+   Each cache observes the store independently, even across mode switches. */
+let view_lookup = cache => {
+  let version = ref(ForeignStore.version^);
+  use => {
+    if (ForeignStore.version^ != version^) {
+      Stdlib.Hashtbl.reset(cache);
+      version := ForeignStore.version^;
+    };
+    Stdlib.Hashtbl.find_opt(cache, use);
+  };
+};
+let lookup = view_lookup(viewed);
 
 let view =
     (
@@ -604,7 +691,7 @@ let view =
     : result(Exp.t, string) => {
   let same = ((v, m, _)) =>
     phys_equal(v, value) && Exp.fast_equal(m, model);
-  switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
+  switch (lookup(use)) {
   | Some((_, _, html) as last) when same(last) => html
   | Some(_)
   | None =>

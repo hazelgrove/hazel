@@ -468,6 +468,11 @@ module LivelitCmd = {
     "Bind",
     Some(prod([unknown(Internal), then_(unknown(Internal))])),
   );
+  /* foreign_get : ForeignRef -> UpdateCmd(a), and ViewCmd(a) */
+  let foreign_get = (
+    "GetForeign",
+    Some(prod([builtin("ForeignRef"), then_(unknown(Internal))])),
+  );
   let update_body: Typ.t =
     sum_type([
       ("Pure", Some(var_typ("a"))),
@@ -490,6 +495,25 @@ module LivelitCmd = {
           prod([prod([builtin("SpliceRef"), string()]), then_(prod([]))]),
         ),
       ),
+      /* (Matthew and Cyrus, 2026-12-16) foreign data, a value the editor
+         keeps beside the program, named by a ForeignRef.
+         foreign_new : a -> UpdateCmd(ForeignRef) allocates the ref's id and
+         stores the value; foreign_set : (ForeignRef, a) -> UpdateCmd(())
+         replaces it; foreign_get : ForeignRef -> UpdateCmd(a) reads it. */
+      (
+        "NewForeign",
+        Some(prod([unknown(Internal), then_(builtin("ForeignRef"))])),
+      ),
+      (
+        "SetForeign",
+        Some(
+          prod([
+            prod([builtin("ForeignRef"), unknown(Internal)]),
+            then_(prod([])),
+          ]),
+        ),
+      ),
+      foreign_get,
     ]);
   let view_body: Typ.t =
     sum_type([
@@ -502,6 +526,7 @@ module LivelitCmd = {
           prod([builtin("SpliceRef"), then_(option(builtin("Result")))]),
         ),
       ),
+      foreign_get,
       /* editor : (SpliceRef, Dim) -> ViewCmd(HTML) */
       (
         "Editor",
@@ -528,6 +553,41 @@ module LivelitCmd = {
   let view_t: Typ.t = TypAbs(List.hd_exn(params), view_body) |> Typ.fresh;
 };
 
+/* The commands the editor answers, other than Pure and Bind, by their
+   constructors' names: read from UpdateCmd's and ViewCmd's arms, so the
+   editor's walk (UserLivelitEval) knows every command the types have. */
+let livelit_command_names: list(string) =
+  List.concat_map([LivelitCmd.update_body, LivelitCmd.view_body], ~f=t =>
+    switch (Typ.term_of(t)) {
+    | Sum(variants) =>
+      List.filter_map(variants, ~f=variant =>
+        switch (variant) {
+        | ConstructorMap.Variant("Pure" | "Bind", _, _) => None
+        | ConstructorMap.Variant(name, _, _) => Some(name)
+        | ConstructorMap.BadEntry(_) => None
+        }
+      )
+    /* sum_type makes a sum */
+    | _ => []
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+
+/* Query(T): a live read of foreign data from outside its livelit, the ref,
+   how stale the answer may be (seconds), and the projection to T. Only a
+   value of this type is a query (Statics.query_answer_typ): a record that
+   just has these fields is a record. */
+module Query = {
+  let params: list(TPat.t) = [var_tpat("a")];
+  let body: Typ.t =
+    prod_entries([
+      labeled("foreign_ref", LivelitCmd.builtin("ForeignRef")),
+      labeled("period", float()),
+      labeled("project", arrow(unknown(Internal), var_typ("a"))),
+    ]);
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+};
+
 /* The types a command names. */
 module Splices = {
   /* A type, as a value: enough to name the type a splice holds. AnyT
@@ -550,6 +610,41 @@ module Splices = {
      ref new_splice makes carries a hole. */
   let splice_ref: Typ.t =
     sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
+  /* A handle to foreign data: its id, allocated by foreign_new, and the
+     value as the text last recorded it, read while the editor stores
+     nothing under the id. */
+  let foreign_ref: Typ.t =
+    sum_type([("ForeignRef", Some(prod([string(), unknown(Internal)])))]);
+};
+
+/* %foreign_value((id, init)): what ForeignStore holds under id now, else
+   init (the value the ForeignRef carries in the text). foreign_query reads
+   a ref by it. `%` is not lexable, so no program can name or shadow it. */
+let foreign_value_name = "%foreign_value";
+/* foreign_query's other name, `%foreign_query`, by which a query's read
+   calls it (Statics.query_read): no program can name or shadow it. */
+let foreign_query_name = "%foreign_query";
+let foreign_value: BuiltinsUtil.fn = {
+  name: foreign_value_name,
+  arg:
+    Prod([
+      Unlabeled(Atom(String) |> Typ.temp),
+      Unlabeled(Unknown(Internal) |> Typ.temp),
+    ]),
+  ret: Unknown(Internal),
+  imp: d =>
+    switch (Unboxing.unbox(Tuple(2), DHExp.strip_value_wrappers(d))) {
+    | Matches([id, init]) =>
+      switch (Unboxing.unbox(Atom(String), DHExp.strip_value_wrappers(id))) {
+      | Matches(id) => Some(ForeignStore.get(id, ~init))
+      | IndetMatch
+      | DoesNotMatch => None
+      }
+    | Matches(_)
+    | IndetMatch
+    | DoesNotMatch => None
+    },
+  custom_statics: None,
 };
 
 /* new_splice, set_splice and eval_splice: each command with the
@@ -595,6 +690,68 @@ module SpliceFns = {
       ),
     );
   };
+  let foreign_query = (name: string): hazel_fn => {
+    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+       is a query, "a special form of foreign_get, with a projection given
+       somehow (a pure function?), and a request for how often it's
+       updated for that context")
+       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+       applied to the value the editor stores under the ref's id (the value
+       the ref carries, until something is stored); the Float is how stale
+       the answer may be, in seconds, which the interpreter, reading the
+       store each time, does not need. */
+
+    name,
+    arg:
+      Prod([
+        Unlabeled(LivelitCmd.builtin("ForeignRef")),
+        Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        Unlabeled(float()),
+      ]),
+    ret: Unknown(Internal),
+    str: {|fun (r, f, period) -> case r
+             | ForeignRef(id, v) => f(%foreign_value((id, v)))
+           end|},
+    imp: {
+      let ctor =
+        Pat.constructor(
+          "ForeignRef",
+          Some(
+            Some(
+              arrow(
+                prod([string(), unknown(Internal)]),
+                Splices.foreign_ref,
+              ),
+            ),
+          ),
+        );
+      fixpoint(
+        name,
+        Exp.fn(
+          Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
+          Exp.match(
+            Exp.var("r"),
+            [
+              (
+                Pat.ap(ctor, Pat.tuple([Pat.var("id"), Pat.var("v")])),
+                Exp.ap(
+                  Forward,
+                  Exp.var("f"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun(foreign_value_name),
+                    Exp.tuple([Exp.var("id"), Exp.var("v")]),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          None,
+          Some(name ++ "+"),
+        ),
+      );
+    },
+  };
   let builtins: list(hazel_fn) = [
     {
       name: "new_splice",
@@ -625,6 +782,90 @@ module SpliceFns = {
       str: {|fun s -> EvalSplice((s, fun r -> Pure(r)))|},
       imp: wrap(~fn_name="eval_splice", ~args=["s"], "EvalSplice"),
     },
+    {
+      name: "foreign_new",
+      arg: unknown(Internal).term,
+      ret: cmd("UpdateCmd", LivelitCmd.builtin("ForeignRef")),
+      str: {|fun v -> NewForeign((v, fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="foreign_new", ~args=["v"], "NewForeign"),
+    },
+    {
+      name: "foreign_set",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("ForeignRef")),
+          Unlabeled(unknown(Internal)),
+        ]),
+      ret: cmd("UpdateCmd", prod([])),
+      str: {|fun (r, v) -> SetForeign(((r, v), fun u -> Pure(u)))|},
+      imp: wrap(~fn_name="foreign_set", ~args=["r", "v"], "SetForeign"),
+    },
+    {
+      /* foreign_modify : (ForeignRef, a -> a) -> UpdateCmd(ForeignRef): the
+         value under the ref, read, f applied, and written back, answering
+         the ref. An update whose model is the ref is then just this. */
+      name: "foreign_modify",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("ForeignRef")),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        ]),
+      ret: cmd("UpdateCmd", LivelitCmd.builtin("ForeignRef")),
+      str: {|fun (r, f) -> GetForeign((r, fun m -> SetForeign(((r, f(m)), fun u -> Pure(r)))))|},
+      imp:
+        fixpoint(
+          "foreign_modify",
+          Exp.fn(
+            Pat.tuple([Pat.var("r"), Pat.var("f")]),
+            Exp.ap(
+              Forward,
+              Exp.constructor("GetForeign", None),
+              Exp.tuple([
+                Exp.var("r"),
+                Exp.fn(
+                  Pat.var("m"),
+                  Exp.ap(
+                    Forward,
+                    Exp.constructor("SetForeign", None),
+                    Exp.tuple([
+                      Exp.tuple([
+                        Exp.var("r"),
+                        Exp.ap(Forward, Exp.var("f"), Exp.var("m")),
+                      ]),
+                      Exp.fn(
+                        Pat.var("u"),
+                        Exp.ap(
+                          Forward,
+                          Exp.constructor("Pure", None),
+                          Exp.var("r"),
+                        ),
+                        None,
+                        None,
+                      ),
+                    ]),
+                  ),
+                  None,
+                  None,
+                ),
+              ]),
+            ),
+            None,
+            Some("foreign_modify+"),
+          ),
+        ),
+    },
+    {
+      /* foreign_get is a command of an update and of a view: one name for
+         both, so its answer's type is left unknown. */
+
+      name: "foreign_get",
+      arg: LivelitCmd.builtin("ForeignRef").term,
+      ret: Unknown(Internal),
+      str: {|fun r -> GetForeign((r, fun x -> Pure(x)))|},
+      imp: wrap(~fn_name="foreign_get", ~args=["r"], "GetForeign"),
+    },
+    foreign_query("foreign_query"),
+    foreign_query(foreign_query_name),
   ];
 };
 
@@ -1212,6 +1453,7 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Dim", [], Splices.dim, Splices.dim),
   ("Result", [], Splices.result, Splices.result),
   ("SpliceRef", [], Splices.splice_ref, Splices.splice_ref),
+  ("ForeignRef", [], Splices.foreign_ref, Splices.foreign_ref),
   ("HTML", [], HTML.t, HTML.t),
   ("Attr", [], HTML.attr, HTML.attr),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
@@ -1247,7 +1489,9 @@ let types: list(Ctx.entry) =
   @ List.map(
       ~f=((name, typ)) => create_type_alias(name, typ),
       product_aliases,
-    );
+    )
+  /* Query(T), a product with a parameter: no constructors */
+  @ [create_type_alias(~params=Query.params, "Query", Query.t)];
 
 /* Constructor entries. For each parameterized alias, register its
    constructors with the params so they get polymorphic schemas

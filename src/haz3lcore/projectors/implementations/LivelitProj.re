@@ -385,10 +385,11 @@ module M: Projector = {
   let compiled_viewed:
     Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
     Stdlib.Hashtbl.create(8);
+  let lookup_compiled = UserLivelitEval.view_lookup(compiled_viewed);
   let compiled_view_once =
       (~use: Id.t, closed: Exp.t, model: Exp.t)
       : option(result(Exp.t, string)) =>
-    switch (Stdlib.Hashtbl.find_opt(compiled_viewed, use)) {
+    switch (lookup_compiled(use)) {
     | Some((c, m, html))
         when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
     | Some(_)
@@ -745,6 +746,16 @@ module M: Projector = {
                        UserLivelitEval.update_effects(value, base, action)
                      }
                    ) {
+                   /* A foreign write already invalidates the view and query.
+                      Only a change to the ref itself needs a syntax edit. */
+                   | Ok((new_model, []))
+                       when
+                         List.is_empty(existing)
+                         && Option.is_some(
+                              UserLivelitEval.of_foreign_ref(base),
+                            )
+                         && Exp.fast_equal(base, new_model) =>
+                     local(None)
                    /* A use with no splices before or after is written as a
                       built-in's is. */
                    | Ok((new_model, [])) when List.is_empty(existing) =>

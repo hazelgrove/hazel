@@ -24,6 +24,9 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    /* ForeignStore.version when drawn: a livelit's view reads foreign data
+       by foreign_get, which a write changes with no change to the model */
+    foreign_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
@@ -53,6 +56,7 @@ module ViewCache = {
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
+          && e.foreign_version == Language.ForeignStore.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
@@ -82,6 +86,7 @@ module ViewCache = {
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        foreign_version: Language.ForeignStore.version^,
         open_menu: OpenMenu.of_probe(id),
         status,
         model,

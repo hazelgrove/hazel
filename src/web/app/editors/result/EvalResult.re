@@ -21,6 +21,9 @@ module Model = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
+    /* ForeignStore.version at the last run: a write to foreign data runs
+       the program again, since its queries read the store (^ticket(1071)) */
+    cached_foreign: Calc.saved(int),
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     /* The cache that the last finished evaluation left. */
@@ -42,6 +45,7 @@ module Model = {
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
+    cached_foreign: Calc.Pending,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
@@ -68,6 +72,7 @@ module Model = {
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
+        cached_foreign: Calc.Pending,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
@@ -251,6 +256,7 @@ module Update = {
           cached_settings,
           elab,
           cached_targets,
+          cached_foreign,
           result,
           dynamics,
           incr_eval,
@@ -273,13 +279,29 @@ module Update = {
         statics.targets,
         cached_targets,
       );
+    /* A write to foreign data runs again only a program that reads it, by
+       foreign_query under either of its names: any other program's answer
+       can't change, so it keeps the version it last ran at. */
+    let foreign = {
+      let now = Language.ForeignStore.version^;
+      let last = Calc.get_saved(now, cached_foreign);
+      let reads_foreign = () =>
+        List.exists(Exp.free_vars(Calc.get_value(elab)), ~f=x =>
+          String.equal(x, "foreign_query")
+          || String.equal(x, BuiltinsADT.foreign_query_name)
+        );
+      Calc.set(now == last || reads_foreign() ? now : last, cached_foreign);
+    };
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
      * (during which `result` itself is ResultPending). What an evaluation
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+    /* a cache from before a foreign write may hold a query's old answer */
+    let prev_incr =
+      Calc.is_new(foreign)
+        ? IncrEval.empty : incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -298,7 +320,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc _ = foreign;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -308,6 +331,7 @@ module Update = {
             expr: elab,
             eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
+            foreign: Language.ForeignStore.snapshot(),
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -317,6 +341,7 @@ module Update = {
               expr: elab,
               eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
+              foreign: Language.ForeignStore.snapshot(),
             })
           ) {
           | Ok((exp, state)) =>
@@ -344,8 +369,19 @@ module Update = {
         };
       };
 
+    /* A store-only refresh re-evaluates queries, but none of the source
+       is newly edited. Keep the result pending without painting every
+       expression in the unchanged editor as pending. */
+    let store_refresh =
+      Calc.is_new(foreign)
+      && !Calc.is_new(elab)
+      && !Calc.is_new(targets)
+      && !Calc.is_new(settings);
     let pending_eval_ids =
       switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck))
+          when store_refresh =>
+        []
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
         if (Calc.get_value(settings).dynamics) {
           switch (queue_worker) {
@@ -402,8 +438,9 @@ module Update = {
       |> {
         let.calc result = result;
         switch (result) {
-        | ProgramResult.ResultPending(_) =>
-          incr_eval |> Calc.get_saved(IncrEval.empty)
+        /* A superseding request must inherit the same invalidation as
+           the pending request, even after cached_foreign advances. */
+        | ProgramResult.ResultPending(_) => prev_incr
         | ProgramResult.ResultFail(_) => IncrEval.empty
         | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };
@@ -487,6 +524,7 @@ module Update = {
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,
+        cached_foreign: foreign |> Calc.save,
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,

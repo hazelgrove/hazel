@@ -10,6 +10,10 @@ module Request = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    /* The editor's foreign store (ForeignStore.snapshot): the program's
+       queries read the store, and the worker has none of its own
+       (^ticket(1071)). */
+    foreign: list((string, Language.Exp.t)),
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -216,7 +220,8 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  Language.ForeignStore.replace_all(foreign);
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -310,7 +315,9 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 };
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  /* the worker's store becomes the editor's copy, before the run */
+  Language.ForeignStore.replace_all(foreign);
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
@@ -381,12 +388,36 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
-/* Dom_html.window is unavailable in a worker, so go through the global
- * object for setTimeout. */
-let schedule_async = callback =>
-  ignore(
-    Js.Unsafe.global##setTimeout(Js.wrap_callback(callback), Js.float(0.)),
-  );
+/* Yield to the worker event loop so a newer request can cancel this
+   evaluation. Chaining zero-delay timers adds the browser's nested timer
+   delay to every slice. A port message is a task too, without that delay.
+   commit keeps at most one slice outstanding. */
+let schedule_async = {
+  let schedule =
+    lazy(
+      Js.Unsafe.pure_js_expr(
+        {|(function () {
+      if (typeof MessageChannel !== "function")
+        return function (resume) { setTimeout(resume, 0); };
+      var channel = new MessageChannel();
+      return function (resume) {
+        channel.port1.onmessage = function () {
+          channel.port1.onmessage = null;
+          resume();
+        };
+        channel.port2.postMessage(null);
+      };
+    })()|},
+      )
+    );
+  callback =>
+    ignore(
+      Js.Unsafe.fun_call(
+        Lazy.force(schedule),
+        [|Js.Unsafe.inject(Js.wrap_callback(callback))|],
+      ): Js.Unsafe.any,
+    );
+};
 
 let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
   switch (remaining) {

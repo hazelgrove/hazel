@@ -43,7 +43,13 @@ type view_handlers = {
 let splice_ref: (string, Exp.t) => Exp.t;
 let of_splice_ref: Exp.t => option((string, Exp.t));
 
-/* init and update, with the splice effects they ask for, in order. */
+/* `ForeignRef((id, value))`, and the id and value a ref holds. */
+let foreign_ref: (string, Exp.t) => Exp.t;
+let of_foreign_ref: Exp.t => option((string, Exp.t));
+
+/* init and update, with the splice effects they ask for, in order. Their
+   foreign writes (foreign_new, foreign_set) go to ForeignStore when they
+   run to their model. */
 let init_effects: Exp.t => result((Exp.t, list(splice_effect)), string);
 let update_effects:
   (Exp.t, Exp.t, Exp.t) => result((Exp.t, list(splice_effect)), string);
@@ -61,3 +67,6 @@ let view_of_command:
 
 /* Bounded per-use cache shared by compiled and interpreted drawings. */
 let remember: (Stdlib.Hashtbl.t(Id.t, 'a), Id.t, 'a) => unit;
+
+/* Create once per view cache. Invalidates entries on a foreign write. */
+let view_lookup: (Stdlib.Hashtbl.t(Id.t, 'a), Id.t) => option('a);
