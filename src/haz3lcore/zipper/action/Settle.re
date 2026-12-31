@@ -216,10 +216,9 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
-    | Some(_) =>
-      seam
-      |> Insert.merge_or_noop(~root)
+    switch (Insert.merge(seam, ~root)) {
+    | Some(merged) =>
+      merged
       |> Insert.read_on(~root)
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>

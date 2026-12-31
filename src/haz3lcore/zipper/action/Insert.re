@@ -77,7 +77,7 @@ let insert_shard =
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
- * used by merge_or_noop to keep a tile's id through a shard merge. */
+ * used by merge to keep a tile's id through a shard merge. */
 let replace_shard =
     (~auto_indent: bool=true, ~id=?, d: Direction.t, t: Token.t, z: t, ~root)
     : option(t) => {
@@ -519,8 +519,19 @@ let split =
  * A form to the right is not taken apart for a word that is only typed before
  * its first delimiter, as `ty` before `fun`: a space may follow. But `typfun`
  * opens a form itself, and takes over what the `fun` had. */
-let will_merge = (z: t): option((Token.t, Token.t)) =>
-  switch (Zipper.neighbor_tokens(z)) {
+let merge = (z: t, ~root): option(t) => {
+  let (left, right) = Zipper.generalized_neighbors(z);
+  /* The invocation keeps the probed word separate when a deletion
+     exposes its neighbour. Merging here would discard the boundary
+     before Reassociate.cut_runs can see it. Two shards of the same
+     tile can still collapse into one and keep their id. */
+  let probed =
+    fun
+    | Some(Piece.Tile(t)) =>
+      Tile.arity(t) == 1 && Zipper.has_manual(z, t.id)
+    | _ => false;
+  let token = Option.bind(~f=Piece.token_of);
+  switch (token(left), token(right)) {
   | (Some(l), Some(r))
       when
         Form.is_potential_token(Token.append(l, r))
@@ -528,21 +539,14 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
            one adjacent tile here would drop its probe first. */
         && !Token.is_comment(l)
         && z.caret == Outer
+        && !probed(left)
+        && !probed(right)
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)
         && (
           !has_multishard_right_sibling(z)
           || Form.Expansion.is_leading(Token.append(l, r))
         ) =>
-    Some((l, r))
-  | _ => None
-  };
-
-/* If the caret is precisely between two tokens, which
- * can become a valid token if merged, merge those tokens */
-let merge_or_noop = (z: t, ~root): t =>
-  switch (will_merge(z)) {
-  | Some((l, r)) =>
     /* The merged token takes the place of both neighbors. When they are the
      * two shards of one tile (e.g. the `(` and `)` of an ap collapsing into
      * the nullary-ap token `()` when its argument is deleted), it keeps that
@@ -551,26 +555,21 @@ let merge_or_noop = (z: t, ~root): t =>
      * merging into `ifthen` leave `else`), and reassembly would take two
      * pieces sharing an id for one tile, so there replace_shard picks. */
     let id =
-      switch (Zipper.generalized_neighbors(z)) {
+      switch (left, right) {
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
-      | (Some(Tile(_)), Some(Tile(_))) => None
-      | (
-          None | Some(Grout(_) | Secondary(_) | Projector(_)),
-          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
-        )
-      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
-        None
+      | _ => None
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
     let z =
       replace_shard(~id?, Right, Token.append(l, r), z, ~root)
       |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
-  | None => z
+    Some(Caret.set(Inner(Token.length(l) - 1), z));
+  | _ => None
   };
+};
 
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
@@ -610,7 +609,7 @@ let insert_or_append =
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };
     let z = Option.is_none(appendability) ? move_into_quote(char, z) : z;
-    merge_or_noop(z, ~root);
+    Option.value(merge(z, ~root), ~default=z);
   };
 };
 
