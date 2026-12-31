@@ -79,6 +79,7 @@
    ppx_yojson_conv
    ppx_enumerate
    ppx_blob
+   ppx_exercise_text
    bonsai.ppx_bonsai))
  (preprocessor_deps
   (glob_files_rec *.hz)

@@ -1,0 +1,6 @@
+(library
+ (name ppx_exercise_text)
+ (kind ppx_rewriter)
+ (libraries base ppxlib)
+ (preprocess
+  (pps ppx_fuse_fun)))
