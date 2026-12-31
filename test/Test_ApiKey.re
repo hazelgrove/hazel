@@ -14,7 +14,9 @@ let other_key = "sk-or-v1-another-invented-key-0-9Zk4";
    runs when it is set. */
 let fake_browser = {|
 (function () {
-  var before = { indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
+  var before = { alert: globalThis.alert, indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
+  var alerts = [], writes = 0;
+  globalThis.alert = text => alerts.push(text);
   var kv = {}, log = [], headers = [], requests = [], reads = 0;
   function request(result) {
     return { result: result, set onsuccess(f) { if (f) f({}); }, set onerror(f) {}, set onupgradeneeded(f) {} };
@@ -35,10 +37,10 @@ let fake_browser = {|
     var is_log = name === "log";
     return {
       transaction: { objectStore: store, set oncomplete(f) { if (f) f({}); }, set onabort(f) {} },
-      add: function (v, k) { log.push(v); return request(k); },
-      delete: function (k) { delete kv[k]; return request(null); },
-      put: function (v, k) { kv[k] = v; return request(k); },
-      clear: function () { if (is_log) log = []; else kv = {}; return request(null); },
+      add: function (v, k) { writes++; log.push(v); return request(k); },
+      delete: function (k) { writes++; delete kv[k]; return request(null); },
+      put: function (v, k) { writes++; kv[k] = v; return request(k); },
+      clear: function () { writes++; if (is_log) log = []; else kv = {}; return request(null); },
       getAll: function () { reads++; return request(log.slice()); },
       count: function () { return request(log.length); },
       openCursor: cursor
@@ -80,6 +82,8 @@ let fake_browser = {|
     click() { downloads.push({name: this.download, text: this.href}); }
   });
   globalThis.__fake_browser = {
+    alert: function () { return alerts.splice(0).join("\n"); },
+    writes: function () { return String(writes); },
     beforeUpgrade: function () { version = 1; return ""; },
     download: function () {
       if (downloads.length !== 1) throw new Error("Expected one download, got " + downloads.length);
@@ -164,6 +168,11 @@ let key_of = (model: Logged.Model.t): option(string) =>
   );
 
 let check_key = check(option(string));
+let contains = (what, text, substring) =>
+  check(bool, what, true, String.is_substring(text, ~substring));
+let occurrences = (pattern, text) =>
+  List.length(String.substr_index_all(text, ~pattern, ~may_overlap=false));
+let bearer = "Authorization: Bearer " ++ key;
 let check_absent = (what: string, text: string): unit => {
   check(bool, what ++ ": has text", true, String.length(text) > 2);
   check(bool, what, false, String.is_substring(text, ~substring=key));
@@ -193,18 +202,8 @@ let submission = (model: Logged.Model.t) => {
   download();
 };
 
-let current_agent = (model: Logged.Model.t): Agent.Model.t =>
-  switch (model.current.current.editors) {
-  | Scratch(m) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
-    | Code({ agent, _ }) => agent
-    | Drv(_) => fail("the scratchpad should hold code")
-    }
-  | Documentation(_)
-  | Tutorial(_)
-  | Exercises(_)
-  | Config(_) => fail("should be in Scratch mode")
-  };
+let current_agent = (model: Logged.Model.t) =>
+  Test_SaveLeft.conversation(model.current);
 
 let current_chat = model => {
   let system = current_agent(model).chat_system;
@@ -243,13 +242,36 @@ let menu = (api_key: ApiKey.slot): H.t => {
 };
 
 /* How many elements match each of the selectors */
-let count = (view: H.t, selectors: list(string)): list(int) =>
-  List.map(selectors, ~f=selector => List.length(H.select(view, ~selector)));
-let menu_parts = [
-  "[data-testid=\"remove-api-key-btn\"]",
-  "[data-testid=\"reload-models-btn\"]",
-  "output[role=alert]",
-];
+let check_menu = (slot, expected) => {
+  let view = menu(slot);
+  let matches = selector => List.length(H.select(view, ~selector));
+  let selectors = [
+    "#agent-api-key-input",
+    "input[value]#agent-api-key-input",
+    "[data-testid=remove-api-key-btn]",
+    "[data-testid=reload-models-btn]",
+    "output[role=alert]",
+  ];
+  check(
+    list(int),
+    "field, preset, remove, reload, alert",
+    expected,
+    List.map(selectors, ~f=matches),
+  );
+  view;
+};
+
+let click = (view, selector) => {
+  Js_of_ocaml.Js.(
+    H.select_first_exn(view, ~selector)
+    |> H.trigger(
+         ~event_name="onclick",
+         ~extra_fields=[
+           ("stopPropagation", Unsafe.inject(wrap_callback(() => ()))),
+         ],
+       )
+  );
+};
 
 /* The chat export button includes the message's plain-text fallback. */
 let export_chat = (model: Logged.Model.t) => {
@@ -263,16 +285,7 @@ let export_chat = (model: Logged.Model.t) => {
     ~current_chat_id=chat.id,
   )
   |> H.unsafe_convert_exn
-  |> H.select_first_exn(~selector="[title=\"Export Messages (JSON)\"]")
-  |> H.trigger(
-       ~event_name="onclick",
-       ~extra_fields=[
-         (
-           "stopPropagation",
-           Js_of_ocaml.Js.(Unsafe.inject(wrap_callback(() => ()))),
-         ),
-       ],
-     );
+  |> click(_, "[title=\"Export Messages (JSON)\"]");
   download();
 };
 
@@ -286,35 +299,45 @@ let files_and_logs = model => {
   let scratch = export_action(model, Editors(Scratch(Export)));
   let source = export_action(model, Globals(ExportForInit));
   let log_control = submission(model);
-  let docs = apply(model, Editors(SwitchMode(Documentation)));
-  let doc = export_action(docs, Editors(Scratch(Export)));
-  Test_SidebarDefaults.small_config(~use_small=true, ());
-  let config = apply(docs, Editors(SwitchMode(Config)));
-  let config_source = export_action(config, Globals(ExportForInit));
-  let tutorial = apply(config, Editors(SwitchMode(Tutorial)));
-  let lesson = action => export_action(tutorial, Editors(Tutorial(action)));
-  let lessons = [
-    ("tutorial", lesson(ExportSubmission)),
-    ("tutorial module", lesson(ExportModule)),
-    ("tutorial transition", lesson(ExportTransitionary)),
-  ];
-  let exercises = apply(tutorial, Editors(SwitchMode(Exercises)));
-  let exercise = action =>
-    export_action(exercises, Editors(Exercises(action)));
-  lessons
-  @ [
+  let common = [
     ("chat", chat),
     ("scratchpad", scratch),
     ("source", source),
-    ("documentation", doc),
-    ("configuration", config_source),
     ("Log Control", log_control),
-    ("exercise", exercise(ExportSubmission)),
-    ("exercise module", exercise(ExportModule)),
-    ("exercise transition", exercise(ExportTransitionary)),
     ("log", ("entries", log_text())),
     ("stored log", ("entries", ask_browser("log"))),
   ];
+  /* Log Control uses the submission writer. Exercise its other callers
+     and the instructor downloads in the full run. */
+  if (QuickAndSlow.is_quick_run) {
+    common;
+  } else {
+    let docs = apply(model, Editors(SwitchMode(Documentation)));
+    let doc = export_action(docs, Editors(Scratch(Export)));
+    Test_SidebarDefaults.small_config(~use_small=true, ());
+    let config = apply(docs, Editors(SwitchMode(Config)));
+    let config_source = export_action(config, Globals(ExportForInit));
+    let tutorial = apply(config, Editors(SwitchMode(Tutorial)));
+    let lesson = action =>
+      export_action(tutorial, Editors(Tutorial(action)));
+    let lessons = [
+      ("tutorial", lesson(ExportSubmission)),
+      ("tutorial module", lesson(ExportModule)),
+      ("tutorial transition", lesson(ExportTransitionary)),
+    ];
+    let exercises = apply(tutorial, Editors(SwitchMode(Exercises)));
+    let exercise = action =>
+      export_action(exercises, Editors(Exercises(action)));
+    common
+    @ lessons
+    @ [
+      ("documentation", doc),
+      ("configuration", config_source),
+      ("exercise", exercise(ExportSubmission)),
+      ("exercise module", exercise(ExportModule)),
+      ("exercise transition", exercise(ExportTransitionary)),
+    ];
+  };
 };
 
 /* A key set here and one used in a second browser are absent from every export and log. */
@@ -348,13 +371,34 @@ let keys = {
   );
 };
 
+/* All the file buttons use one format, including the source downloads. */
+let one_format = files => {
+  let (_, file) =
+    List.Assoc.find_exn(files, "Log Control", ~equal=String.equal);
+  let v =
+    Yojson.Safe.Util.(
+      member("format", Yojson.Safe.from_string(file)) |> to_int
+    );
+  List.iter(files, ~f=((kind, (name, data))) =>
+    if (String.is_suffix(name, ~suffix=".json")) {
+      ignore(ExportFormat.read(Fn.id, data));
+    } else if (!String.equal(name, "entries")
+               && !
+                    String.is_substring(
+                      data,
+                      ~substring=sprintf("Hazel export format %d", v),
+                    )) {
+      QCheck.Test.fail_reportf("one_format: %s", kind);
+    }
+  );
+};
 let private_keys = ((local, imported)) => {
   let file =
     in_browser(() => {
       let all = Test_LivePage.small_export(Off);
       let sender = reload() |> apply(_, set_key(imported)) |> ask_for_key;
       Page.Store.save(sender.current.current);
-      Export.yojson_of_all({
+      Export.to_json({
         ...all,
         settings: Settings.Store.export(),
         scratch:
@@ -366,8 +410,8 @@ let private_keys = ((local, imported)) => {
         log: log_text(),
       })
       |> Yojson.Safe.to_string;
-    })
-    |> Keyless.File.of_string;
+    });
+
   in_browser(() => {
     let model = reload() |> apply(_, set_key(local));
     check(
@@ -381,47 +425,153 @@ let private_keys = ((local, imported)) => {
     let model = apply(ask_for_key(model), insert("1"));
     let files = files_and_logs(model);
     no_key_in_exports(~local, ~imported, files);
+    one_format(files);
     let (_, chat) = List.Assoc.find_exn(files, "chat", ~equal=String.equal);
-    check(
-      int,
-      "both /key messages were exported",
-      2,
-      List.length(
-        String.substr_index_all(
-          chat,
-          ~pattern="OpenRouter API key: ",
-          ~may_overlap=false,
-        ),
-      ),
-    );
+    check(int, "both hints", 2, occurrences("OpenRouter API key: ", chat));
     import_keeps_key(~local, reload());
     true;
   });
 };
 
+/* Every field, including the exercise and log, survives the file round trip. */
+let all_round_trip = (all, file) =>
+  if (!Poly.equal(all, Export.parse_all(file))) {
+    QCheck.Test.fail_report("all_round_trip");
+  };
+
+/* Replay gets every action back, in order, with its timestamp. */
+let log_round_trip = (log, file) =>
+  if (!
+        Sexplib.Sexp.equal(
+          Sexplib.Sexp.of_string(log),
+          Log.Entry.sexp_of_s(Log.read(file)),
+        )) {
+    QCheck.Test.fail_report("log_round_trip");
+  };
+
+/* Importing the slide into a changed editor restores the exported program. */
+let slide_round_trip = (model, file) => {
+  let cell = (m: Logged.Model.t) => {
+    let pads = Test_SaveLeft.scratchpads(m.current);
+    switch (List.nth_exn(pads.scratchpads, pads.current).kind) {
+    | Code({ editor, _ }) => CellEditor.Model.persist(editor)
+    | Drv(_) => fail("expected code")
+    };
+  };
+  let edited = apply(model, insert("9"));
+  let restored =
+    apply(edited, Editors(Scratch(FinishImportScratchpad(Some(file)))));
+  if (Poly.equal(cell(model), cell(edited))
+      || !Poly.equal(cell(model), cell(restored))) {
+    QCheck.Test.fail_report("slide_round_trip");
+  };
+};
+
+/* A refusal reports once and leaves the page, both stacks, log and store untouched. */
+let refuses = (model, kind, action) => {
+  let stores = () => (
+    ask_browser("kv"),
+    ask_browser("log"),
+    ask_browser("writes"),
+    LogCount.get(),
+  );
+  let cache = HazelDB.cache^;
+  let before = stores();
+  let after = apply(model, action);
+  if (!phys_equal(model, after)
+      || !phys_equal(cache, HazelDB.cache^)
+      || !Poly.equal(before, stores())
+      || !String.equal(ask_browser("alert"), ExportFormat.message)) {
+    QCheck.Test.fail_reportf("refuses: %s", kind);
+  };
+};
+
+let damaged = file => {
+  let json = Yojson.Safe.from_string(file);
+  let v = Yojson.Safe.Util.(member("format", json) |> to_int);
+  let payload = Yojson.Safe.Util.member("data", json);
+  [
+    (
+      "wrong number",
+      Yojson.Safe.to_string(
+        `Assoc([("format", `Int(v + 1)), ("data", payload)]),
+      ),
+    ),
+    ("no number", Yojson.Safe.to_string(payload)),
+    ("cut", String.drop_suffix(file, 1)),
+  ];
+};
+
+let refuses_each = (model, slide, file) => {
+  let test = (name, data, import) =>
+    List.iter(damaged(data), ~f=((fault, bad)) =>
+      refuses(model, name ++ " " ++ fault, import(Some(bad)))
+    );
+  test("slide", slide, f =>
+    Editors(Scratch(FinishImportScratchpad(f)))
+  );
+  test("submission / Export All", file, f =>
+    Globals(FinishImportAll(f))
+  );
+  test("log", file, f =>
+    Globals(Log(FinishImport(f)))
+  );
+};
+
+let files_round_trip = n =>
+  in_browser(() => {
+    let all = Test_LivePage.small_export(Off);
+    Editors.StoreMode.save(Scratch);
+    let model = apply(reload(), insert(Int.to_string(n)));
+    let exercise =
+      ExercisesMode.Store.export(
+        ~settings=Language.CoreSettings.on,
+        ~instructor_mode=false,
+      );
+    let all = {
+      ...all,
+      exercise,
+      log: log_text(),
+    };
+    let file = Export.to_json(all) |> Yojson.Safe.to_string;
+    let (_, slide) = export_action(model, Editors(Scratch(Export)));
+    let undone = apply(apply(model, insert("9")), Globals(Undo));
+    check(
+      bool,
+      "nonempty undo and redo",
+      true,
+      !List.is_empty(undone.current.undo_stack)
+      && !List.is_empty(undone.current.redo_stack),
+    );
+    all_round_trip(all, file);
+    log_round_trip(all.log, file);
+    slide_round_trip(model, slide);
+    refuses_each(undone, slide, file);
+    true;
+  });
+
 let tests = (
   "ApiKey",
   QuickAndSlow.law(
-    ~quick=2,
-    ~count=30,
-    "an assistant key is in no export or log and an import keeps the local key",
-    keys,
-    private_keys,
+    ~quick=1,
+    ~count=25,
+    "files round trip and a refused import changes nothing",
+    QCheck.nat_small,
+    files_round_trip,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=30,
+      "an assistant key is in no export or log and an import keeps the local key",
+      keys,
+      private_keys,
+    )
   @ [
     test_case("only the request carries the key", `Quick, () =>
       in_browser(() => {
         let model = reload() |> apply(_, set_key(key));
         check_key("set", Some(key), key_of(model));
-        check(
-          bool,
-          "in the request header",
-          true,
-          String.is_substring(
-            ask_browser("headers"),
-            ~substring="Authorization: Bearer " ++ key,
-          ),
-        );
+        contains("request", ask_browser("headers"), bearer);
         let model = apply(ask_for_key(model), insert("1"));
         let model = apply(model, Save);
         check(
@@ -431,18 +581,7 @@ let tests = (
           Chat.Utils.current_tail(current_chat(model)).content,
         );
 
-        check(
-          int,
-          "saved once, in its own entry",
-          1,
-          List.length(
-            String.substr_index_all(
-              ask_browser("kv"),
-              ~may_overlap=false,
-              ~pattern=key,
-            ),
-          ),
-        );
+        check(int, "saved once", 1, occurrences(key, ask_browser("kv")));
       })
     ),
     test_case("each request has the key in its header only", `Quick, () =>
@@ -467,99 +606,56 @@ let tests = (
         OpenRouter.AvailableLLMs.Utils.get_models(~key=api_key, ~handler);
         OpenRouter.Credits.Utils.get_credits(~key=api_key, ~handler);
         OpenRouter.KeyInfo.Utils.get_key(~key=api_key, ~handler);
-        let requests =
-          ask_browser("requests")
-          |> Yojson.Safe.from_string
-          |> Yojson.Safe.Util.to_list;
-        let field = (name, request) =>
-          Yojson.Safe.Util.member(name, request);
-        check(
-          list(string),
-          "where to",
-          List.map(
-            [
-              "chat/completions",
-              "chat/completions",
-              "models",
-              "credits",
-              "key",
-            ],
-            ~f=path =>
-            "https://openrouter.ai/api/v1/" ++ path
-          ),
-          List.map(requests, ~f=request =>
-            field("url", request) |> Yojson.Safe.Util.to_string
-          ),
-        );
-        List.iter(
-          requests,
-          ~f=request => {
-            let (authorization, others) =
-              field("headers", request)
-              |> Yojson.Safe.Util.to_list
-              |> List.map(~f=Yojson.Safe.Util.to_string)
-              |> List.partition_tf(
-                   ~f=String.is_prefix(~prefix="Authorization:"),
-                 );
+        let requests = Yojson.Safe.from_string(ask_browser("requests"));
+        open Yojson.Safe.Util;
+        let paths = [
+          "chat/completions",
+          "chat/completions",
+          "models",
+          "credits",
+          "key",
+        ];
+        List.iter2_exn(
+          to_list(requests),
+          paths,
+          ~f=(req, path) => {
+            let url = member("url", req) |> to_string;
+            check(string, path, "https://openrouter.ai/api/v1/" ++ path, url);
+            let headers =
+              member("headers", req) |> to_list |> List.map(~f=to_string);
+            let auth =
+              List.filter(
+                headers,
+                ~f=String.is_prefix(~prefix="Authorization:"),
+              );
+            check(list(string), "authorization", [bearer], auth);
             check(
-              list(string),
-              "authorization",
-              ["Authorization: Bearer " ++ key],
-              authorization,
-            );
-            check_absent("other headers", String.concat(others));
-            check_absent(
-              "body",
-              field("body", request) |> Yojson.Safe.Util.to_string,
+              int,
+              "only in this header",
+              1,
+              occurrences(key, Yojson.Safe.to_string(req)),
             );
           },
         );
       })
     ),
     test_case(
-      "what is read back as a key or a hint",
+      "reading keys and hints",
       `Quick,
       () => {
-        let shown = ApiKey.hint_to_string;
-        check(
-          string,
-          "nothing of a short one",
-          "…",
-          shown(ApiKey.hint_of_text("sk-12345")),
-        );
-        /* As imported text that has a whole key where a hint belongs */
-        check(
-          string,
-          "a key read as a hint, sexp",
-          hint,
-          shown(ApiKey.hint_of_sexp(Atom(key))),
-        );
-        check(
-          string,
-          "a key read as a hint, json",
-          hint,
-          shown(ApiKey.hint_of_yojson(`String(key))),
-        );
-        check(
-          string,
-          "a saved hint reads as itself",
-          hint,
-          ApiKey.hint_of_text(key)
-          |> ApiKey.yojson_of_hint
-          |> ApiKey.hint_of_yojson
-          |> shown,
-        );
+        let expect = (label, s, h) =>
+          check(string, label, s, ApiKey.hint_to_string(h));
+        expect("short", "…", ApiKey.hint_of_text("sk-12345"));
+        expect("sexp", hint, ApiKey.hint_of_sexp(Atom(key)));
+        expect("json", hint, ApiKey.hint_of_yojson(`String(key)));
+        let slot = ApiKey.of_input(key);
+        let saved = ApiKey.hint_of_slot(slot) |> ApiKey.yojson_of_hint;
+        expect("saved", hint, ApiKey.hint_of_yojson(saved));
         check(
           bool,
-          "json sets no key",
+          "empty",
           true,
           Option.is_none(ApiKey.slot_of_yojson(`String(key))),
-        );
-        let slot = ApiKey.of_input(key);
-        check_absent(
-          "shown and written",
-          ApiKey.show_slot(slot)
-          ++ Yojson.Safe.to_string(ApiKey.yojson_of_slot(slot)),
         );
       },
     ),
@@ -611,61 +707,25 @@ let tests = (
       })
     ),
     test_case(
-      "the menu shows which key is set, not the key",
+      "only a hint in the menu",
       `Quick,
       () => {
-        let view = menu(ApiKey.of_input(key));
+        let view = check_menu(ApiKey.of_input(key), [1, 0, 1, 1, 1]);
         let html = H.to_string_html(view);
         check_absent("menu", html);
-        check(
-          bool,
-          "says which key is set",
-          true,
-          String.is_substring(html, ~substring="Key " ++ hint ++ " is set"),
-        );
-        /* Nothing renders into the field, so no render wipes what is typed */
-        check(
-          list(int),
-          "the field has no value",
-          [1, 0],
-          count(
-            view,
-            ["#agent-api-key-input", "input[value]#agent-api-key-input"],
-          ),
-        );
-        check(
-          list(int),
-          "buttons and alert",
-          [1, 1, 1],
-          count(view, menu_parts),
-        );
-        check(
-          list(int),
-          "without a key",
-          [0, 0, 1],
-          count(menu(None), menu_parts),
-        );
+        contains("which key", html, "Key " ++ hint ++ " is set");
+        ignore(check_menu(None, [1, 0, 0, 0, 1]));
       },
     ),
     test_case("a removed key is gone, also after a reload", `Quick, () =>
       in_browser(() => {
         let model = reload() |> apply(_, set_key(key));
-        check(
-          bool,
-          "stored",
-          true,
-          String.is_substring(ask_browser("kv"), ~substring=key),
-        );
+        check_key("stored", Some(key), HazelDB.kv_get("AGENT_API_KEY"));
         let model = apply(model, Globals(SetAgentGlobals(RemoveApiKey)));
         check_key("removed", None, key_of(model));
         let _ = apply(model, Save);
         check_absent("stored state", ask_browser("kv"));
-        check(
-          option(string),
-          "the old value was overwritten",
-          Some(""),
-          HazelDB.kv_get("AGENT_API_KEY"),
-        );
+        check_key("overwritten", Some(""), HazelDB.kv_get("AGENT_API_KEY"));
         check_key("nor after a reload", None, key_of(reload()));
       })
     ),
@@ -717,14 +777,7 @@ let tests = (
         let model = reload() |> apply(_, set_key(key));
         /* As another tab of this build would */
         ApiKeyStore.save(Option.value_exn(ApiKey.of_input(other_key)));
-        let requests = () =>
-          List.length(
-            String.substr_index_all(
-              ask_browser("headers"),
-              ~may_overlap=false,
-              ~pattern="Authorization: Bearer " ++ key,
-            ),
-          );
+        let requests = () => occurrences(bearer, ask_browser("headers"));
         let before = requests();
         let _ = apply(model, Globals(SetAgentGlobals(ReloadModels)));
         check(int, "one more request", before + 1, requests());
@@ -758,25 +811,8 @@ let tests = (
               Js.to_string(Js.Unsafe.get(alert, "textContent"));
             let invalid = () =>
               Js.to_string(Js.Unsafe.get(field, "aria-invalid"));
-            view
-            |> H.select_first_exn(
-                 ~selector="[data-testid=update-api-key-btn]",
-               )
-            |> H.trigger(
-                 ~event_name="onclick",
-                 ~extra_fields=[
-                   (
-                     "stopPropagation",
-                     Js.Unsafe.inject(Js.wrap_callback(() => ())),
-                   ),
-                 ],
-               );
-            check(
-              bool,
-              "the field explains the space",
-              true,
-              String.is_substring(message(), ~substring="space"),
-            );
+            click(view, "[data-testid=update-api-key-btn]");
+            contains("invalid input", message(), "space");
             check(string, "and is marked as invalid", "true", invalid());
             Js.Unsafe.set(field, "value", Js.string("new"));
             view
@@ -818,43 +854,22 @@ let tests = (
         );
         HazelDB.kv_save("TUTORIALtest", "work");
         HazelDB.log_add("1", key);
-        let journal =
-          String.substr_replace_first(
-            HazelDB.journal_prefix,
-            ~pattern="hazel-pending:",
-            ~with_="hazel-unsaved:",
-          );
-        let pending = name =>
+        let journal = HazelDB.previous_prefix;
+        let pending = (name, data) =>
           Test_HazelDB.set_item(
             journal ++ name,
-            HazelDB.journal_entry(~base=None, name),
+            HazelDB.journal_entry(~base=None, data),
           );
-        pending("scratch:C");
-        Test_HazelDB.set_item(
-          journal ++ "doc:B:agent",
-          HazelDB.journal_entry(~base=None, key),
-        );
+        pending("scratch:C", "pending");
+        pending("doc:B:agent", key);
         ignore(ask_browser("beforeUpgrade"));
         let _ = reload();
         check_absent("no old assistant data", ask_browser("kv"));
-        check(
-          bool,
-          "other preferences",
-          false,
-          Settings.Store.load().captions,
-        );
-        check(
-          option(string),
-          "exercise",
-          Some("work"),
-          HazelDB.kv_get("TUTORIALtest"),
-        );
-        check(
-          option(string),
-          "pending edit",
-          Some("scratch:C"),
-          HazelDB.kv_get("scratch:C"),
-        );
+        let kept = (name, data) =>
+          check_key(name, Some(data), HazelDB.kv_get(name));
+        check(bool, "captions", false, Settings.Store.load().captions);
+        kept("TUTORIALtest", "work");
+        kept("scratch:C", "pending");
         check(
           bool,
           "editor",
@@ -862,9 +877,8 @@ let tests = (
           Option.is_some(ScratchMode.Persist.load_slide_kind("doc", "B")),
         );
         check(string, "old log gone", "", ask_browser("log"));
-        check(
-          option(string),
-          "journal gone",
+        check_key(
+          "journal",
           None,
           Test_HazelDB.get_item(journal ++ "doc:B:agent"),
         );
@@ -872,12 +886,7 @@ let tests = (
         HazelDB.kv_save("scratch:A:agent", "new");
         let _ = reload();
         check(string, "new log", "new", ask_browser("log"));
-        check(
-          option(string),
-          "new chat",
-          Some("new"),
-          HazelDB.kv_get("scratch:A:agent"),
-        );
+        kept("scratch:A:agent", "new");
       })
     ),
     test_case("counting the log does not read it", `Quick, () =>

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving yojson]
 type all = {
   settings: string,
   explainThisModel: string,
@@ -8,19 +8,7 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
-  /* absent from exports that predate it */
-  [@default ""]
   configuration: string,
-  log: string,
-};
-
-// fallback for saved state prior to release of lang doc in 490F22
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type all_public = {
-  settings: string,
-  scratch: string,
-  exercise: string,
-  tutorial: string,
   log: string,
 };
 
@@ -60,34 +48,21 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
   };
 };
 
-let export_all = (~settings, ~instructor_mode, ~log) => {
-  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> yojson_of_all;
-};
+let to_json = all => ExportFormat.write(yojson_of_all(all));
+let read = (file, decode) =>
+  ExportFormat.read(json => decode(all_of_yojson(json)), file);
+let parse_all = file => read(file, Fn.id);
 
-let parse_all = (data: string): all =>
-  try(data |> Yojson.Safe.from_string |> all_of_yojson) {
-  | _ =>
-    let all_public = data |> Yojson.Safe.from_string |> all_public_of_yojson;
-    {
-      settings: all_public.settings,
-      scratch: all_public.scratch,
-      documentation: "",
-      configuration: "",
-      exercise: all_public.exercise,
-      tutorial: all_public.tutorial,
-      log: all_public.log,
-      explainThisModel: "",
-    };
-  };
+let export_all = (~settings, ~instructor_mode, ~log) =>
+  mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
 
 let import_all =
     (
       ~import_log: string => unit,
-      file: Keyless.File.t,
+      all: all,
       ~exercise_specs,
       ~tutorial_lessons,
     ) => {
-  let all = parse_all(Keyless.File.to_string(file));
   Settings.Store.import(all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
@@ -113,6 +88,3 @@ let import_all =
   );
   import_log(all.log);
 };
-
-let import_just_log = (file: Keyless.File.t) =>
-  parse_all(Keyless.File.to_string(file)).log;

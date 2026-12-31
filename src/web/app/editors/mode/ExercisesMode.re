@@ -356,9 +356,8 @@ module Update = {
       )
         ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
     let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents = Model.export_exercise_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
 
   let export_transitionary = (exercises: Model.t) => {
@@ -370,9 +369,8 @@ module Update = {
         ? "UnnamedExerciseModule" : exercise |> Model.get_exercise_module_name;
     // .ml files because show uses OCaml syntax (dune handles seamlessly)
     let filename = module_name ++ ".ml";
-    let content_type = "text/plain";
     let contents = Model.export_transitionary_module(exercise);
-    JsUtil.download_string_file(~filename, ~content_type, ~contents);
+    ExportFormat.download_source(~filename, ~contents);
   };
 
   let update =

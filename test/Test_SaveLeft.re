@@ -446,7 +446,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -467,7 +467,7 @@ let file_without_documentation = () => {
       ),
     ],
   ));
-  Keyless.File.of_string(file);
+  file;
 };
 
 /* What the file lacks stays as it was, with the edit made just before, and so

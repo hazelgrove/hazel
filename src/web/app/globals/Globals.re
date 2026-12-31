@@ -100,7 +100,7 @@ module Action = {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImport(option(Keyless.File.t))
+    | FinishImport(option(string))
     | NextLog
     | SkipLog
     | ToggleReplay
@@ -118,7 +118,7 @@ module Action = {
        JumpToTile. */
     | JumpToTileInActiveEditor(Haz3lcore.Id.t)
     | InitImportAll([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImportAll(option(Keyless.File.t))
+    | FinishImportAll(option(string))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
     | Undo // These two currently happen at the editor level, and are just

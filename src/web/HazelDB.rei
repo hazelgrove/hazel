@@ -340,6 +340,7 @@ let pending_clears: ref(int);
 let saves_suspended: ref(bool);
 /* The unload journal: localStorage entries, scoped to this build's
    database, for saves made while the page unloads. */
+let previous_prefix: string;
 let journal_prefix: string;
 let journaling: ref(bool);
 /* Journaled values by key */

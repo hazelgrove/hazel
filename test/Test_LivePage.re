@@ -178,13 +178,10 @@ let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   all;
 };
 let export = mode =>
-  small_export(mode)
-  |> Export.yojson_of_all
-  |> Yojson.Safe.to_string
-  |> Keyless.File.of_string;
+  small_export(mode) |> Export.to_json |> Yojson.Safe.to_string;
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
-let export_of = (mode: Haz3lcore.AutoProbe.t): Keyless.File.t =>
+let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
   Lazy.force(
     switch (mode) {
     | Off => export_off
@@ -195,7 +192,7 @@ let export_of = (mode: Haz3lcore.AutoProbe.t): Keyless.File.t =>
 /* Forces the exports too, as making one clears the store. */
 let start =
   lazy({
-    let _: list(Keyless.File.t) =
+    let _: list(string) =
       List.map([Haz3lcore.AutoProbe.Off, All], ~f=export_of);
     wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
   });

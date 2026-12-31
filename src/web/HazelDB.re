@@ -219,16 +219,13 @@ let replay = (prefix, bases, restore): unit =>
    contents need never decode as settings, messages or actions. */
 let discard_assistant = (key, data) => {
   open Sexplib.Sexp;
-  let omit = (name, fields) =>
-    List(
-      List.filter(
-        fields,
-        ~f=
-          fun
-          | List([Atom(field), _]) => !String.equal(field, name)
-          | _ => true,
-      ),
-    );
+  let omit = (name, fields) => {
+    let keep =
+      fun
+      | List([Atom(field), _]) => !String.equal(field, name)
+      | _ => true;
+    List(List.filter(fields, ~f=keep));
+  };
   if (String.equal(key, "SETTINGS")) {
     switch (of_string(data)) {
     | List(fields) => Some(to_string(omit("agent_globals", fields)))
@@ -284,19 +281,17 @@ let upgrade = (db: db, e: db_upgrade): unit => {
       replay(previous_prefix, entries, (key, data) =>
         saved := Util.Maps.StringMap.set(saved^, ~key, ~data)
       );
+      let unchanged = (key, value) =>
+        Option.equal(
+          String.equal,
+          Some(value),
+          Util.Maps.StringMap.find(entries, key),
+        );
       Util.Maps.StringMap.iteri(saved^, ~f=(~key, ~data) =>
         switch (discard_assistant(key, data)) {
         | None => IDBStore.delete(kv, K(key))
-        | Some(value)
-            when
-              !
-                Option.equal(
-                  String.equal,
-                  Some(value),
-                  Util.Maps.StringMap.find(entries, key),
-                ) =>
-          IDBStore.put(~key, kv, value)
-        | Some(_) => ()
+        | Some(value) when unchanged(key, value) => ()
+        | Some(value) => IDBStore.put(~key, kv, value)
         }
       );
     },

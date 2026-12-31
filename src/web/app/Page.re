@@ -361,11 +361,7 @@ module Update = {
       };
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
-        schedule_action(
-          Globals(
-            FinishImportAll(Option.map(data, ~f=Keyless.File.of_string)),
-          ),
-        )
+        schedule_action(Globals(FinishImportAll(data)))
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
@@ -397,11 +393,12 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      let all = Export.parse_all(data);
       /* A file need not replace everything that is open. */
       Store.save(model);
       Export.import_all(
         ~import_log,
-        data,
+        all,
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_lessons=TutorialSettings.lessons,
       );
@@ -473,11 +470,7 @@ module Update = {
           let contents = ExercisesMode.Model.export_exercise_module(current);
           (filename, contents);
         };
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents,
-      );
+      ExportFormat.download_source(~filename, ~contents);
       model |> return_quiet;
     | ActiveEditor(action) =>
       let cursor_info =

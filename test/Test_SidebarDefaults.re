@@ -834,7 +834,7 @@ let import_log_from =
     |> source_sidebar
     |> Page.Model.with_live(live);
   let data =
-    Export.yojson_of_all({
+    Export.to_json({
       settings: "",
       explainThisModel: "",
       scratch: "",
@@ -844,8 +844,7 @@ let import_log_from =
       configuration: "",
       log: "()",
     })
-    |> Yojson.Safe.to_string
-    |> Keyless.File.of_string;
+    |> Yojson.Safe.to_string;
   let imported =
     Logged.Update.update(
       ~import_log=_ => (),

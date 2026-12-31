@@ -3,23 +3,19 @@
 /* Legacy localStorage read — for one-time migration of pre-existing
    data to IndexedDB. Safe to remove once all users have upgraded. */
 let legacy_get = (k: string): option(string) =>
-  if (String.equal(k, "SETTINGS")) {
-    None;
-  } else {
-    try({
-      let local_store =
-        Js_of_ocaml.Dom_html.window##.localStorage
-        |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-      local_store##getItem(Js_of_ocaml.Js.string(k))
-      |> (
-        x =>
-          Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-          |> Js_of_ocaml.Js.to_string
-          |> Option.some
-      );
-    }) {
-    | _ => None
-    };
+  try({
+    let local_store =
+      Js_of_ocaml.Dom_html.window##.localStorage
+      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
+    local_store##getItem(Js_of_ocaml.Js.string(k))
+    |> (
+      x =>
+        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
+        |> Js_of_ocaml.Js.to_string
+        |> Option.some
+    );
+  }) {
+  | _ => None
   };
 
 type key =
@@ -99,13 +95,20 @@ module F =
     default();
   };
 
+  /* A localStorage copy of SETTINGS could still hold an API key. */
+  let legacy = () =>
+    switch (key) {
+    | Settings => None
+    | _ => legacy_get(key_string)
+    };
+
   /* Load from IndexedDB cache, falling back to legacy localStorage
      for migration of pre-existing data. */
   let load = (): t =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => deserialize(data, default)
     | None =>
-      switch (legacy_get(key_string)) {
+      switch (legacy()) {
       | None => default()
       | Some(data) => deserialize(data, default)
       }
@@ -115,7 +118,7 @@ module F =
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => data
     | None =>
-      switch (legacy_get(key_string)) {
+      switch (legacy()) {
       | None => serialize(default())
       | Some(data) => data
       }

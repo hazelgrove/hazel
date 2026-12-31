@@ -613,16 +613,11 @@ module Update = {
     switch (scratchpad.kind) {
     | Code({ editor, _ }) =>
       let persistent = CellEditor.Model.persist(editor);
-      let data =
-        persistent
-        |> CellEditor.Model.sexp_of_persistent
-        |> Sexplib.Sexp.to_string;
-      let current_name = scratchpad.name;
-      let filename = current_name |> StringUtil.sanitize_filename;
-      JsUtil.download_string_file(
-        ~filename,
-        ~content_type="text/plain",
-        ~contents=data,
+      JsUtil.download_json(
+        StringUtil.sanitize_filename(scratchpad.name),
+        ExportFormat.write(
+          CellEditor.Model.yojson_of_persistent(persistent),
+        ),
       );
     | Drv(_) => ()
     };
@@ -987,9 +982,7 @@ module Update = {
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
           let new_data =
-            data
-            |> Sexplib.Sexp.of_string
-            |> CellEditor.Model.persistent_of_sexp
+            ExportFormat.read(CellEditor.Model.persistent_of_yojson, data)
             |> CellEditor.Model.unpersist(~settings=settings.core);
 
           let scratchpads =
