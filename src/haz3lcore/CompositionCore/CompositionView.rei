@@ -24,9 +24,6 @@ module Local: {
   module Printer: {
     let print_segment: Segment.t => string;
     let print_zipper: Zipper.t => string;
-    let zipper_for_agent_context:
-      (~info_map: Language.Statics.Map.t=?, Editor.t, AgentContext.Model.t) =>
-      (Zipper.t, AgentContext.Model.t);
     let print:
       (
         ~probe_map: Language.Sample.Map.t=?,

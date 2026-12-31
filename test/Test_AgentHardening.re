@@ -58,7 +58,10 @@ let replace_expanded_binding = () => {
     ["a"],
     chat_view(fst(expanded), id).expanded_paths,
   );
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let before = force^;
   let deleted = tool(EditorAction(Delete(BindingClause, "a")), expanded);
+  check(bool, "no leaked statics request", before, force^);
   check(
     list(string),
     "last binding gone",
@@ -106,6 +109,20 @@ let refresh_expanded_bindings = () => {
     ["a", "b"],
     chat_view(agent, id).expanded_paths,
   );
+  let deferred = {
+    ...renamed,
+    statics: {
+      ...renamed.statics,
+      catch_up: Some(_ => renamed.statics),
+    },
+  };
+  let agent = refresh(deferred, agent);
+  check(
+    list(string),
+    "deferred statics",
+    ["a", "b"],
+    chat_view(agent, id).expanded_paths,
+  );
   let agent = refresh(renamed, agent);
   check(
     list(string),
@@ -142,10 +159,101 @@ let ambiguous_after_insert = () => {
   );
 };
 
+/* Only the diff reads the offered map for the old editor. Omit the
+   definition there so the diff fails after the deletion has succeeded. */
+let delete_with_incomplete_diff = (agent, id, editor: CodeWithStatics.Model.t) => {
+  let settings = Settings.Model.init;
+  let z = editor.editor.state.zipper;
+  let info_map = editor.statics.info_map;
+  let node =
+    HighLevelNodeMap.Public.path_to_node(
+      AgentContext.Utils.nodes(z, info_map),
+      "a",
+    );
+  let rhs =
+    CompositionView.Local.Utils.def_id_of_binding(node.info)
+    |> Option.value_exn;
+  let saved = CachedStatics.offered^;
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let before = force^;
+  Fun.protect(
+    ~finally=
+      () => {
+        force := before;
+        CachedStatics.offered := saved;
+      },
+    () => {
+      force := false;
+      CachedStatics.offered :=
+        [
+          {
+            settings: settings.core,
+            source: Zipper.unselect_and_zip(~erase_buffer=true, z),
+            probes: Id.Map.empty,
+            statics: {
+              ...editor.statics,
+              info_map: Id.Map.remove(info_map, rhs),
+            },
+          },
+        ];
+      let state =
+        AgentToolExec.execute_one_tool_call(
+          ~tool_call=
+            Test_AgentUX.mk_tc(
+              ~name="delete_binding_clause",
+              ~args=mk_json_args([("path", "a")]),
+            ),
+          ~model=agent,
+          ~cell_editor={
+            editor,
+            result: EvalResult.Model.init,
+          },
+          ~settings,
+          ~chat_id=id,
+        );
+      check(bool, "edit succeeded before diff", true, force^);
+      state;
+    },
+  );
+};
+
+/* A failed diff restores the expansion along with its binding. */
+let failed_diff = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let (agent, editor) =
+    apply_tool(
+      id,
+      AgentContextAction(Expand(["a"])),
+      (agent, agent_editor("let a = 1 in 0")),
+    );
+  let (agent, cell, msg) = delete_with_incomplete_diff(agent, id, editor);
+  switch (msg.role) {
+  | ToolResult({ success: false, _ }) => ()
+  | _ => fail("expected failed diff")
+  };
+  check_rendered(
+    "original code",
+    "let a = 1 in 0",
+    render_zipper(cell.model.editor.editor.state.zipper),
+  );
+  check(
+    list(string),
+    "original expansion",
+    ["a"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
 let tests = (
   "AgentHardening",
   [
-    test_case("replace an expanded binding", `Quick, replace_expanded_binding),
+    test_case("a failed diff restores the expansion", `Quick, failed_diff),
+    test_case(
+      "replace an expanded binding",
+      `Quick,
+      replace_expanded_binding,
+    ),
     test_case("refresh expanded paths", `Quick, refresh_expanded_bindings),
     test_case(
       "a boundary insert shadows a path",
