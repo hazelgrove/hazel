@@ -748,8 +748,9 @@ let clip_char_selection =
       boundary(left_inner, List.hd_exn(content), Left),
       boundary(right_inner, List.last_exn(content), Right),
     ) {
-    | (None, _)
-    | (_, None) => []
+    | (None, Some(_))
+    | (Some(_), None)
+    | (None, None) => []
     | (Some((left, left_edge)), Some((right, right_edge))) =>
       let on_left = row => row == left.row && Option.is_some(left_inner);
       let on_right = row => row == right.row && Option.is_some(right_inner);
