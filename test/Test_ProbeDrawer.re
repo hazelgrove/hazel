@@ -37,7 +37,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
     id: Id.mk_str("probe"),
     syntax: [],
     statics: Some(statics),
-    static_callee: None,
+    can_step_into: _ => false,
     dynamics:
       Some({
         samples:

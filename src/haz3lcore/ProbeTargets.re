@@ -247,3 +247,99 @@ let sort_ids_lexically =
     );
   List.map(~f=((id, _, _)) => id, sorted);
 };
+
+/* Resolve a named call just as Go to Definition does, then look for
+   the binding's defining expression. A parameter has no such expression. */
+let static_callee_body_id = (statics: Statics.Map.t, info) => {
+  open Util.OptUtil.Syntax;
+  let* head = Sample.Focus.named_call_head(info);
+  let* fn = Statics.Map.lookup(Exp.rep_id(head), statics);
+  let* binding_id = Statics.Map.binding_site_of(statics, fn);
+  Statics.Map.enclosing_let_of_binding(~statics, ~binding_id);
+};
+
+/* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
+   params live in the surface binder outside the body's rows, so return their
+   pattern ids (one per argument group) to anchor separately.
+   Desugaring inserts Fun parents. Climb past them to the enclosing let
+   expression or module item. */
+let function_sugar_param_anchors =
+    (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
+  open Util.OptUtil.Syntax;
+  let anchors = {
+    let* ci = Statics.Map.lookup(def_id, info_map);
+    /* A call in the continuation belongs to its caller. Only the
+       definition itself receives the written value parameters. */
+    let anchor = (pat, def: Exp.t) =>
+      if (Id.equal(def_id, Exp.rep_id(def))) {
+        SugaredLet.detect(pat)
+        |> Option.map(~f=((_, args, _)) =>
+             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+           );
+      } else {
+        None;
+      };
+    let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
+      switch (ancs) {
+      | [] => None
+      | [anc_id, ...rest] =>
+        switch (Statics.Map.lookup(anc_id, info_map)) {
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+        | Some(
+            InfoMod({
+              user_term:
+                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+              _,
+            }),
+          ) =>
+          anchor(pat, def)
+        | Some(
+            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
+          )
+        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+          anchor(MPat.to_pat(mp), def)
+        | _ => climb(rest)
+        }
+      };
+    climb(Info.ancestors_of(ci));
+  };
+  Option.value(anchors, ~default=[]);
+};
+
+type step_target = {
+  body_id: Id.t,
+  param_anchors: list(Id.t),
+  jump_target: Id.t,
+  body_target: Id.t,
+};
+
+/* A parameter can refer to a recorded user function even when its name
+   shadows a builtin. Library definitions have no local syntax. Folds keep
+   the statics of their contents, but hide them from the caret. */
+let step_target = (~measured, ~info_map, app_id, fn_def_id) => {
+  open Util.OptUtil.Syntax;
+  let static_id =
+    Statics.Map.lookup(app_id, info_map)
+    |> Option.bind(~f=static_callee_body_id(info_map));
+  let* body_id = Option.first_some(static_id, fn_def_id);
+  let* info = Statics.Map.lookup(body_id, info_map);
+  let param_anchors = function_sugar_param_anchors(info_map, body_id);
+  let body_target =
+    switch (info) {
+    | InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ }) =>
+      Pat.rep_id(pat)
+    | _ => body_id
+    };
+  let jump_target =
+    Option.value(List.hd(param_anchors), ~default=body_target);
+  let* _ = Measured.find_opt_by_id(jump_target, measured);
+  Some({
+    body_id,
+    param_anchors,
+    jump_target,
+    body_target,
+  });
+};
+
+let can_step_into = (~measured, ~info_map, app_id, fn_def_id) =>
+  Option.is_some(step_target(~measured, ~info_map, app_id, fn_def_id));

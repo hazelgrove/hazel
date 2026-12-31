@@ -269,7 +269,7 @@ let update_autoprobe =
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
         Option.value_map(current_def, ~default=[], ~f=def_id =>
-          ProbePerform.function_sugar_param_anchors(info_map, def_id)
+          ProbeTargets.function_sugar_param_anchors(info_map, def_id)
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */

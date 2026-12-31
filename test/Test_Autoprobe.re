@@ -51,7 +51,7 @@ let param_anchor_str = (z: Zipper.t): string => {
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<no def>"
   | Some(def_id) =>
-    switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
+    switch (ProbeTargets.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
       let syntax =
@@ -289,72 +289,187 @@ let param_anchor_tests = [
   ),
 ];
 
-/* Without a recorded frame, the menu, the action and the breadcrumb
-   must all reach a named definition, even through wrappers. */
-let check_step = (~syntax: CachedSyntax.t, ~info_map, zipper, id) => {
-  let frame = Test_SampleSelection.frame(id);
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* CallStack.equal compares IDs only. Navigation needs the recorded definition too. */
+let recorded_stack = testable(CallStack.pp, Poly.equal);
+
+/* Enter and the sample menu must dispatch the same call and recording. */
+let check_step_controls =
+    (info: ProjectorBase.info, sample: Sample.t, expected) => {
+  let sent = ref([]);
+  let parent = (action: ProjectorBase.external_action) => {
+    switch (action) {
+    | Probe(StepInto(stack, frame)) =>
+      sent := CallStack.add_entry(stack, frame)
+    | _ => ()
+    };
+    Ui_effect.Ignore;
+  };
+  let view =
+    Test_ProbeDrawer.with_menu(ProbeProj.sample_menu(info.id, sample), () =>
+      Test_ProbeDrawer.view(~parent, info, Test_ProbeDrawer.plain).offside
+      |> Option.value_exn
+      |> H.unsafe_convert_exn
+    );
+  let menu = H.select_first_exn(view, ~selector=".sample-context-menu");
+  let button = H.select_first(menu, ~selector=".step-into-action");
+  check(
+    bool,
+    "menu offers Step Into",
+    Option.is_some(expected),
+    Option.is_some(button),
+  );
+  let check_frame = name =>
+    check(recorded_stack, name, Option.to_list(expected), sent^);
+  open Js_of_ocaml.Js;
+  let ignore_event = Unsafe.inject(wrap_callback(() => ()));
+  let events = [
+    ("stopPropagation", ignore_event),
+    ("preventDefault", ignore_event),
+  ];
+  Option.iter(button, ~f=b =>
+    H.trigger(b, ~event_name="onpointerdown", ~extra_fields=events)
+  );
+  check_frame("menu action");
+  sent := [];
+  H.trigger(
+    view,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", Unsafe.inject(string("Enter"))),
+      ("code", Unsafe.inject(string("Enter"))),
+      ("ctrlKey", Unsafe.inject(_false)),
+      ("altKey", Unsafe.inject(_false)),
+      ("metaKey", Unsafe.inject(_false)),
+      ("shiftKey", Unsafe.inject(_false)),
+      ...events,
+    ],
+  );
+  check_frame("Enter action");
+};
+
+let check_menu =
+    (~syntax: CachedSyntax.t, ~info_map, sample: Sample.t, expected) => {
+  let id = sample.syntax_id;
+  let data =
+    Web.RefractorView.mk_data(
+      ~refractors=Id.Map.singleton(id, Refractors.mk_entry(Probe)),
+      ~syntax,
+      ~indicated=None,
+      ~statics=info_map,
+      ~dynamics=Id.Map.singleton(id, [sample]),
+      ~sample_focus=Sample.Focus.init,
+      ~editor_active=true,
+      (),
+    );
+  let info = List.hd_exn(data).info;
+  check_step_controls(info, sample, expected);
+};
+
+/* The body button must dispatch a move to the definition, never back to the call. */
+let check_breadcrumb = (~measured, ~info_map, refractors, expected) => {
+  let target = ref(None);
+  let globals = Test_LineNumbers.globals(~line_numbers=false);
+  let bar =
+    Web.SampleFocusBar.view(
+      ~measured,
+      ~globals={
+        ...globals,
+        inject_global: a => {
+          switch (a) {
+          | ActiveEditor(Move(Goal(TileId(id)))) => target := Some(id)
+          | _ => ()
+          };
+          Ui_effect.Ignore;
+        },
+      },
+      ~refractors,
+      ~info_map,
+      ~indicated_id=None,
+    );
+  let button =
+    H.unsafe_convert_exn(bar) |> H.select_first(~selector=".breadcrumb-body");
+  check(
+    bool,
+    "body button",
+    Option.is_some(expected),
+    Option.is_some(button),
+  );
+  Option.iter(button, ~f=b => H.trigger(~event_name="onpointerdown", b));
+  check(
+    bool,
+    "breadcrumb destination",
+    true,
+    Option.equal(Id.equal, expected, target^),
+  );
+};
+
+/* Stepping into a sample enters its frame and puts the caret on its first parameter. */
+let check_step =
+    (~syntax: CachedSyntax.t, ~info_map, zipper, frame, jump, body) => {
   let statics = {
     ...CachedStatics.empty,
     info_map,
   };
+  let step = z => ProbePerform.go(~statics, ~syntax, StepInto([], frame), z);
   let scheduled = FocusEffect.scheduled^;
-  let z =
-    Exn.protect(
-      ~f=
-        () =>
-          ProbePerform.go(~statics, ~syntax, StepInto([], frame), zipper),
-      ~finally=() => FocusEffect.scheduled := scheduled,
-    );
-  check(
-    bool,
-    "stepped into this call",
-    true,
-    CallStack.equal([frame], z.refractors.sample_focus.call_stack),
+  Exn.protect(
+    ~finally=() => FocusEffect.scheduled := scheduled,
+    ~f=
+      () => {
+        let z = step(zipper);
+        let point = Zipper.Caret.point(syntax.measured);
+        switch (jump) {
+        | None =>
+          let again = step(z);
+          check(
+            bool,
+            "no new frame",
+            true,
+            List.is_empty(again.refractors.sample_focus.call_stack),
+          );
+          check(
+            bool,
+            "caret unchanged",
+            true,
+            point(zipper) == point(again),
+          );
+          check_breadcrumb(
+            ~measured=syntax.measured,
+            ~info_map,
+            again.refractors,
+            None,
+          );
+        | Some(id) =>
+          check(
+            recorded_stack,
+            "stepped into this call",
+            [frame],
+            z.refractors.sample_focus.call_stack,
+          );
+          let expected = Move.jump_to_tile(zipper, id) |> Option.value_exn;
+          check(
+            bool,
+            "caret destination",
+            true,
+            point(expected) == point(z),
+          );
+          check_breadcrumb(
+            ~measured=syntax.measured,
+            ~info_map,
+            z.refractors,
+            body,
+          );
+        };
+      },
   );
-  let bar =
-    Web.SampleFocusBar.view(
-      ~globals=Test_LineNumbers.globals(~line_numbers=false),
-      ~refractors=z.refractors,
-      ~info_map,
-      ~indicated_id=None,
-    );
-  check(
-    bool,
-    "breadcrumb body jump",
-    true,
-    Test_LineNumbers.renders(
-      ".breadcrumb-body",
-      Test_LineNumbers.html([bar]),
-    ),
-  );
-};
-
-let static_offer = (~syntax: CachedSyntax.t, ~info_map, id) => {
-  let piece = TermData.root_piece(id, syntax.term_data) |> Option.value_exn;
-  let projector =
-    Refractors.to_projector(piece, id, Refractors.mk_entry(Probe));
-  let info =
-    ProjectorInfo.mk_info(
-      ~show_implicit_quantifiers=true,
-      projector,
-      ~sample_focus=Sample.Focus.init,
-      ~statics=info_map,
-      ~dynamics=Id.Map.empty,
-      ~elaborated=None,
-    );
-  let sample = Test_SampleSelection.mk_sample([]);
-  check(
-    bool,
-    "menu offers Step Into",
-    Option.is_some(info.static_callee),
-    ProbeProj.can_step_into(info, sample),
-  );
-  info.static_callee;
 };
 
 /* Regression: sugar defs resolved to "<no body>" because Pat.bindings
    dropped the function name. */
-let step_into_resolution = (~fn: string, program: string): (string, string) => {
+let step_into_resolution =
+    (~recorded, ~reachable, ~fn: string, program: string): (string, string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
@@ -383,12 +498,51 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
            ? Sample.Focus.cur_var_ap(info) : None
        )
     |> Option.value_exn;
-  switch (static_offer(~syntax, ~info_map, id)) {
-  | None => ("<no body>", "<none>")
+  let fn_def_id =
+    Option.map(recorded, ~f=source =>
+      Id.Map.keys(info_map)
+      |> List.find_exn(~f=id => String.equal(render(id), source))
+    );
+  let frame = {
+    ...Test_SampleSelection.frame(~name=Option.map(recorded, ~f=_ => fn), id),
+    fn_def_id,
+  };
+  let sample = {
+    ...Test_SampleSelection.mk_sample([]),
+    syntax_id: id,
+    frame: Option.map(recorded, ~f=_ => frame),
+  };
+  let static_id =
+    ProbeTargets.static_callee_body_id(
+      info_map,
+      Id.Map.find_exn(info_map, id),
+    );
+  let body = Option.first_some(static_id, fn_def_id);
+  let offered = reachable && Option.is_some(body);
+  check_menu(~syntax, ~info_map, sample, Option.some_if(offered, frame));
+  switch (body) {
+  | None =>
+    check_step(~syntax, ~info_map, zipper, frame, None, None);
+    ("<no body>", "<none>");
   | Some(body_id) =>
-    check_step(~syntax, ~info_map, zipper, id);
+    let params = ProbeTargets.function_sugar_param_anchors(info_map, body_id);
+    let button =
+      switch (Id.Map.find(info_map, body_id)) {
+      | Some(InfoExp({ user_term: { term: Fun(pat, _, _, _), _ }, _ })) =>
+        Pat.rep_id(pat)
+      | _ => body_id
+      };
+    let jump = Option.value(List.hd(params), ~default=button);
+    check_step(
+      ~syntax,
+      ~info_map,
+      zipper,
+      frame,
+      Option.some_if(reachable, jump),
+      Option.some_if(reachable, button),
+    );
     let param =
-      switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
+      switch (params) {
       | [] => "<none>"
       | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
       };
@@ -396,12 +550,13 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   };
 };
 
-let step_into = (~name, ~fn, ~program, ~body, ~param) =>
+let step_into =
+    (~recorded=None, ~reachable=true, ~name, ~fn, ~program, ~body, ~param, ()) =>
   test_case(
     name,
     `Quick,
     () => {
-      let (b, p) = step_into_resolution(~fn, program);
+      let (b, p) = step_into_resolution(~recorded, ~reachable, ~fn, program);
       check(testable(Fmt.string, String.equal), "body", body, b);
       check(testable(Fmt.string, String.equal), "param", param, p);
     },
@@ -409,11 +564,39 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
 
 let step_into_tests = [
   step_into(
+    ~name="the definition is hidden inside a folded module",
+    ~fn="f",
+    ~program="module M = ^^fold({ let f(x) = x }) in M.f(1)",
+    ~body="x",
+    ~param="x",
+    ~reachable=false,
+    (),
+  ),
+  step_into(
+    ~name="a parameter shadows a builtin",
+    ~fn="map",
+    ~program="let f = fun x -> x in (fun map -> (map)(1))(f)",
+    ~body="fun x -> x",
+    ~param="<none>",
+    ~recorded=Some("fun x -> x"),
+    (),
+  ),
+  step_into(
+    ~name="the recording identifies a higher-order call",
+    ~fn="g",
+    ~program="let f = fun x -> x in (fun g -> (g)(1))(f)",
+    ~body="fun x -> x",
+    ~param="<none>",
+    ~recorded=Some("fun x -> x"),
+    (),
+  ),
+  step_into(
     ~name="a call through a module before evaluation",
     ~fn="f",
     ~program="module M = { let f = fun x -> x } in M.f(1)",
     ~body="fun x -> x",
     ~param="<none>",
+    (),
   ),
   step_into(
     ~name="a nested member through parens",
@@ -421,6 +604,7 @@ let step_into_tests = [
     ~program="module M = { module N = { let f(x) = x + 2 } } in (M.N.f)(1)",
     ~body="x + 2",
     ~param="x",
+    (),
   ),
   step_into(
     ~name="a folded member does not resolve to a same-named local",
@@ -429,6 +613,7 @@ let step_into_tests = [
       "let f = fun y -> 0 in module M = { let f = fun x -> x } in ^^fold(M.f)(1)",
     ~body="fun x -> x",
     ~param="<none>",
+    (),
   ),
   step_into(
     ~name="a builtin is not a static jump target",
@@ -436,6 +621,7 @@ let step_into_tests = [
     ~program="(map)(1)",
     ~body="<no body>",
     ~param="<none>",
+    (),
   ),
   step_into(
     ~name="no static body for an unbound name",
@@ -443,6 +629,7 @@ let step_into_tests = [
     ~program="(missing)(1)",
     ~body="<no body>",
     ~param="<none>",
+    (),
   ),
   step_into(
     ~name="a parameter needs a recorded frame",
@@ -450,6 +637,7 @@ let step_into_tests = [
     ~program="fun f -> f(1)",
     ~body="<no body>",
     ~param="<none>",
+    (),
   ),
   step_into(
     ~name="a module call resolves the definition through a short header",
@@ -457,6 +645,7 @@ let step_into_tests = [
     ~program="module f(x: Int) = x + 1 in f(2)",
     ~body="x + 1",
     ~param="x: Int",
+    (),
   ),
   step_into(
     ~name="a call in a module resolves the definition and parameter",
@@ -464,6 +653,7 @@ let step_into_tests = [
     ~program="{ let f(x) = x + 1; let y = f(2) }",
     ~body="x + 1",
     ~param="x",
+    (),
   ),
   step_into(
     ~name="sugar: resolves body + params",
@@ -471,6 +661,7 @@ let step_into_tests = [
     ~program="let f(x: Int, y: Int): Int = x + y in f(1, 2)",
     ~body="x + y",
     ~param="x: Int, y: Int",
+    (),
   ),
   step_into(
     ~name="sugar no return type: resolves body + param",
@@ -478,6 +669,7 @@ let step_into_tests = [
     ~program="let f(x: Int) = x + 1 in f(2)",
     ~body="x + 1",
     ~param="x: Int",
+    (),
   ),
   step_into(
     ~name="curried sugar: resolves body + every param group",
@@ -485,6 +677,7 @@ let step_into_tests = [
     ~program="let f(x: Int)(y: Int): Int = x + y in f(1)(2)",
     ~body="x + y",
     ~param="x: Int | y: Int",
+    (),
   ),
   step_into(
     ~name="sugar: call nested under another let still resolves",
@@ -492,6 +685,7 @@ let step_into_tests = [
     ~program="let f(x: Int): Int = x + 1 in let g = 5 in f(g)",
     ~body="x + 1",
     ~param="x: Int",
+    (),
   ),
   step_into(
     ~name="fun literal: resolves Fun def body, no sugar param anchor",
@@ -499,6 +693,7 @@ let step_into_tests = [
     ~program="let f = fun (x: Int, y: Int) -> x + y in f(1, 2)",
     ~body="fun (x: Int, y: Int) -> x + y",
     ~param="<none>",
+    (),
   ),
 ];
 
@@ -510,6 +705,7 @@ let wrapped_calls =
       ~program="let f = fun (a, b) -> a + b in " ++ head ++ "(1)",
       ~body="fun (a, b) -> a + b",
       ~param="<none>",
+      (),
     )
   );
 

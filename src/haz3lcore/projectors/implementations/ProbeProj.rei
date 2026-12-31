@@ -1,4 +1,3 @@
-let can_step_into: (ProjectorBase.info, Language.Sample.t) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),

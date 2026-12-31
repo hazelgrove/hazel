@@ -943,18 +943,8 @@ let step_into_sample =
   ]);
 };
 
-/* An unrecorded call needs the same static target as the action.
-   A direct builtin's recorded definition belongs to library code. */
 let can_step_into = (info: ProjectorBase.info, sample: Sample.t) =>
-  Option.is_some(info.static_callee)
-  || Option.exists(sample.frame, ~f=f => Option.is_some(f.fn_def_id))
-  && (
-    switch (Option.bind(info.statics, ~f=Sample.Focus.call_head)) {
-    | Some({ term: Var(name), _ }) =>
-      Option.is_none(Environment.lookup(Builtins.env_init, name))
-    | _ => true
-    }
-  );
+  info.can_step_into(Option.bind(sample.frame, ~f=f => f.fn_def_id));
 
 let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
   let is_pinned = show_pin(ctx, sample);
@@ -1794,7 +1784,7 @@ let key_handler =
   | D("Enter") =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
-    | (Some(sample), Some(ap_id)) =>
+    | (Some(sample), Some(ap_id)) when can_step_into(ctx.p_info, sample) =>
       Many([
         Stop_propagation,
         Prevent_default,
