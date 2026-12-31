@@ -1665,15 +1665,13 @@ module Corrections = {
         }),
       );
     let lemmas = DerivationExercise.zipper_of_code("555", ~root=Exp);
-    switch (
-      reopen(
-        Theorem({
-          ...spec,
-          lemmas,
-        }),
-        work,
-      )
-    ) {
+    let corrected =
+      Exercise.Theorem({
+        ...spec,
+        lemmas,
+      });
+    let again = reopen(corrected, work) |> saved;
+    switch (reopen(corrected, again)) {
     | Theorem(m) =>
       check(
         string,

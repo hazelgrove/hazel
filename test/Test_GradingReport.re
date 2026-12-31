@@ -124,6 +124,32 @@ let submitted_goal = () => {
   check(float(0.01), "the exercise sets the goal", 0., earned);
 };
 
+/* An earlier assumption cannot stand in for the assigned conclusion. */
+let referenced_goal = () => {
+  open Web.DerivationExercise;
+  let spec = Web.Ex_Conjunction_Commutativity.exercise;
+  let saved = untouched(spec);
+  let submitted =
+    Saved.{
+      ...saved,
+      trees:
+        List.drop_last_exn(saved.trees)
+        @ [Util.Tree.empty(Abbr.Abbr(Some(0)))],
+    };
+  let decoded =
+    submitted
+    |> Saved.sexp_of_t
+    |> Sexplib.Sexp.to_string
+    |> Sexplib.Sexp.of_string
+    |> Saved.t_of_sexp;
+  check(
+    score,
+    "no deduction at the goal",
+    (0., float_of_int(spec.max_points)),
+    Web.GradeExercise.grade_derivation(spec, decoded).overall,
+  );
+};
+
 let documentation_drv_slide_full_credit_cases =
   [
     (
@@ -318,6 +344,7 @@ let tests = (
       grading_boxes_have_distinct_ids,
     ),
     test_case("keep local instructor rules", `Quick, instructor_rules),
+    test_case("a reference cannot replace the goal", `Quick, referenced_goal),
     test_case("ignore a submitted goal", `Quick, submitted_goal),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),
