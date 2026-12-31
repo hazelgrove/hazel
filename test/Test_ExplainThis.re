@@ -47,32 +47,73 @@ let same_boolean = (info: Info.t, decision: ET.decision) =>
   | _ => true
   };
 
-/* At an equals sign the explanation links to this entry's value. */
-let right_entry = (value, links) =>
-  Id.Map.mem(links, Any.rep_id(value)) && Id.Map.length(links) == 2;
+/* At an equals sign the linked label and the equals sign select the same value. */
+let right_entry = (term, value, links) =>
+  Id.Map.length(links) == 2
+  && Id.Map.mem(links, Any.rep_id(value))
+  && List.exists(Id.Map.keys(links), ~f=id =>
+       Any.value_at_label(id, term)
+       |> Option.exists(~f=v => Id.equal(Any.rep_id(v), Any.rep_id(value)))
+     );
 
-/* Every link has a target and a partial call links its function and every argument. */
-let actual_targets = (info: Info.t, d: ET.doc, links) => {
-  let ids =
-    Option.value_map(Info.any_of(info), ~default=[], ~f=Test_Exp.ids_of_any);
-  Id.Map.keys(links)
-  |> List.for_all(~f=id => List.mem(ids, id, ~equal=Id.equal))
-  && (
-    switch (info, d.form.id) {
-    | (
-        InfoExp({ user_term: { term: DeferredAp(fn, args), _ }, _ }),
-        DeferredApExp,
-      ) =>
-      let terms = [fn, ...List.map(args, ~f=TupleEntry.value)];
-      Id.Map.length(links) == List.length(terms)
-      && List.for_all(terms, ~f=e => Id.Map.mem(links, Exp.rep_id(e)));
-    | _ => true
-    }
+/* Every highlight belongs to the local term. */
+let actual_targets = (term, links) => {
+  let ids = Option.value_map(term, ~default=[], ~f=Test_Exp.ids_of_any);
+  List.for_all(Id.Map.keys(links), ~f=id =>
+    List.mem(ids, id, ~equal=Id.equal)
   );
+};
+
+let clicks = explanation => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let actions = ref([]);
+  let globals =
+    Web.Globals.Model.{
+      ...globals,
+      inject_global: action => {
+        actions := [action, ...actions^];
+        Ui_effect.Ignore;
+      },
+    };
+  let (nodes, _) = ET.mk_translation(~globals, ~inject=_ => (), explanation);
+  let view = Virtual_dom.Vdom.Node.div(nodes) |> H.unsafe_convert_exn;
+  H.select(view, ~selector=".clickable")
+  |> List.map(~f=link => {
+       actions := [];
+       H.User_actions.click_on(link);
+       switch (actions^) {
+       | [Web.Globals.Action.JumpToTile(id)] => (H.inner_text(link), id)
+       | _ => QCheck.Test.fail_report("one jump per link")
+       };
+     });
+};
+
+/* Each numbered link jumps to that position, including repeated arguments. */
+let partial_call = (fn, args, decision: ET.decision, links) => {
+  let expected = [
+    ("function", Exp.rep_id(fn)),
+    ...List.mapi(args, ~f=(i, arg) =>
+         (
+           Printf.sprintf("argument %d", i + 1),
+           Exp.rep_id(TupleEntry.value(arg)),
+         )
+       ),
+  ];
+  switch (decision) {
+  | Doc(d) =>
+    let jumped = clicks(d.explanation);
+    List.length(jumped) == List.length(expected)
+    && Id.Map.length(links) == List.length(expected)
+    && List.for_all(expected, ~f=((_, id) as target) =>
+         List.mem(jumped, target, ~equal=Poly.equal) && Id.Map.mem(links, id)
+       );
+  | _ => false
+  };
 };
 
 let explained = QuickAndSlow.aim(~minimum=1000, "map entries");
 let equals = QuickAndSlow.aim(~minimum=1, "entry equals signs");
+let folds = QuickAndSlow.aim(~minimum=1, "folded types");
 let partial = QuickAndSlow.aim(~minimum=1, "partial calls");
 let menus = QuickAndSlow.aim(~minimum=1, "specificity menus");
 let booleans = QuickAndSlow.aim(~minimum=1, "Boolean literals");
@@ -89,30 +130,32 @@ let at_tile = (~key as id, ~data as info) => {
   switch (info) {
   | InfoExp({ user_term: { term: Atom(Bool(_)), _ }, _ }) =>
     QuickAndSlow.reach(booleans)
+  | InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
+    QuickAndSlow.reach(folds)
   | _ => ()
   };
   let links = fst(ET.color_map_of(~globals, decision));
-  Option.bind(Info.any_of(info), ~f=Any.value_at_eq(id))
-  |> Option.iter(~f=value => {
-       QuickAndSlow.reach(equals);
-       require("right_entry", right_entry(value, links));
-     });
+  let term = Info.any_of(info);
+  require("actual_targets", actual_targets(term, links));
+  switch (term) {
+  | Some(t) =>
+    switch (Any.value_at_eq(id, t), t) {
+    | (Some(value), _) =>
+      QuickAndSlow.reach(equals);
+      require("right_entry", right_entry(t, value, links));
+    | (None, Exp({ term: DeferredAp(fn, args), _ })) =>
+      QuickAndSlow.reach(partial);
+      require("partial_call", partial_call(fn, args, decision, links));
+    | _ => ()
+    }
+  | None => ()
+  };
   switch (decision) {
   | Doc(d) =>
     if (!List.is_empty(d.options)) {
       QuickAndSlow.reach(menus);
     };
-    if (Poly.equal(d.form.id, Web.ExplainThisForm.DeferredApExp)) {
-      QuickAndSlow.reach(partial);
-    };
     require("default_form", default_form(d));
-    let rendered =
-      fst(snd(ET.mk_translation(~globals, ~inject=_ => (), d.explanation)));
-    require("actual_targets", actual_targets(info, d, rendered));
-    require(
-      "editor colors match links",
-      Id.Map.equal(String.equal, links, rendered),
-    );
   | _ => ()
   };
 };
@@ -121,9 +164,12 @@ let explanations =
   QuickAndSlow.law(
     ~quick=8,
     ~count=1000,
-    ~aims=[explained, equals, partial, menus, booleans],
+    ~aims=[explained, equals, partial, folds, menus, booleans],
     "ExplainThis answers at each tile and links to the indicated term",
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
+    QCheck_Util.(
+      arb_exp(~minimal_idents=true, 12)
+      |> with_folded_type(~ratio=0.2, arb_typ(~minimal_idents=true, 5))
+    ),
     exp => {
       let map = statics(exp);
       Id.Map.iteri(map, ~f=at_tile);

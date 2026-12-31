@@ -148,6 +148,40 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
+/* The Menhir AST cannot put a projector around a type. Let a law draw
+   such an annotation while keeping both of the original shrinkers. */
+let with_folded_type = (~ratio, types, expressions) =>
+  map(
+    ~rev=
+      (e: Exp.t) =>
+        switch (e.term) {
+        | Asc(body, { term: Projector({ kind: Fold, _ }, ty), _ }) => (
+            body,
+            Some(ty),
+          )
+        | _ => (e, None)
+        },
+    fun
+    | (e, None) => e
+    | (e, Some(ty)) =>
+      Exp.fresh(
+        Asc(
+          e,
+          Typ.fresh(
+            Projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              ty,
+            ),
+          ),
+        ),
+      ),
+    pair(expressions, option(~ratio, types)),
+  )
+  |> set_print(show_core_exp);
+
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
 
