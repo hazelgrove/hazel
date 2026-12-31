@@ -796,6 +796,15 @@ let keeps_both_fields = ((a, b)) => {
   && check_push(signature, member(before), member(after));
 };
 
+/* A cast to a pair replaces a cast to `?`, which checked nothing. */
+let replaces_unknown = ((a, b)) => {
+  open IdTagged.FreshGrammar;
+  let pair = Typ.prod([a, b]);
+  let before = () => Exp.asc(Exp.empty_hole(), Typ.unknown(Internal));
+  let after = () => Exp.asc(Exp.empty_hole(), pair);
+  cast_results(pair, before, after);
+};
+
 let qcheck_keeps_both_fields = {
   /* Remove the parentheses added by the printer around a nested pair. */
   let field =
@@ -809,7 +818,8 @@ let qcheck_keeps_both_fields = {
     ~count=300,
     "A pushed cast keeps the checks on both fields",
     QCheck.pair(field, field),
-    keeps_both_fields,
+    fields =>
+    keeps_both_fields(fields) && replaces_unknown(fields)
   );
 };
 
@@ -828,6 +838,25 @@ let keeps_separate_checks = () => {
   };
   separate(Typ.int(), Typ.bool());
   separate(Typ.list(Typ.int()), Typ.list(Typ.unknown(Internal)));
+};
+
+/* `m : { let x : Int; ? }` pushed under `?` keeps both casts: by a step of its
+   own the second makes the module forget x. */
+let keeps_guard = () => {
+  open IdTagged.FreshGrammar;
+  let guarded = () =>
+    parse_and_evaluate("{ let x = 1; ? } : { let x : Int; ? }");
+  let unknown = Typ.unknown(Internal);
+  check(
+    bool,
+    "both checks remain",
+    true,
+    check_push(
+      Typ.prod([unknown]),
+      Exp.tuple([guarded()]),
+      Exp.tuple([Exp.asc(guarded(), unknown)]),
+    ),
+  );
 };
 
 /* A push takes no cast away on which a probe can be: each of `x : Int : ?` runs
@@ -867,7 +896,13 @@ let has_joinable_pair =
   Programs.has(
     fun
     | Asc({ term: Asc({ term: Module(_), _ }, _), _ }, _)
-    | Asc({ term: Asc({ term: Closure(_, { term: Module(_), _ }), _ }, _), _ }, _) =>
+    | Asc(
+        {
+          term: Asc({ term: Closure(_, { term: Module(_), _ }), _ }, _),
+          _,
+        },
+        _,
+      ) =>
       false
     | Asc({ term: Asc(body, _), _ } as inner, _) as pair =>
       switch (Ascriptions.transition(Exp.temp(pair))) {
@@ -987,6 +1022,11 @@ let tests = (
       "A push keeps checks that need to run separately",
       `Quick,
       keeps_separate_checks,
+    ),
+    test_case(
+      "A push keeps the cast on a guarded module",
+      `Quick,
+      keeps_guard,
     ),
     test_case(
       "A push keeps the sample of each cast it goes over",
