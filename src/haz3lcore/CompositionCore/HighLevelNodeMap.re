@@ -248,11 +248,20 @@ module Namer = {
     };
   };
 
-  let mk_name = (info: Info.t): string => {
+  /* One label for all the variables a pattern binds, in written order.
+     The editor and the outline have different fallbacks for holes. */
+  let bound_name = pat =>
+    switch (Pat.bound_vars(pat)) {
+    | [] => None
+    | [name] => Some(name)
+    | names => Some("(" ++ String.concat(~sep=", ", names) ++ ")")
+    };
+
+  let name_with = (name_of_pat, info: Info.t): string => {
     switch (info) {
     | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
-      | Let(pat, _, _) => mk_name_from_pat(pat)
+      | Let(pat, _, _) => name_of_pat(pat)
       | TyAlias(tpat, _, _) => mk_name_from_tpat(tpat)
       | ModuleExp(mp, _, _) => mk_name_from_mpat(mp)
       | _ => raise(Failure("Not a valid expression to make a name from"))
@@ -260,7 +269,7 @@ module Namer = {
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
       | ModLet(pat, _)
-      | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
+      | ModRenamed(_, pat, _) => name_of_pat(pat)
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
       | ModuleMod(mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
@@ -272,6 +281,14 @@ module Namer = {
     | _ => raise(Failure("Not a valid term to make a name from"))
     };
   };
+
+  let mk_name = name_with(mk_name_from_pat);
+  let outline_name =
+    name_with(pat =>
+      Option.value_or_thunk(bound_name(SugaredLet.binder(pat)), ~default=() =>
+        mk_name_from_pat(pat)
+      )
+    );
 };
 
 /* The info of the nearest form that has parts, such as a `let` or an operator,
@@ -573,8 +590,9 @@ let split_path = (path: string): list(string) => {
   String.split_on_chars(path, ~on=['/', '.']);
 };
 
-let id_path_to_name_path = (id_path: list(Id.t), node_map: t): list(string) => {
-  List.map(~f=(id: Id.t) => id_to_name(node_map, id), id_path);
+let id_path_to_name_path =
+    (~name=id_to_name, id_path: list(Id.t), node_map: t): list(string) => {
+  List.map(~f=name(node_map), id_path);
 };
 
 /** Paths may carry a trailing `#k` (1-based) selecting the k-th binding, in
@@ -610,13 +628,20 @@ let sort_ids_in_program_order = (node_map: t, ids: list(Id.t)): list(Id.t) => {
 };
 
 let matches_for_path = (node_map: t, path_names: list(string)): list(Id.t) => {
-  // Convert each node's path (list of Ids) to a list of names and compare
-  // XXX: O(n) in bindings (not program size); fine until node maps get large.
-  Id.Map.to_alist(node_map)
-  |> List.filter_map(~f=((id: Id.t, node: node)) =>
-       id_path_to_name_path(node.path, node_map) == path_names
-         ? Some(id) : None
-     )
+  /* Keep existing edit addresses, including their #k numbering. If no
+     such address exists, accept the path as shown in the outline. */
+  let nodes = Id.Map.to_alist(node_map);
+  let matching = name =>
+    List.filter_map(nodes, ~f=((id, node: node)) =>
+      id_path_to_name_path(~name, node.path, node_map) == path_names
+        ? Some(id) : None
+    );
+  (
+    switch (matching(id_to_name)) {
+    | [] => matching((map, id) => Namer.outline_name(find(map, id).info))
+    | ids => ids
+    }
+  )
   |> sort_ids_in_program_order(node_map);
 };
 

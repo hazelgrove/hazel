@@ -84,11 +84,10 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
   let first = () =>
     Option.value_map(List.hd(tile.children), ~default="?", ~f=written);
   let names = p =>
-    switch (Pat.bound_vars(p)) {
-    | [] => first()
-    | [name] => name
-    | names => "(" ++ String.concat(~sep=", ", names) ++ ")"
-    };
+    Option.value_or_thunk(
+      HighLevelNodeMap.Namer.bound_name(p),
+      ~default=first,
+    );
   let alias = p => (
     Type,
     Option.value_map(TPat.head_name_of(p), ~default="?", ~f=TyVar.written),
