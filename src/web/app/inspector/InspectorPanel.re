@@ -70,7 +70,7 @@ let toggle = (~globals: Globals.t, context) => {
       Attr.create("aria-controls", "ci-expanded"),
     ],
     ~click=() => change(~globals, context),
-    [context ? Icons.gamma : Node.text(opened ? "⌄" : "⌃")],
+    context ? [Icons.gamma] : [],
   );
 };
 let context_toggle = (~globals) => toggle(~globals, true);

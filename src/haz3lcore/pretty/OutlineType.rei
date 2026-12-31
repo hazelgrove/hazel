@@ -9,4 +9,4 @@ let make:
     ~ctx: Language.Ctx.t,
     Language.Typ.t
   ) =>
-  ValueOutline.node(Language.Typ.t);
+  ValueOutline.node((Language.Ctx.t, Language.Typ.t));

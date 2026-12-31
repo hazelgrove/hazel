@@ -17,10 +17,10 @@ type place =
     })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
-type activate = Typ.t => list(Attr.t);
+type activate = (Ctx.t, Typ.t) => list(Attr.t);
 type choices = {
   mutable folds: ValueOutline.folds,
-  mutable selected: option((Typ.t, choices)),
+  mutable selected: option((Ctx.t, Typ.t, choices)),
 };
 let fresh = () => {
   folds: ValueOutline.no_folds,
@@ -114,20 +114,20 @@ let mk =
     };
     globals.inject_global(Redraw);
   };
-  let rec draw = (state, ty) => {
+  let rec draw = (state, ctx, ty) => {
     let change = (key, choice) => {
       state.folds = ValueOutline.change(state.folds, key, choice);
       redraw();
     };
-    let activate = name => {
+    let activate = (ctx, name) => {
       let opened =
-        Option.exists(state.selected, ~f=((shown, _)) =>
+        Option.exists(state.selected, ~f=((_, shown, _)) =>
           Typ.fast_equal(shown, name)
         );
       let toggle = () => {
         let next = fresh();
         next.folds = ValueOutline.change(next.folds, "", Open(true));
-        state.selected = opened ? None : Some((name, next));
+        state.selected = opened ? None : Some((ctx, name, next));
         Effect.Many([Effect.Stop_propagation, redraw()]);
       };
       [
@@ -180,12 +180,12 @@ let mk =
       };
     switch (state.selected) {
     | None => main
-    | Some((name, below)) =>
+    | Some((ctx, name, below)) =>
       Node.div(
         ~attrs=[Attr.class_("with-definition")],
-        [main, draw(below, name)],
+        [main, draw(below, ctx, name)],
       )
     };
   };
-  draw(for_type(original, key), ty);
+  draw(for_type(original, key), ctx, ty);
 };

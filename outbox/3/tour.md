@@ -35,3 +35,7 @@ The test substitutes one token, including in a shared type. It changes the depth
 - `src/web/app/editors/code/TypeOutlineView.re`, `src/web/app/editors/code/TypeOutlineView.rei`, `src/web/app/editors/code/CodeViewable.re`: Separate each side’s choices and mark the actual tiles of the differing types.
 - `src/web/app/inspector/TypeComparisonView.re`, `src/web/app/inspector/TypeComparisonView.rei`, `test/Test_OutlineDifference.re`, `test/haz3ltest.re`: Show expected and actual together and check the rendered tokens, location and shared count.
 - `src/web/www/style/cursor-inspector.css`, `src/web/www/style/projectors/proj-probe.css`: Style the panel, comparison columns, focus rings and member headings.
+
+### Handoff
+
+- `outbox/3/title.txt`, `outbox/3/description.md`, `outbox/3/faults.md`, `outbox/3/tour.md`: Give the mismatch example, its property and the limit on displaying shared types.

@@ -140,21 +140,28 @@ let names_beside = (~globals, ctx, typs: list(own_typ)): Language.Typ.names =>
 let names_in_row = (ctx, typ) => {
   open Language;
   let names = ref(Id.Map.empty);
-  let remember = (id, t) =>
+  let remember = (ctx, id, t) =>
     if (!Id.Map.mem(names^, id) && Option.is_some(Naming.definition(ctx, t))) {
-      names := Id.Map.set(names^, ~key=id, ~data=t);
+      names := Id.Map.set(names^, ~key=id, ~data=(ctx, t));
     };
-  let rec visit = (t: Typ.t) => {
+  let rec visit = (ctx, t: Typ.t) => {
     let (head, _) = Typ.head_and_args(t);
     switch (head.term) {
-    | Var(_) => remember(Typ.rep_id(head), t)
+    | Var(_) => remember(ctx, Typ.rep_id(head), t)
     | Path(Select(_, _, label))
-    | ProdProjection(_, label) => remember(Label.rep_id(label), t)
+    | ProdProjection(_, label) => remember(ctx, Label.rep_id(label), t)
     | _ => ()
     };
-    List.iter(TypWalk.parts(t), ~f=visit);
+    switch (t.term) {
+    | Sig(s) =>
+      Naming.in_signature(ctx, Sig.items(s), ~f=(ctx, item) =>
+        Option.iter(Sig.typ_of_item(item), ~f=visit(ctx))
+      )
+      |> ignore
+    | _ => List.iter(TypWalk.parts(t), ~f=visit(ctx))
+    };
   };
-  visit(typ);
+  visit(ctx, typ);
   names^;
 };
 
@@ -215,6 +222,7 @@ let view_typ_shown =
       Some({
         attrs: Option.value_map(site, ~default=[], ~f=link) @ explain,
         after: Option.value_map(tag, ~default=[], ~f=after_tag),
+        beside: [],
       });
     };
   let extras = tile =>
@@ -222,7 +230,7 @@ let view_typ_shown =
       Option.both(activate, Id.Map.find(names^, tile)),
       binding(tile),
     ) {
-    | (Some((activate, ty)), Some({ attrs, after }))
+    | (Some((activate, (ctx, ty))), Some({ attrs, after, _ }))
         when List.is_empty(after) =>
       let jump =
         List.is_empty(attrs)
@@ -238,13 +246,15 @@ let view_typ_shown =
             ),
           ];
       Some({
-        Code.attrs: activate(ty),
-        after: jump,
-      });
-    | (Some((activate, ty)), None) =>
-      Some({
-        Code.attrs: activate(ty),
+        Code.attrs: activate(ctx, ty),
         after: [],
+        beside: jump,
+      });
+    | (Some((activate, (ctx, ty))), None) =>
+      Some({
+        Code.attrs: activate(ctx, ty),
+        after: [],
+        beside: [],
       })
     | (_, existing) => existing
     };
@@ -300,7 +310,7 @@ let view_typ =
             },
           )
         );
-      let inline = (~activate=?, ~part, ~together, ~against, ty) =>
+      let inline = (~ctx=ctx, ~activate=?, ~part, ~together, ~against, ty) =>
         view_typ_shown(
           ~marked=
             switch (outline) {
@@ -326,7 +336,7 @@ let view_typ =
         let body = part(plain_typ);
         /* The compact bar follows a binding, as before. Definitions
            open where there is room for rows. */
-        let view_inline = (~activate, ty) => {
+        let view_inline = (~activate, (ctx, ty)) => {
           let activate =
             switch ((place: TypeOutlineView.place)) {
             | Bar => None
@@ -335,6 +345,7 @@ let view_typ =
           phys_equal(ty, body)
             ? inline(~activate?, ~part, ~against, ~together, plain_typ)
             : inline(
+                ~ctx,
                 ~activate?,
                 ~part=Fn.id,
                 ~against=None,
