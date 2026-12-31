@@ -1799,5 +1799,35 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "alpha equivalence preserves value binders inside wrapped tuple call paths",
+      `Quick,
+      () => {
+        let a = parse("fun x -> (? : F((x, 1)).T)");
+        let b = parse("fun y -> (? : F((y, 1)).T)");
+        let c = parse("fun y -> (? : F(((y, 1))).T)");
+        check(bool, "semantic", true, Equality.semantic.exp(a, b));
+        check(
+          bool,
+          "extra parens ignored",
+          true,
+          Equality.semantic.exp(a, c),
+        );
+        let keep_parens =
+          Equality.(
+            equality({
+              ...semantic_settings,
+              ignore_parens: false,
+            })
+          );
+        check(bool, "with parens kept", true, keep_parens.exp(a, b));
+        check(
+          bool,
+          "mismatched parens when kept",
+          false,
+          keep_parens.exp(a, c),
+        );
+      },
+    ),
   ],
 );

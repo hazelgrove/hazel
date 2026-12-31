@@ -1079,27 +1079,38 @@ let equality_with =
       | _ => p
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
-      switch (p.term, q.term) {
-      | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
-        List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
-      | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
-        List.equal(receiver, xs, ys)
-      | _ =>
-        /* In syntactic comparisons both correspondences are identities.
-           Do not rebuild the value correspondence for every path on
-           every name of a type when checking for evaluation reuse. */
-        if ((exp_alpha || type_alpha)
-            && TypWalk.is_name(p)
-            && TypWalk.is_name(q)) {
-          let names =
-            List.map(alphas_exp, ~f=((x, y)) =>
-              (TyVar.of_written(x), TyVar.of_written(y))
-            );
-          typ_among(TypWalk.visits(), alphas_exp, names, p, q);
-        } else {
-          exp_alpha || type_alpha
-            ? typ'(as_call(p), as_call(q)) : typ'(p, q);
-        }
+      /* In syntactic comparisons both correspondences are identities.
+         Do not rebuild the value correspondence for every path on
+         every name of a type when checking for evaluation reuse. */
+      if (!(exp_alpha || type_alpha)) {
+        typ'(p, q);
+      } else if (differs(p, q) || differently_called(typ', p, q)) {
+        false;
+      } else {
+        switch (p.term, q.term) {
+        | (Parens(x), _) when ignore_parens => receiver(x, q)
+        | (_, Parens(y)) when ignore_parens => receiver(p, y)
+        | (Projector(_, x), _) when ignore_projectors => receiver(x, q)
+        | (_, Projector(_, y)) when ignore_projectors => receiver(p, y)
+        | (Parens(x), Parens(y)) => receiver(x, y)
+        | (Projector(d1, x), Projector(d2, y)) =>
+          d1 == d2 && receiver(x, y)
+        | (Prod(xs), Prod(ys)) =>
+          List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
+        | (TypTuple(xs), TypTuple(ys)) => List.equal(receiver, xs, ys)
+        /* Every other form is either a value-rooted name or a nested path/call
+           delegated to `typ'`, which handles all remaining forms exhaustively. */
+        | _ =>
+          if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
+            let names =
+              List.map(alphas_exp, ~f=((x, y)) =>
+                (TyVar.of_written(x), TyVar.of_written(y))
+              );
+            typ_among(TypWalk.visits(), alphas_exp, names, p, q);
+          } else {
+            typ'(as_call(p), as_call(q));
+          }
+        };
       };
     let under = (bound, t1, t2) =>
       typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);
