@@ -473,20 +473,20 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
     );
   let next = (ctx, i) => {
     let through =
-      List.concat_map(paths[i], ~f=(v: Ctx.var_entry) =>
-        List.filter_map(Typ.free_vars(v.typ), ~f=Ctx.TyVarMap.find(by_site))
-      );
+      switch (paths[i]) {
+      | None => []
+      | Some((_, selected)) =>
+        List.filter_map(
+          TypWalk.type_dependencies(selected),
+          ~f=Ctx.TyVarMap.find(by_site),
+        )
+      };
     List.filter(deps[i] @ through, ~f=j =>
       Option.is_none(Ctx.lookup_tvar(ctx, lines[j].name))
     );
   };
-  let at = (ctx, i) =>
-    List.fold(paths[i], ~init=ctx, ~f=(ctx, v: Ctx.var_entry) =>
-      Option.is_some(Ctx.lookup_var_named(ctx, v.name))
-        ? ctx : Ctx.extend(ctx, VarEntry(v))
-    );
-  let peers = (ctx, i, js) =>
-    List.fold(js, ~init=at(ctx, i), ~f=(ctx, j) =>
+  let peers = (ctx, js) =>
+    List.fold(js, ~init=ctx, ~f=(ctx, j) =>
       switch (done_[j]) {
       | Some(d) => bind(ctx, d)
       | None =>
@@ -505,7 +505,11 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
     let one = i => {
       let { tp, body, _ } = lines[i];
       let js = next(ctx, i);
-      let inner = peers(ctx, i, js);
+      /* A member can mention a path of its own. Replay the equation
+         where all its preceding values are bound, with the current
+         readings of its type dependencies. */
+      let site = Option.value_map(paths[i], ~default=ctx, ~f=fst);
+      let inner = peers(site, js);
       /* Like self, an unfinished peer can have entries. Kinding must
          keep selections from it until we close the equations. */
       let pending =
@@ -542,36 +546,34 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
     if (!phys_equal(ctx, earlier) && TypWalk.has_module_path(lines[i].body)) {
       /* The value now has its site. A type with the same spelling
          must not add an edge through that value. */
-      let resolved = Typ.resolve_vars(ctx, lines[i].body);
-      /* A manifest member of q can itself name p.T. Walk back from
-         this line so each required value brings its own roots into scope.
-         Replaying the entries oldest first also preserves shadowing. */
-      let need = (names, ty) =>
-        List.fold(Typ.free_vars(ty), ~init=names, ~f=(names, key) =>
-          Ctx.TyVarMap.set(names, ~key, ~data=())
+      let resolved =
+        Typ.resolve_vars(
+          bind_in_def({
+            ...d,
+            peers: ctx,
+          }),
+          lines[i].body,
         );
-      let (_, values) =
-        List.fold(
-          List.take(ctx.entries, ctx.size - earlier.size),
-          ~init=(need(Ctx.TyVarMap.empty, resolved), []),
-          ~f=((names, values) as acc, entry) =>
-          switch ((entry: Ctx.entry)) {
-          | VarEntry(v) when Ctx.TyVarMap.mem(names, v.name) => (
-              need(names, v.typ),
-              [v, ...values],
-            )
-          | VarEntry(_)
-          | ConstructorEntry(_)
-          | TVarEntry(_)
-          | TheoremEntry(_)
-          | LivelitEntry(_) => acc
-          }
-        );
-      record(i, values);
+      if (List.exists(Typ.free_vars(resolved), ~f=x =>
+            Option.is_some(Ctx.lookup_var_named(ctx, x))
+            && Option.is_none(Ctx.lookup_var_named(earlier, x))
+          )) {
+        /* Use the same scope exit as finish. Only the selected member
+           contributes dependencies, even through another module. */
+        let leave =
+          Typ.leave_scope(
+            ~keep=Ctx.TyVarMap.mem(by_site),
+            ~for_dependencies=true,
+            ~inner=ctx,
+            ~outer=earlier,
+            (),
+          );
+        record(i, ctx, leave.typ(resolved));
+      };
     };
     /* By this line all preceding values are in scope as well. */
     let here =
-      prepare(peers(ctx, i, next(ctx, i)), lines[i].tp, lines[i].body);
+      prepare(peers(ctx, next(ctx, i)), lines[i].tp, lines[i].body);
     Some({
       ...d,
       peers: here,
@@ -592,9 +594,9 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
 
 /* Only forward references across values used as paths need a retry.
    A later equation can refine the type of an earlier value. One pass
-   propagates that information across at least one more forward lookup.
-   After as many retries as there are such edges, a longer chain must
-   revisit an edge. Stop there: feeding p.T back through the inferred type
+   propagates that information through at least one more equation.
+   A chain longer than the number of delayed equations revisits one.
+   Stop there: feeding p.T back through the inferred type
    of p can otherwise add a list around the same hole on every pass. */
 let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
   let read = (~pending, ctx, tp, def) =>
@@ -609,22 +611,23 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
   if (!Array.existsi(deps, ~f=(i, js) => List.exists(js, ~f=j => j > i))) {
     f(ctx, read(~pending=[]));
   } else {
-    let paths = Array.create(~len=Array.length(lines), []);
+    let paths = Array.create(~len=Array.length(lines), None);
+    let delayed = ref(0);
     let rec pass = retries => {
       let changed = ref(false);
-      let record = (i, values) => {
-        let same = (p: Ctx.var_entry, v: Ctx.var_entry) =>
-          TyVar.equal(p.name, v.name) && Typ.equal(p.typ, v.typ);
-        if (!List.equal(same, paths[i], values)) {
-          paths[i] = values;
+      let record = (i, site, selected) =>
+        switch (paths[i]) {
+        | Some((_, old)) when Typ.equal(old, selected) => ()
+        | previous =>
+          if (Option.is_none(previous)) {
+            incr(delayed);
+          };
+          paths[i] = Some((site, selected));
           changed := true;
         };
-      };
       let result =
         f(ctx, reader(~read, ~prepare, lines, deps, ~paths, ~record));
-      let edges =
-        Array.fold(paths, ~init=0, ~f=(n, vs) => n + List.length(vs));
-      changed^ && retries < edges ? pass(retries + 1) : result;
+      changed^ && retries < delayed^ ? pass(retries + 1) : result;
     };
     pass(0);
   };

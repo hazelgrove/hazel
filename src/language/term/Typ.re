@@ -5753,7 +5753,13 @@ type leaving = {
    an entry they are named as any other thing that has ended, since no signature
    is around it, and so they are in what is known. */
 let leave_scope =
-    (~keep: TyVar.t => bool=_ => false, ~inner: Ctx.t, ~outer: Ctx.t, ())
+    (
+      ~keep: TyVar.t => bool=_ => false,
+      ~for_dependencies=false,
+      ~inner: Ctx.t,
+      ~outer: Ctx.t,
+      (),
+    )
     : leaving => {
   let ended_value = x =>
     Ctx.lookup_var_named(inner, x)
@@ -5924,6 +5930,11 @@ let leave_scope =
                    && !changes(in_scope)) {
           /* A thing that has a name outside is called by it there. */
           in_scope;
+        } else if (for_dependencies) {
+          /* Keep the equation and its arguments. Taking the head here
+             would erase a reference to a provisional alias as unknown. */
+          List.is_empty(args)
+            ? written_out(ty, path_definition(inner, ty)) : continue(ty);
         } else if (List.is_empty(args)) {
           let it = head(inner, ty);
           let definition = path_definition(inner, ty);

@@ -350,6 +350,11 @@ let path_clients = ((n, field, (value, expected))) => {
       program("type Unused=B;", client),
       program(client, ""),
       program(~via="let holder={type U=p0.T};type B=holder.U;", client, ""),
+      program(
+        ~via="let holder={type U=p0.T;let x:Client=?};type nonrec B=holder.U;",
+        client,
+        "",
+      ),
     ],
   );
 };
@@ -387,6 +392,18 @@ let examples = {
   let loop = (name, src) =>
     single_mark_test(name, src, Mark.is_typentrydependsonitself);
   [
+    good(
+      "An unrelated field does not make the selected type recursive",
+      "{type A=B;module P={type T=Int;let x:A=?};type nonrec B=P.T;1:A}",
+    ),
+    good(
+      "A nested selection uses only the definition it names",
+      "{type A=B;module P={module I={type T=Int;let x:A=?}};type nonrec B=P.I.T;1:A}",
+    ),
+    loop(
+      "A selected member can close a nonrec cycle",
+      "{type A=B;module P={module I={type T=A}};type nonrec B=P.I.T;1:A}",
+    ),
     good(
       "The tree and the forest",
       "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let leaf : Tree = Node(0, Nil) } in (M.leaf : M.Tree)",

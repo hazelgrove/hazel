@@ -758,8 +758,17 @@ type leaving = {
   typ: t => t,
   known: Known.t => Known.t,
 };
+/* [for_dependencies] writes out selected definitions before reducing
+   their heads, while the surrounding equations are still provisional. */
 let leave_scope:
-  (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, unit) => leaving;
+  (
+    ~keep: TyVar.t => bool=?,
+    ~for_dependencies: bool=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    unit
+  ) =>
+  leaving;
 
 /* In a signature, a module step selects a value and a type step
    selects a manifest type. A type projection first looks for a
