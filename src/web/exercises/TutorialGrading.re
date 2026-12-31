@@ -36,7 +36,8 @@ module ImplGradingReport = {
   let mk = (~hints: list(string), ~test_results: option(TestResults.t)): t => {
     hints,
     test_results,
-    hinted_results: with_hints(~default="No hint available.", hints, test_results),
+    hinted_results:
+      with_hints(~default="No hint available.", hints, test_results),
   };
 
   let total = (report: t) => List.length(report.hinted_results);

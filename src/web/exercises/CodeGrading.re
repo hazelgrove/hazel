@@ -847,7 +847,8 @@ module ImplGradingReport = {
   let mk = (~hints: list(hint), ~test_results: option(TestResults.t)): t => {
     hints,
     test_results,
-    hinted_results: with_hints(~default="No Hint available.", hints, test_results),
+    hinted_results:
+      with_hints(~default="No Hint available.", hints, test_results),
   };
 
   let total = (report: t) => List.length(report.hinted_results);
@@ -1168,23 +1169,39 @@ module GradingReport = {
     impl_grading_report: ImplGradingReport.t,
   };
 
+  /* A stitched program can also run tests in its prelude or implementation.
+     Credit belongs only to the editor that supplied the tests. */
+  let tests_in = (editor: Haz3lcore.Editor.t, results) =>
+    Option.map(results, ~f=(r: TestResults.t) =>
+      List.filter(r.test_map, ~f=((id, _)) =>
+        Option.is_some(
+          Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+        )
+      )
+      |> TestResults.of_reports
+    );
+
   let mk = (eds: eds, ~stitched_tests: stitched(option(TestResults.t))) => {
-    point_distribution: eds.point_distribution,
-    test_validation_report:
-      TestValidationReport.mk(eds, stitched_tests.test_validation),
-    mutation_testing_report:
-      MutationTestingReport.mk(
-        ~test_validation=stitched_tests.test_validation,
-        ~hidden_bugs_state=eds.hidden_bugs,
-        ~hidden_bugs=stitched_tests.hidden_bugs,
-      ),
-    syntax_report:
-      SyntaxReport.mk(~your_impl=eds.your_impl, ~tests=eds.syntax_tests),
-    impl_grading_report:
-      ImplGradingReport.mk(
-        ~hints=eds.hidden_tests.hints,
-        ~test_results=stitched_tests.hidden_tests,
-      ),
+    let student_tests = tests_in(eds.your_tests.tests);
+    let test_validation = student_tests(stitched_tests.test_validation);
+    {
+      point_distribution: eds.point_distribution,
+      test_validation_report: TestValidationReport.mk(eds, test_validation),
+      mutation_testing_report:
+        MutationTestingReport.mk(
+          ~test_validation,
+          ~hidden_bugs_state=eds.hidden_bugs,
+          ~hidden_bugs=List.map(stitched_tests.hidden_bugs, ~f=student_tests),
+        ),
+      syntax_report:
+        SyntaxReport.mk(~your_impl=eds.your_impl, ~tests=eds.syntax_tests),
+      impl_grading_report:
+        ImplGradingReport.mk(
+          ~hints=eds.hidden_tests.hints,
+          ~test_results=
+            tests_in(eds.hidden_tests.tests, stitched_tests.hidden_tests),
+        ),
+    };
   };
 
   let overall_score =

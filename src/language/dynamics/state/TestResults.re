@@ -12,8 +12,7 @@ type t = {
   unfinished: int,
 };
 
-let mk_results = (~descriptions=[], tests: TestMap.t): t => {
-  let test_map = TestMap.to_list(tests);
+let of_reports = (~descriptions=[], test_map: list(TestMap.report)): t => {
   {
     test_map,
     statuses: test_map |> List.map(~f=r => r |> snd |> TestMap.joint_status),
@@ -25,6 +24,9 @@ let mk_results = (~descriptions=[], tests: TestMap.t): t => {
     unfinished: TestMap.count_status(Indet, test_map),
   };
 };
+
+let mk_results = (~descriptions=[], tests: TestMap.t): t =>
+  of_reports(~descriptions, TestMap.to_list(tests));
 
 let result_summary_str =
     (~n, ~p, ~q, ~n_str, ~ns_str, ~p_str, ~q_str, ~r_str): string => {
