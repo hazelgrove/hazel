@@ -907,7 +907,9 @@ let settle =
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger |> Reassociate.paste_ids(~was)
+    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root)
+    |> trigger
+    |> Reassociate.paste_ids(~was)
   | Reparse
   | Buffer(_)
   | Copy

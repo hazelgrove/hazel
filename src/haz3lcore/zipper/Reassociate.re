@@ -839,18 +839,23 @@ let original_at = (source: Segment.t) => {
    first remaining shard does, even a lone ')' before which '()' is
    pasted. Only look these up if a later shard actually changed ID. */
 let carries_id = tokens => {
-  let first = lazy({
-    let table = Hashtbl.create((module Id.Key));
-    List.iter(tokens, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => ignore(Hashtbl.find_or_add(table, t.id, ~default=() => t))
-      | Grout(_) | Secondary(_) | Projector(_) => ()
-      }
-    );
-    table;
-  });
+  let first =
+    lazy({
+      let table = Hashtbl.create((module Id.Key));
+      List.iter(tokens, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          ignore(Hashtbl.find_or_add(table, t.id, ~default=() => t))
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => ()
+        }
+      );
+      table;
+    });
   (t: Tile.t) =>
-    Tile.has_end(Left, t) || phys_equal(t, Hashtbl.find_exn(Lazy.force(first), t.id));
+    Tile.has_end(Left, t)
+    || phys_equal(t, Hashtbl.find_exn(Lazy.force(first), t.id));
 };
 
 /* Measure the old prefix from the start, the suffix from the end.
@@ -864,8 +869,9 @@ let match_side = (~remember, d: Direction.t, old, now) => {
       let word = Tile.token(t, Tile.l_shard(t));
       let next = Tile.token(u, Tile.l_shard(u));
       if (String.equal(word, next)
-          || d == Right && Token.is_potential_operand(next)
-             && String.is_suffix(next, ~suffix=word)) {
+          || d == Right
+          && Token.is_potential_operand(next)
+          && String.is_suffix(next, ~suffix=word)) {
         remember(t, u);
       };
     | _ => ()
@@ -886,10 +892,11 @@ let paste_ids = (~was: t, z: t): t => {
     let (l, r) = List.split_n(old, Relatives.tokens_before(was.relatives));
     /* A selection already contains both boundary pieces. Without one
        an inner caret divides its right neighbor. */
-    let r = switch (was.caret, was.selection.content) {
-    | (Inner(_), []) => List.drop(r, 1)
-    | (_, selected) => List.drop(r, Segment.count_tokens(selected))
-    };
+    let r =
+      switch (was.caret, was.selection.content) {
+      | (Inner(_), []) => List.drop(r, 1)
+      | (_, selected) => List.drop(r, Segment.count_tokens(selected))
+      };
     let changes = Hashtbl.create((module Id.Key));
     let (before, after) = (carries_id(old), carries_id(now));
     let remember = (t, u) =>
@@ -900,11 +907,14 @@ let paste_ids = (~was: t, z: t): t => {
         ignore(Hashtbl.find_or_add(changes, t.id, ~default=Id.mk));
       };
     match_side(~remember, Left, l, now);
-    match_side(~remember, Right, List.rev(r), List.rev(now));
+    if (!List.is_empty(r)) {
+      match_side(~remember, Right, List.rev(r), List.rev(now));
+    };
     if (Hashtbl.is_empty(changes)) {
       z;
     } else {
-      let rename = id => Option.value(Hashtbl.find(changes, id), ~default=id);
+      let rename = id =>
+        Option.value(Hashtbl.find(changes, id), ~default=id);
       Zipper.map_segments(~ancestor_id=rename, Segment.IDs.map(rename), z);
     };
   };

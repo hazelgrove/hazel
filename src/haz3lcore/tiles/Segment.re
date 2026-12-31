@@ -3149,7 +3149,7 @@ module IDs = {
   /* A projector and its syntax can share an ID. Transform them together.
      Traverse right to left for replace, which sees a released shard's
      owner first. Keep unchanged pieces shared for a partial renaming. */
-  let map = (~on_tile=(_, _) => (), f, seg) => {
+  let map_ids = (~on_tile, f, seg) => {
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, []) |> shared(seg)
     and piece = (p: Piece.t): Piece.t => {
@@ -3160,16 +3160,41 @@ module IDs = {
       | Tile(t) =>
         on_tile(t, id);
         let next = Tile.map_children(segment, t);
-        same && phys_equal(t, next) ? p : Tile({...next, id});
-      | Grout(g) => same ? p : Grout({...g, id})
-      | Secondary(w) => same ? p : Secondary({...w, id})
+        same && phys_equal(t, next)
+          ? p
+          : Tile({
+              ...next,
+              id,
+            });
+      | Grout(g) =>
+        same
+          ? p
+          : Grout({
+              ...g,
+              id,
+            })
+      | Secondary(w) =>
+        same
+          ? p
+          : Secondary({
+              ...w,
+              id,
+            })
       | Projector(pr) =>
         let syntax = piece(pr.syntax);
-        same && phys_equal(pr.syntax, syntax) ? p : Projector({...pr, syntax, id});
+        same && phys_equal(pr.syntax, syntax)
+          ? p
+          : Projector({
+              ...pr,
+              syntax,
+              id,
+            });
       };
     };
     segment(seg);
   };
+
+  let map = (f, seg) => map_ids(~on_tile=(_, _) => (), f, seg);
 
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
@@ -3189,23 +3214,22 @@ module IDs = {
         ~renaming,
         id,
       );
-    let on_tile = (t: Tile.t, id) => {
-        if (Tile.l_shard(t) > 1) {
-          List.iter(Tile.left_missing_shards(t), ~f=shard =>
-            released :=
-              Id.Map.set(
-                released^,
-                ~key=freed_id(shard),
-                ~data=
-                  freed_id({
-                    ...shard,
-                    id,
-                  }),
-              )
-          );
-        };
-    };
-    let seg = map(~on_tile, fresh, seg);
+    let on_tile = (t: Tile.t, id) =>
+      if (Tile.l_shard(t) > 1) {
+        List.iter(Tile.left_missing_shards(t), ~f=shard =>
+          released :=
+            Id.Map.set(
+              released^,
+              ~key=freed_id(shard),
+              ~data=
+                freed_id({
+                  ...shard,
+                  id,
+                }),
+            )
+        );
+      };
+    let seg = map_ids(~on_tile, fresh, seg);
     (seg, renaming^);
   };
 
