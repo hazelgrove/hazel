@@ -1442,8 +1442,7 @@ let edit_among_others_test = () => {
   );
 };
 
-/* The other whole-program memo tables (Measured.of_program_segment,
-   CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
+/* Whole-program memo tables share BoundedMemo so
    repeat lookups on the newest version stay constant as versions and
    unrelated programs accumulate. */
 let other_memos_among_others_test = () => {
@@ -1456,13 +1455,14 @@ let other_memos_among_others_test = () => {
       edits(round),
       ~f=z => {
         let seg = Zipper.unselect_and_zip(z);
-        (seg, MakeTerm.go(seg).term);
+        (z, seg, MakeTerm.go(seg).term);
       },
     );
-  let measure = ((seg, _)) =>
+  let measure = ((_, seg, _)) =>
     ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
-  let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
-  let statics = ((_, exp)) =>
+  let complete = ((_, seg, _)) =>
+    ignore(CanonicalCompletion.for_editor(seg));
+  let statics = ((_, _, exp)) =>
     ignore(Statics.mk(CoreSettings.on, ctx, exp));
   let check_table = (name, run) => {
     /* Seed unrelated programs and earlier versions first. */
@@ -1509,6 +1509,10 @@ let other_memos_among_others_test = () => {
       )
     );
   };
+  check_table("MakeTerm.go", ((_, seg, _)) => ignore(MakeTerm.go(seg)));
+  check_table("MakeTerm.from_zip_for_sem_with_completion", ((z, _, _)) =>
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp))
+  );
   check_table("Measured.of_program_segment", measure);
   check_table("CanonicalCompletion.for_editor", complete);
   check_table("Statics.mk", statics);
