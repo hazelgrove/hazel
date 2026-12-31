@@ -12,8 +12,8 @@
    new role even when the editor itself survived. No browser clicks tried.
 2. A blank Recursive Fibonacci submission graded with `grade-json` gave
    0/1 and 0/7 with two saved point distributions. Both should be 0/4.
-   This also let a saved implementation of the instructor's tests replace
-   the assigned one. 9a9a83d3ae applies the existing student export rule
+   The same path also read saved instructor tests in place of assigned
+   tests, by inspection. 9a9a83d3ae applies the student export rule
    at grading too. Ran both files before and after.
 3. Submit `test true end` as implementation. Against `test false end`
    it earns half credit. Both test sites are in the same evaluation.
@@ -22,11 +22,13 @@
    tests directly in the editable program, with `0` in @test.
 4. An empty code exercise with no hints gets NaN. One `test true end` with
    two hints earns half and loses its row. The instructor's Confirm handler
-   could then look for inputs that were never drawn. Tried the scores and
-   row counts. Read the handler. 6980a587cf gives no results zero credit,
-   including timeout, and attaches hints only to real results. The same
-   hint bug affected the tutorial report. With that repair, sending just
-   the visible hints to the editor could discard the others. Tried an
+   could then look for inputs that were never drawn. Reproduced both code
+   scores, read the handler and checked both row counts after the fix.
+   6980a587cf gives an empty or missing result zero credit and attaches
+   hints only to real results. The CLI passes a missing result on timeout.
+   This does not clear stale results in the browser. The same
+   hint bug affected the tutorial report by inspection. With that repair,
+   sending just the visible hints could discard the others. Tried an
    empty list and a one-row change with two hints. f2a7d8b38c preserves
    the remaining hints.
 5. `(f)(0)`, `^^fold(f)(0)` and `(f : Int -> Int)(0)` all miss VarApplied.
@@ -38,13 +40,45 @@
    could survive every example about that feature. The old counts of
    static errors still allow one error to replace a different one.
    Neither running assertions nor reprinting a program checks every claim
-   in the prose.
+   in the prose. Eight of ten planted mistakes survived the old tests
+   at all three seeds. All ten failed at 42 after widening the tests.
+   I still would not use the green check on Basics / Probes to say the
+   student did the task. Its entire test is `test true end`.
 
-These faults were reproduced on 571fd233fa. They also affect origin/dev
+I ran the original failures on code from 571fd233fa with seed 42,
+except where marked read only. They also affect origin/dev
 7b96b20cb7 by source comparison. The grading, page and cursor paths are
 identical. The older SyntaxTest.var_applied also loses the callee context
 and its tail_check also rejects every test. I did not run a second checkout
 of dev.
+
+## Related work
+
+The instruction to search arrived after the repair commits. The GitHub
+CLI lacked authentication, so I searched the public issue and PR index
+read-only. I checked descriptions only.
+These overlaps matter when selecting commits.
+
+* [#3466](https://github.com/hazelgrove/hazel/issues/3466) and
+  [#3421](https://github.com/hazelgrove/hazel/pull/3421) already cover
+  confirming points and retaining unseen hints. Separate that from the
+  wrong score when hints outnumber results.
+* [#3510](https://github.com/hazelgrove/hazel/pull/3510) explicitly
+  handles tests in tail position and nested definitions. It changes
+  several more syntax rules. I could not verify the three wrapped callees
+  on that branch.
+* [#3530](https://github.com/hazelgrove/hazel/issues/3530) and
+  [#3529](https://github.com/hazelgrove/hazel/pull/3529) address saved
+  instructor data and getting the assignment's rubric back. The CLI fix
+  here also works with submissions made before a storage change.
+* [#3613](https://github.com/hazelgrove/hazel/issues/3613) is about
+  reading answers from the shipped bundle. Hiding instructor cells does
+  not prevent that. Interrupted evaluation with old results in the view
+  is the concern of [#2959](https://github.com/hazelgrove/hazel/pull/2959)
+  and [#3185](https://github.com/hazelgrove/hazel/pull/3185).
+  I found no exact match for deleting the selected mutant, leaving a
+  hidden cursor or giving credit for a test in the wrong cell. The search
+  was by keywords and cannot establish absence.
 
 ## Approach and counts before the probes
 
@@ -327,3 +361,153 @@ once and survive both parses. There is no program to grade there.
   unfinished exercises. Totals alone are too wide for error localization.
   No other starter has a static allowance. Indeterminate results count
   against both a debugging task and a solution.
+
+## Where the computations belong
+
+* The syntax checks reuse Exp.strip_value_wrappers
+  (src/language/term/Exp.re:181) and the same scope-aware var_mention as
+  other non-tail operands. The cursor repair extends the clamp already
+  called after each page update. It uses the new role and existing cell
+  visibility rules. It stores no extra selection.
+* CodeExerciseMode.re:606 already locates an id in an editor by
+  TermData.root_piece. CodeGrading now uses that index. It filters the
+  existing reports, preserving evaluator order, without another syntax
+  traversal. TestResults.of_reports is the former body of mk_results.
+  The grade callers in Grade.re:62 and EvalResult.re:401 supply no
+  descriptions. This changes result reporting only. No evaluator step,
+  cache or accounting changed. Hints and zero totals have one rule in
+  Grading, shared by the two reports. The empty score choice matches the
+  existing tutorial convention. Confirm updates the prefix for which it
+  drew inputs. The remaining hints retain their old order. This does not
+  assign stable identities to hints if tests are reordered.
+* For Test_ExerciseGrades.re:24 and :235 the nearest existing exercise
+  runner is src/CLI/Grade.re:62, linked as a separate executable. I used
+  its library operations, including stitch_term and CachedStatics, so the
+  test need only supply a fixture and an independent answer key.
+  Boolean programs have a 1,000 step limit. The two reference programs
+  get the CLI limit. Either limit fails the test if reached.
+  Programs.re:515 already generates hinted tests. Extended it with optional
+  folding, off for other callers. Programs.gen cannot prescribe a pair of
+  opposite answers with these related test conditions. Only those roles,
+  the fixed rubric and test choices are supplied by the fixture.
+  The shipped answer example at Test_ExerciseGrades.re:129 uses the same
+  grader. The previous arithmetic examples in Test_GradingReport.re:13
+  never loaded either answer. For each exercise I compare the number
+  passing with the number in the source and require full syntax credit.
+  The CLI case follows test/cli/test_modules_diagnostics.py:12 for finding
+  the executable. It needs a saved submission instead of source text.
+* Test_ExerciseGrades.re:329 follows Test_ExportAll.re:193, which checks
+  one edited lesson. Code exercises carry a rubric and two student cells,
+  so the test uses the code export function directly. The CLI also reuses
+  students_part, the rule used by ExercisesMode.Store.export. The cursor
+  case at :449 extends the sequence in Test_SaveLeft.re:346 and :385 with
+  selection and removal. The earlier sequence only changed a fixed list.
+* SlideChecks.re:5 uses Exp.map_term. Test_TypeSafety.re:461 in
+  test/evaluator checks the reports that have execution samples. It cannot
+  tell whether a slide ran every authored test. The slide check gets its
+  expectations before evaluation. Test_Tutorial.re:128 uses the same
+  test_results_with as solution_cases at :55. The latter omits reading
+  lessons and assumes solved programs.
+* Test_TutorialText.re:212 draws entire sections. The nearest marker table
+  at :260 varies a single marker. TutorialDecode.re:36 always writes
+  sections in one order. Test_FastParseCorpus.re:96 replaces its former
+  line membership check. Using TutorialText.body here would make both
+  sides choose the passage the same way. Test_ReparseDocSlides.re:66
+  and :91 reuse ParsedCorpus.re:8 for documentation and read the lesson
+  directory directly. The scan in Test_SlideErrors.re:327
+  looks at the files independently of startup. The error checks extend its
+  existing complaint and reuse the source lines already collected.
+  The nearest existing line check for bad_bindings is the section
+  marker in the same file at :260. One boundary cannot distinguish the
+  two bad bindings separated by correct code on Basic Reference.
+
+## More callers and limits of the reading
+
+* ExercisesMode.get_exercise_id and id_of_spec must name the same store
+  key. persist_exercise, unpersist_exercise and exercise_of_spec select the
+  kind. get_editor, get_problem_editors, file_menu, instructor_toggle and
+  top_bar should follow the selected exercise. Test a switch across kinds
+  with different titles. TutorialsMode.Deferred serialization forces the
+  lazy model. Exercise.of_model must retain the title and put_current must
+  replace only the selected entry. paths must keep the raw titles, titles
+  must add marks only for already evaluated lessons. Read these callers.
+  Store.load builds entries in registry order. Model.unpersist uses
+  positional map2_exn. A caller supplying entries directly out of order
+  could misassign work. An unknown id in either import reaches an exception
+  after saving the current key. I did not run malformed imports.
+* TutorialMode.render_cells, has_marker, remove_all, split_video and
+  video_node supply text and optional media. is_tasks_header and split_tasks
+  split the first Task or Tasks header. Check unclosed markers as literal
+  text and two headers in sequence. Read the functions. Intro and Tasks
+  Ahead hide the editor. I found the intro video in www/img, did not play
+  it and did not check keyboard focus on text-only pages. SlideContent.slide
+  and get_content add named prose in ScratchMode.view. A renamed slide
+  can lose the prose even if its text is still registered.
+* Migrate_exercises.persist_zipper and persistent_pp reset temporary probe
+  state and optionally reindent. files, code_spec, code_fields and
+  fields_of_item must cover each code exercise and mutant.
+  emit_item and emit_file should write only what check_file and check_field
+  can reload. They compare text and decoded segments via seg_of_zipper,
+  equal_segment and equal_piece with ids ignored. registry_warnings should
+  catch an omitted id. Read only. No migration or generated file edits.
+* Read only, two questions remain. In CodeExerciseMode.re:933 a click on
+  a hidden test's grade sends its id to YourTestsTesting even for an
+  instructor. The normal jump_to_tile already knows the owner. In
+  SyntaxTest.find_fn a definition nested inside the right side of a let
+  can be missed, as in `let g = (let f(x) = f(x) in f) in g`. Should a
+  recursion requirement cover such local definitions or only the one the
+  exercise calls? I left that decision open. Did not try UI clicks, arbitrary
+  saved ids, asynchronous evaluation races, the printer of incomplete
+  programs, proofs or derivations. The module examples ran as part of the
+  corpus. I did not investigate their language rules.
+
+## Final runs
+
+Seeds 66001 through 66020 each tried 100 Boolean submissions and 60
+section permutations. All 2,000 submissions were compared twice and all
+1,200 lessons checked. Zero assumed away or passed early. Counts overlap.
+967 had a folded hidden test, 1,323 a test in the implementation, 644
+surplus hints, 944 unfinished tests and 294 just one provided test. Seed
+42 separately gave 42, 62, 28, 48 and 11 out of 100. Compared every
+panel, maximum and total on both runs of a submission. The quick portions
+draw five submissions and four permutations. The largest first portion
+across those twenty runs took 0.325 processor seconds.
+
+At 42 the focused groups ran 49 grading, syntax and section cases,
+107 lesson cases and 4 slide and registry cases. All passed, including
+their slow portions. The separate file and
+load checks passed all 5 FastParseCorpus cases and all 76 backup texts.
+The CLI regression passed both inputs. The baseline filters had run 324
+grading, syntax, lesson and navigation cases, 76 backup, 7 error and
+corpus, 76 documentation roundtrip and 68 SaveLeft and ExportAll cases.
+
+The 16-shard quick run reported 15,068 cases, zero failures and four
+pre-existing skips outside this area. The 20 new quick cases took 0.404
+processor seconds in total, at most 0.197 each. That is their measured
+cost. I did not time the suite against another revision. Growth Plotter
+was over the budget in the original solution check too. Its long source
+gets parsed and evaluated, so I moved that solution to Slow. Two existing
+quick cases in the area also exceeded half a second on this run, the
+Tuples error check and TutorialProbeSettings “other folders leave settings
+unchanged”. The latter forced all 57 lesson programs before filtering
+them with the very predicate under test. It now uses titles first and
+enters all 28 outside Probes in the full run. That took 0.576 processor
+seconds in isolation, so QuickAndSlow.share selects six in quick runs
+(0.070 seconds). The slide sample now uses
+the shorter FavoriteColor example, with both the intended static error
+and a passing assertion (0.200 seconds). Tuples still runs in the full
+file check.
+
+The two affected groups passed separately after these test-only changes,
+including the full run of both and the quick selection of probe settings.
+I reran ci-check after the last change. All starters, reference answers
+and the whole documentation evaluation are Slow. I did not run the entire full suite.
+
+`make fmt`, `make ci-check` and `make ci-test-perf` passed. All 39
+budget cases and 75 scaling families passed. The incremental comparison
+printed 54 ok, 20 indeterminate and one no-literal for documentation.
+For lessons it printed 55 ok and two indeterminate. That check edits a
+literal. Those numbers do not describe the test outcomes of the unedited
+slides above. I did not run the separate evaluator comparison benchmark.
+TestResults here is a report built by the CLI and web app after evaluation.
+The change extracts the existing aggregation for a filtered list.
