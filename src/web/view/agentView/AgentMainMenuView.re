@@ -37,10 +37,17 @@ let view =
      Leaving the menu discards them together, even if the saved key stays. */
   let field_id = "agent-api-key-input";
   let error_id = "agent-api-key-error";
-  let key_error = message =>
+  let key_error = message => {
     Option.iter(JsUtil.get_elem_by_id_opt(error_id), ~f=el =>
       el##.textContent := Js.some(Js.string(message))
     );
+    Option.iter(JsUtil.get_elem_by_id_opt(field_id), ~f=el =>
+      el##setAttribute(
+        Js.string("aria-invalid"),
+        Js.string(Bool.to_string(!String.is_empty(message))),
+      )
+    );
+  };
 
   let submit_api_key = _ =>
     switch (

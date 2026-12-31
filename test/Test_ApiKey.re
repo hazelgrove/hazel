@@ -844,7 +844,7 @@ let tests = (
         module Js = Js_of_ocaml.Js;
         let field =
           Js.Unsafe.eval_string(
-            {|({tagName:"INPUT", value:"one two", select() {}})|},
+            {|({tagName:"INPUT", value:"one two", select() {}, setAttribute(name, to) {this[name] = to}})|},
           );
         let alert = Js.Unsafe.obj([||]);
         let find =
@@ -862,6 +862,8 @@ let tests = (
             let view = menu(ApiKey.of_input(key));
             let message = () =>
               Js.to_string(Js.Unsafe.get(alert, "textContent"));
+            let invalid = () =>
+              Js.to_string(Js.Unsafe.get(field, "aria-invalid"));
             view
             |> H.select_first_exn(
                  ~selector="[data-testid=update-api-key-btn]",
@@ -881,6 +883,7 @@ let tests = (
               true,
               String.is_substring(message(), ~substring="space"),
             );
+            check(string, "and is marked as invalid", "true", invalid());
             Js.Unsafe.set(field, "value", Js.string("new"));
             view
             |> H.select_first_exn(~selector="#agent-api-key-input")
@@ -889,6 +892,7 @@ let tests = (
                  ~extra_fields=[("target", Js.Unsafe.inject(field))],
                );
             check(string, "typing clears the message", "", message());
+            check(string, "and the mark", "false", invalid());
             check(
               bool,
               "no error on reopening",
