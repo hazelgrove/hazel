@@ -1739,6 +1739,7 @@ let pending_delimiter_tests = [
   /* F4: a comment directly above a case rule stays in the open let's
      pending child (matching where Enter placed it) while the rule goes
      to arm level */
+  slow @@
   typed(
     ~name="comment above a rule after an open let stays in the let",
     ~init="¦",
