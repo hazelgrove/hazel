@@ -18,10 +18,11 @@ let measured_no_projectors =
               id: pr.id,
             }),
           ]
-        | _ => printed
+        | None
+        | Some((_, Grout(_) | Secondary(_) | Projector(_))) => printed
         };
       }
-    | x => [x];
+    | (Tile(_) | Grout(_) | Secondary(_)) as x => [x];
   segment
   |> ZipperBase.MapPiece.of_segment(render)
   |> Measured.of_segment(_, ProjectorCore.Shape.Map.empty, Id.Map.empty);
