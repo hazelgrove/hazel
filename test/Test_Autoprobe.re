@@ -821,7 +821,130 @@ let probe_all_tests = [
   ),
 ];
 
+let after_edit = (z, edit) => {
+  let cell =
+    Editor.Model.mk(z, ~root=Exp)
+    |> Web.CellEditor.Model.mk
+    |> perform_cell(edit)
+    |> calculate_cell(~is_edited=true, ~statics_mode=Defer);
+  cell.editor.editor.state.zipper;
+};
+
+/* The probe inside a fold has no row but still has its original target. */
+let folded_probe = () => {
+  let z =
+    PersistentZipper.parse_text(~source="fold", ~root=Exp, "^^probe(1) + 2")
+    |> Option.value_exn;
+  let (id, entry) = List.hd_exn(z.refractors.manuals);
+  let step = (z, edit) => {
+    let z = after_edit(Test_Editing.perform(z, [Select(All)]), edit);
+    check(
+      bool,
+      "same probe",
+      true,
+      Refractors.RefractorList.equal([(id, entry)], z.refractors.manuals),
+    );
+    z;
+  };
+  let folded = step(z, Test_Editing.fold);
+  check(bool, "folded", true, Test_Editing.has_fold(folded));
+  let unfolded = step(folded, Project(RemoveIndicated));
+  check(bool, "unfolded", false, Test_Editing.has_fold(unfolded));
+};
+
+/* Deleting a target removes its probe even while statics waits for a pause. */
+let deleted_probes = (name, code, count, select, edit, expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let loaded =
+        PersistentZipper.parse_text(~source=name, ~root=Exp, code)
+        |> Option.value_exn;
+      let selected = Test_Editing.perform(loaded, [select]);
+      check(
+        int,
+        "placed before edit",
+        count,
+        List.length(selected.refractors.manuals),
+      );
+      let z = after_edit(selected, edit);
+      check(
+        string,
+        "remaining code",
+        expected,
+        Printer.of_segment(
+          ~holes="",
+          ~refractors=[],
+          Zipper.unselect_and_zip(z),
+        ),
+      );
+      check(int, "remaining probes", 0, List.length(z.refractors.manuals));
+    },
+  );
+
+/* A pending request can lose just one of its targets before samples arrive. */
+let pending_after_cut = line => {
+  let z =
+    PersistentZipper.parse_text(
+      ~source="pending",
+      ~root=Exp,
+      "let x = ^^probe(1) in\n^^probe(3)",
+    )
+    |> Option.value_exn;
+  let ids = List.map(z.refractors.manuals, ~f=fst);
+  check(int, "two pending probes", 2, List.length(ids));
+  let selected =
+    Test_Editing.perform(ProbePerform.set_pending_probe(ids, z), [line]);
+  let z = Test_Editing.perform(selected, [Cut]);
+  let z =
+    ProbeFocus.editor_effects(
+      ~is_edited=true,
+      ~syntax=CachedSyntax.init(z),
+      ~info_map=Statics.Map.empty,
+      ~dynamics=Dynamics.Map.empty,
+      z,
+    );
+  let live = Piece.id(List.last_exn(Zipper.unselect_and_zip(z)));
+  check(bool, "surviving probe", true, Zipper.has_manual(z, live));
+  check(
+    option(list(string)),
+    "only the surviving probe is pending",
+    Some([Id.show(live)]),
+    Option.map(z.refractors.pending_probe_cursor, ~f=List.map(~f=Id.show)),
+  );
+};
+
+let deletion_tests = {
+  let at = (row, col) => Util.Point.mk(~row, ~col);
+  let line = Action.Select(PointToPoint((at(0, 0), at(1, 0))));
+  let backspace = Action.Destruct(Local(Left, ByChar));
+  [
+    test_case("cut one of two pending targets", `Quick, () =>
+      pending_after_cut(line)
+    ),
+    test_case("a folded probe survives", `Quick, folded_probe),
+    deleted_probes(
+      "delete a probed line",
+      "let x = ^^probe(1 + 2) in\n3",
+      1,
+      line,
+      backspace,
+      "3",
+    ),
+    deleted_probes(
+      "merge probed shards",
+      "xlet ^^probe(=)^^probe(in)",
+      2,
+      Move(Point(at(0, 1), None)),
+      backspace,
+      "let =in",
+    ),
+  ];
+};
+
 let tests = [
+  ("Autoprobe.Deletion", deletion_tests),
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),

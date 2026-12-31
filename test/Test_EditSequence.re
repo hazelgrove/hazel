@@ -71,6 +71,20 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* Every stored probe target still occurs in the code, including under folds. */
+let check_probe_targets = (seen, r: Refractors.t) => {
+  let live = (kind, id) =>
+    if (!Hashtbl.mem(seen, id)) {
+      wrong("ids", "deleted " ++ kind ++ " target", Util.Id.to_string(id));
+    };
+  List.iter(r.manuals, ~f=((id, _)) => live("manual", id));
+  Util.Id.Map.iter_keys(r.multis.ids, ~f=id => live("multi", id));
+  Option.iter(
+    r.pending_probe_cursor,
+    ~f=List.iter(~f=id => live("pending", id)),
+  );
+};
+
 /* No id stands twice in a program: ids are what statics, results, decorations
    and reassembly go by. The pieces are those of the whole program, with what is
    in projectors, blanks and comments. One id may stand on several pieces only
@@ -121,6 +135,7 @@ let check_ids = (z: Zipper.t) => {
     };
   };
   List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
+  check_probe_targets(seen, z.refractors);
 };
 
 let empty_log_model: LogSidebar.Model.t = {
@@ -757,6 +772,16 @@ let unfinished_alias = {
   ];
 };
 
+let delete_probe = (probe, edit) => [
+  Edit(Paste("1 + 2")),
+  click(at(0)),
+  Edit(Probe(probe)),
+  Edit(Select(All)),
+  Edit(edit),
+  Undo,
+  Redo,
+];
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -778,6 +803,8 @@ let gestures = {
       Edit(Insert("(")),
     ],
     type_keys("if a") @ [Edit(Select(All)), Edit(Insert("(")), Tab],
+    delete_probe(ToggleManual, Insert("3")),
+    delete_probe(ToggleAuto, Cut),
     across(10),
     across(11),
   ]);
@@ -1560,9 +1587,35 @@ let shows_ended_constructors =
     )
   );
 
+let probe_history = (name, probe, edit) =>
+  Alcotest.test_case(name, `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=
+        (_, key, _, m) => {
+          let r = zipper(m).refractors;
+          let present =
+            switch (probe) {
+            | Action.ToggleManual => !List.is_empty(r.manuals)
+            | _ => !Util.Id.Map.is_empty(r.multis.ids)
+            };
+          switch (key) {
+          | Edit(Select(All))
+          | Undo => Alcotest.(check(bool))("probe present", true, present)
+          | Edit(Cut | Insert(_))
+          | Redo => Alcotest.(check(bool))("probe gone", false, present)
+          | _ => ()
+          };
+        },
+      delete_probe(probe, edit),
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
+    probe_history("type over a manual probe", ToggleManual, Insert("3")),
+    probe_history("cut an automatic probe", ToggleAuto, Cut),
     no_rules,
     across_forms,
     multiline,
