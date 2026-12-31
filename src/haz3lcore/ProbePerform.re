@@ -175,6 +175,19 @@ let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =
   rm_manual(ids_to_remove, z);
 };
 
+/* A statics pin may occupy the same target. Only remove runtime probes. */
+let remove_probe_at = (id, info_map, z: Zipper.t) => {
+  let ids =
+    target_subterm_ids(id, info_map)
+    |> List.filter(~f=id =>
+         List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
+         |> Option.exists(~f=(entry: Refractors.entry) =>
+              ProjectorCore.Kind.equal(entry.kind, Probe)
+            )
+       );
+  List.is_empty(ids) ? z : rm_manual(ids, z);
+};
+
 let add_manual_targets =
     (~syntax: CachedSyntax.t, target_ids: list(Id.t), z: Zipper.t): Zipper.t => {
   /* Get ending rows for all new probe targets */

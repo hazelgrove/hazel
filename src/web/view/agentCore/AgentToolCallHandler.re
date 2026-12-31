@@ -332,8 +332,7 @@ let update =
             let z = ProbePerform.add_manual(~syntax, id, info_map, z);
             Some((z, true));
           | RemoveProbe(_) =>
-            let target_ids = ProbeTargets.target_subterm_ids(id, info_map);
-            let z = ProbePerform.rm_manual(target_ids, z);
+            let z = ProbePerform.remove_probe_at(id, info_map, z);
             Some((z, false));
           | ToggleProbe(_) =>
             let z = ProbePerform.toggle_manual(~syntax, id, ~info_map, z);

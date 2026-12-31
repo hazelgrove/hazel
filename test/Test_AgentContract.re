@@ -832,6 +832,16 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "removing a probe preserves a statics pin",
+      `Quick,
+      () => {
+        let state = probe(start("let a = 1 in a"), "place_statics", "a");
+        let (next, _) =
+          call(state, "remove_probe", [("paths", `List([`String("a")]))]);
+        same_pins(zipper(state), next);
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
