@@ -8,6 +8,9 @@ let as_expression:
    names one and not a type. */
 let root_co_ctx: (Ctx.t, ~id: Id.t, TyVar.t) => CoCtx.t;
 
+/* What a hole may supply when selecting names from a module. */
+let selection_holes: (Known.t, list(Sig.t)) => Sig.holes;
+
 /* Each item alongside the bindings that it exports. A value has
    its bound name and its label, distinct after renaming. */
 type exported =

@@ -72,6 +72,17 @@ type exported = {
   type_: option(Var.t),
 };
 
+/* An explicit signature has its own holes. An inferred signature
+   lists just the exports. A whole item hole is kept on the value. */
+let selection_holes = (known: Known.t, items) => {
+  let holes = Sig.holes(items);
+  switch (known.parts) {
+  | Members(_) when Known.is_hole(Known.member(known, Known.any_name)) =>
+    {...holes, values: true}
+  | _ => holes
+  };
+};
+
 let exported_names = (items: list(Mod.t)) => {
   module Index = Stdlib.Hashtbl;
   let seen = Index.create(List.length(items));

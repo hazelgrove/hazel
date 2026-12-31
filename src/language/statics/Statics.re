@@ -1164,7 +1164,18 @@ and uexp_to_info_map_core =
       | _ when Option.is_some(qualified) => None
       | Some(Some(_)) => None
       | Some(None)
-      | None => Ctx.lookup_value(ctx, ctr)
+      | None =>
+        let entry = Ctx.lookup_value(ctx, ctr);
+        switch (ap_head, entry) {
+        /* A single list label can bind both. As for M.A.x, the A
+           before a dot selects the module. A different binder shadows. */
+        | (BeforeDot, Some(Constructor(c))) when !Id.equal(c.id, Id.invalid) =>
+          switch (Ctx.lookup_var(ctx, ctr)) {
+          | Some(v) when Id.equal(v.id, c.id) => Some(Ctx.Variable(v))
+          | _ => entry
+          }
+        | _ => entry
+        }
       };
     switch (stands_for) {
     /* A capitalized variable, in particular a module name, has
@@ -2315,9 +2326,8 @@ and uexp_to_info_map_core =
       };
     let (inner, bindings) =
       List.fold_map(members, ~init=ctx, ~f=(inner, member: ImportNames.member) => {
-        let inner = ImportNames.aliases(inner, member);
         if (!member.value) {
-          (inner, None);
+          (ImportNames.aliases(inner, member), None);
         } else {
           let id = Label.rep_id(member.label);
           let p: Pat.t = IdTagged.mk_internal([id], Var(member.name): Pat.term);
@@ -2325,7 +2335,7 @@ and uexp_to_info_map_core =
           let (b, generated) = let_binding(~ctx=inner, ~ancestors, p, def, Map.empty);
           let (f, _) = let_finish(~ctx=inner, ~ancestors, ~user_pat=p,
             b, ~scope_co_ctx=CoCtx.empty, generated);
-          (b.ctx_scope, Some((f.p_elab, f.def_elab)));
+          (ImportNames.aliases(b.ctx_scope, member), Some((f.p_elab, f.def_elab)));
         };
       });
     let finish = (scope_co_ctx, m) => (
@@ -3503,7 +3513,7 @@ and uexp_to_info_map_core =
             | Variant(q) => (q.schema, [], None, Some((name, q)))
             | NeedsPath => (unknown, [Mark.TypWantPath], None, None)
             | Field(ty) => (ty, [], None, None)
-            | _ when Sig.holes(Sig.items(s)).values => (
+            | _ when ModuleHelpers.selection_holes(info_e1.known, Sig.items(s)).values => (
                 unknown,
                 [],
                 None,

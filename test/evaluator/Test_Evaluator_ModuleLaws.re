@@ -2005,7 +2005,16 @@ module Imports = {
     marked("module M = {} in import M in 0", ["import"]),
     marked("let m = 1 in import m.(x, y) in x + y", ["m"]),
     marked("module M = {let x = 3} in module N = {import M.(x)} in N.x", ["x"]),
-  ] @ QuickAndSlow.law(~quick=2, ~count=70, "Imports agree with paths, reversal and splitting",
+    test_case("An unresolved import waits exactly as its path does", `Quick, () => {
+      let prefix = "module M = {let x = 3; ?} in ";
+      let direct = result_of(prefix ++ "M.b");
+      check(bool, "the path checks", true, Option.is_some(direct));
+      check(option(string), "imported b", direct, result_of(prefix ++ "import M.(b) in b"));
+    }),
+    example("type U = + A(Int) in module M = {type T = + A(Bool)} in import M.(T) in case A(7) | A(x) => x end", "7"),
+    example("module M = {type T = Int; let x = 5} in module N = {import M.(T,x); let y : T = x} in N.y + 2", "7"),
+    example("module M = {module A = {let n = 2}; type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x + A.n end", "9"),
+  ] @ QuickAndSlow.law(~quick=1, ~parts=7, ~count=70, "Imports agree with paths, reversal and splitting",
        QCheck.make(draw, ~print=((d, names, _, body)) => program(d, header(names) ++ body)), holds);
 };
 

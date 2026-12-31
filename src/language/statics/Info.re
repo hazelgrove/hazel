@@ -776,12 +776,8 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ id, _ })) =>
-      Id.equal(id, Id.invalid) ? None : Some(id)
-    | Some(Constructor(_))
-    | None => None
-    }
+    let* {id, _} = Ctx.lookup_var(ctx, name);
+    Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoExp({
       user_term: { term: Constructor(name, _), _ },
       ctx,

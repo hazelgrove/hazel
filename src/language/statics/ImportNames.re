@@ -22,7 +22,7 @@ let read = (~ctx, receiver: Info.exp, labels) => {
   let signature = Typ.head_sig(ctx, receiver.elab_syn_ty);
   let items = Option.value_map(signature, ~default=[], ~f=Sig.items);
   let members = Sig.members(items);
-  let holes = Sig.holes(items);
+  let holes = ModuleHelpers.selection_holes(receiver.known, items);
   let exports = Option.map(signature, ~f=ConstructorStaticsHelpers.exports(ctx));
   let names =
     Option.value_map(exports, ~default=[], ~f=e => e.labels)
@@ -67,7 +67,7 @@ let read = (~ctx, receiver: Info.exp, labels) => {
       let type_ =
         if (type_member) {
           Option.map(self, ~f=p => Typ.project(p, [name]));
-        } else if (missing && Token.is_ctr(name)) {
+        } else if (missing && Token.is_typ_var(name)) {
           Some(Typ.temp(Unknown(Internal)));
         } else {
           None;
@@ -92,9 +92,12 @@ let definition = (receiver, member: member) => {
     ...tag,
     ids: List.map(tag.ids, ~f=Id.derive(~salt="import-" ++ member.name)),
   };
-  let term: Exp.term =
-    member.missing ? EmptyHole :
-    Dot(Grammar.map_exp_annotation(copy, receiver), Grammar.map_label_annotation(copy, member.label));
+  let label = Grammar.map_label_annotation(copy, member.label);
+  /* A constructor and a submodule can both be named A. The definition
+     of the variable is the selection of the submodule, as in M.A.x. */
+  let label = Option.is_none(member.constructor) ? label :
+    {...label, annotation: {...label.annotation, checked: Selected}};
+  let term: Exp.term = Dot(Grammar.map_exp_annotation(copy, receiver), label);
   IdTagged.derived(~salt="import-dot", id, term);
 };
 
@@ -108,7 +111,9 @@ let aliases = (ctx, member: member) => {
       let tp: TPat.t = IdTagged.mk_internal([id], Var(name): TPat.term);
       switch (TypeDecl.resolve(ctx, tp, ty)) {
       | None => ctx
-      | Some(decl) => TypeDecl.bind_constructors(TypeDecl.bind(ctx, decl), decl)
+      /* Bind the alias itself. Only a listed constructor is imported,
+         even when the type on the right is a sum. */
+      | Some(decl) => TypeDecl.bind(ctx, decl)
       };
     };
   switch (member.constructor) {
