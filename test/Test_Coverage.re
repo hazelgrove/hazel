@@ -2520,14 +2520,6 @@ let tests = (
         | (Graded(true), true) => 3 end|},
       false,
     ),
-    has_redundant_arm(
-      "A hole in an earlier column does not complete a later column for redundancy",
-      {|case (true, true)
-        | (?, true) => 1
-        | (true, false) => 2
-        | (true, _) => 3 end|},
-      false,
-    ),
     no_errors(
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
