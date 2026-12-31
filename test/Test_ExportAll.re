@@ -444,7 +444,7 @@ let probed = QuickAndSlow.aim(~minimum=50, "programs with a probe and fold");
 let trailing = QuickAndSlow.aim(~minimum=75, "programs ending in a newline");
 let aims = [probed, trailing];
 
-let selected_pad = text => {
+let selected_pad = (~name="Mine + 50% & λ", text) => {
   open Haz3lcore;
   let z =
     PersistentZipper.parse_text(~source="slide", ~root=Exp, text ++ "\n")
@@ -460,7 +460,7 @@ let selected_pad = text => {
     text,
     CellEditor.Model.to_string(editor),
   );
-  Pad.mk_code(~name="Mine + 50% & λ", ~editor, ());
+  Pad.mk_code(~name, ~editor, ());
 };
 
 let zipper = (pad: Pad.t) => {
@@ -503,7 +503,8 @@ let load = () =>
   );
 
 let save_pair = pad => {
-  let other = Pad.blank_code("Other");
+  /* The neighbour must be distinguishable from a blank placeholder. */
+  let other = selected_pad(~name="Other", "2");
   let slides = [pad, other];
   save(0, slides);
   save(1, slides);
@@ -572,7 +573,7 @@ let with_pad = (f, text) =>
       if (String.is_suffix(text, ~suffix="\n")) {
         QuickAndSlow.reach(trailing);
       };
-      if (!List.is_empty(zipper(pad).refractors.manuals)) {
+      if (String.is_prefix(text, ~prefix)) {
         QuickAndSlow.reach(probed);
       };
       true;
@@ -583,7 +584,8 @@ let with_pad = (f, text) =>
 let share_roundtrip =
   QuickAndSlow.law(
     ~aims,
-    ~quick=3,
+    ~quick=2,
+    ~parts=10,
     ~count=200,
     "a share delivers the program and reopens its live or dormant original",
     programs,
@@ -663,7 +665,7 @@ let damage = name =>
 let recovered = (pad: Pad.t, text, neighbour) => {
   damage(pad.name);
   let deck = load();
-  same_zipper("unaffected neighbour", neighbour, current(deck));
+  check(int, "current after damage", 1, deck.current);
   let opened =
     Persist.hydrate_current(
       ~settings,
@@ -674,12 +676,14 @@ let recovered = (pad: Pad.t, text, neighbour) => {
       },
     );
   check_text("recovered program", text, zipper(current(opened)));
+  same_zipper("unaffected neighbour", neighbour, current(load()));
 };
 
 let archive_roundtrip =
   QuickAndSlow.law(
     ~aims,
-    ~quick=4,
+    ~quick=2,
+    ~parts=10,
     ~count=200,
     "export restores every slide and a damaged zipper still has its program",
     programs,

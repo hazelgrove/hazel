@@ -84,7 +84,8 @@ let retired_lesson = () => {
   check_raises(
     "retired lesson",
     Sexplib0.Sexp.Not_found_s(Atom("List.find_exn: not found")),
-    () => TutorialsMode.Store.import(
+    () =>
+    TutorialsMode.Store.import(
       ~settings,
       data,
       ~tutorial_lessons=TutorialSettings.lessons,
@@ -92,12 +93,11 @@ let retired_lesson = () => {
     )
   );
   check(
-      string,
-      "unknown id already written",
-      Util.Id.to_string(id),
-      Util.Id.to_string(TutorialsMode.StoreTutorialKey.load()),
+    string,
+    "unknown id already written",
+    Util.Id.to_string(id),
+    Util.Id.to_string(TutorialsMode.StoreTutorialKey.load()),
   );
-
 };
 
 let cut_link = () => {

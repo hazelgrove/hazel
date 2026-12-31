@@ -302,6 +302,22 @@ let formatted_selection =
     },
   );
 
+/* A fresh frame makes each pin distinguishable on the way back. */
+let rec pin_frames = (n, page, past) => {
+  Test_Undo.(
+    if (n == 0) {
+      (page, past);
+    } else {
+      let frame = {
+        ...List.hd_exn(call_stack),
+        id: Haz3lcore.Id.mk(),
+      };
+      let next = apply(page, focus_action(TogglePin([frame])));
+      pin_frames(n - 1, next, [page, ...past]);
+    }
+  );
+};
+
 /* With the cap on, undo visits the last 250 pre-edit states in reverse. */
 let capped_history =
   Alcotest.test_case(
@@ -315,18 +331,7 @@ let capped_history =
         true,
         page.current.globals.settings.cap_undo_stack,
       );
-      let rec fill = (n, page, past) =>
-        if (n == 0) {
-          (page, past);
-        } else {
-          let frame = {
-            ...List.hd_exn(call_stack),
-            id: Haz3lcore.Id.mk(),
-          };
-          let next = apply(page, focus_action(TogglePin([frame])));
-          fill(n - 1, next, [page, ...past]);
-        };
-      let (full, past) = fill(251, page, []);
+      let (full, past) = pin_frames(251, page, []);
       Alcotest.(check(int))("undo depth", 250, undo_len(full));
       let oldest =
         List.fold(
