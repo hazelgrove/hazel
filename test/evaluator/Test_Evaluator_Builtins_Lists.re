@@ -13,6 +13,50 @@ module DeclaredTypes = {
   ];
 };
 
+let lists = QCheck.list_size(QCheck.Gen.int_bound(6), QCheck.int_range(-4, 4));
+let below_zero = QuickAndSlow.aim(~minimum=8, "negative cuts of nonempty lists");
+let empty = QuickAndSlow.aim(~minimum=2, "empty lists");
+
+let literal = xs => "[" ++ String.concat(~sep=",", List.map(xs, ~f=Int.to_string)) ++ "]";
+
+/* In parsed source -1 is a negation, in the result it is a literal. */
+module E = Language.IdTagged.FreshGrammar.Exp;
+let int_list = xs => E.list_lit(~ty=Language.IdTagged.FreshGrammar.Typ.int(), List.map(xs, ~f=E.int));
+let pair_result = (source, a, b) =>
+  evaluation_test(source, E.tuple([a, b]), elaborate(AtOnce.exp(source)));
+
+/* A cut keeps exactly the positions before it on the left and the rest on the right. */
+let cut = (xs, i) => {
+  let text = literal(xs);
+  let source = Printf.sprintf("(take(%s, %d), drop(%s, %d))", text, i, text, i);
+  let before = List.filteri(xs, ~f=(j, _) => j < i);
+  let after = List.filteri(xs, ~f=(j, _) => j >= i);
+  pair_result(source, int_list(before), int_list(after));
+};
+
+/* Right subtraction alternates signs starting with plus. Left subtraction negates the sum. */
+let folds = xs => {
+  let text = literal(xs);
+  let source = Printf.sprintf("(fold_left(%s, fun (a,x) -> a - x, 0), fold_right(%s, fun (x,a) -> x - a, 0))", text, text);
+  let sum = List.sum((module Int), ~f=Fn.id);
+  let alternating = List.mapi(xs, ~f=(i, x) => i mod 2 == 0 ? x : -x);
+  pair_result(source, E.int(-sum(xs)), E.int(sum(alternating)));
+};
+
+let position_tests =
+  QuickAndSlow.law(
+    ~quick=4, ~count=80, ~aims=[below_zero, empty],
+    "List cuts and subtraction folds follow the original positions",
+    QCheck.pair(lists, QCheck.int_range(-6, 9)),
+    ((xs, i)) => {
+      if (List.is_empty(xs)) {QuickAndSlow.reach(empty);}
+      else if (i < 0) {QuickAndSlow.reach(below_zero);};
+      cut(xs, i);
+      folds(xs);
+      true;
+    },
+  );
+
 let tests = (
   "Evaluator.ListBuiltins",
   [
@@ -497,5 +541,6 @@ let tests = (
       )
     ),
   ]
-  @ DeclaredTypes.tests,
+  @ DeclaredTypes.tests
+  @ position_tests,
 );
