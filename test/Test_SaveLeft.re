@@ -1730,11 +1730,21 @@ let import_independent_exercises =
         code,
         mark,
       );
+    let warnings = ref([]);
     ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
       data,
       ~exercise_specs=ExerciseSettings.exercises,
       ~settings,
       ~instructor_mode=true,
+    );
+    let warning = id => "Could not import exercise " ++ id ++ ".";
+    let sorted = List.sort(~compare=String.compare);
+    check(
+      list(string),
+      "one warning for each unreadable exercise",
+      sorted([warning(proof), warning(theorem)]),
+      sorted(warnings^),
     );
     switch (
       ExercisesMode.Store.load_exercise(

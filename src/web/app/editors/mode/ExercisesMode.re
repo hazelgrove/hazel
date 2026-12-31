@@ -307,16 +307,21 @@ module Store = {
     Result.try_with(() => Model.persistent_exercise_of_sexp(sexp))
     |> Result.ok;
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
+  let import =
+      (
+        ~report=print_endline,
+        data,
+        ~exercise_specs,
+        ~settings,
+        ~instructor_mode,
+      ) => {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
     StoreExerciseKey.save(exercise_export.cur_exercise);
     List.iter(exercise_export.exercise_data, ~f=((key, value)) =>
       switch (decode_exercise(value)) {
       | None =>
-        print_endline(
-          "Could not import exercise " ++ Id.to_string(key) ++ ".",
-        )
+        report("Could not import exercise " ++ Id.to_string(key) ++ ".")
       | Some(value) =>
         let spec =
           List.find_exn(exercise_specs, ~f=spec =>
