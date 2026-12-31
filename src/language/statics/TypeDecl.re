@@ -514,8 +514,12 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
     };
 };
 
-/* Only a forward reference across a value used as a path can need a
-   second pass. Its binding comes from checking the actual value. */
+/* Only forward references across values used as paths need a retry.
+   A later equation can refine the type of an earlier value. One pass
+   propagates that information across at least one more forward lookup.
+   After as many retries as there are such edges, a longer chain must
+   revisit an edge. Stop there: feeding p.T back through the inferred type
+   of p can otherwise add a list around the same hole on every pass. */
 let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
   let read = (~pending, ctx, tp, def) =>
     read(~pending, prepare(ctx, tp, def), tp, def);
@@ -530,21 +534,26 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
     f(ctx, read(~pending=[]));
   } else {
     let paths = Array.create(~len=Array.length(lines), []);
-    let rec pass = () => {
+    let edges = ref(0);
+    let rec pass = retries => {
       let changed = ref(false);
-      let record = (i, v: Ctx.var_entry) =>
-        if (!
-              List.exists(paths[i], ~f=(p: Ctx.var_entry) =>
-                TyVar.equal(p.name, v.name)
-              )) {
-          paths[i] = [v, ...paths[i]];
+      let record = (i, v: Ctx.var_entry) => {
+        let same_site = (p: Ctx.var_entry) => TyVar.equal(p.name, v.name);
+        switch (List.find(paths[i], ~f=same_site)) {
+        | Some(p) when Typ.equal(p.typ, v.typ) => ()
+        | previous =>
+          if (Option.is_none(previous)) {
+            incr(edges);
+          };
+          paths[i] = [v, ...List.filter(paths[i], ~f=p => !same_site(p))];
           changed := true;
         };
+      };
       let result =
         f(ctx, reader(~read, ~prepare, lines, deps, ~paths, ~record));
-      changed^ ? pass() : result;
+      changed^ && retries < edges^ ? pass(retries + 1) : result;
     };
-    pass();
+    pass(0);
   };
 };
 

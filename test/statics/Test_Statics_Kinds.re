@@ -421,7 +421,9 @@ module Gen = {
     );
     let under = t => List.is_empty(abs) ? t : Abs(abs, t);
     let arrows = (xs, kind) => TypKind.arrows(proper(xs), kind);
-    let direct = bool(rs);
+    /* A bare V = V re-exports the preceding V. In that case put
+       the loop under its own recursive binder. */
+    let direct = bool(rs) && !(List.is_empty(params) && List.is_empty(abs));
     {
       name,
       params,

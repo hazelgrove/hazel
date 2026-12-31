@@ -5778,9 +5778,13 @@ let leave_scope =
     switch (term_of(ty)) {
     | Path(Select(owner, TypeStep, name)) =>
       let owner = canonical_path(inner, owner);
-      /* `(Σ@•).T(τ̄) = ?` */
-      Known.is_a_hole(owner)
-        ? owner : with_(Path(Select(owner, TypeStep, name)));
+      /* A hole loses the identity of an abstract member. Keep the
+         original path to a manifest member until we read its definition. */
+      if (Known.is_a_hole(owner)) {
+        Option.is_some(member_definition(inner, ty)) ? ty : owner;
+      } else {
+        with_(Path(Select(owner, TypeStep, name)));
+      };
     | ProdProjection(owner, name) =>
       with_(ProdProjection(by_first_names(~inner, owner), name))
     | TypParamAp(fn, arg) =>

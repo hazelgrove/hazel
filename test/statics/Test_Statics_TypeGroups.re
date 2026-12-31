@@ -311,6 +311,68 @@ let rings = most =>
     String.concat(~sep="\n", spellings(r))
   );
 
+/* Each annotated hole projects the type of the next one. The last
+   projection reaches Int, independently of which alias asks first. */
+let path_clients = ((n, field, (value, expected))) => {
+  let rec links = (i, ty) =>
+    if (i == n) {
+      "let q=" ++ ty ++ ";type D" ++ Int.to_string(i) ++ "=q.T;";
+    } else {
+      let here = Int.to_string(i);
+      let next = Int.to_string(i + 1);
+      Printf.sprintf(
+        "type C%s=D%s;let p%s:C%s=?;type D%s=p%s.T;%s",
+        next,
+        next,
+        next,
+        next,
+        here,
+        next,
+        links(i + 1, "{type T=" ++ ty ++ "}"),
+      );
+    };
+  let (binding, result) =
+    field
+      ? ("let r:C0=?;let p0=r.x;", "{type T={let x:{type T=Int}}}")
+      : ("let p0:C0=?;", "{type T={type T=Int}}");
+  let middle = "type C0=D0;" ++ binding ++ "type B=p0.T;" ++ links(0, result);
+  let program = (before, after) =>
+    "{" ++ before ++ middle ++ after ++ value ++ ":Client}";
+  let client = "type Client=B;";
+  (
+    expected,
+    [
+      program("", client),
+      program("type Unused=B;", client),
+      program(client, ""),
+    ],
+  );
+};
+
+/* Adding an unused alias or moving a type equation preserves errors,
+   even through a chain of annotated holes. */
+let same_path_errors = ((expected, programs)) => {
+  let marks = Test_Statics_Modules.marks_of;
+  let first = marks(List.hd_exn(programs));
+  List.equal(
+    String.equal,
+    expected,
+    List.map(first, ~f=Mark.Variants.to_name),
+  )
+  && List.for_all(List.tl_exn(programs), ~f=source =>
+       same_marks(source, first, marks(source))
+     );
+};
+
+let chains = (~most, use) => {
+  QCheck.Gen.(
+    QCheck.make(
+      map(path_clients, triple(int_bound(most), bool, use)),
+      ~print=print_variants,
+    )
+  );
+};
+
 let examples = {
   open Test_Statics_Modules;
   open Test_Statics_Naming;
@@ -500,6 +562,18 @@ let examples = {
       fun
       | TypOnlyItself(_) => true
       | _ => false,
+    ),
+    good(
+      "A folded argument still re-exports its family",
+      "type T(a)=Int in type T(a)=T(^^fold(a)) in (1:T(Int))",
+    ),
+    good(
+      "A parameter shadows a later nonrec type",
+      "{type A(B)=B;type nonrec B=A(Int)}",
+    ),
+    good(
+      "A path through its own inferred field stops unfolding",
+      "{type A=B;let r:A=?;let p=r.x;type B={let x:{type T=[p.T]}}}",
     ),
     loop("A cycle cannot take parameters forever", "{type A=B;type B(a)=A}"),
     loop(
@@ -990,5 +1064,13 @@ let tests = (
       rings(3),
       ~slow_cases=rings(5),
       same,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=30,
+      "Adding an unused alias or reordering type equations preserves errors",
+      chains(~most=1, _ => ("true", ["ExpectationMismatch"])),
+      ~slow_cases=chains(~most=4, payload),
+      same_path_errors,
     ),
 );
