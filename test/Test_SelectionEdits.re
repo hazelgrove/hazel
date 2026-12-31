@@ -1,16 +1,52 @@
 open Haz3lcore;
 
-let programs = [|
-  "case x | 1 => 1 end",
-  "if x then 1 else 2",
-  "let abx = 1 in 22 + abx",
-  "1 + 23 + 4",
-  "^^fold(tu) + 25",
-  "^^fold(t)&&uv",
-  "f(abc, \"st\")",
-  "let y = ^^fold(ab) in\n(y, 12)",
-  "fun xy -> [xy, 10]",
-|];
+/* Each input carries the view that must accept it. The same operands are
+   used for random neighboring edits and for projection followed by removal. */
+let projector_inputs = (n: int): list((Language.ProjectorKind.t, string)) => {
+  let number = Int.to_string(n);
+  let deck = List.concat(CardView.Chooser.grid(Exp));
+  let (suit, rank) = List.nth_exn(deck, n mod List.length(deck));
+  let card =
+    "("
+    ++ CardTypes.show_suit(suit)
+    ++ ", "
+    ++ CardTypes.show_rank(rank)
+    ++ ")";
+  [
+    (Fold, number ++ " + ?"),
+    (Slider, number),
+    (SliderF, number ++ ".5"),
+    (Checkbox, Bool.to_string(n mod 2 == 0)),
+    (TextArea, "\"中\\n" ++ number ++ "\""),
+    (Table, "[(a=" ++ number ++ ", b=?), (a=101, b=2)]"),
+    (Card, "[" ++ card ++ ", (Clubs, Ace)]"),
+    (Livelit, "^slider(" ++ number ++ ")"),
+  ];
+};
+
+let programs =
+  Array.append(
+    [|
+      "case x | 1 => 1 end",
+      "if x then 1 else 2",
+      "let abx = 1 in 22 + abx",
+      "1 + 23 + 4",
+      "^^fold(tu) + 25",
+      "^^fold(t)&&uv",
+      "f(abc, \"st\")",
+      "let y = ^^fold(ab) in\n(y, 12)",
+      "fun xy -> [xy, 10]",
+    |],
+    projector_inputs(3)
+    |> List.map(~f=((kind, source)) =>
+         "^^"
+         ++ Language.ProjectorKind.name(kind)
+         ++ "("
+         ++ source
+         ++ ") + 25"
+       )
+    |> Array.of_list,
+  );
 
 let inner_caret = (z: Zipper.t): option(int) =>
   switch (z.caret) {
@@ -91,25 +127,36 @@ let indents_the_completed_case = (before, expected, after) => {
 let completed_case =
   QuickAndSlow.aim("deletions that completed and indented a case");
 
-/* A deletion away from a projector must keep its id in the term. */
-let projector_is_kept = (id, z) =>
-  Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id);
+let neighbors = QuickAndSlow.aim("neighboring projectors checked");
+let compared =
+  QuickAndSlow.aim(~minimum=10, "histories checking a neighboring projector");
 
-/* A deletion can reach the preceding projector only by going left from its edge. */
-let preceding_projector = (z: Zipper.t, a) =>
-  switch (List.last(fst(z.relatives.siblings))) {
-  | Some(Projector({ id, _ }))
-      when
-        !Selection.is_empty(z.selection)
-        || Option.is_some(inner_caret(z))
-        || List.mem(
-             Test_RoundtripFuzz.deletions(Right),
-             a,
-             ~equal=Poly.equal,
-           ) =>
-    Some(id)
-  | _ => None
-  };
+/* A deletion away from a projector keeps its identity, model and exact syntax. */
+let projector_is_kept = (before: Base.projector, z) =>
+  Id.Map.find(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, before.id)
+  |> Option.exists(~f=Base.equal_projector(before));
+
+/* Only deletion towards an adjacent projector can reach it, and a
+   selection limits deletion to its own contents. */
+let keeps_neighbors = (z: Zipper.t, a, after) => {
+  let kept = (piece, away) =>
+    switch (piece) {
+    | Some(Base.Projector(pr))
+        when
+          !Selection.is_empty(z.selection)
+          || Option.is_some(inner_caret(z))
+          || List.mem(
+               Test_RoundtripFuzz.deletions(away),
+               a,
+               ~equal=Poly.equal,
+             ) =>
+      QuickAndSlow.reach(neighbors);
+      projector_is_kept(pr, after);
+    | _ => true
+    };
+  let (left, right) = z.relatives.siblings;
+  kept(List.last(left), Right) && kept(List.hd(right), Left);
+};
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
@@ -123,9 +170,7 @@ let faults = (z: Zipper.t) => {
       fault("caret_is_in_a_token");
     } else if (List.mem(unselecting, a, ~equal=Poly.equal)) {
       None;
-    } else if (Option.exists(preceding_projector(z, a), ~f=id =>
-                 !projector_is_kept(id, after)
-               )) {
+    } else if (!keeps_neighbors(z, a, after)) {
       fault("projector_is_kept");
     } else {
       switch (expected) {
@@ -168,16 +213,22 @@ let selection_edits = (((start, _, _) as case, last)) => {
       )
     };
   let select = Test_RoundtripFuzz.select_of(last);
-  check(actions, z)
-  && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
+  let before = neighbors.reached;
+  let ok =
+    check(actions, z)
+    && check(actions @ [select], Test_RoundtripFuzz.apply(z, select));
+  if (neighbors.reached > before) {
+    QuickAndSlow.reach(compared);
+  };
+  ok;
 };
 
 let law =
   QuickAndSlow.law(
-    ~quick=18,
+    ~quick=6,
     ~count=1000,
-    ~aims=[completed_case],
-    "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
+    ~aims=[completed_case, neighbors, compared],
+    "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters and adjacent projectors",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
       QCheck.int_bound(1000),
