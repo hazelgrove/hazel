@@ -462,9 +462,33 @@ let check_nibs = () => {
   );
 };
 
+/* The completion gate accepts exactly the prefixes of grammar delimiters. */
+let check_delimiter_prefixes = () => {
+  let agrees = prefix =>
+    check(
+      bool,
+      "delimiter prefix " ++ prefix,
+      List.exists(Form.delims, ~f=String.is_prefix(~prefix)),
+      Form.is_delimiter_prefix(prefix),
+    );
+  agrees("");
+  List.iter(
+    Form.delims,
+    ~f=token => {
+      List.iter(Language.Token.prefixes(token), ~f=agrees);
+      agrees(token ++ "x");
+    },
+  );
+};
+
 let tests = (
   "FormId",
   [
+    test_case(
+      "delimiter prefixes for completion",
+      `Quick,
+      check_delimiter_prefixes,
+    ),
     test_case("shards keep the ends of the current mold", `Quick, check_nibs),
     test_case(
       "family is the (label, shape-role) quotient of the definition rows",

@@ -308,6 +308,20 @@ let has_label_of = (f: t, fam: family): bool =>
 let delims: list(Token.t) =
   all_of_family |> List.concat_map(~f=label_of_family) |> Token.sort_uniq;
 
+/* Token.sort_uniq puts all spellings that start with a prefix
+   together. Only the first possible match needs to be checked. */
+let is_delimiter_prefix = {
+  let tokens = Array.of_list(delims);
+  prefix =>
+    Array.binary_search(
+      tokens,
+      ~compare=Token.compare,
+      `First_greater_than_or_equal_to,
+      prefix,
+    )
+    |> Option.exists(~f=i => String.is_prefix(tokens[i], ~prefix));
+};
+
 /* The surface family of each binary operator; bin_op_to_string
  * below reads operator spellings off these maps and the label
  * table. The numeric classes (Int/SInt/Nat) share one surface

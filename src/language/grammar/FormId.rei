@@ -133,4 +133,6 @@ let label_of_family: family => FormLabel.t;
 let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;
 let delims: list(Token.t);
+/* Includes the empty prefix and an exact spelling. */
+let is_delimiter_prefix: string => bool;
 let bin_op_to_string: Operators.op_bin => Token.t;

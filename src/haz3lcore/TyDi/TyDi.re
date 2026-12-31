@@ -40,9 +40,7 @@ let suggest_witnesses = (z: Zipper.t): list(t) =>
 let witnesses = (~prefix=?, z) =>
   lazy(
     switch (prefix) {
-    | Some(prefix)
-        when !List.exists(Form.delims, ~f=String.is_prefix(~prefix)) =>
-      []
+    | Some(prefix) when !Form.is_delimiter_prefix(prefix) => []
     | _ => suggest_witnesses(z)
     }
   );
