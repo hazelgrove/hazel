@@ -197,7 +197,7 @@ let livelit_edit_test = () => {
     let edited = replace_int_lit(~from=777, ~to_=778, exp);
     let (result, _, steps) = work(~prev, edited);
     check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
-    within_budget(name, ~budget=168, steps);
+    within_budget(name, ~budget=91, steps);
   };
   rerun(
     "edit after a slider",
@@ -1527,7 +1527,7 @@ let shadowed_member_test = () => {
   check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
   let (result, _, steps) = work(~prev, edited);
   check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
-  within_budget("edit before a shadowing binding", ~budget=120, steps);
+  within_budget("edit before a shadowing binding", ~budget=62, steps);
 };
 
 /* Each entry shares its remaining items with the enclosing module.
