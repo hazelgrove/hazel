@@ -205,6 +205,9 @@ module Update = {
         }
         |> return_quiet;
       }
+    /* The file has not changed storage while the reader is running.
+       Let a pending save finish even if the reader later fails. */
+    | (Reading, Save as action)
     | (Reading, Globals(FinishImportAll(_)) as action)
     | (Saving, ImportFinished(_) as action)
     | (Idle, action) =>
@@ -227,7 +230,9 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
-    /* Hold input, replay and autosave until the page catches up. */
+    /* Only import progress may replace the page. Scheduled editor
+       replies wait in Page.Update, so no input here can edit either
+       version while we wait for the outcome. */
     | (Reading | Saving, _) => return_quiet(model)
     };
 

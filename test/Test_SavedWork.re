@@ -1107,6 +1107,81 @@ let page_import = (during, expected, ()) =>
     };
   });
 
+/* Let the assistant's second send phase fire while a file is being
+   imported. Only the original page should ever receive that callback. */
+let pending_reply = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let file = Test_LivePage.export(Off);
+    save("scratch", 0, [("A", "1")]);
+    Editors.StoreMode.save(Scratch);
+    let page = ref(Logged.Model.load());
+    let scheduled = ref([]);
+    let send = action =>
+      page :=
+        Logged.Update.update(
+          ~import_log=Log.import,
+          ~get_log_and=Log.get_and,
+          ~schedule_action=a => scheduled := [a, ...scheduled^],
+          action,
+          page^,
+        ).
+          model;
+    let chat = Test_SaveLeft.conversation(page^.current).chat_system.current;
+    let fire = ref(() => fail("no send scheduled"));
+    let previous = Agent.Update.defer_dispatch_send^;
+    Fun.protect(
+      () => {
+        Agent.Update.defer_dispatch_send := (callback => fire := callback);
+        send(
+          Editors(
+            Scratch(
+              AgentAction(
+                SendMessage(Message.Utils.mk_user_message("hello"), chat),
+              ),
+            ),
+          ),
+        );
+      },
+      ~finally=() => Agent.Update.defer_dispatch_send := previous,
+    );
+    flush();
+    let dispatch: Page.Update.t =
+      Editors(Scratch(AgentAction(DispatchSend(chat))));
+    let check_queue = expected => {
+      check(
+        list(string),
+        "scheduled replies",
+        List.map(expected, ~f=Page.Update.show),
+        List.map(scheduled^, ~f=Page.Update.show),
+      );
+      scheduled := [];
+    };
+    Page.Store.phase := Reading;
+    fire^();
+    check_queue([]);
+    reported("export file", () =>
+      send(Globals(FinishImportAll(Some("{"))))
+    );
+    check_queue([dispatch]);
+    let start = Globals.Update.FinishImportAll(Some(file));
+    let finish = ok => {
+      check_queue([ImportFinished(ok)]);
+      send(ImportFinished(ok));
+    };
+    send(Globals(start));
+    fire^();
+    check_queue([]);
+    reported("Could not save", () => flush(~fail_open=true, ()));
+    finish(false);
+    check_queue([dispatch]);
+    send(Globals(start));
+    fire^();
+    flush();
+    finish(true);
+    fire^();
+    check_queue([]);
+  });
+
 let failed_file = () =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
     let file = Test_LivePage.small_export(Off);
@@ -1256,6 +1331,7 @@ let tests = (
       page_import(`Commit, ["empty"]),
     ),
     row("replay never deletes recovery data", replay_copies),
+    row("scheduled replies follow the surviving page", pending_reply),
     row("a failed file write commits neither work nor log", failed_file),
     row(
       "off-screen slide survives a failed database open",
