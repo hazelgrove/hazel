@@ -3,12 +3,6 @@ open Language;
 
 module ET = Web.ExplainThis;
 
-/* Property-based test ensuring ExplainThis never raises while producing
-   documentation for any sub-term of an expression. The documentation for
-   each form substitutes term ids into its explanation string via a format,
-   so a mismatch between the number of `%s` placeholders and the number of
-   supplied arguments crashes at runtime. This test guards against that. */
-
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
 let docs = Web.ExplainThisModel.init;
 
@@ -21,33 +15,121 @@ let statics = term =>
     ),
   );
 
-let qcheck_explainthis_does_not_crash =
-  QCheck.Test.make(
-    ~name="ExplainThis.decide does not crash",
+/* A term at the cursor gets an answer even when it is ill typed. */
+let has_answer = (decision: ET.decision) =>
+  switch (decision) {
+  | NoDoc => false
+  | Prose(text)
+  | Markdown(text)
+  | DrvSyntax(_, text) => !String.is_empty(text)
+  | Doc(d) => !String.is_empty(d.explanation)
+  };
+
+/* With no saved choice the first (most specific) form is shown. */
+let default_form = (d: ET.doc) =>
+  List.hd(d.group.forms)
+  |> Option.exists(~f=(form: Web.ExplainThisForm.form) =>
+       Poly.equal(form.id, d.form.id)
+     );
+
+/* A Boolean's example in the header has the value under the cursor. */
+let same_boolean = (info: Info.t, decision: ET.decision) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Atom(Bool(b)), _ }, _ }) =>
+    switch (decision) {
+    | Doc(d) =>
+      String.equal(
+        Printer.of_segment(d.form.syntactic_form),
+        string_of_bool(b),
+      )
+    | _ => false
+    }
+  | _ => true
+  };
+
+/* At an equals sign the explanation links to this entry's value. */
+let right_entry = (value, links) =>
+  Id.Map.mem(links, Any.rep_id(value)) && Id.Map.length(links) == 2;
+
+/* Every link has a target and a partial call links its function and every argument. */
+let actual_targets = (info: Info.t, d: ET.doc, links) => {
+  let ids =
+    Option.value_map(Info.any_of(info), ~default=[], ~f=Test_Exp.ids_of_any);
+  Id.Map.keys(links)
+  |> List.for_all(~f=id => List.mem(ids, id, ~equal=Id.equal))
+  && (
+    switch (info, d.form.id) {
+    | (
+        InfoExp({ user_term: { term: DeferredAp(fn, args), _ }, _ }),
+        DeferredApExp,
+      ) =>
+      let terms = [fn, ...List.map(args, ~f=TupleEntry.value)];
+      Id.Map.length(links) == List.length(terms)
+      && List.for_all(terms, ~f=e => Id.Map.mem(links, Exp.rep_id(e)));
+    | _ => true
+    }
+  );
+};
+
+let explained = QuickAndSlow.aim(~minimum=1000, "map entries");
+let equals = QuickAndSlow.aim(~minimum=1, "entry equals signs");
+let partial = QuickAndSlow.aim(~minimum=1, "partial calls");
+let menus = QuickAndSlow.aim(~minimum=1, "specificity menus");
+let booleans = QuickAndSlow.aim(~minimum=1, "Boolean literals");
+
+let at_tile = (~key as id, ~data as info) => {
+  QuickAndSlow.reach(explained);
+  let decision = ET.decide(~docs, ~indicated=Some(id), Some(info));
+  let require = (name, holds) =>
+    if (!holds) {
+      QCheck.Test.fail_reportf("%s at %s", name, Info.cls_label(info));
+    };
+  require("has_answer", has_answer(decision));
+  require("same_boolean", same_boolean(info, decision));
+  switch (info) {
+  | InfoExp({ user_term: { term: Atom(Bool(_)), _ }, _ }) =>
+    QuickAndSlow.reach(booleans)
+  | _ => ()
+  };
+  let links = fst(ET.color_map_of(~globals, decision));
+  Option.bind(Info.any_of(info), ~f=Any.value_at_eq(id))
+  |> Option.iter(~f=value => {
+       QuickAndSlow.reach(equals);
+       require("right_entry", right_entry(value, links));
+     });
+  switch (decision) {
+  | Doc(d) =>
+    if (!List.is_empty(d.options)) {
+      QuickAndSlow.reach(menus);
+    };
+    if (Poly.equal(d.form.id, Web.ExplainThisForm.DeferredApExp)) {
+      QuickAndSlow.reach(partial);
+    };
+    require("default_form", default_form(d));
+    let rendered =
+      fst(snd(ET.mk_translation(~globals, ~inject=_ => (), d.explanation)));
+    require("actual_targets", actual_targets(info, d, rendered));
+    require(
+      "editor colors match links",
+      Id.Map.equal(String.equal, links, rendered),
+    );
+  | _ => ()
+  };
+};
+
+let explanations =
+  QuickAndSlow.law(
+    ~quick=8,
     ~count=1000,
+    ~aims=[explained, equals, partial, menus, booleans],
+    "ExplainThis answers at each tile and links to the indicated term",
     QCheck_Util.arb_exp(~minimal_idents=true, 12),
     exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
-    switch (statics(exp)) {
-    | exception _ => true
-    | info_map =>
-      Id.Map.iter(
-        info_map,
-        ~f=(info: Info.t) => {
-          let _ =
-            ET.color_map_of(
-              ~globals,
-              ET.decide(~docs, ~indicated=None, Some(info)),
-            );
-          ();
-        },
-      );
-      true;
-    }
-  });
+      let map = statics(exp);
+      Id.Map.iteri(map, ~f=at_tile);
+      Id.Map.mem(map, Exp.rep_id(exp));
+    },
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation
@@ -82,9 +164,8 @@ let negation_labels = () => {
 
 /* ===================== Characterization (golden) test =====================
 
-   The property test above only asserts that `decide` doesn't raise. Nothing
-   pinned down *which* sub-term each explanation actually links to, which is
-   exactly what a refactor of the coloring/specificity plumbing moves around.
+   The law above checks the links in an explanation. These examples also
+   check which terms the template colors at each specificity level.
 
    The color map is no use as a fingerprint: it is re-derived from the
    explanation's markdown links and never reads `colorings` at all, so it is
@@ -195,8 +276,8 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a doc form the refactor touches. Fixed inputs let us compare
+   the names and children of specific forms across changes. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),
@@ -666,7 +747,7 @@ let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Base) colorings=[fun (x,
 let plus = fun (x, y) -> x + y in plus(1, _) => (LetExp Var) colorings=[fun (x, y) -> x + y,plus,plus(1, _)]
 plus => VarExp colorings=[]
 plus => VarPat colorings=[]
-plus(1, _) => DeferredApExp colorings=[_,plus]
+plus(1, _) => DeferredApExp colorings=[1,_,plus]
 x + y => (BinOpExp (Int Plus)) colorings=[x,y]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
@@ -1085,8 +1166,7 @@ let expected_groups = [
    the test says so rather than staying silent.
 
    - SInt/Nat binary operators: Operators.op_bin has these arms and form_id
-     admits the groups, but OpExp defines no docs for them, so they fall through
-     to "No docs available".
+     admits the groups, but they share the Int forms.
    - SIntPat: MakeTerm only ever builds Atom(Int) literal patterns from surface
      syntax, so the SInt pattern doc appears unreachable from the editor. */
 let known_unreachable = [
@@ -1977,7 +2057,8 @@ let float_spelling = () =>
 
 let tests = (
   "ExplainThis",
-  narrow_color_map_tests
+  explanations
+  @ narrow_color_map_tests
   @ [
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
@@ -2021,7 +2102,29 @@ let tests = (
         )
       )
     ),
-    QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+    Alcotest.test_case(
+      "a folded type has its own explanation",
+      `Quick,
+      () => {
+        let folded =
+          statics(AtOnce.exp("0 : ^^fold(Int)"))
+          |> Id.Map.data
+          |> List.filter_map(~f=info =>
+               switch (info) {
+               | Info.InfoTyp({ user_term: { term: Projector(_), _ }, _ }) =>
+                 Option.map(doc_of(~docs, info), ~f=d =>
+                   Web.ExplainThisForm.show_form_id(d.form.id)
+                 )
+               | _ => None
+               }
+             );
+        Alcotest.(check(list(string)))(
+          "the folded type",
+          ["IntTyp"],
+          folded,
+        );
+      },
+    ),
     Alcotest.test_case(
       "a parenthesized binder is explained as what it holds",
       `Quick,

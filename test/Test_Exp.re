@@ -4,31 +4,21 @@ module F = IdTagged.FreshGrammar;
 
 /* Only occurrence ids are fresh. A copied binder also remembers
    where it was written, as a reference to another occurrence. */
-let ids_of_exp = (e: Exp.t): list(Id.t) => {
+let ids_of_any = (term: Any.t): list(Id.t) => {
   let found = ref([]);
   let _ =
-    Grammar.map_exp_annotation(
+    Grammar.map_any_annotation(
       (a: IdTagged.IdTag.t) => {
         found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
-      e,
+      term,
     );
   found^;
 };
 
-let ids_of_typ = (t: Typ.t): list(Id.t) => {
-  let found = ref([]);
-  let _ =
-    Grammar.map_typ_annotation(
-      (a: IdTagged.IdTag.t) => {
-        found := IdTagged.own_ids(a.ids) @ found^;
-        a;
-      },
-      t,
-    );
-  found^;
-};
+let ids_of_exp = e => ids_of_any(Exp(e));
+let ids_of_typ = t => ids_of_any(Typ(t));
 
 let check_disjoint = (msg, original, copy) => {
   check(
