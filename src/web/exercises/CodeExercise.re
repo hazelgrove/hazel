@@ -719,17 +719,21 @@ let persist = (state: state, ~spec: spec) => {
     positioned_editors(state.eds)
     |> List.filter_map(~f=((pos, editor: Editor.t)) => {
          let zipper = editor.state.zipper;
-         let changed_cell = original =>
-           PersistentZipper.persist_changed(~original, zipper);
          (
            switch (pos) {
-           | Prelude => changed_cell(spec.prelude)
-           | CorrectImpl => changed_cell(spec.correct_impl)
-           | HiddenTests => changed_cell(spec.hidden_tests.tests)
-           | HiddenBugs(_) => None
-           | YourTestsValidation
+           /* Validation and testing display the same tests editor. */
            | YourTestsTesting
-           | YourImpl => Some(PersistentZipper.persist(zipper))
+           | HiddenBugs(_) => None
+           | Prelude
+           | CorrectImpl
+           | HiddenTests
+           | YourTestsValidation
+           | YourImpl =>
+             PersistentZipper.persist_changed(
+               ~text_only=is_editable(pos, ~instructor_mode=false),
+               ~original=main_editor_of_state(~selection=pos, spec),
+               zipper,
+             )
            }
          )
          |> Option.map(~f=persisted => (pos, persisted));
@@ -740,7 +744,7 @@ let persist = (state: state, ~spec: spec) => {
     PersistentZipper.if_changed(~equal, ~original=part(spec), part(eds));
   let same_mutant = (m1, m2) =>
     String.equal(m1.hint, m2.hint)
-    && PersistentZipper.same_text(m1.impl, m2.impl);
+    && PersistentZipper.same_content(m1.impl, m2.impl);
   {
     editors: zippers,
     title: changed(String.equal, eds => eds.title),

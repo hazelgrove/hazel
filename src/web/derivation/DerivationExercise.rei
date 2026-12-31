@@ -48,7 +48,8 @@ let add_abbr:
 let del_abbr: (p('a), ~index: int) => p('a);
 let del_premise: (p('a), ~pos: pos) => p('a);
 let pop_premise: (p('a), ~pos: pos) => p('a);
-let push_premise: (p('a), ~pos: pos) => p('a);
+let push_premise:
+  (p(Haz3lcore.Editor.Model.t), ~pos: pos) => p(Haz3lcore.Editor.Model.t);
 let switch_rule:
   (
     p(Haz3lcore.Editor.Model.t),
@@ -64,7 +65,6 @@ type hint = string;
 type spec = p(Haz3lcore.Zipper.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
-let transition: transitionary_spec => spec;
 let farthest_pos: (pos, p('a)) => pos;
 let map: (p('a), 'a => 'b) => p('b);
 let mapi: (p('a), (pos, 'a) => 'b) => p('b);
@@ -109,7 +109,7 @@ let blank_spec: (~title: string, ~module_name: string) => spec;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(Haz3lcore.PersistentZipper.t);
 let of_persistent: persistent_state => spec;
-
+let transition: transitionary_spec => spec;
 let is_editable:
   (~instructor_mode: bool, ~scratch_mode: bool=?, ~trees: list('a), pos) =>
   bool;
@@ -135,7 +135,10 @@ module Saved: {
     prompt: option(string),
     [@sexp.option]
     prelude: option(Haz3lcore.PersistentZipper.t),
-    setup: Haz3lcore.PersistentZipper.t,
+    [@sexp.option]
+    setup: option(Haz3lcore.PersistentZipper.t),
+    [@sexp.option]
+    rule_set: option(Language.RuleImage.rule_set),
     trees: abbr_trees(deduction),
   };
 };

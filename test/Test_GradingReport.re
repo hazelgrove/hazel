@@ -10,50 +10,6 @@ let score =
     ((e1, m1), (e2, m2)) => approx_eq(e1, e2) && approx_eq(m1, m2),
   );
 
-let max_points_code = () => {
-  let spec: Web.CodeExercise.spec =
-    Web.CodeExercise.blank_spec(
-      ~title="test",
-      ~module_name="test",
-      ~point_distribution={
-        test_validation: 10,
-        mutation_testing: 40,
-        impl_grading: 50,
-      },
-      ~required_tests=0,
-      ~provided_tests=0,
-      ~num_wrong_impls=0,
-    );
-  check(
-    int,
-    "code max_points",
-    100,
-    Web.Exercise.max_points_of(Code(spec)),
-  );
-};
-
-let max_points_derivation = () => {
-  let spec =
-    Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "derivation max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Derivation(spec)),
-  );
-};
-
-let max_points_theorem = () => {
-  let spec =
-    Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "theorem max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Theorem(spec)),
-  );
-};
-
 let score_of_percent_full = () => {
   check(
     score,
@@ -130,6 +86,70 @@ let check_drv_slide_full_credit =
   check(score, name ++ " gets full credit", (max, max), report.overall);
 };
 
+let instructor_rules = () => {
+  open Web.DerivationExercise;
+  let spec = blank_spec(~title="D", ~module_name="D");
+  let saved =
+    mapi(
+      {
+        ...spec,
+        rule_set: AL,
+      },
+      pos =>
+      Editor.Model.mk(~root=root_of_pos(pos))
+    )
+    |> persist(~spec);
+  let rules = testable(Language.RuleImage.pp_rule_set, Poly.equal);
+  check(rules, "local rule set", AL, unpersist(saved, ~spec).rule_set);
+  check(
+    rules,
+    "submission rule set",
+    spec.rule_set,
+    unpersist(students_part(saved), ~spec).rule_set,
+  );
+};
+
+/* A correct proof for a different goal cannot earn full credit. */
+let submitted_goal = () => {
+  open Web.DerivationExercise;
+  let proof = Web.Ex_Conjunction_Commutativity.exercise;
+  let spec = {
+    ...proof,
+    trees: blank_spec(~title="D", ~module_name="D").trees,
+  };
+  let saved =
+    mapi(proof, pos => Editor.Model.mk(~root=root_of_pos(pos)))
+    |> persist(~spec);
+  let (earned, _) = Web.GradeExercise.grade_derivation(spec, saved).overall;
+  check(float(0.01), "the exercise sets the goal", 0., earned);
+};
+
+/* An earlier assumption cannot stand in for the assigned conclusion. */
+let referenced_goal = () => {
+  open Web.DerivationExercise;
+  let spec = Web.Ex_Conjunction_Commutativity.exercise;
+  let saved = untouched(spec);
+  let submitted =
+    Saved.{
+      ...saved,
+      trees:
+        List.drop_last_exn(saved.trees)
+        @ [Util.Tree.empty(Abbr.Abbr(Some(0)))],
+    };
+  let decoded =
+    submitted
+    |> Saved.sexp_of_t
+    |> Sexplib.Sexp.to_string
+    |> Sexplib.Sexp.of_string
+    |> Saved.t_of_sexp;
+  check(
+    score,
+    "no deduction at the goal",
+    (0., float_of_int(spec.max_points)),
+    Web.GradeExercise.grade_derivation(spec, decoded).overall,
+  );
+};
+
 let documentation_drv_slide_full_credit_cases =
   [
     (
@@ -155,7 +175,10 @@ let documentation_drv_slide_full_credit_cases =
 let thm_blank_grading = () => {
   let spec =
     Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  let report = Web.GradeExercise.grade_theorem(spec, ());
+  let report =
+    Web.TheoremExerciseMode.Model.(
+      of_spec(spec) |> persist |> Web.GradeExercise.grade_theorem(spec)
+    );
   let (earned, max) = report.overall;
   check(
     float(0.01),
@@ -320,9 +343,9 @@ let tests = (
       `Quick,
       grading_boxes_have_distinct_ids,
     ),
-    test_case("max_points_of Code", `Quick, max_points_code),
-    test_case("max_points_of Derivation", `Quick, max_points_derivation),
-    test_case("max_points_of Theorem", `Quick, max_points_theorem),
+    test_case("keep local instructor rules", `Quick, instructor_rules),
+    test_case("a reference cannot replace the goal", `Quick, referenced_goal),
+    test_case("ignore a submitted goal", `Quick, submitted_goal),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),
     test_case("score_of_percent zero", `Quick, score_of_percent_zero),

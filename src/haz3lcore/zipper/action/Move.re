@@ -229,79 +229,6 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
   };
 };
 
-/* Caret-position invariant for the char-level selection model:
- *   `Inner(n)` is right-neighbor-relative — the right-generalized
- *   neighbor must be a Piece P with `piece_max_idx(P) >= n`.
- * `by_char` / `by_token` movements maintain this via `set + move`.
- * Selection operations that lift content + reassemble can break it
- * (reassemble may absorb the named piece into an ancestor or shuffle
- * adjacent Secondaries across the caret). Such transitions must
- * re-canonicalize the structural state before setting an Inner caret;
- * the helpers below do that via `jump_to_shard`. */
-
-/* (tile_id, shard_idx) precisely identifies a single shard of a tile.
- * Shards of a multi-shard tile share `tile_id` so id alone is
- * ambiguous; `shard_idx` is the shard's index within the tile's label. */
-type inner_locator =
-  | Shard(Id.t, int)
-  | SecondaryId(Id.t);
-
-let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
-  switch (p) {
-  | Some(Tile(t)) =>
-    switch (t.shards) {
-    | [idx] => Some(Shard(t.id, idx))
-    | _ => None
-    }
-  | Some(Secondary(s)) => Some(SecondaryId(s.id))
-  | Some(Grout(_) | Projector(_))
-  | None => None
-  };
-
-/* Navigate so the right-generalized neighbor is the shard identified
- * by (tile_id, shard_idx). by_token-based, so the resulting structural
- * state is canonical. */
-let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
-  let at_target = ((_, r): Zipper.neighbors) =>
-    switch (r) {
-    | Some(Piece.Tile(t)) =>
-      Id.equal(t.id, tile_id)
-      && (
-        switch (t.shards) {
-        | [idx] => idx == shard_idx
-        | _ => false
-        }
-      )
-    | _ => false
-    };
-  let z = do_to_extreme(local(ByToken, Left), z);
-  at_target(Zipper.generalized_neighbors(z))
-    ? Some(z) : do_until(local(ByToken, Right), at_target, z);
-};
-
-/* Post-unselect canonicalization for collapsing a char-level selection
- * to an Inner caret target. Pre-unselect, capture the boundary piece
- * via `inner_locator_of_piece`; pass `target_caret` and `locator` here after
- * `Zipper.directional_unselect`. No-op for Outer targets or when the
- * boundary piece isn't a token. Comments need the same restoration as
- * tiles: reassembly can leave them to the left of another token while
- * Inner still indexes the original comment. */
-let canonicalize_inner_unselect =
-    (~locator: option(inner_locator), ~target_caret: CaretBase.t, z: t): t =>
-  switch (locator, target_caret) {
-  | (Some(Shard(tile_id, shard_idx)), Inner(_)) =>
-    switch (jump_to_shard(z, tile_id, shard_idx)) {
-    | Some(z') => Zipper.Caret.set(target_caret, z')
-    | None => Zipper.Caret.set(target_caret, z)
-    }
-  | (Some(SecondaryId(id)), Inner(_)) =>
-    switch (jump_to_side_of_id(Left, z, id)) {
-    | Some(z') => Zipper.Caret.set(target_caret, z')
-    | None => z
-    }
-  | _ => z
-  };
-
 /* Moves to the side of the tile with the given id where it is indicated: the
  * left, or else the right. None if it is indicated at neither. */
 let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
@@ -518,7 +445,7 @@ let move_dispatch =
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Info.get_binding_site(ci);
+    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
     jump_to_tile(z, binding_id);
   };
 
@@ -534,23 +461,10 @@ let pre_unselect = (a: Action.move, z: t): t => {
     | Point(_)
     | Goal(_) => z.selection.focus
     };
-  let landing_at_anchor = d != z.selection.focus;
-  let target_caret: CaretBase.t =
-    landing_at_anchor ? z.selection.anchor_caret : z.caret;
-  let locator =
-    inner_locator_of_piece(
-      landing_at_anchor
-        ? Selection.anchor_piece(z.selection)
-        : Selection.focus_piece(z.selection),
-    );
-  let z = Zipper.directional_unselect(d, z);
-  canonicalize_inner_unselect(~locator, ~target_caret, z);
+  Zipper.directional_unselect(d, z);
 };
 
-/* Drop the selection, caret at its focus, which may be inside a token. */
-let unselect_at_focus = (z: t): t =>
-  Selection.is_empty(z.selection)
-    ? z : pre_unselect(Local(z.selection.focus, ByChar), z);
+let unselect_at_focus = Zipper.unselect;
 
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
   if (fuel <= 0 || !in_skippable_indent(z)) {

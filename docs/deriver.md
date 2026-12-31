@@ -282,7 +282,7 @@ Inside a derivation tree you can mark a subtree as an **abbreviation** target (`
 
 The evaluator barely touches `DrvQuote` — `Transition.drv_transition` does two things only:
 
-1. Resolves `Quote(x)` (abbreviation references inside a quotation) to the already-evaluated `DrvQuote(...)` bound to `x` in the environment.
+1. Resolves `Quote(x)` (abbreviation references inside a quotation) to the already-evaluated `DrvQuote(...)` bound to `x` in the environment. `Substitution.in_drv` does this, for the evaluator and the stepper alike.
 2. Simplifies `Cons(p, ctx)` / `Concat(e1, e2)` when their context arguments reduce to `Ctx(es)` literals.
 
 Everything else inside a `DrvQuote` is carried through evaluation as-is. The result of evaluating `of_jdmt e end` is `DrvQuote(Exp(e'), Jdmt)` where `e'` has had any abbreviations resolved; `DrvGrading.ProofTree.conclusion_of_result` extracts `e'` back out for verification.
@@ -292,7 +292,7 @@ Everything else inside a `DrvQuote` is carried through evaluation as-is. The res
 A derivation has two persistent forms, both in `src/web/derivation/DerivationExercise.re`:
 
 - `persistent_state` holds everything. It is for derivation slides and the shipped examples, which no exercise is behind.
-- `Saved.t` is a student's or instructor's work on an exercise. What only an instructor can edit (title, module name, prompt, prelude, goal) is in it only if it differs from the exercise's own, so that a later correction of the exercise is seen. Max points and the rule set always come from the exercise.
+- `Saved.t` is a student's or instructor's work on an exercise. It records changes to cells, title, module name, prompt and rule set. Untouched cells follow the current exercise, even in an older submission. A student export omits instructor changes. The grader uses the assigned prelude, goal, rule set and maximum points.
 
 The `.ml` example files in `src/web/derivation/examples/` and `src/web/exercises/examples/` are the serialized form (one giant OCaml-literal record). They are loaded on app start by `Init.re`.
 
@@ -389,7 +389,7 @@ Regardless of which case you're in:
 | `src/language/term/TermBase.re`              | `DrvQuote(drv, sort)` / `DrvQuoteTy(sort)` constructors in Exp/Typ        |
 | `src/language/statics/Statics.re`            | `drv_to_info_map` — statics for every `Drv.Any.t` node                    |
 | `src/language/statics/Info.re`               | `InfoDrv`, `refine_sort_from_mold` helper                                 |
-| `src/language/term/Typ.re`                   | `DrvQuoteTy` type, `desugar_sig`, `DrvSort.to_string` in pretty-printing  |
+| `src/language/term/Typ.re`                   | `DrvQuoteTy` type, `DrvSort.to_string` in pretty-printing                 |
 | `src/language/dynamics/transition/Transition.re` | `drv_transition`, `DrvQuote` traversal during evaluation             |
 | `src/haz3lcore/TyDi/TyDiForms.re`            | Drv-sort autocompletion (`leading_drv_exp`, `infix_drv_exp`, …)           |
 | `src/haz3lcore/pretty/ExpToSegment.re`       | `drv_exp_to_pretty`, `drv_typ_to_pretty`, `drv_formula_to_pretty`         |

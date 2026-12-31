@@ -91,10 +91,7 @@ module Model = {
      which scoring reads. */
   let unpersist =
       (~settings, ~instructor_mode, persistent: persistent, spec): t => {
-    let saved =
-      DerivationExercise.mapi(persistent, pos =>
-        PersistentZipper.unpersist(~root=DerivationExercise.root_of_pos(pos))
-      );
+    let saved = DerivationExercise.of_persistent(persistent);
     {
       ...of_spec(~settings, ~instructor_mode, saved),
       spec,
@@ -974,9 +971,12 @@ module View = {
           }
         )
         @ (
-          !globals.settings.instructor_mode
-          && pos == Trees(List.length(eds.trees) - 1, Value)
-            ? [] : [del_premise_btn_view(~pos)]
+          DerivationExercise.is_editable(
+            ~instructor_mode=globals.settings.instructor_mode,
+            ~trees=eds.trees,
+            pos,
+          )
+            ? [del_premise_btn_view(~pos)] : []
         )
         @ [dropdown_switch_rule_view(~pos)],
       );
@@ -1055,6 +1055,7 @@ module View = {
           ~caption: option(string)=?,
           ~subcaption: option(string)=?,
           ~result_kind=`NoResults,
+          ~lines,
           ~scroll_code=?,
           this_pos: DerivationExercise.pos,
           cell: CellEditor.Model.t,
@@ -1077,6 +1078,7 @@ module View = {
           | Some(c) => CellCommon.caption(c, ~rest=?subcaption)
           | None => None
           },
+        ~lines,
         cell,
       );
     };
@@ -1084,7 +1086,8 @@ module View = {
     let conclusion_view = (~pos, ~editor) =>
       div(
         ~attrs=[Attr.class_("deduction-concl")],
-        [editor_view(~scroll_code=false, pos, editor)],
+        /* a judgment in the tree, not a program: no line numbers */
+        [editor_view(~lines=false, ~scroll_code=false, pos, editor)],
       );
 
     let deduction_view = (~children_node, ~pos, ~res, ~rule, ~editor) =>
@@ -1315,13 +1318,15 @@ module View = {
 
     let prelude_view =
       editor_view(
+        ~lines=true,
         Prelude,
         model.cells.prelude,
         ~subcaption=globals.settings.instructor_mode ? "" : " (Read-Only)",
         ~caption="Prelude",
       );
 
-    let setup_view = editor_view(Setup, model.cells.setup, ~caption="Setup");
+    let setup_view =
+      editor_view(~lines=true, Setup, model.cells.setup, ~caption="Setup");
 
     if (scratch_mode) {
       [rule_set_view, setup_view, derivations_view];

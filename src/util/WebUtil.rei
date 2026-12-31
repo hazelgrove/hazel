@@ -2,6 +2,8 @@
 
 module Node = Virtual_dom.Vdom.Node;
 module Attr = Virtual_dom.Vdom.Attr;
+/* Reapply a controlled boolean even when the model has not changed. */
+let bool_property: (string, bool) => Attr.t;
 let clss: list(string) => Attr.t;
 let div_c: (string, ~key: string=?, list(Node.t)) => Node.t;
 let span_c: (string, ~key: string=?, list(Node.t)) => Node.t;
@@ -12,27 +14,7 @@ let range:
   (~attrs: list(Attr.t)=?, ~min: string=?, ~max: string=?, string) => Node.t;
 module TextArea: {
   type t = Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.textAreaElement);
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type pos = {
-    row: int,
-    col: int,
-  };
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel =
-    | First
-    | Middle
-    | Last;
-  [@deriving (show({ with_path: false }), sexp, yojson)]
-  type rel_pos = {
-    rows: rel,
-    cols: rel,
-  };
   let get: string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.textAreaElement);
-  let content: t => string;
-  let lines: t => list(string);
-  let caret_pos: t => pos;
-  let rel: (int, int) => rel;
-  let caret_rel_pos: t => rel_pos;
   let caret_at_start: t => bool;
   let caret_at_end: t => bool;
   let is_last_pos: string => bool;

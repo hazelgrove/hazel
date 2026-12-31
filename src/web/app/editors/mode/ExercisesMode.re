@@ -83,7 +83,7 @@ module Model = {
         DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
       )
     | (Theorem(s), PTheorem(p)) =>
-      Theorem(TheoremExerciseMode.Model.unpersist(~settings, s, p))
+      Theorem(TheoremExerciseMode.Model.unpersist(s, p))
     | (Theorem(s), _) => Theorem(TheoremExerciseMode.Model.of_spec(s))
     };
 

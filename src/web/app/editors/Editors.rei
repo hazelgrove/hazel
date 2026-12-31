@@ -11,7 +11,7 @@ module Model: {
     | Tutorial(TutorialsMode.Model.t);
   let mode_of: t => mode;
   let mode_string: t => string;
-  let supports_viewport_culling: t => bool;
+  let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
 };
