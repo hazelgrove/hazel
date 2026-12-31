@@ -16,12 +16,6 @@ type request = {
   right: list(Token.t),
 };
 
-type repair_stats = {
-  complete_multitiles: int,
-  incomplete_multitiles: int,
-  preserved_anchors: int,
-};
-
 /* Requests */
 
 let token_of_shard = (shard: Tile.t): option(Token.t) =>
@@ -69,65 +63,50 @@ let request_is_empty = (request: request): bool =>
   | _ => false
   };
 
-let request_changed = (a: request, b: request): bool =>
-  compare(a.left, b.left) != 0 || compare(a.right, b.right) != 0;
+/* Match a prefix of the pending delimiters in reading order. When
+   none is wanted on this side, leave its tiles together. */
+let rec consume = (needed, available: Segment.t) =>
+  switch (needed, available) {
+  | ([], _)
+  | (_, []) => needed
+  | (
+      [next, ...rest],
+      [Tile({ shards: [i], children: [], _ } as t), ...tl],
+    ) =>
+    consume(String.equal(Tile.token(t, i), next) ? rest : needed, tl)
+  | (_, [Tile(t), ...tl]) =>
+    consume(consume(needed, Tile.disassemble(t)), tl)
+  | (_, [Secondary(_) | Grout(_) | Projector(_), ...tl]) =>
+    consume(needed, tl)
+  };
 
-let consume_tokens_in_order =
-    (obligations: list(Token.t), available: list(Token.t)): list(Token.t) => {
-  let rec go = (obligations, available) =>
-    switch (obligations, available) {
-    | ([], _) => []
-    | (_, []) => obligations
-    | ([need, ...rest_need] as obligations, [tok, ...rest_available]) =>
-      need == tok
-        ? go(rest_need, rest_available) : go(obligations, rest_available)
+/* How many generations must be opened to supply these delimiters?
+   Stop at the first satisfying prefix. If only some are supplied,
+   use all the generations. If none are supplied, keep them all. */
+let request_depth = (request, ancestors: Ancestors.t) => {
+  let rec go = (n, pending, ancestors: Ancestors.t) =>
+    switch (ancestors) {
+    | [(ancestor, (pre, suf)), ...tl] when !request_is_empty(pending) =>
+      let (before, after) = Ancestor.disassemble(ancestor);
+      let left = consume(consume(pending.left, after), suf);
+      let right = consume(consume(pending.right, pre), before);
+      go(
+        n + 1,
+        {
+          left,
+          right,
+        },
+        tl,
+      );
+    | []
+    | [_, ..._] =>
+      /* consume only drops elements from the front. */
+      phys_equal(request.left, pending.left)
+      && phys_equal(request.right, pending.right)
+        ? 0 : n
     };
-  go(obligations, available);
+  go(0, request, ancestors);
 };
-
-let rec tokens_of_segment = (seg: Segment.t): list(Token.t) =>
-  List.concat_map(~f=tokens_of_piece, seg)
-
-and tokens_of_piece = (piece: Piece.t): list(Token.t) =>
-  switch (piece) {
-  | Piece.Tile(tile)
-      when List.length(tile.shards) == 1 && List.is_empty(tile.children) =>
-    tokens_of_shards([tile])
-  | Piece.Tile(tile) => tokens_of_segment(Tile.disassemble(tile))
-  | _ => []
-  };
-
-let consume_request =
-    (
-      ~left_available: list(Token.t),
-      ~right_available: list(Token.t),
-      request: request,
-    )
-    : request => {
-  left: consume_tokens_in_order(request.left, right_available),
-  right: consume_tokens_in_order(request.right, left_available),
-};
-
-let consume_request_by_generation =
-    (request: request, (ancestor, parent_sibs): Ancestors.generation)
-    : request => {
-  let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
-  consume_request(
-    ~left_available=tokens_of_segment(fst(parent_sibs) @ left_dis),
-    ~right_available=tokens_of_segment(right_dis @ snd(parent_sibs)),
-    request,
-  );
-};
-
-let rec any_generation_consumes_request =
-        (request: request, ancestors: Ancestors.t): bool =>
-  switch (ancestors) {
-  | [] => false
-  | [generation, ...rest] =>
-    let next = consume_request_by_generation(request, generation);
-    request_changed(request, next)
-    || any_generation_consumes_request(next, rest);
-  };
 
 /* Candidate Construction */
 
@@ -231,39 +210,6 @@ let flatten_generation =
   );
 };
 
-/* Flatten ancestors into siblings until the current request has been
-   satisfied. Irrelevant generations may still be traversed to reach an
-   outer generation that can discharge the request, but once the request
-   is empty the remaining outer context is preserved. */
-let rec expand_scope =
-        (
-          request: request,
-          siblings: Siblings.t,
-          affected_rev: Ancestors.t,
-          ancestors: Ancestors.t,
-          fresh_map: Id.Map.t((Id.t, list(int))),
-        ) =>
-  switch (ancestors) {
-  | [] => (siblings, List.rev(affected_rev), [], fresh_map)
-  | _ when request_is_empty(request) => (
-      siblings,
-      List.rev(affected_rev),
-      ancestors,
-      fresh_map,
-    )
-  | [generation, ...rest] =>
-    let (siblings, fresh_map) =
-      flatten_generation(generation, siblings, fresh_map);
-    let request = consume_request_by_generation(request, generation);
-    expand_scope(
-      request,
-      siblings,
-      [generation, ...affected_rev],
-      rest,
-      fresh_map,
-    );
-  };
-
 /* Repair incidental breakage from freshening: if a freshened shard
    survived rescan (still has its fresh ID) and no other piece was
    converted to take its original (id, shard_index), then it was
@@ -286,34 +232,45 @@ let repair_fresh_ids =
     let scope = Array.of_list(pre @ suf);
     /* Whether the shards of `id` are in order in the scope */
     let in_order = (id: Id.t): bool =>
-      scope
-      |> Array.to_list
-      |> List.concat_map(~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) when Id.equal(t.id, id) => t.shards
-           | Tile(_)
-           | Grout(_)
-           | Secondary(_)
-           | Projector(_) => []
-           }
-         )
+      Array.fold_right(scope, ~init=[], ~f=(p: Piece.t, rest) =>
+        switch (p) {
+        | Tile(t) when Id.equal(t.id, id) => t.shards @ rest
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => rest
+        }
+      )
       |> List.is_sorted_strictly(~compare=Int.compare);
-    /* Whether each other tile is between the same two shards of `id`, or
-       outside of all */
+    /* For each other id remember the gap of its first piece. Before the
+       first and after the last shard are the same gap. With a single
+       shard that is the only possible gap. */
     let crosses_none = (id: Id.t): bool => {
       let count = Array.count(scope, ~f=p => Id.equal(Piece.id(p), id));
-      let (_, places) =
-        Array.fold(scope, ~init=(0, Id.Map.empty), ~f=((n, places), p) =>
-          Id.equal(Piece.id(p), id)
-            ? (n + 1, places)
-            : (
-              n,
-              Id.Map.add_multi(places, ~key=Piece.id(p), ~data=n % count),
-            )
+      count == 1
+      && TypingWork.incremental()
+      || {
+        let places = Stdlib.Hashtbl.create(16);
+        let n = ref(0);
+        Array.for_all(
+          scope,
+          ~f=p => {
+            let key = Piece.id(p);
+            if (Id.equal(key, id)) {
+              incr(n);
+              true;
+            } else {
+              let gap = n^ % count;
+              switch (Stdlib.Hashtbl.find_opt(places, key)) {
+              | Some(old) => gap == old
+              | None =>
+                Stdlib.Hashtbl.add(places, key, gap);
+                true;
+              };
+            };
+          },
         );
-      Id.Map.for_all(places, ~f=ns =>
-        List.for_all(ns, ~f=n => n == List.hd_exn(ns))
-      );
+      };
     };
     Array.iteri(scope, ~f=(i, p) =>
       switch (p) {
@@ -393,24 +350,20 @@ let rec collect_multitiles = (seg: Segment.t): (list(Id.t), int) =>
     seg,
   );
 
-/* Score a segment's multi-delimiter tiles, counting how many complete ones are
-   anchors (ids present in `anchors`). */
-let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
-  let (complete_ids, incomplete_multitiles) = collect_multitiles(seg);
-  {
-    complete_multitiles: List.length(complete_ids),
-    incomplete_multitiles,
-    preserved_anchors:
-      List.count(complete_ids, ~f=id => Id.Map.mem(anchors, id)),
+/* Prefer more complete forms. At equal counts accept fewer
+   incomplete forms only if each complete id was complete before.
+   Only that tie needs a set of anchors. */
+let should_accept_repair = ((base, missing), (candidate, remaining)) => {
+  let n = List.length(base);
+  let m = List.length(candidate);
+  m > n
+  || m == n
+  && remaining < missing
+  && {
+    let anchors = Hash_set.of_list((module Id.Key), base);
+    List.for_all(candidate, ~f=Hash_set.mem(anchors));
   };
 };
-
-let should_accept_repair =
-    (base_stats: repair_stats, candidate_stats: repair_stats): bool =>
-  candidate_stats.complete_multitiles > base_stats.complete_multitiles
-  || candidate_stats.complete_multitiles == base_stats.complete_multitiles
-  && candidate_stats.preserved_anchors == base_stats.preserved_anchors
-  && candidate_stats.incomplete_multitiles < base_stats.incomplete_multitiles;
 
 let accept_candidate =
     (
@@ -421,29 +374,15 @@ let accept_candidate =
       z: t,
     )
     : t => {
-  let (base_complete_ids, base_incomplete) =
-    collect_multitiles(Relatives.zip(base_scope));
-  /* The base's complete multi-delimiter tiles are the anchors; all of them are
-     trivially preserved in the base itself. */
-  let anchors =
-    List.fold_left(
-      ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=()),
-      ~init=Id.Map.empty,
-      base_complete_ids,
-    );
-  let base_stats = {
-    complete_multitiles: List.length(base_complete_ids),
-    incomplete_multitiles: base_incomplete,
-    preserved_anchors: List.length(base_complete_ids),
-  };
+  let base = collect_multitiles(Relatives.zip(base_scope));
   let local_relatives =
     {
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
     |> Relatives.reassemble;
-  let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
-  if (should_accept_repair(base_stats, candidate_stats)) {
+  let candidate = collect_multitiles(Relatives.zip(local_relatives));
+  if (should_accept_repair(base, candidate)) {
     Zipper.settle(
       ~was=Zipper.zip(z),
       ~root,
@@ -527,15 +466,10 @@ let go_request = (~root, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
-    if (any_generation_consumes_request(request, z.relatives.ancestors)) {
+    let depth = request_depth(request, z.relatives.ancestors);
+    if (depth > 0) {
       let (siblings, affected_ancestors, outer_ancestors, fresh_map) =
-        expand_scope(
-          request,
-          z.relatives.siblings,
-          [],
-          z.relatives.ancestors,
-          Id.Map.empty,
-        );
+        flatten_to_depth(depth, z.relatives.siblings, z.relatives.ancestors);
       let candidate = crack_rescan_repair(~fresh_map, siblings);
       /* If the result still has incomplete multi-delimiter tiles and
          there are unflattened outer ancestors, flatten them all and
@@ -593,7 +527,7 @@ let go_request = (~root, z: t): t =>
           z,
         );
       };
-    }
+    };
   };
 
 /* A generous bound on how many ancestor generations the fallback will flatten
@@ -1011,12 +945,16 @@ let read_finished =
     ...place,
     local: Segment.next_sort(place.local, t),
   };
-  /* How often each delimiter is in `waiting`, which can be as long as the text */
-  let awaited = Hashtbl.create((module String));
-  let count = (change, missing: list(Tile.t)) =>
+  /* Each waiting shard contributes one binding. Removing the top
+     binding exposes any other form waiting for the same token. */
+  let awaited = Stdlib.Hashtbl.create(16);
+  let opening = shard => {
+    let missing = Tile.right_missing_shards(shard);
     List.iter(missing, ~f=t =>
-      change(awaited, Tile.token(t, Tile.l_shard(t)))
+      Stdlib.Hashtbl.add(awaited, Tile.token(t, Tile.l_shard(t)), ())
     );
+    missing;
+  };
   /* `member` is the definition waiting for a possible `in` at this level.
      Save it with the surrounding form while reading a child. When it turns
      into an expression, change its earlier shards on the final reversal:
@@ -1156,20 +1094,17 @@ let read_finished =
           : (place, member);
       let taken =
         switch (waiting, member) {
-        | (
-            [([first, ..._] as missing, outside, outer_member), ...around],
-            _,
-          )
+        | ([([first, ...more], outside, outer_member), ...around], _)
             when is_it(first) =>
-          count(Hashtbl.decr(~remove_if_zero=true), missing);
-          Some((first, outside, around, outer_member));
+          Stdlib.Hashtbl.remove(awaited, token);
+          Some((first, outside, around, outer_member, more));
         | (_, Some(definition)) when String.equal(token, "in") =>
           Hash_set.add(expressions, definition.id);
-          Some((Segment.member_in(definition), place, waiting, None));
+          Some((Segment.member_in(definition), place, waiting, None, []));
         /* Typed, it goes to that form, and leaves out what is waiting before. */
         | (_, Some(_) | None)
             when
-              Hashtbl.mem(awaited, token)
+              Stdlib.Hashtbl.mem(awaited, token)
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
         | (_, Some(_) | None) =>
@@ -1205,12 +1140,12 @@ let read_finished =
                 children: [],
               };
             };
-          Some((t, place, waiting, member));
+          Some((t, place, waiting, member, []));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
       | None => None
-      | Some((shard, place, around, member)) =>
+      | Some((shard, place, around, member, more)) =>
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
           let member =
@@ -1223,8 +1158,9 @@ let read_finished =
             };
           go(around, after(place, shard), member, acc, tl);
         } else {
-          let missing = Tile.right_missing_shards(shard);
-          count(Hashtbl.incr, missing);
+          /* Taking the '=' of 'let' leaves exactly the 'in' we
+             already put on the stack. Only a new opener adds shards. */
+          let missing = List.is_empty(more) ? opening(shard) : more;
           go(
             [(missing, place, member), ...around],
             Segment.place_inside(
