@@ -1314,6 +1314,8 @@ let tests = (
               true,
               switch (cursor.inspected) {
               | Some(InfoExp({ user_term: { term: Ap(_), _ }, _ })) => true
+              /* Only the application spans this selection. Any other form
+                 means the inspector missed the selected term. */
               | _ => false
               },
             );
