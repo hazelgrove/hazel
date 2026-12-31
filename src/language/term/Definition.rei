@@ -183,7 +183,9 @@ type facts = {
   mutable needs: option(list(need)),
   mutable written: option(written),
   /* Whether it is met again in what is written out below it. */
-  mutable comes_back: option(bool),
+  mutable circle: option(Hash_set.t(int)),
+  /* Of the calls in the head that it is, with nothing known of the names in it. */
+  mutable parts_called: option(list(Part.t)),
 };
 
 /* What the names mean. */
@@ -253,8 +255,9 @@ type child =
   | In_a_hole(Part.t, env);
 
 /* What a head, or a path, is but for its parts, and these. Two that are written
-   alike have one text, with their parts in one order. */
-let parts_of: (scope, head) => (string, list(child));
+   alike have one text, with their parts in one order. With [casts], include
+   the sites and types of signature holes that a cast must retain. */
+let parts_of: (~casts: bool, head) => (string, list(child));
 let parts_of_path: path => (string, list(child));
 
 /* The members of a signature in one order, a value apart from a type of its
@@ -272,6 +275,8 @@ let for_good: int;
    `type F = F`, `type F(a) = F([a])` and `type F(a) = Id(F(a))` define. With
    `type G(a) = Fst(a, G(a)) in type F = G(F)` F is not, but G is, as its head
    is its parameter. In `rec x -> rec y -> x` it is the outer one that is not.
+   Nor is `type F(?) = F`: it is looked for below a binder also where the number of
+   parameters is a hole.
 
    This looks through type functions and projections, so it says more than the
    usual condition on what is written (Amadio and Cardelli). A definition that is
@@ -304,12 +309,11 @@ type use =
   | Exact;
 
 /* What the type function [fn] needs of each of its parameters, or its entry
-   `..l..m` does, for [entry] = [l, m] at the first [params] of them. [casts]:
-   whether it is for a cast, which can rely on a hole of a signature only where
-   both types have it. */
+   `..l..m` does, for [entry] = [l, m] at the first [params] of them. For a cast
+   use the scope of that judgment, which can rely on a hole of a signature
+   only where both types have it. */
 let uses_of_parameters:
-  (~casts: bool, Ctx.t, ~params: int, ~entry: list(string), Typ.t) =>
-  list(use);
+  (scope, ~params: int, ~entry: list(string), value) => list(use);
 
 /* The kind of a type function: how many types it takes, group by group. An entry
    that needs itself ([circle]) is an error and is `?`, so its kind is not known. */

@@ -348,6 +348,57 @@ let tests = (
         check(named, "x and x' stay distinct", expected, result);
       },
     ),
+    /* What a binder is renamed to can be captured further in. */
+    test_case(
+      "a block in a block does not capture what a binder is renamed to",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("y", Exp.var("x"))]);
+        let block = (x, inner, used) =>
+          Exp.module_([
+            Mod.mod_let(Pat.var(x), Exp.int(1)),
+            Mod.mod_let(
+              Pat.var("m"),
+              Exp.module_([
+                inner,
+                Mod.mod_let(Pat.var("z"), Exp.tuple(used)),
+              ]),
+            ),
+          ]);
+        let expr =
+          block(
+            "x",
+            Mod.mod_let(Pat.var("x'"), Exp.int(2)),
+            [Exp.var("x"), Exp.var("x'"), Exp.var("y")],
+          );
+        let result = Substitution.in_exp(env, expr);
+        let free_below =
+          switch (result.term) {
+          | Module([
+              _,
+              { term: ModLet(_, { term: Module([_, z]), _ }), _ },
+            ]) =>
+            Language.Exp.free_vars({
+              ...result,
+              term: Module([z]),
+            })
+          /* Substitution keeps the form. */
+          | _ => []
+          };
+        check(
+          int,
+          "the outer x, that of the block and x' are three",
+          3,
+          List.length(free_below),
+        );
+        check(
+          list(string),
+          "only the outer x is free",
+          ["x"],
+          Language.Exp.free_vars(result),
+        );
+      },
+    ),
     /* And a later item sees the member, not the substitution. */
     test_case(
       "a later item sees the member it follows",
