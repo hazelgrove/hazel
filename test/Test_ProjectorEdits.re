@@ -315,7 +315,8 @@ let parse_losslessly = source => {
    ordered by when the probes were added, independently of their position. */
 let reload_law =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
+    ~parts=20,
     ~count=200,
     "a reload changes nothing, and changing any model survives a save",
     Test_MenhirFuzz.arb_fuzzed,
