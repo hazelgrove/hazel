@@ -102,6 +102,11 @@ and blade length are also editable. Use positive counts and spread. The
 sample targets a few hundred leaves at most. Larger scenes can exceed the
 editor's JIT time limit or the renderer's geometry budget.
 
+Try changing the sphere and tube subdivisions in `Highlight.trace`.
+The renderer skips invalid markers. Both axes must be integers at most
+64. A sphere needs at least three slices and two stacks. A tube needs
+at least one segment and three sides.
+
 ## Following the code in Scratch
 
 Start at `Graphics.respond`. Its `Build` case calls `Tree.build`. Follow
@@ -110,7 +115,8 @@ Each stroke names its parent, branch and final node. The caption reports
 the requested counts. For each stroke, `Tessellate` calls `Geometry.mesh`.
 `Paths` computes the centerline, `Bark` sweeps rings along it and
 `Leaves` builds the blade surface. `Triangles.build` connects the vertices with indexed faces.
-The browser batches these buffers for Three.js. A change to the initial pose moves the camera. Other
+`Pigment.brush` computes the linear color of each vertex. The browser
+batches the buffers for Three.js. A change to the initial pose moves the camera. Other
 geometry edits preserve the camera.
 
 To change the control ranges, edit `Limits.rpm` or `Limits.levels`.
@@ -126,13 +132,16 @@ neighbors appear, where they go and how to fit their labels. Try changing
 `FocusMap.distance` or the oval dimensions in `Symbols.style`.
 The `marks` list gives the painting order. In `Symbols.halo`, change
 `radius = 18.` to `radius = 19.` and watch the selected ring grow.
-The transparent circle underneath the symbol makes small targets easier
+`Svg.button` adds the accessible label. `Svg.connector` pairs a visible
+path with a wider transparent path for picking. The transparent circle underneath the symbol makes small targets easier
 to click. `Animation.link` supplies the two control points that bend each
 connector. `Animation.transition` chooses the arriving and departing
 symbols and wires, including moves that interrupt a previous animation.
 `Animation.frame` samples them together. Try changing `duration_ms` from
 360 to 900 to see the motion more slowly. `Keys.press` recognizes the arrow
 chords. `Highlight.trace` chooses the overlay on the path back to the base.
+`Lighting.overlay` controls whether other geometry can hide a highlight.
+`Pointer.diagram` turns SVG events into activation or preview requests.
 `Pointer.update` decides whether a press becomes a pick or a drag.
 `Pointer.pick` converts the projected endpoints to pixels and chooses
 between a branch and either of its nodes.
@@ -166,7 +175,8 @@ callback or hold a WebGL resource in a Hazel value.
 - `plant.mjs` validates and batches indexed buffers and indexes the graph by ID.
 - `tree.js` manages the renderer, camera and frame loop.
 - `pick.mjs` reports pointer events, ray intersections and projected 3D coordinates.
-- `diagram.mjs` matches DOM elements by ID and paints SVG frames from the layout and transition replies.
+- `diagram.mjs` creates DOM elements from the slide’s SVG tags, attributes
+  and text, then moves the elements as it receives animation frames.
 
 To replace these adapters, the host needs operations for resource
 creation and disposal, event subscription and cancellation, and drawing.

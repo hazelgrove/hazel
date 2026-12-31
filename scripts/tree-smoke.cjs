@@ -19,19 +19,56 @@ async function smoke(browser) {
           configurable:true, writable:true,
           value:(ticket, respond) => install(ticket, event => {
             if (event.c === "Camera") window.firstCamera ??= () => respond(event);
+            // Pin the diagram clock halfway through both keyboard moves so
+            // even a slow browser interrupts an actual in-flight frame.
+            if (window.holdFrame && event.c === "Animate")
+              // Keep the JIT tuple and its labels intact. This input is fresh per frame.
+              event.v[event.v.$l.indexOf("elapsed")] = event.v.elapsed = 180;
             const reply = respond(event);
-            // A cursor move samples the symbol and both ends of its wire
-            // together, even when an earlier animation was interrupted.
-            if (event.c === "Animate" && reply.v.again && !window.checkedWires) {
-              let roots = 0, wires = 0;
-              for (let p = reply.v.enter; p; p = p.t) {
-                const {pose,wire} = p.h;
-                if (!wire) { roots++; continue; }
-                if (wire.t || wire.h.finish.x !== pose.x || wire.h.finish.y !== pose.y)
-                  throw Error("wire detached from " + p.h.id);
-                wires++;
+            if (window.holdFrame && event.c === "Align") {
+              const parents = tree => {
+                const map = new Map();
+                function visit(xs, parent) {
+                  for (let p = xs; p; p = p.t) {
+                    const {id, children} = p.h.v;
+                    map.set(id, parent);
+                    visit(children, id);
+                  }
+                }
+                visit(tree);
+                return map;
+              };
+              window.parents = {enter:parents(event.v.after.tree), leave:parents(event.v.before.tree)};
+              if (window.midpoint) {
+                let shared = 0;
+                for (let p = reply.v.enter; p; p = p.t) {
+                  const old = window.midpoint.get(p.h.id);
+                  if (!old) continue;
+                  for (const key of ["x","y","size","opacity"])
+                    if (p.h.tween.start[key] !== old[key]) throw Error("jump at " + p.h.id + "." + key);
+                  shared++;
+                }
+                window.shared = shared;
               }
-              window.checkedWires = roots === 1 && wires > 0;
+            }
+            if (window.holdFrame && event.c === "Animate" && reply.v.again) {
+              const poses = new Map();
+              for (let p = reply.v.enter; p; p = p.t) poses.set(p.h.id, p.h.pose);
+              window.midpoint = new Map(poses);
+              // A departing wire may still have one live endpoint.
+              for (let p = reply.v.leave; p; p = p.t)
+                if (p.h.symbol) poses.set(p.h.id, p.h.pose);
+              for (const side of ["enter","leave"]) {
+                for (let p = reply.v[side]; p; p = p.t) {
+                  const {id,wire} = p.h;
+                  const parent = window.parents[side].get(id);
+                  if (!parent && !wire) continue;
+                  const at = (point, pose) => pose && point.x === pose.x && point.y === pose.y;
+                  if (!wire || wire.t || !at(wire.h.start, poses.get(parent)) || !at(wire.h.finish, poses.get(id)))
+                    throw Error(side + " wire detached from " + parent + " -> " + id);
+                  window.checkedWires[side]++;
+                }
+              }
             }
             if (event.c === "Build") {
               const scene = reply.v;
@@ -67,6 +104,20 @@ async function smoke(browser) {
   const specimens = () => page.evaluate(() => window.specimens);
   const initial = await specimens();
   assert.deepEqual(initial.at(-1), [137,822]);
+  // The slide supplies the button labels, visible curves and separate
+  // transparent pick paths. Both paths must follow the same curve.
+  const baseNode = panel.locator('g[data-id="base"]');
+  assert.equal(await baseNode.locator("title").textContent(), await baseNode.getAttribute("aria-label"));
+  assert.equal(await panel.locator("svg line").getAttribute("stroke-dasharray"), "4 5");
+  const paths = await panel.locator("svg path[data-pick]").evaluateAll(hits =>
+    hits.map(hit => [hit.dataset.pick, hit.getAttribute("stroke-width"),
+      hit.getAttribute("d"), hit.previousElementSibling.getAttribute("d")]));
+  assert.ok(paths.length > 0);
+  for (const [branch, width, hit, visible] of paths) {
+    assert.match(branch, /^B[0-9]+$/);
+    assert.equal(width, "10");
+    assert.ok(hit && hit === visible);
+  }
   const original = await canvas.elementHandle();
   const click = async name => {
     await panel.getByRole("button", { name, exact: true }).click();
@@ -102,9 +153,26 @@ async function smoke(browser) {
   await page.waitForFunction(() => document.fullscreenElement?.classList.contains("tree-study"), null, {timeout: 8000});
   const diagram = panel.locator("section");
   await diagram.focus();
+  await page.evaluate(() => {
+    window.checkedWires = {enter:0, leave:0};
+    window.holdFrame = true;
+  });
   await page.keyboard.press("ArrowUp");
   await panel.locator('[aria-pressed=true][data-id="B1"]').waitFor();
   await page.keyboard.press("ArrowDown");
+  await panel.locator('[aria-pressed=true][data-id="base"]').waitFor();
+  const interrupted = await page.evaluate(() => {
+    window.holdFrame = false;
+    return {shared:window.shared, ...window.checkedWires};
+  });
+  assert.ok(interrupted.shared > 1, "no shared symbols on interruption");
+  assert.ok(interrupted.enter > 0 && interrupted.leave > 0, "missing animated wire batch");
+  await diagram.locator("svg:not([data-moving])").waitFor();
+  assert.equal(await diagram.locator('g[aria-hidden=true]').count(), 0);
+  // A focused SVG item consumes activation and leaves arrow navigation available.
+  await diagram.locator('g[data-id="B1"]').press("Space");
+  await panel.locator('[aria-pressed=true][data-id="B1"]').waitFor();
+  await diagram.locator('g[data-id="base"]').press("Enter");
   await panel.locator('[aria-pressed=true][data-id="base"]').waitFor();
   assert.ok(await page.evaluate(() => !!document.fullscreenElement));
   await click("FS");
@@ -167,7 +235,6 @@ async function smoke(browser) {
   });
   await arrows("ArrowUp", "B1");
   await settled();
-  assert.ok(await page.evaluate(() => window.checkedWires), "missing animated wire batch");
   const samples = await page.evaluate(() => window.samples);
   assert.ok(samples.some(([scale,y]) => scale < samples[0][0] && y > samples[0][1] && y < samples.at(-1)[1]),
     "branch did not move and zoom continuously");
@@ -180,6 +247,7 @@ async function smoke(browser) {
   await arrows("ArrowDown", "B1");
   await arrows("ArrowDown", "base");
   await arrows("ArrowDown+ArrowLeft", "B48");
+  assert.match(await diagram.locator("header span").textContent(), /^B48\s/);
   await arrows("ArrowUp", "base");
   await arrows("ArrowRight+ArrowDown", "B59");
   await arrows("ArrowUp", "base");

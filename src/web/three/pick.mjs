@@ -20,8 +20,10 @@ export function onPick(canvas, targetAt, choose, ask, ready, hover) {
     pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel", pointerleave:"Leave"
   })) canvas.addEventListener(name, e => {
     if (!ready()) return;
-    const reply = ask("Gesture", {phase:{c:phase}, previous:session ?? ask("NewPointer"),
-      contact:{pointer:e.pointerId, x:e.clientX, y:e.clientY}, sample:() => targetAt(e), primary:e.isPrimary,
+    // Intersect the mesh before entering the time-limited Hazel callback.
+    const input = phase === "Press" ? {c:phase, v:targetAt(e)} : {c:phase};
+    const reply = ask("Gesture", {phase:input, previous:session ?? ask("NewPointer"),
+      contact:{pointer:e.pointerId, x:e.clientX, y:e.clientY}, primary:e.isPrimary,
       button:e.button, buttons:e.buttons, touch:e.pointerType === "touch",
       modified:e.ctrlKey || e.shiftKey || e.metaKey || e.altKey});
     session = reply.session;

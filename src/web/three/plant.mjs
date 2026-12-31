@@ -1,7 +1,17 @@
-import {BufferGeometry, Color, Float32BufferAttribute, Vector3} from "three";
+import {BufferGeometry, Float32BufferAttribute, Vector3} from "three";
 
 function requireData(ok) {
   if (!ok) throw new Error("Invalid scene data");
+}
+
+// Three.js subdivides these primitives outside the slide's execution budget.
+// Limit each axis to 64 subdivisions (at most 65 x 65 vertices per marker).
+export function validMarker({c,v}) {
+  if (c === "Surface") return true;
+  const axis = (n,min) => Number.isInteger(n) && n >= min && n <= 64;
+  if (!Number.isFinite(v?.radius) || v.radius <= 0 || v.radius > 10000) return false;
+  return c === "Tube" ? axis(v.segments,1) && axis(v.sides,3)
+    : c === "Ball" && axis(v.slices,3) && axis(v.stacks,2);
 }
 
 function* list(xs, limit) {
@@ -18,21 +28,16 @@ function vector({x, y, z}) {
 
 // Batch indexed triangle buffers, preserving per-face picking identities.
 function batch() {
+  const channel = n => Number.isFinite(n) && Math.abs(n) <= 100;
   const positions = [], colors = [], indices = [], targets = [];
   return {
-    add(id, {paint, vertices, faces}) {
-      const color = new Color();
-      if (paint.c === "RGB") color.setHex(paint.v);
-      else {
-        requireData(paint.c === "HSL");
-        color.setHSL(paint.v.hue, paint.v.saturation, paint.v.lightness);
-      }
+    add(id, {vertices, faces}) {
       const start = indices.length;
       const base = positions.length / 3;
-      for (const {point, shade} of list(vertices, 65536)) {
-        requireData(positions.length < 900000 && Number.isFinite(shade) && Math.abs(shade) <= 100);
+      for (const {point, red, green, blue} of list(vertices, 65536)) {
+        requireData(positions.length < 900000 && channel(red) && channel(green) && channel(blue));
         vector(point).toArray(positions, positions.length);
-        colors.push(color.r*shade, color.g*shade, color.b*shade);
+        colors.push(red, green, blue);
       }
       const size = positions.length / 3 - base;
       const valid = i => Number.isInteger(i) && i >= 0 && i < size;

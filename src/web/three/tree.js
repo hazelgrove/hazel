@@ -1,10 +1,10 @@
 import {
   CatmullRomCurve3, TubeGeometry, SphereGeometry, MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight,
   LineBasicMaterial, LineLoop, Mesh, MeshStandardMaterial, PerspectiveCamera,
-  Scene, Vector3, BufferGeometry, WebGLRenderer
+  Scene, BufferAttribute, BufferGeometry, WebGLRenderer
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { draw as geometry } from "./plant.mjs";
+import { draw as geometry, validMarker } from "./plant.mjs";
 
 import { rayAt, onPick } from "./pick.mjs";
 import { diagram, navigation } from "./diagram.mjs";
@@ -70,17 +70,16 @@ export function mount(root) {
     }
   }
   function mark(object, paint, spec, layer, group) {
+    if (!validMarker(spec)) return;
     let shape;
     if (spec.c === "Surface") {
-      // Reuse the blade's triangles at their original world coordinates.
+      // Copy just this range. Disposing a marker must never free a shared GPU buffer.
       const {start, count} = object.surface;
-      const source = drawing.caps;
-      const positions = source.getAttribute("position");
-      const vertices = [];
-      for (let i = start; i < start + count; ++i) {
-        vertices.push(new Vector3().fromBufferAttribute(positions, source.index.getX(i)));
-      }
-      shape = new BufferGeometry().setFromPoints(vertices);
+      const indices = drawing.caps.index.array.subarray(start, start + count);
+      const positions = drawing.caps.getAttribute("position");
+      const vertices = new BufferAttribute(new Float32Array(3 * count), 3);
+      indices.forEach((i, j) => vertices.copyAt(j, positions, i));
+      shape = new BufferGeometry().setAttribute("position", vertices);
     } else shape = spec.c === "Tube"
       ? new TubeGeometry(new CatmullRomCurve3(object.points), spec.v.segments, spec.v.radius, spec.v.sides, false)
       : new SphereGeometry(spec.v.radius, spec.v.slices, spec.v.stacks);
@@ -122,10 +121,10 @@ export function mount(root) {
       lights.push(light);
     }
     for (let p = studio.palette; p; p = p.t) {
-      const {role,color} = p.h;
-      if (!materials.has(role.c)) materials.set(role.c,
-        new MeshBasicMaterial({depthTest:false, depthWrite:false, side:DoubleSide}));
-      materials.get(role.c).color.set(color);
+      const {role, brush} = p.h;
+      const paint = materials.get(role.c) ?? new MeshBasicMaterial({side:DoubleSide});
+      paint.setValues({color:brush.color, depthTest:brush.depth_test, depthWrite:brush.depth_write});
+      materials.set(role.c, paint);
     }
   }
   const ring = new LineLoop(new BufferGeometry(),
@@ -234,7 +233,7 @@ export function mount(root) {
       // A saved editor URL can pair old callbacks with a newer renderer.
       // Check before making any requests that depend on the scene format.
       const source = callback("Build");
-      if (source.protocol !== 2) {
+      if (source.protocol !== 3) {
         label.textContent = "Incompatible Tree slide";
         recovery.hidden = false;
         return;

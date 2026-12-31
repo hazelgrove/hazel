@@ -3,7 +3,7 @@ const path = require("node:path");
 
 async function capture(browser) {
   const page = await browser.newPage({viewport:{width:1440, height:850}, reducedMotion:"reduce"});
-  const base = process.argv[2] || "http://127.0.0.1:8919/";
+  const base = process.argv[2] || "http://127.0.0.1:8920/";
   await page.goto(new URL("part9b.html", base).href);
   const panel = page.locator(".tree-study").first();
   await panel.getByText("137 leaves · 822 root tips", {exact:true}).waitFor({timeout:90000});

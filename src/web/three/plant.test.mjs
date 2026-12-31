@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { draw } from "./plant.mjs";
+import { draw, validMarker } from "./plant.mjs";
 
 const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
 function sample(attachment, change = s => s, plan = p => p) {
@@ -22,10 +22,10 @@ function sample(attachment, change = s => s, plan = p => p) {
   return draw(change(scene), (event,{stroke, origin, seed}) => {
     assert.equal(event,"Tessellate");
     const end = {x:0,y:stroke.node.depth,z:0};
-    const row = p => [0,1,2].map(x => ({point:{...p,x},shade:1}));
+    const row = p => [0,1,2].map(x => ({point:{...p,x},red:0.2158605,green:1.65,blue:0.007}));
     const vertices = list([...row(origin),...row(end)]);
     const faces = [[0,1,4],[0,4,3],[1,2,5],[1,5,4],[2,0,3],[2,3,5]].map(([a,b,c_index])=>({a,b,c_index}));
-    const surface = {paint:{c:"RGB",v:0x625342}, vertices, faces:list(faces)};
+    const surface = {vertices, faces:list(faces)};
     const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
     const edge = {id:stroke.edge, kind:"Branch", glyph:{c:"BranchDiamond"}, depth:0,
       height:Math.min(end.y,origin.y), position:{c:"Along",v:list([origin,end])},
@@ -107,4 +107,41 @@ test("path to the base alternates branches and joints at signed depths", () => {
   assert.deepEqual(path("B48"), ["B48","base"]);
   assert.deepEqual(path("N51"), ["N51","B48","base"]);
   assert.deepEqual(["N42","N2","N1","base","N51"].map(id => graph.get(id).depth), [3,2,1,0,-1]);
+});
+
+test("linear vertex colors retain bright values up to the Float32 upload", () => {
+  const {connections, caps} = sample(14);
+  for (const mesh of [connections, caps]) {
+    const color = mesh.getAttribute("color");
+    assert.equal(color.count, mesh.getAttribute("position").count);
+    assert.deepEqual([...color.array.slice(0,3)], [0.2158605,1.65,0.007].map(Math.fround));
+  }
+  for (const red of [NaN, Infinity, 101, "1"]) {
+    assert.throws(() => sample(14, undefined, plan => {
+      plan.draws.h.buffer.vertices.h.red = red;
+      return plan;
+    }), /Invalid scene data/);
+  }
+});
+
+test("triangle indices refer to vertices of their own buffer", () => {
+  for (const key of ["a","b","c_index"]) for (const bad of [6,-1,1.5]) {
+    assert.throws(() => sample(14, undefined, plan => {
+      plan.draws.h.buffer.faces.h[key] = bad;
+      return plan;
+    }), /Invalid scene data/);
+  }
+});
+
+test("editable markers have bounded subdivisions before Three.js allocation", () => {
+  const ball = {radius:0.135, slices:16, stacks:12};
+  const tube = {radius:0.066, segments:32, sides:8};
+  assert.ok(validMarker({c:"Surface"}));
+  assert.ok(validMarker({c:"Ball",v:ball}));
+  assert.ok(validMarker({c:"Tube",v:tube}));
+  for (const bad of [10000,65,0,1.5,Infinity,NaN]) {
+    for (const key of ["slices","stacks"]) assert.ok(!validMarker({c:"Ball",v:{...ball,[key]:bad}}));
+    for (const key of ["segments","sides"]) assert.ok(!validMarker({c:"Tube",v:{...tube,[key]:bad}}));
+  }
+  assert.ok(!validMarker({c:"Tube",v:{...tube,radius:Infinity}}));
 });

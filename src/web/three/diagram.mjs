@@ -1,33 +1,32 @@
-function svg(tag, props, parent) {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
-  parent.append(el);
-  return el;
-}
-
 function paint(role) {
   if (role === "transparent" || role === "none") return role;
   if (!/^[a-z]+$/.test(role)) throw Error("Invalid palette role");
   return "var(--tree-" + role + ")";
 }
 
-function drawMark(parent, {c, v}) {
-  const rotate = "rotate(" + (v.angle ?? 0) + ")";
-  if (c === "Caption") {
-    svg("text", {x:v.x, y:v.y, transform:rotate, "text-anchor":v.anchor, fill:paint(v.color),
-      "font-size":v.size, "font-weight":v.weight}, parent).textContent = v.value;
-    return;
+// Only these SVG primitives cross the boundary. Text is always literal.
+const tags = new Map(Object.entries({
+  Group:"g", Title:"title", Text:"text", Circle:"circle", Rect:"rect", Ellipse:"ellipse", Line:"line", Path:"path"
+}));
+const attributes = new Map(Object.entries({
+  X:"x", Y:"y", Radius:"r", Rx:"rx", Ry:"ry", Width:"width", Height:"height", Rotate:"transform",
+  Fill:"fill", Stroke:"stroke", StrokeWidth:"stroke-width", Dash:"stroke-dasharray", Anchor:"text-anchor",
+  FontSize:"font-size", Weight:"font-weight", Left:"x1", Right:"x2", ClassName:"class", Role:"role",
+  TabIndex:"tabindex", Label:"aria-label", Pressed:"aria-pressed", Identity:"data-id", Pick:"data-pick"
+}));
+function draw(parent, {c,v}) {
+  if (c === "Words") return parent.append(document.createTextNode(v));
+  const tag = tags.get(v.tag.c);
+  if (!tag) throw Error("Unknown SVG primitive");
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (let p = v.attrs; p; p = p.t) {
+    const {c,v} = p.h, key = attributes.get(c);
+    if (!key) throw Error("Unknown SVG attribute");
+    el.setAttribute(key, c === "Fill" || c === "Stroke" ? paint(v) : c === "Rotate" ? `rotate(${v})` : v);
   }
-  const {fill,stroke,width,interactive} = v.pen;
-  const style = {fill:paint(fill), stroke:paint(stroke), "stroke-width":width};
-  if (interactive) style.class = "glyph";
-  switch (c) {
-    case "Circle": return svg("circle", {...style, r:v.radius}, parent);
-    case "Rectangle": return svg("rect", {...style, x:v.x, y:v.y, width:v.width, height:v.height,
-      rx:v.corner, transform:rotate}, parent);
-    case "Ellipse": return svg("ellipse", {...style, rx:v.rx, ry:v.ry, transform:rotate}, parent);
-    default: throw Error("Unknown SVG primitive");
-  }
+  for (let p = v.children; p; p = p.t) draw(el, p.h);
+  parent.append(el);
+  return el;
 }
 
 // Keep the last painted pose on each live symbol. A second click can
@@ -64,8 +63,12 @@ function motion(canvas, ask) {
     previous = next;
     const timeline = ask("Align", {before:layout(before), after:layout(next),
       reduced:matchMedia("(prefers-reduced-motion: reduce)").matches});
-    const retiring = timeline.leave && svg("g", {"pointer-events":"none","aria-hidden":true}, canvas);
-    if (retiring) canvas.prepend(retiring);
+    const retiring = timeline.leave && document.createElementNS(canvas.namespaceURI, "g");
+    if (retiring) {
+      retiring.setAttribute("aria-hidden", "true");
+      retiring.setAttribute("pointer-events", "none");
+      canvas.prepend(retiring);
+    }
     for (let p = timeline.leave; p; p = p.t) {
       const {id, symbol, wire} = p.h;
       if (symbol) {
@@ -104,29 +107,28 @@ export function diagram(root, select, preview, ask) {
     footer {position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:12px;color:var(--tree-muted)}
     section:focus-within {outline:2px solid var(--tree-line);outline-offset:-2px}
     text {font-family:ui-monospace,monospace;paint-order:stroke;stroke:var(--tree-paper);stroke-width:2.5;stroke-linejoin:round}
-    g[role] {cursor:pointer;outline:none} g[role]:is(:hover,:focus-visible) .glyph {stroke:var(--tree-purple);stroke-width:3}
+    g[role], [data-pick] {cursor:pointer;outline:none} g[role]:is(:hover,:focus-visible) .glyph {stroke:var(--tree-purple);stroke-width:3}
     </style><header><b></b><span></span></header>
     <svg></svg>
     <footer></footer>`;
   root.append(panel);
   const canvas = panel.querySelector("svg");
   // Delegate input once. Redrawing a large fan replaces hundreds of SVG elements.
-  const pick = target => {
-    const el = target?.closest?.("[data-id],[data-pick]");
-    return el && canvas.contains(el) ? el.dataset.id ?? el.dataset.pick : undefined;
-  };
-  function activate(event) {
-    const id = pick(event.target);
-    if (!id) return;
-    event.preventDefault();
-    event.stopPropagation();
-    panel.focus({preventScroll:true});
-    select(id);
+  function interact(e) {
+    if (!canvas.firstChild) return; // No live drawing on an incompatible slide.
+    const el = e.target?.closest?.("[data-id],[data-pick]");
+    const id = el && canvas.contains(el) ? el.dataset.id ?? el.dataset.pick : "";
+    const action = ask("DiagramInput", {event:e.type, key:e.key ?? "", touch:e.pointerType === "touch", id});
+    if (action.c === "Peek") preview(action.v || undefined);
+    if (action.c === "Activate") {
+      e.preventDefault();
+      e.stopPropagation();
+      panel.focus({preventScroll:true});
+      select(action.v);
+    }
   }
-  canvas.addEventListener("click", activate);
-  canvas.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") activate(e); });
-  canvas.addEventListener("pointerover", e => { if (e.pointerType !== "touch") preview(pick(e.target)); });
-  canvas.addEventListener("pointerleave", () => preview());
+  for (const type of ["click", "keydown", "pointerover", "pointerleave"])
+    canvas.addEventListener(type, interact);
   const transition = motion(canvas, ask);
   return ({spec,sheet,heading,tree}) => {
     panel.querySelector("b").textContent = heading;
@@ -138,26 +140,15 @@ export function diagram(root, select, preview, ask) {
     canvas.setAttribute("aria-label", spec.title);
     const {x,y,width,height} = spec.bounds;
     canvas.setAttribute("viewBox", [x,y,width,height].join(" "));
-    const {left,right,color,dash,gap} = spec.line;
-    const ground = sheet.ground && svg("line", {x1:left, x2:right, y1:0, y2:0,
-      stroke:paint(color), "stroke-dasharray":dash+" "+gap}, canvas);
+    const ground = sheet.ground && draw(canvas, spec.line);
     const lines = new Map(), items = new Map();
     for (let p = sheet.wires; p; p = p.t) {
-      const {child,target,stroke:role,hit_color,hit_width} = p.h;
-      const color = paint(role);
-      const stroke = svg("path", {fill:"none",stroke:color}, canvas);
-      const hit = svg("path", { fill:"none", stroke:paint(hit_color), "stroke-width":hit_width, cursor:"pointer" }, canvas);
-      lines.set(child, {stroke,hit});
-      hit.dataset.pick = target;
+      const {child,stroke,hit} = p.h;
+      lines.set(child, {stroke:draw(canvas, stroke), hit:draw(canvas, hit)});
     }
     for (let p = sheet.icons; p; p = p.t) {
-      const {id, pose, selected, style} = p.h;
-      const {title, marks} = style;
-      const g = svg("g", { role:"button", tabindex:-1,
-        "aria-label":title, "aria-pressed":selected, "data-id":id }, canvas);
-      svg("title", {}, g).textContent = title;
-      for (let p = marks; p; p = p.t) drawMark(g, p.h);
-      items.set(id, {size:pose.size, pose, g});
+      const {id, pose, drawing} = p.h;
+      items.set(id, {size:pose.size, pose, g:draw(canvas, drawing)});
     }
     transition({items, lines, ground, tree, origin:sheet.ground});
   };
