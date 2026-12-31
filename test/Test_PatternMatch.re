@@ -152,7 +152,7 @@ module Laws = {
     ("C", Some(Pair(Int, Bool))),
   ];
 
-  let rec gen_value = (ty: ty, st): Language.Exp.t =>
+  let rec gen_value = (~unfinished=false, ty: ty, st): Language.Exp.t =>
     QCheck.Gen.(
       switch (ty) {
       | Int => map(n => Exp.int(n), int_range(0, 1))
@@ -176,11 +176,16 @@ module Laws = {
             List.fold_right(vs, ~init=tl, ~f=(v, tl) =>
               Exp.cons(~ty=Language.Typ.unsettled, v, tl)
             ),
-          list_size(int_range(0, 1), gen_value(ty)),
-          map(
-            vs => Exp.list_lit(~ty=Language.Typ.unsettled, vs),
-            list_size(int_range(0, 2), gen_value(ty)),
+          list_size(
+            int_range(unfinished ? 1 : 0, unfinished ? 2 : 1),
+            gen_value(ty),
           ),
+          unfinished
+            ? return(Exp.empty_hole())
+            : map(
+                vs => Exp.list_lit(~ty=Language.Typ.unsettled, vs),
+                list_size(int_range(0, 2), gen_value(ty)),
+              ),
         )
       | Pair(ty1, ty2) =>
         map2(
@@ -318,7 +323,9 @@ module Laws = {
       Labeled([("a", Int), ("", Int), ("b", Int)]),
     ];
 
-  let arb = (types: list(ty)): QCheck.arbitrary((pat, Language.Exp.t)) =>
+  let arb =
+      (~unfinished=false, types: list(ty))
+      : QCheck.arbitrary((pat, Language.Exp.t)) =>
     QCheck.make(
       ~print=
         ((p, v)) =>
@@ -327,7 +334,13 @@ module Laws = {
           ++ Language.Exp.show(v),
       QCheck.Gen.(
         oneof_list(types)
-        >>= (ty => pair(gen_pat(~holes=true, ~name="x", ty), gen_value(ty)))
+        >>= (
+          ty =>
+            pair(
+              gen_pat(~holes=true, ~name="x", ty),
+              gen_value(~unfinished, ty),
+            )
+        )
       ),
     );
 
@@ -380,9 +393,10 @@ module Laws = {
     let branches = List.mapi(ps, ~f=(i, p) => (p, Exp.int(i)));
     PatternMatch.take_branch(Util.Id.Map.empty, v, branches)
     |> Option.map(~f=(taken: PatternMatch.taken) => {
-         let is_taken = ((_, body)) => phys_equal(body, taken.body);
-         let (i, _) = List.findi_exn(branches, ~f=_ => is_taken);
-         (i, taken.bindings);
+         switch (taken.body.term) {
+         | Atom(Int(n)) => (Bigint.to_int_exn(n), taken.bindings)
+         | _ => fail("Every branch body is its integer index")
+         }
        });
   };
 
@@ -465,8 +479,27 @@ module Laws = {
     };
   };
 
+  let unfinished_lists = arb(~unfinished=true, [List(Int)]);
+
+  /* A list literal and its cons spelling rule out the same unfinished lists. */
+  let list_spellings_agree = ((p, v)) =>
+    switch (Language.Pat.term_of(with_holes(p))) {
+    | ListLit(ps) =>
+      let cons = List.fold_right(ps, ~init=Pat.list_lit([]), ~f=Pat.cons);
+      equal_match_result(matches(with_holes(p), v), matches(cons, v));
+    /* Only literal patterns have a second spelling here. */
+    | _ => QCheck.assume_fail()
+    };
+
   let tests =
     List.concat([
+      QuickAndSlow.law(
+        ~quick=60,
+        ~count=500,
+        "list_spellings_agree",
+        unfinished_lists,
+        list_spellings_agree,
+      ),
       law(
         "fillings_preserve_definite_matches",
         fillings_preserve_definite_matches,

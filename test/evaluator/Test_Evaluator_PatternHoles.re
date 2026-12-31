@@ -9,6 +9,11 @@ open Test_Evaluator_Prelude;
 /* A program and its result, or None if it is final as it is */
 let programs: list((string, string, option(string))) = [
   /* case */
+  (
+    "a later list misses the visible head",
+    "case 1::? | ? => 1 | [2] => 2 end",
+    Some("1"),
+  ),
   ("hole first", "case 5 | ? => 7 | _ => 8 end", None),
   ("hole last", "case 5 | 0 => 1 | ? => 2 end", Some("2")),
   ("only a hole", "case 5 | ? => 1 end", Some("1")),
@@ -297,6 +302,11 @@ let test_status_tests =
    and neither have the parts that match of a pattern that is not taken. */
 let probe_tests =
   Test_Evaluator_Probes.[
+    probe_line_test(
+      "a mismatched prefix lets the first body run",
+      "case 1::? | ? => ^^probe(1) | [2] => 2 end",
+      [(0, ["1"])],
+    ),
     probe_line_test(
       "probe inside the body",
       "let ? = 5 in ^^probe(1 + 1)",

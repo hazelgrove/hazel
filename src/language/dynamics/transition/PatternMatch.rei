@@ -1,6 +1,6 @@
 /* What a pattern that matches binds. `through_hole`: it has a hole, and matches
    with `_` for it. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving show({ with_path: false })]
 type found = {
   bindings: list(Environment.binding(Exp.t)),
   through_hole: bool,
@@ -8,7 +8,7 @@ type found = {
 
 /* IndetMatch: undecided for another reason than a hole that stands for a
    pattern. The value is not finished, or a label is not known. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving show({ with_path: false })]
 type match_result = Unboxing.unboxed(found);
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 type matches_and_samples = {

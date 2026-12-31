@@ -1,13 +1,13 @@
 open Util;
 open Unboxing;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving show({ with_path: false })]
 type found = {
   bindings: list(Environment.binding(Exp.t)),
   through_hole: bool,
 };
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving show({ with_path: false })]
 type match_result = unboxed(found);
 
 let ( let* ) = Unboxing.( let* );
@@ -29,6 +29,14 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
       bindings: f1.bindings @ f2.bindings,
       through_hole: f1.through_hole || f2.through_hole,
     })
+  };
+
+/* Even an undecided head may be followed by a definite mismatch. */
+let with_tail = (head: match_result, tail) =>
+  switch (head) {
+  | DoesNotMatch => DoesNotMatch
+  | IndetMatch
+  | Matches(_) => combine_result(head, tail())
   };
 
 /* Sample closures take call_stack, step_start, and step_end.
@@ -59,16 +67,24 @@ let match_pattern =
     let* d' = Unboxing.unbox(Atom(kind), d);
     Atom.equal(c, Atom.repack(kind, d')) ? matches_with([]) : DoesNotMatch;
   | ListLit(xs) =>
-    let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
-    List.map2_exn(xs, s', ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=matches_with([]));
+    /* A cons spine can expose a contradiction before its length is known.
+       Keep the length check for materialized lists. */
+    let rec literal = (ps, value) =>
+      switch (ps, DHExp.term_of(value)) {
+      | ([p, ...ps], Cons(x, tail, _)) =>
+        with_tail(recur(p, x), () =>
+          literal(ps, Ascriptions.transition_multiple(tail))
+        )
+      | ([], _)
+      | ([_, ..._], _) =>
+        let* values = Unboxing.unbox(ListLitn(List.length(ps)), value);
+        List.map2_exn(ps, values, ~f=recur)
+        |> List.fold_left(~f=combine_result, ~init=matches_with([]));
+      };
+    literal(xs, d);
   | Cons(x, xs) =>
     let* (x', xs') = Unboxing.unbox(Cons, d);
-    switch (recur(x, x')) {
-    | DoesNotMatch => DoesNotMatch
-    | (IndetMatch | Matches(_)) as head =>
-      combine_result(head, recur(xs, xs'))
-    };
+    with_tail(recur(x, x'), () => recur(xs, xs'));
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     matches_with([]);
