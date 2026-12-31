@@ -164,3 +164,19 @@ test("host conversions use JavaScript syntax without coercing references", () =>
   assert.throws(() => js_string({}), /expected a number/);
   assert.throws(() => js_number([]), /expected a string/);
 });
+
+test("callback data uses the compiler's escaping for reserved tuple labels", () => {
+  const {runtime, install, published, pure} = fixture();
+  runtime.stageJS(install(pure)).commit();
+  const send = published[0][1];
+  const value = {length:42, "$l":9, ["__proto__"]:5, "01":2, c:"a component"};
+  const row = send({c:"Rows", v:{h:value,t:null}}).v.h;
+  assert.equal(row.length,5);
+  assert.deepEqual([...row.$l], ["$length","$$l","$__proto__","$01","c"]);
+  assert.deepEqual([...row], [42,9,5,2,"a component"]);
+  assert.equal(row.$length,42);
+  assert.equal(row.$__proto__,5);
+  assert.equal(row.$$l,9);
+  assert.equal(send(row),row);
+  assert.throws(() => send({method:()=>1}), /callback data/);
+});

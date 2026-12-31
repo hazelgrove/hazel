@@ -1,9 +1,9 @@
 import { Matrix4, Raycaster, Vector2 } from "three";
 
-export function rayAt(camera, {meshes}, x, y, width, height) {
+export function rayAt(camera, mesh, x, y, width, height) {
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(x * 2 / width - 1, 1 - y * 2 / height), camera);
-  const [hit] = ray.intersectObjects(meshes, false);
+  const [hit] = ray.intersectObject(mesh, false);
   // Three.js stores matrices by column. Send four rows in world-to-clip order.
   const m = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
   const row = i => ({x:m[i], y:m[i+4], z:m[i+8], w:m[i+12]});

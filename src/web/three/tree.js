@@ -1,201 +1,165 @@
 import {
-  MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight,
+  MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight, Group,
   LineBasicMaterial, LineLoop, Mesh, MeshStandardMaterial, PerspectiveCamera,
   Scene, BufferGeometry, WebGLRenderer
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry, list, overlayGeometry } from "./plant.mjs";
-
 import { rayAt, onPick } from "./pick.mjs";
 import { diagram, navigation } from "./diagram.mjs";
 
-export function mount(root) {
+// A layer owns its geometries. Materials belong to the viewer and survive edits.
+function clear(group) {
+  for (const child of group.children) child.geometry?.dispose();
+  group.clear();
+}
+
+export function mount(root, source) {
   const events = new AbortController();
-  const { signal } = events;
+  const {signal} = events;
   const canvas = root.querySelector("canvas");
-  const renderer = new WebGLRenderer({canvas, alpha:true, antialias:true});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  canvas.setAttribute("aria-label", canvas.title);
+  const {alpha, antialias, density} = source.display;
+  const renderer = new WebGLRenderer({canvas, alpha:!!alpha, antialias:!!antialias});
+  renderer.setPixelRatio(Math.max(0.5, Math.min(devicePixelRatio, Number.isFinite(density) ? density : 1, 2)));
   const scene = new Scene();
   const camera = new PerspectiveCamera();
-
   const controls = new OrbitControls(camera, canvas);
+  const lights = new Group(), model = new Group();
+  const layers = new Map();
+  const materials = new Map();
+  scene.add(lights, model);
 
-  let configured = false;
-  controls.update();
-  controls.saveState();
-  // Let OrbitControls handle input before it reaches Hazel's editor.
-  for (const event of ["pointerdown", "mousedown", "wheel", "contextmenu"]) {
-    canvas.addEventListener(event, e => e.stopPropagation(), {signal});
-  }
-
-  function select(id) {
-    const field = root.parentElement.querySelector(".tree-focus");
-    field.value = id;
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  let request;
+  let request, pose, frame, previous, visible, animate;
   const ask = (name, input) => request(name, input);
-  const input = (name, event) => drawing && ask(name, event);
-  const showDiagram = diagram(root, ask, signal);
-  const keys = navigation(root, input, signal);
+  const show = diagram(root, ask);
+  const keys = navigation(root, ask, signal);
   const targetAt = ({x,y}) => {
-    if (!drawing) return;
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
-    return rayAt(camera, drawing, x - rect.left, y - rect.top, rect.width, rect.height);
+    return rayAt(camera, model.children[0], x-rect.left, y-rect.top, rect.width, rect.height);
   };
-  onPick(canvas, signal, targetAt, input);
-  const materials = new Map();
-  const overlays = new Map();
-  const prior = value => value ? {h:value, t:null} : null;
-  let drawing;
-  function removeMeshes(list) {
-    for (const marker of list) {
-      scene.remove(marker);
-      marker.geometry.dispose();
-    }
-    list.length = 0;
-  }
-  function paintOverlay({overlay, markers}) {
-    const group = overlays.get(overlay.c) ?? [];
-    removeMeshes(group);
-    overlays.set(overlay.c, group);
+  onPick(canvas, signal, targetAt, ask);
+  for (const name of ["pointerdown","mousedown","wheel","contextmenu"])
+    canvas.addEventListener(name, e => e.stopPropagation(), {signal});
+
+  // Never share geometry between the drawing and a removable overlay.
+  function paint({overlay, markers}) {
+    if (!layers.has(overlay.c)) throw Error("Unknown overlay");
+    const group = layers.get(overlay.c);
+    clear(group);
     for (const {form, paint, layer} of list(markers, 128)) {
-      if (!materials.has(paint.c) || !Number.isInteger(layer)) throw new Error("Invalid mesh style");
+      if (!materials.has(paint.c) || !Number.isInteger(layer)) throw Error("Invalid mesh style");
       const {geometry, position, scale} = overlayGeometry(form);
       const mesh = new Mesh(geometry, materials.get(paint.c));
       mesh.position.copy(position);
       mesh.scale.setScalar(scale);
       mesh.renderOrder = layer;
-      group.push(mesh);
-      scene.add(mesh);
+      group.add(mesh);
     }
   }
-  const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide });
-
-  const lights = [];
-  function illuminate(studio) {
-    for (const light of lights) scene.remove(light);
-    lights.length = 0;
-    for (let p = studio.lights; p; p = p.t) {
-      const {c,v} = p.h;
+  const bark = new MeshStandardMaterial({vertexColors:true, side:DoubleSide});
+  const line = new LineBasicMaterial({transparent:true});
+  function configure(callback, source) {
+    request = callback;
+    const studio = ask("Appearance");
+    const {body,ring} = geometry(source, ask);
+    ask("Camera", {before:pose ? {h:pose,t:null} : null, after:source.camera});
+    pose = source.camera;
+    for (const group of layers.values()) clear(group);
+    layers.clear();
+    scene.clear();
+    clear(model);
+    lights.clear();
+    scene.add(lights, model);
+    for (const role of list(studio.layers, 8)) {
+      const group = new Group();
+      layers.set(role.c, group);
+      scene.add(group);
+    }
+    for (const {c,v} of list(studio.lights, 16)) {
       const light = c === "Directional" ? new DirectionalLight(v.color,v.power)
         : new HemisphereLight(v.sky,v.earth,v.power);
       if (v.position) light.position.copy(v.position);
-      scene.add(light);
-      lights.push(light);
+      lights.add(light);
     }
-    for (let p = studio.palette; p; p = p.t) {
-      const {role, brush} = p.h;
-      const paint = materials.get(role.c) ?? new MeshBasicMaterial({side:DoubleSide});
-      paint.setValues({color:brush.color, depthTest:brush.depth_test, depthWrite:brush.depth_write});
-      materials.set(role.c, paint);
-    }
-  }
-  const ring = new LineLoop(new BufferGeometry(),
-    new LineBasicMaterial({ transparent: true }));
-  scene.add(ring);
-
-  function clearDrawing() {
-    for (const group of overlays.values()) removeMeshes(group);
-    if (drawing) removeMeshes(drawing.meshes);
-  }
-  function redraw(source) {
-    const {body, ring:boundary} = geometry(source, request);
-    const pose = source.camera;
-    ask("Camera", {before:prior(drawing?.pose), after:pose});
-    clearDrawing();
-    drawing = {pose, meshes:[new Mesh(body, material)]};
-    scene.add(...drawing.meshes);
-    ring.geometry.dispose();
-    ring.geometry = new BufferGeometry().setFromPoints(boundary);
+    for (const paint of materials.values()) paint.dispose();
+    materials.clear();
+    for (const {role,brush} of list(studio.palette, 32))
+      materials.set(role.c, new MeshBasicMaterial({side:DoubleSide,
+        color:brush.color, depthTest:brush.depth_test, depthWrite:brush.depth_write}));
+    bark.roughness = studio.roughness;
+    line.setValues({color:studio.ring, opacity:studio.opacity});
+    model.add(new Mesh(body,bark), new LineLoop(new BufferGeometry().setFromPoints(ring), line));
+    animate = undefined;
+    resizeCanvas();
   }
 
-  let frame, previous;
-  let visible = false;
+  // Both panes share one visible animation clock.
   function requestDraw() {
     if (request && visible && !frame) frame = requestAnimationFrame(draw);
   }
   function draw(now) {
-    const tick = ask("Tick", {elapsed_ms:now - (previous ?? now), spinning:controls.autoRotate});
+    const tick = ask("Tick", {elapsed_ms:now-(previous ?? now), spinning:controls.autoRotate});
     previous = now;
     controls.update(tick.seconds);
-    const sample = tick.pointer?.h;
-    if (sample && drawing) ask("Input", {c:"Pick", v:targetAt(sample)});
-    renderer.render(scene, camera);
+    if (tick.pointer) ask("Input", {c:"Pick", v:targetAt(tick.pointer.h)});
+    if (animate && !animate(now)) animate = undefined;
+    renderer.render(scene,camera);
     frame = undefined;
-    if (tick.again) requestDraw();
+    if (tick.again || animate) requestDraw();
   }
   controls.addEventListener("change", requestDraw);
   function resizeCanvas() {
-    const { clientWidth: w, clientHeight: h } = canvas;
-    if (!configured || !w || !h) return;
-    ask("Resize", {width:w, height:h});
-    renderer.setSize(w, h, false);
+    const {clientWidth:width, clientHeight:height} = canvas;
+    if (!request || !width || !height) return;
+    ask("Resize", {width,height});
+    renderer.setSize(width,height,false);
     requestDraw();
   }
   const resize = new ResizeObserver(resizeCanvas);
-  resize.observe(root);
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     previous = undefined;
     requestDraw();
   });
+  resize.observe(root);
   observer.observe(root);
+
+  const effects = {
+    select({id}) {
+      const field = root.parentElement.querySelector(".tree-focus");
+      field.value = id;
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    },
+    visibility: v => { materials.get(v.role.c).visible = v.visible; },
+    paint, requestDraw,
+    resetCamera: () => controls.reset(),
+    setPerspective({aspect,degrees,near,far}) {
+      Object.assign(camera,{aspect,fov:degrees,near,far});
+      camera.updateProjectionMatrix();
+    },
+    setControls(v) {
+      Object.assign(controls, {rotateSpeed:v.rotate, zoomSpeed:v.zoom, panSpeed:v.pan,
+        minDistance:v.closest, maxDistance:v.farthest});
+      keys.configure(v.focus);
+    },
+    setOrbit: v => Object.assign(controls,{autoRotate:v.enabled, autoRotateSpeed:v.speed}),
+    setCamera({eye,target}) {
+      camera.position.copy(eye);
+      controls.target.copy(target);
+      controls.update();
+      controls.saveState();
+    }
+  };
   return {
+    configure,
     surfaceEffects(batch) {
-      for (const v of batch) {
-        switch (v.method) {
-          case "select": select(v.id); break;
-          case "requestDraw": break;
-          case "visibility": materials.get(v.role.c).visible = v.visible; break;
-          case "paint": paintOverlay(v); break;
-          case "setPerspective":
-            camera.aspect = v.aspect;
-            camera.fov = v.degrees;
-            camera.near = v.near;
-            camera.far = v.far;
-            camera.updateProjectionMatrix();
-            break;
-          case "setControls":
-            controls.rotateSpeed = v.rotate;
-            controls.zoomSpeed = v.zoom;
-            controls.panSpeed = v.pan;
-            controls.minDistance = v.closest;
-            controls.maxDistance = v.farthest;
-            keys.configure(v.focus);
-            break;
-          case "resetCamera": controls.reset(); break;
-          case "setOrbit":
-            controls.autoRotate = v.enabled;
-            controls.autoRotateSpeed = v.speed;
-            break;
-          case "setCamera":
-            camera.position.copy(v.eye);
-            controls.target.copy(v.target);
-            controls.update();
-            controls.saveState();
-            break;
-        }
-      }
+      for (const v of batch) effects[v.method](v);
       requestDraw();
     },
-    configure(callback, source) {
-      request = callback;
-      const studio = request("Appearance");
-      illuminate(studio);
-      material.roughness = studio.roughness;
-      ring.material.color.set(studio.ring);
-      ring.material.opacity = studio.opacity;
-      configured = true;
-      resizeCanvas();
-      redraw(source);
-    },
     update(after) {
-      if (!drawing) return;
       const plans = ask("Sync", after);
-      if (plans) showDiagram(plans.h);
+      if (plans) animate = show(plans.h);
       previous = undefined;
       requestDraw();
     },
@@ -206,11 +170,9 @@ export function mount(root) {
       observer.disconnect();
       events.abort();
       controls.dispose();
-      clearDrawing();
-      for (const paint of materials.values()) paint.dispose();
-      material.dispose();
-      ring.geometry.dispose();
-      ring.material.dispose();
+      clear(model);
+      for (const group of layers.values()) clear(group);
+      for (const material of [bark, line, ...materials.values()]) material.dispose();
       renderer.dispose();
     }
   };

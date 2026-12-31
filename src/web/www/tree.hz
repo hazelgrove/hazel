@@ -106,6 +106,7 @@ type SurfaceMesh = (vertices = [Vertex], faces = [Face]) in
 type TargetGeometry = + LeafMesh(SurfaceMesh) + BranchLine + NodePoint in
 type Position = + At(Point) + Along([Point]) in
 module Tree = {
+  let protocol = 7;
   # Graph records keep physical height separate from signed branch depth.
     Each entry links back to its predecessor, except the base. #
   type Entry = (id = String, depth = Int, kind = String, glyph = GlyphKind,
@@ -115,7 +116,10 @@ module Tree = {
   let along_line = fun ps : [Point] -> (Along(ps) : Position);
   type CameraPose = (x = Float, y = Float, z = Float, target = Float);
   type Work = (turn = Int, strokes = [Stroke], seed = Int, pending = Int, offset = Int);
-  type Scene = (protocol = Int, origin = Entry, work = Work, camera = CameraPose,
+  type Display = (alpha = Bool, antialias = Bool, density = Float);
+  # WebGL chooses the context when the canvas first mounts. #
+  let display : Display = (alpha = true, antialias = true, density = 2.);
+  type Scene = (display = Display, protocol = Int, origin = Entry, work = Work, camera = CameraPose,
     ring = [Point]);
   type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
     pitch = Int, length = Int, is_root = Bool);
@@ -212,7 +216,7 @@ module Tree = {
     let origin = base(first_edge(strokes), root_edges(0)) in
     let work : Work = (turn = 0, strokes = strokes, seed = seed,
       pending = count(origin.up) + count(origin.down), offset = 0) in
-    ((protocol = 6, origin = origin, work = work, ring = boundary(0),
+    ((display = display, protocol = protocol, origin = origin, work = work, ring = boundary(0),
       camera = (x = 6., y = 2.7, z = 16.2, target = 1.05)) : Scene)
 } in
 # 7. A parametric surface is a grid of vertices. A closed row wraps around a tube. #
@@ -564,6 +568,11 @@ test Geometry.near(Vec.up, Vec.east) == false end;
 type Fan(a) = + Fan((id = a, edge = Bool, children = [Fan(a)])) in
 type Direction = + Upward + Downward + Neither in
 module FocusMap = {
+  # Center the cursor at (0, 0) with room for the outermost labels. #
+  let half_width = 230;
+  let half_height = 190;
+  let view_box = string_of_int(0 - half_width) ++ " " ++ string_of_int(0 - half_height) ++ " " ++
+    string_of_int(2 * half_width) ++ " " ++ string_of_int(2 * half_height);
   type Region = (parent = String, x = Float, y = Float, left = Float, width = Float,
     level = Int, limit = Int, sign = Float);
   type Row = (region = Region, children = [Fan(String)]);
@@ -597,11 +606,12 @@ module FocusMap = {
       [here] @ place(region = child, children = f.children) @ place(region = sibling, children = rest)
   end;
   type Half = (sign = Float, limit = Int, children = [Fan(String)]);
+  let reach = float_of_int(half_width - 8);
   let layout = fun g : Neighbors ->
     let side = fun h : Half ->
-      place(region = (parent = g.id, x = 0., y = 0., left = 0. -. 222., width = 444.,
+      place(region = (parent = g.id, x = 0., y = 0., left = 0. -. reach, width = 2. *. reach,
         level = 1, limit = h.limit, sign = h.sign), children = h.children) in
-    [(id = g.id, parent = "", branch = "", side = Neither, x = 0., y = 0., size = 11., span = 444.)]
+    [(id = g.id, parent = "", branch = "", side = Neither, x = 0., y = 0., size = 11., span = 2. *. reach)]
       @ side(sign = 0. -. 1., limit = g.up, children = g.above)
       @ side(sign = 1., limit = g.down, children = g.below);
   let ease = fun t : Float -> t *. t *. (3. -. 2. *. t);
@@ -624,7 +634,7 @@ module Svg = {
     + Left(Int) + Right(Int) + ClassName(String) + Role(String) + TabIndex(Int)
     + Label(String) + Pressed(Bool) + Identity(String) + Pick(String)
     + Place((x = Float, y = Float, scale = Float)) + PathData(Cubic) + Fade(Float)
-    + Hidden(Bool) + Events(String) + Moving(Bool) + ViewBox(String);
+    + Hidden(Bool) + Events(String) + Moving(Bool);
   type Removal = + RemoveIdentity + RemoveRole + RemovePressed + RemoveTabIndex;
   type Element = + Shape((tag = Tag, attrs = [Attribute], children = [Element])) + Words(String)
     + Named((key = String, element = Element)) + Keep((key = String, remove = [Removal]));
@@ -670,7 +680,6 @@ module Svg = {
           " " ++ point(c.second) ++ " " ++ point(c.finish))
       | Fade(o) => attribute("opacity", number(o)) | Hidden(b) => attribute("aria-hidden", boolean(b))
       | Events(e) => attribute("pointer-events", e) | Moving(b) => attribute("data-moving", if b then "true" else "")
-      | ViewBox(v) => attribute("viewBox", v)
     end;
   let clear = fun r : Removal -> case r
     | RemoveIdentity => attribute("data-id", "") | RemoveRole => attribute("role", "")
@@ -820,6 +829,7 @@ let _ = (
 # Each path runs from the pointed object back to the base. Keep leaf triangles
   intact, even where the cursor would normally draw a sphere. #
 type MarkerShape = + Surface + Tube + Ball in
+type Overlay = + Selection + PreviewLayer in
 type HighlightRole = + Hover + Cursor + Trail in
 module Highlight = {
   type Ring = (center = Point, along = Point, across = Point, radius = Float, sides = Int);
@@ -892,10 +902,11 @@ module Lighting = {
   # A highlight stays visible through the crown and leaves the depth buffer untouched. #
   let overlay = fun color : String ->
     ((color = color, depth_test = false, depth_write = false) : Brush);
-  type Studio = (lights = [Light], palette = [Swatch], roughness = Float, ring = String,
+  type Studio = (layers = [Overlay], lights = [Light], palette = [Swatch], roughness = Float, ring = String,
     opacity = Float, closest = Float, farthest = Float, near = Float, far = Float,
     vertical = Float, horizontal = Float, tolerance = Float);
   let studio : Studio = (
+    layers = [Selection, PreviewLayer],
     lights = [
       Directional(color = "#fff1cb", power = 2.25, position = (x = 0. -. 5., y = 9., z = 4.)),
       Directional(color = "#ffdb99", power = 1.5, position = (x = 4., y = 3., z = 0. -. 4.)),
@@ -1117,22 +1128,16 @@ end;
 module Network = {
   type WindowRequest = (id = String, base = Bool, edge = Bool, up = Int, down = Int,
     above = Int, below = Int);
-  type Bounds = (x = Int, y = Int, width = Int, height = Int);
-  type WindowSpec = (above = Int, below = Int, caption = String, guide = String,
-    title = String, instructions = String, bounds = Bounds,
+  type WindowSpec = (above = Int, below = Int, caption = String,
     baseline = Int, line = Svg.Element, hit_width = Int);
   let viewport = fun w : WindowRequest ->
     let limit = fun n -> 2 * n + (if w.edge then 1 else 0) in
-    let half_width = 230 in let half_height = 190 in
-    let reach = half_width - 6 in
+    let reach = FocusMap.half_width - 6 in
     let label = if w.base then "" else w.id ++ "   ·   " in
     ((above = limit(w.up), below = limit(w.down),
       caption = label ++ string_of_int(w.above) ++ " up  ·  " ++ string_of_int(w.below) ++ " down",
-      title = "Tree navigation", instructions = "Tree cursor. Up or down to move, add left or right to choose a side.",
-      bounds = (x = 0 - half_width, y = 0 - half_height, width = 2 * half_width, height = 2 * half_height),
       baseline = 0, line = Svg.guide(left = 0 - reach, right = reach, color = "line", dash = 4, gap = 5),
-      hit_width = 10,
-      guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec);
+      hit_width = 10) : WindowSpec);
   type Vertex = Tree.Entry;
   type Lookup = String -> Vertex;
   type Route = (lookup = Lookup, id = String, preview = Bool);
@@ -1354,7 +1359,6 @@ let _ = (
 ) in
 # A slot belongs to one mounted surface. Pending gestures and previews can
   change every frame without editing the slide or changing the final value. #
-type Overlay = + Selection + PreviewLayer in
 module Interaction = {
   type Slot(a) = (name = String, initial = a);
   let read : poly a -> Slot(a) -> JS(a) =
@@ -1495,12 +1499,9 @@ module Sketch = {
       find = fun id : String -> case c.lookup(id) | [] => [] | i :: _ => [i.pose] end,
       radius = fun id : String -> case c.lookup(id) | [] => 1. | i :: _ => i.pose.size end) in
     let timeline = Animation.transition(before = before, after = after, reduced = c.reduced) in
-    let b = plan.spec.bounds in
-    let box = string_of_int(b.x) ++ " " ++ string_of_int(b.y) ++ " " ++ string_of_int(b.width) ++ " " ++ string_of_int(b.height) in
     let ground = if sheet.ground == "" then [] else [named("ground", plan.spec.line)] in
     ((timeline = timeline, enter = timeline.enter,
-      attrs = Svg.map@<Svg.Attribute>@<Svg.Attr>(Svg.attr(c.number))(
-        [ViewBox(box), Label(plan.spec.title), Moving(timeline.animate)]),
+      attrs = [Svg.attr(c.number)(Moving(timeline.animate))],
       elements = Svg.map@<Svg.Element>@<Svg.Node>(Svg.markup(c.number))(
         retired(timeline.leave) @ ground @ paths(sheet.wires) @ icons(sheet.icons))) : Sequence);
 
@@ -1569,7 +1570,11 @@ module Viewer = {
     bind(Interaction.pointer(()), fun pointer ->
       pure(((seconds = tick(c), again = c.spinning, pointer = pointer) : Tick)));
   # Browser attributes are snapshots. Redraw only the layers that changed. #
+  type Fields = (rpm = String, home = String, focus = String, up = String, down = String, trace = String);
   type Snapshot = (rpm = Int, home = Int, focus = String, up = Int, down = Int, trace = Bool);
+  let snapshot = fun fields : Fields ->
+    ((rpm = int_of_string(fields.rpm), home = int_of_string(fields.home), focus = fields.focus,
+      up = int_of_string(fields.up), down = int_of_string(fields.down), trace = fields.trace == "on") : Snapshot);
   type Orbit = (enabled = Bool, speed = Int);
   type CameraChange = (before = [Tree.CameraPose], after = Tree.CameraPose);
   let previous : Interaction.Slot([Snapshot]) = (name = "snapshot", initial = []);
@@ -1606,7 +1611,7 @@ module Viewer = {
         let id = lookup(m.focus).id in
         let paint = if selection then
           let marks = Network.path(lookup = lookup, id = id, preview = false) in
-          bind(Interaction.selected(id), fun _ -> bind(host("Graphics"), fun h ->
+          bind(Interaction.selected(m.focus), fun _ -> bind(host("Graphics"), fun h ->
             call(h, "paint", ((Selection : Overlay), marks))))
           else pure(()) in
         bind(Interaction.clear_preview(()), fun _ -> bind(paint, fun _ ->
@@ -1620,11 +1625,11 @@ test Viewer.tick(elapsed_ms = 5000., spinning = true) == 0.5 end;
 # The graphics host calls this function on mount and on each interaction. #
 module Graphics = {
   type SurfaceEvent =
-    + Resize(Viewer.Size) + Tick(Viewer.Clock) + Sync(Viewer.Snapshot)
+    + Resize(Viewer.Size) + Tick(Viewer.Clock) + Sync(Viewer.Fields) + Fullscreen(Bool)
     + Input(Interaction.Event) + Build + Tessellate(Geometry.Work) + Appearance
     + Camera(Viewer.CameraChange) + Align(Sketch.Request) + Animate(Sketch.Clock);
   type SurfaceReply =
-    + Done + Timing(Viewer.Tick) + Maps([Network.DrawingPlan]) + Handled(Interaction.Dispatch)
+    + Done + Expand(Bool) + Timing(Viewer.Tick) + Maps([Network.DrawingPlan]) + Handled(Interaction.Dispatch)
     + Drawing(Tree.Scene) + Mesh(MeshReply) + Palette(Lighting.Studio)
     + Tracks(Sketch.Sequence) + Poses(Animation.Sample);
   let respond = fun event : SurfaceEvent ->
@@ -1632,7 +1637,9 @@ module Graphics = {
     case event
       | Resize(s) => bind(Viewer.resize(s), fun _ -> reply(Done))
       | Tick(c) => bind(Viewer.frame(c), fun t -> reply(Timing(t)))
-      | Sync(change) => bind(Viewer.update(change), fun plans -> reply(Maps(plans)))
+      # Escape can exit fullscreen without a click. Ask the browser for the current state. #
+      | Fullscreen(active) => reply(Expand(active == false))
+      | Sync(fields) => bind(Viewer.update(Viewer.snapshot(fields)), fun plans -> reply(Maps(plans)))
       | Input(e) => bind(Interaction.handle(e), fun used -> reply(Handled(used)))
       # Build starts the graph. Each subsequent request advances one stroke. #
       | Build => bind(Geometry.start(()), fun scene -> reply(Drawing(scene)))
@@ -1664,18 +1671,25 @@ let ^tree = {
     # Both panels live in the slide. The renderer draws inside the empty canvas and SVG. #
     let panels : [HTML] =
       let count = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips" in
-      [Node("canvas", [Title("Click to select. Drag to orbit, scroll to zoom, right-drag to pan.")], []),
+      let camera = "Click to select. Drag to orbit, scroll to zoom, right-drag to pan." in
+      let keys = "Tree cursor. Up or down to move, add left or right to choose a side." in
+      [Node("canvas", [Title(camera), Create("aria-label", camera)], []),
        Span([Class("tree-caption")], [Text(count)]),
        Span([Class("tree-hint")], [Text("Click to pick · Drag to orbit")]),
-       Section([], [
+       Section([Create("tabindex", "0"), Create("aria-label", keys)], [
          Header([], [Node("b", [], []), Span([], [])]),
-         Node("svg", [], []),
-         Footer([], [])
+         Node("svg", [Create("viewBox", FocusMap.view_box), Create("aria-label", "Tree navigation")], []),
+         Footer([], [Text("↑ ↓ move one step · Add ← or → to choose a side")])
+       ]),
+       Aside([Create("hidden", "hidden")], [
+         Text("Tree unavailable. Check the scene and WebGL 2 support. "),
+         Anchor([Href("part9b.html"), Target("_blank"), Create("rel", "noopener")],
+           [Text("Open the current Tree slide in a new tab")])
        ])] in
     let m = normalize(stored) in
     Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
       Node("hazel-tree", [
-        Data("surface", "6"),
+        Data("surface", string_of_int(Tree.protocol)),
         Data("trace", if m.trace then "on" else "off"),
         Data("focus", m.focus),
         Data("up", string_of_int(m.up)),

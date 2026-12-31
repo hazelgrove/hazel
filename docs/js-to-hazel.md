@@ -499,6 +499,22 @@ let reset = fun _ : () -> run(write@<Keys.Chord>(chord)(Keys.clear));
   Reinstall the callback when the program changes. Dispose resources and
   listeners when their owner disconnects.
 
+### Full screen and Escape
+
+**Before** the click handler chose whether to enter or exit. **After**
+the browser reports which element actually owns full screen. This catches
+Escape even if the control model has stayed the same.
+
+```hazel
+| Fullscreen(active) => reply(Expand(active == false))
+```
+
+The browser still requires a trusted click in this panel. Restoring the
+model or editing the slide cannot enter full screen. Keep the stored
+selection separate from the visible fallback for the same reason. After
+an edit removes a branch, the diagram can show the base while the old
+ID is still stored. Clicking the base must commit the new ID.
+
 ## Keep the host small
 
 In Part 9-B, `Graphics.install` uses the JS monad to register a compiled

@@ -33,7 +33,7 @@ async function smoke(browser) {
               if (start === undefined) start = event.v.now;
               else {
                 halfway = true;
-                event.v[event.v.$l.indexOf("now")] = event.v.now = start + 180;
+                event.v.now = start + 180;
               }
             }
             const reply = respond(event);
@@ -361,10 +361,56 @@ async function smoke(browser) {
   assert.ok(!stats["view on the interpreter"] && !stats["update on the interpreter"], JSON.stringify(stats));
 }
 
+// Simulate a saved selection whose branch was removed by a source edit.
+async function recovery(browser) {
+  const page = await browser.newPage({viewport:{width:1600,height:950}, reducedMotion:"reduce"});
+  page.setDefaultTimeout(90000);
+  const base = process.argv[2] || "http://127.0.0.1:8920/";
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/tree.hz", async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const body = source.replace(/("part9b-tree", [^\n]*focus = )"base"/, '$1"deleted"');
+    assert.notEqual(source, body);
+    await route.fulfill({response, body});
+  });
+  await page.goto(new URL("part9b.html", base).href);
+  const panel = page.locator("hazel-tree").first();
+  const cursor = panel.locator('[aria-pressed="true"][data-id="base"]');
+  await cursor.waitFor();
+  assert.equal(await panel.getAttribute("data-focus"), "deleted");
+  await cursor.click();
+  await page.locator('hazel-tree[data-focus="base"]').first().waitFor();
+  await page.locator(".cell-result .result.ok").filter({hasText:/focus\s*=\s*"base"/}).waitFor();
+  assert.deepEqual(errors, []);
+  await page.close();
+
+  const unavailable = await browser.newPage({viewport:{width:1600,height:950}});
+  unavailable.setDefaultTimeout(90000);
+  unavailable.on("pageerror", error => errors.push(error.message));
+  await unavailable.addInitScript(() => {
+    const context = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(name, ...args) {
+      return name === "webgl2" ? null : context.call(this, name, ...args);
+    };
+  });
+  await unavailable.goto(new URL("part9b.html", base).href);
+  const warning = unavailable.locator("hazel-tree aside").first();
+  await warning.waitFor();
+  assert.match(await warning.textContent(), /WebGL 2/);
+  const link = warning.getByRole("link", {name:/current Tree slide/});
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await link.evaluate(a => a.href), new URL("part9b.html",base).href);
+  assert.deepEqual(errors, []);
+  await unavailable.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   try {
-    await smoke(browser);
+    if (process.argv.includes("--recovery")) await recovery(browser);
+    else await smoke(browser);
   } finally {
     await browser.close();
   }

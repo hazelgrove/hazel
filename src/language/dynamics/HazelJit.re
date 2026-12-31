@@ -98,6 +98,19 @@ const project = (t, lab) => {
    issues a fresh ticket for an installation. Publish only on commit. */
 const graphics = Object.freeze(Object.create(null));
 const callbacks = new WeakMap();
+/* Host callbacks receive data in the same representation as a compiled
+   literal. Keep tuples already returned by Hazel intact, including their
+   labels. Only the two exact wire shapes denote variants and list cells. */
+function fromHost(data) {
+  if (typeof data === "function") invalid("expected callback data");
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const names = Object.keys(data);
+  if (typeof data.c === "string" && names.every(k => k === "c" || k === "v"))
+    return {c:data.c, v:fromHost(data.v)};
+  if (names.length === 2 && Object.hasOwn(data,"h") && Object.hasOwn(data,"t"))
+    return {h:fromHost(data.h), t:fromHost(data.t)};
+  return tup(names.map(k => fromHost(data[k])), names.map(key));
+}
 /* Copy only checked data into a callback's pending batch. The browser supplies
    the destination at installation. A program cannot name a different surface. */
 function surfaceEffect(method, args) {
@@ -248,7 +261,7 @@ function runJS(cmd, publish, invoke) {
             const {fuel, deadline, depth} = R;
             try {
               R.limit(50000000, 50);
-              const answer = runJS(f(input), null, tx.invoke);
+              const answer = runJS(f(fromHost(input)), null, tx.invoke);
               if (effects.length && typeof deliver !== "function") invalid("unavailable graphics surface");
               commit = true;
               return answer;

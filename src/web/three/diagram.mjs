@@ -2,7 +2,7 @@ import { modifiers } from "./pick.mjs";
 
 const names = new Set(("x y r rx ry x1 x2 width height transform fill stroke stroke-width stroke-dasharray " +
   "text-anchor font-size font-weight class role tabindex aria-label aria-pressed aria-hidden " +
-  "pointer-events data-id data-pick data-moving d opacity viewBox").split(" "));
+  "pointer-events data-id data-pick data-moving d opacity").split(" "));
 function apply(node, attrs) {
   for (let p = attrs; p; p = p.t) {
     const {name,value} = p.h;
@@ -36,20 +36,16 @@ function mount(canvas, scene, old) {
   return nodes;
 }
 
-export function diagram(root, ask, signal) {
+export function diagram(root, ask) {
   const panel = root.querySelector("section");
   const canvas = panel.querySelector("svg");
-  let frame, nodes;
+  let nodes;
   return after => {
-    cancelAnimationFrame(frame);
     panel.querySelector("b").textContent = after.heading;
     panel.querySelector("header span").textContent = after.spec.caption;
-    panel.querySelector("footer").textContent = after.spec.guide;
-    panel.setAttribute("aria-label", after.spec.instructions);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     nodes = mount(canvas, ask("Align", {after, reduced}), nodes);
     function draw(now) {
-      if (!canvas.isConnected || signal.aborted) return;
       const sample = ask("Animate", {now, reduced});
       apply(canvas, sample.attrs);
       for (let p = sample.updates; p; p = p.t) apply(nodes.get(p.h.key), p.h.attrs);
@@ -57,9 +53,9 @@ export function diagram(root, ask, signal) {
         nodes.get(sample.remove).remove();
         for (const [id,node] of nodes) if (!node.isConnected) nodes.delete(id);
       }
-      if (sample.again) frame = requestAnimationFrame(draw);
+      return sample.again;
     }
-    draw(performance.now());
+    return draw(performance.now()) ? draw : undefined;
   };
 }
 
@@ -68,7 +64,6 @@ export function navigation(root, ask, signal) {
   const panel = root.parentElement;
   const area = root.querySelector("section");
   const svg = area.querySelector("svg");
-  area.tabIndex = 0;
   let focus = false;
   function listen(node, events, capture = false) {
     for (const [name, kind] of Object.entries(events)) node.addEventListener(name, e => {

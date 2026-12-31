@@ -11,109 +11,97 @@ globalThis.hazelInstallSurface = (ticket, respond) => {
   return surface.apply;
 };
 
-// Convert the adapter's data to the JIT representation of records,
-// variants and lists. No host objects cross the boundary.
-function encode(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
-  if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
-    return {h:encode(value.h), t:encode(value.t)};
-  }
-  const keys = Object.keys(value);
-  const tuple = keys.map(k => encode(value[k]));
-  keys.forEach((key,i) => { tuple[key] = tuple[i]; });
-  Object.defineProperty(tuple, "$l", {value:keys});
-  return tuple;
-}
+const protocol = 7;
+const attributes = ["rpm", "home", "focus", "up", "down", "trace"];
+const revision = "data-livelit-revision";
 
-// The lifetime of the connection also bounds outstanding imports and tickets.
 customElements.define("hazel-tree", class extends HTMLElement {
   connectedCallback() {
     const panel = this.closest(".tree-study");
     if (!panel) return;
+    // A bookmarked older slide may have no recovery markup of its own.
+    if (this.dataset.surface !== String(protocol)) {
+      const notice = document.createElement("aside");
+      const link = Object.assign(document.createElement("a"), {
+        href:"part9b.html", target:"_blank", rel:"noopener", textContent:"Open the current Tree slide in a new tab"
+      });
+      notice.append("Incompatible Tree slide. ", link);
+      this.append(notice);
+      this.disconnect = () => notice.remove();
+      return;
+    }
     const lifetime = new AbortController();
     const {signal} = lifetime;
-    let ticket, scene, notice;
-    const fail = message => {
-      delete this.dataset.ready;
-      scene?.dispose();
-      scene = undefined;
-      notice ??= document.createElement("aside");
-      const link = document.createElement("a");
-      link.href = "part9b.html";
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.textContent = "Open the current Tree slide in a new tab";
-      notice.replaceChildren(message, " ", link);
-      this.append(notice);
-    };
+    let ticket, scene, ask;
     const sync = () => {
       const {rpm, home, focus, up, down, trace} = this.dataset;
-      const values = [rpm, home, up, down].map(Number);
-      if (values.every(Number.isSafeInteger))
-        scene?.update({rpm:+rpm, home:+home, focus, up:+up, down:+down, trace:trace === "on"});
+      if ([rpm, home, up, down].every(n => /^-?\d+$/.test(n) && Number.isSafeInteger(+n)))
+        scene?.update({rpm, home, focus, up, down, trace});
+    };
+    const dispose = () => {
+      ask = undefined;
+      scene?.dispose();
+      scene = undefined;
+      delete this.dataset.ready;
     };
     const install = () => {
       const field = panel.querySelector(".tree-install");
       if (signal.aborted || !field) return;
       waiting.delete(ticket);
+      ask = undefined;
       const id = ticket = crypto.randomUUID();
       const current = () => !signal.aborted && id === ticket;
       waiting.set(id, {
         apply: batch => { if (current()) scene?.surfaceEffects(batch); },
-        async receive(respond) {
+        receive: async respond => {
+          if (!current()) return;
+          const notice = this.querySelector("aside");
           try {
             const {mount} = await import(/* @vite-ignore */ new URL("tree.js", document.baseURI).href);
             if (!current()) return;
-            const ask = (c, v) => respond({c, v:encode(v)}).v;
+            ask = (c, v) => respond({c, v}).v;
             const source = ask("Build");
-            if (source.protocol !== 6) return fail("Incompatible Tree slide");
-            scene ??= mount(root);
+            if (source.protocol !== protocol) throw Error("Incompatible Tree slide");
+            scene ??= mount(this, source);
             scene.configure(ask, source);
             sync();
-            notice?.remove();
-            root.dataset.ready = "";
+            notice?.toggleAttribute("hidden", true);
+            this.dataset.ready = "";
           } catch (error) {
             if (!current()) return;
             console.error(error);
-            fail("Tree unavailable. Check the scene and WebGL 2 support.");
+            dispose();
+            notice?.toggleAttribute("hidden", false);
           }
         }
       });
       field.value = ticket;
       field.dispatchEvent(new Event("input", {bubbles:true}));
     };
-    const root = this;
-    const revision = new MutationObserver(install);
-    const changes = new MutationObserver(sync);
+    const changes = new MutationObserver(records =>
+      records.some(r => r.attributeName === revision) ? install() : sync());
     this.disconnect = () => {
       lifetime.abort();
       waiting.delete(ticket);
-      revision.disconnect();
       changes.disconnect();
-      scene?.dispose();
-      notice?.remove();
-      delete this.dataset.ready;
+      dispose();
     };
-    if (this.dataset.surface !== "6") return fail("Incompatible Tree slide");
-    // Only a trusted activation of the slide's button may request fullscreen.
-    panel.addEventListener("click", async event => {
-      if (!event.isTrusted || !event.target.closest(".tree-fs") || !navigator.userActivation.isActive) return;
-      try {
-        if (document.fullscreenElement === panel) await document.exitFullscreen();
-        else if (!document.fullscreenElement) await panel.requestFullscreen();
-      } catch (error) {
-        console.warn("Fullscreen unavailable", error);
-      }
+    panel.addEventListener("click", event => {
+      if (!ask || !event.isTrusted || !event.target.closest(".tree-fs") || !navigator.userActivation.isActive) return;
+      const active = document.fullscreenElement;
+      if (active && active !== panel) return;
+      const expand = ask("Fullscreen", active === panel);
+      if (expand === !active)
+        (expand ? panel.requestFullscreen() : document.exitFullscreen()).catch(console.warn);
     }, {capture:true, signal});
     const use = this.closest("[data-livelit-revision]");
-    if (use) revision.observe(use, {attributeFilter:["data-livelit-revision"]});
-    changes.observe(this, {attributeFilter:["data-rpm","data-home","data-focus","data-up","data-down","data-trace"]});
+    if (use) changes.observe(use, {attributeFilter:[revision]});
+    changes.observe(this, {attributeFilter:attributes.map(k => "data-" + k)});
     // The HTML renderer may still be assembling the panel and its input fields.
     queueMicrotask(install);
     if (revealTree) {
       revealTree = false;
-      requestAnimationFrame(() => this.scrollIntoView({block:"center"}));
+      requestAnimationFrame(() => { if (!signal.aborted) this.scrollIntoView({block:"center"}); });
     }
   }
   disconnectedCallback() { this.disconnect?.(); }
