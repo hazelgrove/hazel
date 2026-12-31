@@ -3199,7 +3199,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["a", "nonexistent"], ctx);
         let node_map = build_node_map("let a = 1 in a");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(
           int,
           "freshen removes stale",
@@ -3221,7 +3221,7 @@ let agent_context_tests = (
         let ctx = AgentContext.Utils.init();
         let ctx = AgentContext.Utils.add_paths(["M", "nonexistent"], ctx);
         let node_map = build_node_map("module M = { let x = 1 } in M.x");
-        let ctx = AgentContext.Utils.freshen_paths(ctx, node_map);
+        let (ctx, _) = AgentContext.Utils.freshen_paths(ctx, node_map);
         check(int, "freshen keeps M", 1, List.length(ctx.expanded_paths));
         check(
           bool,

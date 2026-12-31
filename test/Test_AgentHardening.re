@@ -4,9 +4,154 @@ open Language;
 open Web;
 open Test_AgentTools;
 
+let agent_editor = code => {
+  let z = mk_zipper(code);
+  let statics =
+    CachedStatics.init(
+      ~settings=Settings.Model.init.core,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      z,
+    );
+  CodeWithStatics.Model.mk(~statics, Editor.Model.mk(~root=Exp, z));
+};
+
+let chat_view = (agent: AgentModel.Model.t, id) =>
+  ChatSystem.Utils.find_chat(id, agent.chat_system).agent_view;
+
+let apply_tool = (id, action, (agent, editor)) => {
+  /* These tools run outside the page that would consume the request. */
+  let force = CodeWithStatics.StaticsDebounce.force_on_next;
+  let saved = force^;
+  Fun.protect(
+    ~finally=() => force := saved,
+    () =>
+      switch (
+        AgentToolCallHandler.update(
+          ~settings=Settings.Model.init,
+          action,
+          agent,
+          editor,
+          id,
+        )
+      ) {
+      | Ok(state) => state
+      | Error(Info(msg)) => fail(msg)
+      },
+  );
+};
+
+/* A name that disappears between tools starts collapsed when it returns. */
+let replace_expanded_binding = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let tool = apply_tool(id);
+  let expanded =
+    tool(
+      AgentContextAction(Expand(["a"])),
+      (agent, agent_editor("let a = 1 in 0")),
+    );
+  check(
+    list(string),
+    "expanded",
+    ["a"],
+    chat_view(fst(expanded), id).expanded_paths,
+  );
+  let deleted = tool(EditorAction(Delete(BindingClause, "a")), expanded);
+  check(
+    list(string),
+    "last binding gone",
+    [],
+    chat_view(fst(deleted), id).expanded_paths,
+  );
+  let (agent, editor) =
+    tool(InsertAtProgramBoundary(Before, "let a = 2 in"), deleted);
+  check_rendered(
+    "new definition",
+    "let a = 2 in 0",
+    render_zipper(editor.editor.state.zipper),
+  );
+  check_rendered(
+    "replacement starts collapsed",
+    "let a = ⋱ in 0",
+    CompositionView.Public.print(editor.editor, chat_view(agent, id)),
+  );
+};
+
+/* Context refresh drops a missing path but retains a name with new syntax ids. */
+let refresh_expanded_bindings = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let editor = agent_editor("let a = 1 in let b = 2 in b");
+  let (agent, _) =
+    apply_tool(
+      id,
+      AgentContextAction(Expand(["a", "b"])),
+      (agent, editor),
+    );
+  let refresh = (editor, agent) =>
+    AgentUtils.update_context(
+      ~session_mode=Settings.Model.init.agent_globals.session_mode,
+      agent,
+      editor,
+      id,
+    );
+  let renamed = agent_editor("let c = 1 in let b = 2 in b");
+  let waiting = CodeWithStatics.Model.mk(renamed.editor);
+  let agent = refresh(waiting, agent);
+  check(
+    list(string),
+    "no statics yet",
+    ["a", "b"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let agent = refresh(renamed, agent);
+  check(
+    list(string),
+    "only b can still expand",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+  let agent = refresh(renamed, agent) |> refresh(editor);
+  check(
+    list(string),
+    "a stays collapsed",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
+/* A boundary insert can make a formerly unique path ambiguous. */
+let ambiguous_after_insert = () => {
+  let agent = Agent.Utils.init();
+  let id = agent.chat_system.current;
+  let tool = apply_tool(id);
+  let expanded =
+    tool(
+      AgentContextAction(Expand(["a", "b"])),
+      (agent, agent_editor("let a = 1 in let b = 2 in b")),
+    );
+  let (agent, _) =
+    tool(InsertAtProgramBoundary(Before, "let a = 3 in"), expanded);
+  check(
+    list(string),
+    "only unambiguous paths survive",
+    ["b"],
+    chat_view(agent, id).expanded_paths,
+  );
+};
+
 let tests = (
   "AgentHardening",
   [
+    test_case("replace an expanded binding", `Quick, replace_expanded_binding),
+    test_case("refresh expanded paths", `Quick, refresh_expanded_bindings),
+    test_case(
+      "a boundary insert shadows a path",
+      `Quick,
+      ambiguous_after_insert,
+    ),
     test_case(
       "old saved tool result remains readable",
       `Quick,
