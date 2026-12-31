@@ -117,30 +117,37 @@ module Update = {
       )
       : (Model.state, CachedSyntax.t) =>
     if (should_clear_buffer(~settings, ~a, state)) {
-      let syntax =
-        if (Selection.non_empty_parsed_buffer(old_zipper.selection)) {
-          /* If a buffer clear happens above then we must recalculate the
-             syntax cache as otherwise the measured, in particular caret_point,
-             will be looking for tiles inside the buffer, for example if we try
-             to click or move down to dismiss a completion.*/
-          CachedSyntax.calculate(
-            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
-            state.zipper,
-            old_statics.info_map,
-            old_dynamics,
-            ~elaborated=Some(old_statics.elaborated),
-            syntax,
-          );
-        } else {
-          syntax;
-        };
-      (
-        {
-          ...state,
-          zipper: Buffer.buffer_clear(state.zipper),
-        },
-        CachedSyntax.mark_old(syntax),
-      );
+      /* A normal selection has no buffer to remove. Keep the syntax valid
+         for actions such as a click inside a mounted livelit. */
+      let zipper = Buffer.buffer_clear(state.zipper);
+      if (phys_equal(zipper, state.zipper)) {
+        (state, syntax);
+      } else {
+        let syntax =
+          if (Selection.non_empty_parsed_buffer(old_zipper.selection)) {
+            /* If a buffer clear happens above then we must recalculate the
+               syntax cache as otherwise the measured, in particular caret_point,
+               will be looking for tiles inside the buffer, for example if we try
+               to click or move down to dismiss a completion.*/
+            CachedSyntax.calculate(
+              ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+              state.zipper,
+              old_statics.info_map,
+              old_dynamics,
+              ~elaborated=Some(old_statics.elaborated),
+              syntax,
+            );
+          } else {
+            syntax;
+          };
+        (
+          {
+            ...state,
+            zipper,
+          },
+          CachedSyntax.mark_old(syntax),
+        );
+      };
     } else {
       (state, syntax);
     };

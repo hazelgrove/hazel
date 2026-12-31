@@ -183,9 +183,16 @@ let mk_refractor_rows =
   );
 };
 
-let mk =
-    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
-  let segment = Zipper.unselect_and_zip(z);
+let make_segment =
+    (
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+      z: Zipper.t,
+      segment,
+    )
+    : t => {
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, splice_layout, projector_errors) =
@@ -233,6 +240,17 @@ let mk =
   };
 };
 
+let mk =
+    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z) =>
+  make_segment(
+    ~show_implicit_quantifiers,
+    ~info_map,
+    ~dyn_map,
+    ~elaborated,
+    z,
+    Zipper.unselect_and_zip(z),
+  );
+
 /* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
   mk(
@@ -279,15 +297,23 @@ let refresh_shapes =
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
       ? old.refractor_rows : refractor_rows;
+  /* Recompute projector outputs even on a store-only change. Text layout
+     depends only on the reserved space, which often stays identical. */
+  let same_shapes = Id.Map.equal(Poly.equal, shape_map, old.shape_map);
   let measured =
-    Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+    same_shapes && phys_equal(refractor_rows, old.refractor_rows)
+      ? old.measured
+      : Measured.of_program_segment(old.segment, shape_map, refractor_rows);
   {
     ...old,
-    shape_map,
+    old: false,
+    selection_ids: Selection.selection_ids(z.selection),
+    shape_map: same_shapes ? old.shape_map : shape_map,
     refractor_rows,
     projector_errors,
     measured,
-    splices: mk_splice_map(old.segment, shape_map),
+    splices:
+      same_shapes ? old.splices : mk_splice_map(old.segment, shape_map),
     splice_layout,
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
@@ -320,9 +346,26 @@ let calculate =
   let refractor_inputs_changed =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
-  if (old.old) {
-    mk(z, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated);
-  } else if (!phys_equal(info_map, old.shape_info_map)
+  /* Clearing an already empty completion buffer also marks syntax old.
+     Compare the full visible segment, including piece ids and whitespace. */
+  let segment = old.old ? Zipper.unselect_and_zip(z) : old.segment;
+  if (old.old
+      && !
+           List.equal(
+             (x, y) => phys_equal(x, y) || Poly.equal(x, y),
+             segment,
+             old.segment,
+           )) {
+    make_segment(
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+      z,
+      segment,
+    );
+  } else if (old.old
+             || !phys_equal(info_map, old.shape_info_map)
              || !
                   Bool.equal(
                     show_implicit_quantifiers,

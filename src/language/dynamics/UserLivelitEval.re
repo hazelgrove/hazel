@@ -232,6 +232,29 @@ let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
 
 /* term with the lets it depends on, from ctx, where it was checked, around
    it: closed but for the builtins. */
+/* Always resolve names against the current statics. If every resolved
+   pattern and definition is the same object in the same order, reuse the
+   wrapper lets too. The JIT can then recognize the closed term in O(1). */
+let close_bindings = {
+  let previous = Util.PhysMemo.create();
+  let same = ((p, d), (q, e)) => phys_equal(p, q) && phys_equal(d, e);
+  (term: Exp.t, deps: list(binding)) => {
+    let last =
+      Util.PhysMemo.find_or_add(previous, term, ~compute=() => ref(None));
+    let bindings = List.map(deps, ~f=d => (d.pat, d.def));
+    switch (last^) {
+    | Some((prior, closed)) when List.equal(same, prior, bindings) => closed
+    | _ =>
+      let closed =
+        List.fold(bindings, ~init=term, ~f=(body, (pat, def)) =>
+          F.Exp.let_(pat, def, body)
+        );
+      last := Some((bindings, closed));
+      closed;
+    };
+  };
+};
+
 let closed_term =
     (~statics_at: Id.t => option(Info.t), ctx: Ctx.t, term: Exp.t)
     : result(Exp.t, string) =>
@@ -241,9 +264,7 @@ let closed_term =
        List.sort(deps, ~compare=(a: binding, b: binding) =>
          Int.compare(b.depth, a.depth)
        )
-       |> List.fold(~init=term, ~f=(body, d: binding) =>
-            F.Exp.let_(d.pat, d.def, body)
-          )
+       |> close_bindings(term)
      );
 
 /* term run with the lets it depends on, from ctx, where it was checked,

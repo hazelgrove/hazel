@@ -22,28 +22,6 @@ let set_box_var =
   };
 };
 
-/* A stripe reaches from its left edge to the right edge of the box's code
- * editor: the box's, or a longer line's. Being absolutely positioned, it
- * adds nothing to the editor's width, so one pass measures it; any wider
- * content extends the stripe (width: max-content) and scrolls in the box.
- * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
- * they share one width, which a stripe drawn afresh inherits. */
-let fit_stripes = (box: Js.t(Dom_html.element)): unit =>
-  switch (
-    code_editor(box),
-    box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
-  ) {
-  | (Some(editor), Some(stripe)) =>
-    set_box_var(
-      box,
-      "--code-box-stripe-width",
-      Js.to_float(editor##getBoundingClientRect##.right)
-      -. Js.to_float(stripe##getBoundingClientRect##.left),
-    )
-  | (None, _)
-  | (_, None) => ()
-  };
-
 let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = el##getBoundingClientRect;
   (Js.to_float(rect##.right), Js.to_float(rect##.bottom));
@@ -73,21 +51,48 @@ let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
   Option.iter(
     code_editor(box),
     ~f=editor => {
-      let rect = editor##getBoundingClientRect;
+      /* Most frames have neither kind of probe. Avoid forcing layout or
+         matching a descendant selector against the entire editor then.
+         Still clear any space reserved by a probe that just closed. */
+      let rect = lazy(editor##getBoundingClientRect);
       let width_and_height = selector =>
         Option.value_map(
-          extent(box, selector), ~default=(0., 0.), ~f=((right, bottom)) =>
-          (
-            right -. Js.to_float(rect##.left),
-            bottom -. Js.to_float(rect##.top),
-          )
+          extent(box, selector),
+          ~default=(0., 0.),
+          ~f=((right, bottom)) => {
+            let origin = Lazy.force(rect);
+            (
+              right -. Js.to_float(origin##.left),
+              bottom -. Js.to_float(origin##.top),
+            );
+          },
         );
       let (width, height) = width_and_height(".offside-wrapper");
-      let (_, stripe_height) = width_and_height(".below-wrapper");
-      let (stripe_width, _) =
-        width_and_height(
-          ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
-        );
+      /* A stripe reaches from its left edge to the right edge of the box's code
+       * editor: the box's, or a longer line's. Being absolutely positioned, it
+       * adds nothing to the editor's width, so one pass measures it; any wider
+       * content extends the stripe (width: max-content) and scrolls in the box.
+       * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
+       * they share one width, which a stripe drawn afresh inherits. */
+      let (stripe_width, stripe_height) =
+        switch (
+          box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option
+        ) {
+        | None => (0., 0.)
+        | Some(stripe) =>
+          let (_, h) = width_and_height(".below-wrapper");
+          let (w, _) =
+            width_and_height(
+              ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
+            );
+          set_box_var(
+            box,
+            "--code-box-stripe-width",
+            Js.to_float(Lazy.force(rect)##.right)
+            -. Js.to_float(stripe##getBoundingClientRect##.left),
+          );
+          (w, h);
+        };
       set_box_var(
         box,
         "--code-box-displays-width",
@@ -107,12 +112,6 @@ let fit_code_boxes = (): unit => {
       Js.string("." ++ Util.JsUtil.CodeScroll.class_name),
     );
   for (i in 0 to boxes##.length - 1) {
-    Js.Opt.iter(
-      boxes##item(i),
-      box => {
-        reserve_displays(box);
-        fit_stripes(box);
-      },
-    );
+    Js.Opt.iter(boxes##item(i), box => {reserve_displays(box)});
   };
 };

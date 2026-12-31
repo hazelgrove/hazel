@@ -49,6 +49,23 @@ type problem_context = {
 /* `id`, or its nearest ancestor present in `measured`. */
 let nearest_measured_id = ErrorSites.located;
 
+/* A streamed value can change a projector's diagnostics and geometry.
+   Only the two structural scans depend on the source segment alone. */
+let holes = {
+  let cache = PhysMemo.create();
+  segment =>
+    PhysMemo.find_or_add(cache, segment, ~compute=() =>
+      Segment.holes(segment)
+    );
+};
+let incomplete = {
+  let cache = PhysMemo.create();
+  segment =>
+    PhysMemo.find_or_add(cache, segment, ~compute=() =>
+      Segment.incomplete_tiles_deep(segment)
+    );
+};
+
 let make_problem_context =
     (
       ~display_warnings: bool,
@@ -120,7 +137,7 @@ let make_problem_context =
       [];
     };
   /* Collect holes once and partition into convex (empty holes) and concave (missing operators) */
-  let all_holes = Segment.holes(syntax.segment);
+  let all_holes = holes(syntax.segment);
   let (hole_ids, concave_holes) =
     List.partition_tf(~f=(g: Grout.t) => g.shape == Convex, all_holes);
   /* Collect projector errors with their kinds */
@@ -167,7 +184,7 @@ let collect_category =
            }
          );
     let incomplete_seq =
-      Segment.incomplete_tiles_deep(ctx.segment)
+      incomplete(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
            let all_indices = List.init(Tile.arity(t), ~f=Fn.id);

@@ -10,7 +10,16 @@ exception Empty_tile;
 type t = tile;
 
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
-let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
+/* A tile's form and sort are immutable. Skeleton construction asks
+   for the same mold several times while shunting each operator. */
+let mold = {
+  let cache = Util.PhysMemo.create();
+  (t: t) => (
+    Util.PhysMemo.find_or_add(cache, t, ~compute=() =>
+      Form.mold_of(t.form, t.sort)
+    ): Mold.t
+  );
+};
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);

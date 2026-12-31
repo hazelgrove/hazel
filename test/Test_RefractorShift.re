@@ -227,6 +227,61 @@ module Page = {
 let tests = (
   "RefractorShift",
   [
+    test_case(
+      "repaint keeps layout until source or reserved rows change",
+      `Quick,
+      () => {
+        let z = parse(program);
+        let initial = CachedSyntax.init(z);
+        let refresh = (z, syntax) =>
+          CachedSyntax.calculate(
+            ~show_implicit_quantifiers=false,
+            z,
+            Id.Map.empty,
+            Id.Map.empty,
+            CachedSyntax.mark_old(syntax),
+          );
+        let repaint = refresh(z, initial);
+        check(bool, "revalidated", false, repaint.old);
+        check(
+          bool,
+          "same layout",
+          true,
+          phys_equal(initial.measured, repaint.measured),
+        );
+        let other = refresh(parse(program), repaint);
+        check(
+          bool,
+          "new piece ids",
+          false,
+          phys_equal(other.measured, repaint.measured),
+        );
+        let drawer =
+          syntax_with(
+            z,
+            Id.Map.singleton(
+              tiles(initial.segment) |> List.hd_exn |> snd,
+              2,
+            ),
+          );
+        let closed = refresh(z, drawer);
+        check(
+          bool,
+          "closed drawer",
+          false,
+          phys_equal(closed.measured, drawer.measured),
+        );
+        check(
+          bool,
+          "fresh line numbers",
+          true,
+          Poly.equal(
+            Measured.line_numbers(initial.measured),
+            Measured.line_numbers(closed.measured),
+          ),
+        );
+      },
+    ),
     test_case("a drawer opening above the locus counts its rows", `Quick, () =>
       check(int, "delta", 3, delta(~locus_row=3, [], [("a", 3)]))
     ),

@@ -2799,7 +2799,9 @@ let of_semantic_source =
       let (completed, records) = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(records);
       (
-        go_impl(~masks, completed),
+        /* With no missing shards, the editor and semantics can share a
+           parse. Preserve provenance when a completed tile needs a mask. */
+        Id.Map.is_empty(masks) ? go(completed) : go_impl(~masks, completed),
         {
           source: seg,
           completed,

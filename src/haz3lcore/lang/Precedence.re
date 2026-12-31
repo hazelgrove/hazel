@@ -139,8 +139,16 @@ let compare = (p1: t, p2: t): int =>
 let associativity_map: IntMap.t(Direction.t) =
   associativity_map^ |> IntMap.of_list;
 
-let associativity = (p: t): option(Direction.t) =>
-  IntMap.find_opt(p, associativity_map);
+/* The parser asks for associativity on every tie. Precedence levels
+   occupy a small fixed range, from max (0) through min. */
+let associativity = {
+  let table =
+    Array.init(min + 1, ~f=p => IntMap.find_opt(p, associativity_map));
+  (p: t) => (
+    p >= max && p <= min ? table[p] : IntMap.find_opt(p, associativity_map):
+      option(Direction.t)
+  );
+};
 
 /* Whether an operand between an operator of precedence `left` and one of
    precedence `right` belongs to the right one */
