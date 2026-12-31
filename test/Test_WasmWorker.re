@@ -461,24 +461,22 @@ let on_wasm = (name, speed, f) =>
     }
   );
 
-/* Many in one tuple, for a program each takes much longer, and one by one only
-   where something is amiss: a group with a difference, or that stops at an
-   error, which would hide the rest. */
+/* Compare a tuple at a time. Only a matching evaluation error can hide
+   later expressions and needs individual retries. A difference in the
+   tuple itself must fail even if every smaller program agrees. */
 let check_all = (srcs: list(string)) => {
   let failures =
     List.chunks_of(srcs, ~length=25)
     |> List.concat_map(~f=group =>
-         switch (check_programs(group)) {
-         | true => []
-         | false
-         | exception _ =>
-           List.filter_map(group, ~f=src =>
-             switch (check_programs([src, "0"])) {
-             | _ => None
-             | exception e => Some(src ++ "\n" ++ Exn.to_string(e))
-             }
-           )
-         }
+         check_programs(group)
+           ? []
+           : List.filter_map(group, ~f=src =>
+               switch (check_programs([src, "0"])) {
+               | true
+               | false => None
+               | exception e => Some(src ++ "\n" ++ Exn.to_string(e))
+               }
+             )
        );
   if (!List.is_empty(failures)) {
     failf(
