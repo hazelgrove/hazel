@@ -111,6 +111,12 @@ let isolated_timeout = (((at, skipped), series)) => {
       (TestStatus.to_string(s), h)
     ),
   );
+  check(
+    int,
+    "omitting hints preserves the denominator",
+    before.total,
+    List.length(grade(before, after, []).hinted_results),
+  );
   let executed = xs => List.filteri(xs, ~f=(i, _) => !skipped || i != at - 1);
   check(
     list(string),
@@ -125,6 +131,26 @@ let isolated_timeout = (((at, skipped), series)) => {
     after.hints,
   );
   true;
+};
+
+/* Skipping the last call to g changes the order of the last calls,
+   even though every site still has a report. */
+let reordered_calls = () => {
+  let tests =
+    parse_exp(
+      "let g = fun b -> test b end in let _ = g(false) in test true end; test let _ = f(1) in let _ = g(true) in true end",
+    );
+  let before = reports("x", tests);
+  let after = reports("f(x)", tests);
+  let report = grade(before, after, ["standalone", "g", "outer"]);
+  check(
+    list(pair(string, string)),
+    "reference order after a skipped call",
+    [("Pass", "standalone"), ("Fail", "g"), ("Timeout", "outer")],
+    List.map(report.hinted_results, ~f=((s, h)) =>
+      (TestStatus.to_string(s), h)
+    ),
+  );
 };
 
 /* A failure at the same site can mask the timeout in the site counts. */
@@ -255,6 +281,7 @@ let tests = (
     test_case("expired work is rolled back", `Quick, rollback),
     test_case("a long terminating test", `Quick, countdown),
     test_case("timeout and failure at one site", `Quick, mixed_calls),
+    test_case("reordered calls", `Quick, reordered_calls),
     test_case("per invocation", `Quick, repeated_test),
     test_case("scope boundary", `Quick, scope_boundary),
     test_case("the whole program stays bounded", `Quick, total_limit),

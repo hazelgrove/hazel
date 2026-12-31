@@ -841,23 +841,21 @@ module ImplGradingReport = {
      additional sites that actually ran, and never copy a reference call. */
   let align_sites = (sites, results: TestResults.t) => {
     let actual = Id.Map.of_list(results.test_map);
-    if (List.for_all(sites, ~f=Id.Map.mem(actual))) {
-      results;
-    } else {
-      let expected = Id.Set.of_list(sites);
-      let ordered =
-        List.map(sites, ~f=id =>
-          (id, Option.value(Id.Map.find(actual, id), ~default=[]))
-        );
-      let extra =
-        List.filter(results.test_map, ~f=((id, _)) =>
-          !Id.Set.mem(expected, id)
-        );
-      TestResults.of_reports(
-        ~descriptions=results.descriptions,
-        ordered @ extra,
+    /* Sites are grouped by last call. Skipping only the last call can
+       change their order even when every site is still present. */
+    let expected = Id.Set.of_list(sites);
+    let ordered =
+      List.map(sites, ~f=id =>
+        (id, Option.value(Id.Map.find(actual, id), ~default=[]))
       );
-    };
+    let extra =
+      List.filter(results.test_map, ~f=((id, _)) =>
+        !Id.Set.mem(expected, id)
+      );
+    TestResults.of_reports(
+      ~descriptions=results.descriptions,
+      ordered @ extra,
+    );
   };
 
   let mk =
@@ -871,10 +869,9 @@ module ImplGradingReport = {
       switch (test_results) {
       | Some(results)
           when
-            !List.is_empty(hints)
-            && List.exists(results.test_map, ~f=((_, calls)) =>
-                 TestMap.has_timeout(calls)
-               ) =>
+            List.exists(results.test_map, ~f=((_, calls)) =>
+              TestMap.has_timeout(calls)
+            ) =>
         Some(align_sites(hidden_sites(), results))
       | Some(_)
       | None => test_results
