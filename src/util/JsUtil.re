@@ -195,48 +195,64 @@ let focus_active_cell = (): bool =>
   | None => false
   };
 
+/* Renew the notice on the page that received the copy. Replacing the
+   text also gives the live region a change to announce on repeat copies. */
+let show_copy_toast = {
+  let timer = ref(None);
+  () =>
+    Option.iter(
+      get_elem_by_id_opt("copy-toast"),
+      ~f=toast => {
+        Option.iter(timer^, ~f=id => Dom_html.window##clearTimeout(id));
+        toast##.textContent := Js.some(Js.string("Copied!"));
+        timer :=
+          Some(
+            Dom_html.window##setTimeout(
+              Js.wrap_callback(() => {
+                toast##.textContent := Js.some(Js.string(""));
+                timer := None;
+              }),
+              Js.float(2000.0),
+            ),
+          );
+      },
+    );
+};
+
 /* Without the async Clipboard API (insecure contexts), copy through a
    throwaway textarea and hand focus back. */
 let copy_text = (str: string): unit =>
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(s){
-        if (typeof navigator.clipboard !== 'undefined') {
-          navigator.clipboard.writeText(s);
-          return;
+      {|(function(s, copied){
+        function fallback() {
+          var prev = document.activeElement;
+          var ta = document.createElement('textarea');
+          ta.value = s;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
+          document.body.appendChild(ta);
+          ta.focus({preventScroll: true});
+          ta.select();
+          try { if (document.execCommand('copy')) copied(); } catch (e) {}
+          document.body.removeChild(ta);
+          if (prev && prev.focus) prev.focus({preventScroll: true});
         }
-        var prev = document.activeElement;
-        var ta = document.createElement('textarea');
-        ta.value = s;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:-100px;opacity:0';
-        document.body.appendChild(ta);
-        ta.focus({preventScroll: true});
-        ta.select();
-        try { document.execCommand('copy'); } catch (e) {}
-        document.body.removeChild(ta);
-        if (prev && prev.focus) prev.focus({preventScroll: true});
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(s).then(copied, fallback);
+            return;
+          }
+        } catch (e) {}
+        fallback();
       })|},
     ),
-    [|Js.Unsafe.inject(Js.string(str))|],
+    [|
+      Js.Unsafe.inject(Js.string(str)),
+      Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
+    |],
   );
 
-let show_copy_toast = (): unit => {
-  Js.Opt.iter(
-    Dom_html.document##getElementById(Js.string("copy-toast")),
-    toast => {
-      toast##.classList##add(Js.string("show"));
-      ignore(
-        Dom_html.window##setTimeout(
-          Js.wrap_callback(() => {
-            toast##.classList##remove(Js.string("show"))
-          }),
-          Js.float(2000.0),
-        ),
-      );
-    },
-  );
-};
 /* Clipboard access as Effects. Both directions go through the async
    Clipboard API, because the editor's key handlers run with focus on a
    non-editable div and Firefox refuses to dispatch native copy/paste

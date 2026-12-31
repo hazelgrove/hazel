@@ -114,6 +114,43 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
+// A second successful write gets the full two seconds. Neither a pending
+// write nor failure of both clipboard paths should announce success.
+async function copyNotice(page) {
+  await page.setViewportSize({width: 820, height: 400});
+  await scratch(page, "12345", "12345");
+  await page.keyboard.press("Control+a");
+  await frames(page);
+  const status = page.locator('#page > #copy-toast[role="status"][aria-live="polite"]');
+  assert.equal(await status.count(), 1, "one page-wide copy notice");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => new Promise((ok, fail) => {
+      window.finishCopy = success => success ? ok() : fail(Error("denied"));
+    });
+    document.execCommand = () => false;
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const copy = async success => {
+    await page.keyboard.press("Control+c");
+    if (!success) assert.equal(await status.textContent(), "");
+    await page.evaluate(ok => {
+      window.finishCopy(ok);
+      delete window.finishCopy;
+    }, success);
+  };
+  await copy(false);
+  assert.equal(await status.textContent(), "");
+  await copy(true);
+  assert.equal(await status.textContent(), "Copied!");
+  await page.clock.fastForward(1500);
+  await copy(true);
+  await page.clock.fastForward(600);
+  assert.equal(await status.textContent(), "Copied!");
+  await page.clock.fastForward(1500);
+  assert.equal(await status.textContent(), "");
+}
+
 async function focus(page, name, nth = 0) {
   const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
@@ -590,7 +627,6 @@ async function run(url, check) {
     });
     console.log(check ? "branch" : "dev", browser.version(),
       JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
-    assert.deepEqual(h.errors, [], "page errors");
     if (check) {
       assert(stats.passes && stats.displays, "exercise the page observer and display reads");
       assert.equal(stats.frames, stats.passes, "one page pass per frame");
@@ -598,7 +634,10 @@ async function run(url, check) {
       assert.equal(stats.widthSites.length, 1, "only the view reads the bar width during render");
       assert.equal(stats.outside, 0, "measure displays and bar only after layout");
       assert.equal(stats.duplicate, 0, "one read per display and bar per frame");
+      // Last, since it takes control of this page's clock and clipboard.
+      await copyNotice(h.page);
     }
+    assert.deepEqual(h.errors, [], "page errors");
     return {counts: h.counts, scroll: h.scrolls};
   } finally {
     await browser.close();

@@ -142,6 +142,23 @@ textarea {
   left: 100%;
 }
 
+#copy-toast {
+  position: fixed;
+  bottom: 3em;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--bottom-bar-z);
+  pointer-events: none;
+  color: var(--text-strong);
+  background: var(--surface-default);
+  border-radius: 0.4em;
+}
+
+#copy-toast:not(:empty) {
+  padding: 0.4em 0.8em;
+  border: 1px solid var(--border-default);
+}
+
 #main {
   grid-row: 3 / span 1;
   grid-column: 1 / span 1;
