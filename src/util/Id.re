@@ -250,17 +250,28 @@ module Map = {
           Key.compare(a, b)
         );
       } else {
+        /* The counter fills the low byte first. At the next byte a
+           bucket can hold just a few consecutive values. Visit only
+           the range they occupy, also for a common implicit prefix. */
         let buckets = Array.create(~len=256, []);
+        let low = ref(255);
+        let high = ref(0);
         for (j in pos to pos + n - 1) {
           let (id, _) as pair = pairs[j];
           let k = Char.to_int(Uuidm.unsafe_to_binary_string(id).[i]);
+          if (Int.(k < low^)) {
+            low := k;
+          };
+          if (Int.(k > high^)) {
+            high := k;
+          };
           buckets[k] = [pair, ...buckets[k]];
         };
         let next = ref(pos);
-        Array.iter(buckets, ~f=items =>
-          switch (items) {
+        for (k in low^ to high^) {
+          switch (buckets[k]) {
           | [] => ()
-          | [_, ..._] =>
+          | [_, ..._] as items =>
             let start = next^;
             List.iter(
               items,
@@ -270,8 +281,8 @@ module Map = {
               },
             );
             order(i + 1, start, next^ - start);
-          }
-        );
+          };
+        };
       };
     order(0, 0, Array.length(pairs));
     pairs;
