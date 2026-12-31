@@ -1736,6 +1736,7 @@ and uexp_to_info_map_core =
            settles. It also finds the uses free_vars does not count: a
            module's name is written as a constructor, and a derivation quotes
            names (any derivation counts, whatever it quotes). */
+        let (visit, finish) = Exp.pending_lines();
         let has_name = ref(false);
         let has_other_use = ref(false);
         let f_exp = (continue, e: Exp.t) => {
@@ -1747,7 +1748,7 @@ and uexp_to_info_map_core =
              forms there are. */
           | _ => ()
           };
-          has_other_use^ ? e : continue(e);
+          has_other_use^ ? e : visit(continue, e);
         };
         /* A path of types in the definition may start at a binder. */
         let f_typ = (continue, ty: Typ.t) => {
@@ -1777,6 +1778,7 @@ and uexp_to_info_map_core =
           continue(any);
         };
         ignore(Exp.map_term(~f_exp, ~f_typ, ~f_any, def));
+        finish();
         has_other_use^
         || has_name^
         && List.exists(Exp.free_vars(def), ~f=is_bound);

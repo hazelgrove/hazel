@@ -836,16 +836,35 @@ let preserves_type = e => {
   let same = Test_Statics_Prelude.typ_equal(expected);
   same(typ(m, e)) && same(typ(m, long));
 };
+/* Checking a named function first looks for recursive uses of its name. */
+let named_function = () => {
+  let text =
+    "let x = 7 in let f = fun (arg : Int) -> "
+    ++ String.concat(List.init(900, ~f=_ => "let _ = 0 in "))
+    ++ "let x = x + 2 in x + arg in f(4)";
+  let e =
+    MakeTerm.from_zip_for_sem(Zipper.unzip(read(text)), ~root=Exp).term;
+  let (infos, _) = Statics.mk(CoreSettings.on, ctx, e);
+  check_type(infos, e, F.Typ.int(), "the function application");
+};
+
 let laws = (
   "Long scope",
-  QuickAndSlow.law(
-    ~quick=1,
-    ~count=10,
-    ~parts=1,
-    "a shadowing definition sees the captured value under unused lets",
-    programs,
-    closes_under_lets,
-  )
+  [
+    test_case(
+      "check a named function with a long body",
+      `Slow,
+      named_function,
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=10,
+      ~parts=1,
+      "a shadowing definition sees the captured value under unused lets",
+      programs,
+      closes_under_lets,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=10,
