@@ -276,9 +276,57 @@ let test_superseded_evaluation = () => {
   );
 };
 
+let test_pending_aliases = () => {
+  open Language;
+  let settings = {
+    ...CoreSettings.off,
+    statics: true,
+    elaborate: true,
+    dynamics: true,
+  };
+  let pending = source => {
+    let term = Test_Evaluator_Prelude.parse_exp(source);
+    let statics =
+      Haz3lcore.CachedStatics.init_from_term(
+        ~settings,
+        ~is_dynamic_term=false,
+        term,
+      );
+    EvalWorklist.pending_ids(statics.info_map)
+    |> List.map(~f=id =>
+         switch (Id.Map.find_exn(statics.info_map, id)) {
+         | Info.InfoExp({ user_term, _ }) =>
+           switch (Exp.term_of(user_term)) {
+           | TyAlias(_) => fail("type alias spans the remaining program")
+           | _ => id
+           }
+         | _ => fail("expected expression")
+         }
+       )
+    |> List.length;
+  };
+  check(
+    int,
+    "only the final expression",
+    1,
+    pending("type A = Int in type B = A in 42"),
+  );
+  check(
+    int,
+    "both sides of the declaration",
+    2,
+    pending("let x = 1 in type A = Int in x"),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case(
+      "pending expressions under type aliases",
+      `Quick,
+      test_pending_aliases,
+    ),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

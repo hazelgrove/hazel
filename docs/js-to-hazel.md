@@ -1187,6 +1187,13 @@ whole editor also cost time on frames without probes. Reuse a layout only
 while source identities, whitespace, measured shapes and probe rows agree.
 A changed binding must still invalidate the closed term used by the JIT.
 
+For long slides, inspect the ranges highlighted during evaluation.
+A declaration like `type Point = ... in body` spans its entire body.
+In Tree, ten such ranges ended on the final line. Each progress update
+redrew thousands of overlapping rows before the browser could show the
+tree. Follow the declaration to the executable expressions in its body
+when choosing what to highlight. Keep the named types in the lesson.
+
 Measure worker traffic in both directions. A small `foreign_query` result
 can ride alongside megabytes of incremental evaluation state. A store
 write invalidates the previous query answer. For a cheap store refresh,
