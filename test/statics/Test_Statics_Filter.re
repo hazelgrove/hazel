@@ -134,20 +134,24 @@ let tests = (
     ),
     test_case(
       "only the wildcard name is marked in a function header", `Quick, () =>
-      List.iter(["let $v(x) = x in 0", "let $e(x)(y) = x in 0"], ~f=src => {
-        let exp = parse_exp(src);
-        let name = switch (exp.term) {
-        | Let(header, _, _) => SugaredLet.binder(header)
-        /* This fixture needs a written function header. */
-        | _ => fail(src)
-        };
-        switch (errors(statics(exp))) {
-        | [(id, [WildcardOutsidePattern])] =>
-          check(bool, src, true, Id.equal(id, Pat.rep_id(name)))
-        /* No argument list or other token may get a mark. */
-        | _ => fail("expected only the wildcard binder error: " ++ src)
-        };
-      })
+      List.iter(
+        ["let $v(x) = x in 0", "let $e(x)(y) = x in 0"],
+        ~f=src => {
+          let exp = parse_exp(src);
+          let name =
+            switch (exp.term) {
+            | Let(header, _, _) => SugaredLet.binder(header)
+            /* This fixture needs a written function header. */
+            | _ => fail(src)
+            };
+          switch (errors(statics(exp))) {
+          | [(id, [WildcardOutsidePattern])] =>
+            check(bool, src, true, Id.equal(id, Pat.rep_id(name)))
+          /* No argument list or other token may get a mark. */
+          | _ => fail("expected only the wildcard binder error: " ++ src)
+          };
+        },
+      )
     ),
     test_case("wildcard spellings cannot bind variables", `Quick, () =>
       List.iter(["let $e = 1 in 0", "fun $v -> 0"], ~f=src =>

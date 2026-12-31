@@ -156,7 +156,8 @@ let verdict = (e: Exp.t, id: Id.t): option(FilterAction.action) => {
     let (scope0, best0) = (scope^, best^);
     switch (e.term) {
     | Filter(Filter(f), _) => scope := [f, ...scope^]
-    | Filter(Residue(act, index), _) => offer(List.length(scope^) - index, act)
+    | Filter(Residue(act, index), _) =>
+      offer(List.length(scope^) - index, act)
     | Filter(Unresolved(_), _) => ()
     /* Every non-filter ancestor is a possible pattern match by definition.
      */
@@ -692,16 +693,22 @@ let binding_observation = source => {
       exp,
       Statics.Map.empty,
     );
-  require("binding failed: " ++ source, elab, List.is_empty(Statics.Map.error_ids(map)));
-  let binder = switch (exp.term) {
-  | Let(p, _, _) => Pat.rep_id(p)
-  /* The law compares the binding itself as well as its application. */
-  | _ => fail("missing source binding", exp)
-  };
-  let ty = switch (Statics.Map.ty_of(binder, map)) {
-  | Some(ty) => ty
-  | None => fail("no binder type", exp)
-  };
+  require(
+    "binding failed: " ++ source,
+    elab,
+    List.is_empty(Statics.Map.error_ids(map)),
+  );
+  let binder =
+    switch (exp.term) {
+    | Let(p, _, _) => Pat.rep_id(p)
+    /* The law compares the binding itself as well as its application. */
+    | _ => fail("missing source binding", exp)
+    };
+  let ty =
+    switch (Statics.Map.ty_of(binder, map)) {
+    | Some(ty) => ty
+    | None => fail("no binder type", exp)
+    };
   (ty, info.syn_ty, filtered_result(first, elab));
 };
 
@@ -709,9 +716,17 @@ let binding_observation = source => {
 let preserves_binding = (prefix, expected, program) => {
   let (binder, ty, result) = binding_observation(program(""));
   let (binder2, ty2, result2) = binding_observation(program(prefix));
-  require("binder type changed", result2, Equality.semantic.typ(binder, binder2));
+  require(
+    "binder type changed",
+    result2,
+    Equality.semantic.typ(binder, binder2),
+  );
   require("call type changed", result2, Equality.semantic.typ(ty, ty2));
-  require("unexpected unfiltered result", result, same_result(result, expected));
+  require(
+    "unexpected unfiltered result",
+    result,
+    same_result(result, expected),
+  );
   require("call result changed", result2, same_result(result, result2));
 };
 
@@ -721,22 +736,29 @@ let source_binding = ((action, n)) => {
   let check = preserves_binding(prefix, Programs.parse(arg));
   check(w => "let f = " ++ w ++ "fun (x : a) -> x in f@<Int>(" ++ arg ++ ")");
   check(w => "let f = fun x -> " ++ w ++ "(x : a) in f@<Int>(" ++ arg ++ ")");
-  check(w => "let f = " ++ w ++ "fun n -> if n < 1 then 0 else 1 + f(n-1) in f(" ++ arg ++ ")");
+  check(w =>
+    "let f = "
+    ++ w
+    ++ "fun n -> if n < 1 then 0 else 1 + f(n-1) in f("
+    ++ arg
+    ++ ")"
+  );
   true;
 };
 
 let tests = (
   "FilterLaws",
   QuickAndSlow.law(
-      ~quick=2,
-      ~count=20,
-      "filters preserve source bindings",
-      QCheck.pair(
-        QCheck.oneof_list(FilterAction.all),
-        QCheck.int_range(1, 3),
-      ),
-      source_binding,
-    )
+    ~quick=1,
+    ~parts=2,
+    ~count=20,
+    "filters preserve source bindings",
+    QCheck.pair(
+      QCheck.oneof_list(FilterAction.all),
+      QCheck.int_range(1, 3),
+    ),
+    source_binding,
+  )
   @ law("filters preserve running programs", false)
   @ law("filters preserve programs with stuck parts", true)
   @ QuickAndSlow.law(

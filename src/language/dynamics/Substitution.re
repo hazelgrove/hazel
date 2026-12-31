@@ -163,8 +163,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) =>
-            Exp.copy_under_filters(avoid.filters, value)
+          | Some(value) => Exp.copy_under_filters(avoid.filters, value)
           | None => e
           }
 

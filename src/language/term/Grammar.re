@@ -1103,8 +1103,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         ),
       annotation: default_annotation(ann),
     };
-    let residue = (~ann=?, ~lvl, ~act, e): exp_t(DefaultAnnotation.t) => {
-      term: Filter(Residue(act, lvl), e),
+    let residue = (~ann=?, ~index, ~act, e): exp_t(DefaultAnnotation.t) => {
+      term: Filter(Residue(act, index), e),
       annotation: default_annotation(ann),
     };
     let closure = (~ann=?, env, e): exp_t(DefaultAnnotation.t) => {

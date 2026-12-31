@@ -803,9 +803,6 @@ let (copy_under_filters, replace_all_ids_typ) = {
       }
     };
   };
-  /* A type object gets new ids once, wherever it is. The ids are the nodes'
-     own: a type variable is named by the site that bound it, whatever ids the
-     copies of that binder have. */
   /* As we freshen a substituted copy, shift only residues whose filter
      lies outside the copy. Otherwise a filter at the destination could
      capture a match made by an enclosing filter at the binding. */
@@ -819,11 +816,20 @@ let (copy_under_filters, replace_all_ids_typ) = {
         decr(local);
         copy;
       | Filter(Residue(act, index), body) when index >= local^ =>
-        f(continue, {...e, term: Filter(Residue(act, index + count), body)})
+        f(
+          continue,
+          {
+            ...e,
+            term: Filter(Residue(act, index + count), body),
+          },
+        )
       /* Only resolved filters bind indices. */
       | _ => f(continue, e)
       };
   };
+  /* A type object gets new ids once, wherever it is. The ids are the nodes'
+     own: a type variable is named by the site that bound it, whatever ids the
+     copies of that binder have. */
   (
     (count, e) =>
       map_term(

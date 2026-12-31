@@ -362,7 +362,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Test => test(empty_hole())
       | HintedTest => hinted_test(empty_hole(), empty_hole())
       | Wildcard => wildcard(AnyExp)
-      | Filter => residue(~lvl=0, ~act=Step, empty_hole())
+      | Filter => residue(~index=0, ~act=Step, empty_hole())
       | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
       | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())

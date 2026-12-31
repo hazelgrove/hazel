@@ -344,7 +344,7 @@ module FreshGrammar: {
     let residue:
       (
         ~ann: IdTag.t=?,
-        ~lvl: int,
+        ~index: int,
         ~act: FilterAction.action,
         Grammar.exp_t(IdTag.t)
       ) =>

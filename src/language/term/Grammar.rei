@@ -594,7 +594,7 @@ module Factory:
       let residue:
         (
           ~ann: DefaultAnnotation.t=?,
-          ~lvl: int,
+          ~index: int,
           ~act: FilterAction.action,
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -1152,7 +1152,7 @@ module UnitGrammar: {
       (~ann: unit=?, ~act: FilterAction.t, ~pat: exp_t(unit), exp_t(unit)) =>
       exp_t(unit);
     let residue:
-      (~ann: unit=?, ~lvl: int, ~act: FilterAction.action, exp_t(unit)) =>
+      (~ann: unit=?, ~index: int, ~act: FilterAction.action, exp_t(unit)) =>
       exp_t(unit);
     let closure:
       (~ann: unit=?, Environment.t(exp_t(unit)), exp_t(unit)) =>
