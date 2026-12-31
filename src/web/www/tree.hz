@@ -77,10 +77,7 @@ test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 
 type Branch = (id = Int, tips = Int, azimuth = Int, pitch = Int, length = Int, is_root = Bool) in
 type Child = (id = Int, tips = Int, side = Int) in
 type NoiseSample = (key = Int, limit = Int) in
-let ^tree = {
-  type Model = ForeignRef;
-  type Action = TreeAction;
-  type Expansion = Model;
+module Tree = {
   # 4. Try a smaller spread for tighter forks or a longer leaf_length for fuller foliage. #
   # The seed makes each edit repeatable. Change it to grow a different specimen. #
   let seed = 137;
@@ -129,22 +126,30 @@ let ^tree = {
       ++ ";move 0" ++ fork(id = i + 48, tips = quota(tips = root_count, slot = i), azimuth = angle,
         pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true)
       ++ whorl(i + 1);
-  let scene = fun _ ->
+  let build = fun () ->
     "camera 6000 2700 16200 1050;ring 2900;stem 795031" ++ number(trunk_radius)
-      ++ " 36 24 160 120 70" ++ whorl(0);
+      ++ " 36 24 160 120 70" ++ whorl(0)
+} in
+
+let ^tree = {
+  type Model = ForeignRef;
+  type Action = TreeAction;
+  type Expansion = Model;
   # 7. Keep the control state behind a stable reference. The view reads it on each update. #
   let init = foreign_new(initial);
   let update = fun ref : Model -> fun a : Action ->
     foreign_modify(ref, fun m : State -> (step(m, a) : State));
   let view = fun ref : Model ->
     Bind((foreign_get(ref), fun m : State ->
+    # Start here. build draws the trunk and calls whorl, which calls fork. #
+    let commands : String = Tree.build(()) in
     Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
       Node("hazel-tree", [
         Data("trace", if m.trace then "on" else "off"),
         Data("focus", m.focus),
         Data("up", string_of_int(m.up)),
         Data("down", string_of_int(m.down)),
-        Data("scene", scene(())),
+        Data("scene", commands),
         Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
         Data("fullscreen", string_of_int(m.fs)),
         Data("home", string_of_int(m.home))
@@ -172,6 +177,14 @@ let ^tree = {
   let expand = fun m : Model -> m
 } in
 # 8. The record in the reference is the starting state. Read the live state below. #
-let specimen =
+module Live = {
+  type Projection(a, b) = (ref = ForeignRef, project = a -> b, seconds = Float);
+  let read : poly a -> poly b -> Projection(a, b) -> b =
+    typfun a -> typfun b -> fun q : Projection(a, b) ->
+      (foreign_query(q.ref, q.project, q.seconds) : b)
+} in
+let specimen : ForeignRef =
   ^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true))))) in
-foreign_query(specimen, fun m : State -> m, 0.)
+let current : State = Live.read@<State>@<State>(
+  ref = specimen, project = fun m : State -> m, seconds = 0.) in
+current

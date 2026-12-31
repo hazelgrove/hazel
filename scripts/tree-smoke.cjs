@@ -6,6 +6,13 @@ async function smoke(browser) {
   const page = await browser.newPage({viewport: {width: 1600, height: 950}});
   page.setDefaultTimeout(90000);
   const base = process.argv[2] || "http://127.0.0.1:8919/";
+  // Compare rendered pixels independently of scrolling and control overlays.
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, options) {
+      return get.call(this, type, type === "webgl2" ? {...options, preserveDrawingBuffer:true} : options);
+    };
+  });
   await page.goto(new URL("part9b.html", base).href);
   const panel = page.locator(".tree-study").first();
   const canvas = panel.locator("canvas");
@@ -23,11 +30,7 @@ async function smoke(browser) {
     await page.waitForTimeout(350);
     return snapshot();
   };
-  const snapshot = async () => {
-    // Exclude the path button and its focus ring from WebGL comparisons.
-    const {x,y,width,height} = await canvas.boundingBox();
-    return page.screenshot({clip:{x,y:y + 45,width:width-4,height:height - 45}});
-  };
+  const snapshot = async () => Buffer.from(await canvas.evaluate(c => c.toDataURL()));
 
   // Change the same flags that Hazel's Colors slide publishes.
   const palettes = await panel.locator("hazel-tree").evaluate(host => {

@@ -40,9 +40,9 @@ export function mount(root) {
   const stopNavigation = navigation(root, select);
   const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ...coords);
   onPick(canvas, targetAt, select);
-  const ink = new MeshBasicMaterial({ color: 0x0055ff, depthTest: false, depthWrite: false });
-  const trail = new MeshBasicMaterial({ color: 0x70989c, depthTest: false, depthWrite: false });
-  const purple = new MeshBasicMaterial({ color: 0xb329ff, depthTest: false, depthWrite: false });
+  const ink = new MeshBasicMaterial({ color: 0x0055ff, depthTest: false, depthWrite: false, side: DoubleSide });
+  const trail = new MeshBasicMaterial({ color: 0x70989c, depthTest: false, depthWrite: false, side: DoubleSide });
+  const purple = new MeshBasicMaterial({ color: 0xb329ff, depthTest: false, depthWrite: false, side: DoubleSide });
   const markers = [], previews = [];
   let selected, levels, drawing, hovered, pointer;
   function clearMarkers(list = markers) {
@@ -53,11 +53,22 @@ export function mount(root) {
     list.length = 0;
   }
   function mark(object, paint, current = false) {
-    const shape = object.points
+    let shape;
+    if (object.surface) {
+      // Reuse the blade's triangles at their original world coordinates.
+      const {start, count} = object.surface;
+      const source = drawing.foliage;
+      const positions = source.getAttribute("position");
+      const vertices = [];
+      for (let i = start; i < start + count; ++i) {
+        vertices.push(new Vector3().fromBufferAttribute(positions, source.index.getX(i)));
+      }
+      shape = new BufferGeometry().setFromPoints(vertices);
+    } else shape = object.points
       ? new TubeGeometry(new CatmullRomCurve3(object.points), 32, current ? 0.066 : 0.038, 8, false)
       : new SphereGeometry(current ? 0.135 : 0.078, 16, 12);
     const mesh = new Mesh(shape, paint);
-    if (object.point) mesh.position.copy(object.point);
+    if (object.point && !object.surface) mesh.position.copy(object.point);
     mesh.renderOrder = paint === ink ? 14 : (paint === purple ? 12 : 10) + Number(!!object.point);
     (paint === purple ? previews : markers).push(mesh);
     scene.add(mesh);
@@ -130,7 +141,7 @@ export function mount(root) {
         controls.saveState();
       }
       clearDrawing();
-      drawing = { graph, source, pose, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
+      drawing = { graph, source, pose, foliage, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
       scene.add(...drawing.meshes);
       ring.scale.setScalar(radius);
       label.textContent = leaves + " leaves · " + tips + " root tips";

@@ -4,12 +4,15 @@ import { layout } from "./diagram.mjs";
 import { draw } from "./plant.mjs";
 
 test("the canopy and bare roots share a ground level", () => {
-  const { wood, foliage, leaves, tips } = draw([
+  const { graph, wood, foliage, leaves, tips } = draw([
     "camera 6000 2700 16200 1050", "ring 2900", "stem 795031 270 36 24 160 120 70",
     "move 7 B1 N1", "tube B32 N32 795031 0 480 1120 77 2 -90 9", "blade 420 80",
     "move 0", "tube B48 N48 966039 0 -2300 800 98 2 115 5", "tip"
   ].join(";"));
   assert.equal(leaves, 1);
+  assert.deepEqual(graph.get("N32").surface, {start:0, count:foliage.index.count});
+  assert.ok(foliage.userData.targets.every(id => id === "N32"));
+  assert.equal(graph.get("N48").surface, undefined);
   assert.equal(tips, 1);
   for (const mesh of [wood, foliage]) {
     for (const attr of Object.values(mesh.attributes)) {

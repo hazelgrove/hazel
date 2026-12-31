@@ -8,6 +8,8 @@ const radial = (a, y) => new Vector3(Math.cos(a), y, Math.sin(a));
 function surface() {
   const positions = [], colors = [], indices = [], targets = [];
   return {
+    // A range in the batched mesh can be highlighted independently.
+    get indexCount() { return indices.length; },
     vertex(p, color) {
       positions.push(p.x, p.y, p.z);
       colors.push(color.r, color.g, color.b);
@@ -164,7 +166,10 @@ export function draw(source) {
       case "blade": {
         const [length, hue] = values(2);
         joints.get(cursor).kind = "Leaf";
-        leaf(cursor, heading, length / 1000, hue / 360, joints.get(cursor).id);
+        const start = foliage.indexCount;
+        const joint = joints.get(cursor);
+        leaf(cursor, heading, length / 1000, hue / 360, joint.id);
+        joint.surface = { start, count: foliage.indexCount - start };
         break;
       }
       case "tube": {
