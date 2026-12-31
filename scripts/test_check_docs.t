@@ -175,6 +175,23 @@ An apparent binding in a quoted Reason string is not a declaration.
   [1]
   $ mv overview.md.bak docs/overview.md
 
+The first Mermaid block is the library diagram. Longer fences can
+contain shorter ones, including Markdown examples and backticked names.
+
+  $ cp docs/overview.md overview.md.bak
+  $ cat >> docs/overview.md <<'EOF'
+  > ~~~~md
+  > ~~~
+  > [example](no-such-file.md) `NoSuchModule`
+  > ~~~~
+  > ```mermaid
+  > flowchart LR
+  >   other --> chart
+  > ```
+  > EOF
+  $ ./check_docs.exe .
+  $ mv overview.md.bak docs/overview.md
+
 A broken relative link and a broken heading anchor are reported with file and line.
 
   $ cat > README.md <<'EOF'

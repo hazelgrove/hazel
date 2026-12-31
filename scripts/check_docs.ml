@@ -256,6 +256,26 @@ let is_closing_fence fence line =
     j - i >= fence.len && String.trim (String.sub line j (n - j)) = ""
   else false
 
+(* Omd gives us heading text but does not expose source positions. Keep
+   a single view of fenced blocks for checks that need original line numbers. *)
+let iter_markdown ?(prose = fun _ _ -> ()) ?(opening = fun _ _ -> ())
+    ?(code = fun _ _ _ -> ()) lines =
+  let fence = ref None in
+  List.iteri
+    (fun idx line ->
+      let lineno = idx + 1 in
+      match !fence with
+      | Some (f, start) ->
+          if is_closing_fence f line then fence := None
+          else code start lineno line
+      | None -> (
+          match detect_fence line with
+          | Some (f, info) ->
+              fence := Some (f, lineno);
+              opening lineno info
+          | None -> prose lineno line))
+    lines
+
 (* Blank inline code spans (`...`) with spaces so links inside code examples are
    ignored while link syntax around backticked text, e.g. [`foo`](bar), stays
    intact. Also returns the extracted single-backtick spans. *)
@@ -389,20 +409,11 @@ let extract_anchors root rel =
         if StringSet.mem slug !headings then unique (i + 1) else slug
       in
       headings := StringSet.add (unique 0) !headings);
-  let fence = ref None in
-  List.iter
-    (fun line ->
-      match !fence with
-      | Some f -> if is_closing_fence f line then fence := None
-      | None -> (
-          match detect_fence line with
-          | Some (f, _) -> fence := Some f
-          | None ->
-              if String.contains line '<' then
-                List.iter
-                  (fun id -> anchors := StringSet.add id !anchors)
-                  (extract_html_ids (fst (scan_inline_code line)))))
-    lines;
+  iter_markdown lines ~prose:(fun _ line ->
+      if String.contains line '<' then
+        List.iter
+          (fun id -> anchors := StringSet.add id !anchors)
+          (extract_html_ids (fst (scan_inline_code line))));
   StringSet.union !headings !anchors
 
 (* Extract all markdown link targets from a file, returning (lineno, raw_target)
@@ -410,7 +421,6 @@ let extract_anchors root rel =
    in destinations, and reference-style definitions [ref]: url. *)
 let extract_links lines =
   let links = ref [] in
-  let fence = ref None in
   let open_brackets = ref 0 in
   let extract_inline lineno line =
     let n = String.length line in
@@ -485,23 +495,14 @@ let extract_links lines =
             if dest <> "" then links := (lineno, dest) :: !links
       | Some _ | None -> ()
   in
-  List.iteri
-    (fun idx line ->
-      let lineno = idx + 1 in
-      match !fence with
-      | Some f -> if is_closing_fence f line then fence := None
-      | None -> (
-          match detect_fence line with
-          | Some (f, _) ->
-              fence := Some f;
-              open_brackets := 0
-          | None ->
-              if String.trim line = "" then open_brackets := 0
-              else (
-                extract_ref_def lineno line;
-                let cleaned, _ = scan_inline_code line in
-                extract_inline lineno cleaned)))
-    lines;
+  iter_markdown lines
+    ~opening:(fun _ _ -> open_brackets := 0)
+    ~prose:(fun lineno line ->
+      if String.trim line = "" then open_brackets := 0
+      else (
+        extract_ref_def lineno line;
+        let cleaned, _ = scan_inline_code line in
+        extract_inline lineno cleaned));
   List.rev !links
 
 (* ---------- OCaml / Reason declaration scanner ---------- *)
@@ -736,32 +737,14 @@ let split_arrow line =
   find 0
 
 let extract_first_mermaid_diagram lines =
-  let fence = ref None in
-  let in_mermaid = ref false in
   let start_line = ref 0 in
   let raw_lines = ref [] in
-  let done_diagram = ref false in
-  List.iteri
-    (fun idx line ->
-      if not !done_diagram then
-        let lineno = idx + 1 in
-        match !fence with
-        | Some f ->
-            if is_closing_fence f line then (
-              fence := None;
-              if !in_mermaid then (
-                in_mermaid := false;
-                done_diagram := true))
-            else if !in_mermaid then raw_lines := (lineno, line) :: !raw_lines
-        | None -> (
-            match detect_fence line with
-            | Some (f, info) ->
-                fence := Some f;
-                if String.lowercase_ascii info = "mermaid" then (
-                  in_mermaid := true;
-                  start_line := lineno)
-            | None -> ()))
-    lines;
+  iter_markdown lines
+    ~opening:(fun lineno info ->
+      if !start_line = 0 && String.lowercase_ascii info = "mermaid" then
+        start_line := lineno)
+    ~code:(fun start lineno line ->
+      if start = !start_line then raw_lines := (lineno, line) :: !raw_lines);
   if !start_line = 0 then None
   else
     let labels = ref StringMap.empty in
@@ -963,21 +946,9 @@ let check_repo root =
      let overview_lines = read_lines root overview in
      (* Collect inline backticks outside fenced code blocks. *)
      let backticks = ref [] in
-     let fence = ref None in
-     List.iteri
-       (fun idx line ->
-         let lineno = idx + 1 in
-         match !fence with
-         | Some f -> if is_closing_fence f line then fence := None
-         | None -> (
-             match detect_fence line with
-             | Some (f, _) -> fence := Some f
-             | None ->
-                 let _, spans = scan_inline_code line in
-                 List.iter
-                   (fun s -> backticks := (lineno, s) :: !backticks)
-                   spans))
-       overview_lines;
+     iter_markdown overview_lines ~prose:(fun lineno line ->
+         let _, spans = scan_inline_code line in
+         List.iter (fun s -> backticks := (lineno, s) :: !backticks) spans);
      let backticks = List.rev !backticks in
      let backtick_set =
        List.fold_left
