@@ -973,7 +973,8 @@ let is_syntax_error_cases = [
                   expected,
                   ~equal=Test_Statics_Prelude.equal_mark,
                 )
-              | _ => false
+              | Structural(_)
+              | FromProjector(_) => false
               }
             ),
           );
