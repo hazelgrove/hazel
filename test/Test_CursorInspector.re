@@ -3637,5 +3637,42 @@ let tests = (
         );
       },
     ),
+    /* Closing the parameter before the label's "=" gives two wrappers of
+       x one id. Looking for the declaration of x used to go round them. */
+    test_case(
+      "a name inside wrappers with one id",
+      `Quick,
+      () => {
+        let (_, z) =
+          Test_RoundtripFuzz.edit_program(
+            "fun(x=)",
+            ~left=3,
+            [Insert(")")],
+          );
+        let before_x =
+          Haz3lcore.Zipper.unselect_and_zip(z)
+          |> Haz3lcore.Segment.ids
+          |> List.filter_map(~f=id =>
+               Haz3lcore.Move.jump_to_side_of_id(Left, z, id)
+             )
+          |> List.find_exn(~f=z =>
+               Poly.equal(
+                 Haz3lcore.Zipper.neighbor_token(Right, z),
+                 Some("x"),
+               )
+             );
+        check(
+          option(string),
+          "the inspector is about x",
+          Haz3lcore.Siblings.neighbor(Right, before_x.relatives.siblings)
+          |> Option.map(~f=p => Id.show(Haz3lcore.Piece.id(p))),
+          Haz3lcore.Indicated.presented_ci(
+            before_x,
+            editor_statics(z).info_map,
+          )
+          |> Option.map(~f=ci => Id.show(Info.id_of(ci))),
+        );
+      },
+    ),
   ],
 );
