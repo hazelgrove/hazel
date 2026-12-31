@@ -98,14 +98,14 @@ let at_sort = (~sort, source) => {
 
 /* MakeTerm takes an expression. A module root gets just the braces
    around its completed pieces, with the same masks as the whole pass. */
-let completed_read = (~root, z) => {
+let completed_read = (~braces=Id.mk(), ~root, z) => {
   let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
   let masks = masks_of_records(r.shard_records);
   let seg =
     Sort.equal(root, Mod)
       ? [
         Piece.Tile({
-          id: Id.mk(),
+          id: braces,
           form: Compound(ModBody),
           sort: Exp,
           shards: [0, 1],

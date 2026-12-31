@@ -197,13 +197,14 @@ let programs_agree = (r, (info_map, program), actual: CachedStatics.t) => {
   require("programs_agree: probes", agrees(r, targets, actual.targets));
 };
 
+let relation = term => {
+  seen: pairs(),
+  fixed: fixed(term),
+  left: Id.Map.empty,
+  right: Id.Map.empty,
+};
 let check = (~ana=?, actual: CachedStatics.t) => {
-  let r = {
-    seen: pairs(),
-    fixed: fixed(actual.term),
-    left: Id.Map.empty,
-    right: Id.Map.empty,
-  };
+  let r = relation(actual.term);
   let (expected, _) as whole =
     Statics.whole(~ana?, ~probe_ids=actual.probe_ids, ctx, actual.term);
   programs_agree(r, whole, actual);

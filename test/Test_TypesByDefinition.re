@@ -70,7 +70,7 @@ let check_change = (before, after) => {
   );
   check(
     bool,
-    "the literal reached the result",
+    "the edit reached the result",
     false,
     Alcotest.equal(Eval.dhexp_typ, old, value),
   );
@@ -165,7 +165,7 @@ let statics = (~root, z) => {
 };
 /* The ordinary editor always reads an expression. For a bare module
    use the module reading and its term ranges, as for the completion law. */
-let perform = (~root, ~statics: CachedStatics.t, z, a) => {
+let selection_syntax = (~root, ~statics: CachedStatics.t, z) => {
   let syntax = CachedSyntax.init(z);
   let MakeTerm.{ term_data, terms, _ } = Edit.completed_read(~root, z);
   /* Its synthetic braces cover exactly the visible member list. */
@@ -185,21 +185,13 @@ let perform = (~root, ~statics: CachedStatics.t, z, a) => {
     } else {
       term_data;
     };
-  Test_Editing.perform_one(
-    ~syntax={
-      ...syntax,
-      term_data,
-      terms,
-    },
-    ~settings,
-    ~root,
-    ~statics,
-    a,
-    z,
-  )
-  |> Result.ok;
+  {
+    ...syntax,
+    term_data,
+    terms,
+  };
 };
-let at = (~root, ~statics, src, needle, z) => {
+let at = (perform, src, needle, z) => {
   let start = String.substr_index_exn(src, ~pattern=needle);
   let lines = String.split(String.prefix(src, start), ~on='\n');
   let point =
@@ -207,44 +199,46 @@ let at = (~root, ~statics, src, needle, z) => {
       ~row=List.length(lines) - 1,
       ~col=String.length(List.last_exn(lines)),
     );
-  perform(~root, ~statics, z, Move(Point(point, None)));
+  perform(z, Action.Move(Point(point, None)));
 };
-let grow = (~root, ~statics, ~n, src, needle, z) => {
-  let rec go = (n, z) =>
-    n == 0
-      ? Some(z)
-      : Option.bind(
-          perform(~root, ~statics, z, Select(Term(Current))),
-          ~f=go(n - 1),
-        );
-  switch (Option.bind(at(~root, ~statics, src, needle, z), ~f=go(n))) {
+let selection = z =>
+  switch (z) {
   | None => "Cant_select"
-  | Some(z) =>
+  | Some(z: Zipper.t) =>
     Printer.of_segment(~holes="?", ~refractors=[], z.selection.content)
     |> String.split(~on='\n')
     |> List.map(~f=String.strip)
     |> String.concat(~sep=" ⏎ ")
   };
-};
 
 let cmd_d = (~root, src, needle, expect: list(string), ()) => {
   let z = Edit.loaded(~root, src);
   let (editor, whole) = statics(~root, z);
-  List.iteri(
-    ~f=
-      (i, want) =>
-        List.iter(
-          ~f=
-            ((what, statics)) =>
-              check(
-                string,
-                Printf.sprintf("Cmd+D x%d (%s)", i + 1, what),
-                want,
-                grow(~root, ~statics, ~n=i + 1, src, needle, z),
-              ),
-          [("editor", editor), ("whole", whole)],
-        ),
-    expect,
+  /* Selection changes neither the pieces nor the analysis. */
+  let syntax = selection_syntax(~root, ~statics=editor, z);
+  List.iter(
+    [("editor", editor), ("whole", whole)],
+    ~f=((what, statics)) => {
+      let perform = (z, a) =>
+        Test_Editing.perform_one(~syntax, ~settings, ~root, ~statics, a, z)
+        |> Result.ok;
+      let selected = ref(at(perform, src, needle, z));
+      List.iteri(
+        expect,
+        ~f=(i, want) => {
+          selected :=
+            Option.bind(selected^, ~f=z =>
+              perform(z, Select(Term(Current)))
+            );
+          check(
+            string,
+            Printf.sprintf("Cmd+D x%d (%s)", i + 1, what),
+            want,
+            selection(selected^),
+          );
+        },
+      );
+    },
   );
 };
 
@@ -325,14 +319,23 @@ let cmd_d_tests = [
 ];
 /* Each attempted key, including refusals, agrees with a full read and check. */
 let keys_agree = (~root, z, actions) => {
-  let next = ((z, previous), action) => {
-    let z = Edit.perform(~root, z, action);
-    (z, step(~root, previous, z));
+  /* The normal preview is an expression at both roots. Also check
+     actual members between the same two synthetic braces at each key. */
+  let braces = Id.mk();
+  let check = (z, (previous, members)) => {
+    let editor = step(~root, previous, z);
+    let members =
+      Sort.equal(root, Mod)
+        ? term_step(members, Edit.completed_read(~braces, ~root, z).term)
+        : members;
+    (z, (editor, members));
   };
+  let next = ((z, previous), action) =>
+    check(Edit.perform(~root, z, action), previous);
   ignore(
     List.fold(
       actions,
-      ~init=(z, step(~root, CachedStatics.empty, z)),
+      ~init=check(z, (CachedStatics.empty, CachedStatics.empty)),
       ~f=next,
     ),
   );
@@ -487,11 +490,11 @@ let hidden = {
 
 let edited_programs =
   QuickAndSlow.law(
-    ~quick=1,
+    ~quick=0,
     ~count=25,
-    ~slow_cases=edited(programs(4)),
+    ~parts=6,
     "All sites agree after each program edit",
-    edited(programs(1)),
+    edited(programs(4)),
     terms_agree,
   );
 let clients =
@@ -698,10 +701,10 @@ let refresh = () => {
 };
 
 /* Replacing one token keeps its id. Check typing, then undo and redo. */
-let replace = ((name, text, needle, repl)) =>
+let replace = (~speed=`Quick, (name, text, needle, repl)) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let seg = segment(text);
       let edited = retoken(seg, needle, repl);
@@ -719,73 +722,95 @@ let replace = ((name, text, needle, repl)) =>
 
 let examples =
   [
-    ("a use appears", "let a = 1 in let b = 2 in b", "2", "a"),
-    (
-      "a previously missing constructor",
-      "type T = + A in let x = B in x",
-      "A",
-      "B",
-    ),
-    (
-      "a constructor in both pattern and expression",
-      "type T = + C(Int) in let f = fun C(n) -> n in f(C(3))",
-      "Int",
-      "Bool",
-    ),
-    (
-      "a shadowed module",
-      "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
-      "Int",
-      "Float",
-    ),
-    (
-      "a new expectation at an exported member",
-      "module M : {let x:Int} = {let x=1} in M.x",
-      "Int",
-      "Bool",
-    ),
-    (
-      "a signature around a nested module",
-      "type S = {let x:Int; let y:Int} in module O={module M:S={let x=1; let y=2}} in O.M.x",
-      "Int",
-      "Bool",
-    ),
-    (
-      "a nested member",
-      "module M={module N={let x=1; let y=x}; let p=N.y} in M.p",
-      "1",
-      "true",
-    ),
-    (
-      "an exported use changes",
-      "module M={let x=1; let y=2} in M.x",
-      "y",
-      "x",
-    ),
-    (
-      "a different arithmetic mode",
-      "use Float in let x = 1.0 + 2.0 in x",
-      "Float",
-      "Int",
-    ),
-    (
-      "a hole depends on its enclosing function",
-      "let f = fun x -> let y = ? in y + x in f",
-      "+",
-      "&&",
-    ),
-    (
-      "a changed dependency at the same type",
-      "let x = 1 in let y = x + 1 in y",
-      "1",
-      "12",
+    replace(("a use appears", "let a = 1 in let b = 2 in b", "2", "a")),
+    replace(
+      ~speed=`Slow,
+      (
+        "a previously missing constructor",
+        "type T = + A in let x = B in x",
+        "A",
+        "B",
+      ),
     ),
   ]
-  |> List.map(~f=replace);
+  @ (
+    [
+      (
+        "a constructor in both pattern and expression",
+        "type T = + C(Int) in let f = fun C(n) -> n in f(C(3))",
+        "Int",
+        "Bool",
+      ),
+      (
+        "a shadowed module",
+        "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
+        "Int",
+        "Float",
+      ),
+      (
+        "a new expectation at an exported member",
+        "module M : {let x:Int} = {let x=1} in M.x",
+        "Int",
+        "Bool",
+      ),
+      (
+        "a signature around a nested module",
+        "type S = {let x:Int; let y:Int} in module O={module M:S={let x=1; let y=2}} in O.M.x",
+        "Int",
+        "Bool",
+      ),
+      (
+        "a nested member",
+        "module M={module N={let x=1; let y=x}; let p=N.y} in M.p",
+        "1",
+        "true",
+      ),
+      (
+        "an exported use changes",
+        "module M={let x=1; let y=2} in M.x",
+        "y",
+        "x",
+      ),
+      (
+        "a different arithmetic mode",
+        "use Float in let x = 1.0 + 2.0 in x",
+        "Float",
+        "Int",
+      ),
+      (
+        "a hole depends on its enclosing function",
+        "let f = fun x -> let y = ? in y + x in f",
+        "+",
+        "&&",
+      ),
+      (
+        "a changed dependency at the same type",
+        "let x = 1 in let y = x + 1 in y",
+        "1",
+        "12",
+      ),
+    ]
+    |> List.map(~f=replace)
+  );
 
 /* A probe edit refreshes captures as well as references in enclosing entries. */
 let probe_only = () => {
-  let e = Programs.parse("let x = 1 in let f(n) = n + x in f(3)");
+  let seg = segment("let x = 1 in let f(n) = n + x in f(3)");
+  let read = seg =>
+    MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+  let e = read(seg);
+  let use = ref(None);
+  ignore(
+    Exp.map_term(e, ~f_exp=(go, e) =>
+      switch (e.term) {
+      | Var("x") =>
+        use := Some(Exp.rep_id(e));
+        e;
+      | _ => go(e)
+      }
+    ),
+  );
+  let use = Option.value_exn(use^);
   let (p, d) =
     switch (e.term) {
     | Let(p, d, _) => (Pat.rep_id(p), Exp.rep_id(d))
@@ -823,7 +848,7 @@ let probe_only = () => {
     (after, warm.incr_eval);
   };
   let (_, state) = evaluate(before);
-  ignore(
+  let (with_probe, _) =
     List.fold(
       [
         (Some(p), false),
@@ -831,11 +856,22 @@ let probe_only = () => {
         (Some(p), true),
         (None, true),
         (None, false),
+        (Some(use), false),
       ],
       ~init=(before, state.incr_eval),
       ~f=sample,
-    ),
-  );
+    );
+  let minus = read(retoken(seg, "+", "-"));
+  let after =
+    term_step(
+      ~probes={
+        all: false,
+        own: [use],
+      },
+      with_probe,
+      minus,
+    );
+  check_change(with_probe, after);
 };
 
 let warm_entries = () => {
@@ -1149,6 +1185,195 @@ let deletion = () => {
   ignore(term_step(after, a));
 };
 
+/* Compare checks of the very same expression in different positions.
+   A complete editor always starts outside filters and annotations, so
+   use the public expression checker as reference at this boundary. */
+let check_position = (term, ana, positions) => {
+  let ctx = WholeCheck.ctx;
+  let check = (previous, (name, is_in_filter, scope, own_tvars, chain)) => {
+    let source: DefinitionWalk.statement = {
+      term,
+      result: true,
+      ana,
+      guide: None,
+      ap_head: Unapplied,
+      chain,
+      own_tvars,
+    };
+    let mode: DefinitionWalk.mode = {
+      scope,
+      ana_written: false,
+      is_in_filter,
+    };
+    let probe_ids = Id.Map.empty;
+    let pass = DefinitionWalk.start(~previous, ~probe_ids);
+    let analyze = m =>
+      Statics.uexp_to_info_map(
+        ~ctx,
+        ~ancestors=[],
+        ~ana,
+        ~is_in_filter,
+        ~scope,
+        ~own_tvars,
+        ~chain,
+        term,
+        m,
+      );
+    let (i, e, m) =
+      DefinitionWalk.statement(
+        ~pass,
+        ~mode,
+        ~ctx,
+        ~ancestors=[],
+        source,
+        Statics.Map.empty,
+        analyze,
+      );
+    let (m, cache) = DefinitionWalk.finish(~probe_ids, pass, m);
+    let (info, elab, whole) = analyze(Statics.Map.empty);
+    let r = WholeCheck.relation(term);
+    WholeCheck.require(name, WholeCheck.agrees(r, (info, elab), (i, e)));
+    WholeCheck.sites_agree(r, whole, m);
+    Some(cache);
+  };
+  ignore(List.fold(positions, ~init=None, ~f=check));
+};
+
+/* A filter metavariable becomes a free variable outside the filter. */
+let filter_position = () => {
+  open ImplicitQuantification;
+  let position = inside => ("filter", inside, empty_scope, [], empty_chain);
+  check_position(
+    Exp.fresh(Var("$e")),
+    Statics.syn,
+    List.map([true, false, true], ~f=position),
+  );
+};
+
+/* A written annotation makes its quantified name available. In a
+   signature only an unnameable variable is available at the same type. */
+let implicit_position = () => {
+  open ImplicitQuantification;
+  let ctx = WholeCheck.ctx;
+  switch (
+    Programs.parse("let id : poly a -> a -> a = fun (x:a) -> x in id").term
+  ) {
+  | Let(p, term, _) =>
+    let ana = written_type(p);
+    let scope = enter(annotate(ctx, ana, term), term);
+    let (_, chain) =
+      Option.value_exn(
+        wrap_exp(~ctx, ~ana, ~own=[], ~scope, ~chain=empty_chain, term),
+      );
+    check_position(
+      term,
+      ana,
+      [
+        ("written", false, scope, [], empty_chain),
+        ("signature", false, empty_scope, [], empty_chain),
+        ("under an implicit function", false, empty_scope, [], chain),
+      ],
+    );
+    let (_, own) = quantify_pat(~ctx, ~def=term, Pat.fresh(Var("id")));
+    check(bool, "the function binds a", false, List.is_empty(own));
+    check_position(
+      term,
+      Statics.syn,
+      [
+        ("a binding", false, empty_scope, own, empty_chain),
+        ("a standalone function", false, empty_scope, [], empty_chain),
+      ],
+    );
+  | _ => fail("expected an annotated identity")
+  };
+};
+
+/* Type memo hits can freshen a quantified binder in another order. */
+let quantified = () => {
+  let a =
+    Programs.parse(
+      "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
+    );
+  let b =
+    switch (a.term) {
+    | TyAlias(p, t, { term: Let(_, _, body), _ }) => (
+        {
+          ...a,
+          term: TyAlias(p, t, body),
+        }: Exp.t
+      )
+    | _ => fail("expected a type and a binding")
+    };
+  ignore(
+    List.fold([b, a, b], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* A renaming cannot merge two generated sites, lose an earlier pairing
+   or change a site that was already in the input. */
+let bijection = () => {
+  let e = Programs.parse("1");
+  let r = WholeCheck.relation(e);
+  let (a, b, c) = (Id.mk(), Id.mk(), Id.mk());
+  check(bool, "a generated site", true, WholeCheck.agrees(r, a, b));
+  check(bool, "inconsistent image", false, WholeCheck.agrees(r, a, c));
+  check(bool, "two sites identified", false, WholeCheck.agrees(r, c, b));
+  check(
+    bool,
+    "source is fixed",
+    false,
+    WholeCheck.agrees(r, Exp.rep_id(e), c),
+  );
+  check(bool, "sign of zero", false, WholeCheck.agrees(r, -0.0, 0.0));
+};
+
+/* Members under braces (and under transparent wrappers) have their
+   own definition boundaries. Ordinary nested lets stay in one unit. */
+let nested = () => {
+  let exercise = text => {
+    let a = Programs.parse(text);
+    let b = token(~keep_id=true, "2", "3", a);
+    let first = term_step(CachedStatics.empty, a);
+    let last = term_step(first, b);
+    let literal = ref(None);
+    ignore(
+      Exp.map_term(a, ~f_exp=(continue, e) =>
+        switch (e.term) {
+        | Atom(Int(i)) when String.equal(Bigint.to_string(i), "1") =>
+          literal := Some(Exp.rep_id(e));
+          e;
+        | _ => continue(e)
+        }
+      ),
+    );
+    let site = Option.value_exn(literal^);
+    phys_equal(
+      Id.Map.find_exn(first.info_map, site),
+      Id.Map.find_exn(last.info_map, site),
+    );
+  };
+  check(
+    bool,
+    "parenthesized module",
+    true,
+    exercise("let m = ({let a=1;let b=2}) in m.a"),
+  );
+  check(
+    bool,
+    "member expression",
+    true,
+    exercise("module M = {let a=1 in let b=2 in a+b} in M"),
+  );
+  check(
+    bool,
+    "ordinary right hand side",
+    false,
+    exercise("let x = let a=1 in let b=2 in a+b in x"),
+  );
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1173,7 +1398,7 @@ let tests = (
       refresh,
     ),
     test_case("Retained walks", `Slow, retained),
-    test_case("Call paths", `Quick, tickets),
+    test_case("Call paths", `Slow, tickets),
     test_case("Independent seals", `Quick, resealing),
   ]
   @ examples
@@ -1201,5 +1426,16 @@ let tests = (
       "Int",
       "Bool",
     )),
+    replace((
+      "A guide for a nested literal",
+      "module M : {let m:{type T; let n:Int}} = {let m=let x=1 in {type T=Bool; let n=x}} in M.m.n",
+      "Int",
+      "Bool",
+    )),
+    test_case("Filter position", `Quick, filter_position),
+    test_case("Quantified binder", `Quick, quantified),
+    test_case("One renaming", `Quick, bijection),
+    test_case("Nested definition boundaries", `Quick, nested),
+    test_case("Implicit position", `Quick, implicit_position),
   ],
 );
