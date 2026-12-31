@@ -349,14 +349,21 @@ and members = (s, ~self, judgment, (x, env1), (y, env2)) => {
     : None;
 };
 
-/* (same) for two uses of one name, without their forms. */
-let is_one_name = (a: value, b: value) =>
+/* (same) for two uses of one name, without their forms. A projection
+   can open a recursive family even for the first head. Try (same) with
+   the forms before doing that work. */
+let same_before_heads = (s, a: value, b: value) =>
   switch (a, b) {
   | (
       Closure({ part: { form: Name(x), _ }, _ }),
       Closure({ part: { form: Name(y), _ }, _ }),
     ) =>
     TyVar.equal(x, y)
+  | (
+      Closure({ part: { form: Project(_), _ }, _ }),
+      Closure({ part: { form: Project(_), _ }, _ }),
+    ) =>
+    equal_key(Question.key(s, a), Question.key(s, b))
   | (Closure(_) | Unknown_type(_) | Made(_), _) => false
   };
 
@@ -493,7 +500,8 @@ let run = (~on_hole=?, ~of_branches=_ => false, s, question): answer => {
   let rec go = () =>
     switch (Queue.dequeue(queue)) {
     | None => Yes(lazy(used^ || List.exists(not_gone_into^, ~f=Lazy.force)))
-    | Some(Types(_, a, b)) when phys_equal(a, b) || is_one_name(a, b) =>
+    | Some(Types(_, a, b))
+        when phys_equal(a, b) || same_before_heads(s, a, b) =>
       same(a);
       go();
     | Some(Types(judgment, a, b)) =>
