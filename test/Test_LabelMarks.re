@@ -252,7 +252,13 @@ let errors_by_label = (info_map: Statics.Map.t) =>
   |> List.filter(~f=Info.is_error)
   |> List.partition_map(~f=(info: Info.t) =>
        switch (info) {
-       | InfoLabel({ user_term: { term: Label(name), _ }, _ }) =>
+       | InfoLabel({ user_term: { term: Label(name), _ }, _ })
+           when
+             switch (Info.marks_of(info)) {
+             | [InvalidLabel(bad, _)] => String.equal(name, bad)
+             /* A different mark, or two, must count against the law. */
+             | _ => false
+             } =>
          First(name)
        | InfoLabel(_)
        | InfoExp(_)
@@ -294,7 +300,7 @@ let label_has_its_own_error = ({ src, label, others }: misfit): bool => {
 let one_label_too_many: Gen.t(misfit) = {
   let* n = Gen.int_range(2, 3);
   let expected = List.take(["a", "b", "c"], n);
-  let label = "z";
+  let* label = Gen.oneof_list(["z", "d"]);
   let* order = Gen.shuffle_list(expected);
   let* wrong = Gen.int_bound(n - 1);
   let* labeled = Gen.bool;
@@ -325,9 +331,9 @@ let one_label_too_many: Gen.t(misfit) = {
 };
 
 /* An expected type and the ascribed one: where the first has an entry without a
-   label or, if it is the only one, with another or none, the second has `z`. */
+   label or, if it is the only one, with another or none, the second has a fresh name. */
 let ascribed_label: Gen.t(misfit) = {
-  let label = "z";
+  let* label = Gen.oneof_list(["z", "d"]);
   let tuple = ls =>
     "(" ++ String.concat(~sep=", ", List.map(ls, ~f=l => l ++ "Int")) ++ ")";
   let of_several = {
