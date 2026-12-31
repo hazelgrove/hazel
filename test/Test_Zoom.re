@@ -203,6 +203,18 @@ let edges = () =>
     };
     let at = key(z, Move(Start));
     let end_ = key(at, Move(End));
+    check(
+      bool,
+      "Backspace stays",
+      true,
+      Poly.equal(zipper(at), zipper(press(at, "Backspace"))),
+    );
+    check(
+      bool,
+      "Delete stays",
+      true,
+      Poly.equal(zipper(end_), zipper(press(end_, "Delete"))),
+    );
     List.iter(
       [Action.ByChar, BySmart, ByToken],
       ~f=by => {
@@ -371,7 +383,7 @@ let select_all = () =>
           (12, 21),
           (min(at.col, other.col), max(at.col, other.col)),
         );
-        let erased = key(chosen, Destruct(Local(Left, ByChar)));
+        let erased = press(chosen, "Backspace");
         check(
           string,
           "only the members",
@@ -384,9 +396,16 @@ let select_all = () =>
         check(bool, "still zoomed", true, inside(restored, body));
         visible(restored, ids(z));
         visible(step(restored, Globals(Redo)), ids(erased));
-        let filled = key(erased, Insert("7"));
+        visible(erased, [body]);
+        let filled = press(erased, "7");
         check(string, "refill", "module M = {7} in 2", U.text_of(filled));
         check(bool, "still zoomed on refill", true, inside(filled, body));
+        check(
+          string,
+          "on leaving",
+          "module M = {7} in 2",
+          U.text_of(leave(filled)),
+        );
         let again = step(step(filled, Globals(Undo)), Globals(Undo));
         visible(again, ids(z));
       },
@@ -395,7 +414,7 @@ let select_all = () =>
 let empty = () =>
   with_slide("module M = {} in 2", (m, rows) => {
     let (body, z) = enter(m, List.hd_exn(rows));
-    let filled = key(z, Insert("7"));
+    let filled = press(z, "7");
     check(string, "after typing", "module M = {7} in 2", U.text_of(filled));
     check(bool, "kept the opening brace", true, inside(filled, body));
     let back = step(filled, Globals(Undo));
@@ -788,6 +807,61 @@ let restore = () =>
             visible(after, [y]);
             scope(body, after);
           },
+        );
+      }),
+    (),
+  );
+
+let f12 = m => {
+  let prior = FocusEffect.scheduled^;
+  Exn.protect(
+    ~finally=() => FocusEffect.scheduled := prior,
+    ~f=
+      () => {
+        FocusEffect.scheduled := None;
+        let actual = press(m, "F12");
+        check(
+          bool,
+          "schedule cell focus",
+          true,
+          Poly.equal(FocusEffect.scheduled^, Some(Cell)),
+        );
+        actual;
+      },
+  );
+};
+
+/* Leave a reloaded inner module by following its free name. The next
+   key belongs to the same binding as in a whole slide. */
+let leave_and_reload = () =>
+  Test_SaveLeft.with_clean_store(
+    () =>
+      with_slide(
+        "let a = 1 in\nmodule M = {module N = {let x = a}} in\nM.N.x",
+        (m, rows) => {
+        let inner = List.hd_exn(List.nth_exn(rows, 1).children);
+        let (body, z) = enter(m, inner);
+        Editors.Store.save(~autosave=false, z.current.editors);
+        let back = Frames.finish(Updated.return(History.Model.load()));
+        visible(back, [body]);
+        scope(body, back);
+        let source = Zipper.zip(zipper(m));
+        let origin = span(m, body).origin;
+        let point = Util.Point.mk(~row=origin.row, ~col=origin.col + 9);
+        let whole = key(m, Move(Point(point, None)));
+        let here = click(back, body, 0, 8);
+        same_editor("at the use of a", source, whole, here);
+        let expected = key(whole, Move(Goal(BindingSiteOfIndicatedVar)));
+        let actual = f12(here);
+        visible(actual, []);
+        check(bool, "outside", true, Option.is_none(stack(actual).zoom));
+        check(int, "at outer binding", 0, fst(site(actual)).row);
+        same_editor("F12 from N", source, expected, actual);
+        same_editor(
+          "next key",
+          source,
+          key(expected, Insert("b")),
+          press(actual, "b"),
         );
       }),
     (),
@@ -1691,6 +1765,11 @@ module Refresh = {
 let tests = (
   "Module zoom",
   [
+    test_case(
+      "zoom, reload and F12 from a nested module",
+      `Quick,
+      leave_and_reload,
+    ),
     test_case("step into a member or an outer function", `Quick, step_into),
     test_case("edit a member and jump out to a", `Quick, edit),
     test_case(
