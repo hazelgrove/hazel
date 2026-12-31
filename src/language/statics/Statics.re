@@ -6777,8 +6777,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
    no walk. A key with a zero literal stores the bits it was computed under
    with its result, and each call walks the key and reuses the result only
    if its bits are equal, else recomputes and replaces it. The cache holds
-   at most one result per key class, so the total stays within the 1,000
-   entries bound below. */
+   at most one result per key class, so the total stays within the bounds
+   below. */
 type float_key =
   | NoSignedZero(Map.t, Exp.t)
   | SignedZero(ref((FloatLitBits.t, Map.t, Exp.t)));
@@ -6796,15 +6796,32 @@ let missed = ref(false);
 
 /* Give each tuple component its own hash budget: the default hash exhausts
    its budget on [ana] and [ctx] before reaching [e], putting every program
-   under the same context in one bucket. */
+   under the same context in one bucket.
+
+   An entry holds the info map of a whole program, some megabytes for a large
+   one, and every edit makes a new program: so few are kept, the large ones
+   apart: enough for the cells of an exercise, which are all asked for at
+   every key. */
 let by_key =
-  BoundedMemo.general(
+  BoundedMemo.by_size(
     ~hash=
       ((ana, ctx, e, probe_ids)) =>
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~bound=1000,
+    ~small=64,
+    ~large=16,
+    ~is_large=
+      (_, result) => {
+        let m =
+          switch (result) {
+          | NoSignedZero(m, _) => m
+          | SignedZero(cell) =>
+            let (_, m, _) = cell^;
+            m;
+          };
+        Id.Map.length(m) > 500;
+      },
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));
