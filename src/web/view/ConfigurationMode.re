@@ -324,6 +324,8 @@ module AgentStore = {
   let import_all = data => {
     let archive =
       try(Some(data |> Sexplib.Sexp.of_string |> archive_of_sexp)) {
+      /* Exceptions are open. Any decoding failure leaves the programs and
+         their conversations unreadable as a unit, so write neither. */
       | _ => None
       };
     Option.iter(
