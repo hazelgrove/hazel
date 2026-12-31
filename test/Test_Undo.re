@@ -1201,29 +1201,25 @@ let tests = (
       () => {
         let m = apply(apply(mk_model(), insert("1")), undo);
         let id = chat_id(m);
+        let waiting = Test_SaveLeft.busy(m);
         List.iter(
           ~f=
-            ((label, a)) => {
-              let before =
-                switch ((a: Agent.Update.Action.t)) {
-                | HandleLLMResponse(_)
-                | ApiErrorResponse(_) => Test_SaveLeft.busy(m)
-                | _ => m
-                };
+            ((label, before, a)) => {
               let after = apply(before, assistant(a));
               check(int, label ++ ": no undo entry", 0, undo_len(after));
               check(int, label ++ ": redo kept", 1, redo_len(after));
             },
           [
-            ("help", Agent.Update.Action.RunSlashCommandHelp(id)),
-            ("cost", RunSlashCommandCost(id)),
-            ("key", RunSlashCommandShowKey(id)),
-            ("credits", RunSlashCommandFetchCredits(id)),
-            ("usage", RunSlashCommandFetchUsage(id)),
-            ("reply", llm_reply("Hello", id)),
-            ("title", HandleChatNamingResponse("Sum", id)),
+            ("help", m, Agent.Update.Action.RunSlashCommandHelp(id)),
+            ("cost", m, RunSlashCommandCost(id)),
+            ("key", m, RunSlashCommandShowKey(id)),
+            ("credits", m, RunSlashCommandFetchCredits(id)),
+            ("usage", m, RunSlashCommandFetchUsage(id)),
+            ("reply", waiting, llm_reply("Hello", id)),
+            ("title", m, HandleChatNamingResponse("Sum", id)),
             (
               "error",
+              waiting,
               ApiErrorResponse(
                 id,
                 Message.Utils.mk_api_failure_message("down"),
@@ -1232,11 +1228,16 @@ let tests = (
             ),
             (
               "command output",
+              m,
               AppendSlashCommandOutput(id, Notice("done")),
             ),
-            ("send", SendMessage(Message.Utils.mk_user_message("hi"), id)),
-            ("new chat", ChatSystemAction(NewChat("system", "notes"))),
-            ("delete chat", ChatSystemAction(DeleteChat(id))),
+            (
+              "send",
+              m,
+              SendMessage(Message.Utils.mk_user_message("hi"), id),
+            ),
+            ("new chat", m, ChatSystemAction(NewChat("system", "notes"))),
+            ("delete chat", m, ChatSystemAction(DeleteChat(id))),
           ],
         );
       },
