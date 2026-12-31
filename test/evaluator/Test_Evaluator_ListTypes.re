@@ -590,6 +590,18 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       | _ => continue(e)
       }
     );
+  /* A part that never runs, as a branch of a stuck `if`, keeps its casts until it
+     does. Casting the part takes them already. So they are taken on both sides. */
+  let with_casts_taken =
+    TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) => {
+      let e = continue(e);
+      switch (e.term) {
+      | Asc(_) => Ascriptions.transition_multiple(e)
+      /* Nothing else is a cast. */
+      | _ => e
+      };
+    });
+  let compared = e => named_as_written(without_types(with_casts_taken(e)));
   let v = value(src);
   List.for_all(
     ["S0", "S1", "S2"],
@@ -603,10 +615,7 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
         Ascriptions.cast(v, ty),
         cast_each_part(v, ty),
       );
-      Exp.fast_equal_ignoring_list_types(
-        named_as_written(without_types(shortcut)),
-        named_as_written(without_types(each)),
-      )
+      Exp.fast_equal_ignoring_list_types(compared(shortcut), compared(each))
       || QCheck.Test.fail_reportf(
            "%s\nat %s is: %s\nand each part cast: %s",
            QCheck_Util.show_core_exp(v),
