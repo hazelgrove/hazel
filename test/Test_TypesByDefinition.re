@@ -1038,6 +1038,117 @@ let statement = () => {
   );
 };
 
+/* The same saved scope is available after crossing an unchanged literal.
+   The descendant belongs to the module, the reader to the outer scope. */
+let across = () => {
+  let text = "module M = {let x=1; let y=x + 1} in let a=M.y in let b=2 in a + b";
+  let a = Programs.parse(text);
+  let b = token(~keep_id=true, "2", "3", a);
+  let before = term_step(CachedStatics.empty, a);
+  let after = term_step(before, b);
+  let same = (id, name) =>
+    check(
+      bool,
+      name,
+      true,
+      phys_equal(
+        Id.Map.find_exn(before.info_map, id),
+        Id.Map.find_exn(after.info_map, id),
+      ),
+    );
+  switch (a.term) {
+  | ModuleExp(
+      _,
+      { term: Module([{ term: ModLet(_, x), _ }, ..._]), _ },
+      { term: Let(_, d, _), _ },
+    ) =>
+    same(Exp.rep_id(x), "member reused");
+    same(Exp.rep_id(d), "outer reader reused");
+  | _ => fail("expected module and reader")
+  };
+};
+
+/* The two bindings have the same representative id. A partial result
+   cannot disambiguate the writes that the whole check orders. */
+let collision = () => {
+  let e = Programs.parse("let x = 1 in let y = 2 in x + y");
+  let broken =
+    switch (e.term) {
+    | Let(x, d, { term: Let(y, f, body), _ } as rest) =>
+      let other: Pat.t = {
+        ...y,
+        annotation: x.annotation,
+      };
+      (
+        {
+          ...e,
+          term:
+            Let(
+              x,
+              d,
+              {
+                ...rest,
+                term: Let(other, f, body),
+              },
+            ),
+        }: Exp.t
+      );
+    | _ => fail("expected two lets")
+    };
+  ignore(
+    List.fold([e, broken, e], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* A renamed type in the second declaration also invalidates a failed lookup. */
+let alias = () => {
+  let a = Programs.parse("type S = Int in type T = S in let x:T = 1 in x");
+  let b =
+    switch (a.term) {
+    | TyAlias(_, _, body) => body
+    | _ => fail("expected alias")
+    };
+  ignore(
+    List.fold([a, b, a], ~init=CachedStatics.empty, ~f=(s, t) =>
+      term_step(s, t)
+    ),
+  );
+};
+
+/* The prefix stays in scope when the last binding is removed. */
+let deletion = () => {
+  let a = Programs.parse("let x = 1 in let y = 2 in x");
+  let b =
+    switch (a.term) {
+    | Let(p, d, { term: Let(_, _, body), _ }) => (
+        {
+          ...a,
+          term: Let(p, d, body),
+        }: Exp.t
+      )
+    | _ => fail("expected a chain")
+    };
+  let first = term_step(CachedStatics.empty, a);
+  let after = term_step(first, b);
+  let id =
+    switch (a.term) {
+    | Let(_, d, _) => Exp.rep_id(d)
+    | _ => fail("expected a prefix")
+    };
+  check(
+    bool,
+    "kept the prefix",
+    true,
+    phys_equal(
+      Id.Map.find_exn(first.info_map, id),
+      Id.Map.find_exn(after.info_map, id),
+    ),
+  );
+  ignore(term_step(after, a));
+};
+
 let tests = (
   "Types by definition",
   literal_edits
@@ -1080,5 +1191,15 @@ let tests = (
     test_case("A site moves", `Quick, moved_ids),
     test_case("A different expected type", `Quick, expected),
     test_case("A changed final expression", `Quick, statement),
+    test_case("Reuse across a module", `Quick, across),
+    test_case("Colliding bindings", `Quick, collision),
+    test_case("An alias is no longer bound", `Quick, alias),
+    test_case("A binding is removed", `Quick, deletion),
+    replace((
+      "A signature at a binder",
+      "type T = + A(Bool) in module M : {let x:Int; let y:Int} = {let A(x)=A(true); let y=x+1} in M.y",
+      "Int",
+      "Bool",
+    )),
   ],
 );

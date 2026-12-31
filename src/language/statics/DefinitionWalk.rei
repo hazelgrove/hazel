@@ -85,6 +85,9 @@ let after_step: (walk('a), 'a => 'a) => walk('a);
 
 type cache;
 type pass;
+exception Overlap;
+let empty: Id.Map.t(unit) => cache;
+let container: (~pass: pass, ~ctx: Ctx.t, Pat.t, let_binding) => let_binding;
 let active: option(pass) => option(pass);
 let start: (~previous: option(cache), ~probe_ids: Id.Map.t(unit)) => pass;
 let finish: (~probe_ids: Id.Map.t(unit), pass, Map.t) => (Map.t, cache);

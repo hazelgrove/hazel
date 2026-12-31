@@ -91,6 +91,7 @@ type saved = {
   local: Map.t,
 };
 type cache = {
+  containers: Id.Map.t((Ctx.t, Ctx.t)),
   bindings: Id.Map.t(saved),
   statements: Id.Map.t(down(statement, (Info.exp, Exp.t))),
   declarations: Id.Map.t(down((TPat.t, Typ.t), type_declared)),
@@ -99,6 +100,8 @@ type cache = {
 };
 type pass = {
   previous: cache,
+  mutable containers: Id.Map.t((Ctx.t, Ctx.t)),
+  mutable local_size: int,
   probe_changes: list(Id.t),
   mutable bindings: Id.Map.t(saved),
   visited: ObjectTable.t(saved, unit),
@@ -169,6 +172,17 @@ let map_infos = (~parents=Option.some, retail, m, infos) =>
 let merge_infos = (a, b) =>
   Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, later) => later);
 
+/* Independent fragments must be disjoint. With a duplicate site
+   preserve the ordinary order of writes by repeating the whole check. */
+exception Overlap;
+let join = (a, b) => {
+  let m = merge_infos(a, b);
+  if (Id.Map.length(m) != Id.Map.length(a) + Id.Map.length(b)) {
+    raise(Overlap);
+  };
+  m;
+};
+
 /* Start from the previous two maps. A replacement is already known
    when the binding finishes. Only if a definition disappeared do we
    have to look for it. Retire ids before inserting any (an id may have
@@ -186,7 +200,7 @@ let assemble = (pass, rest) =>
           merge_infos(m, saved.local);
         },
       );
-    (merged, merge_infos(merged, rest));
+    (merged, join(merged, rest));
   } else {
     let retire = (local, m) =>
       Id.Map.fold(local, ~init=m, ~f=(~key, ~data as _, m) =>
@@ -221,7 +235,7 @@ let assemble = (pass, rest) =>
       List.fold(pass.changed, ~init=merged, ~f=(m, key) =>
         merge_infos(m, Id.Map.find_exn(pass.bindings, key).local)
       );
-    (merged, merge_infos(merged, rest));
+    (merged, join(merged, rest));
   };
 
 type reuse =
@@ -331,6 +345,23 @@ let share = (~pass, ~ctx, prior, scope: Ctx.t) =>
     scope;
   };
 
+/* A literal delegates its analysis to members. Its exports, including
+   the outer binding site, are still an extension that can be shared. */
+let container = (~pass, ~ctx, p, b: let_binding) =>
+  if (pass.stopped) {
+    b;
+  } else {
+    let key = Pat.rep_id(p);
+    let prior = Id.Map.find(pass.previous.containers, key);
+    let ctx_scope = share(~pass, ~ctx, prior, b.ctx_scope);
+    pass.containers =
+      Id.Map.set(pass.containers, ~key, ~data=(ctx, ctx_scope));
+    {
+      ...b,
+      ctx_scope,
+    };
+  };
+
 let analyze =
     (~pass, ~ctx, ~mode, ~ancestors, ~equal, ~move, source, old, compute) =>
   switch (reuse(~pass, ~ctx, ~mode, ~ancestors, ~equal, ~move, source, old)) {
@@ -423,7 +454,7 @@ let statement =
     );
   pass.statements = Id.Map.set(pass.statements, ~key, ~data=down);
   let (i, e) = down.binding;
-  (i, e, merge_infos(m, down.infos));
+  (i, e, join(m, down.infos));
 };
 
 let declaration = (~pass, ~ctx, ~mode, ~ancestors, (p, t), m, compute) => {
@@ -465,7 +496,7 @@ let declaration = (~pass, ~ctx, ~mode, ~ancestors, (p, t), m, compute) => {
       },
     );
   pass.declarations = Id.Map.set(pass.declarations, ~key, ~data=down);
-  (down.binding, merge_infos(m, down.infos));
+  (down.binding, join(m, down.infos));
 };
 
 /* Descent only gives the scope of the rest. Returning checks the
@@ -522,6 +553,7 @@ let prepare =
           };
         },
       );
+    pass.local_size = pass.local_size + Id.Map.length(saved.local);
     pass.completed = [(key, saved), ...pass.completed];
     let kept =
       switch (old) {
@@ -540,17 +572,19 @@ let prepare =
   (down.binding, m, complete);
 };
 
+let empty = probe_ids => {
+  bindings: Id.Map.empty,
+  statements: Id.Map.empty,
+  declarations: Id.Map.empty,
+  containers: Id.Map.empty,
+  merged: Map.empty,
+  probes: probe_ids,
+};
 let start = (~previous, ~probe_ids) => {
   let previous =
     switch (previous) {
     | Some(c) => c
-    | None => {
-        bindings: Id.Map.empty,
-        statements: Id.Map.empty,
-        declarations: Id.Map.empty,
-        merged: Map.empty,
-        probes: probe_ids,
-      }
+    | None => empty(probe_ids)
     };
   let probe_changes =
     if (Id.Map.equal(Unit.equal, previous.probes, probe_ids)) {
@@ -562,6 +596,8 @@ let start = (~previous, ~probe_ids) => {
     };
   let pass = {
     previous,
+    containers: Id.Map.empty,
+    local_size: 0,
     probe_changes,
     bindings: previous.bindings,
     visited: ObjectTable.create(),
@@ -578,9 +614,13 @@ let start = (~previous, ~probe_ids) => {
 
 let finish = (~probe_ids, pass, m) => {
   let (merged, m) = assemble(pass, m);
+  if (Id.Map.length(merged) != pass.local_size || Id.Map.mem(m, Id.invalid)) {
+    raise(Overlap);
+  };
   (
     m,
     {
+      containers: pass.containers,
       bindings: pass.bindings,
       statements: pass.statements,
       declarations: pass.declarations,

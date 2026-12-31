@@ -2178,6 +2178,11 @@ and uexp_to_info_map_core =
       )
     | pass =>
       let (b, m) = compute(~pass, m);
+      let b =
+        switch (pass) {
+        | None => b
+        | Some(pass) => DefinitionWalk.container(~pass, ~ctx, source.p, b)
+        };
       (b, m, finish(b));
     };
   };
@@ -10097,9 +10102,13 @@ let mk_uncached = key => {
 type cache = DefinitionWalk.cache;
 let incremental = (~ana=syn, ~probe_ids=Id.Map.empty, ~previous, ctx, e) => {
   let pass = DefinitionWalk.start(~previous, ~probe_ids);
-  let (m, elab, cache) =
-    check_program(~pass=Some(pass), (ana, ctx, e, probe_ids));
-  (m, elab, Option.value_exn(cache));
+  let key = (ana, ctx, e, probe_ids);
+  switch (check_program(~pass=Some(pass), key)) {
+  | (m, elab, cache) => (m, elab, Option.value_exn(cache))
+  | exception DefinitionWalk.Overlap =>
+    let (m, elab) = mk_uncached(key);
+    (m, elab, DefinitionWalk.empty(probe_ids));
+  };
 };
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
