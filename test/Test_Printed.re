@@ -427,7 +427,10 @@ module Law = {
     }
   and pat = n =>
     if (n <= 0) {
-      one(["x", "a", "_", "1", "A"] @ holes);
+      /* `fst` shadows a builtin, which prints as the variable it hides. */
+      one(
+        ["x", "fst", "a", "_", "1", "A"] @ holes,
+      );
     } else {
       let p = pat(n / 2);
       oneof_weighted([
