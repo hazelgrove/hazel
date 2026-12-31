@@ -10,8 +10,14 @@ type t = {
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
   catch_up: option(Zipper.t => t),
+  /* Zero means no check has been requested. */
+  requested: int,
+  revision: int,
 };
 let empty: t;
+let outdated: t => bool;
+let defer: (t, Zipper.t => t) => t;
+let finish: (t, unit => t) => t;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

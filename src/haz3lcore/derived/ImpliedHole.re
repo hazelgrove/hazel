@@ -9,7 +9,8 @@ let at_caret =
   if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
     None;
   } else {
-    let* snapshot = statics.completion;
+    let source_statics = PageStatics.of_cache(statics);
+    let* snapshot = PageStatics.optional(PageStatics.completion(source_statics));
     let source = MakeTerm.semantic_source(z);
     /* Include IDs: Segment.equal deliberately ignores tile identity. */
     if (!Poly.equal(source, snapshot.source)) {
@@ -36,7 +37,7 @@ let at_caret =
             List.find(~f=p => !Piece.is_secondary(p), List.rev(child))
           ) {
           | Some(p) =>
-            let* info = Id.Map.find(statics.info_map, Piece.id(p));
+            let* info = PageStatics.optional(PageStatics.lookup(Piece.id(p), source_statics));
             switch (info) {
             | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
             | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) =>

@@ -200,33 +200,27 @@ module Update = {
           )
         )
       };
+    /* Undo can restore an edit after its timer has fired. A command
+       and the timer both finish the request for this exact edit. */
+    let waiting = CachedStatics.outdated(statics);
+    let missed = waiting && statics_mode == StaticsMode.Normal && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || missed
       || probes_differ(editor.state.zipper, statics)
-      || is_edited
-      && statics_mode != StaticsMode.Defer;
-    /* A deferred edit can change external typing context even when this
-       editor's source is unchanged. Implied-hole info must wait for refresh. */
+      || is_edited && statics_mode != StaticsMode.Defer;
     let statics =
-      needs_refresh
-        ? do_init(editor)
-        : is_edited
-            ? {
-              ...statics,
-              completion: None,
-              catch_up:
-                Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
-                      },
-                    }),
-                ),
-            }
-            : statics;
+      if (needs_refresh) {
+        waiting && !is_edited
+          ? CachedStatics.finish(statics, () => do_init(editor))
+          : do_init(editor);
+      } else if (is_edited && settings.statics) {
+        CachedStatics.defer(statics, zipper =>
+          do_init({...editor, state: {...editor.state, zipper}})
+        );
+      } else {
+        settings.statics ? statics : CachedStatics.empty;
+      };
     PerfMetrics.record_statics_counts(
       ~recompute=needs_refresh,
       ~mode=statics_mode,

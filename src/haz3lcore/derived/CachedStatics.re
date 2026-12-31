@@ -20,7 +20,22 @@ type t = {
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
   catch_up: option(Zipper.t => t),
+  /* Zero means no check has been requested. */
+  requested: int,
+  revision: int,
 };
+
+/* History can branch after undo. Two edits of the same snapshot must
+   not request the same revision. */
+let fresh_revision = {
+  let serial = ref(0);
+  () => {
+    incr(serial);
+    serial^;
+  };
+};
+
+let outdated = (s: t) => !Int.equal(s.revision, s.requested);
 
 let empty: t = {
   term: {
@@ -39,12 +54,30 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
+  requested: 0,
+  revision: 0,
+};
+
+let defer = (s, catch_up) => {
+  ...s,
+  requested: fresh_revision(),
+  catch_up: Some(catch_up),
+};
+
+/* Only the synchronous check of this request can finish it. */
+let finish = (pending, check) => {
+  let checked: t = check();
+  checked.requested == 0 ? checked : {
+    ...checked,
+    revision: pending.requested,
+    requested: pending.requested,
+  };
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => catch_up(z)
+  | Some(catch_up) => finish(s, () => catch_up(z))
   | None => s
   };
 
@@ -371,7 +404,10 @@ let init_from_term =
     is_dynamic_term
       ? Sample.no_targets
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+  let revision = fresh_revision();
   {
+    requested: revision,
+    revision,
     term,
     elaborated,
     info_map,

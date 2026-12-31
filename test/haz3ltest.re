@@ -26,6 +26,7 @@ let suites =
       Test_CompletionBoundaries.tests,
       Test_EditSequence.tests,
       Test_HistoryLaw.tests,
+      Test_PageStatics.tests,
       Test_TextField.tests,
       Test_CompletionLaw.tests,
       Test_LivePage.tests,
