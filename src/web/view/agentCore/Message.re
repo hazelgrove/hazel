@@ -81,9 +81,7 @@ module Model = {
     api_message: option(OpenRouter.Message.Model.t),
     children: list(Id.t),
     current_child: option(Id.t),
-    [@yojson.default None] [@sexp.default None]
     reasoning: option(string),
-    [@yojson.default None] [@sexp.default None]
     reasoning_duration_ms: option(int),
   };
 };

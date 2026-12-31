@@ -196,6 +196,7 @@ module Persist = {
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
     switch (HazelDB.kv_get(agent_key(prefix, name))) {
+    | Some("") => None
     | Some(data) =>
       try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
       | _ => None
@@ -490,14 +491,10 @@ module Persist = {
                 )
               | None => ()
               };
-              save_agent(
-                prefix,
-                sp.name,
-                switch (agent) {
-                | Some(a) => a
-                | None => Agent.Persistent.persist(Agent.Utils.init())
-                },
-              );
+              switch (agent) {
+              | Some(chat) => save_agent(prefix, sp.name, chat)
+              | None => HazelDB.kv_save(agent_key(prefix, sp.name), "")
+              };
             | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
             },
         scratchpads,
@@ -978,12 +975,13 @@ module Update = {
       switch (data) {
       | None => model |> return_quiet
       | Some(data) =>
+        let cell =
+          ExportFormat.read(CellEditor.Model.persistent_of_yojson, data);
         let scratchpad = List.nth_exn(model.scratchpads, model.current);
         switch (scratchpad.kind) {
         | Code({ agent, _ }) =>
           let new_data =
-            ExportFormat.read(CellEditor.Model.persistent_of_yojson, data)
-            |> CellEditor.Model.unpersist(~settings=settings.core);
+            CellEditor.Model.unpersist(~settings=settings.core, cell);
 
           let scratchpads =
             ListUtil.put_nth(

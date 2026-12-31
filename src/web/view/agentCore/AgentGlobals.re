@@ -13,26 +13,17 @@ module Model = {
     | Edit
     | Plan;
 
-  /* Persisted via yojson/sexp (see Settings). Later-added fields carry
-     [@default] so older persisted blobs still deserialize; the four
-     undefaulted fields are original. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
     api_key: ApiKey.slot,
     active_llm: option(OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: OpenRouter.AvailableLLMs.Model.t,
-    [@yojson.default ""] [@sexp.default ""]
     model_filter: string,
-    [@yojson.default false] [@sexp.default false]
     only_free_models: bool,
-    [@yojson.default None] [@sexp.default None]
     reasoning_effort: option(OpenRouter.Payload.Model.effort_level),
-    [@yojson.default true] [@sexp.default true]
     show_thinking: bool,
-    [@yojson.default Edit] [@sexp.default Edit]
     session_mode,
-    [@yojson.default false] [@sexp.default false]
     collapse_top_bar: bool,
   };
 };

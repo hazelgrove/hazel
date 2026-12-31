@@ -157,14 +157,13 @@ module Model = {
   type persistent = t;
 };
 
-module Store = {
-  include Store.F({
+module Store =
+  Store.F({
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Model.persistent;
     let key = Store.Settings;
     let default = () => Model.init;
   });
-};
 
 module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]

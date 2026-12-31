@@ -135,18 +135,15 @@ let in_browser = (f: unit => 'a): 'a => {
   );
 };
 
+let update =
+  Logged.Update.update(~import_log=Log.import, ~get_log_and=Log.get_and);
+
 /* Runs an action, and those it schedules */
-let rec apply = (model: Logged.Model.t, action): Logged.Model.t => {
-  let scheduled = ref([]);
-  let updated =
-    Logged.Update.update(
-      ~import_log=Log.import,
-      ~get_log_and=Log.get_and,
-      ~schedule_action=a => scheduled := [a, ...scheduled^],
-      action,
-      model,
-    );
-  List.fold(List.rev(scheduled^), ~init=updated.model, ~f=apply);
+let rec apply = (model, action) => {
+  let queue = ref([]);
+  let schedule_action = a => queue := [a, ...queue^];
+  let next = update(~schedule_action, action, model);
+  List.fold(List.rev(queue^), ~init=next.model, ~f=apply);
 };
 
 let reload = (): Logged.Model.t => {
@@ -158,8 +155,7 @@ let reload = (): Logged.Model.t => {
 
 let set_key = (text: string): Page.Update.t =>
   Globals(SetAgentGlobals(SetApiKey(ApiKey.of_input(text))));
-let insert = (text: string): Page.Update.t =>
-  Globals(ActiveEditor(Insert(text)));
+let insert = Test_Undo.insert;
 
 let key_of = (model: Logged.Model.t): option(string) =>
   Option.map(
@@ -212,7 +208,9 @@ let current_chat = model => {
 
 /* A scratchpad with a chat in which /key was used */
 let ask_for_key = (model: Logged.Model.t): Logged.Model.t => {
-  let model = apply(model, Editors(SwitchMode(Scratch)));
+  let model =
+    apply(model, Editors(SwitchMode(Scratch)))
+    |> apply(_, MakeActive(Scratch(Cell(MainEditor))));
   let id = current_chat(model).id;
   apply(model, Editors(Scratch(AgentAction(RunSlashCommandShowKey(id)))));
 };
@@ -224,16 +222,17 @@ let hint = "…7Q2x";
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* The menu as rendered, with `key` set if there is one */
-let menu = (api_key: ApiKey.slot): H.t => {
+let menu = api_key => {
   let settings = Settings.Model.init;
+  let agent_globals = {
+    ...settings.agent_globals,
+    api_key,
+  };
   let globals =
     Globals.Model.init(
       ~settings={
         ...settings,
-        agent_globals: {
-          ...settings.agent_globals,
-          api_key,
-        },
+        agent_globals,
       },
       (),
     );
@@ -294,50 +293,49 @@ let export_action = (model, action) => {
   download();
 };
 
-let files_and_logs = model => {
-  let chat = export_chat(model);
-  let scratch = export_action(model, Editors(Scratch(Export)));
-  let source = export_action(model, Globals(ExportForInit));
-  let log_control = submission(model);
+let other_downloads = model => {
+  let docs = apply(model, Editors(SwitchMode(Documentation)));
+  let doc = export_action(docs, Editors(Scratch(Export)));
+  Test_SidebarDefaults.small_config(~use_small=true, ());
+  let config = apply(docs, Editors(SwitchMode(Config)));
+  let source = export_action(config, Globals(ExportForInit));
+  let tutorial = apply(config, Editors(SwitchMode(Tutorial)));
+  let lesson = action => export_action(tutorial, Editors(Tutorial(action)));
+  let lessons = [
+    ("tutorial", lesson(ExportSubmission)),
+    ("tutorial module", lesson(ExportModule)),
+    ("tutorial transition", lesson(ExportTransitionary)),
+  ];
+  let exercises = apply(tutorial, Editors(SwitchMode(Exercises)));
+  let exercise = action =>
+    export_action(exercises, Editors(Exercises(action)));
+  lessons
+  @ [
+    ("documentation", doc),
+    ("configuration", source),
+    ("exercise", exercise(ExportSubmission)),
+    ("exercise module", exercise(ExportModule)),
+    ("exercise transition", exercise(ExportTransitionary)),
+  ];
+};
+
+let files_and_logs = (model, file) => {
   let common = [
-    ("chat", chat),
-    ("scratchpad", scratch),
-    ("source", source),
-    ("Log Control", log_control),
+    ("sender", ("sender.json", file)),
+    ("chat", export_chat(model)),
+    ("scratchpad", export_action(model, Editors(Scratch(Export)))),
+    ("source", export_action(model, Globals(ExportForInit))),
+    ("Log Control", submission(model)),
+  ];
+  /* Log Control uses the submission writer. Exercise the other callers
+     and the instructor downloads in the full run. */
+  let more = QuickAndSlow.is_quick_run ? [] : other_downloads(model);
+  common
+  @ more
+  @ [
     ("log", ("entries", log_text())),
     ("stored log", ("entries", ask_browser("log"))),
   ];
-  /* Log Control uses the submission writer. Exercise its other callers
-     and the instructor downloads in the full run. */
-  if (QuickAndSlow.is_quick_run) {
-    common;
-  } else {
-    let docs = apply(model, Editors(SwitchMode(Documentation)));
-    let doc = export_action(docs, Editors(Scratch(Export)));
-    Test_SidebarDefaults.small_config(~use_small=true, ());
-    let config = apply(docs, Editors(SwitchMode(Config)));
-    let config_source = export_action(config, Globals(ExportForInit));
-    let tutorial = apply(config, Editors(SwitchMode(Tutorial)));
-    let lesson = action =>
-      export_action(tutorial, Editors(Tutorial(action)));
-    let lessons = [
-      ("tutorial", lesson(ExportSubmission)),
-      ("tutorial module", lesson(ExportModule)),
-      ("tutorial transition", lesson(ExportTransitionary)),
-    ];
-    let exercises = apply(tutorial, Editors(SwitchMode(Exercises)));
-    let exercise = action =>
-      export_action(exercises, Editors(Exercises(action)));
-    common
-    @ lessons
-    @ [
-      ("documentation", doc),
-      ("configuration", config_source),
-      ("exercise", exercise(ExportSubmission)),
-      ("exercise module", exercise(ExportModule)),
-      ("exercise transition", exercise(ExportTransitionary)),
-    ];
-  };
 };
 
 /* A key set here and one used in a second browser are absent from every export and log. */
@@ -375,57 +373,52 @@ let keys = {
 let one_format = files => {
   let (_, file) =
     List.Assoc.find_exn(files, "Log Control", ~equal=String.equal);
-  let v =
-    Yojson.Safe.Util.(
-      member("format", Yojson.Safe.from_string(file)) |> to_int
-    );
+  let json = Yojson.Safe.from_string(file);
+  let v = Yojson.Safe.Util.(member("format", json) |> to_int);
+  let stamp = sprintf("Hazel export format %d", v);
   List.iter(files, ~f=((kind, (name, data))) =>
     if (String.is_suffix(name, ~suffix=".json")) {
       ignore(ExportFormat.read(Fn.id, data));
     } else if (!String.equal(name, "entries")
-               && !
-                    String.is_substring(
-                      data,
-                      ~substring=sprintf("Hazel export format %d", v),
-                    )) {
+               && !String.is_substring(data, ~substring=stamp)) {
       QCheck.Test.fail_reportf("one_format: %s", kind);
     }
   );
 };
-let private_keys = ((local, imported)) => {
-  let file =
-    in_browser(() => {
-      let all = Test_LivePage.small_export(Off);
-      let sender = reload() |> apply(_, set_key(imported)) |> ask_for_key;
-      Page.Store.save(sender.current.current);
-      Export.to_json({
-        ...all,
-        settings: Settings.Store.export(),
-        scratch:
-          ScratchMode.Persist.export_all(
-            "scratch",
-            ~default_names=[],
-            ~default_current=0,
-          ),
-        log: log_text(),
-      })
-      |> Yojson.Safe.to_string;
-    });
 
+let sender_file = imported =>
+  in_browser(() => {
+    let all = Test_LivePage.small_export(Off);
+    let sender = reload() |> apply(_, set_key(imported)) |> ask_for_key;
+    Page.Store.save(sender.current.current);
+    Export.to_json({
+      ...all,
+      settings: Settings.Store.export(),
+      scratch:
+        ScratchMode.Persist.export_all(
+          "scratch",
+          ~default_names=[],
+          ~default_current=0,
+        ),
+      log: log_text(),
+    })
+    |> Yojson.Safe.to_string;
+  });
+
+let private_keys = ((local, imported)) => {
+  let file = sender_file(imported);
   in_browser(() => {
     let model = reload() |> apply(_, set_key(local));
-    check(
-      string,
-      "setting a key writes no log entry",
-      "",
-      ask_browser("log"),
-    );
+    check(string, "no key action", "", ask_browser("log"));
     let model = apply(model, Globals(FinishImportAll(Some(file))));
     import_keeps_key(~local, model);
     let model = apply(ask_for_key(model), insert("1"));
-    let files = files_and_logs(model);
+    let files = files_and_logs(model, file);
     no_key_in_exports(~local, ~imported, files);
     one_format(files);
+    let saved = ask_browser("kv");
+    check(int, "local key only once", 1, occurrences(local, saved));
+    check(int, "no imported key saved", 0, occurrences(imported, saved));
     let (_, chat) = List.Assoc.find_exn(files, "chat", ~equal=String.equal);
     check(int, "both hints", 2, occurrences("OpenRouter API key: ", chat));
     import_keeps_key(~local, reload());
@@ -477,8 +470,16 @@ let refuses = (model, kind, action) => {
   );
   let cache = HazelDB.cache^;
   let before = stores();
-  let after = apply(model, action);
-  if (!phys_equal(model, after)
+  let after =
+    update(
+      ~schedule_action=_ => fail("scheduled on refusal"),
+      action,
+      model,
+    );
+  if (after.is_edit
+      || after.logged
+      || after.historic
+      || !phys_equal(model, after.model)
       || !phys_equal(cache, HazelDB.cache^)
       || !Poly.equal(before, stores())
       || !String.equal(ask_browser("alert"), ExportFormat.message)) {
@@ -497,7 +498,8 @@ let damaged = file => {
         `Assoc([("format", `Int(v + 1)), ("data", payload)]),
       ),
     ),
-    ("no number", Yojson.Safe.to_string(payload)),
+    ("no number", Yojson.Safe.to_string(`Assoc([("data", payload)]))),
+    ("unwrapped", Yojson.Safe.to_string(payload)),
     ("cut", String.drop_suffix(file, 1)),
   ];
 };
@@ -518,21 +520,54 @@ let refuses_each = (model, slide, file) => {
   );
 };
 
+/* A slide without a chat replaces any previous chat under that name. */
+let empty_chat_round_trip = scratch => {
+  open ScratchMode.Persist;
+  save_agent(
+    "scratch",
+    "empty",
+    Agent.Persistent.persist(Agent.Utils.init()),
+  );
+  import_all("scratch", scratch);
+  let saved = export_all("scratch", ~default_names=[], ~default_current=0);
+  if (!String.equal(saved, scratch)) {
+    QCheck.Test.fail_report("empty_chat_round_trip");
+  };
+};
+
+let exercise_export = () =>
+  ExercisesMode.Store.export(
+    ~settings=Language.CoreSettings.on,
+    ~instructor_mode=false,
+  );
+
+/* The exercise from a submission survives import into an empty store. */
+let exercise_round_trip = (exercise, file) => {
+  HazelDB.kv_clear();
+  let all = Export.parse_all(file);
+  Export.import_all(
+    ~import_log=Log.import,
+    all,
+    ~exercise_specs=ExerciseSettings.exercises,
+    ~tutorial_lessons=TutorialSettings.lessons,
+  );
+  if (!String.equal(exercise, exercise_export())) {
+    QCheck.Test.fail_report("exercise_round_trip");
+  };
+};
+
 let files_round_trip = n =>
   in_browser(() => {
     let all = Test_LivePage.small_export(Off);
     Editors.StoreMode.save(Scratch);
     let model = apply(reload(), insert(Int.to_string(n)));
-    let exercise =
-      ExercisesMode.Store.export(
-        ~settings=Language.CoreSettings.on,
-        ~instructor_mode=false,
-      );
+    let exercise = exercise_export();
     let all = {
       ...all,
       exercise,
       log: log_text(),
     };
+    check(bool, "actions to replay", true, String.length(all.log) > 2);
     let file = Export.to_json(all) |> Yojson.Safe.to_string;
     let (_, slide) = export_action(model, Editors(Scratch(Export)));
     let undone = apply(apply(model, insert("9")), Globals(Undo));
@@ -547,8 +582,13 @@ let files_round_trip = n =>
     log_round_trip(all.log, file);
     slide_round_trip(model, slide);
     refuses_each(undone, slide, file);
+    empty_chat_round_trip(all.scratch);
+    exercise_round_trip(exercise, file);
     true;
   });
+
+let browser = (name, run) => test_case(name, `Quick, () => in_browser(run));
+let quick = (name, run) => test_case(name, `Quick, run);
 
 let tests = (
   "ApiKey",
@@ -567,359 +607,275 @@ let tests = (
       private_keys,
     )
   @ [
-    test_case("only the request carries the key", `Quick, () =>
-      in_browser(() => {
-        let model = reload() |> apply(_, set_key(key));
-        check_key("set", Some(key), key_of(model));
-        contains("request", ask_browser("headers"), bearer);
-        let model = apply(ask_for_key(model), insert("1"));
-        let model = apply(model, Save);
-        check(
-          string,
-          "/key shows the end of the key",
-          "OpenRouter API key: …7Q2x",
-          Chat.Utils.current_tail(current_chat(model)).content,
+    browser("only the request carries the key", () => {
+      let model = reload() |> apply(_, set_key(key));
+      check_key("set", Some(key), key_of(model));
+      contains("request", ask_browser("headers"), bearer);
+      let model = apply(ask_for_key(model), Save);
+      let response = Chat.Utils.current_tail(current_chat(model)).content;
+      check(string, "/key", "OpenRouter API key: " ++ hint, response);
+      check(int, "saved once", 1, occurrences(key, ask_browser("kv")));
+    }),
+    browser("each request has the key in its header only", () => {
+      let api_key = Option.value_exn(ApiKey.of_input(key));
+      let payload =
+        OpenRouter.Payload.Utils.mk_default(
+          ~model_id="invented/model",
+          ~messages=[OpenRouter.Message.Utils.mk_user_msg("hello")],
+          ~tools=[],
+          (),
         );
-
-        check(int, "saved once", 1, occurrences(key, ask_browser("kv")));
-      })
-    ),
-    test_case("each request has the key in its header only", `Quick, () =>
-      in_browser(() => {
-        let api_key = Option.value_exn(ApiKey.of_input(key));
-        let payload =
-          OpenRouter.Payload.Utils.mk_default(
-            ~model_id="invented/model",
-            ~messages=[OpenRouter.Message.Utils.mk_user_msg("hello")],
-            ~tools=[],
-            (),
-          );
-        let handler = _ => ();
-        OpenRouter.Utils.start_chat(~payload, ~key=api_key, ~handler);
-        let _ =
-          OpenRouter.Utils.start_streaming_chat(
-            ~payload,
-            ~key=api_key,
-            ~on_chunk=_ => (),
-            ~on_done=() => (),
-          );
-        OpenRouter.AvailableLLMs.Utils.get_models(~key=api_key, ~handler);
-        OpenRouter.Credits.Utils.get_credits(~key=api_key, ~handler);
-        OpenRouter.KeyInfo.Utils.get_key(~key=api_key, ~handler);
-        let requests = Yojson.Safe.from_string(ask_browser("requests"));
-        open Yojson.Safe.Util;
-        let paths = [
-          "chat/completions",
-          "chat/completions",
-          "models",
-          "credits",
-          "key",
-        ];
-        List.iter2_exn(
-          to_list(requests),
-          paths,
-          ~f=(req, path) => {
-            let url = member("url", req) |> to_string;
-            check(string, path, "https://openrouter.ai/api/v1/" ++ path, url);
-            let headers =
-              member("headers", req) |> to_list |> List.map(~f=to_string);
-            let auth =
-              List.filter(
-                headers,
-                ~f=String.is_prefix(~prefix="Authorization:"),
-              );
-            check(list(string), "authorization", [bearer], auth);
-            check(
-              int,
-              "only in this header",
-              1,
-              occurrences(key, Yojson.Safe.to_string(req)),
-            );
-          },
+      let handler = _ => ();
+      OpenRouter.Utils.start_chat(~payload, ~key=api_key, ~handler);
+      let _ =
+        OpenRouter.Utils.start_streaming_chat(
+          ~payload,
+          ~key=api_key,
+          ~on_chunk=_ => (),
+          ~on_done=() => (),
         );
-      })
-    ),
-    test_case(
-      "reading keys and hints",
-      `Quick,
-      () => {
-        let expect = (label, s, h) =>
-          check(string, label, s, ApiKey.hint_to_string(h));
-        expect("short", "…", ApiKey.hint_of_text("sk-12345"));
-        expect("sexp", hint, ApiKey.hint_of_sexp(Atom(key)));
-        expect("json", hint, ApiKey.hint_of_yojson(`String(key)));
-        let slot = ApiKey.of_input(key);
-        let saved = ApiKey.hint_of_slot(slot) |> ApiKey.yojson_of_hint;
-        expect("saved", hint, ApiKey.hint_of_yojson(saved));
-        check(
-          bool,
-          "empty",
-          true,
-          Option.is_none(ApiKey.slot_of_yojson(`String(key))),
-        );
-      },
-    ),
-    test_case("no text of the model or an action has the key", `Quick, () =>
-      in_browser(() => {
-        let action = set_key(key);
-        let model = apply(reload(), insert("1")) |> apply(_, action);
-        let model = apply(model, insert("2"));
-        let settings = model.current.current.globals.settings;
-        check(int, "undo entries", 2, List.length(model.current.undo_stack));
-        /* Only their settings: an editor has no text form */
-        let undo_entries =
-          List.map(model.current.undo_stack, ~f=entry =>
-            Settings.Store.serialize(entry.model.state.globals.settings)
-          );
-        [
-          ("undo entries", String.concat(undo_entries)),
-          ("settings, sexp", Settings.Store.serialize(settings)),
-          ("settings, shown", Settings.Store.show(settings)),
-          (
-            "settings, json",
-            Settings.Store.yojson_of_t(settings) |> Yojson.Safe.to_string,
-          ),
-          (
-            "action, sexp",
-            Page.Update.sexp_of_t(action) |> Sexplib.Sexp.to_string,
-          ),
-          ("action, shown", Page.Update.show(action)),
-          (
-            "action, json",
-            Page.Update.yojson_of_t(action) |> Yojson.Safe.to_string,
-          ),
-        ]
-        |> List.iter(~f=((what, text)) => check_absent(what, text));
-      })
-    ),
-    test_case("the key survives a reload", `Quick, () =>
-      in_browser(() => {
-        let _ = reload() |> apply(_, set_key("  " ++ key ++ "\n"));
-        let model = reload();
-        check_key("after a reload", Some(key), key_of(model));
-        /* The autosave writes settings without the key */
-        let _ = apply(model, Save);
-        check_key("after saving", Some(key), key_of(reload()));
-        /* As a replayed log entry reads */
-        let model =
-          apply(reload(), Globals(SetAgentGlobals(SetApiKey(None))));
-        check_key("SetApiKey without a key", Some(key), key_of(model));
-      })
-    ),
-    test_case(
-      "only a hint in the menu",
-      `Quick,
-      () => {
-        let view = check_menu(ApiKey.of_input(key), [1, 0, 1, 1, 1]);
-        let html = H.to_string_html(view);
-        check_absent("menu", html);
-        contains("which key", html, "Key " ++ hint ++ " is set");
-        ignore(check_menu(None, [1, 0, 0, 0, 1]));
-      },
-    ),
-    test_case("a removed key is gone, also after a reload", `Quick, () =>
-      in_browser(() => {
-        let model = reload() |> apply(_, set_key(key));
-        check_key("stored", Some(key), HazelDB.kv_get("AGENT_API_KEY"));
-        let model = apply(model, Globals(SetAgentGlobals(RemoveApiKey)));
-        check_key("removed", None, key_of(model));
-        let _ = apply(model, Save);
-        check_absent("stored state", ask_browser("kv"));
-        check_key("overwritten", Some(""), HazelDB.kv_get("AGENT_API_KEY"));
-        check_key("nor after a reload", None, key_of(reload()));
-      })
-    ),
-    test_case("crash recovery cannot restore a removed key", `Quick, () =>
-      in_browser(() => {
-        let before = apply(reload(), set_key(key));
-        let model = apply(before, Globals(SetAgentGlobals(RemoveApiKey)));
-        let saved = CrashHandling.last_known_good^;
-        Exn.protect(
-          ~finally=() => CrashHandling.last_known_good := saved,
-          ~f=
-            () => {
-              CrashHandling.last_known_good := Some(before);
-              let restored =
-                Test_LivePage.update(
-                  Globals(RestoreLastKnownGood),
-                  { model: model },
-                );
-              check_key("after recovery", None, key_of(restored.model));
-            },
-        );
-      })
-    ),
-    test_case(
-      "a key removed just before leaving stays removed",
-      `Quick,
-      () => {
-        Test_HazelDB.fresh();
-        Exn.protect(
-          ~finally=Test_HazelDB.fresh,
-          ~f=() => {
-            Test_HazelDB.saved("AGENT_API_KEY", key);
-            ApiKeyStore.remove();
-            HazelDB.kv_journal(() => ());
-            /* The tab closed before the write could commit. */
-            HazelDB.cache := HazelDB.committed^;
-            HazelDB.recover_journal();
-            check_key(
-              "after reload",
-              None,
-              Option.map(ApiKeyStore.load(), ~f=ApiKey.reveal),
-            );
-          },
-        );
-      },
-    ),
-    test_case("reloading the models saves nothing", `Quick, () =>
-      in_browser(() => {
-        let model = reload() |> apply(_, set_key(key));
-        /* As another tab of this build would */
-        ApiKeyStore.save(Option.value_exn(ApiKey.of_input(other_key)));
-        let requests = () => occurrences(bearer, ask_browser("headers"));
-        let before = requests();
-        let _ = apply(model, Globals(SetAgentGlobals(ReloadModels)));
-        check(int, "one more request", before + 1, requests());
-        check_key("the newer key stays", Some(other_key), key_of(reload()));
-      })
-    ),
-    test_case(
-      "a refusal stays with the field",
-      `Quick,
-      () => {
-        module Js = Js_of_ocaml.Js;
-        let field =
-          Js.Unsafe.eval_string(
-            {|({tagName:"INPUT", value:"one two", select() {}, setAttribute(name, to) {this[name] = to}})|},
-          );
-        let alert = Js.Unsafe.obj([||]);
-        let find =
-          Js.wrap_callback(id =>
-            switch (Js.to_string(id)) {
-            | "agent-api-key-input" => field
-            | "agent-api-key-error" => alert
-            | _ => Js.null
-            }
-          );
-        FakePage.with_props(
-          FakePage.document(),
-          [("getElementById", Js.Unsafe.inject(find))],
+      OpenRouter.AvailableLLMs.Utils.get_models(~key=api_key, ~handler);
+      OpenRouter.Credits.Utils.get_credits(~key=api_key, ~handler);
+      OpenRouter.KeyInfo.Utils.get_key(~key=api_key, ~handler);
+      let requests = Yojson.Safe.from_string(ask_browser("requests"));
+      open Yojson.Safe.Util;
+      let chat = "chat/completions";
+      let paths = [chat, chat, "models", "credits", "key"];
+      let check_request = (req, path) => {
+        let url = member("url", req) |> to_string;
+        check(string, path, "https://openrouter.ai/api/v1/" ++ path, url);
+        let headers =
+          member("headers", req) |> to_list |> List.map(~f=to_string);
+        let auth = String.is_prefix(~prefix="Authorization:");
+        check(list(string), path, [bearer], List.filter(headers, ~f=auth));
+        let copies = occurrences(key, Yojson.Safe.to_string(req));
+        check(int, "only in this header", 1, copies);
+      };
+      List.iter2_exn(to_list(requests), paths, ~f=check_request);
+    }),
+    quick("reading keys and hints", () => {
+      let expect = (label, s, h) =>
+        check(string, label, s, ApiKey.hint_to_string(h));
+      expect("short", "…", ApiKey.hint_of_text("sk-12345"));
+      expect("sexp", hint, ApiKey.hint_of_sexp(Atom(key)));
+      expect("json", hint, ApiKey.hint_of_yojson(`String(key)));
+      let slot = ApiKey.of_input(key);
+      let saved = ApiKey.hint_of_slot(slot) |> ApiKey.yojson_of_hint;
+      expect("saved", hint, ApiKey.hint_of_yojson(saved));
+      check(
+        bool,
+        "empty",
+        true,
+        Option.is_none(ApiKey.slot_of_yojson(`String(key))),
+      );
+    }),
+    browser("no text of the model or an action has the key", () => {
+      let action = set_key(key);
+      let model = apply(reload(), insert("1")) |> apply(_, action);
+      let model = apply(model, insert("2"));
+      let settings = model.current.current.globals.settings;
+      check(int, "undo entries", 2, List.length(model.current.undo_stack));
+      List.iter(model.current.undo_stack, ~f=entry =>
+        check_absent(
+          "undo",
+          Settings.Store.serialize(entry.model.state.globals.settings),
+        )
+      );
+      let json = (where, data) =>
+        check_absent(where, Yojson.Safe.to_string(data));
+      check_absent("settings", Settings.Store.serialize(settings));
+      check_absent("shown settings", Settings.Store.show(settings));
+      json("settings json", Settings.Store.yojson_of_t(settings));
+      let sexp = Page.Update.sexp_of_t(action);
+      check_absent("action", Sexplib.Sexp.to_string(sexp));
+      check_absent("shown action", Page.Update.show(action));
+      json("action json", Page.Update.yojson_of_t(action));
+    }),
+    browser("the key survives a reload", () => {
+      let _ = reload() |> apply(_, set_key("  " ++ key ++ "\n"));
+      let model = reload();
+      check_key("after a reload", Some(key), key_of(model));
+      /* The autosave writes settings without the key */
+      let _ = apply(model, Save);
+      check_key("after saving", Some(key), key_of(reload()));
+      /* As a replayed log entry reads */
+      let model =
+        apply(reload(), Globals(SetAgentGlobals(SetApiKey(None))));
+      check_key("SetApiKey without a key", Some(key), key_of(model));
+    }),
+    quick("only a hint in the menu", () => {
+      let view = check_menu(ApiKey.of_input(key), [1, 0, 1, 1, 1]);
+      let html = H.to_string_html(view);
+      check_absent("menu", html);
+      contains("which key", html, "Key " ++ hint ++ " is set");
+      ignore(check_menu(None, [1, 0, 0, 0, 1]));
+    }),
+    browser("a removed key is gone, also after a reload", () => {
+      let model = reload() |> apply(_, set_key(key));
+      check_key("stored", Some(key), HazelDB.kv_get("AGENT_API_KEY"));
+      let model = apply(model, Globals(SetAgentGlobals(RemoveApiKey)));
+      check_key("removed", None, key_of(model));
+      let _ = apply(model, Save);
+      check_absent("stored state", ask_browser("kv"));
+      check_key("overwritten", Some(""), HazelDB.kv_get("AGENT_API_KEY"));
+      check_key("nor after a reload", None, key_of(reload()));
+    }),
+    browser("crash recovery cannot restore a removed key", () => {
+      let before = apply(reload(), set_key(key));
+      let model = apply(before, Globals(SetAgentGlobals(RemoveApiKey)));
+      let saved = CrashHandling.last_known_good^;
+      Exn.protect(
+        ~finally=() => CrashHandling.last_known_good := saved,
+        ~f=
           () => {
-            let view = menu(ApiKey.of_input(key));
-            let message = () =>
-              Js.to_string(Js.Unsafe.get(alert, "textContent"));
-            let invalid = () =>
-              Js.to_string(Js.Unsafe.get(field, "aria-invalid"));
-            click(view, "[data-testid=update-api-key-btn]");
-            contains("invalid input", message(), "space");
-            check(string, "and is marked as invalid", "true", invalid());
-            Js.Unsafe.set(field, "value", Js.string("new"));
-            view
-            |> H.select_first_exn(~selector="#agent-api-key-input")
-            |> H.trigger(
-                 ~event_name="oninput",
-                 ~extra_fields=[("target", Js.Unsafe.inject(field))],
-               );
-            check(string, "typing clears the message", "", message());
-            check(string, "and the mark", "false", invalid());
-            check(
-              bool,
-              "no error on reopening",
-              false,
-              String.is_substring(
-                H.to_string_html(menu(ApiKey.of_input(key))),
-                ~substring="Key not saved",
-              ),
-            );
+            CrashHandling.last_known_good := Some(before);
+            let restored =
+              Test_LivePage.update(
+                Globals(RestoreLastKnownGood),
+                { model: model },
+              );
+            check_key("after recovery", None, key_of(restored.model));
           },
-        );
-      },
-    ),
-    test_case("the first start drops assistant data once", `Quick, () =>
-      in_browser(() => {
-        Test_HazelDB.fake_storage();
-        Settings.Store.save({
-          ...Settings.Model.init,
-          captions: false,
-          agent_globals: {
-            ...Settings.Model.init.agent_globals,
-            model_filter: key,
-          },
-        });
-        HazelDB.kv_save("scratch:A:agent", key);
-        HazelDB.kv_save(
-          "doc:B",
-          "(CodePersist((editor())(agent " ++ key ++ ")))",
-        );
-        HazelDB.kv_save("TUTORIALtest", "work");
-        HazelDB.log_add("1", key);
-        let journal = HazelDB.previous_prefix;
-        let pending = (name, data) =>
-          Test_HazelDB.set_item(
-            journal ++ name,
-            HazelDB.journal_entry(~base=None, data),
+      );
+    }),
+    quick("a key removed just before leaving stays removed", () => {
+      Test_HazelDB.fresh();
+      Exn.protect(
+        ~finally=Test_HazelDB.fresh,
+        ~f=() => {
+          Test_HazelDB.saved("AGENT_API_KEY", key);
+          ApiKeyStore.remove();
+          HazelDB.kv_journal(() => ());
+          /* The tab closed before the write could commit. */
+          HazelDB.cache := HazelDB.committed^;
+          HazelDB.recover_journal();
+          check_key(
+            "after reload",
+            None,
+            Option.map(ApiKeyStore.load(), ~f=ApiKey.reveal),
           );
-        pending("scratch:C", "pending");
-        pending("doc:B:agent", key);
-        ignore(ask_browser("beforeUpgrade"));
-        let _ = reload();
-        check_absent("no old assistant data", ask_browser("kv"));
-        let kept = (name, data) =>
-          check_key(name, Some(data), HazelDB.kv_get(name));
-        check(bool, "captions", false, Settings.Store.load().captions);
-        kept("TUTORIALtest", "work");
-        kept("scratch:C", "pending");
-        check(
-          bool,
-          "editor",
-          true,
-          Option.is_some(ScratchMode.Persist.load_slide_kind("doc", "B")),
+        },
+      );
+    }),
+    browser("reloading the models saves nothing", () => {
+      let model = reload() |> apply(_, set_key(key));
+      /* As another tab of this build would */
+      ApiKeyStore.save(Option.value_exn(ApiKey.of_input(other_key)));
+      let requests = () => occurrences(bearer, ask_browser("headers"));
+      let before = requests();
+      let _ = apply(model, Globals(SetAgentGlobals(ReloadModels)));
+      check(int, "one more request", before + 1, requests());
+      check_key("the newer key stays", Some(other_key), key_of(reload()));
+    }),
+    quick("a refusal stays with the field", () => {
+      module Js = Js_of_ocaml.Js;
+      let field =
+        Js.Unsafe.eval_string(
+          {|({tagName:"INPUT", value:"one two", select() {}, setAttribute(name, to) {this[name] = to}})|},
         );
-        check(string, "old log gone", "", ask_browser("log"));
-        check_key(
-          "journal",
-          None,
-          Test_HazelDB.get_item(journal ++ "doc:B:agent"),
+      let alert = Js.Unsafe.obj([||]);
+      let find =
+        Js.wrap_callback(id =>
+          switch (Js.to_string(id)) {
+          | "agent-api-key-input" => field
+          | "agent-api-key-error" => alert
+          | _ => Js.null
+          }
         );
-        HazelDB.log_add("2", "new");
-        HazelDB.kv_save("scratch:A:agent", "new");
-        let _ = reload();
-        check(string, "new log", "new", ask_browser("log"));
-        kept("scratch:A:agent", "new");
-      })
-    ),
-    test_case("counting the log does not read it", `Quick, () =>
-      in_browser(() => {
-        List.iter(["a", "b", "c"], ~f=HazelDB.log_add("1700000000000"));
-        Log.sync_count();
-        check(int, "entries", 3, LogCount.get());
-        check(
-          string,
-          "reads of the whole log",
-          "0",
-          ask_browser("log_reads"),
+      FakePage.with_props(
+        FakePage.document(),
+        [("getElementById", Js.Unsafe.inject(find))],
+        () => {
+          let view = menu(ApiKey.of_input(key));
+          let message = () =>
+            Js.to_string(Js.Unsafe.get(alert, "textContent"));
+          let invalid = () =>
+            Js.to_string(Js.Unsafe.get(field, "aria-invalid"));
+          click(view, "[data-testid=update-api-key-btn]");
+          contains("invalid input", message(), "space");
+          check(string, "and is marked as invalid", "true", invalid());
+          Js.Unsafe.set(field, "value", Js.string("new"));
+          view
+          |> H.select_first_exn(~selector="#agent-api-key-input")
+          |> H.trigger(
+               ~event_name="oninput",
+               ~extra_fields=[("target", Js.Unsafe.inject(field))],
+             );
+          check(string, "typing clears the message", "", message());
+          check(string, "and the mark", "false", invalid());
+          let html = H.to_string_html(menu(ApiKey.of_input(key)));
+          check(
+            int,
+            "no stale error",
+            0,
+            occurrences("Key not saved", html),
+          );
+        },
+      );
+    }),
+    browser("the first start drops assistant data once", () => {
+      Test_HazelDB.fake_storage();
+      Settings.Store.save({
+        ...Settings.Model.init,
+        captions: false,
+        agent_globals: {
+          ...Settings.Model.init.agent_globals,
+          model_filter: key,
+        },
+      });
+      HazelDB.kv_save("scratch:A:agent", key);
+      HazelDB.kv_save(
+        "doc:B",
+        "(CodePersist((editor())(agent " ++ key ++ ")))",
+      );
+      HazelDB.kv_save("TUTORIALtest", "work");
+      HazelDB.log_add("1", key);
+      let journal = HazelDB.previous_prefix;
+      let pending = (name, data) =>
+        Test_HazelDB.set_item(
+          journal ++ name,
+          HazelDB.journal_entry(~base=None, data),
         );
-      })
-    ),
-    test_case(
-      "what can be a key",
-      `Quick,
-      () => {
-        let read = text =>
-          switch (ApiKey.read_input(text)) {
-          | Blank => "blank"
-          | Key(key) => "key " ++ ApiKey.reveal(key)
-          | Refused(refusal) => ApiKey.show_refusal(refusal)
-          };
-        let check_read = (what, expected, text) =>
-          check(string, what, expected, read(text));
-        check_read("trimmed", "key " ++ key, " " ++ key ++ "\n");
-        check_read("blank", "blank", "  ");
-        check_read("a line break inside", "HasSpace", "sk-or\nv1");
-        check_read("an accent", "HasUnusableCharacter", "sk-or-v1-café");
-        check_read("a control", "HasUnusableCharacter", "sk-or\001v1");
-      },
-    ),
+      pending("scratch:C", "pending");
+      pending("doc:B:agent", key);
+      ignore(ask_browser("beforeUpgrade"));
+      let _ = reload();
+      check_absent("no old assistant data", ask_browser("kv"));
+      let kept = (name, data) =>
+        check_key(name, Some(data), HazelDB.kv_get(name));
+      check(bool, "captions", false, Settings.Store.load().captions);
+      kept("TUTORIALtest", "work");
+      kept("scratch:C", "pending");
+      kept("doc:B", "(CodePersist((editor())))");
+      check(string, "old log gone", "", ask_browser("log"));
+      let entry = Test_HazelDB.get_item(journal ++ "doc:B:agent");
+      check_key("journal", None, entry);
+      HazelDB.log_add("2", "new");
+      HazelDB.kv_save("scratch:A:agent", "new");
+      let _ = reload();
+      check(string, "new log", "new", ask_browser("log"));
+      kept("scratch:A:agent", "new");
+    }),
+    browser("counting the log does not read it", () => {
+      List.iter(["a", "b", "c"], ~f=HazelDB.log_add("1700000000000"));
+      Log.sync_count();
+      check(int, "entries", 3, LogCount.get());
+      check(string, "log reads", "0", ask_browser("log_reads"));
+    }),
+    quick("what can be a key", () => {
+      let read = text =>
+        switch (ApiKey.read_input(text)) {
+        | Blank => "blank"
+        | Key(key) => "key " ++ ApiKey.reveal(key)
+        | Refused(refusal) => ApiKey.show_refusal(refusal)
+        };
+      let check_read = (what, expected, text) =>
+        check(string, what, expected, read(text));
+      check_read("trimmed", "key " ++ key, " " ++ key ++ "\n");
+      check_read("blank", "blank", "  ");
+      check_read("a line break inside", "HasSpace", "sk-or\nv1");
+      check_read("an accent", "HasUnusableCharacter", "sk-or-v1-café");
+      check_read("a control", "HasUnusableCharacter", "sk-or\001v1");
+    }),
   ],
 );

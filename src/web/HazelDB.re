@@ -219,32 +219,36 @@ let replay = (prefix, bases, restore): unit =>
    contents need never decode as settings, messages or actions. */
 let discard_assistant = (key, data) => {
   open Sexplib.Sexp;
-  let omit = (name, fields) => {
+  let omit = (names, fields) => {
     let keep =
       fun
-      | List([Atom(field), _]) => !String.equal(field, name)
+      | List([Atom(field), _]) =>
+        !List.mem(names, field, ~equal=String.equal)
       | _ => true;
     List(List.filter(fields, ~f=keep));
   };
   if (String.equal(key, "SETTINGS")) {
     switch (of_string(data)) {
-    | List(fields) => Some(to_string(omit("agent_globals", fields)))
+    | List(fields) =>
+      Some(to_string(omit(["agent_globals", "assistant"], fields)))
     | Atom(_)
     | exception _ => None
     };
   } else if (String.is_prefix(key, ~prefix="scratch:")
              || String.is_prefix(key, ~prefix="doc:")) {
-    if (String.is_suffix(key, ~suffix=":agent")
-        && !String.is_prefix(data, ~prefix="(CodePersist")
-        && !String.is_prefix(data, ~prefix="(DrvPersist")) {
+    /* Before ScratchMode reserved the suffix, a slide could have it. */
+    if (String.is_prefix(data, ~prefix="(CodePersist")) {
+      switch (of_string(data)) {
+      | List([tag, List(fields)]) =>
+        Some(to_string(List([tag, omit(["agent"], fields)])))
+      | _
+      | exception _ => None
+      };
+    } else if (String.is_suffix(key, ~suffix=":agent")
+               && !String.is_prefix(data, ~prefix="(DrvPersist")) {
       None;
     } else {
-      switch (of_string(data)) {
-      | List([Atom("CodePersist") as tag, List(fields)]) =>
-        Some(to_string(List([tag, omit("agent", fields)])))
-      | _
-      | exception _ => Some(data)
-      };
+      Some(data);
     };
   } else {
     Some(data);

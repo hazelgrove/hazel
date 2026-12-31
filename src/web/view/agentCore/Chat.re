@@ -30,7 +30,6 @@ module Model = {
     context: option(Message.Model.t),
     created_at: float,
     current_view,
-    [@yojson.default []]
     pending_send_queue: list(string),
   };
 };
