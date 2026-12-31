@@ -33,7 +33,7 @@
 let chips = ^^probe(10 + 10) in
 
 # To probe the below expression, put your caret to #
-# left of the `(` and either press ctrl/cmd-E or #
+# left of the `(` and either press ctrl/cmd-P or #
 # context-click and select `Add probe` from the menu. #
 let mult = (1 + 2 * 3) in
 # The expression should be underlined in green, #

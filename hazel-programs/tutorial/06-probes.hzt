@@ -12,7 +12,7 @@ Take a look at the separate probes tutorial (switch **basics** to **probes** in 
 ## How to Add a Probe
 
 1. **Right-click** any expression and select **"Add probe"**, or
-2. Place your cursor on an expression and press **Cmd+E** (Mac) / **Ctrl+E** (Windows/Linux).
+2. Place your cursor on an expression and press **Cmd+P** (Mac) / **Ctrl+P** (Windows/Linux).
 
 A **probe sample** will appear to the right showing the value of that expression. Learning to use probes now will help you debug the rest of the tutorial tasks.
 
@@ -37,14 +37,14 @@ Try **Shift+click and drag** on the probe sample to resize it and see the full v
 
 @hint
 Right-click an expression and select "Add probe",
-or place your cursor on it and press Cmd+E / Ctrl+E
+or place your cursor on it and press Cmd+P / Ctrl+P
 
 @reference
 ### Adding a Probe
-Right-click an expression and choose **"Add probe"**, or press **Cmd+E** / **Ctrl+E**. The values that appear to the right are called **probe samples**.
+Right-click an expression and choose **"Add probe"**, or press **Cmd+P** / **Ctrl+P**. The values that appear to the right are called **probe samples**.
 
 ### Removing a Probe
-Right-click a probed expression and choose **"Remove probe"**, or press **Cmd+E** / **Ctrl+E** again.
+Right-click a probed expression and choose **"Remove probe"**, or press **Cmd+P** / **Ctrl+P** again.
 
 ### Probe Samples Inside Functions
 Probing inside a function shows a probe sample for each call:
