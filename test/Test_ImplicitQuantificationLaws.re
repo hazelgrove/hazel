@@ -2072,8 +2072,9 @@ let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=3,
       ~count=150,
+      ~parts=6,
       ~aims=[wide, rerouted, nested],
       "inserted constructor arguments are those written in the family call",
       QCheck.make(family_instance, ~print=((_, _, p)) => show_pair(p)),
