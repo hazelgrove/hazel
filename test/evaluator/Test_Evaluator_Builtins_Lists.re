@@ -166,10 +166,13 @@ let reports_failure = (source, name, reason) => {
             ]),
           ) =>
           Bigint.equal(n, Bigint.one)
+        /* Only nth has a remaining index. No other argument shape can
+           witness its expected empty list and index. */
         | ("nth", _) => false
         | _ => true
         }
       )
+    /* Only an error around a builtin call identifies both name and reason. */
     | _ => false
     }
   );
