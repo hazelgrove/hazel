@@ -2045,6 +2045,8 @@ let arguments = (~implicit, ~recursive, text) => {
           QCheck.Test.fail_report("wrong source of the type application");
         };
         args := [(c, arg), ...args^];
+      /* Only a direct type application of a constructor supplies its
+         arguments. iter_exp visits the children of every other form. */
       | _ => ()
       },
     e,
