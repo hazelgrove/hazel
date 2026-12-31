@@ -485,13 +485,31 @@ let reader = (~read, ~prepare, lines, deps, ~paths, ~record): reader => {
       /* The value now has its site. A type with the same spelling
          must not add an edge through that value. */
       let resolved = Typ.resolve_vars(ctx, lines[i].body);
-      List.iter(Typ.free_vars(resolved), ~f=x =>
-        Option.iter(Ctx.lookup_var_named(ctx, x), ~f=v =>
-          if (Option.is_none(Ctx.lookup_var_named(earlier, v.name))) {
-            record(i, v);
+      /* A manifest member of q can itself name p.T. Walk back from
+         this line so each required value brings its own roots into scope.
+         Replaying the entries oldest first also preserves shadowing. */
+      let need = (names, ty) =>
+        List.fold(Typ.free_vars(ty), ~init=names, ~f=(names, key) =>
+          Ctx.TyVarMap.set(names, ~key, ~data=())
+        );
+      let (_, values) =
+        List.fold(
+          List.take(ctx.entries, ctx.size - earlier.size),
+          ~init=(need(Ctx.TyVarMap.empty, resolved), []),
+          ~f=((names, values) as acc, entry) =>
+          switch ((entry: Ctx.entry)) {
+          | VarEntry(v) when Ctx.TyVarMap.mem(names, v.name) => (
+              need(names, v.typ),
+              [v, ...values],
+            )
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | TVarEntry(_)
+          | TheoremEntry(_)
+          | LivelitEntry(_) => acc
           }
-        )
-      );
+        );
+      record(i, values);
     };
     /* By this line all preceding values are in scope as well. */
     let here =
@@ -534,24 +552,21 @@ let with_lines = (~read, ~prepare=(ctx, _, _) => ctx, ctx, defs, f) => {
     f(ctx, read(~pending=[]));
   } else {
     let paths = Array.create(~len=Array.length(lines), []);
-    let edges = ref(0);
     let rec pass = retries => {
       let changed = ref(false);
-      let record = (i, v: Ctx.var_entry) => {
-        let same_site = (p: Ctx.var_entry) => TyVar.equal(p.name, v.name);
-        switch (List.find(paths[i], ~f=same_site)) {
-        | Some(p) when Typ.equal(p.typ, v.typ) => ()
-        | previous =>
-          if (Option.is_none(previous)) {
-            incr(edges);
-          };
-          paths[i] = [v, ...List.filter(paths[i], ~f=p => !same_site(p))];
+      let record = (i, values) => {
+        let same = (p: Ctx.var_entry, v: Ctx.var_entry) =>
+          TyVar.equal(p.name, v.name) && Typ.equal(p.typ, v.typ);
+        if (!List.equal(same, paths[i], values)) {
+          paths[i] = values;
           changed := true;
         };
       };
       let result =
         f(ctx, reader(~read, ~prepare, lines, deps, ~paths, ~record));
-      changed^ && retries < edges^ ? pass(retries + 1) : result;
+      let edges =
+        Array.fold(paths, ~init=0, ~f=(n, vs) => n + List.length(vs));
+      changed^ && retries < edges ? pass(retries + 1) : result;
     };
     pass(0);
   };

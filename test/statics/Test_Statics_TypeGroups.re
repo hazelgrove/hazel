@@ -335,9 +335,10 @@ let path_clients = ((n, field, (value, expected))) => {
     field
       ? ("let r:C0=?;let p0=r.x;", "{type T={let x:{type T=Int}}}")
       : ("let p0:C0=?;", "{type T={type T=Int}}");
-  let middle = "type C0=D0;" ++ binding ++ "type B=p0.T;" ++ links(0, result);
-  let program = (before, after) =>
+  let program = (~via="type B=p0.T;", before, after) => {
+    let middle = "type C0=D0;" ++ binding ++ via ++ links(0, result);
     "{" ++ before ++ middle ++ after ++ value ++ ":Client}";
+  };
   let client = "type Client=B;";
   (
     expected,
@@ -345,6 +346,7 @@ let path_clients = ((n, field, (value, expected))) => {
       program("", client),
       program("type Unused=B;", client),
       program(client, ""),
+      program(~via="let holder={type U=p0.T};type B=holder.U;", client, ""),
     ],
   );
 };
