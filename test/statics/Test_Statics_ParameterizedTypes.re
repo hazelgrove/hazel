@@ -1680,7 +1680,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
@@ -1830,7 +1830,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
@@ -1961,7 +1961,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             name ++ ": the elaboration has a type to compare",
             true,
             Test_Statics_Properties.check_elaboration_preserves_type(
-              ~exactly=true,
+              ~relation=`Equal,
               exp,
             ),
           );
