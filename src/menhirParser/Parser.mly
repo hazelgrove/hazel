@@ -570,8 +570,6 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
 
 %inline tupleType:
@@ -664,8 +662,28 @@ typ_proj:
     | a = typArgs { a }
     | l = pathLiteral { l }
     | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
+    | ts = literalTuple { TypTuple(ts) }
+
+(* A tuple containing a literal is a value argument only. Its prefix
+   before the first literal is shared with ordinary type tuples. *)
+literalTuple:
+    | hd = tupTypeEntry; COMMA; tail = literalTail { hd :: tail }
+    | hd = literalEntry; COMMA; tail = separated_nonempty_list(COMMA, pathEntry) { hd :: tail }
+
+literalTail:
+    | l = literalEntry { [l] }
+    | ts = literalTuple { ts }
+
+pathEntry:
+    | t = tupTypeEntry { t }
+    | l = literalEntry { l }
+
+literalEntry:
+    | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
 
 pathLiteral:
+    | OPEN_PAREN; ts = literalTuple; CLOSE_PAREN { ParenTyp(TupleType(ts)) }
     | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
     | i = INT { PathLiteral (Int i) }
     | f = FLOAT { PathLiteral (Float f) }

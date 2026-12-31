@@ -553,6 +553,10 @@ let random_texts = {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   (
+    "literal entries outside value arguments",
+    ["let x : (1, Int) = 1 in 2", "x : [a=1, Int]", "f@<1, Int>"],
+  ),
+  (
     "unfinished fact names",
     [
       "theorem 1 = true in 0",
