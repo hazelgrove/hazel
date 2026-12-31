@@ -277,8 +277,7 @@ offset and uploads the buffers.
 let left = b.offset + i in
 let right = b.offset + int_mod(i + 1, b.width) in
 (a = left, b = right, c_index = right + b.width)
-  :: (a = left, b = right + b.width, c_index = left + b.width)
-  :: pair(i + 1)
+  :: (a = left, b = right + b.width, c_index = left + b.width) :: pair(i + 1)
 ```
 
 ### Shading
