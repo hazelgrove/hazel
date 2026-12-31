@@ -518,8 +518,10 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (_, Parens(d2)) => poly_equal(d1, d2)
   | (Projector(_, d1), _) => poly_equal(d1, d2)
   | (_, Projector(_, d2)) => poly_equal(d1, d2)
-  | (Asc(d1, _), _) => poly_equal(d1, d2)
-  | (_, Asc(d2, _)) => poly_equal(d1, d2)
+  /* A cast still present on a final operand has not yielded its value.
+     In particular, a label it is waiting for can change the comparison. */
+  | (Asc(_), _)
+  | (_, Asc(_)) => None
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
