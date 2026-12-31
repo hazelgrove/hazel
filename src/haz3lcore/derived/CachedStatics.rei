@@ -13,9 +13,10 @@ type t = {
 };
 let empty: t;
 let up_to_date: (Zipper.t, t) => t;
+/* Pass the same effective Probe all value used to key these targets. */
 let compute_targets:
   (
-    ~settings: Language.CoreSettings.t,
+    ~probe_all: bool,
     ~term: Language.Exp.t,
     ~info_map: Language.Statics.Map.t,
     ~probe_ids: Language.Id.Map.t(unit)

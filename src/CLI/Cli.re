@@ -405,7 +405,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     /* Build probe_map - tells evaluator which expressions to record */
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
-        ~settings=CoreSettings.on,
+        ~probe_all=CoreSettings.(probing_all(on)),
         ~term,
         ~info_map,
         ~probe_ids,

@@ -117,7 +117,7 @@ let evaluating = (s: t): bool => s.statics && s.dynamics;
 let completing = (s: t): bool => s.statics && s.assist;
 let elaborating = (s: t): bool => s.statics && s.elaborate;
 let needs_elaboration = s => evaluating(s) || elaborating(s);
-let probing_all = (s: t): bool => evaluating(s) && s.probe_all;
+let probing_all = (s: t): bool => s.probe_all && evaluating(s);
 let showing_warnings = (s: t): bool => s.statics && s.display_warnings;
 
 let eq_ignoring_stepper_modals = (a: t, b: t) =>

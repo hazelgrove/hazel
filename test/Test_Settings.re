@@ -329,34 +329,46 @@ let types_off_stops_evaluation = () => {
   );
 };
 
-/* `with_targets` keeps the targets while what they were computed from is
-   unchanged: under Probe all that includes whether Evaluation is in effect. */
-let probe_all_targets_follow_evaluation = () => {
+/* Only explicit probes remain while waiting. Resuming restores the same
+   target IDs and captured bindings as fresh statics. */
+let probe_all_targets_follow_evaluation = (text, explicit) => {
   let zipper =
-    Haz3lcore.Parser.to_zipper("let a = 1 in a + 1", ~root=Exp)
-    |> Option.value_exn;
+    Haz3lcore.Parser.to_zipper(text, ~root=Exp) |> Option.value_exn;
   let probing = update(ProbeAll, Settings.Model.init);
   let waiting = update(Dynamics, probing);
-  let count = (s: Haz3lcore.CachedStatics.t) =>
-    Language.Id.Map.length(s.targets);
-  let statics =
+  let fresh = (settings: Settings.Model.t) =>
     Haz3lcore.CachedStatics.init(
-      ~settings=probing.core,
-      ~stitch=x => x,
+      ~settings=settings.core,
+      ~stitch=Fn.id,
       ~is_dynamic_term=false,
       ~root=Exp,
       zipper,
     );
   let refresh = (settings: Settings.Model.t) =>
     Haz3lcore.CachedStatics.with_targets(~settings=settings.core, zipper);
-  check(bool, "setup: everything is targeted", true, count(statics) > 0);
+  let statics = fresh(probing);
   let off = refresh(waiting, statics);
-  check(int, "no targets with Evaluation off", 0, count(off));
+  let resumed = refresh(probing, off);
+  let count = (s: Haz3lcore.CachedStatics.t) =>
+    Language.Id.Map.length(s.targets);
   check(
-    int,
-    "all back with Evaluation on",
-    count(statics),
-    count(refresh(probing, off)),
+    bool,
+    "setup: ambient targets present",
+    true,
+    count(statics) > explicit,
+  );
+  check(int, "only explicit targets while waiting", explicit, count(off));
+  check(
+    bool,
+    "waiting targets match fresh statics",
+    true,
+    Language.Sample.equal_targets(off.targets, fresh(waiting).targets),
+  );
+  check(
+    bool,
+    "resumed targets match fresh statics",
+    true,
+    Language.Sample.equal_targets(statics.targets, resumed.targets),
   );
 };
 
@@ -443,8 +455,8 @@ let source = text =>
   |> Option.value_exn
   |> Haz3lcore.Editor.Model.mk(~root=Exp);
 
-/* The first request on resume must match fresh statics for the edited source. */
-let resume_during_debounce = (on: Settings.Model.t, action) => {
+/* The first request on resume must match fresh statics for the current source. */
+let resume_during_debounce = (~edit, on: Settings.Model.t, action) => {
   let requests = ref([]);
   let calculate =
       (~is_edited=true, settings: Settings.Model.t, statics_mode, cell) =>
@@ -457,37 +469,54 @@ let resume_during_debounce = (on: Settings.Model.t, action) => {
       cell,
     );
   let off = update(action, on);
+  let original = source("1");
   let cell =
-    CellEditor.Model.mk(source("1"))
+    CellEditor.Model.mk(original)
     |> calculate(on, Force)
     |> calculate(off, Force);
-  let edited = source("2");
-  let cell = {
-    ...cell,
-    editor: {
-      ...cell.editor,
-      editor: edited,
-    },
-  };
-  let _ =
-    cell
-    |> calculate(off, Defer)
-    |> calculate(~is_edited=false, update(action, off), Normal);
+  let back = update(action, off);
+  let current =
+    if (edit) {
+      /* An ordinary calculation resumes with a source edit pending. */
+      let edited = source("2");
+      let cell = {
+        ...cell,
+        editor: {
+          ...cell.editor,
+          editor: edited,
+        },
+      };
+      let _ =
+        cell
+        |> calculate(off, Defer)
+        |> calculate(~is_edited=false, back, Normal);
+      edited;
+    } else {
+      /* The off refresh finished. The setting click itself is deferred. */
+      let _ = calculate(back, Defer, cell);
+      original;
+    };
   let fresh =
     Haz3lcore.CachedStatics.init(
       ~settings=on.core,
       ~stitch=Fn.id,
       ~is_dynamic_term=false,
       ~root=Exp,
-      edited.state.zipper,
+      current.state.zipper,
     );
   switch (requests^) {
   | [resumed, initial] =>
     let equal = Language.Exp.fast_equal_with_annotations;
-    check(bool, "source changed", false, equal(initial, fresh.elaborated));
     check(
       bool,
-      "first request is the edit",
+      "fresh program is not the placeholder",
+      false,
+      equal(Haz3lcore.CachedStatics.empty.elaborated, fresh.elaborated),
+    );
+    check(bool, "source unchanged", !edit, equal(initial, fresh.elaborated));
+    check(
+      bool,
+      "first request uses the current program",
       true,
       equal(fresh.elaborated, resumed),
     );
@@ -555,18 +584,20 @@ let tests = (
       `Quick,
       all_choices,
     ),
-    test_case(
-      "CellEditor: resume during debounce",
-      `Quick,
-      () => {
-        resume_during_debounce(Settings.Model.init, Statics);
-        resume_during_debounce(Settings.Model.init, Dynamics);
-        resume_during_debounce(
-          update(Elaborate, Settings.Model.init),
-          Dynamics,
-        );
-      },
-    ),
+    test_case("CellEditor: resume during debounce", `Quick, () => {
+      List.iter(
+        [false, true],
+        ~f=edit => {
+          resume_during_debounce(~edit, Settings.Model.init, Statics);
+          resume_during_debounce(~edit, Settings.Model.init, Dynamics);
+          resume_during_debounce(
+            ~edit,
+            update(Elaborate, Settings.Model.init),
+            Dynamics,
+          );
+        },
+      )
+    }),
     test_case(
       "Update.update: Types off and on keeps Evaluation on",
       `Quick,
@@ -600,7 +631,10 @@ let tests = (
     test_case(
       "CachedStatics.with_targets: Probe all targets follow Evaluation",
       `Quick,
-      probe_all_targets_follow_evaluation,
+      () => {
+        probe_all_targets_follow_evaluation("let a = 1 in a + 1", 0);
+        probe_all_targets_follow_evaluation("let a = 1 in ^^probe(a + 1)", 1);
+      },
     ),
     test_case(
       "Missing prerequisites across Semantics and Developer rows",
