@@ -974,6 +974,8 @@ module View = {
                 fun
                 | Perform(Paste(text)) =>
                   stack_action(PasteClipboard(text))
+                /* Only Paste carries raw clipboard text to prepare at the live caret.
+                   Every other key already carries its complete editor action. */
                 | a => stack_action(Here(a)),
               ~result_kind=last ? `EvalResults : `TestSigilsOnly,
               {
