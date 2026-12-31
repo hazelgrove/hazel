@@ -3,9 +3,34 @@ open OutlineHarness;
 module F = Test_RoundtripFuzz;
 module P = Program;
 
+/* Every enclosing form whose one child holds module items is a zoom
+   destination. Its cut and inverse keep the exact path and caret. */
+let enclosing = (seen, z: Zipper.t) =>
+  List.iter(
+    z.relatives.ancestors,
+    ~f=((a: Ancestor.t, _)) => {
+      let tile = Ancestor.zip([], a);
+      let members =
+        Tile.is_complete(tile)
+        && List.equal(Sort.equal, Tile.mold(tile).in_, [Sort.Mod]);
+      switch (P.within(a.id, z)) {
+      | Some((inner, put)) when members && Poly.equal(put(inner), z) =>
+        Option.iter(seen, ~f=QuickAndSlow.reach)
+      | None when !members => ()
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "wrong enclosing path at %s in %s",
+          Id.str8(a.id),
+          text(Zipper.zip(z)),
+        )
+      };
+    },
+  );
+
 /* No extra piece is necessary to recover a whole zipper, including its
    selections, probes and partial tokens. Every piece is owned once. */
-let roundtrip = (z: Zipper.t, p) => {
+let roundtrip = (~paths=?, z: Zipper.t, p) => {
+  enclosing(paths, z);
   let keep = (id, pieces) => {
     let c = P.active(p);
     if (Id.equal(c.id, id)
@@ -275,6 +300,7 @@ let neighbours = (p, cell: P.cell, a: Action.t, result, aim) => {
 /* The two independent runs share the program before each key. Compare
    the edit site exactly and the outcome before taking the next step. */
 let edits = (~root) => {
+  let paths = QuickAndSlow.aim(~minimum=1, "enclosing module paths");
   let compared = QuickAndSlow.aim(~minimum=100, "accepted keys");
   let refusals = QuickAndSlow.aim("refused by the whole editor");
   let local = QuickAndSlow.aim(~minimum=5, "text edits with neighbours");
@@ -282,12 +308,12 @@ let edits = (~root) => {
     ~quick=2,
     ~count=100,
     ~slow_cases=EditorPrograms.edits(~root, `Slow),
-    ~aims=[compared, refusals, local],
+    ~aims=[compared, refusals, local, paths],
     "dividing keeps the whole edit and selection at " ++ Sort.show(root),
     EditorPrograms.edits(~root, `Quick),
     ((source, left, actions)) => {
       let rec step = (z, p, actions) => {
-        roundtrip(z, p);
+        roundtrip(~paths, z, p);
         switch (actions) {
         | [] => true
         | [a, ...rest] =>
