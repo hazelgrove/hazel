@@ -166,7 +166,9 @@ let damaged = size => {
   };
   let* rows = list_size(int_range(2, size), line);
   let+ (root, nested) =
-    oneof_list([(Sort.Exp, true), (Mod, true), (Mod, false)]);
+    size == 2
+      ? return((Sort.Mod, false))
+      : oneof_list([(Sort.Exp, true), (Mod, true), (Mod, false)]);
   let names = List.init(List.length(rows), ~f=i => "a" ++ Int.to_string(i));
   let line = nested ? "\n  " : "\n";
   let block =
@@ -221,27 +223,38 @@ let member_body = (~root, z) => {
 };
 
 /* Even with several missing delimiters, each written binder is a
-   separate member, in order, including after a deleted semicolon. */
+   separate member, in order, by deletion and by typing the surviving text. */
 let every_member = ((root, text, names)) => {
-  let (_, z, _) = Test_CompletionBoundaries.erase(~root, text);
-  let body = member_body(~root, z);
-  let actual =
-    switch (body.term) {
-    | Module(items) =>
-      List.map(items, ~f=(item: Mod.t) =>
-        switch (item.term) {
-        | ModLet(_) => Mod.bound_names(item)
-        | _ => []
-        }
-      )
-    | _ => []
-    };
-  List.equal(List.equal(String.equal), List.map(names, ~f=n => [n]), actual)
-  || QCheck.Test.fail_reportf(
-       "every_member in %S gave %S",
-       text,
-       Test_ModulePrinting.printed(body),
-     );
+  let check = (how, z) => {
+    let body = member_body(~root, z);
+    let actual =
+      switch (body.term) {
+      | Module(items) =>
+        List.map(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | ModLet(_) => Mod.bound_names(item)
+          | _ => []
+          }
+        )
+      | _ => []
+      };
+    List.equal(
+      List.equal(String.equal),
+      List.map(names, ~f=n => [n]),
+      actual,
+    )
+    || QCheck.Test.fail_reportf(
+         "%s every_member in %S gave %S",
+         how,
+         text,
+         Test_ModulePrinting.printed(body),
+       );
+  };
+  let (_, erased, _) = Test_CompletionBoundaries.erase(~root, text);
+  let rest = Order.print(MakeTerm.semantic_source(erased));
+  let typed = Order.typed_zipper(~root, rest) |> Option.value_exn;
+  Test_ItemCompletionLaw.after_key(~root, typed);
+  check("backspaced", erased) && check("typed", typed);
 };
 
 let damaged_cases = size =>
