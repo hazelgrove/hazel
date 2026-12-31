@@ -1162,9 +1162,16 @@ module Law = {
     );
 };
 
-/* The law for conversations, which renaming can lose: after a save, the store
-   has all of each one that the page holds. */
+/* After each save, the scratch deck and its conversations agree with the page. */
 module ConversationLaw = {
+  module Share = Test_ExportAll;
+  module Persist = ScratchMode.Persist;
+
+  let imported_link =
+    QuickAndSlow.aim(~minimum=10, "imports with a link in the address");
+  let deleted_chat =
+    QuickAndSlow.aim(~minimum=10, "deletions with another chat left");
+
   [@deriving show({ with_path: false })]
   type step =
     | Type(string)
@@ -1189,14 +1196,14 @@ module ConversationLaw = {
     | Redo;
 
   /* Reuse names so links, renames and undo compete for the same keys. */
-  let steps = {
+  let gen_step = {
     open QCheck.Gen;
     let name =
       oneof_list(["Mine", "Scratchpad 1", "Scratchpad 1:agent", "_meta"]);
     let text =
       oneof_weighted([
         (4, int_bound(9) >|= Int.to_string),
-        (1, Test_ExportAll.programs.gen),
+        (1, Share.programs.gen),
       ]);
     let link = map2((n, t) => OpenLink(n, t), name, text);
     let step =
@@ -1222,6 +1229,14 @@ module ConversationLaw = {
         (1, return(Add)),
         (1, map(i => GoTo(i), int_bound(1))),
       ]);
+    (step, link);
+  };
+
+  /* Put the four short sessions from #3732 among arbitrary preceding and
+     following steps. Shrinking can drop any of the steps. */
+  let steps = {
+    open QCheck.Gen;
+    let (step, link) = gen_step;
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
@@ -1265,9 +1280,6 @@ module ConversationLaw = {
     );
   };
 
-  module Share = Test_ExportAll;
-  module Persist = ScratchMode.Persist;
-
   let current = m => Share.current(scratchpads(m));
   let icons = (m: History.Model.t) =>
     m.current.globals.settings.secondary_icons;
@@ -1282,7 +1294,38 @@ module ConversationLaw = {
     | Drv(_) => fail("expected a code slide")
     };
 
-  /* A saved deck keeps the slide order, current index, programs and conversations. */
+  let hydrate = (pad: ScratchMode.Scratchpad.t) =>
+    pad.dormant
+      ? Persist.load_scratchpad(
+          ~settings=Share.settings,
+          "scratch",
+          pad.name,
+        )
+      : pad;
+
+  /* Read dormant slides before import can overwrite their keys. */
+  let snapshot = m => {
+    let deck = scratchpads(m);
+    {
+      ...deck,
+      scratchpads: List.map(deck.scratchpads, ~f=hydrate),
+    };
+  };
+
+  /* A saved slide has the same text and every chat, including the current one. */
+  let same_slide = (before: ScratchMode.Scratchpad.t, after) => {
+    let (text, chats) = contents(before);
+    let (restored, saved) = contents(hydrate(after));
+    check(string, "saved text of " ++ before.name, text, restored);
+    check(
+      bool,
+      "saved chats of " ++ before.name,
+      true,
+      Sexplib.Sexp.equal(chats, saved),
+    );
+  };
+
+  /* The names keep their order. Only a link may open a different slide. */
   let same_slides =
       (
         ~current=true,
@@ -1295,27 +1338,13 @@ module ConversationLaw = {
       check(int, "saved index", expected.current, actual.current);
     };
     List.iter2_exn(
-      expected.scratchpads, actual.scratchpads, ~f=(before, after) =>
-      if (!before.dormant) {
-        let after =
-          after.dormant
-            ? Persist.load_scratchpad(
-                ~settings=Share.settings,
-                "scratch",
-                after.name,
-              )
-            : after;
-        let (text, chats) = contents(before);
-        let (restored, saved) = contents(after);
-        check(string, "saved text of " ++ before.name, text, restored);
-        check(
-          bool,
-          "saved chats of " ++ before.name,
-          true,
-          Sexplib.Sexp.equal(chats, saved),
-        );
-      }
-    );
+      expected.scratchpads, actual.scratchpads, ~f=(before, after)
+      /* A placeholder has no independent text to compare with the store. */
+      =>
+        if (!before.dormant) {
+          same_slide(before, after);
+        }
+      );
   };
 
   /* Saving also keeps the setting last seen on the page. */
@@ -1379,6 +1408,12 @@ module ConversationLaw = {
       Law.slide_text(current(m)),
     );
     let n = List.length(before.scratchpads);
+    check(
+      bool,
+      "at most the linked slide added",
+      true,
+      List.length(deck.scratchpads) <= n + 1,
+    );
     same_slides(
       ~current=false,
       before,
@@ -1390,8 +1425,9 @@ module ConversationLaw = {
   };
 
   let open_link = (m, pad) => {
+    let before = snapshot(m);
     let loaded = Share.with_share(pad, History.Model.load);
-    opened(scratchpads(m), pad, loaded);
+    opened(before, pad, loaded);
     loaded;
   };
 
@@ -1413,46 +1449,40 @@ module ConversationLaw = {
     check(bool, "imported icons", setting, icons(restored));
     switch (link) {
     | None => same_slides(deck, scratchpads(restored))
-    | Some(pad) => opened(deck, pad, restored)
+    | Some(pad) =>
+      opened(deck, pad, restored);
+      QuickAndSlow.reach(imported_link);
     };
     restored;
   };
 
-  let take = (m: History.Model.t, step) =>
-    switch (step) {
-    | Say => say(m)
-    | Rename(name) => renaming(m, name)
-    | Add => run(m, Editors(Scratch(AddSlide)))
-    | GoTo(i) => run(m, slide(i % List.length(scratchpads(m).scratchpads)))
-    | Undo => List.is_empty(m.undo_stack) ? m : run(m, undo)
-    | Redo => List.is_empty(m.redo_stack) ? m : run(m, redo)
-    | Type(s) => run(m, Test_Undo.insert(s))
-    | Erase =>
-      /* At the start of the line the editor may decline this key. */
-      Test_EditSequence.step(ref(""), m, Edit(Destruct(Line(Left))))
-    | Delete => remove_slide(m)
-    | Reset => run(m, Editors(Scratch(ResetCurrent)))
-    | Toggle => run(m, Globals(Set(SecondaryIcons)))
-    | ImportSlide(text) => import_slide(m, text)
-    | NewChat => chat(m, NewChat("", ""))
-    | DeleteChat =>
-      let chats = conversation(m).chat_system;
-      List.length(Haz3lcore.Id.Map.to_alist(chats.chat_map)) < 2
-        ? m : chat(m, DeleteChat(chats.current));
-    | Reload
-    | BadLink =>
-      let restored =
-        Poly.equal(step, BadLink)
-          ? Share.with_query("name=Bad&share=100%25", History.Model.load)
-          : History.Model.load();
-      same_slides(scratchpads(m), scratchpads(restored));
-      restored;
-    | OpenLink(_)
-    | OwnLink
-    | Export
-    | Import => fail("handled by session")
-    };
+  let chat_count = m =>
+    List.length(
+      Haz3lcore.Id.Map.to_alist(conversation(m).chat_system.chat_map),
+    );
 
+  /* Delete the selected chat only when another can take its place. */
+  let delete_chat = m => {
+    let n = chat_count(m);
+    if (n < 2) {
+      m;
+    } else {
+      let next = chat(m, DeleteChat(conversation(m).chat_system.current));
+      check(int, "one chat removed", n - 1, chat_count(next));
+      QuickAndSlow.reach(deleted_chat);
+      next;
+    };
+  };
+
+  let reload = (m, load) => {
+    let before = snapshot(m);
+    let restored = load();
+    same_slides(before, scratchpads(restored));
+    check(bool, "reloaded icons", icons(m), icons(restored));
+    restored;
+  };
+
+  /* The file survives a page load. Opening a new address replaces the link. */
   let session = template => {
     let file = ref(None);
     let link = ref(None);
@@ -1460,20 +1490,43 @@ module ConversationLaw = {
       link := Some(pad);
       open_link(m, pad);
     };
+    let take = (m: History.Model.t, step) =>
+      switch (step) {
+      | Say => say(m)
+      | Rename(name) => renaming(m, name)
+      | Add => run(m, Editors(Scratch(AddSlide)))
+      | GoTo(i) =>
+        run(m, slide(i % List.length(scratchpads(m).scratchpads)))
+      | Undo => List.is_empty(m.undo_stack) ? m : run(m, undo)
+      | Redo => List.is_empty(m.redo_stack) ? m : run(m, redo)
+      | Type(s) => run(m, Test_Undo.insert(s))
+      | Erase =>
+        /* At the start of the line the editor may decline this key. */
+        Test_EditSequence.step(ref(""), m, Edit(Destruct(Line(Left))))
+      | Delete => remove_slide(m)
+      | Reset => run(m, Editors(Scratch(ResetCurrent)))
+      | Toggle => run(m, Globals(Set(SecondaryIcons)))
+      | ImportSlide(text) => import_slide(m, text)
+      | NewChat => chat(m, NewChat("", ""))
+      | DeleteChat => delete_chat(m)
+      | Reload =>
+        link := None;
+        reload(m, History.Model.load);
+      | BadLink =>
+        link := None;
+        reload(m, () =>
+          Share.with_query("name=Bad&share=100%25", History.Model.load)
+        );
+      | OpenLink(name, text) => follow(m, Share.selected_pad(~name, text))
+      | OwnLink => follow(m, current(m))
+      | Export =>
+        file := Some((archive(template), snapshot(m), icons(m)));
+        m;
+      | Import =>
+        Option.value_map(file^, ~default=m, ~f=f => restore(m, f, link^))
+      };
     (m, step) => {
-      let m =
-        switch (step) {
-        | OpenLink(name, text) => follow(m, Share.selected_pad(~name, text))
-        | OwnLink => follow(m, current(m))
-        | Export =>
-          file := Some((archive(template), scratchpads(m), icons(m)));
-          m;
-        | Import =>
-          Option.value_map(file^, ~default=m, ~f=f => restore(m, f, link^))
-        | step =>
-          link := None;
-          take(m, step);
-        };
+      let m = take(m, step);
       Page.Store.save(m.current);
       saved(m);
       m;
@@ -1498,6 +1551,7 @@ module ConversationLaw = {
     QuickAndSlow.law(
       ~quick=2,
       ~count=300,
+      ~aims=[imported_link, deleted_chat],
       "saving keeps the slides and conversations through edits, links and imports",
       steps,
       holds,
