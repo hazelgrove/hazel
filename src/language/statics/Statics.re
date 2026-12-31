@@ -8374,15 +8374,33 @@ and resolved_utyp_to_info_map_once =
           ),
         m,
       );
-    | (ProjectionExpected, Error(bad)) when !phys_equal(bad, utyp) =>
-      let (_, m) = invalid(bad, m);
-      add_with_status(
-        ~co_ctx=CoCtx.empty,
-        ~ty=Typ.temp(Unknown(Internal)),
-        ~marks=[],
-        ~message=None,
-        m,
+    | (ProjectionExpected, Error(bad)) =>
+      /* Without a path expression the expression checker never visits
+         the tokens. Their spelling errors still belong to their own ids,
+         even beside a non-path argument as in `_(_).T`. */
+      let checked = ref(m);
+      TypWalk.each(
+        t =>
+          switch (t.term) {
+          | Unknown(Hole(Invalid(_))) => checked := snd(go(t, checked^))
+          /* Only the reader's invalid tokens have a context-free error. */
+          | _ => ()
+          },
+        utyp,
       );
+      let (info, m) = invalid(bad, checked^);
+      if (phys_equal(bad, utyp)) {
+        (info, m);
+      } else {
+        add_with_status(
+          ~co_ctx=CoCtx.empty,
+          ~ty=Typ.temp(Unknown(Internal)),
+          ~marks=[],
+          ~message=None,
+          m,
+        );
+      };
+    /* A module path alone does not denote a type. */
     | _ => invalid(utyp, m)
     };
   };

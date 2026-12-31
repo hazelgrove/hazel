@@ -609,7 +609,36 @@ let theorem_name_marks = {
   );
 };
 
+/* In `_(_).T` the first underscore is an invalid name. The second
+   defers an argument, which cannot stand for a stable path. */
+let broken_call =
+  Alcotest.test_case(
+    "A broken call marks both underscores",
+    `Quick,
+    () => {
+      let path = parse_typ("_(_).T");
+      let marks = marks_of_type(path);
+      let expect = (place, t, error) =>
+        Alcotest.(check(list(string)))(
+          place,
+          [Mark.show(error)],
+          List.map(marks_at(marks, Typ.rep_id(t)), ~f=Mark.show),
+        );
+      switch (path.term) {
+      | Path(Select({ term: TypParamAp(f, x), _ }, _, _)) =>
+        expect("function", f, BadToken("_"));
+        expect("argument", x, TypWantPath);
+      /* The example must exercise a call in a type path. */
+      | _ => Alcotest.fail("expected a selection from a call")
+      };
+    },
+  );
+
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks @ theorem_name_marks,
+  [broken_call]
+  @ type_marks
+  @ token_marks
+  @ signature_name_marks
+  @ theorem_name_marks,
 );
