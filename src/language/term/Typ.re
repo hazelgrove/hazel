@@ -684,7 +684,9 @@ let mentioned_vars = TypWalk.mentioned_vars;
 let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   switch (names) {
   | [] => ty
-  | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
+  | [_, ..._] =>
+    let rest = IdTagged.called(ty);
+    IdTagged.with_called(List.is_empty(rest) ? names : names @ rest, ty);
   };
 
 let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
@@ -4142,7 +4144,7 @@ let is_call = (c: Definition.closure): bool =>
    looked up, or the head if there is none. */
 let last_call = (ctx: Ctx.t, ty: t): t => {
   let (s, seen) = look(ctx, ty);
-  switch (List.filter(List.rev(seen.calls), ~f=is_call)) {
+  switch (List.filter(List.rev(seen.after_aliases), ~f=is_call)) {
   /* The definition of a member, which the path calls. */
   | [
       { part: { form: Rec(_), _ }, _ },
@@ -4204,11 +4206,12 @@ let named_by_path = (ctx, ty): list((t, list(IdTagged.IdTag.called))) => {
       | _ => go(rest)
       }
     | [{ part: { form: Apply(fn, _), _ }, env, _ }, ...rest] =>
-      go(Definition.look(s, Definition.value(s, fn, env)).calls) @ go(rest)
+      let fn = Definition.look(s, Definition.value(s, fn, env));
+      go(fn.after_aliases) @ go(rest);
     | [_, ...rest] => go(rest)
     | [] => []
     };
-  go(seen.calls);
+  go(seen.after_aliases);
 };
 /* The head, with the names that these have. */
 let head_by_path = (ctx, ty): t => {
@@ -4524,9 +4527,15 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
         let head = head(ctx, ty);
         visit_in_steps(forms.made, head, () => parts(forms, ctx, head));
       };
-    let.trampoline names =
-      concat_in_steps(called(forms, ctx, s), seen.calls);
-    return(also_called(IdTagged.called(ty) @ names, made));
+    /* Inside a recursive definition [called] also checks which names
+       belong to the definition itself. */
+    let (aliases, calls) =
+      List.is_empty(forms.own)
+        ? (seen.aliases, seen.after_aliases) : ([], seen.calls);
+    let.trampoline names = concat_in_steps(called(forms, ctx, s), calls);
+    return(
+      also_called(IdTagged.called(ty) @ aliases, also_called(names, made)),
+    );
   }
   /* The names of what was reduced, at the arguments that they are given there. A
      type function has those of all that it stands for: `C(Int)` is also `A(Int)`

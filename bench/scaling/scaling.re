@@ -152,8 +152,6 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it. */
-    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -182,6 +180,7 @@ let known: list(exception_) = {
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
+  "long type chain",
   "nested type holes",
   "doubled entries",
   "doubled entries, of a hole",

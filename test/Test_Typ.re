@@ -4105,9 +4105,12 @@ let normalize_tests = (
             ],
           );
         let (ctx, c) = bind(ctx, "C", [member("W", b("V"))]);
-        let names = ty =>
-          Typ.names_of(Typ.normalize(ctx, ty))
-          |> List.map(~f=(n: IdTagged.IdTag.called) => n.name);
+        let names = (~scope=ctx, ty) =>
+          Typ.names_of(Typ.normalize(scope, ty))
+          |> List.map(~f=(n: IdTagged.IdTag.called) => {
+               check(Alcotest.list(typ), "no type arguments", [], n.args);
+               n.name;
+             });
         check(
           Alcotest.list(typ),
           "outside",
@@ -4119,6 +4122,28 @@ let normalize_tests = (
           "through a sibling",
           [c("W"), b("V"), b("U"), a("T")],
           names(c("W")),
+        );
+        /* Read the same chain in two scopes. Both the aliases and the
+           path they lead to must be present, outermost first. */
+        let x = var("X");
+        let y = var("Y");
+        let through = target => {
+          let scope =
+            Ctx.extend_alias(ctx, TyVar.of_written("X"), Id.mk(), target)
+            |> Ctx.extend_alias(_, TyVar.of_written("Y"), Id.mk(), x);
+          names(~scope, y);
+        };
+        check(
+          Alcotest.list(typ),
+          "through aliases of a sibling",
+          [y, x, b("V"), b("U"), a("T")],
+          through(b("V")),
+        );
+        check(
+          Alcotest.list(typ),
+          "through aliases of the original",
+          [y, x, a("T")],
+          through(a("T")),
         );
       },
     ),
