@@ -6075,7 +6075,43 @@ and uexp_to_info_map_core =
         cls: Exp(ModuleExp),
       };
       (info, expanded_elab, add_info(ids, InfoExp(info), m));
-    | _ => Trampoline.return(immediate())
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => Trampoline.return(immediate())
     };
 
   /* An expression whose type is not known, cast to ana, which then is the type
