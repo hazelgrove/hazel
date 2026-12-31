@@ -689,6 +689,7 @@ module View = {
             ),
         editor,
       );
+    let expansion_label = expanded ? "Collapse result" : "Expand result";
     Node.(
       div(
         ~attrs=[
@@ -702,12 +703,18 @@ module View = {
           locked
             ? []
             : [
-              Widgets.toggle(
-                ~tooltip=expanded ? "Collapse result" : "Expand result",
-                "↕",
-                expanded,
-                _ =>
-                inject(ToggleExpanded)
+              Node.button(
+                ~attrs=[
+                  Attr.create("type", "button"),
+                  Attr.classes(
+                    ["toggle-switch"] @ (expanded ? ["active"] : []),
+                  ),
+                  Attr.title(expansion_label),
+                  Attr.create("aria-label", expansion_label),
+                  Attr.create("aria-expanded", string_of_bool(expanded)),
+                  Attr.on_click_js_of_ocaml(_ => inject(ToggleExpanded)),
+                ],
+                [WebUtil.span_c("toggle-knob", [text("↕")])],
               ),
               Widgets.toggle(~tooltip="Show Stepper", "s", false, _ =>
                 inject(ToggleStepper)
