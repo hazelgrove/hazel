@@ -125,7 +125,7 @@ let assertions = (slide, statics: CachedStatics.t) => {
   );
 };
 
-let errors_of = (~slide, ~run, src: string): list(error) => {
+let errors_of = (~slide, src: string): list(error) => {
   /* as the slide registries and the scratch editor load it */
   let editor =
     PersistentZipper.of_slide_text(src)
@@ -139,9 +139,7 @@ let errors_of = (~slide, ~run, src: string): list(error) => {
       ~root=Exp,
       editor.state.zipper,
     );
-  if (run) {
-    assertions(slide, statics);
-  };
+  assertions(slide, statics);
   let collection =
     ProblemCollection.make(
       ~display_warnings=true,
@@ -258,7 +256,7 @@ let bad_bindings = (slide, lines, errors) => {
 };
 
 /* What is wrong with a slide that should be as `meant` says, if anything */
-let complaint = (~run, ~meant: meant, src: string): option(string) => {
+let complaint = (~meant: meant, src: string): option(string) => {
   let lines = String.split_lines(src) |> Array.of_list;
   let part_line =
     Option.map(meant.part, ~f=part =>
@@ -269,7 +267,7 @@ let complaint = (~run, ~meant: meant, src: string): option(string) => {
       | None => failf("%s: no line `%s`", meant.slide, part)
       }
     );
-  let errors = errors_of(~slide=meant.slide, ~run, src);
+  let errors = errors_of(~slide=meant.slide, src);
   bad_bindings(meant.slide, lines, errors);
   let range = table_error_range(meant.slide, lines);
   let (outside, inside) =
@@ -325,7 +323,7 @@ let complaint = (~run, ~meant: meant, src: string): option(string) => {
   };
 };
 
-/* The slides whose path begins with `only`, or all */
+/* One named file in the quick run, every file in the full run. */
 let docs_have_the_errors_meant = (~only=?, ()) => {
   /* from the repository's root, or from _build/default/test under dune */
   let root = SlideChecks.programs("docs");
@@ -341,11 +339,10 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
       List.mem(slides, m.slide, ~equal=String.equal) ? None : Some(m.slide)
     ),
   );
+  let selected = Option.value_map(only, ~default=slides, ~f=file => [file]);
   let complaints =
     List.filter_map(
-      List.filter(slides, ~f=slide =>
-        Option.for_all(only, ~f=prefix => String.is_prefix(slide, ~prefix))
-      ),
+      selected,
       ~f=slide => {
         let meant =
           List.find(meant, ~f=m => String.equal(m.slide, slide))
@@ -357,7 +354,6 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
                },
              );
         complaint(
-          ~run=Option.is_none(only),
           ~meant,
           In_channel.read_all(Filename.concat(root, slide)),
         );
@@ -371,11 +367,13 @@ let docs_have_the_errors_meant = (~only=?, ()) => {
 let tests = (
   "SlideErrors",
   [
-    /* One slide with a part for its errors: the folder takes over a second. */
+    /* A short pair with both an intentional error and a passing test. */
     test_case(
-      "the reference slide of tuples has the errors meant",
+      "only the incorrect color filter has an error",
       `Quick,
-      docs_have_the_errors_meant(~only="reference/tuples"),
+      docs_have_the_errors_meant(
+        ~only="b2t2/errors-using-tables-favoritecolor.hz",
+      ),
     ),
     test_case(
       "the documentation runs its tests and has the errors meant",
