@@ -880,6 +880,9 @@ module View = {
       Ui_effect.Many([
         inject(MapEditor(edit)),
         signal(MakeActive(InCell(select, MainEditor))),
+        /* The button leaves keyboard focus on the page. The selected
+           editor may only exist after the edit renders. */
+        Ui_effect.of_sync_fun(FocusEffect.schedule_cell, ()),
       ]);
 
     let add_premise_btn_view = (~pos: DerivationExercise.pos, ~index: int) =>

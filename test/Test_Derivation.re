@@ -1550,6 +1550,23 @@ let click_in_view = (eds, ~button) => {
   let (nodes, actions) = premise_view(eds);
   let button = button(nodes);
   H.User_actions.click_on(button);
+  /* The newly selected editor becomes available after the click. */
+  module Js = Js_of_ocaml.Js;
+  let focused = ref(false);
+  let editor =
+    Js.Unsafe.obj([|
+      ("focus", Js.Unsafe.inject(Js.wrap_callback(_ => focused := true))),
+    |]);
+  let lookup = id =>
+    Js.to_string(id) == "active-code-editor"
+      ? Js.Opt.return(editor) : Js.null;
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(lookup)))],
+    () =>
+    ignore(FocusEffect.execute(): bool)
+  );
+  check(bool, "focus the active editor after render", true, focused^);
   switch (List.rev(actions^)) {
   | [
       `Edit(MapEditor(edit)),
