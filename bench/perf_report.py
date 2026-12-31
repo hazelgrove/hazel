@@ -115,18 +115,24 @@ def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIE
         if "blocks" not in data and side == "base":
             return {"status": "unsupported"}
         counts, errors = data.get("blocks"), data.get("skipped", {})
-        # A base measured with its own harness may predate this family.
-        if side == "base" and counts == {} and errors == {}:
-            continue
         if (not isinstance(counts, dict) or not isinstance(errors, dict)
-                or not (counts or errors) or not all(
+                or not all(
                     type(n) in (int, float) and 0 < n < 2**53 and n == int(n)
                     for n in counts.values())):
             return {"status": "failed", "failure": {
                 "kind": "invalid", "last_line": f"{family}: missing or invalid block counts"}}
+        # Either harness may predate this family. Keep the other measurements.
+        if not counts and not errors:
+            continue
         skipped.update(errors)
         blocks.update({name: int(n) for name, n in counts.items()})
         heap.update(data.get("heap", {}))
+    if not blocks:
+        reason = f"{', '.join(families)}: missing or invalid block counts"
+        if skipped:
+            name = next(iter(skipped))
+            reason += f" ({name}: {skipped[name]})"
+        return {"status": "failed", "failure": {"kind": "invalid", "last_line": reason}}
     return {"status": "ok", "blocks": blocks, "heap": heap, "skipped": skipped}
 
 

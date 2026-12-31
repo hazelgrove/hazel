@@ -293,7 +293,8 @@ class BlockFailure(unittest.TestCase):
         for case, data, base, head in (
                 ("counts", {"blocks": {"x": 50.0}}, "ok", "ok"),
                 ("no counter", {"results": {"x": 1.5}}, "unsupported", "failed"),
-                ("none", {"blocks": {}}, "ok", "failed"),
+                ("none", {"blocks": {}}, "failed", "failed"),
+                ("all skipped", {"blocks": {}, "skipped": {"f": "Failure"}}, "failed", "failed"),
                 ("boolean", {"blocks": {"x": True}}, "failed", "failed"),
                 ("missing on skip", {"skipped": {"x": "Failure"}}, "unsupported", "failed"),
                 *((n, {"blocks": {"x": n}}, "failed", "failed")
@@ -309,22 +310,24 @@ class BlockFailure(unittest.TestCase):
                         self.assertEqual(run["failure"]["kind"], "invalid")
                         self.assertIn("f: ", run["failure"]["last_line"])
 
-    def test_new_family_leaves_the_others_comparable(self):
-        absent = {"blocks": {}}
+    def test_absent_family_leaves_the_others_comparable(self):
+        absent = {"blocks": {}, "skipped": {}}
         added = {"blocks": {"type-name/read": 20}}
         old = {"blocks": {"let100/read": 100}}
         changed = {"blocks": {"let100/read": 120}}
-        with mock.patch.object(pr, "run_json", side_effect=[
-                (d, None) for d in (absent, old, added, changed)]):
-            base, head = pr.work_sides({"base": "a", "head": "b"}, lambda side:
-                pr.measure_blocks("a.js", "scratch", side, 1, families=("type-name", "let100")))
-        self.assertEqual(base["blocks"], old["blocks"])
-        self.assertEqual(head["blocks"], {**added["blocks"], **changed["blocks"]})
-        result = pr.compare_blocks(base, head)
-        self.assertTrue(result["available"])
-        row, = result["passes"]
-        self.assertEqual((row["name"], row["base"], row["head"]), ("let100/read", 100, 120))
-        self.assertTrue(row["significant"])
+        for family in (added, absent):
+            with self.subTest(head=family), mock.patch.object(pr, "run_json", side_effect=[
+                    (d, None) for d in (absent, old, family, changed)]):
+                base, head = pr.work_sides({"base": "a", "head": "b"}, lambda side:
+                    pr.measure_blocks("a.js", "scratch", side, 1, families=("type-name", "let100")))
+                self.assertEqual((base["status"], head["status"]), ("ok", "ok"))
+                self.assertEqual(base["blocks"], old["blocks"])
+                self.assertEqual(head["blocks"], {**family["blocks"], **changed["blocks"]})
+                result = pr.compare_blocks(base, head)
+                self.assertTrue(result["available"])
+                row, = result["passes"]
+                self.assertEqual((row["name"], row["base"], row["head"]), ("let100/read", 100, 120))
+                self.assertTrue(row["significant"])
 
     def test_exception_leaves_other_benchmarks_comparable(self):
         failed = {"blocks": {}, "skipped": {"rich/tydi": "Failure | bad"}}
