@@ -4,7 +4,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { latestVerdicts, planChecks, run } = require('./plan-checks.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { latestVerdicts, planChecks, run, WORKING_BRANCHES, dispatchWorkingBranch } = require('./plan-checks.js');
 // Required here so that the one file Static checks names runs these too.
 require('./choose-runner.test.js');
 require('./report-extended.test.js');
@@ -292,6 +294,8 @@ test('run(): a re-run still looks up the PR for Coverage', async () => {
 for (const { name, eventName, ref, pulls, error, want, asked } of [
   { name: 'dev push', eventName: 'push', ref: 'refs/heads/dev', want: 'true', asked: 0 },
   { name: 'branch with a PR into dev', eventName: 'push', ref: 'refs/heads/a/b', pulls: [{}], want: 'true', asked: 1 },
+  { name: 'dispatched PR into dev', eventName: 'workflow_dispatch', ref: 'refs/heads/finish/a', pulls: [{}], want: 'true', asked: 1 },
+  { name: 'dispatch without a PR into dev', eventName: 'workflow_dispatch', ref: 'refs/heads/finish/a', pulls: [], want: 'false', asked: 1 },
   { name: 'branch without one', eventName: 'push', ref: 'refs/heads/a/b', pulls: [], want: 'false', asked: 1 },
   { name: 'PR lookup fails', eventName: 'push', ref: 'refs/heads/a/b', error: new Error('no'), want: 'true', asked: 1 },
   { name: 'merge queue', eventName: 'merge_group', ref: 'refs/heads/gh-readonly-queue/dev/pr-1', want: 'false', asked: 0 },
@@ -313,7 +317,7 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
       assert.deepEqual(queries[0], {
         owner: 'o',
         repo: 'r',
-        head: 'o:a/b',
+        head: `o:${ref.slice('refs/heads/'.length)}`,
         base: 'dev',
         state: 'open',
         per_page: 1,
@@ -328,6 +332,7 @@ async function onPullRequest({
   changes,
   base = 'dev',
   head = 'o/r',
+  ref = 'topic',
   attempt = '1',
   checkRuns = [],
   contentError,
@@ -350,7 +355,7 @@ async function onPullRequest({
     payload: {
       action,
       changes,
-      pull_request: { base: { ref: base }, head: { sha: 'head1', repo: { full_name: head } } },
+      pull_request: { base: { ref: base }, head: { ref, sha: 'head1', repo: { full_name: head } } },
     },
   };
   const env = { GITHUB_RUN_ATTEMPT: attempt };
@@ -362,6 +367,8 @@ async function onPullRequest({
 for (const { name, input, want } of [
   { name: 'opened', input: {}, want: 'true' },
   { name: 'reopened', input: { action: 'reopened' }, want: 'true' },
+  { name: 'working branch covered by CI', input: { ref: 'finish/a' }, want: 'false' },
+  { name: 'working branch retargeted to dev', input: { ref: 'finish/a', action: 'edited', changes: { base: {} } }, want: 'true' },
   { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'true' },
   { name: 'title or text edited', input: { action: 'edited', changes: { title: {} } }, want: 'false' },
   { name: 'base other than dev', input: { base: 'feature' }, want: 'false' },
@@ -388,4 +395,70 @@ for (const { name, input, want } of [
 test('run(): pull request, an event it ignores asks GitHub nothing', async () => {
   const f = await onPullRequest({ action: 'edited', changes: { body: {} } });
   assert.equal(f.calls.length, 0);
+});
+
+const workflow = (file) => fs.readFileSync(path.join(__dirname, '../workflows', file), 'utf8');
+
+test('only same-repository PR events can start the dispatch job', () => {
+  const yml = workflow('working-branch.yml');
+  assert.match(yml, /^  pull_request:\s+types: \[opened, synchronize, reopened\]$/m);
+  assert.match(yml, /^    if: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name == github\.repository \}\}$/m);
+  assert.doesNotMatch(yml, /secrets|pull_request_target/);
+});
+
+// Every branch ignored on push except the merge queue must get both workflows on a PR.
+for (const file of ['ci.yml', 'deploy.yml']) {
+  test(`${file} accepts dispatch and ignores exactly the queue and working branches`, () => {
+    const yml = workflow(file);
+    assert.match(yml, /^  workflow_dispatch: *$/m);
+    const block = yml.split(/^    branches-ignore:\s*$/m)[1].split(/^  \S/m)[0];
+    const patterns = block.split('\n').map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'))
+      .map((line) => JSON.parse(line.replace(/^- /, '')));
+    assert.deepEqual(patterns, ['gh-readonly-queue/**', ...WORKING_BRANCHES]);
+  });
+}
+
+async function dispatch(ref, repo, calls, failCI = false) {
+  const context = {
+    repo: { owner: 'o', repo: 'r' },
+    ref: 'refs/pull/12/merge',
+    payload: { pull_request: { head: { ref, repo, sha: 'head1' } } },
+  };
+  const actions = {
+    createWorkflowDispatch: async (params) => {
+      calls.push(params);
+      if (failCI && params.workflow_id === 'ci.yml') throw new Error('CI unavailable');
+    },
+  };
+  await dispatchWorkingBranch({ context, github: { rest: { actions } } });
+}
+
+const local = { full_name: 'o/r' };
+for (const ref of ['finish/a/b', 'topic/a.partial-1', 'mm/suggested/a/b', 'tyvars', 'small-merge-2']) {
+  test(`dispatches CI and preview for the PR head ${ref}`, async () => {
+    const calls = [];
+    await dispatch(ref, local, calls);
+    assert.deepEqual(calls, [
+      { owner: 'o', repo: 'r', workflow_id: 'ci.yml', ref },
+      { owner: 'o', repo: 'r', workflow_id: 'deploy.yml', ref },
+    ]);
+  });
+}
+
+test('no dispatch for ordinary branches, queue branches, forks or deleted heads', async () => {
+  const calls = [];
+  for (const ref of ['try/a', 'finish', 'Finish/a', 'x.partial-a/b', 'xpartial-y',
+    'mm/suggested', 'tyvars/a', 'small-merge-a/b', 'gh-readonly-queue/dev/a.partial-1']) {
+    await dispatch(ref, local, calls);
+  }
+  await dispatch('finish/a', { full_name: 'fork/r' }, calls);
+  await dispatch('finish/a', null, calls);
+  assert.deepEqual(calls, []);
+});
+
+test('a rejected CI dispatch fails the job but still tries the preview', async () => {
+  const calls = [];
+  await assert.rejects(dispatch('finish/a', local, calls, true), /CI unavailable/);
+  assert.equal(calls[1].workflow_id, 'deploy.yml');
 });

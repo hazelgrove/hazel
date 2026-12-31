@@ -1,6 +1,6 @@
-// Decides which of checks.yml's jobs and coverage.yml's ci.yml's `Plan checks`
-// job runs on a commit, and whether coverage-pr.yml runs Coverage. Each check runs once per commit: one whose latest verdict on this
-// commit is a pass is reused (reported as skipped) rather than run again.
+// Decides when working-branch.yml starts CI and Deploy, which checks CI runs,
+// and whether coverage-pr.yml runs Coverage. Each check runs once per commit:
+// a pass as the latest verdict on this commit is reused (reported as skipped).
 //
 // The rules, each covered by plan-checks.test.js:
 //
@@ -19,12 +19,13 @@
 // - If the check runs cannot be listed, every wanted check runs.
 //
 // `Full tests` is wanted only when `wantFull` is set (the merge queue and dev),
-// and `Coverage` only when `wantCoverage` is: a push to dev, or to a branch with
+// and `Coverage` only when `wantCoverage` is: CI on dev, or on a branch with
 // an open pull request into dev (assumed if that cannot be looked up).
 //
 // A pull request can be opened after its last push, which then ran without
 // Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
-// base becomes dev; no other check runs then. Coverage runs unless the commit
+// base becomes dev. Working branches get CI on open and reopen, so only need
+// coverage-pr.yml on a change of base. Coverage runs unless the commit
 // has a Coverage run already. Opened within seconds of the push, it may get two:
 // the push's run then finds the pull request too, and one more costs less than
 // waiting for it. Not for forks, whose checks are fork-ci.yml's.
@@ -33,6 +34,33 @@
 // to call coverage.yml.
 
 'use strict';
+
+// Static checks compare these with both push filters. Only * (within one
+// component) and ** (across slashes) are used as wildcards.
+const WORKING_BRANCHES = ['finish/**', '**.partial-*', 'mm/suggested/**', 'tyvars*', 'small-merge-*'];
+
+function isWorkingBranch(ref) {
+  if (!ref || ref.startsWith('gh-readonly-queue/')) return false;
+  return WORKING_BRANCHES.some((pattern) => {
+    const re = pattern.replaceAll('.', '\\.').replace(/\*\*?/g, (s) => s === '**' ? '.*' : '[^/]*');
+    return new RegExp(`^${re}$`).test(ref);
+  });
+}
+
+// Use the branch name, not the PR merge ref: both workflows must run on
+// the branch tip, and Deploy publishes under that name. Try both even if
+// one dispatch fails, then let github-script report the failure.
+async function dispatchWorkingBranch({ github, context }) {
+  const { head } = context.payload.pull_request;
+  const { owner, repo } = context.repo;
+  if (head.repo?.full_name !== `${owner}/${repo}` || !isWorkingBranch(head.ref)) return;
+  const results = await Promise.allSettled(['ci.yml', 'deploy.yml'].map((workflow_id) =>
+    github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id, ref: head.ref })
+  ));
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+}
 
 const COVERAGE = 'checks / Coverage';
 
@@ -102,9 +130,10 @@ function planChecks({ wantFull, wantCoverage, attempt, checkRuns }) {
   return { outputs, log };
 }
 
-// Is this a push to dev, or to a branch with an open pull request into dev?
+// Is CI running on dev, or on a branch with an open pull request into dev?
 async function wantsCoverage({ github, context, core }) {
-  if (context.eventName !== 'push' || !context.ref.startsWith('refs/heads/')) return false;
+  if (!['push', 'workflow_dispatch'].includes(context.eventName)) return false;
+  if (!context.ref.startsWith('refs/heads/')) return false;
   const branch = context.ref.slice('refs/heads/'.length);
   if (branch === 'dev') return true;
   try {
@@ -133,6 +162,9 @@ async function prWantsCoverage({ github, context, core, attempt }) {
   if (!cameIntoDev || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
     return false;
   }
+  // Opening or reopening dispatches CI for a working branch. Retargeting
+  // does not, so coverage-pr.yml still needs to handle that case.
+  if (action !== 'edited' && isWorkingBranch(pr.head.ref)) return false;
   const sha = pr.head.sha;
   // A branch from before coverage.yml cannot run it, and its pushes measure
   // coverage in Fast checks.
@@ -207,4 +239,4 @@ async function run({ github, context, core, env = process.env }) {
   return outputs;
 }
 
-module.exports = { CHECKS, latestVerdicts, planChecks, run };
+module.exports = { CHECKS, latestVerdicts, planChecks, run, WORKING_BRANCHES, dispatchWorkingBranch };

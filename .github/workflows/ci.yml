@@ -1,5 +1,5 @@
-# Checks every branch push (draft PR or not), except to the working branches
-# listed below, and every merge-queue entry. Fork PRs go through fork-ci.yml.
+# Checks branch pushes and every merge-queue entry. Working branches get
+# dispatched by working-branch.yml on a PR. Fork PRs go through fork-ci.yml.
 # The queue reports checks only from `merge_group` runs, so its pushed
 # gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
 # of a PR must report the required checks, or it stalls. A PR opened after its
@@ -10,14 +10,13 @@ on:
   push:
     branches-ignore:
       - "gh-readonly-queue/**"
-      # Working branches: no run, so a pull request whose head is one of these
-      # (in this repository) would never get its required checks. Keep the list
-      # in step with deploy.yml.
+      # Working branches. Static checks compare this list with plan-checks.js.
       - "finish/**"
       - "**.partial-*"
       - "mm/suggested/**"
       - "tyvars*"
       - "small-merge-*"
+  workflow_dispatch:
   merge_group:
 
 concurrency:
@@ -76,7 +75,7 @@ jobs:
   # for some minutes. That is better than ever stopping the wrong one.
   cancel-superseded:
     name: Cancel full tests of older commits
-    if: ${{ github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
+    if: ${{ github.event_name != 'merge_group' && github.ref_type == 'branch' && github.ref != 'refs/heads/dev' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -246,7 +245,7 @@ jobs:
   test-times:
     name: Compare test times
     needs: checks
-    if: ${{ !cancelled() && github.event_name == 'push' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

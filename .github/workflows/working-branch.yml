@@ -1,0 +1,31 @@
+# Working branches never start CI or Deploy on push. A PR starts both on
+# its head instead. This workflow must not report any required check names:
+# GitHub counts even a skipped job as passing.
+name: Working branch PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  dispatch:
+    name: Start CI and preview for working branches
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout the planner
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts/plan-checks.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Dispatch for a working branch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await require('./.github/scripts/plan-checks.js').dispatchWorkingBranch({ github, context });

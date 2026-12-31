@@ -53,6 +53,7 @@ test('only a first push can query or use a self-hosted pool', () => {
     ['push', '1', true],
     ['push', '2', false],
     ['merge_group', '1', false],
+    ['workflow_dispatch', '1', false],
     ['pull_request', '1', false],
   ]) {
     const github = { event_name, run_attempt };
