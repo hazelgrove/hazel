@@ -552,20 +552,24 @@ let rec look = (s, v: value): seen =>
     }
   | Closure({ found: Some(seen), _ }) => seen
   | Closure(c) =>
-    let seen =
-      switch (find(s, c)) {
-      | Done(seen) => seen
-      | Is(v) => after(c, look(s, v))
-      };
-    c.found = Some(seen);
-    seen;
+    switch (find(s, c)) {
+    | Done(seen) => seen
+    | Is(v) => keep(c, after(c, look(s, v)))
+    }
   }
+/* What was found of [c] is kept. */
+and keep = (c, seen) => {
+  c.found = Some(seen);
+  seen;
+}
 and head_of = (s, v) => look(s, v).head
 /* What was found of [c], on the way of which [seen] was. */
 and after = (c, seen) => {
   ...seen,
   calls: [c, ...seen.calls],
 }
+/* What is said of a part that is still looked for, for whoever needs it on its own
+   way, is no answer about it, and is not kept: it lacks the way. */
 and find = (s, { part, _ } as c: closure): outcome =>
   if (part.busy) {
     Done({
@@ -574,10 +578,15 @@ and find = (s, { part, _ } as c: closure): outcome =>
     });
   } else {
     part.busy = true;
-    Exn.protect(
-      ~f=() => through(Head(part), () => reduce(s, c)),
-      ~finally=() => part.busy = false,
-    );
+    let outcome =
+      Exn.protect(
+        ~f=() => through(Head(part), () => reduce(s, c)),
+        ~finally=() => part.busy = false,
+      );
+    switch (outcome) {
+    | Done(seen) => Done(keep(c, seen))
+    | Is(_) => outcome
+    };
   }
 /* What [v] is, found inside of the part that it was put in, or, if it is put
    in from outside, for whoever asked for that part. */
@@ -588,9 +597,7 @@ and inside = (s, env: env, v: value): outcome =>
     switch (v) {
     | Closure({ found: None, _ } as c) =>
       switch (find(s, c)) {
-      | Done(seen) =>
-        c.found = Some(seen);
-        Done(seen);
+      | Done(_) as found => found
       | Is(v) => inside(s, env, v)
       }
     | Closure({ found: Some(_), _ })
@@ -604,9 +611,7 @@ and body_head = (s, env: env, part: Part.t, own): outcome =>
   | (Param(_), v) => inside(s, env, v)
   | (_, Closure({ found: None, _ } as c)) =>
     switch (find(s, c)) {
-    | Done(seen) as found =>
-      c.found = Some(seen);
-      found;
+    | Done(_) as found => found
     | Is(v) => inside(s, env, v)
     }
   | (_, v) => Done(look(s, v))
@@ -1884,6 +1889,18 @@ let at_new =
           then_,
           look(s, value(s, body, [Args(args), ...env])),
         );
+      /* A hole for the parameters: how many come here is not known, so none that
+         comes later is counted, but it can come to itself as any other. */
+      | Abs(None, body, env) =>
+        if (!List.mem(opened, body.id, ~equal=Int.equal)) {
+          let under = look(s, value(s, body, [Args([||]), ...env]));
+          ignore(
+            go(~opened=[body.id, ...opened], n, [], under): (int, head),
+          );
+        } else {
+          on_endless();
+        };
+        (n, head);
       | _ => (n, head)
       }
     };
