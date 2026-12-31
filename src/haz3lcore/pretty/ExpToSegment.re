@@ -4185,6 +4185,15 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       ),
     );
   | DrvQuote(d, sort) =>
+    /* A misplaced sign can be one operand of a larger expression.
+       Its siblings are part of the same source quotation. */
+    let settings =
+      settings.use_literal_lexemes || !Drv.Any.contains_hole(d)
+        ? settings
+        : {
+          ...settings,
+          use_literal_lexemes: true,
+        };
     let+ d = drv_to_pretty(~settings, d, ~sort);
     let form: Form.family =
       switch (sort) {
