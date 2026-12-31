@@ -1020,7 +1020,26 @@ let restore = (~syntax, scope, a: Action.t, was: Zipper.t, changed: Zipper.t) =>
       | Probe(RemoveAll) =>
         ProbePerform.remove_in(~syntax, anchor, layout.segment, view).
           refractors
-      | _ => changed.refractors
+      | Probe(
+          ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_),
+        )
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Introduce
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => changed.refractors
       };
     let z =
       phys_equal(view.relatives, changed.relatives)
