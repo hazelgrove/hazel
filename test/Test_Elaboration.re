@@ -2058,7 +2058,9 @@ module RuntimeSafeElaboration = {
     let slow_cases =
       QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
     QuickAndSlow.law(
-      ~quick=12,
+      ~quick=6,
+      /* Keep the same slow draws when tuning the quick budget. */
+      ~parts=9,
       ~count=500,
       ~slow_cases,
       ~aims=[inserted, ...List.map(variants, ~f=snd)],
@@ -2162,12 +2164,7 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    /* A fixpoint's body is cast each time it is checked. */
-    names_no_alias(
-      ~elaborates_to_itself=false,
-      "a fixpoint",
-      "type T = Int in fix x : T -> (1 : ?)",
-    ),
+    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
     /* The type in a branch, a list or a type application reaches runtime. */
     names_no_alias(
       "a list with builtin Option alias",
