@@ -144,7 +144,12 @@ let clamp_position = (eds, pos: pos) =>
     | Some(idx) => HiddenBugs(idx)
     | None => YourImpl
     }
-  | _ => pos
+  | Prelude
+  | CorrectImpl
+  | YourTestsValidation
+  | YourTestsTesting
+  | YourImpl
+  | HiddenTests => pos
   };
 
 let main_editor_of_state = (~selection: pos, eds) =>
