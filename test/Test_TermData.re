@@ -331,19 +331,72 @@ let incomplete_span = () => {
   );
 };
 
-let damaged_let = () => {
+let damaged_let = (~middle=false, ()) => {
   let editor = editor_of_src("let x = 1 in x");
   let z = Test_Editing.perform(editor.state.zipper, [Select(All)]);
   let id = term_id_of_label(["let", "=", "in"], editor.syntax);
   let measured = editor.syntax.measured;
-  let first = Id.Map.find_exn(measured.tiles, id) |> List.hd_exn;
+  let shards = Id.Map.find_exn(measured.tiles, id);
+  let kept =
+    middle
+      ? List.filter(shards, ~f=((i, _)) => i != 1) : [List.hd_exn(shards)];
   (
     z,
     measured,
     {
       ...measured,
-      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=[first]),
+      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=kept),
     },
+  );
+};
+
+let missing_middle = () => {
+  let (z, measured, partial) = damaged_let(~middle=true, ());
+  let selection = z.selection.content;
+  let piece = List.hd_exn(selection);
+  let hit = measured =>
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured,
+      {
+        row: 0,
+        col: 1,
+      },
+    );
+  check(bool, "intact hit", true, hit(measured));
+  check(bool, "no hit in a hidden tile", false, hit(partial));
+  check(
+    bool,
+    "no selection span",
+    true,
+    Measured.find_p_opt(piece, partial) == None,
+  );
+  check(
+    bool,
+    "no proof overlay",
+    true,
+    Web.MissingStep.View.get_segment_bounds(~measured=partial, selection)
+    == None,
+  );
+  check(
+    int,
+    "no selection backing",
+    0,
+    Web.Highlight.selection_rows(
+      ~measured=partial,
+      ~shape_map=Id.Map.empty,
+      z,
+    )
+    |> List.length,
+  );
+  check_raises(
+    "required lookup reports the missing middle",
+    Failure(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(Haz3lcore.Piece.id(piece)),
+    ),
+    () =>
+    Measured.find_p(piece, partial) |> ignore
   );
 };
 
@@ -531,6 +584,7 @@ let find_p_opt_all_piece_kinds = () => {
 let tests = (
   "TermData",
   [
+    test_case("missing middle shard", `Quick, missing_middle),
     test_case("selection needs whole endpoints", `Quick, selection_bounds),
     test_case("overlay needs whole endpoints", `Quick, overlay_bounds),
     test_case("root_piece finds grout", `Quick, root_piece_finds_grout),

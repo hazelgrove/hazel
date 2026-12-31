@@ -216,9 +216,6 @@ let segment_rows =
       Measured.find_shards_opt(t, measured) |> Option.value(~default=[]);
     let tile_shards =
       shards
-      |> List.filter_map(~f=((i, m)) =>
-           List.mem(t.shards, i, ~equal=Int.equal) ? Some((i, m)) : None
-         )
       |> List.map(~f=((index, m)) => {
            let token = Tile.token(t, index);
            let shard = Tile.shard_of(t, index);
@@ -272,7 +269,6 @@ let segment_rows =
     | Space => true
     | Content
     | Linebreak => false;
-  let physical_row = (((m: Measured.measurement, _), _)) => m.origin.row;
   /* Each row with its items other than the linebreak ending it */
   let rows =
     of_segment(shape_init, segment)
@@ -284,8 +280,9 @@ let segment_rows =
            fun
            | [] => [[]]
            | items =>
-             List.group(items, ~break=(a, b) =>
-               physical_row(a) != physical_row(b)
+             Measured.Shards.split_by_row(
+               ~measurement=(((m, _), _)) => m,
+               items,
              ),
        )
     |> List.map(~f=row =>
@@ -748,8 +745,9 @@ let clip_char_selection =
       boundary(left_inner, List.hd_exn(content), Left),
       boundary(right_inner, List.last_exn(content), Right),
     ) {
-    | (None, _)
-    | (_, None) => []
+    | (None, Some(_))
+    | (Some(_), None)
+    | (None, None) => []
     | (Some((left, left_edge)), Some((right, right_edge))) =>
       let on_left = row => row == left.row && Option.is_some(left_inner);
       let on_right = row => row == right.row && Option.is_some(right_inner);

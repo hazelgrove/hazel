@@ -59,17 +59,10 @@ module Shards = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
-  // elements of returned list are nonempty
-  let rec split_by_row: t => list(t) =
-    fun
-    | [] => []
-    | [hd, ...tl] =>
-      switch (split_by_row(tl)) {
-      | [] => [[hd]]
-      | [row, ...rows] =>
-        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
-          ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
-      };
+  let split_by_row = (~measurement, items) =>
+    List.group(items, ~break=(a, b) =>
+      measurement(a).origin.row != measurement(b).origin.row
+    );
 };
 
 type t = {
@@ -164,7 +157,7 @@ let line_numbers = (map: t): list(option(int)) =>
     }
   );
 
-let find_shards_opt = (t: Tile.t, map): option(Shards.t) =>
+let stored_shards = (t: Tile.t, map): option(Shards.t) =>
   Id.Map.find(map.tiles, t.id);
 let find_w_opt = (w: Secondary.t, map): option(measurement) =>
   Id.Map.find(map.secondary, w.id);
@@ -173,19 +166,30 @@ let find_g_opt = (g: Grout.t, map): option(measurement) =>
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
   Id.Map.find(map.projectors, p.id);
 
-/* Views can skip a missing endpoint. Required lookups still distinguish
-   a broken shard list from an absent tile. */
-let find_t_opt = (~inconsistent, t: Tile.t, map) => {
+/* A tile and its individual shards share an id. Require exactly the
+   indices the piece requests, including those between its ends. */
+let requested_shards = (~inconsistent, t: Tile.t, map) => {
   open OptUtil.Syntax;
-  let* shards = find_shards_opt(t, map);
-  let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
-  switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
-  | (Some(first), Some(last)) =>
-    Some(mk_measurement(first.origin, last.last))
-  | (None, Some(_))
-  | (Some(_), None)
-  | (None, None) => inconsistent(t.id)
+  let* shards = stored_shards(t, map);
+  let find = i => {
+    let+ m = List.Assoc.find(shards, i, ~equal=Int.equal);
+    (i, m);
   };
+  switch (OptUtil.traverse(find, t.shards)) {
+  | Some([_, ..._] as requested) => Some(requested)
+  | Some([])
+  | None => inconsistent(t.id)
+  };
+};
+let find_shards_opt = (t, map) =>
+  requested_shards(~inconsistent=_ => None, t, map);
+let find_t_opt = (~inconsistent, t, map) => {
+  open OptUtil.Syntax;
+  let+ shards = requested_shards(~inconsistent, t, map);
+  mk_measurement(
+    (List.hd_exn(shards) |> snd).origin,
+    (List.last_exn(shards) |> snd).last,
+  );
 };
 let lookup = (~inconsistent, p: Piece.t, map) =>
   Piece.get(
@@ -213,7 +217,7 @@ let found = (name: string, ~msg: string, id: Id.t, m: option('a)): 'a =>
     failwith(name ++ ": " ++ detail ++ "id: " ++ Id.to_string(id));
   };
 let find_shards = (~msg="", t: Tile.t, map): Shards.t =>
-  find_shards_opt(t, map) |> found("find_shards", ~msg, t.id);
+  stored_shards(t, map) |> found("find_shards", ~msg, t.id);
 let find_w = (~msg="", w: Secondary.t, map): measurement =>
   find_w_opt(w, map) |> found("find_w", ~msg, w.id);
 let find_g = (~msg="", g: Grout.t, map): measurement =>

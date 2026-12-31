@@ -21,7 +21,8 @@ module Shards: {
   type shard = (int, measurement);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
-  let split_by_row: t => list(t);
+  let split_by_row:
+    (~measurement: 'a => measurement, list('a)) => list(list('a));
 };
 type t = {
   tiles: Util.Id.Map.t(Shards.t),
@@ -42,7 +43,7 @@ let find_g: (~msg: string=?, Grout.t, t) => measurement;
 let find_shards_opt: (Tile.t, t) => option(Shards.t);
 let find_w_opt: (Secondary.t, t) => option(measurement);
 let find_g_opt: (Grout.t, t) => option(measurement);
-/* A missing piece or endpoint leaves no span to draw. */
+/* A missing piece or requested shard leaves no span to draw. */
 let find_p_opt: (Piece.t, t) => option(measurement);
 let extent: (Piece.t, Piece.t, t) => option(measurement);
 let find_pr_opt: (Base.projector, t) => option(measurement);
