@@ -1489,30 +1489,83 @@ let destruct_tests = [
       ],
     ~goal={|let x = 10 in ¦?|},
   ),
-  /* TOKEN/HUNGRY DELETE */
+  /* TOKEN/WORD DELETE (VS Code Option+Backspace rules, #3693) */
   test(
     ~name="Token delete removes entire token",
     ~acts=mk({|let foo¦ = 1 in foo|}) @ [Destruct(Local(Left, ByToken))],
     ~goal={|let ¦? = 1 in foo|} /* Hole appears for binding site */
   ),
   test(
-    ~name="Hungry delete removes spaces and linebreak",
+    ~name="Word delete after multiple spaces removes only those spaces",
     ~acts=mk({|let x = 1 in
-  ¦x|}) @ [Destruct(Local(Left, ByToken))],
-    ~goal={|let x = 1~ in¦x|} /* Grout appears for shape consistency */
-  ),
-  test(
-    ~name="Hungry delete stops after one linebreak",
-    ~acts=mk({|let x = 1 in
-
   ¦x|}) @ [Destruct(Local(Left, ByToken))],
     ~goal={|let x = 1 in
 ¦x|},
   ),
   test(
-    ~name="Token delete on single space",
+    ~name="Word delete at linebreak removes only that linebreak",
+    ~acts=mk({|let x = 1 in
+
+¦x|}) @ [Destruct(Local(Left, ByToken))],
+    ~goal={|let x = 1 in
+¦x|},
+  ),
+  test(
+    ~name="Word delete after single space removes space and preceding token",
     ~acts=mk({|let ¦x = 1 in x|}) @ [Destruct(Local(Left, ByToken))],
-    ~goal={|let¦x = 1 in x|},
+    ~goal={|¦x = 1 in x|},
+  ),
+  test(
+    ~name="Word delete after single space at line start removes only space",
+    ~acts=mk({|let x = 1 in
+ ¦x|}) @ [Destruct(Local(Left, ByToken))],
+    ~goal={|let x = 1 in
+¦x|},
+  ),
+  test(
+    ~name=
+      "Word move left and right inside string stops at words and inner quotes",
+    ~acts=
+      mk({|"one tw¦o"|})
+      @ [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByToken)),
+        Move(Local(Right, ByToken)),
+      ],
+    ~goal={|"one two¦"|},
+  ),
+  test(
+    ~name="Word move left inside comment stops at word before exiting",
+    ~acts=mk({|x #one tw¦o#|}) @ [Move(Local(Left, ByToken))],
+    ~goal={|x #one ¦two#|},
+  ),
+  test(
+    ~name="Ctrl+K deletes to end of line and joins at linebreak",
+    ~acts=
+      mk({|a¦bc +
+def|}) @ [Destruct(Line(Right)), Destruct(Line(Right))],
+    ~goal={|a¦def|},
+  ),
+  test(
+    ~name="Ctrl+T swaps adjacent letters in code and strings",
+    ~acts=mk({|a¦bc|}) @ [Transpose],
+    ~goal={|ba¦c|},
+  ),
+  test(
+    ~name="Ctrl+T at end of line swaps last two letters",
+    ~acts=mk({|ab¦|}) @ [Transpose],
+    ~goal={|ba¦|},
+  ),
+  test(
+    ~name="Ctrl+T inside string swaps letters and keeps quotes",
+    ~acts=mk({|"a¦bc"|}) @ [Transpose],
+    ~goal={|"ba¦c"|},
+  ),
+  test(
+    ~name="End includes trailing spaces",
+    ~acts=mk({|a¦bc  |}) @ [Move(Line(Right))],
+    ~goal={|abc  ¦|},
   ),
 ];
 
@@ -8844,6 +8897,202 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* Keep the byte offset separate. A literal ¦ can occur anywhere, and
+   the printed spelling of a projector can exceed its display width. */
+let text_and_caret = (z: Zipper.t) => {
+  if (!Selection.is_empty(z.selection)) {
+    fail("unexpected selection");
+  };
+  let (left, right) =
+    Segment.split_tokens(
+      Relatives.tokens_before(z.relatives),
+      Zipper.zip(z),
+    );
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let (l, r) = (print(left), print(right));
+  let inner =
+    switch (z.caret) {
+    | Outer => 0
+    | Inner(i) =>
+      let token = Option.value_exn(Zipper.caret_token(z));
+      String.length(fst(Unicode.split_nth(token, i + 1)));
+    };
+  (l ++ r, String.length(l) + inner);
+};
+
+let marked = ((text, offset)) =>
+  String.prefix(text, offset)
+  ++ caret_char
+  ++ String.drop_prefix(text, offset);
+let text_at_caret = z => marked(text_and_caret(z));
+
+let word_deletion_tests = {
+  /* Walk past any implicit holes without counting them as text. */
+  let at = init => {
+    let (text, _) = split_one_caret(init);
+    let rec find = z =>
+      if (String.equal(text_at_caret(z), init)) {
+        z;
+      } else {
+        Move.by_char(Right, z) |> Option.value_exn |> find;
+      };
+    find(Move.to_start(parse_text(text)));
+  };
+  let word = (d, init, goal) =>
+    test_case(
+      init ++ " to " ++ goal,
+      `Quick,
+      () => {
+        let z = at(init);
+        check(
+          string,
+          "after",
+          goal,
+          text_at_caret(perform(z, [Destruct(Local(d, ByToken))])),
+        );
+      },
+    );
+  /* Regrouting keeps the caret next to the remainder, so a hole
+     may sit across a space from where typing the whole program puts it. */
+  let pieces = z =>
+    Zipper.zip(z)
+    |> Segment.map_deep(List.filter(~f=p => !Piece.is_grout(p)));
+  let reads_as = (d, init, goal) =>
+    test_case(
+      init ++ " reads as " ++ goal,
+      `Quick,
+      () => {
+        let z = perform(at(init), [Destruct(Local(d, ByToken))]);
+        let typed = perform(Zipper.init(), string_to_ltr_actions(goal));
+        check(
+          EditingPrelude.segment,
+          "same tokens and forms",
+          pieces(typed),
+          pieces(z),
+        );
+      },
+    );
+  let continues = (d, init, char, goal) =>
+    test_case(
+      init ++ " then type " ++ char,
+      `Quick,
+      () => {
+        let z =
+          perform(at(init), [Destruct(Local(d, ByToken)), Insert(char)]);
+        check(
+          list(string),
+          "continued typing",
+          tokens_of(parse_text(goal)),
+          tokens_of(z),
+        );
+      },
+    );
+  [
+    probe_survives(
+      "Probe on the previous number stays on that number",
+      ~start="12¦ + 345",
+      ~edit=mv_r(4) @ [Destruct(Local(Left, ByToken))],
+      ~expected="⟦12⟧ + 45",
+    ),
+    probe_survives(
+      "Probe stays on the shortened number",
+      ~start="123¦",
+      ~edit=mv_l(1) @ [Destruct(Local(Left, ByToken))],
+      ~expected="⟦3⟧",
+    ),
+    probe_survives(
+      "Probe stays on a shortened string",
+      ~start={|"one two"¦|},
+      ~edit=mv_l(2) @ [Destruct(Local(Right, ByToken))],
+      ~expected={|⟦"one tw"⟧|},
+    ),
+    word(Left, "x+a¦bc", "x+¦bc"),
+    word(Left, "x a¦bc", "x ¦bc"),
+    word(Right, "x+a¦bc", "x+a¦"),
+    word(Left, {|"one tw¦o!"|}, {|"one ¦o!"|}),
+    word(Right, "x #two wo¦rds here# + 1", "x #two wo¦ here# + 1"),
+    word(Left, {|"hé él¦an!"|}, {|"hé ¦an!"|}),
+    word(Left, {|"AA♥️lov¦e"|}, {|"¦e"|}),
+    word(Right, "#A¦A♥️love#", "#A¦#"),
+    word(Left, {|"hello, world!¦"|}, {|"hello, world¦"|}),
+    word(Right, {|"hello¦, world"|}, {|"hello¦ world"|}),
+    word(Right, {|"a¦Ⓐ b"|}, {|"a¦ b"|}),
+    word(Left, "`a?! ¦b`", "`a¦b`"),
+    word(Left, "#foo\n  ¦bar#", "#foo\n¦bar#"),
+    word(Right, "#foo¦\n  bar#", "#foo¦bar#"),
+    word(Left, "#foo¦\nbar#", "#¦\nbar#"),
+    word(Left, "#foo ¦bar#", "#¦bar#"),
+    word(Right, "#foo¦ bar#", "#foo¦bar#"),
+    word(Right, "#foo¦  bar#", "#foo¦bar#"),
+    word(Left, "#foo  ¦bar#", "#foo¦bar#"),
+    word(Left, "#foo\n ¦bar#", "#foo\n¦bar#"),
+    word(Left, "#foo\n¦bar#", "#foo¦bar#"),
+    word(Left, "#foo\n\n¦bar#", "#foo\n¦bar#"),
+    word(Right, "#foo¦\n\nbar#", "#foo¦\nbar#"),
+    word(Right, "`a¦_b.c`", "`a¦.c`"),
+    reads_as(Left, "test 1 e¦nd", "test 1 nd"),
+    reads_as(Right, "test 1 en¦d", "test 1 en"),
+    reads_as(Left, "test 1 x¦end", "test 1 end"),
+    reads_as(Right, "test 1 end¦x", "test 1 end"),
+    reads_as(Right, "let x = 1 in¦ner x", "let x = 1 in x"),
+    /* A bare bracket, >> and .23 fail Form.is_potential_token.
+       The word key removes the whole tile, as at its outer edge. */
+    word(Left, "1 =¦>> 2", "1 ¦ 2"),
+    word(Left, "1¦.23", "¦"),
+    word(Left, "x+1¦.23", "x+¦"),
+    word(Left, "let a =1¦.2 in a", "let a =¦ in a"),
+    word(Left, "fun x ->1¦.2", "fun x ->¦"),
+    word(Left, "case x | 1 =>1¦.2 end", "case x | 1 =>¦ end"),
+    word(Left, "(a=1¦.2)", "(a=¦)"),
+    word(Left, "1 :1¦.2", "1 :¦"),
+    word(Left, "{ 1¦.let x = 1 }", "{ ¦ x = 1 }"),
+    word(Left, "1 : 1¦.poly a -> a", "1 : ¦ a -> a"),
+    word(Right, "1.2¦34", "1.2¦"),
+    continues(Left, "x+1¦.23", "0", "x+0"),
+    probe_survives(
+      "Two cuts keep a valid float and its probe",
+      ~start="let a =11.23¦ in a",
+      ~edit=
+        mv_l(4)
+        @ [Destruct(Local(Left, ByToken))]
+        @ mv_r(3)
+        @ [Destruct(Local(Right, ByToken))],
+      ~expected="let a =⟦1.2⟧ in a",
+    ),
+    test_case(
+      "re-reading >> after an open type application leaves the caret before both",
+      `Quick,
+      () => {
+        let z =
+          perform(
+            at("f@<Int =¦>>>"),
+            [
+              Select(Resize(Local(Left, ByChar))),
+              Destruct(Local(Left, ByChar)),
+              Move(Local(Right, ByChar)),
+            ],
+          );
+        check(string, "before", "f@<Int >¦>>", text_at_caret(z));
+        check(
+          string,
+          "after",
+          "f@<Int ¦>>",
+          text_at_caret(perform(z, [Destruct(Local(Left, ByToken))])),
+        );
+      },
+    ),
+    continues(Right, "f¦un x -> x", "u", "fu x -> x"),
+    continues(Right, "l¦et x = 1 in x", "e", "le x = 1 in x"),
+    word(Left, "(¦)", "¦"),
+    word(Right, "(¦)", "¦"),
+    word(Left, "[¦]", "¦"),
+    word(Right, "[¦]", "¦"),
+    word(Left, "{¦}", "¦"),
+    word(Right, "{¦}", "¦"),
+    reads_as(Right, "1 >=¦. 2", "1 >= 2"),
+  ];
+};
+
 let fold_tests = [
   /* A projector stands for a whole term, and a header has no body for
      the `in` to take. */
@@ -8942,16 +9191,14 @@ let fold_tests = [
           ),
         ),
       );
-      /* The caret is in &&. Removing that token leaves an operator
-         hole (printed as a space) between the intact fold and u. */
+      /* The caret is inside &&. Backspace by word must stop before the
+         fold, just as backspace by character does here. */
       check(
         string,
-        "by word, both ampersands go and the fold stays closed",
-        "^^fold(t) u",
-        Printer.of_segment(
-          Zipper.unselect_and_zip(
-            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
-          ),
+        "by word, the fold stays closed and the first & is gone",
+        "^^fold(t)¦&u",
+        text_at_caret(
+          perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
         ),
       );
     },
@@ -9050,6 +9297,7 @@ let hole_parens_tests = {
 
 let tests = [
   ("Editing.TokenSplitting", token_splitting_tests),
+  ("Editing.WordDeletion", word_deletion_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),

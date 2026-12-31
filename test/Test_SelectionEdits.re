@@ -321,11 +321,19 @@ let tests = (
                [Select(Resize(Local(Left, ByToken)))],
              );
         Alcotest.(check(string))(
-          "range",
-          "#abc",
+          "stops inside opening #",
+          "abc",
           Printer.copied(~shown=false, z).text,
         );
         Alcotest.(check(list(string)))("caret", [], faults(z));
+        let z2 =
+          Test_Editing.perform(z, [Select(Resize(Local(Left, ByToken)))]);
+        Alcotest.(check(string))(
+          "second step crosses #",
+          "#abc",
+          Printer.copied(~shown=false, z2).text,
+        );
+        Alcotest.(check(list(string)))("caret2", [], faults(z2));
       },
     ),
   ],

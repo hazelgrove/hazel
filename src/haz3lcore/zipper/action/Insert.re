@@ -560,10 +560,14 @@ let merge_or_noop = (z: t, ~root): t =>
       };
     /* We remove the left manually, and then replace the right */
     let z = Zipper.delete(Left, z) |> Option.value_exn;
-    let z =
-      replace_shard(~id?, Right, Token.append(l, r), z, ~root)
-      |> Option.value_exn;
-    Caret.set(Inner(Token.length(l) - 1), z);
+    let joined = Token.append(l, r);
+    let z = replace_shard(~id?, Right, joined, z, ~root) |> Option.value_exn;
+    /* A flag or a Hangul syllable may finish in the right piece.
+       The first boundary after the seam can be the end of the token. */
+    let pos = Token.length(l);
+    pos < Token.length(joined)
+      ? Caret.set(Inner(pos - 1), z)
+      : Zipper.move(Right, z) |> Option.value_exn;
   | None => z
   };
 

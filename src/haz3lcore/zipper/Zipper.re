@@ -914,18 +914,13 @@ let do_until =
   result^;
 };
 
-let do_to_extreme = (action: t => option(t), z: t): t =>
-  do_until(
-    action,
-    (neighbors: neighbors) =>
-      switch (neighbors) {
-      | (None, _) => true
-      | (_, None) => true
-      | _ => false
-      },
-    z,
-  )
-  |> Option.value(~default=z);
+/* Only the step knows which end we want. A missing neighbor on the
+   other side (or before an Inner caret's token) doesn't stop it. */
+let rec do_to_extreme = (step: t => option(t), z: t): t =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => do_to_extreme(step, next)
+  };
 
 let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   switch (neighbors) {
@@ -1183,6 +1178,18 @@ let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
   | Some(p) => Piece.token_of(p)
   | None => neighbor_token(Right, z)
+  };
+
+/* Word motion and range extension stop at the same inner offset.
+   At the delimiter itself both fall back to a structural token step. */
+let word_target = (d, z: t) =>
+  switch (z.caret, caret_token(z)) {
+  | (Inner(i), Some(t)) when Token.is_string_or_comment(t) =>
+    let pos = i + 1;
+    let (next, _, _) = Token.quoted_word(~for_delete=false, d, t, pos);
+    next != pos && next >= 1 && next < Token.length(t)
+      ? Some((next, abs(next - pos))) : None;
+  | (Inner(_) | Outer, _) => None
   };
 
 /* Caret (and any selection) within one string or quoted label, where an

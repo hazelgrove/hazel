@@ -41,6 +41,9 @@ let label_quote: string => string;
 let closing_stringlit_or_comment: (string, t) => bool;
 let is_string_or_comment: string => bool;
 let is_string_or_comment_delim: string => bool;
+/* Target offset and text on either side of the range traversed. */
+let quoted_word:
+  (~for_delete: bool, Util.Direction.t, t, int) => (int, string, string);
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
 /* Re-indent the continuation rows (every line after the first) of a

@@ -131,6 +131,58 @@ let is_string_or_comment = t =>
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
+/* VS Code's default wordSeparators, applied to graphemes. */
+let word_class = c => {
+  let in_set = chars => String.contains(chars, c.[0]);
+  in_set(" \t")
+    ? `Space
+    : in_set("\r\n")
+        ? `Break
+        : in_set({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}) ? `Separator : `Word;
+};
+
+/* Scan from the caret outward. Backspace takes a single space with
+   the preceding run. Movement skips spaces into the next run. */
+let word_rest = (~for_delete, d: Direction.t, ahead) => {
+  let skip = (kind, xs) =>
+    List.drop_while(xs, ~f=c => Poly.equal(word_class(c), kind));
+  switch (ahead) {
+  | [] => []
+  | [c, ...xs] when Poly.equal(word_class(c), `Break) =>
+    for_delete && Direction.equal(d, Right) ? skip(`Space, xs) : xs
+  | [c, x, ...xs]
+      when
+        for_delete
+        && Direction.equal(d, Left)
+        && Poly.equal(word_class(c), `Space)
+        && !Poly.equal(word_class(x), `Break) =>
+    skip(word_class(x), xs)
+  | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
+    switch (skip(`Space, xs)) {
+    | [x, ...ys] when !Poly.equal(word_class(x), `Break) =>
+      skip(word_class(x), ys)
+    | ys => ys
+    }
+  | [c, ...xs] => skip(word_class(c), xs)
+  };
+};
+
+/* Delimiters are bytes even when joined to their contents. Split them
+   off before counting the graphemes on the side of the key. */
+let quoted_word = (~for_delete, d: Direction.t, token, pos) => {
+  let (before, after) = split_nth(token, pos);
+  let (l, r) = delims(token);
+  let left = Direction.equal(d, Left);
+  let orient = xs => left ? List.rev(xs) : xs;
+  let body =
+    left ? String.drop_prefix(before, 1) : String.drop_suffix(after, 1);
+  let ahead = orient(to_list(body));
+  let rest = word_rest(~for_delete, d, ahead);
+  let steps = List.length(ahead) - List.length(rest);
+  let kept = of_list(orient(rest));
+  left ? (pos - steps, l ++ kept, after) : (pos + steps, before, kept ++ r);
+};
+
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
   let n = ref(0);

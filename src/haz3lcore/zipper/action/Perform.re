@@ -383,6 +383,7 @@ let resolve =
   | Select(_)
   | Unselect
   | Destruct(_)
+  | Transpose
   | Insert(_)
   | Put_down
   | ApplyCompletion(_)
@@ -574,7 +575,7 @@ let act =
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
   | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
+    Select.by_word(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
     Select.local_by_char(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, BySmart))) =>
@@ -730,6 +731,7 @@ let act =
       | None => destruct(d)
       };
     };
+  | Transpose => Destruct.transpose(z, ~root) |> return(Cant_destruct)
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
@@ -831,6 +833,7 @@ let reformat =
   | Insert(_)
   | Cut
   | Destruct(_)
+  | Transpose
   | Buffer(_)
   | ApplyCompletion(Next)
   | Put_down
@@ -917,6 +920,7 @@ let settle =
   | Select(_)
   | Unselect
   | Destruct(_)
+  | Transpose
   | Insert(_)
   | Put_down
   | ApplyCompletion(_)
@@ -929,8 +933,8 @@ let settle =
       switch (a, was.caret, was.selection.content) {
       /* Deleting from inside to the edge leaves the rest of the token
          behind the key. Put a new hole on the side just deleted. */
-      | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
-          when z.caret == Outer => d
+      | (Destruct(Local(d, _)), Inner(_), [])
+          when z.caret == Outer && grout_id == None => d
       /* Deleting a selection works like Cut in either direction. */
       | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left
@@ -955,6 +959,7 @@ let settle =
           | Move(_)
           | Select(_)
           | Unselect
+          | Transpose
           | Insert(_)
           | Put_down
           | ApplyCompletion(_)
@@ -974,6 +979,7 @@ let settle =
     | Insert(_)
     | Put_down
     | Destruct(_)
+    | Transpose
     | Cut
     | ApplyCompletion(Next) => trigger(z)
     /* A plan restores the caret beside an existing piece. Landing

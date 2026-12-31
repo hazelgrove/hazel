@@ -907,6 +907,17 @@ let to_point =
   );
 };
 
+/* Step by word inside a quoted token (string, comment, quoted label),
+   using char steps so anchor tracking and crossover work unchanged. */
+let by_word = (d: Direction.t, z: Zipper.t): option(Zipper.t) =>
+  switch (Zipper.word_target(d, z)) {
+  | Some((_, distance)) =>
+    let rec step = (n, z) =>
+      n <= 0 ? Some(z) : Option.bind(local_by_char(d, z), ~f=step(n - 1));
+    step(distance, z);
+  | None => local(d, z)
+  };
+
 let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
