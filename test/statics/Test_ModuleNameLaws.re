@@ -4451,6 +4451,25 @@ module Abstract = {
     );
   };
 
+  /* Giving a nested tuple its own name preserves the argument of a call. */
+  let named_entries = e => {
+    let q = e.d.shadow ? "(2,1)" : "(1,2)";
+    let (ty, name, entry) =
+      e.d.other_first ? ("(Int,Int)", "q", q) : ("Int", "3", "3");
+    ignore(
+      clean(
+        fmt(
+          "fun (f:((Int,Int),%s) -> {type T;let x:T}) -> let q=%s in let p=(q,%s) in let _:f(%s,%s).T=f(p).x in 0",
+          ty,
+          q,
+          name,
+          q,
+          entry,
+        ),
+      ),
+    );
+  };
+
   let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
@@ -4742,6 +4761,12 @@ module Abstract = {
       ],
       "fields of one type give their own arguments",
       shared_type,
+    );
+  let named_entries_law =
+    law(
+      ~count=12,
+      "a nested tuple can be named in an argument",
+      named_entries,
     );
   let nested_law =
     law(
@@ -5330,6 +5355,7 @@ let tests = {
         tuple_law,
         only_tuple_law,
         shared_type_law,
+        named_entries_law,
         nested_law,
         constant_law,
         short_visible_law,
