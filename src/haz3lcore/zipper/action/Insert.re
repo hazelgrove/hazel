@@ -889,7 +889,7 @@ let wrap_typed = (~auto_indent, char, z: t, literal, ~root) =>
   | Some(range) =>
     is_opening_delimiter(char) || is_quote(char)
       ? wrap_inside_literal(char, z, range, ~root) : None
-  | _ => try_wrap_selection(~auto_indent, char, z, ~root)
+  | None => try_wrap_selection(~auto_indent, char, z, ~root)
   };
 
 let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
