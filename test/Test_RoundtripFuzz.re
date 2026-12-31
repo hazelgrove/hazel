@@ -1610,6 +1610,14 @@ let exact_neighbours =
     "a sum loses only its variant gap",
     `Quick,
     () => {
+      let different = (a, b) =>
+        Alcotest.(check(bool))(
+          a,
+          false,
+          Promise.keeps_the_words(typed(a), typed(b)),
+        );
+      different("1 # a #", "1 # b #");
+      different("^^fold(1)", "^^fold(2)");
       let seg = typed({|("a b", 1 : (+ A (Int)), 5)|});
       let e = program_of(seg);
       let normalized = without_variant_spaces(e, seg);

@@ -96,24 +96,33 @@ let weaves_the_program = (~woven, ~editor) =>
 let parses_the_program = (~term, ~editor) =>
   same_term(read(segment(editor)), term);
 
+/* Added grout is invisible only outside strings, labels and comments. */
+let next_quote = (quote, c) =>
+  switch (quote) {
+  | Some(q) => String.equal(q, c) ? None : quote
+  | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
+  };
+
 /* The editor's reader keeps every character of the text, a tab as a space and
    each kind of line end as `\n`, and adds only holes. */
 let keeps_characters = (text, printed) => {
   let is_hole = c =>
     Token.is_implicit_hole_marker(c) || Token.is_concave_hole_marker(c);
-  let rec keeps = (written, printed) =>
+  let rec keeps = (quote, written, printed) =>
     switch (written, printed) {
     | ([w, ...written], [p, ...printed])
         when
           String.equal(w, p)
           || String.equal(w, "\t")
           && String.equal(p, Token.space) =>
-      keeps(written, printed)
-    | (_, [p, ...printed]) when is_hole(p) => keeps(written, printed)
+      keeps(next_quote(quote, w), written, printed)
+    | (_, [p, ...printed]) when Option.is_none(quote) && is_hole(p) =>
+      keeps(quote, written, printed)
     | ([], []) => true
     | _ => false
     };
   keeps(
+    None,
     Token.to_list(Util.StringUtil.unix_linebreaks(text)),
     Token.to_list(printed),
   );
@@ -187,13 +196,8 @@ let folded_entry_or_label = (text: string): bool => {
 
 /* `editor_keeps_the_text`, where the last quote is not closed, as in `"a\"b"`:
    the editor closes a quote as it is typed. */
-let open_quote = (text: string) =>
-  List.fold(Token.to_list(text), ~init=None, ~f=(quote, c) =>
-    switch (quote) {
-    | Some(q) => String.equal(q, c) ? None : quote
-    | None => Token.is_string_or_comment_delim(c) ? Some(c) : None
-    }
-  );
+let open_quote = text =>
+  List.fold(Token.to_list(text), ~init=None, ~f=next_quote);
 
 /* `parses_the_program` and `editor_keeps_the_text`, at a `^^probe(...)` around
    an infix operator that no parentheses hold together. KNOWN FAILURE, on dev too:
@@ -315,6 +319,49 @@ let rec same_words = (parsed, edited) =>
   | _ => false
   };
 
+/* A trigger has its own pair of parentheses. Match just that pair,
+   keeping parentheses in its argument and in neighbouring expressions. */
+let probe_parts = (~grouped=false, text) => {
+  let rec scan = (stack, probes, omit, tokens) =>
+    switch (tokens) {
+    | [(_, t) as trigger, (_, "(") as left, ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(t)) =>
+      let omit = grouped ? [trigger, ...omit] : [left, trigger, ...omit];
+      scan([true, ...stack], [t, ...probes], omit, rest);
+    | [(_, "("), ...rest] => scan([false, ...stack], probes, omit, rest)
+    | [(_, ")") as right, ...rest] =>
+      switch (stack) {
+      | [probe, ...stack] =>
+        scan(
+          stack,
+          probes,
+          probe && !grouped ? [right, ...omit] : omit,
+          rest,
+        )
+      | [] => scan([], probes, omit, rest)
+      }
+    | [_, ...rest] => scan(stack, probes, omit, rest)
+    | [] => (probes, omit)
+    };
+  let (probes, omit) = scan([], [], [], EditingPrelude.tokens_at(text));
+  let bare =
+    List.fold(omit, ~init=text, ~f=(s, (at, token)) =>
+      String.prefix(s, at)
+      ++ String.drop_prefix(s, at + String.length(token))
+    );
+  (probes, bare);
+};
+
+/* Menhir groups the operand. Typing expands the probe before its
+   neighbours arrive. Check each against the corresponding plain text. */
+let only_probe_grouping = (text, term, typed) => {
+  let agrees = (expected, grouped) =>
+    Option.exists(editor_zipper(snd(probe_parts(~grouped, text))), ~f=z =>
+      Test_MenhirFuzz.equal_terms(expected, read(segment(z)))
+    );
+  agrees(term, true) && agrees(typed, false);
+};
+
 let local_disagreement = (text, term, editor) => {
   let typed = read(segment(editor));
   (
@@ -322,6 +369,7 @@ let local_disagreement = (text, term, editor) => {
     && (same_beside_hole(term, typed) || same_beside_hole(typed, term))
     || folded_entry_or_label(text)
     || probe_around_an_operator(text)
+    && only_probe_grouping(text, term, typed)
   )
   && same_words(words(term), words(typed));
 };
@@ -329,29 +377,8 @@ let local_disagreement = (text, term, editor) => {
 /* Moving a probe can move its parentheses and its trigger. It must keep
    the same triggers and the same words, including quoted contents. */
 let same_through_probe = (written, printed) => {
-  /* Work from the right so offsets still refer to the original. Keep
-     the gaps and comments, and parentheses inside a literal. Compare
-     characters because grout can split one token into several. */
-  let parts = s =>
-    List.fold_right(
-      EditingPrelude.tokens_at(s),
-      ~init=([], s),
-      ~f=((at, token), (triggers, text)) => {
-        let probe =
-          Option.is_some(Triggers.refractor_of_invoke_token(token));
-        if (probe || String.equal(token, "(") || String.equal(token, ")")) {
-          (
-            probe ? [token, ...triggers] : triggers,
-            String.prefix(text, at)
-            ++ String.drop_prefix(text, at + String.length(token)),
-          );
-        } else {
-          (triggers, text);
-        };
-      },
-    );
-  let (before, text) = parts(written);
-  let (after, output) = parts(printed);
+  let (before, text) = probe_parts(written);
+  let (after, output) = probe_parts(printed);
   List.equal(String.equal, before, after) && keeps_characters(text, output);
 };
 
@@ -1213,10 +1240,47 @@ let beside_hole =
           {|^^probe(x + 1 * "a")|},
         ),
       );
+      check("fun x : A ⧖ B -> 1", "fun x : A ⧖ C -> 1");
       check("(5, {let x = 1 ⧖ 2})", "(6, {let x = 1 ⧖ 2})");
       check({|("a b", {let x = 1 ⧖ 2})|}, {|("ab", {let x = 1 ⧖ 2})|});
       check("fun x : A ⧖ B -> 1 + 2", "fun x : A ⧖ B -> 1 - 2");
       check("fun x : A ⧖ B -> 1 + 2 * 3", "fun x : A ⧖ B -> (1 + 2) * 3");
+    },
+  );
+
+let probe_neighbours =
+  Alcotest.test_case(
+    "moving a probe keeps adjacent operands and grouping",
+    `Quick,
+    () => {
+      let changed = (text, other) => {
+        let editor = Option.value_exn(editor_zipper(text));
+        let term = Option.value_exn(menhir_term(other));
+        Alcotest.(check(bool))(
+          other,
+          false,
+          local_disagreement(text, term, editor),
+        );
+      };
+      changed("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
+      changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
+    },
+  );
+
+let probe_text =
+  Alcotest.test_case(
+    "moving a probe preserves its trigger, quotes and other parentheses",
+    `Quick,
+    () => {
+      let changed = (text, other) =>
+        Alcotest.(check(bool))(
+          other,
+          false,
+          same_through_probe(text, other),
+        );
+      changed("^^probe(x + 1) * (2 + 3)", "^^probe(x + 1) * 2 + 3");
+      changed({|^^probe(x + 1) * "a"|}, {|^^probe(x + 1 * "a¿")|});
+      changed("^^probe(x + 1) * 2", "^^statics(x + 1 * 2)");
     },
   );
 
@@ -1258,7 +1322,9 @@ let tests = (
         };
       },
     ),
+    beside_hole,
+    probe_neighbours,
+    probe_text,
   ]
-  @ [beside_hole]
   @ random_texts,
 );
