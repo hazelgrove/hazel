@@ -541,61 +541,6 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   go(tp);
 };
 
-/* Whether a `let` of this definition may bind its name in it: for functions,
-   as Exp.get_num_of_functions counts them, but that module comes after this
-   one. */
-let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
-  switch (def.term) {
-  | Fun(_)
-  | TypFun(_)
-  | BuiltinFun(_) => true
-  | Parens(def)
-  | Projector(_, def)
-  | Asc(def, _) => may_be_recursive(def)
-  | Tuple([_, ..._] as entries) =>
-    List.for_all(entries, ~f=entry =>
-      may_be_recursive(TupleEntry.value(entry))
-    )
-  | Tuple([])
-  | Dot(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LabelLit(_)
-  | ListLit(_)
-  | TupleExtension(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Cons(_)
-  | ListConcat(_)
-  | Closure(_)
-  | UnOp(_)
-  | BinOp(_)
-  | Match(_)
-  | LivelitName(_)
-  | Constructor(_)
-  | Module(_)
-  | ModuleExp(_) => false
-  };
-
 /* ctx where the names [tp] binds stay as they are written. */
 let keep_written =
     (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
@@ -905,7 +850,23 @@ let map_types_in_exp =
       (below, p, go(within, def));
     | None =>
       let (below, p) = pat(ctx, p);
-      (below, p, go(may_be_recursive(def) ? below : ctx, def));
+      let def =
+        if (RecursiveBinding.possible(Pat.get_num_of_vars(p), def)) {
+          let group = RecursiveBinding.group(p, def);
+          let inside =
+            keep_values_written(ctx, List.map(group.functions, ~f=fst));
+          TermBase.Exp.map_term(
+            ~f_typ=(_, ty) => f_typ(inside, ty),
+            ~f_exp=
+              (continue, e) =>
+                RecursiveBinding.outside(group, e)
+                  ? go(ctx, e) : node(inside, continue, e),
+            def,
+          );
+        } else {
+          go(ctx, def);
+        };
+      (below, p, def);
     }
   and module_binding =
       (ctx, mp: TermBase.MPat.t, def)
@@ -921,7 +882,11 @@ let map_types_in_exp =
       (
         below,
         TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
-        go(may_be_recursive(def) ? below : ctx, def),
+        go(
+          RecursiveBinding.possible(Pat.get_num_of_vars(p), def)
+            ? below : ctx,
+          def,
+        ),
       );
     };
   };

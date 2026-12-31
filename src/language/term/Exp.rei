@@ -86,10 +86,7 @@ let deferral_number: t => option(int);
 /* The arguments of a partial application with a number for each deferral: in the
    order they are in, unless they have theirs. A stray `_` is given, not left */
 let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
-let get_num_of_functions: t => option(int);
-/* Some(n) when the pattern binds n variables and the definition is as many
-   functions. Only such a binding can be recursive when it is read. */
-let functions_bound: (Pat.t, t) => option(int);
+let mentions: (list(Var.t), t) => bool;
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
 /* Give each pattern a new occurrence, keeping binding sites and types. */
