@@ -309,12 +309,11 @@ type use =
   | Exact;
 
 /* What the type function [fn] needs of each of its parameters, or its entry
-   `..l..m` does, for [entry] = [l, m] at the first [params] of them. [casts]:
-   whether it is for a cast, which can rely on a hole of a signature only where
-   both types have it. */
+   `..l..m` does, for [entry] = [l, m] at the first [params] of them. For a cast
+   use the scope of that judgment, which can rely on a hole of a signature
+   only where both types have it. */
 let uses_of_parameters:
-  (~casts: bool, Ctx.t, ~params: int, ~entry: list(string), Typ.t) =>
-  list(use);
+  (scope, ~params: int, ~entry: list(string), value) => list(use);
 
 /* The kind of a type function: how many types it takes, group by group. An entry
    that needs itself ([circle]) is an error and is `?`, so its kind is not known. */

@@ -311,6 +311,11 @@ let error_says = (~absent=false, source, phrase) => {
 };
 
 let shown_tests = [
+  shows(
+    "A hole in a signature does not make M and M.x aliases",
+    "module N={type T=Int;let x=1} in module M:{type T=Int;let x:?}=N in let it:M.T=1 in it",
+    "M.T",
+  ),
   test("Earlier tuple bindings name the module in later annotations", () => {
     let def = "module M = {type T=Int} in ";
     let whole = "(M, [?, ?, ?])";
