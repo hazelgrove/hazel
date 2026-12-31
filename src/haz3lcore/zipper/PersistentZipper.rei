@@ -13,6 +13,9 @@ let slow_parse_note: (~source: string, ~why: string, string) => string;
 /* The fast reading before and after loading, without the file's final newline. */
 let fast_load:
   (~root: Sort.t, string) => Core.result((Segment.t, Zipper.t), string);
+/* As parse_text, with file positions for diagnostic excerpts. */
+let parse_text_with_positions:
+  (~source: string, ~root: Sort.t, string) => option((Zipper.t, Measured.t));
 let parse_text: (~source: string, ~root: Sort.t, string) => option(Zipper.t);
 let from_backup_text: (string, ~root: Sort.t) => Zipper.t;
 let unpersist: (t, ~root: Sort.t) => Zipper.t;

@@ -474,8 +474,21 @@ let weave =
     }
   and weave_piece = (p: Piece.t): list(Piece.t) =>
     switch (p) {
-    /* PreserveExact with empty annotations emits no secondaries; drop
-       defensively if any appear. */
+    /* Printer.invocations leaves an empty span for an inserted hole.
+       Keep it at the following token, after its gap, when restoring
+       whitespace around probes. */
+    | Secondary({ content: Whitespace(""), _ }) when literal_triggers =>
+      if (idx^ == Array.length(toks)) {
+        [p];
+      } else {
+        let t = toks[idx^];
+        toks[idx^] = {
+          ...t,
+          gap: "",
+        };
+        gap_pieces(t.gap) @ [p];
+      }
+    /* All actual whitespace and comments come from the file. */
     | Secondary(_) => []
     | Grout(g) =>
       /* residual structural grout: either hole spelling is acceptable */

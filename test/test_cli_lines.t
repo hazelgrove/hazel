@@ -50,6 +50,21 @@ Verbose test results use the same file positions.
 Each printed line is the indicated file line and the carets pick out
 the unbound variable named in the diagnostic.
 
+  $ cat >check.js <<'EOF'
+  > const read = file => require("fs").readFileSync(file, "utf8");
+  > const lines = read("program").split("\n");
+  > const errors = read("errors");
+  > for (const name of read("program").match(/missing\d+/g)) {
+  >   const line = lines.findIndex(s => s.includes(name + ";") || s.includes(name + ")"));
+  >   const col = lines[line].indexOf(name);
+  >   const n = line + 1;
+  >   const pad = " ".repeat(String(n).length);
+  >   const expected = ["error: Variable " + name + " is not bound",
+  >     pad + " --> -:" + n + ":" + (col + 1), pad + " |",
+  >     n + " | " + lines[line], pad + " | " + " ".repeat(col) + "^".repeat(name.length)];
+  >   if (!errors.includes(expected.join("\n"))) console.log("wrong file position for " + name);
+  > }
+  > EOF
   $ node -e '
   > const forms = ["^^fold(1)", "^^probe(1)", "^^table([(a=1)])", "^^fold(1 +\n2)"];
   > let n = 0;
@@ -59,20 +74,47 @@ the unbound variable named in the diagnostic.
   > console.log("0");' >program
   $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
   [124]
+  $ node check.js
+
+Exercise the recovering parser separately so the complete program above
+still takes the fast path. A hole can be absent or written as a marker.
+
   $ node -e '
-  > const read = file => require("fs").readFileSync(file, "utf8");
-  > const lines = read("program").split("\n");
-  > const errors = read("errors");
-  > for (const name of read("program").match(/missing\d+/g)) {
-  >   const line = lines.findIndex(s => s.includes(name + ";"));
-  >   const col = lines[line].indexOf(name);
-  >   const n = line + 1;
-  >   const pad = " ".repeat(String(n).length);
-  >   const expected = ["error: Variable " + name + " is not bound",
-  >     pad + " --> -:" + n + ":" + (col + 1), pad + " |",
-  >     n + " | " + lines[line], pad + " | " + " ".repeat(col) + "^".repeat(name.length)];
-  >   if (!errors.includes(expected.join("\n"))) console.log("wrong file position for " + name);
-  > }'
+  > let n = 0;
+  > for (const prefix of ["type T = in ", "type T = ¿ in ", "1 + ; ", "1 2; ", "1 ⧖ 2; "])
+  >   for (const gap of ["", "   ", "\n  "])
+  >     console.log(prefix + gap + "missing" + n++ + ";");
+  > console.log("^^fold(1 + ; missing" + n++ + ");");
+  > console.log("type T = in missing" + n++ + "; #unfinished");' >program
+  $ node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - <program 2>errors
+  [124]
+  $ node check.js
+
+A hole before a test leaves its first letter intact.
+
+  $ printf 'type T = in ^^probe(test false end)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js test - >results 2>errors
+  [124]
+  $ grep '^FAIL' results
+  FAIL [line 1]: test false end
+
+Restoring the gaps around a probe also keeps the missing operator's
+position. The error belongs between the operands, before the second one.
+
+  $ printf '1 2; ^^probe(1)' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:3
+  1 | 1 2; ^^probe(1)
+    |   ^
+
+A missing last operand must not hide an earlier probe.
+
+  $ printf '^^probe(x);' | node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js analyze - 2>errors
+  [124]
+  $ grep -E ' --> |^1 \||\^$' errors
+    --> -:1:9
+  1 | ^^probe(x);
+    |         ^
 
 The opening parenthesis and the newline can be on either side of each
 other. The caret belongs under x in both files.
