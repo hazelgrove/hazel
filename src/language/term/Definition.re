@@ -971,11 +971,10 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
 /* Only descend into entries that are known. For a tuple with a name
    each labeled entry has a path even if nothing else is known of it.
    These projections are leaves, so recursive tuple types end here too. */
-and as_argument = (s, p: path) =>
+and as_argument = (s, ~expand, p: path) =>
   switch (type_at(s, p)) {
   | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+    let leaf = x => Option.map(path_of_known(s, ~this=p, x), ~f=expand);
     let project = name => field(s, p, name);
     switch (
       arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
@@ -1031,10 +1030,14 @@ and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
-  let rec argument = p =>
-    ObjectTable.find_or_add(Lazy.force(seen), p, () =>
-      as_argument(s, read(p))
+  /* Distinct written arguments can name the same tuple at every level. */
+  let named = lazy(ObjectTable.create());
+  let rec expand = (p: path) =>
+    ObjectTable.find_or_add(Lazy.force(named), p, () =>
+      as_argument(s, ~expand, p)
     )
+  and argument = p =>
+    ObjectTable.find_or_add(Lazy.force(seen), p, () => expand(read(p)))
   and read = (p: Part.path) =>
     switch (p) {
     | Root(x) => module_named(s, x)
