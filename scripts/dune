@@ -1,3 +1,8 @@
+(library
+ (name source_text)
+ (modules source_text)
+ (libraries str compiler-libs.common))
+
 ; The bisect_ppx exclusions for derived serializers, which every instrumented
 ; stanza under src/ passes to the backend. See gen_bisect_exclude.ml. It is given
 ; the source files by name: listing src in the build directory would race with
@@ -6,7 +11,7 @@
 (executable
  (name gen_bisect_exclude)
  (modules gen_bisect_exclude)
- (libraries str compiler-libs.common))
+ (libraries str source_text))
 
 (rule
  (targets bisect.exclude)
@@ -22,7 +27,7 @@
 (executable
  (name check_docs)
  (modules check_docs)
- (libraries sexplib uri omd uucp))
+ (libraries source_text sexplib uri omd uucp))
 
 (executable
  (name check_test_linkage)

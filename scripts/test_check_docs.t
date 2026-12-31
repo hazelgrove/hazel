@@ -164,6 +164,17 @@ Libraries without internal dependencies or users can stand alone.
   $ unlink src/solo/dune
   $ rmdir src/solo
 
+An apparent binding in a quoted Reason string is not a declaration.
+
+  $ cp docs/overview.md overview.md.bak
+  $ echo 'let msg = {id1| let phantom = 2; |id1};' >> src/language/Evaluator.re
+  $ echo '`Evaluator.phantom`' >> docs/overview.md
+  $ ./check_docs.exe .
+  docs/overview.md:17: `phantom` in `Evaluator.phantom` not found in `Evaluator`
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
+  $ mv overview.md.bak docs/overview.md
+
 A broken relative link and a broken heading anchor are reported with file and line.
 
   $ cat > README.md <<'EOF'

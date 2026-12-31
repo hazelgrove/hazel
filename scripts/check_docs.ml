@@ -19,9 +19,7 @@ let chop_suffix s suffix =
 let is_upper = function 'A' .. 'Z' -> true | _ -> false
 let is_lower = function 'a' .. 'z' -> true | _ -> false
 let is_digit = function '0' .. '9' -> true | _ -> false
-
-let is_ident_char c =
-  is_upper c || is_lower c || is_digit c || c = '_' || c = '\''
+let is_ident_char = Source_text.is_ident_char
 
 let is_ident s =
   let n = String.length s in
@@ -520,100 +518,38 @@ type decls = {
 type src_tok = Ident of string | Pipe | Eq | Dot | LParen | RParen | Other
 
 let tokenize_source ~reason text =
+  let text = Source_text.code_of ~reason text in
   let n = String.length text in
-  let at i s =
-    let k = String.length s in
-    i + k <= n && String.sub text i k = s
-  in
-  let open_c, close_c = if reason then ("/*", "*/") else ("(*", "*)") in
-  let rec skip_string i =
-    if i >= n then n
-    else
-      match text.[i] with
-      | '"' -> i + 1
-      | '\\' -> skip_string (i + 2)
-      | _ (* string char *) -> skip_string (i + 1)
-  in
-  let skip_quoted i =
-    (* Matches {|...|} or {id|...|id} (lowercase delimiter). *)
-    let rec del_end j =
-      if j < n && (is_lower text.[j] || text.[j] = '_') then del_end (j + 1)
-      else j
-    in
-    let bar = del_end (i + 1) in
-    if bar < n && text.[bar] = '|' then
-      let tag = "|" ^ String.sub text (i + 1) (bar - i - 1) ^ "}" in
-      let tlen = String.length tag in
-      let rec find k =
-        if k + tlen > n then Some n
-        else if at k tag then Some (k + tlen)
-        else find (k + 1)
-      in
-      find (bar + 1)
-    else None
-  in
-  let rec skip_block depth i =
-    if i >= n then n
-    else if at i open_c then skip_block (depth + 1) (i + 2)
-    else if at i close_c then
-      if depth = 1 then i + 2 else skip_block (depth - 1) (i + 2)
-    else if text.[i] = '"' then skip_block depth (skip_string (i + 1))
-    else skip_block depth (i + 1)
-  in
   let toks = ref [] in
   let rec scan i =
     if i < n then
-      if at i open_c then scan (skip_block 1 (i + 2))
-      else if reason && at i "//" then
-        let j = Option.value (String.index_from_opt text i '\n') ~default:n in
-        scan j
-      else
-        match text.[i] with
-        | ' ' | '\t' | '\r' | '\n' -> scan (i + 1)
-        | '"' -> scan (skip_string (i + 1))
-        | '{' -> (
-            match skip_quoted i with
-            | Some j -> scan j
-            | None ->
-                toks := Other :: !toks;
-                scan (i + 1))
-        | '\'' ->
-            (* Character literal vs type variable ('a). *)
-            if i + 2 < n && text.[i + 1] = '\\' then (
-              match String.index_from_opt text (i + 2) '\'' with
-              | Some stop when stop - i <= 6 -> scan (stop + 1)
-              | Some _ | None ->
-                  toks := Other :: !toks;
-                  scan (i + 1))
-            else if i + 2 < n && text.[i + 2] = '\'' then scan (i + 3)
-            else (
-              toks := Other :: !toks;
-              scan (i + 1))
-        | '|' ->
-            toks := Pipe :: !toks;
-            scan (i + 1)
-        | '=' ->
-            toks := Eq :: !toks;
-            scan (i + 1)
-        | '.' ->
-            toks := Dot :: !toks;
-            scan (i + 1)
-        | '(' ->
-            toks := LParen :: !toks;
-            scan (i + 1)
-        | ')' ->
-            toks := RParen :: !toks;
-            scan (i + 1)
-        | c when is_upper c || is_lower c || c = '_' ->
-            let rec end_id j =
-              if j < n && is_ident_char text.[j] then end_id (j + 1) else j
-            in
-            let j = end_id (i + 1) in
-            toks := Ident (String.sub text i (j - i)) :: !toks;
-            scan j
-        | _ (* other punctuation *) ->
-            toks := Other :: !toks;
-            scan (i + 1)
+      match text.[i] with
+      | ' ' | '\t' | '\r' | '\n' -> scan (i + 1)
+      | '|' ->
+          toks := Pipe :: !toks;
+          scan (i + 1)
+      | '=' ->
+          toks := Eq :: !toks;
+          scan (i + 1)
+      | '.' ->
+          toks := Dot :: !toks;
+          scan (i + 1)
+      | '(' ->
+          toks := LParen :: !toks;
+          scan (i + 1)
+      | ')' ->
+          toks := RParen :: !toks;
+          scan (i + 1)
+      | c when is_upper c || is_lower c || c = '_' ->
+          let rec end_id j =
+            if j < n && is_ident_char text.[j] then end_id (j + 1) else j
+          in
+          let j = end_id (i + 1) in
+          toks := Ident (String.sub text i (j - i)) :: !toks;
+          scan j
+      | _ (* other punctuation *) ->
+          toks := Other :: !toks;
+          scan (i + 1)
   in
   scan 0;
   List.rev !toks
