@@ -35,6 +35,11 @@ let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
 let is_valid_quote_content: (string, string) => bool;
+/* The caret and unselected fragments for replacement inside a literal. */
+let literal_remainders: Zipper.t => option((Zipper.t, Token.t, Token.t));
+let insert_inside:
+  (~auto_indent: bool, Zipper.t, string, Token.t, Token.t, ~root: Sort.t) =>
+  option(Zipper.t);
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. With [apart] the character joins

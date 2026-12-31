@@ -760,11 +760,59 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
   (Token.is_comment_delim(delim) || !String.contains(text, '\n'))
   && !String.contains(text, delim.[0]);
 
+/* Keep the two sides apart until the replacement is in place. A mark
+   after the selection could otherwise join the last character on the left,
+   even when that character is a restored opening delimiter. */
+let literal_remainders = (z: t) =>
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | ([p], (left, Some(r))) =>
+    let* tok = Piece.token_of(p);
+    if (Token.is_string_or_comment(tok)) {
+      let before =
+        switch (left) {
+        | Some(l) => fst(Token.split_nth(tok, l + 1))
+        | None => fst(Token.delims(tok))
+        };
+      let after = snd(Token.split_nth(tok, r + 1));
+      let z =
+        Zipper.directional_unselect(Left, z)
+        |> Caret.set(Inner(Token.length(before) - 1));
+      Some((z, before, after));
+    } else {
+      None;
+    };
+  | ([], _)
+  | ([_, _, ..._], _)
+  | ([_], (_, None)) => None
+  };
+
 /* Inserting a wrapped selection follows the same rule as typing at an
    inner caret. In particular, #b# inside "ac" is still one string. */
-let insert_inside = (~auto_indent, ~skip=0, z, text, idx, t, ~root) => {
-  let (before, rest) = Token.split_nth(t, idx);
-  let after = skip == 0 ? rest : snd(Token.split_nth(rest, skip));
+let insert_inside = (~auto_indent, z, text, before, after, ~root) => {
+  let text =
+    if (auto_indent
+        && text == "\n"
+        && Option.exists(Zipper.caret_token(z), ~f=Token.is_comment)) {
+      let lines = String.split(before, ~on='\n');
+      let indent =
+        if (List.length(lines) == 1) {
+          let measured =
+            Measured.of_segment(
+              Zipper.unselect_and_zip(z),
+              Id.Map.empty,
+              Id.Map.empty,
+            );
+          switch (Zipper.generalized_neighbor(Right, z)) {
+          | Some(p) => Measured.find_p(p, measured).origin.col
+          | None => 0
+          };
+        } else {
+          Token.leading_spaces(List.last_exn(lines));
+        };
+      "\n" ++ String.make(indent, ' ');
+    } else {
+      text;
+    };
   let prefix = before ++ text;
   let new_token = prefix ++ after;
   if (Form.is_potential_token(new_token)) {
@@ -785,37 +833,43 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   if (!is_valid_quote_content(char, text)) {
     None;
   } else {
-    /* Delete exactly the selected characters. For a char-level selection
-     * this splits the boundary tokens and keeps their exterior, leaving the
-     * caret Inner at the seam when both halves survive in one token. */
-    let z = Zipper.normalize_char_selection(z, ~root);
-    let z =
-      Selection.is_empty(z.selection)
-        /* Already normalized away; an Inner caret here is the seam. */
-        ? z
-        /* Whole-piece selection: an Inner caret left over from the destroyed
-         * selection would be misread against whatever ends up on the right. */
-        : destroy_selection(z) |> Caret.set(Outer);
     let token = char ++ text ++ char;
-    switch (z.caret, Zipper.neighbor_tokens(z)) {
-    | (Inner(idx), (_, Some(t))) =>
-      insert_inside(~auto_indent, z, token, idx + 1, t, ~root)
-    | _ =>
-      let piece =
-        if (Token.is_comment_delim(char)) {
-          Piece.mk_secondary(Id.mk(), token);
-        } else {
-          let sort = Relatives.sort(~root, z.relatives);
-          let (form, sort) = Form.classify_label(sort, [token]);
-          Piece.Tile({
-            id: Id.mk(),
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        };
-      Some(Zipper.insert_segment(z, [piece]));
+    switch (literal_remainders(z)) {
+    | Some((z, before, after)) =>
+      insert_inside(~auto_indent, z, token, before, after, ~root)
+    | None =>
+      /* Delete exactly the selected characters. For a char-level selection
+       * this splits the boundary tokens and keeps their exterior, leaving the
+       * caret Inner at the seam when both halves survive in one token. */
+      let z = Zipper.normalize_char_selection(z, ~root);
+      let z =
+        Selection.is_empty(z.selection)
+          /* Already normalized away; an Inner caret here is the seam. */
+          ? z
+          /* Whole-piece selection: an Inner caret left over from the destroyed
+           * selection would be misread against whatever ends up on the right. */
+          : destroy_selection(z) |> Caret.set(Outer);
+      switch (z.caret, Zipper.neighbor_tokens(z)) {
+      | (Inner(idx), (_, Some(t))) =>
+        let (before, after) = Token.split_nth(t, idx + 1);
+        insert_inside(~auto_indent, z, token, before, after, ~root);
+      | _ =>
+        let piece =
+          if (Token.is_comment_delim(char)) {
+            Piece.mk_secondary(Id.mk(), token);
+          } else {
+            let sort = Relatives.sort(~root, z.relatives);
+            let (form, sort) = Form.classify_label(sort, [token]);
+            Piece.Tile({
+              id: Id.mk(),
+              form,
+              sort,
+              shards: [0],
+              children: [],
+            });
+          };
+        Some(Zipper.insert_segment(z, [piece]));
+      };
     };
   };
 };
@@ -900,53 +954,32 @@ let go = (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   ) {
   | Some(z) => Some(z)
   | None =>
-    /* Joining the remainders first can attach a following accent to the
-       left remainder. Skip the selected graphemes in the original literal. */
-    let (z, skip) =
-      switch (literal) {
-      | Some((_, _, l, r)) => (Zipper.directional_unselect(Left, z), r - l)
-      | None when List.is_empty(z.selection.content) => (z, 0)
-      | None => (Zipper.normalize_and_destroy_selection(z, ~root), 0)
+    switch (literal_remainders(z)) {
+    | Some((z, before, after))
+        when !String.equal(char, String.prefix(before, 1)) =>
+      insert_inside(~auto_indent, z, char, before, after, ~root)
+    | Some(_)
+    | None =>
+      let z =
+        Selection.is_empty(z.selection)
+          ? z : Zipper.normalize_and_destroy_selection(z, ~root);
+      switch (z.caret, neighbor_tokens(z)) {
+      /* If we try to insert a quote inside an existing string, or a #
+       * in a comment, we are instead moved to the righthand side of
+       * the operand. Note that this behavior is load-bearing for the
+       * current parsing approach including Paste */
+      | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
+        z |> Caret.set(Outer) |> Zipper.move(Right)
+      | (Outer, (Some(t), _))
+          when !apart && Token.closing_stringlit_or_comment(char, t) =>
+        Some(z)
+      | (Inner(idx), (_, Some(t))) =>
+        let (before, after) = Token.split_nth(t, idx + 1);
+        insert_inside(~auto_indent, z, char, before, after, ~root);
+      | (Inner(_), (_, None)) => None
+      | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
       };
-    switch (z.caret, neighbor_tokens(z)) {
-    /* If we try to insert a quote inside an existing string, or a #
-     * in a comment, we are instead moved to the righthand side of
-     * the operand. Note that this behavior is load-bearing for the
-     * current parsing approach including Paste */
-    | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
-      z |> Caret.set(Outer) |> Zipper.move(Right)
-    | (Outer, (Some(t), _))
-        when !apart && Token.closing_stringlit_or_comment(char, t) =>
-      Some(z)
-    | (Inner(idx), (_, Some(t))) =>
-      let idx = idx + 1;
-      let char =
-        if (auto_indent && char == "\n" && Token.is_comment(t)) {
-          let (prefix, _) = Token.split_nth(t, idx);
-          let lines = String.split(prefix, ~on='\n');
-          let indent =
-            if (List.length(lines) == 1) {
-              let measured =
-                Measured.of_segment(
-                  Zipper.unselect_and_zip(z),
-                  Id.Map.empty,
-                  Id.Map.empty,
-                );
-              switch (Zipper.generalized_neighbor(Right, z)) {
-              | Some(p) => Measured.find_p(p, measured).origin.col
-              | None => 0
-              };
-            } else {
-              Token.leading_spaces(List.last_exn(lines));
-            };
-          "\n" ++ String.make(indent, ' ');
-        } else {
-          char;
-        };
-      insert_inside(~auto_indent, ~skip, z, char, idx, t, ~root);
-    | (Inner(_), (_, None)) => None
-    | (Outer, _) => insert_or_append(~auto_indent, ~apart, char, z, ~root)
-    };
+    }
   };
 };
 

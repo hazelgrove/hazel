@@ -368,6 +368,8 @@ let resolve =
        identifies pasted pieces by the ids absent from that snapshot. */
     let z =
       Zipper.has_char_selection(z)
+      /* A literal keeps its id. Leave both boundaries intact for paste_text. */
+      && Option.is_none(Insert.literal_remainders(z))
       && !(
            String.contains(clipboard, '\n')
            && Zipper.within_string_or_label(z)
@@ -399,13 +401,8 @@ let resolve =
    back between them. */
 let paste_text = (clipboard, z: Zipper.t, ~root) => {
   OptUtil.Syntax.(
-    switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(i), Some(token))
-        when
-          Token.is_string_or_comment(token)
-          && String.contains(clipboard, token.[0]) =>
-      let (before, after) = Token.split_nth(token, i + 1);
-      let (_, closing) = Token.delims(token);
+    let continue = (z, before, after) => {
+      let closing = String.prefix(before, 1);
       let* zipper_init =
         Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
       let* pasted = Parser.to_zipper(~root, ~zipper_init, clipboard);
@@ -414,8 +411,35 @@ let paste_text = (clipboard, z: Zipper.t, ~root) => {
       let* finished =
         Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
       CaretPreserving.return_to_paste(pasted, finished);
-    | _ => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
-    }
+    };
+    switch (Insert.literal_remainders(z)) {
+    | Some((z, before, after)) =>
+      String.contains(clipboard, before.[0])
+        ? continue(z, before, after)
+        : Insert.insert_inside(
+            ~auto_indent=false,
+            z,
+            clipboard,
+            before,
+            after,
+            ~root,
+          )
+    | None =>
+      let z =
+        Selection.is_empty(z.selection)
+          ? z : Zipper.normalize_and_destroy_selection(z, ~root);
+      switch (z.caret, Zipper.caret_token(z)) {
+      | (Inner(i), Some(token))
+          when
+            Token.is_string_or_comment(token)
+            && String.contains(clipboard, token.[0]) =>
+        let (before, after) = Token.split_nth(token, i + 1);
+        continue(z, before, after);
+      | (Outer, _)
+      | (Inner(_), None | Some(_)) =>
+        Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+      };
+    };
   );
 };
 
@@ -476,12 +500,7 @@ let act =
                around it, which pasted text replaces. Read the first key
                before joining the two sides. Otherwise replacing the space in
                `hint a` starts by turning the keyword into `hinta`. */
-            : paste_text(
-                clipboard,
-                Selection.is_empty(z.selection)
-                  ? z : Zipper.normalize_and_destroy_selection(z, ~root),
-                ~root,
-              )
+            : paste_text(clipboard, z, ~root)
         )
         |> return(CantPaste);
       };

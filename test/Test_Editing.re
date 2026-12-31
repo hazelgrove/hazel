@@ -7318,6 +7318,46 @@ let grapheme_tests = [
     ],
     ~goal="#a(́¦c#?",
   ),
+  test_case(
+    "A following accent stays after a replacement or split",
+    `Quick,
+    () => {
+      let edit = (s, l, r, key) =>
+        Printer.of_zipper(
+          ~holes="",
+          ~concave_holes="",
+          ~caret="¦",
+          perform(
+            Zipper.init(),
+            [
+              Paste(s),
+              move_point(~col=l, ()),
+              resize_point(~col=r, ~chunk=Some(ByChar), ()),
+              key,
+            ],
+          ),
+        );
+      let comment = "#ab\t́c#";
+      check(
+        string,
+        "opening delimiter",
+        "#(́¦c#",
+        edit(comment, 0, 4, Insert("(")),
+      );
+      check(
+        string,
+        "backward paste",
+        "#ax́¦c#",
+        edit(comment, 4, 2, Paste("x")),
+      );
+      check(
+        string,
+        "split",
+        "\"a\"b\t\"́c\"¦",
+        edit("\"ab\t́c\"", 2, 4, Insert("\"")),
+      );
+    },
+  ),
   test(
     ~name="Insert after emoji in string",
     ~acts=mk({|"😀"¦|}) @ mv_l(1) @ [Insert("1")],

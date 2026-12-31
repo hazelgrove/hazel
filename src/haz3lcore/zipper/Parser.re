@@ -29,8 +29,8 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
    spliced over at all — replacing its pieces would drop their unselected
-   characters — so it counts as a merge; Perform's Paste splits such a
-   selection off (normalize_char_selection) before any path runs. */
+   characters — so it counts as a merge; Perform keeps literal selections
+   intact until it can put the clipboard between the two fragments. */
 let boundary_merges = (text: string, z: Zipper.t): bool => {
   switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
