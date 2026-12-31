@@ -5405,6 +5405,49 @@ let tests = [
       Alcotest.test_case("extend a shortened comparison operand", `Quick, () =>
         ignore(decimal_roundtrip(("x!=", "!=", "1", ".2", Left)))
       ),
+      Alcotest.test_case(
+        "shorten a preserved fraction to a bare point",
+        `Quick,
+        () => {
+          let text = "x!=1.2";
+          let z0 = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+          let before = Zipper.zip(z0);
+          let tokens = reading(before).tokens;
+          let neighbor =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "!="));
+          let old =
+            List.find_exn(tokens, ~f=t => String.equal(t.word, "1.2"));
+          let check_dir = (moves, dir) => {
+            let z = move_to(~side=Left, old.at + 1, z0);
+            let step1 = Action.Destruct(Local(Left, ByChar));
+            let step2 = moves @ [Action.Destruct(Local(dir, ByChar))];
+            let run = z => Test_Editing.perform(perform(z, step1), step2);
+            let bare = run(z);
+            let cut = run(Zipper.add_manual(neighbor.tile, Probe, z));
+            Alcotest.(check(bool))(
+              "neighbor keeps id and probe",
+              true,
+              same_neighbor(neighbor, cut),
+            );
+            Alcotest.(check(bool))(
+              "probed and bare match",
+              true,
+              EditingPrelude.equal_segment(
+                Zipper.zip(bare),
+                Zipper.zip(cut),
+              ),
+            );
+            Alcotest.(check(bool))(
+              "only the number became a dot",
+              true,
+              with_remainder(before, old.tile, ".", cut)
+              && with_remainder(before, old.tile, ".", bare),
+            );
+          };
+          check_dir(Test_Editing.mv_r(2), Left);
+          check_dir(Test_Editing.mv_r(1), Right);
+        },
+      ),
     ]
     /* A projection already had its own dot. Deleting its receiver
        is a different edit from exposing the point of a number. */

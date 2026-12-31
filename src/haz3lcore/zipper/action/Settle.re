@@ -317,22 +317,41 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
     z,
   );
 
-/* Deleting the start of a token can expose a point to an operator
-   on the left. Keep the remainder on its own side of the caret: in
-   `x=1.2` the point belongs to the shortened number, not the `=`. */
+/* Deleting the start of a token, or the last digit of a fraction, can
+   expose a point to an operator on the left. Keep the remainder on its
+   own side of the caret: in `x=1.2` the point belongs to the shortened
+   number, not the `=`. */
 let exposes_point = (~was: Zipper.t, z: Zipper.t) =>
   Selection.is_empty(was.selection)
   && Poly.equal(z.caret, Outer)
-  && Option.exists(Zipper.caret_token(z), ~f=rest =>
-       (String.equal(rest, ".") || Token.is_fraction(rest))
-       && Option.exists(Zipper.caret_token(was), ~f=old =>
-            String.equal(Token.rm_edge(Right, old), rest)
-          )
-       && Option.exists(
-            List.hd(touching(Left, z)),
-            ~f=Token.is_potential_operator,
-          )
-     );
+  && (
+    Option.exists(Zipper.caret_token(z), ~f=rest =>
+      (String.equal(rest, ".") || Token.is_fraction(rest))
+      && Option.exists(Zipper.caret_token(was), ~f=old =>
+           String.equal(Token.rm_edge(Right, old), rest)
+         )
+      && Option.exists(
+           List.hd(touching(Left, z)),
+           ~f=Token.is_potential_operator,
+         )
+    )
+    || Option.exists(Zipper.neighbor_token(Left, z), ~f=rest =>
+         String.equal(rest, ".")
+         && Option.exists(
+              switch (was.caret) {
+              | Outer => Zipper.neighbor_token(Left, was)
+              | Inner(_) => Zipper.caret_token(was)
+              },
+              ~f=old =>
+              Token.is_fraction(old)
+              && String.equal(Token.rm_edge(Left, old), rest)
+            )
+         && Option.exists(
+              List.nth(touching(Left, z), 1),
+              ~f=Token.is_potential_operator,
+            )
+       )
+  );
 
 let settle =
     (
