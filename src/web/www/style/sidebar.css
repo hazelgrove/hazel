@@ -22,7 +22,15 @@
   flex-direction: column;
   gap: 1em;
   background-color: var(--ui-bkg);
-  scrollbar-color: var(--main-scroll-thumb) var(--surface-none);
+  scrollbar-width: none;
+  /* The local layer covers the bottom shadow at the end of the list. */
+  background-image:
+    linear-gradient(var(--ui-bkg), var(--ui-bkg)),
+    linear-gradient(transparent, var(--main-scroll-thumb));
+  background-position: bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 1em, 100% 0.75em;
+  background-attachment: local, scroll;
 }
 
 #persistent .tabs {
