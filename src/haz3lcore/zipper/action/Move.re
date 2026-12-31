@@ -274,7 +274,9 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
   let* t =
     switch (p) {
     | Tile(t) => Some(t)
-    | _ => None
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
     };
   let next = Tile.child_index_before(t, Tile.r_shard(delimiter)) + 1;
   let rec leading = rs =>
