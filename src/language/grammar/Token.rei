@@ -27,6 +27,7 @@ let is_secondary: string => bool;
 let is_string: string => bool;
 let empty_string: string;
 let is_string_delim: string => bool;
+let delims: t => (t, t);
 let strip_quotes: (~quote: string=?, string) => string;
 let string_quote: string => string;
 let column_to_grapheme_index: (string, int) => int;
@@ -66,25 +67,30 @@ let is_undefined: string => bool;
 let wild: string;
 let is_wild: string => bool;
 let is_keyword: string => bool;
+/* [is_keyword], plus the keywords reserved only in type position (`poly`,
+   `abs`, `rec`) when [sort] is a type sort. */
+let is_keyword_for_sort: (Sort.t, string) => bool;
 let is_wordish: t => bool;
 let is_symbolic: t => bool;
 let operator_chars: string;
 let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
+let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
-let is_potential_token: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
-/* `1e` and `5` to `1e-5`, if that is a float */
-let join_exponent: (t, t) => option(t);
-/* A negative exponent's three parts; any other token is its own only part */
-let parts: t => list(t);
-/* Would these two tokens lex differently side by side than apart? */
-let glues: (t, t) => bool;
+let has_negative_exponent: t => bool;
+let operand_edge: (Util.Direction.t, t) => t;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
+/* is_var without a module qualifier */
+let is_unqualified_var: string => bool;
 let is_ctr: string => bool;
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name: string => bool;
 let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
@@ -99,6 +105,7 @@ let mod_lbl: list(string);
 let empty_module: string;
 let is_empty_module: string => bool;
 let is_opening_bracket: t => bool;
+let is_closing_bracket: t => bool;
 let label_of_opening_bracket: t => option(list(t));
 let const_mono_delims: list(string);
 let bad_token_cls: string => bad_token_cls;

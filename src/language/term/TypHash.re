@@ -1,6 +1,6 @@
 /* A Merkle hash of a type: computed from its constructor and its children's
    hashes, ignoring ids, so two copies of the same type hash alike. Each type
-   object's hash is remembered in a JS WeakMap keyed by the object itself, so
+   object's hash is remembered in a table by the object itself, so
    asking again about an object already seen is one lookup, and a type built
    from parts already seen costs only its new nodes.
 
@@ -23,13 +23,12 @@
    all three lanes are derived from it (of_int). Names become leaves by
    interning (of_string), so source text cannot choose them.
 
-   A type holding an expression, a signature or projector data gets no hash
+   A type holding an expression, a signature as written or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
-   wrong one. An Unknown's provenance does not count; callers whose answer
-   depends on it must not use this. */
-open Js_of_ocaml;
-
+   wrong one. An Unknown's provenance does not count, nor what its hole holds,
+   which can be an expression; callers whose answer depends on it must not use
+   this, or ask TermBase.holds_other_terms. */
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
@@ -91,11 +90,26 @@ let of_tyvar = (x: TyVar.t): t =>
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
+/* The fold starts from the tag and the number of parts, so two arities are
+   apart before the first part. Otherwise a parent's running hash can equal
+   the hash of a child made of its first parts, and mixing the child in xors
+   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
+   offset by 2^29 to keep it from any tag or interned name: an arity equal
+   to the tag would start the fold at zero. */
 let combine = (n: int, parts: list(t)): t =>
-  List.fold(parts, ~init=tag(n), ~f=mix);
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
-/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
-   [hash] gives None and callers compute as if there were no cache. */
+/* Each object's hash. VALID for good: names are hashed as they are, by numbers
+   that are never given again ([interned]), and ids are left out. So who keeps an
+   answer by hash has to see to two things: that the names in the types mean the
+   same wherever it is asked, and that the answer is right for types with other
+   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
+   and [hash] gives None, so that callers compute as if there were no cache. */
+let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -103,38 +117,9 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
-let table: Lazy.t(Js.Unsafe.any) =
-  lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
-
-let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
-  let v: Js.Optdef.t(option(t)) =
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "get",
-      [|Js.Unsafe.inject(ty)|],
-    );
-  Js.Optdef.to_option(v);
-};
-let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
-  ignore(
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "set",
-      [|Js.Unsafe.inject(ty), Js.Unsafe.inject(h)|],
-    ),
-  );
-  h;
-};
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  if (!on_js) {
-    None;
-  } else {
-    switch (remembered(ty)) {
-    | Some(h) => h
-    | None => remember(ty, compute(ty))
-    };
-  }
+  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
@@ -167,10 +152,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
         ),
       );
     combine(7, entries);
-  | Prod(ts) => all(8, ts)
-  | ExplicitNonlabel => Some(tag(9))
+  | Prod(ts) =>
+    let+ entries = Option.all(List.map(ts, ~f=entry));
+    combine(8, entries);
   | Label(l) => Some(combine(10, [of_string(l)]))
-  | TupLabel(a, b) => all(11, [a, b])
   | Parens(t) => all(12, [t])
   | Rec(p, t) =>
     let* hp = tpat(p);
@@ -180,17 +165,129 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(15, [hp, ht]);
-  | ProdProjection(a, b) => all(16, [a, b])
+  | ProdProjection(t, l) =>
+    let* ht = hash(t);
+    let+ hl = label(l);
+    combine(16, [ht, hl]);
+  | Path(Select(p, selection, l)) =>
+    let* hp = hash(p);
+    let+ hl = label(l);
+    combine(
+      switch (selection) {
+      | ModuleStep => 38
+      | TypeStep => 39
+      },
+      [hp, hl],
+    );
+  | Path(Literal(_)) => None
+  | Path(Call(p, a)) => all(42, [p, a])
+  | Path(Instantiate(p, a)) => all(40, [p, a])
+  | Path(Narrow(p, a)) => all(41, [p, a])
+  | Path(This) => Some(tag(44))
+  | Path(Hidden({ name, _ })) => Some(combine(43, [of_tyvar(name)]))
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypAbs(p, t) =>
+    let* hp = tpat(p);
+    let+ ht = hash(t);
+    combine(18, [hp, ht]);
+  | TypParamAp(a, b) => all(19, [a, b])
+  | TypTuple(ts) => all(20, ts)
+  | Deferral => Some(tag(30))
+  | TypeMember({ up, root }) =>
+    let (kind, name) =
+      switch (root) {
+      | ValueRoot(name) => (0, name)
+      | TypeRoot(name) => (1, name)
+      };
+    Some(combine(27, [of_int(up), of_int(kind), of_string(name)]));
+  | Sig(Closed(items)) =>
+    let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
+    combine(28, hs);
   | Projector(_)
-  | ProofOf(_)
-  | Sig(_) => None
+  /* Not read yet: what its items refer to depends on their order. */
+  | Sig(Open(_)) => None
   };
 }
-and tpat = (p: TermBase.TPat.t): option(t) =>
-  switch (p.term) {
-  | Var(x) => Some(combine(21, [of_tyvar(x)]))
-  | EmptyHole => Some(tag(22))
-  | Invalid(s) => Some(combine(23, [of_string(s)]))
+/* An item of a closed signature: what it declares, whatever it is written as. */
+and sig_item = (item: TermBase.Sig.t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let rec value = (~ty=None, p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Var(x) => member(34, x, ty)
+    /* As in Sig.read_item, the outermost annotation declares the
+       member. Any inner one is checked against that declaration. */
+    | Asc(p, inner) => value(~ty=Option.first_some(ty, Some(inner)), p)
+    | Parens(p) => value(~ty, p)
+    /* Any other pattern declares no plain member. */
+    | _ => None
+    }
+  and member = (n, x, ty) =>
+    switch (ty) {
+    | None => Some(combine(n, [of_string(x)]))
+    | Some(ty) =>
+      let+ h = hash(ty);
+      combine(n, [of_string(x), h]);
+    };
+  switch (item.term) {
+  | SigLet(p) => value(p)
+  | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
+    member(35, x, Some(ty))
+  | SigType(p, None) =>
+    let+ hp = tpat(p);
+    combine(36, [hp]);
+  | SigType(p, Some(ty)) =>
+    let* hp = tpat(p);
+    let+ h = hash(ty);
+    combine(36, [hp, h]);
+  | SigHole([], args) =>
+    let+ h = hash(args);
+    combine(37, [h]);
+  | SigHole(_, _) => None
+  | EmptyHole => Some(tag(37))
+  /* Rare, and nothing is lost by not remembering them. */
+  | SigModule(_)
+  | Invalid(_)
   | MultiHole(_) => None
   };
+}
+/* A labeled entry differs from its value alone, and an explicit `_ =`
+   from no label at all: types equal only up to these hash apart, which
+   costs a missed reuse and never a wrong one. */
+and entry =
+    (e: Grammar.tuple_entry(IdTagged.IdTag.t, TermBase.Typ.t)): option(t) =>
+  switch (e) {
+  | Unlabeled(t) => hash(t)
+  | Labeled(_, l, t) =>
+    open Util.OptUtil.Syntax;
+    let* hl = label(l);
+    let+ ht = hash(t);
+    combine(11, [hl, ht]);
+  }
+and label = (l: TermBase.Label.t): option(t) =>
+  switch (l.term) {
+  | Label(name) => Some(combine(27, [of_string(name)]))
+  | ExplicitNonlabel => Some(tag(9))
+  | EmptyHole => Some(tag(28))
+  | Invalid(s) => Some(combine(29, [of_string(s)]))
+  | MultiHole(_) => None
+  }
+and tpat = (p: TermBase.TPat.t): option(t) => {
+  Util.OptUtil.Syntax.(
+    switch (p.term) {
+    | Var(x) => Some(combine(21, [of_tyvar(x)]))
+    | EmptyHole => Some(tag(22))
+    | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Param(head, ps) =>
+      let* hh = tpat(head);
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(24, [hh, ...hps]);
+    | Tuple(ps) =>
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(25, hps);
+    | Parens(p) =>
+      let+ hp = tpat(p);
+      combine(26, [hp]);
+    | MultiHole(_) => None
+    }
+  );
+};

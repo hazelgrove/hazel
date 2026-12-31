@@ -1,5 +1,7 @@
 ; The bisect_ppx exclusions for derived serializers, which every instrumented
-; stanza under src/ passes to the backend. See gen_bisect_exclude.ml.
+; stanza under src/ passes to the backend. See gen_bisect_exclude.ml. It is given
+; the source files by name: listing src in the build directory would race with
+; the actions that write there.
 
 (executable
  (name gen_bisect_exclude)
@@ -15,7 +17,7 @@
    %{targets}
    (chdir
     %{project_root}
-    (run %{exe:gen_bisect_exclude.exe} src)))))
+    (run %{exe:gen_bisect_exclude.exe} %{deps})))))
 
 (executable
  (name check_test_linkage)
