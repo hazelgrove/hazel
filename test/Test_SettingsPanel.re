@@ -68,6 +68,7 @@ let switch_action = settings => {
   H.trigger(button, ~event_name="onclick", ~extra_fields=[]);
   switch (actions^) {
   | [Globals.Action.Set(action)] => action
+  /* We replay only Set. Accepting any other dispatch could hide a side effect. */
   | _ => fail("expected one settings action")
   };
 };
