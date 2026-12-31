@@ -224,47 +224,25 @@ let rec argument = (ctx: Ctx.t, input, x) => {
   | Parens(a) => wrap(Parens(argument(ctx, input, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, input, a)))
   | _ =>
-    let lift =
-      switch (
-        LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input),
-        term,
-      ) {
-      | (Some((field, name, ty)), _) =>
-        let supplied =
-          switch (term) {
-          | Prod(es) => Some(es)
-          | Path(Literal(_)) => Some([])
-          | _ =>
-            Typ.path_value_type(ctx, x)
-            |> Option.bind(~f=t =>
-                 switch (Typ.tuple_type(MatchedTyp.head(ctx, t))) {
-                 | Entries(es) => Some(es)
-                 | NoTuple => Some([])
-                 | MayBeTuple => None
-                 }
-               )
-          };
-        switch (supplied) {
-        | Some([entry])
-            when
-              TupleEntry.may_line_up(
-                Typ.label_claim(field),
-                TupleEntry.term_claim(entry),
-              ) =>
-          None
-        | Some(_) => Some((name, ty))
-        | None => None
-        };
-      | _ => None
+    let source =
+      switch (term) {
+      | Prod(es) => TupleEntry.Literal(es)
+      | Path(Literal(_)) => Literal([])
+      /* Paths to values already have their type. */
+      | _ => Typed
       };
+    let infer = TupleEntry.may_add_labels(source);
+    let lift =
+      infer
+        ? LabeledTupleStaticsHelpers.sole_labeled_field(ctx, input) : None;
     switch (lift) {
-    | Some((name, ty)) =>
+    | Some((_, name, ty)) =>
       Typ.temp(Prod([TupleEntry.labeled(name, argument(ctx, ty, x))]))
     | None =>
       switch (term) {
       | Prod(es) =>
         let (es, tys) =
-          MatchedTyp.prod(ctx, es, TupleEntry.term_claim, input);
+          MatchedTyp.prod(ctx, es, TupleEntry.claim_at(source), input);
         wrap(
           Prod(
             List.map2_exn(
@@ -273,10 +251,14 @@ let rec argument = (ctx: Ctx.t, input, x) => {
               ~f=(e, ty) => {
                 let e =
                   TupleEntry.map(argument(ctx, TupleEntry.value(ty)), e);
-                Option.value_map(
-                  TupleEntry.known_label_name(ty), ~default=e, ~f=l =>
-                  TupleEntry.with_inferred_label(l, e)
-                );
+                if (!infer) {
+                  e;
+                } else {
+                  Option.value_map(
+                    TupleEntry.known_label_name(ty), ~default=e, ~f=l =>
+                    TupleEntry.with_inferred_label(l, e)
+                  );
+                };
               },
             ),
           ),

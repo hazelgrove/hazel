@@ -608,26 +608,34 @@ let match_tup_label =
    go. A marked label is set aside, so its entry fits where no label is
    expected. */
 let entry_may_fit =
-    (~label_is_marked: bool, ty: TupleEntry.t(t), entry: TupleEntry.t('e))
+    (
+      ~claim=TupleEntry.term_claim,
+      ~label_is_marked: bool,
+      ty: TupleEntry.t(t),
+      entry: TupleEntry.t('e),
+    )
     : bool =>
   label_is_marked
     ? Option.is_none(match_tup_label(ty))
-    : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
+    : TupleEntry.may_line_up(label_claim(ty), claim(entry));
 
 let align_entries =
     (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
     : list(TupleEntry.t('e)) => {
-  let labels_known = !List.exists(entries, ~f=TupleEntry.label_unknown);
+  let source = TupleEntry.Literal(entries);
+  let infer =
+    TupleEntry.may_add_labels(source)
+    && !List.exists(entries, ~f=TupleEntry.label_unknown);
   switch (
     TupleEntry.arrange(
       ~place=label_claim,
-      ~entry=TupleEntry.term_claim,
+      ~entry=TupleEntry.claim_at(source),
       tys,
       entries,
     )
     |> List.map2(tys, ~f=(ty, entry) =>
          switch (match_tup_label(ty)) {
-         | Some((name, _)) when labels_known =>
+         | Some((name, _)) when infer =>
            TupleEntry.with_inferred_label(name, entry)
          | Some(_)
          | None => entry

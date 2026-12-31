@@ -175,20 +175,6 @@ let custom_statics_of_head =
   | Projector(_) => None
   };
 
-/* Whether a branch of the ifs and cases that give `e`'s value is of unknown
-   type, given the infos `e` was synthesized with. */
-let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
-  let is_unknown = (branch: Exp.t) =>
-    switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
-    | Some({ elab_syn_ty, ctx, _ }) =>
-      Typ.is_unknown(MatchedTyp.head(ctx, elab_syn_ty))
-    | None => false
-    };
-  List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
-    is_unknown(branch) || has_branch_of_unknown_type(ctx, m, branch)
-  );
-};
-
 /* `let p = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `let_binding`. */
 type let_binding = {
@@ -2115,10 +2101,8 @@ and uexp_to_info_map_core =
 
      The premise is the only analysis of [e] at [ty], and all that is known of
      the lifted value comes from it. To analyze [e] a second time inside the
-     tuple would double the work at each level of a nested value.
-     [inner_labels] are those of further such tuples within it, outermost
-     first. */
-  let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
+     tuple would double the work at each level of a nested value. */
+  let lift_into_singleton = (l, entry_ty, m) => {
     /* The written value keeps its ids for probes and test reports.
        Its implicit typfuns continue those around the inserted tuple,
        or the two wrappers would get the same id. */
@@ -2126,19 +2110,13 @@ and uexp_to_info_map_core =
       go(~ana=entry_ty, ~ancestors=outer_ancestors, ~chain, uexp, m);
     /* As for casts, each inserted tuple needs a stable id and a
        program entry so that an edit can reuse the whole result. */
-    let labels = [l, ...inner_labels];
     let tuple =
-      List.fold_right(labels, ~init=entry_elab, ~f=(l, value) =>
-        IdTagged.derived(
-          ~salt="singleton-label",
-          Exp.rep_id(value),
-          Tuple([TupleEntry.labeled(l, value)]): Exp.term,
-        )
+      IdTagged.derived(
+        ~salt="singleton-label",
+        Exp.rep_id(entry_elab),
+        Tuple([TupleEntry.labeled(l, entry_elab)]): Exp.term,
       );
-    let singleton_type = value_ty =>
-      List.fold_right(labels, ~init=value_ty, ~f=(l, ty) =>
-        Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
-      );
+    let singleton_type = ty => Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp;
     let (info, elab, _) =
       add(
         ~elab_term=tuple,
@@ -2146,16 +2124,13 @@ and uexp_to_info_map_core =
         ~syn_ty=singleton_type(entry.syn_ty),
         ~disputed=
           _ => ModuleHelpers.map_dispute(entry.disputed, ~f=singleton_type),
-        ~known=
-          List.fold(labels, ~init=entry.known, ~f=(k, _) =>
-            Known.entries([k])
-          ),
+        ~known=Known.entries([entry.known]),
         ~message=entry.message,
         ~co_ctx=entry.co_ctx,
         ~probe_targets=entry.probe_targets,
         ~label_inference=
           Info.singleton_label_inferences(
-            labels, ~within=entry.label_inference, ~entry=label_inference =>
+            [l], ~within=entry.label_inference, ~entry=label_inference =>
             {
               ...entry,
               label_inference,
@@ -2181,10 +2156,12 @@ and uexp_to_info_map_core =
 
   /* A tuple literal with labels of its own where one other label, `l`, is
      expected. That is the error, on each label that is not `l`, or on the tuple
-     if there is none, as in (a=1, 2) for (a=(a=Int, Int)). The rest is checked,
-     and runs, as if the missing labels were around it. */
-  let refused_literal = (entries, inner_ty, l, ~inner_labels, m) => {
-    let (info, elab, m) = lift_into_singleton(~inner_labels, l, inner_ty, m);
+     if there is none. Check the fields at their own type for recovery,
+     returning the expected type to avoid a second error on the binding.
+     The cast records the mismatch in the running program. */
+  let refused_literal = (entries, inner_ty, l, m) => {
+    let (info, elab, m) =
+      go(~ana=inner_ty, ~ancestors=outer_ancestors, ~chain, uexp, m);
     let unexpected =
       List.filter_map(entries, ~f=entry =>
         switch (entry) {
@@ -2230,7 +2207,20 @@ and uexp_to_info_map_core =
           set_marks_label(m, label, [InvalidLabel(name, [l])])
         )
       };
-    (info, elab, m);
+    let ty = Typ.synswitch_to_internal(ana);
+    let (elab, m) =
+      in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
+    (
+      {
+        ...info,
+        syn_ty: ty,
+        elab_syn_ty: ty,
+        elab_term: elab,
+        known: Known.nothing,
+      },
+      elab,
+      m,
+    );
   };
 
   // HACK: we use the co-context to check for unused variables in surrounding
@@ -2391,6 +2381,7 @@ and uexp_to_info_map_core =
       let (elab_term, marks: list(Mark.t), message: option(Message.t)) =
         switch (position) {
         | InAp
+        | InApBare
         | InApNth(_) => (
             Deferral(position) |> rewrap,
             [],
@@ -4125,7 +4116,7 @@ and uexp_to_info_map_core =
                 switch (
                   TupleEntry.line_up(
                     Typ.label_claim(field),
-                    TupleEntry.term_claim(arg),
+                    TupleEntry.value_claim(arg),
                   )
                 ) {
                 | Differ => !marked_unexpected(arg)
@@ -6129,59 +6120,24 @@ and uexp_to_info_map_core =
       (info, elab, m);
     };
 
-  // This is for lifting single values into a singleton labeled tuple when the label is not present
-
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
-  /* A literal with labels of its own is not lifted, nor a module that is
-     written out: ana goes down to it, and any other branch is lifted by
-     itself. */
-  | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
-    let missing =
-      LabeledTupleStaticsHelpers.(
-        labeled_literal(uexp)
-        |> Option.bind(~f=entries =>
-             labels_missing_around(ctx, ana, entries)
-             |> Option.map(~f=missing => (entries, missing))
-           )
-      );
-    switch (missing) {
-    | Some((entries, ([l, ...inner_labels], inner_ty))) =>
-      refused_literal(entries, inner_ty, l, ~inner_labels, m)
-    | Some((_, ([], _)))
-    | None => default_case()
+  | Some((_, label, ty)) when Option.is_some(ctx.use_mode) =>
+    let source = LabeledTupleStaticsHelpers.label_source(ctx, uexp);
+    switch (source) {
+    | _ when TupleEntry.may_add_labels(source) =>
+      lift_into_singleton(label, ty, m)
+    | Literal(entries) =>
+      switch (
+        LabeledTupleStaticsHelpers.labels_missing_around(ctx, ana, entries)
+      ) {
+      | Some(([l, ..._], inner_ty)) =>
+        refused_literal(entries, inner_ty, l, m)
+      | Some(([], _))
+      | None => default_case()
+      }
+    | Typed => cast_unknown(default_case())
     };
-  | Some((_, l1, ana_ty))
-      when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
-    lift_into_singleton(l1, ana_ty, m)
-  | Some((ana_entry, l1, ana_ty)) =>
-    // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
-
-    /* Only the types of this pass are read: the expression's, and those of its
-       branches. */
-    let (e, _, m_types) = go(~ana=syn, ~only_type=true, uexp, Map.empty);
-
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
-    | Entries([entry])
-        when
-          Typ.may_line_up(ana_entry, entry)
-          || LabeledTupleStaticsHelpers.mislabels_sole_field(
-               ctx,
-               ~field=ana_ty,
-               entry,
-             ) =>
-      default_case()
-    /* Only the value tells whether it is the one-entry tuple or that entry's
-       value, so a cast decides as the program runs
-       (Ascriptions.is_value_of_field). */
-    | MayBeTuple => cast_unknown(default_case())
-    /* A branch whose type is not known may be the tuple, though another is
-       known to be the entry's value: each is lifted by itself. */
-    | Entries(_)
-    | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
-      default_case()
-    | Entries(_)
-    | NoTuple => lift_into_singleton(l1, ana_ty, m)
-    };
+  | Some(_) => cast_unknown(default_case())
   /* Avoid opening the type of a module's exports at every enclosing let. */
   | None when Typ.is_unknown(ana) => default_case()
   | None =>
@@ -6562,7 +6518,7 @@ and upat_to_info_map =
     (entry, lifted);
   };
 
-  /* refused_literal for a tuple pattern with labels of its own. Such a rule may
+  /* Recover a tuple pattern with labels of its own. Such a rule may
      not match, as any other with an error. */
   let refused_pattern = (entries, inner_ty, l, ~inner_labels, m) => {
     let (entry, (info, elab, m)) =

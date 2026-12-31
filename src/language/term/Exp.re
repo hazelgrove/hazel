@@ -604,6 +604,7 @@ let is_deferral = (e: t) => {
 
 let deferral_number = (e: t): option(int) =>
   switch (e.term) {
+  | Deferral(InApBare) => Some(0)
   | Deferral(InApNth(n)) => Some(n)
   /* no numbered deferral */
   | _ => None

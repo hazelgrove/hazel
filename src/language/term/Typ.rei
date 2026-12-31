@@ -139,7 +139,13 @@ let may_line_up_all:
 /* Whether a tuple's entry may stand where the first entry is expected, as far
    as labels go; one whose label is marked, only where no label is expected */
 let entry_may_fit:
-  (~label_is_marked: bool, TupleEntry.t(t), TupleEntry.t('e)) => bool;
+  (
+    ~claim: TupleEntry.t('e) => TupleEntry.claim=?,
+    ~label_is_marked: bool,
+    TupleEntry.t(t),
+    TupleEntry.t('e)
+  ) =>
+  bool;
 
 /* A tuple's entries in the order of the product's they go with
    (TupleEntry.arrange), an entry without a label with the name of its

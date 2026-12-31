@@ -30,6 +30,13 @@ type claim =
   | Closed;
 let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
+/* A literal's entries after setting aside repeated labels. An atom or
+   other single expression written as the field has no entries of its own. */
+type source('e) =
+  | Literal(list(t('e)))
+  | Typed;
+let may_add_labels: source('e) => bool;
+let claim_at: (source('e), t('e)) => claim;
 let value_claim: t('e) => claim;
 
 /* A type entry's claim. Without a written label, it is Open if it is a bare

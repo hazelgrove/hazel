@@ -440,37 +440,6 @@ let guarded = (d: DHExp.t) =>
   | _ => None
   };
 
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet may still turn out to be the tuple, so it waits. A
-   function goes into the tuple with its closure and its type. */
-let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
-  switch (DHExp.term_of(d)) {
-  | Tuple([entry]) =>
-    !
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.value_claim(entry),
-      )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  /* A hole can change a module's members, never its outer shape.
-     Lift the whole value with its guard, so the field cast still
-     waits on any member the hole could replace. */
-  | Module(items)
-  | Closure(_, { term: Module(items), _ }) =>
-    Option.is_some(Mod.value_bindings(items))
-  | Asc(_) when Option.is_some(guarded(d)) => true
-  /* any other form */
-  | _ => Option.is_some(parts_of_value(d))
-  };
-
 /* A seal erases a definition, but its public signature still says
    how many parameters the member takes. Read that declaration when
    checking another view, including a cast through unknown. */
@@ -909,17 +878,6 @@ let seal =
   | (None, _) => Option.map(picked, ~f=wrap)
   };
 };
-/* Whether a value cast to [ty] would be lifted into a tuple of one label. */
-let is_lifted_at = (ty: Typ.t): bool =>
-  Option.is_some(
-    LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
-  );
-
-/* Whether a cast to [ty] may lift a value, or a part of one, into a tuple of
-   one label. Unlike a check, lifting allocates a new wrapper, so dropping a
-   middle cast to or across such a type changes the result. */
-let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
-
 let has_label_hole: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {
@@ -1112,27 +1070,22 @@ let add_cast =
     : 'd => {
   let rec has = (t, d) =>
     switch (split(d)) {
-    | Some((d, t')) => same_cast(t', t) || !may_lift(t') && has(t, d)
+    | Some((d, t')) => same_cast(t', t) || has(t, d)
     | None => false
     };
   let rec without_middle = (t, d) =>
-    if (may_lift(t)) {
-      d;
-    } else {
-      switch (split(d)) {
-      | Some((_, t')) when may_lift(t') => d
-      | Some((d', t')) when has(t, d') =>
-        let rest = without_middle(t, d');
-        if (same_cast(t', t)) {
-          rest;
-        } else if (phys_equal(rest, d')) {
-          d;
-        } else {
-          recast(d, rest, t');
-        };
-      | Some(_)
-      | None => d
+    switch (split(d)) {
+    | Some((d', t')) when has(t, d') =>
+      let rest = without_middle(t, d');
+      if (same_cast(t', t)) {
+        rest;
+      } else if (phys_equal(rest, d')) {
+        d;
+      } else {
+        recast(d, rest, t');
       };
+    | Some(_)
+    | None => d
     };
   let apart = () => cast(without_middle(t, d), t);
   switch (split(d)) {
@@ -1292,13 +1245,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   | Asc(e, t) =>
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.term_of(t_head)) {
-    /* The tuple is new, and the value keeps its id as the entry's. */
-    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
-        when is_lifted_at(t) && is_value_of_field(field, e) =>
-      Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
-        |> DHExp.fresh,
-      )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known, assumed) = guarded(e);
       let forget = () => {
@@ -1825,8 +1771,7 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
   };
 
 /* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
-   that asks for labels: the cast puts values into tuples of one label, or it
-   fails and shows the labels asked for. d has to be finished: a cast goes into
+   that asks for labels: a failed cast shows the labels asked for. d has to be finished: a cast goes into
    the branches of an `if`, which would be cast again, and the call waits for a
    label that is a hole. The call may also be stuck for another reason, and is
    then left as it is, or its argument would be cast without end. */

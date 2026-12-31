@@ -1020,6 +1020,8 @@ module Transition = (EV: EV_MODE) => {
           let is_alone =
             List.exists(d4s, ~f=entry =>
               switch (entry) {
+              | Grammar.Labeled(_, _, { term: Deferral(InApBare), _ }) =>
+                true
               | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
               | Labeled(_) => false
               }
