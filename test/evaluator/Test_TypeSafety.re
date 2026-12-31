@@ -1901,6 +1901,10 @@ let tests = (
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
     ),
+    holds_of(
+      ~speed=`Quick,
+      "let x : (a=Int, ?) = (a=1, b=true) in ([x] : ?) : [(b=Bool, a=Int)]",
+    ),
     Alcotest.test_case(
       "a failed cast marks the empty list with its stored type", `Quick, () =>
       cast_mark(
