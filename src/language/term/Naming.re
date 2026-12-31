@@ -119,7 +119,8 @@ let definitions_in =
                       (member, Typ.temp(Var(name))),
                       ...own,
                     ]
-                  | _ => own
+                  | Some(Binder(_) | Builtin | PathRoot(_))
+                  | None => own
                   }
                 | None => own
                 };
@@ -786,7 +787,13 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
               tp,
               Singleton(def),
             )
-          | _ => below
+          | Var(_)
+          | Param(_)
+          | Tuple(_)
+          | Parens(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => below
           };
         (below, tp, called_here(inside, def));
       },
