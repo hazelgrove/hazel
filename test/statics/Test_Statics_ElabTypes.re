@@ -816,7 +816,7 @@ let rec type_of =
               );
             (
               vars @ env,
-              List.map(vars, ~f=((x, ty)) =>
+              List.map(Mod.is_local(item) ? [] : vars, ~f=((x, ty)) =>
                 Option.map(ty, ~f=field(item, Mod.label(item, x)))
               )
               @ members,
@@ -826,6 +826,7 @@ let rec type_of =
             (env, members);
           /* A hole can supply a member required by a cast but contributes
              no name to the module's own type. Keep all the known names. */
+          | ModImport(_)
           | EmptyHole
           | Invalid(_)
           | MultiHole(_) => (env, members)
