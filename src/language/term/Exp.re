@@ -422,6 +422,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
 // determine when to allow for recursive definitions in a let binding.
 let rec is_fun = (e: t) => {
   switch (e.term) {
+  | Filter(_, e)
   | Parens(e)
   | Projector(_, e) => is_fun(e)
   | Asc(e, _) => is_fun(e)
@@ -455,7 +456,6 @@ let rec is_fun = (e: t) => {
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Cons(_)
   | ListConcat(_)
   | Closure(_)
@@ -530,6 +530,7 @@ let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
   || (
     switch (e.term) {
+    | Filter(_, e)
     | Asc(e, _)
     | Parens(e)
     | Projector(_, e) => is_tuple_of_functions(e)
@@ -565,7 +566,6 @@ let rec is_tuple_of_functions = (e: t) =>
     | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
@@ -670,6 +670,7 @@ let rec get_num_of_functions = (e: t) =>
     Some(1);
   } else {
     switch (e.term) {
+    | Filter(_, e)
     | Parens(e)
     | Projector(_, e) => get_num_of_functions(e)
     /* the functions of the projected entry, as is_tuple_of_functions
@@ -700,7 +701,6 @@ let rec get_num_of_functions = (e: t) =>
     | Let(_)
     | Theorem(_)
     | Forall(_)
-    | Filter(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)
@@ -912,6 +912,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   switch (term) {
   | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
   | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
+  | Filter(k, e) => Filter(k, map_fn_name(f, e)) |> rewrap
   | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap
   | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
   | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
@@ -943,7 +944,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Seq(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Cons(_)
   | ListConcat(_)

@@ -101,6 +101,10 @@ let tests = (
   "Statics.Filter",
   [
     no_static_errors(
+      "a filtered function binds its recursive name",
+      "let f = debug hide($e) in fun n -> if n < 1 then 1 else n * f(n-1) in f(3)",
+    ),
+    no_static_errors(
       "a written signature can hide members through a filter",
       "let w = {let x=1} in ((debug hide($e) in w) : {})",
     ),
