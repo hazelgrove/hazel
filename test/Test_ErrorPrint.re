@@ -548,12 +548,17 @@ type wanted = {
   binders: list(list(string)),
   body: simple,
   ana: simple,
+  same_shape: bool,
 };
 let gen_wanted: QCheck.Gen.t(wanted) = {
   open QCheck.Gen;
   let* binders = oneof_list([[["a"]], [["a", "b"]], [["a"], ["b"]]]);
   let* body = gen_simple(~vars=List.concat(binders));
-  let ground = oneof_list([S_atom(Int), S_atom(Bool), S_unknown]);
+  let ground =
+    oneof_weighted([
+      (3, oneof_list([S_atom(Int), S_atom(Bool), S_unknown])),
+      (1, gen_simple(~vars=[])),
+    ]);
   let rec filled = (t, st) =>
     switch (t) {
     | S_var(_) => ground(st)
@@ -565,12 +570,13 @@ let gen_wanted: QCheck.Gen.t(wanted) = {
     | S_pair(a, b) => S_pair(filled(a, st), filled(b, st))
     | S_arrow(a, b) => S_arrow(filled(a, st), filled(b, st))
     };
-  let+ ana =
-    oneof_weighted([(3, filled(body)), (1, gen_simple(~vars=[]))]);
+  let* same_shape = map(n => n != 0, int_bound(3));
+  let+ ana = same_shape ? filled(body) : gen_simple(~vars=[]);
   {
     binders,
     body,
     ana,
+    same_shape,
   };
 };
 let poly_of = ({ binders, body, _ }) =>
@@ -590,7 +596,7 @@ let poly_of = ({ binders, body, _ }) =>
   );
 
 /* An error suggests type arguments exactly where some make the type fit. */
-let suggests_what_fits = wanted => {
+let suggests_what_fits = (wanted, ~fits) => {
   let is_suggested =
     ImplicitQuantification.type_arguments_message(
       Ctx.empty,
@@ -600,18 +606,19 @@ let suggests_what_fits = wanted => {
       ~syn=poly_of(wanted),
     )
     |> Option.is_some;
-  let fits =
-    Option.is_some(solve(String.Map.empty, wanted.body, wanted.ana));
   Bool.equal(is_suggested, fits)
   || QCheck.Test.fail_reportf("suggested: %b, fits: %b", is_suggested, fits);
 };
 
 let type_argument_suggestion_law = {
+  /* If independent fillings fit but no common filling does, some uses conflict. */
+  let conflicts =
+    QuickAndSlow.aim(~minimum=5, "conflicting uses of one variable");
   let refused = QuickAndSlow.aim(~minimum=60, "without fitting arguments");
   QuickAndSlow.law(
     ~quick=60,
     ~count=1000,
-    ~aims=[refused],
+    ~aims=[refused, conflicts],
     "type arguments are suggested where some fit, and nowhere else",
     QCheck.make(
       ~print=
@@ -624,10 +631,15 @@ let type_argument_suggestion_law = {
       gen_wanted,
     ),
     wanted => {
-      if (Option.is_none(solve(String.Map.empty, wanted.body, wanted.ana))) {
+      let fits =
+        Option.is_some(solve(String.Map.empty, wanted.body, wanted.ana));
+      if (!fits) {
         QuickAndSlow.reach(refused);
+        if (wanted.same_shape) {
+          QuickAndSlow.reach(conflicts);
+        };
       };
-      suggests_what_fits(wanted);
+      suggests_what_fits(wanted, ~fits);
     },
   );
 };
@@ -1134,6 +1146,12 @@ let tests = [
         reports(
           "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> let h : poly b -> b -> Int = typfun b -> fun u -> type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
           "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
+        )
+      ),
+      test_case("one type argument cannot be both Int and Bool", `Quick, () =>
+        says(
+          "let id : a -> a = fun x -> x in (id : Int -> Bool)",
+          "Expecting type Int -> Bool but got inconsistent type a -> a",
         )
       ),
       ...type_argument_suggestion_law,
