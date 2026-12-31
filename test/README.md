@@ -271,7 +271,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/dune`** defines the test library (`hazelTests`) and its runners. The Makefile uses `@runtest` for the full suite and `@test-quick` for quick tests. Only the full suite runs `test_cli.t`, which uses `cli_page.re` to compare CLI formatting with what the editor saves. The separate `@test-perf` alias runs `perf_budgets.re` and the scaling check.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`SuiteRunner.re`** runs Alcotest on `Language.Trampoline`. Alcotest advances to the next case inside `bind`, even when it skips a case. Calling that continuation directly in JavaScript would keep a stack frame for every earlier case. The runner always queues the continuation with `Bind`, even for a completed step. `Junit_alcotest.wrap_test` records each result for the report.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
@@ -288,8 +288,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - List a file that a test opens by path in the `files-tests-read` alias of
   `test/dune`; otherwise a change to that file alone does not rerun the suite.
 - Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
-  (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
-  only what `haz3ltest.re` or `perf_budgets.re` reaches. Both `@runtest` and
+  (e.g. `statics/Test_Statics.re`). Dune compiles every module here, but each
+  runner links only the modules it reaches. Both `@runtest` and
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
