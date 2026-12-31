@@ -65,12 +65,11 @@ let toggle = (~needs=[], name, active, setting, tooltip) =>
 let waiting_note = (waiting_for: list(string)): option(string) =>
   switch (waiting_for) {
   | [] => None
-  | [n] => Some("Needs " ++ n ++ ". Click to turn " ++ n ++ " on.")
   | ns =>
     Some(
       "Needs "
       ++ String.concat(~sep=" and ", ns)
-      ++ ". Click to turn them on.",
+      ++ ". Click to turn this setting off.",
     )
   };
 

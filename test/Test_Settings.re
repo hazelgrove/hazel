@@ -294,11 +294,7 @@ let turning_evaluation_on_turns_types_on = () => {
   check(bool, "Evaluation runs", true, CoreSettings.evaluating(on.core));
 };
 
-/* What clicking a waiting setting does, from the panel or from the command
-   palette, which runs the same action: it turns on what the setting needs
-   and keeps the setting on. Everything that depends on this choice is
-   tested from here to `tests`. */
-
+/* The panel and palette both send the same toggle action. */
 let clicking_while_types_is_off = () => {
   let settings: list((string, Settings.Update.t, CoreSettings.t => bool)) = [
     ("Evaluation", Dynamics, CoreSettings.evaluating),
@@ -317,8 +313,21 @@ let clicking_while_types_is_off = () => {
     ~f=((name, action, in_effect)) => {
       check(bool, name ++ " waits", false, in_effect(types_off.core));
       let clicked = update(action, types_off);
-      check(bool, name ++ " takes effect", true, in_effect(clicked.core));
-      let again = update(action, clicked);
+      check(bool, name ++ " leaves Types off", false, clicked.core.statics);
+      check(
+        bool,
+        name ++ " stays off when Types returns",
+        false,
+        in_effect(update(Statics, clicked).core),
+      );
+      let resumed = update(action, clicked);
+      check(
+        bool,
+        name ++ " second click enables",
+        true,
+        in_effect(resumed.core),
+      );
+      let again = update(action, resumed);
       check(bool, name ++ " turns off", false, in_effect(again.core));
       check(bool, name ++ " leaves Types on", true, again.core.statics);
     },
@@ -336,15 +345,33 @@ let clicking_probe_all_while_evaluation_is_off = () => {
     false,
     CoreSettings.probing_all(evaluation_off.core),
   );
-  let clicked = update(ProbeAll, evaluation_off);
-  check(bool, "takes effect", true, CoreSettings.probing_all(clicked.core));
-  let both_off = update(Statics, evaluation_off);
-  let clicked = update(ProbeAll, both_off);
+  List.iter(
+    [evaluation_off, update(Statics, evaluation_off)],
+    ~f=waiting => {
+      let clicked = update(ProbeAll, waiting);
+      check(
+        testable(CoreSettings.pp, Poly.equal),
+        "only Probe all changes",
+        {
+          ...waiting.core,
+          probe_all: false,
+        },
+        clicked.core,
+      );
+      let resumed = update(ProbeAll, clicked);
+      check(
+        bool,
+        "second click enables both prerequisites",
+        true,
+        CoreSettings.probing_all(resumed.core),
+      );
+    },
+  );
   check(
-    bool,
-    "takes effect with Types off too",
-    true,
-    CoreSettings.probing_all(clicked.core),
+    list(int),
+    "cancelling Probe all does not start evaluation",
+    [2, 2, 2, 3],
+    evaluation_requests([ProbeAll, Dynamics, ProbeAll, ProbeAll]),
   );
 };
 
@@ -353,19 +380,19 @@ let waiting_note_text = () => {
   check(
     option(string),
     "single missing dep",
-    Some("Needs Types. Click to turn Types on."),
+    Some("Needs Types. Click to turn this setting off."),
     NutMenu.waiting_note(["Types"]),
   );
   check(
     option(string),
     "single Evaluation dep",
-    Some("Needs Evaluation. Click to turn Evaluation on."),
+    Some("Needs Evaluation. Click to turn this setting off."),
     NutMenu.waiting_note(["Evaluation"]),
   );
   check(
     option(string),
     "plural missing deps",
-    Some("Needs Types and Evaluation. Click to turn them on."),
+    Some("Needs Types and Evaluation. Click to turn this setting off."),
     NutMenu.waiting_note(["Types", "Evaluation"]),
   );
 };
@@ -507,7 +534,7 @@ let tests = (
       clicking_probe_all_while_evaluation_is_off,
     ),
     test_case(
-      "NutMenu.waiting_note: says what a click turns on",
+      "NutMenu.waiting_note: explains how to cancel a waiting setting",
       `Quick,
       waiting_note_text,
     ),
