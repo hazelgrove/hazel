@@ -604,10 +604,11 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
   | None => Unlabeled(v)
   };
 
-let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>
-  switch (entry) {
-  | Unlabeled(_) => Some(name)
-  | Labeled(_) => None
+let inferred_label = (field: t('ty), entry: t('e)): option(Label.t) =>
+  switch (field, entry) {
+  | (Labeled(_, {term: Label(_) | EmptyHole, _} as l, _), Unlabeled(_)) =>
+    Some(Label.for_type(l))
+  | _ => None
   };
 
 /* known_label_name in the shape LabeledTuple's helpers take */
@@ -616,12 +617,11 @@ let get_label = (entry: t('e)): option((LabeledTuple.label, t('e))) =>
 
 /* An entry labeled by statics or the evaluator rather than written by
    the user: its ids are fresh, so nothing in the syntax points at them. */
+let labeled_with = (label: Label.term, v: 'e): t('e) =>
+  Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), v);
+
 let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
-  Labeled(
-    IdTagged.IdTag.fresh(),
-    IdTagged.fresh(Grammar.Label(name): TermBase.label_term),
-    v,
-  );
+  labeled_with(Label(name), v);
 
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);

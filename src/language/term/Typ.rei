@@ -918,6 +918,8 @@ let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;
+/* Whether any product in the type has a label that is still unknown. */
+let has_label_hole: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 

@@ -111,7 +111,7 @@ let match_entries:
     list(TupleEntry.t('e))
   ) =>
   (
-    list((option(string), TupleEntry.t('e))),
+    list((option(Label.t), TupleEntry.t('e))),
     list(TupleEntry.t(Typ.t)),
     bool,
   );

@@ -1084,11 +1084,10 @@ let rec refined_by_binder =
       )
     | Unlabeled(_) => false
     };
-  /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
-     a name that is not marked says what the label is: any other label is left
-     out, though ty may be open and so would take it. Where it is only a guess
-     that this is the entry's place, its form says nothing, but a type written on
-     it does. */
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. An
+     unmarked name or a hole refines an open position. A hole can still
+     be filled with a name, so a literal there must keep the slot.
+     Where the position is a guess, only a written type refines it. */
   let entry =
       (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
       : TupleEntry.t(Typ.t) =>
@@ -1097,11 +1096,11 @@ let rec refined_by_binder =
     } else {
       let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
       let claim: TupleEntry.claim =
-        switch (TupleEntry.known_label_name(p)) {
-        | Some(name) when !label_is_marked(p) =>
-          Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
-        | Some(_)
-        | None => Open
+        switch (p) {
+        | Labeled(_, { term: Label(_) | EmptyHole, _ } as l, _)
+            when !label_is_marked(p) =>
+          Written(IdTagged.IdTag.temp(), Label.for_type(l))
+        | Labeled(_) | Unlabeled(_) => Open
         };
       Typ.closed_if(
         Typ.is_closed(ty),
@@ -2096,7 +2095,14 @@ let fixpoint =
       Typ.is_syn_switch(whole) && !has_written_type(p)
         ? p : ascribe_pat(ctx, without_idle_types(ctx, whole, p), whole)
     };
-  FixF(p, ascribe(ctx, Some(whole), def, def_ty), env);
+  /* An open label copied from the binder into a literal is the same
+     hole. A whole-value cast would wait for the two holes to agree.
+     As for an argument, check the parts that still need a cast. */
+  let body =
+    Typ.has_label_hole(whole)
+      ? ascribe_argument(ctx, whole, def, def_ty)
+      : ascribe(ctx, Some(whole), def, def_ty);
+  FixF(p, body, env);
 };
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */

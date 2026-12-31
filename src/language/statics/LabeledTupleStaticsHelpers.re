@@ -832,7 +832,7 @@ let match_entries =
       entries: list(TupleEntry.t('e)),
     )
     : (
-        list((option(string), TupleEntry.t('e))),
+        list((option(Label.t), TupleEntry.t('e))),
         list(TupleEntry.t(Typ.t)),
         bool,
       ) => {
@@ -852,17 +852,14 @@ let match_entries =
   let match_with_ana = entries => {
     let (entries, tys) =
       MatchedTyp.prod_strict(ctx, entries, entry_claim, ana);
-    let unnamed = List.map(~f=entry => (None: option(string), entry));
+    let unnamed = List.map(~f=entry => (None: option(Label.t), entry));
     switch (tys) {
     | None => (unnamed(entries), None)
     | Some(_) when !infer => (unnamed(entries), tys)
     | Some(fields) => (
         List.map2_exn(fields, entries, ~f=(field, entry) =>
           (
-            Typ.match_tup_label(field)
-            |> Option.bind(~f=((name, _)) =>
-                 TupleEntry.inferred_label(name, entry)
-               ),
+            TupleEntry.inferred_label(field, entry),
             entry,
           )
         ),

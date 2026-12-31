@@ -162,14 +162,15 @@ let has_repeated_label: (list(t('e)), t('e)) => bool;
 let take_repeated_labels: list(t('e)) => list(t((slot, 'e)));
 /* The same, without what was taken; the very list if no label is repeated */
 let without_repeated_labels: list(t('e)) => list(t('e));
-/* The label an entry placed at a field named `name` is inferred to have:
+/* The label an entry placed at a named field or a label hole is inferred to have:
    only an unlabeled entry takes it. One whose label slot was written,
    even as _ or ?, keeps what it wrote. */
 let inferred_label:
-  (LabeledTuple.label, t('e)) => option(LabeledTuple.label);
+  (t('ty), t('e)) => option(Label.t);
 let value: t('e) => 'e;
 let unlabeled_value: t('e) => option('e);
 let map: ('e1 => 'e2, t('e1)) => t('e2);
+let labeled_with: (Label.term, 'e) => t('e);
 let labeled: (LabeledTuple.label, 'e) => t('e);
 let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);

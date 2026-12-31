@@ -758,6 +758,15 @@ let is_nameless = (ty: t): bool =>
   | Disagree(_) => false
   };
 
+let has_label_hole: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
+    /* No other form has labels of its own. */
+    | _ => false
+    }
+  );
+
 /* Whether [ty] or a part of it was written by a name. */
 let has_names: t => bool = somewhere(ty => !is_nameless(ty));
 

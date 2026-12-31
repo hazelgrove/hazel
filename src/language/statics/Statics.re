@@ -3091,7 +3091,7 @@ and uexp_to_info_map_core =
         );
       let new_labels =
         List.map(inferred_es, ~f=((inferred, e)) =>
-          Option.first_some(TupleEntry.known_label_name(e), inferred)
+          Option.first_some(TupleEntry.known_label_name(e), Option.bind(inferred, ~f=Label.name))
         );
       /* Each entry's type in the tuple's elab syn type and in its syn type:
          the same label on its value's elab syn type and syn type. */
@@ -3112,7 +3112,7 @@ and uexp_to_info_map_core =
           ana_tys,
           inferred_es,
           ~init=([], [], m, guides),
-          ~f=((infos, elabs, m, guides), ana, (inferred_label, entry)) => {
+          ~f=((infos, elabs, m, guides), ana, (inferred, entry)) => {
             let (guide, guides) =
               switch (guides) {
               | [g, ...gs] => (Some(TupleEntry.value(g)), gs)
@@ -3123,7 +3123,7 @@ and uexp_to_info_map_core =
               go(~guide, ~ana=TupleEntry.value(ana), value, m);
             let (value_info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_exp(
-                ~inferred_label,
+                ~inferred_label=Option.bind(inferred, ~f=Label.name),
                 value_info,
                 m,
               );
@@ -3167,11 +3167,11 @@ and uexp_to_info_map_core =
             let (entry_tys, elab, label_co_ctx, m) =
               switch (entry) {
               | Unlabeled(_) =>
-                switch (inferred_label) {
-                | Some(name) => (
-                    with_label(Some(Label.temp(Label(name)))),
+                switch (inferred) {
+                | Some(label) => (
+                    with_label(inferred),
                     labels_known
-                      ? TupleEntry.labeled(name, value_elab)
+                      ? TupleEntry.labeled_with(label.term, value_elab)
                       : Unlabeled(value_elab),
                     taken_co_ctx,
                     m,
@@ -3220,8 +3220,8 @@ and uexp_to_info_map_core =
         List.map(~f=((_, (_, syn_ty), _)) => syn_ty, entry_infos);
       let elab_syn_ty = Prod(elab_tys) |> Typ.temp;
       let elab_term = Tuple(es_elab) |> rewrap;
-      /* The labels that are only in its type are for a cast to give, or to wait
-         for what the holes are filled with. */
+      /* A cast waits where a written hole could take a name that
+         appears only in the type. */
       let casts = elab_term =>
         labels_known
           ? []
@@ -6968,7 +6968,7 @@ and upat_to_info_map =
         );
       let new_labels =
         List.map(inferred_ps, ~f=((inferred, p)) =>
-          Option.first_some(TupleEntry.known_label_name(p), inferred)
+          Option.first_some(TupleEntry.known_label_name(p), Option.bind(inferred, ~f=Label.name))
         );
       /* Both orders are permutations, including unnamed entries
          and those whose labels repeat. */
@@ -6981,7 +6981,8 @@ and upat_to_info_map =
         List.zip_exn(inferred_ps, modes)
         |> List.mapi(~f=(matched, ((inferred, entry), mode)) => {
              let (i, _, _) = TupleEntry.value(entry);
-             (i, (matched, inferred, entry, mode));
+             /* A pattern asks for an actual name only. */
+             (i, (matched, Option.bind(inferred, ~f=Label.name), entry, mode));
            })
         |> by_index;
       let ctx_tuple = ctx;

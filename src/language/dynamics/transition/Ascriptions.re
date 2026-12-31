@@ -878,15 +878,6 @@ let seal =
   | (None, _) => Option.map(picked, ~f=wrap)
   };
 };
-let has_label_hole: Typ.t => bool =
-  Typ.somewhere(ty =>
-    switch (Typ.term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* No other form has labels of its own. */
-    | _ => false
-    }
-  );
-
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {
@@ -1036,7 +1027,7 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~joining=false, ~from: Typ.t, ty: Typ.t) =>
-    if (has_label_hole(ty)) {
+    if (Typ.has_label_hole(ty)) {
       false;
     } else if (same_cast(from, ty)) {
       /* Cons and append can keep a list's own elements. A cast
@@ -1163,7 +1154,7 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
    has to stay. So it has where a cast only waits for a label. */
 let rec has_failed = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) => !has_label_hole(ty) && has_failed(d)
+  | Asc(d, ty) => !Typ.has_label_hole(ty) && has_failed(d)
   | Atom(_)
   | LabelLit(_)
   | ListLit(_)
@@ -1174,9 +1165,9 @@ let rec has_failed = (d: DHExp.t): bool =>
   | Closure(_, { term: Fun(_) | TypFun(_), _ }) => true
   | Tuple(entries) => !List.exists(entries, ~f=TupleEntry.label_unknown)
   /* One that takes an argument is a function, on which casts stay. */
-  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !has_label_hole(ty)
+  | Constructor(_, Some(Some(ty))) => is_nullary(d) && !Typ.has_label_hole(ty)
   | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
-    !has_label_hole(ty)
+    !Typ.has_label_hole(ty)
   /* Not surely one. */
   | _ => false
   };
@@ -1210,7 +1201,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
   | (ListLit((_, ty0)), List(ty)) =>
-    same_cast(ty0, ty) && !has_label_hole(ty) && !Typ.knows_a_module(ty)
+    same_cast(ty0, ty) && !Typ.has_label_hole(ty) && !Typ.knows_a_module(ty)
   | (
       Ap(
         _,
