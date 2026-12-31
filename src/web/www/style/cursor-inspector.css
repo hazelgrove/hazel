@@ -547,6 +547,8 @@
   font-size: 1.15em;
   color: var(--text-strong);
 }
+#bottom-bar .details-toggle::before { content: "⌃"; }
+#bottom-bar .details-toggle[aria-expanded=true]::before { content: "⌄"; }
 #bottom-bar .details-toggle:hover,
 #bottom-bar .details-toggle[aria-expanded=true],
 #ci-expanded button:hover {
