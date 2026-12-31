@@ -28,13 +28,48 @@ let project = (kind, source) => {
 
 /* A wrapper contains exactly the selected pieces, including their IDs. */
 let keeps_the_operand = (original, p: Base.projector) =>
-  Base.equal_segment(Zipper.zip(original), Piece.unparenthesize(p.syntax));
+  Poly.equal(Zipper.zip(original), Piece.unparenthesize(p.syntax));
 
 /* Taking the view off restores the original pieces and their order. */
 let gives_the_program_back = (original, z) => {
   let restored =
     Test_Editing.perform(z, [Select(All), Project(RemoveIndicated)]);
-  Base.equal_segment(Zipper.zip(original), Zipper.zip(restored));
+  Poly.equal(Zipper.zip(original), Zipper.zip(restored));
+};
+
+/* The same printed operand with a fresh tile ID is a replacement. */
+let replaced_operand = () => {
+  let (original, z, p) = project(Fold, "1");
+  let replacement = Zipper.zip(AtOnce.zipper("1"));
+  let syntax =
+    switch (p.syntax) {
+    | Tile(wrapper) =>
+      Base.Tile({
+        ...wrapper,
+        children: [replacement],
+      })
+    | _ => Alcotest.fail("expected storage parentheses")
+    };
+  let changed = {
+    ...p,
+    syntax,
+  };
+  let edited = ProjectorPerform.update(_ => changed, p.id, z);
+  Alcotest.(check(bool))(
+    "wrapped operand",
+    false,
+    keeps_the_operand(original, changed),
+  );
+  Alcotest.(check(bool))(
+    "after removal",
+    false,
+    gives_the_program_back(original, edited),
+  );
+  Alcotest.(check(bool))(
+    "untouched neighbor",
+    false,
+    Test_SelectionEdits.projector_is_kept(p, edited),
+  );
 };
 
 /* Opening a fold changes its visible state and closing it restores the model. */
@@ -93,16 +128,89 @@ let draws_the_operand = (p: Base.projector, info) => {
   && !view.error;
 };
 
-/* Neither half of a stale CSV callback may write to a different kind. */
-let rejects_csv_writes = z => {
+let model_at = (z, kind) => {
+  let parsed = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  ProjectorPerform.model_at(
+    ~projector_list=parsed.projector_list,
+    ~projectors=parsed.projectors,
+    z,
+    kind,
+    0,
+  );
+};
+
+/* A callback for another kind cannot change syntax or model, or read
+   the current model for undo. */
+let rejects_foreign_edits = (z, kind, model, source) => {
   let apply = Test_Editing.perform_from(z);
   let refused = a =>
     switch (apply(Project(a))) {
     | Error(Cant_project) => true
     | _ => false
     };
-  refused(SetModel(0, Csv, "NoFile"))
-  && refused(SetSyntax(0, Csv, Zipper.zip(AtOnce.zipper("[]"))));
+  refused(SetSyntax(0, kind, Zipper.zip(AtOnce.zipper(source))))
+  && refused(SetModel(0, kind, model))
+  && Option.is_none(model_at(z, kind));
+};
+
+/* A CSV callback can read and replace its own model and write its rows. */
+let matching_csv_edits = () => {
+  let (_, z, p) = project(Csv, "[]");
+  let (module P) = ProjectorInit.to_module(Csv);
+  let loaded =
+    P.update(
+      p.model,
+      view_info(z, p),
+      "(SetFile (filename a.csv)(content x))",
+    );
+  let rows = AtOnce.zipper("[(x=1,y=2)]");
+  let edited =
+    Test_Editing.perform(
+      z,
+      [
+        Project(SetModel(0, Csv, loaded)),
+        Project(SetSyntax(0, Csv, Zipper.zip(rows))),
+      ],
+    );
+  Alcotest.(check(option(string)))(
+    "initial model",
+    Some("NoFile"),
+    model_at(z, Csv),
+  );
+  Alcotest.(check(bool))(
+    "file loaded",
+    true,
+    !String.equal(p.model, loaded),
+  );
+  Alcotest.(check(option(string)))(
+    "new model",
+    Some(loaded),
+    model_at(edited, Csv),
+  );
+  switch (Zipper.zip(edited)) {
+  | [Projector(after)] =>
+    Alcotest.(check(bool))(
+      "rows retained",
+      true,
+      keeps_the_operand(rows, after),
+    )
+  | _ => Alcotest.fail("lost the CSV projector")
+  };
+};
+
+/* A stale probe callback cannot turn a type display into a value probe. */
+let stale_probe = () => {
+  let z = Test_ProjectorEdits.parse("^^statics(1)");
+  Alcotest.(check(bool))(
+    "type display present",
+    true,
+    Option.is_some(model_at(z, Statics)),
+  );
+  Alcotest.(check(bool))(
+    "rejects stale probe",
+    true,
+    rejects_foreign_edits(z, Probe, Refractors.mk_entry(Probe).model, "2"),
+  );
 };
 
 let checked = QuickAndSlow.aim("projectors drawn and removed");
@@ -119,8 +227,8 @@ let check = ((kind, source)) => {
   if (ProjectorKind.equal(kind, Fold) && !fold_opens_and_closes(p, info)) {
     fail("fold_opens_and_closes", source);
   };
-  if (!rejects_csv_writes(z)) {
-    fail("rejects_csv_writes", source);
+  if (!rejects_foreign_edits(z, Csv, "NoFile", "[]")) {
+    fail("rejects_foreign_edits", source);
   };
   if (!gives_the_program_back(original, z)) {
     fail("gives_the_program_back", source);
@@ -133,38 +241,63 @@ let inputs = ((n, e)) => [
   ...Test_SelectionEdits.projector_inputs(n),
 ];
 
-/* The browser has already changed the value when it sends input, including
-   on paste, when there may have been no keydown. */
-let input = (id, node, text) => {
-  open Js_of_ocaml;
+module H = Virtual_dom_test_helpers.Node_helpers;
+module Js = Js_of_ocaml.Js;
+
+let with_area = (z, p: Base.projector, ~send, text, range, f) => {
+  let parent = action => {
+    switch (action) {
+    | ProjectorBase.SetSyntax(seg) => send(seg)
+    | _ => Alcotest.fail("expected a text edit")
+    };
+    Ui_effect.Ignore;
+  };
+  let view = draw(~parent, p, view_info(z, p));
+  let node =
+    H.select_first_exn(
+      H.unsafe_convert_exn(view.inline),
+      ~selector="textarea",
+    );
+  let (start, finish, direction) = range;
   let area =
     Js.Unsafe.obj([|
-      ("id", Js.Unsafe.inject(Js.string(Id.cls(id)))),
+      ("id", Js.Unsafe.inject(Js.string(Id.cls(p.id)))),
       ("tagName", Js.Unsafe.inject(Js.string("TEXTAREA"))),
-      ("value", Js.Unsafe.inject(Js.string("ab"))),
-      ("selectionStart", Js.Unsafe.inject(0)),
-      ("selectionEnd", Js.Unsafe.inject(2)),
-      ("selectionDirection", Js.Unsafe.inject(Js.string("backward"))),
+      ("value", Js.Unsafe.inject(Js.string(text))),
+      ("selectionStart", Js.Unsafe.inject(start)),
+      ("selectionEnd", Js.Unsafe.inject(finish)),
+      ("selectionDirection", Js.Unsafe.inject(Js.string(direction))),
     |]);
   FakePage.with_props(
-    FakePage.document(),
-    [("activeElement", Js.Unsafe.inject(area))],
-    () => {
-      FocusEffect.before_textarea_input(id);
-      Js.Unsafe.set(area, "value", Js.string(text));
-      Js.Unsafe.set(area, "selectionEnd", 0);
-      Js.Unsafe.set(area, "selectionDirection", Js.string("none"));
-      Virtual_dom_test_helpers.Node_helpers.User_actions.input_text(
-        node,
-        ~text,
-      );
-      (
-        Js.to_string(Js.Unsafe.get(area, "value")),
-        Js.Unsafe.get(area, "selectionEnd"): int,
-        Js.to_string(Js.Unsafe.get(area, "selectionDirection")),
-      );
-    },
+    FakePage.document(), [("activeElement", Js.Unsafe.inject(area))], () =>
+    f(node, area)
   );
+};
+
+let selection = area => (
+  Js.Unsafe.get(area, "selectionStart"): int,
+  Js.Unsafe.get(area, "selectionEnd"): int,
+  Js.to_string(Js.Unsafe.get(area, "selectionDirection")),
+);
+
+let value = area => Js.to_string(Js.Unsafe.get(area, "value"));
+
+/* Replace the current native selection between the registered handlers.
+   Each event starts with the ASCII text left by the preceding one. */
+let input = (node, area, inserted) => {
+  H.trigger(node, ~event_name="onbeforeinput");
+  let (start, finish, _) = selection(area);
+  let before = value(area);
+  let text =
+    String.prefix(before, start)
+    ++ inserted
+    ++ String.drop_prefix(before, finish);
+  let caret = start + Util.HazelString.utf16_length(inserted);
+  Js.Unsafe.set(area, "value", Js.string(text));
+  Js.Unsafe.set(area, "selectionStart", caret);
+  Js.Unsafe.set(area, "selectionEnd", caret);
+  Js.Unsafe.set(area, "selectionDirection", Js.string("none"));
+  H.User_actions.input_text(node, ~text);
 };
 
 let edit_area = (z, seg) => {
@@ -177,45 +310,111 @@ let edit_area = (z, seg) => {
   PersistentZipper.to_string(edited);
 };
 
-let native_edit = (text, expected) => {
-  module H = Virtual_dom_test_helpers.Node_helpers;
-  let (_, z, p) = project(TextArea, {|"ab"|});
+let native_edit = (prefix, text, expected) => {
+  let before = prefix ++ "ab";
+  let range = (String.length(prefix), String.length(before), "backward");
+  let (_, z, p) = project(TextArea, Token.string_quote(before));
   let sent = ref([]);
-  let parent = action => {
-    switch (action) {
-    | ProjectorBase.SetSyntax(seg) => sent := [seg, ...sent^]
-    | _ => Alcotest.fail("expected a text edit")
-    };
-    Ui_effect.Ignore;
-  };
-  let view = draw(~parent, p, view_info(z, p));
-  let node =
-    H.select_first_exn(
-      H.unsafe_convert_exn(view.inline),
-      ~selector="textarea",
+  let send = seg => sent := [seg, ...sent^];
+  let (shown, after) =
+    with_area(
+      z,
+      p,
+      ~send,
+      before,
+      range,
+      (node, area) => {
+        input(node, area, text);
+        (value(area), selection(area));
+      },
     );
-  let (shown, finish, direction) = input(p.id, node, text);
-  let focus = FocusEffect.input_focus^;
-  FocusEffect.input_focus := None;
+  let focus = FocusEffect.capture();
   let results = List.map(sent^, ~f=edit_area(z));
   Alcotest.(check(list(string)))("text edits sent", expected, results);
+  let refused = List.is_empty(expected);
   Alcotest.(check(string))(
     "native value",
-    List.is_empty(expected) ? "ab" : text,
+    refused ? before : prefix ++ text,
     shown,
   );
-  if (List.is_empty(expected)) {
-    Alcotest.(check(pair(int, string)))(
+  if (refused) {
+    Alcotest.(check(triple(int, int, string)))(
       "restored selection",
-      (2, "backward"),
-      (finish, direction),
+      range,
+      after,
     );
   };
-  Alcotest.(check(bool))(
-    "undo snapshot only for an edit",
-    !List.is_empty(expected),
-    Option.is_some(focus),
+  let (start, finish, direction) = range;
+  let expected_focus =
+    refused
+      ? None
+      : Some(
+          FocusEffect.TextAreaFocus(Id.cls(p.id), start, finish, direction),
+        );
+  Alcotest.(
+    check(
+      option(
+        testable(Fmt.of_to_string(FocusEffect.show_snapshot), Poly.equal),
+      ),
+    )
+  )(
+    "selection saved for undo",
+    expected_focus,
+    focus,
   );
+};
+
+let empty_textarea = () => {
+  open Test_Undo;
+  let initial = apply(mk_model(), edit(Select(All)));
+  let m = apply(initial, edit(Paste({|""|})));
+  let m = apply(m, edit(Select(All)));
+  apply(m, edit(Project(SetIndicated(Specific(TextArea)))))
+  |> Web.History.Update.calculate(
+       ~schedule_action=_ => (),
+       ~is_edited=true,
+       ~dynamics=false,
+     );
+};
+
+/* A refused paste between keystrokes on one render leaves both accepted
+   edits in the program and adds no step to undo. */
+let before_redraw = rejected => {
+  open Test_Undo;
+  let page = ref(empty_textarea());
+  let z = zipper(page^);
+  let p =
+    switch (Zipper.zip(z)) {
+    | [Projector(p)] when ProjectorKind.equal(p.kind, TextArea) => p
+    | _ => Alcotest.fail("expected an empty text area")
+    };
+  let send = seg =>
+    page := apply(page^, edit(Project(SetSyntax(0, TextArea, seg))));
+  let steps = undo_len(page^);
+  with_area(
+    z,
+    p,
+    ~send,
+    "",
+    (0, 0, "none"),
+    (node, area) => {
+      List.iter(["a", rejected, "b"], ~f=input(node, area));
+      Alcotest.(check(string))(
+        "native value before redraw",
+        "ab",
+        value(area),
+      );
+    },
+  );
+  Alcotest.(check(string))(
+    "both edits survive",
+    {|^^text("ab")|},
+    text_of(page^),
+  );
+  Alcotest.(check(int))("only two edits", steps + 2, undo_len(page^));
+  let undone = apply(page^, undo);
+  FocusEffect.scheduled := None;
+  Alcotest.(check(string))("undo b", {|^^text("a")|}, text_of(undone));
 };
 
 /* Simulate an edit that invalidates only the slider under an open fold. */
@@ -268,9 +467,14 @@ let revalidate = () => {
    both the program and the pre-input selection unchanged. */
 let native_input_preserves_text = n => {
   let suffix = Int.to_string(n);
-  native_edit("中\\n" ++ suffix, []);
-  native_edit(suffix ++ "\"", []);
-  native_edit("中\n" ++ suffix, ["^^text(\"中\\n" ++ suffix ++ "\")"]);
+  let prefix = "x" ++ Int.to_string(n mod 100);
+  native_edit(prefix, "中\\n" ++ suffix, []);
+  native_edit("", suffix ++ "\"", []);
+  native_edit(
+    prefix,
+    "中\n" ++ suffix,
+    ["^^text(\"" ++ prefix ++ "中\\n" ++ suffix ++ "\")"],
+  );
   true;
 };
 
@@ -281,6 +485,31 @@ let tests = (
       "revalidation keeps the enclosing fold and probe",
       `Quick,
       revalidate,
+    ),
+    Alcotest.test_case(
+      "a fresh copy of 1 changes the operand of ^^fold(1)",
+      `Quick,
+      replaced_operand,
+    ),
+    Alcotest.test_case(
+      "CSV accepts its own writes and lookups",
+      `Quick,
+      matching_csv_edits,
+    ),
+    Alcotest.test_case(
+      "a delayed probe cannot edit a type display",
+      `Quick,
+      stale_probe,
+    ),
+    Alcotest.test_case(
+      "refusing a quote between keystrokes before redraw", `Quick, () =>
+      before_redraw("\"")
+    ),
+    Alcotest.test_case(
+      "refusing literal backslash-n between keystrokes before redraw",
+      `Quick,
+      () =>
+      before_redraw("\\n")
     ),
   ]
   @ QuickAndSlow.law(

@@ -134,7 +134,7 @@ let compared =
 /* A deletion away from a projector keeps its identity, model and exact syntax. */
 let projector_is_kept = (before: Base.projector, z) =>
   Id.Map.find(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, before.id)
-  |> Option.exists(~f=Base.equal_projector(before));
+  |> Option.exists(~f=Poly.equal(before));
 
 /* Only deletion towards an adjacent projector can reach it, and a
    selection limits deletion to its own contents. */
