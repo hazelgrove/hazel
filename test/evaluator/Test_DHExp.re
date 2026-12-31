@@ -275,7 +275,10 @@ let neighbours_test =
         ~f=((what, first, second)) => {
           let body = Typ.arrow(var(TyVar.of_written("x")), var(second));
           let tp = TPat.tuple([binder(first), binder(second)]);
-          switch (Language.Typ.subst(free, x, Typ.poly(tp, body)).term) {
+          switch (
+            Grammar.written(Language.Typ.subst(free, x, Typ.poly(tp, body))).
+              term
+          ) {
           | Poly(tp, body) => check("poly " ++ what, tp, body)
           /* Substitution keeps the form. */
           | _ => fail("not a poly")

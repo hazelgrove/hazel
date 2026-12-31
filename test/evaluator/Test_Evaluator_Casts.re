@@ -531,28 +531,25 @@ let truncated = QuickAndSlow.aim("partial constructor type checks");
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = kept => is_meet(~truncated, Ctx.empty, kept, ty, kept);
-  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (e.term, Typ.written_term(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
   | (
-      Ap(
-        _,
-        {
-          term: Constructor(c, Some(Some({ term: Arrow(_, kept), _ }))),
-          _,
-        },
-        e,
-      ),
+      Ap(_, { term: Constructor(c, Some(Some(schema))), _ }, e),
       Sum(entries),
     ) =>
-    precise(kept)
-    && (
-      switch (ConstructorMap.get_entry(c, entries)) {
-      | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None) => false
-      | None => ConstructorMap.has_bad_entry(entries)
-      }
-    )
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, kept) =>
+      precise(kept)
+      && (
+        switch (ConstructorMap.get_entry(c, entries)) {
+        | Some(Some(ty)) => keeps_type(e, ty)
+        | Some(None) => false
+        | None => ConstructorMap.has_bad_entry(entries)
+        }
+      )
+    | _ => false
+    }
   /* A known sum requires a stored result type, including on a payload
      constructor whose annotation must be an arrow. */
   | (Constructor(_, None | Some(None)), Sum(_))

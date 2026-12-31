@@ -1078,7 +1078,7 @@ let entries = {
   let check = items => {
     let projections =
       List.filter_map(checked_types(items), ~f=info =>
-        switch (judged(info).term) {
+        switch (Typ.written_term(judged(info))) {
         | ProdProjection(operand, l) =>
           Option.map(Typ.folded(info.ctx, operand), ~f=ty =>
             (info.ctx, ty, l)
@@ -1164,7 +1164,7 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
   let field = (child, parent) => {
     open Util.OptUtil.Syntax;
     let* product = Statics.Map.lookup_typ(parent, m);
-    switch (product.user_term.term) {
+    switch (Typ.written_term(product.user_term)) {
     | Prod(fields) =>
       let* (name, _) =
         List.find_map(fields, ~f=entry =>
@@ -1191,7 +1191,7 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
     };
   let marked =
     List.filter_map(types_in(m), ~f=info =>
-      switch (info.user_term.term, info.marks) {
+      switch (Typ.written_term(info.user_term), info.marks) {
       | (ProdProjection(_), [TypEntryDependsOnItself(_)]) =>
         defining(Typ.rep_id(info.user_term), info.ancestors)
       /* Any other mark is counted below. */
@@ -1245,7 +1245,7 @@ let qcheck_well_kinded =
           says(info, "has a kind error");
         } else {
           /* A member's uses, including in later items, must know its kind. */
-          switch (info.user_term.term, info.typ_kind) {
+          switch (Typ.written_term(info.user_term), info.typ_kind) {
           | (Var(x), Unknown) when String.equal(TyVar.written(x), "Z") =>
             says(info, "lost the kind of the member")
           | _ => ()
@@ -1393,7 +1393,7 @@ let qcheck_one_mark = {
    ill-kinded part. */
 let has_hole =
   TypWalk.somewhere(ty =>
-    switch (ty.term) {
+    switch (Typ.written_term(ty)) {
     | Unknown(Hole(EmptyHole | MultiHole(_))) => true
     /* No other form stands for an ill-kinded type. */
     | _ => false
@@ -1531,7 +1531,7 @@ let qcheck_recorded =
             | [parent, ..._] =>
               Option.value_map(
                 Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
-                Typ.is_sig(parent.user_term)
+                Typ.written_sig(parent.user_term)
               )
             | [] => true
             };
@@ -2052,7 +2052,7 @@ let extension_is_explained =
       |> List.filter_map(~f=(info: Info.t) =>
            switch (info) {
            | InfoTyp({
-               user_term: { term: ProdExtension(_), _ } as ty,
+               user_term: ty,
                message:
                  Some(
                    TypOk(
@@ -2061,7 +2061,10 @@ let extension_is_explained =
                  ),
                _,
              }) =>
-             Some(Typ.rep_id(ty))
+             switch (Typ.written_term(ty)) {
+             | ProdExtension(_) => Some(Typ.rep_id(ty))
+             | _ => None
+             }
            /* Only the extension is sought. */
            | _ => None
            }
@@ -3102,14 +3105,12 @@ let tests = (
             "(a=A..b,b=Int)",
             fun
             | Some(
-                Message.TypOk(
-                  WHNormalizedTo({
-                    whnormalized: lazy({ term: Atom(Int), _ }),
-                    _,
-                  }),
-                ),
+                Message.TypOk(WHNormalizedTo({ whnormalized: lazy(ty), _ })),
               ) =>
-              true
+              switch (Typ.written_term(ty)) {
+              | Atom(Int) => true
+              | _ => false
+              }
             /* Only the resolved entry explains this use. */
             | _ => false,
           ),

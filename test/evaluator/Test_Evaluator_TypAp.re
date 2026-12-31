@@ -35,11 +35,14 @@ let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => 
       | Constructor(c, ty) when String.equal(c, name) =>
         switch (ty) {
         | None
-        | Some(None)
-        | Some(Some({ term: Poly(_), _ })) => unspecialized := true
-        /* A type that is not a `Poly` is no longer quantified, so the
-           constructor is specialized. */
-        | Some(Some(_)) => found := true
+        | Some(None) => unspecialized := true
+        | Some(Some(ty)) =>
+          switch (Language.Typ.written_term(ty)) {
+          | Poly(_) => unspecialized := true
+          /* A type that is not a `Poly` is no longer quantified, so the
+             constructor is specialized. */
+          | _ => found := true
+          }
         }
       /* Only a constructor of that name can count. */
       | _ => ()

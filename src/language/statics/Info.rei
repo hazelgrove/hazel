@@ -217,6 +217,7 @@ let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
+let projection_label: t => option(Label.t);
 let is_label: t => bool;
 let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);

@@ -113,11 +113,11 @@ let only_itself_is_unknown = ({ aliases, _ } as chain) => {
   let marks = marked(infos) |> List.concat_map(~f=Info.marks_of);
   let marked = i =>
     List.mem(marks, Mark.TypOnlyItself(alias(i)), ~equal=equal_mark);
-  switch (Typ.head(ctx, ana).term) {
+  switch (Typ.written_term(Typ.head(ctx, ana))) {
   | Prod(entries) when List.length(entries) == List.length(aliases) + 1 =>
     let unknown =
       List.map(entries, ~f=entry =>
-        Typ.is_unknown(Typ.head(ctx, TupleEntry.value(entry)))
+        Typ.is_unknown(ctx, TupleEntry.value(entry))
       );
     let first = List.findi(unknown, ~f=(_, u) => u);
     List.take(unknown, List.length(aliases))
@@ -146,7 +146,7 @@ let make = (~contractive=false, name, prop) =>
         QCheck.assume(List.is_empty(errors(infos)));
       };
       let (ctx, ana) = at_hole(infos);
-      switch (Typ.head(ctx, ana).term) {
+      switch (Typ.written_term(Typ.head(ctx, ana))) {
       | Prod(entries) =>
         switch (List.map(entries, ~f=TupleEntry.value)) {
         | [left, right, int, bool, string] =>
@@ -241,7 +241,7 @@ let exposed =
       Typ.equal(shape, Typ.head(ctx, shape))
       && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
       && (
-        switch (Typ.term_of(shape)) {
+        switch (Typ.written_term(shape)) {
         | Rec(_)
         | TypParamAp(_)
         | Path(_)
@@ -574,7 +574,7 @@ let tests = (
             Alcotest.(check(bool))(
               src,
               true,
-              Typ.is_unknown(Typ.normalize(ctx, ty)),
+              Typ.written_unknown(Typ.normalize(ctx, ty)),
             );
           },
         );
@@ -656,7 +656,7 @@ let x : mk(1).T = mk(1).cur in x|},
           let products = ref(0);
           TypWalk.each(
             ty =>
-              switch (ty.term) {
+              switch (Typ.written_term(ty)) {
               | Prod(_) => incr(products)
               /* Count the products only. */
               | _ => ()

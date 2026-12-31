@@ -341,7 +341,14 @@ let hides: (~by_a_hole: bool=?, scope, value) => bool;
    `type R = (x=R)`. */
 let labels_end: (scope, value) => bool;
 /* Whether this is the type of a function, or can be, also below `poly`s. */
-let is_function: (scope, value) => bool;
+let function_form:
+  (scope, value) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 /* Whether a module is in a value of this type, or in what a function of it gives. */
 let may_have_module: (scope, value) => bool;
 /* Whether this head is a `?`, or has a hole itself: a name that is not written yet, or

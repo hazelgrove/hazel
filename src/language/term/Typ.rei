@@ -43,10 +43,6 @@ include (module type of {
   include TermBase.Typ;
 });
 
-let term_of: t => term;
-
-let unwrap: t => (term, term => t);
-
 /* Walk the value occurrences of a type. In addition to expressions a
    written module path has a value for its root. An earlier signature
    member can bind a root. Resolved names are already bound by site. */
@@ -59,10 +55,6 @@ let map_values:
     t
   ) =>
   t;
-
-let rep_id: t => Id.t;
-
-let fresh: term => t;
 
 let fresh_atom: Atom.cls => t;
 
@@ -92,18 +84,18 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 
 let show_cls: cls => string;
 
-/* A function type; with [under_polys], also one that `poly`s are around. */
-let is_arrow: (~under_polys: bool=?, t) => bool;
+/* The shape of a constructor schema built by statics. */
+let written_arrow: t => bool;
 
 let has_fun: t => bool;
 
-let is_sig: t => bool;
+let written_sig: t => bool;
 
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
 let has_open_sig: t => bool;
 
-let is_void: t => bool;
+let written_void: t => bool;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
@@ -165,7 +157,7 @@ type tuple_type =
   | Entries(list(TupleEntry.t(t)))
   | MayBeTuple
   | NoTuple;
-let tuple_type: t => tuple_type;
+let written_tuple: t => tuple_type;
 
 /* What the entry says about the label its values already have. The value of
    an open entry may have any label or none, so that is as unknown as a label
@@ -209,7 +201,7 @@ let hole_signatures_to_unknown: t => t;
 
 /* `{ ? }`, the type of a module of which nothing is known. */
 let any_module: t;
-let is_any_module: t => bool;
+let written_any_module: t => bool;
 
 /* Whether a signature other than `{ ? }` is in it. */
 let knows_a_module: t => bool;
@@ -443,6 +435,14 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
 /* Whether it is the type of a function, or can be, also below `poly`s. */
+let function_form:
+  (Ctx.t, t) =>
+  option(
+    [
+      | `Arrow
+      | `Unknown
+    ],
+  );
 let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */
@@ -606,6 +606,32 @@ let product_extension:
    error where it is written. A type variable, an abstract type `P.T` and a
    reference to a member of the signature around ([TypeMember]) are heads. */
 let head: (Ctx.t, t) => t;
+
+/* A parameter and a hidden member can themselves take type arguments.
+   Only these rigid heads retain the groups of arguments. A hidden type
+   carries its path (P.T), or its reference inside a closed signature.
+   Definition unfolds rec on the way to a head. */
+module View: {
+  type nonrec t =
+    | Unknown(TermBase.type_provenance)
+    | Atom(Atom.cls)
+    | DrvQuoteTy(DrvSort.t)
+    | Label(string)
+    | List(t)
+    | Arrow(t, t)
+    | Prod(list(TupleEntry.t(t)))
+    | Sum(ConstructorMap.ordered(t))
+    | TypAbs(TPat.t, t)
+    | Poly(TPat.t, t)
+    | Sig(TermBase.signature)
+    | Variable(TyVar.t, list(t))
+    | Hidden(t, list(t));
+};
+let view: (Ctx.t, t) => View.t;
+let is_unknown: (Ctx.t, t) => bool;
+let is_arrow: (Ctx.t, t) => bool;
+let tuple_type: (Ctx.t, t) => tuple_type;
+
 /* The last call of a definition on the way to the head, `Option(Int)` for a type
    `type T = Option(Int)`: what it is called, by which constructors are looked
    up. The head if there is none. */
@@ -911,7 +937,7 @@ let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
-let is_unknown: t => bool;
+let written_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 

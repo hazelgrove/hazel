@@ -28,13 +28,16 @@ let wrapped = (info: Info.t): option(Id.t) =>
     Some(Exp.rep_id(e))
   | InfoPat({ user_term: { term: Parens(p) | Projector(_, p), _ }, _ }) =>
     Some(Pat.rep_id(p))
-  | InfoTyp({ user_term: { term: Parens(t) | Projector(_, t), _ }, _ }) =>
-    Some(Typ.rep_id(t))
+  | InfoTyp({ user_term, _ }) =>
+    switch (Typ.written_term(user_term)) {
+    | Parens(t)
+    | Projector(_, t) => Some(Typ.rep_id(t))
+    | _ => None
+    }
   | InfoTPat({ user_term: { term: Parens(tp), _ }, _ }) =>
     Some(TPat.rep_id(tp))
   | InfoExp(_)
   | InfoPat(_)
-  | InfoTyp(_)
   | InfoTPat(_)
   | InfoDrv(_)
   | InfoMod(_)
@@ -152,10 +155,8 @@ let wrapped_type = {
   program: "? : (T)",
   is_of: (_, info) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Parens(_) | Projector(_), _ }, _ })
-    | InfoTPat({ user_term: { term: Parens(_), _ }, _ }) => true
     | InfoTyp(_)
-    | InfoTPat(_)
+    | InfoTPat(_) => Option.is_some(wrapped(info))
     | InfoExp(_)
     | InfoPat(_)
     | InfoDrv(_)
@@ -418,6 +419,10 @@ let never_given = [
   "TypWantConstructorFoundAp",
 ];
 
+/* Test_Statics_DynamicError checks this mark on the result of evaluation.
+   A source program cannot contain a DynamicErrorHole. */
+let result_only = [Mark.Variants.dynamicerror.name];
+
 let kinds_are_complete =
   Alcotest.test_case(
     "each kind of error has a program here",
@@ -427,7 +432,7 @@ let kinds_are_complete =
       Alcotest.(check(list(string)))(
         "all kinds",
         sorted(List.map(Mark.Variants.descriptions, ~f=fst)),
-        sorted(List.map(kinds, ~f=fst) @ never_given),
+        sorted(List.map(kinds, ~f=fst) @ result_only @ never_given),
       );
     },
   );

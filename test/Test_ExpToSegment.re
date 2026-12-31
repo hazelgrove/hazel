@@ -204,7 +204,12 @@ let tests = (
         let print = e => print_seg(exp_to_segment(e));
         let copied = (continue, t) =>
           continue(IdTagged.fast_copy(Id.mk(), t));
-        let fast = Exp.map_term(~f_exp=copied, ~f_typ=copied, e);
+        let fast =
+          Exp.map_term(
+            ~f_exp=copied,
+            ~f_typ=Language.Grammar.map_written(copied),
+            e,
+          );
         List.iter(
           [Exp.replace_all_ids(e), fast],
           ~f=copy => {
@@ -289,7 +294,12 @@ let tests = (
       `Quick,
       () =>
       switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({ term: Asc(_, { term: Parens(t), _ }), _ }) =>
+      | Some({ term: Asc(_, ty), _ }) =>
+        let t =
+          switch (Language.Typ.written_term(ty)) {
+          | Parens(t) => t
+          | _ => Alcotest.fail("missing parentheses")
+          };
         check(
           string,
           "type",
@@ -301,7 +311,7 @@ let tests = (
               t,
             ),
           ),
-        )
+        );
       | _ => Alcotest.fail("Failed to parse the ascription")
       }
     ),
@@ -726,12 +736,14 @@ let tests = (
                 | e => e
                 },
             ~f_typ=
-              (continue, t) =>
-                switch (continue(t)) {
+              (continue, t) => {
+                let t = continue(t);
+                switch (Grammar.written(t)) {
                 | { term: Parens(inner), annotation }
                     when !IdTagged.IdTag.is_hole_parens(annotation) => inner
-                | t => t
-                },
+                | _ => t
+                };
+              },
             ~f_tpat=
               (continue, tp) =>
                 switch (continue(tp)) {
@@ -1812,11 +1824,8 @@ let tests = (
           );
         let typ_eq = eq();
         let typ =
-          IdTagged.fresh(
-            Prod([Labeled(typ_eq, Label.label("a"), Typ.int())]):
-                                                                    Grammar.typ_term(
-                                                                    IdTagged.IdTag.t,
-                                                                    ),
+          Language.Typ.fresh(
+            Prod([Labeled(typ_eq, Label.label("a"), Typ.int())]),
           );
         let eq_of = entries =>
           switch (entries) {
@@ -1853,14 +1862,15 @@ let tests = (
           };
         let typ_eq' =
           switch (
-            ExpToSegment.parenthesize_typ(
-              ~parenthesization=exp_to_segment_settings.parenthesization,
-              ~show_filters=false,
-              ~show_ascriptions=true,
-              ~already_paren=true,
-              typ,
-            ).
-              term
+            Language.Typ.written_term(
+              ExpToSegment.parenthesize_typ(
+                ~parenthesization=exp_to_segment_settings.parenthesization,
+                ~show_filters=false,
+                ~show_ascriptions=true,
+                ~already_paren=true,
+                typ,
+              ),
+            )
           ) {
           | Prod(entries) => eq_of(entries)
           | _ => fail("expected a product")
@@ -4762,10 +4772,8 @@ let parse_renaming = (renamings, text) => {
         (continue, ty) =>
           continue(
             switch (Typ.var_of(ty)) {
-            | Some(x) => {
-                ...ty,
-                term: (Var(rename(x)): Typ.term),
-              }
+            | Some(x) =>
+              Language.Typ.with_term(ty, Var(rename(x)): Typ.term)
             | None => ty
             },
           ),
@@ -5285,7 +5293,7 @@ let hole_operator_tests = (
           Exp.map_term(
             ~f_typ=
               (go, t) =>
-                switch (t.term) {
+                switch (Language.Typ.written_term(t)) {
                 | Parens(t) => go(t)
                 | _ => go(t)
                 },
@@ -6255,7 +6263,9 @@ let operator_hole_operand_tests = {
                 ),
               ),
             )
-            |> with_hole_lexeme("@@@"),
+            |> Grammar.written
+            |> with_hole_lexeme("@@@")
+            |> Grammar.typ,
           ),
         ),
       ),
@@ -6280,17 +6290,21 @@ let operator_hole_operand_tests = {
           Asc(
             int(1),
             stranded_ap(ann =>
-              {
+              Grammar.typ({
                 ...
-                  typ_hole([
-                    Typ(Typ.fresh(Arrow(tvar("a"), tvar("b")))),
-                    Typ({
-                      ...Typ.fresh(Parens(tvar("c"))),
-                      annotation: snd(ann),
-                    }),
-                  ]),
+                  Grammar.written(
+                    typ_hole([
+                      Typ(Typ.fresh(Arrow(tvar("a"), tvar("b")))),
+                      Typ(
+                        Grammar.typ({
+                          term: Parens(tvar("c")),
+                          annotation: snd(ann),
+                        }),
+                      ),
+                    ]),
+                  ),
                 annotation: fst(ann),
-              }
+              })
             ),
           ),
         ),
@@ -6329,13 +6343,12 @@ let operator_hole_operand_tests = {
             int(1),
             typ_hole([
               Typ(Typ.fresh(Atom(Int))),
-              Typ({
-                ...
-                  Typ.fresh(
-                    Sum([BadEntry(tvar("a")), BadEntry(tvar("b"))]),
-                  ),
-                annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
-              }),
+              Typ(
+                Grammar.typ({
+                  term: Sum([BadEntry(tvar("a")), BadEntry(tvar("b"))]),
+                  annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
+                }),
+              ),
             ]),
           ),
         ),
@@ -6466,7 +6479,9 @@ let operator_hole_operand_tests = {
               Typ(Typ.fresh(Unknown(Hole(Invalid("1"))))),
               Typ(sum_a),
             ])
-            |> with_hole_lexeme("!:"),
+            |> Grammar.written
+            |> with_hole_lexeme("!:")
+            |> Grammar.typ,
           ),
         ),
       ),
@@ -6479,7 +6494,9 @@ let operator_hole_operand_tests = {
             typ_hole([
               Typ(
                 typ_hole([Typ(tvar("a")), Typ(tvar("b"))])
-                |> with_hole_lexeme(">"),
+                |> Grammar.written
+                |> with_hole_lexeme(">")
+                |> Grammar.typ,
               ),
               Typ(sum_a),
             ]),

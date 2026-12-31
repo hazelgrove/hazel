@@ -153,11 +153,8 @@ let twin = (ty: Typ.t): Typ.t =>
   Typ.map_term(
     ~f_typ=
       (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Unknown(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
+        switch (Typ.written_term(t)) {
+        | Unknown(_) => Typ.with_term(t, Unknown(Internal))
         | _ => continue(t)
         },
     ty,
@@ -178,11 +175,9 @@ let near_miss = (n: int, ty: Typ.t): option(Typ.t) => {
       Typ.map_term(
         ~f_typ=
           (go, t: Typ.t) =>
-            switch (t.term) {
-            | Atom(c) when is_here() => {
-                ...t,
-                term: Atom(Atom.equal_cls(c, Int) ? String : Int),
-              }
+            switch (Typ.written_term(t)) {
+            | Atom(c) when is_here() =>
+              Typ.with_term(t, Atom(Atom.equal_cls(c, Int) ? String : Int))
             /* A hole's contents are provenance, which a key leaves out. */
             | Unknown(_) => t
             /* Look for a place in every part. */
@@ -223,7 +218,7 @@ let needs_direct_check = ty => {
     Typ.map_term(
       ~f_typ=
         (go, t: Typ.t) =>
-          switch (t.term) {
+          switch (Typ.written_term(t)) {
           | Projector(_)
           | Path(Literal(_))
           | Sig(Open(_)) => note(t)

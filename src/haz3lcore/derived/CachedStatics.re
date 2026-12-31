@@ -145,8 +145,8 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
   /* A tuple already has its shape even when a field is unfinished.
      A cast waiting for a label hole has not failed. */
   let ready = () =>
-    switch (v.term, Ascriptions.head_of(ana)) {
-    | (Tuple(es), { term: Prod(ts), _ }) =>
+    switch (v.term, Ascriptions.view_of(ana)) {
+    | (Tuple(es), Prod(ts)) =>
       switch (
         TupleEntry.line_up_all(
           List.map(es, ~f=TupleEntry.value_claim),
@@ -314,7 +314,11 @@ let mark_dynamic_errors = (term, info_map) => {
   let written =
     Id.Map.exists(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoTyp({ user_term: { term: Sig(Open(_)), _ }, _ }) => true
+      | Info.InfoTyp({ user_term, _ }) =>
+        switch (Typ.written_term(user_term)) {
+        | Sig(Open(_)) => true
+        | _ => false
+        }
       | _ => false
       }
     );

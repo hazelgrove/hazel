@@ -6,10 +6,19 @@ type transform =
   | Rowwise(Exp.t)
   | Listwise(Exp.t);
 
-/* Type utilities for column operations */
+/* The types from get_type_from_info have already been normalized. */
+let columns_of = ty =>
+  switch (Typ.written_term(ty)) {
+  | List(row) =>
+    switch (Typ.written_tuple(row)) {
+    | Entries(tys) => Some(tys)
+    | _ => None
+    }
+  | _ => None
+  };
 let get_column_type_from_ty = (ty: Typ.t, column: string) => {
-  switch (ty.term) {
-  | List({ term: Prod(tys), _ }) =>
+  switch (columns_of(ty)) {
+  | Some(tys) =>
     List.find_map(
       ~f=
         ty => {
@@ -29,8 +38,8 @@ let get_column_type_from_ty = (ty: Typ.t, column: string) => {
 };
 
 let get_columns = (ty: Typ.t): option(list(string)) => {
-  switch (ty.term) {
-  | List({ term: Prod(tys), _ }) =>
+  switch (columns_of(ty)) {
+  | Some(tys) =>
     OptUtil.traverse(
       ty => {
         open OptUtil.Syntax;
@@ -90,7 +99,7 @@ let can_move_column =
   );
 
 let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
-  switch (Typ.cls_of_term(ty.term)) {
+  switch (Typ.cls_of_term(Typ.written_term(ty))) {
   | Typ.Atom(cls) => Some(cls)
   /* Only an atom has a class of atoms. */
   | _ => None

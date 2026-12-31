@@ -774,7 +774,7 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
       map_term(
         ~f_exp=f,
         ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once_in_term(f),
+        ~f_typ=TypWalk.once_in_term(Grammar.map_written(f)),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=fresh_mod,
@@ -789,7 +789,7 @@ let (replace_all_ids, replace_all_ids_typ, freshen_pattern) = {
       Typ.map_term(
         ~f_exp=f,
         ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once(f),
+        ~f_typ=TypWalk.once(Grammar.map_written(f)),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=f,
@@ -1243,7 +1243,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     continue(node);
   };
   /* A sum's constructors are walked as types of their own tags. */
-  let f_typ = TypWalk.once(f);
+  let f_typ = TypWalk.once(Grammar.map_written(f));
   /* The `=` of a labeled entry, which is no node. */
   let f_eq = tag => {
     note(tag);

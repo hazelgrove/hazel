@@ -208,13 +208,12 @@ let rec data = (v: Exp.t): option(Typ.t) => {
   | ListLit((vs, _)) =>
     let+ t = common(vs);
     Typ.temp(List(t));
-  | Constructor(_, Some(Some(t)))
-  | Ap(
-      _,
-      { term: Constructor(_, Some(Some({ term: Arrow(_, t), _ }))), _ },
-      _,
-    ) =>
-    Option.some_if(!Typ.has_fun(t), t)
+  | Constructor(_, Some(Some(t))) => Option.some_if(!Typ.has_fun(t), t)
+  | Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, t) => Option.some_if(!Typ.has_fun(t), t)
+    | _ => None
+    }
   /* Nothing else is data for equality. */
   | _ => None
   };
@@ -336,14 +335,15 @@ let comparable = (a, b) =>
    a function does not matter: it is no data for equality. */
 let rec open_label = (v: Exp.t) => {
   let hole =
-    Typ.somewhere(
-      fun
-      | { term: Prod(es), _ } => List.exists(es, ~f=TupleEntry.label_unknown)
+    Typ.somewhere(t =>
+      switch (Typ.written_term(t)) {
+      | Prod(es) => List.exists(es, ~f=TupleEntry.label_unknown)
       /* Labels are in tuple types only. */
-      | _ => false,
+      | _ => false
+      }
     );
   switch (v.term) {
-  | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
+  | Constructor(_, Some(Some(t))) when Typ.written_arrow(t) => false
   | Constructor(_, Some(Some(t))) => hole(t)
   | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
     hole(t) || open_label(payload)
@@ -416,16 +416,13 @@ let rec supplies = (v: Exp.t, t) =>
          )
          && supplies(TupleEntry.value(e), TupleEntry.value(t))
        )
-  | (Constructor(_, Some(Some(s))), Sum(_))
-  | (
-      Ap(
-        _,
-        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
-        _,
-      ),
-      Sum(_),
-    ) =>
+  | (Constructor(_, Some(Some(s))), Sum(_)) =>
     Typ.is_consistent(Ctx.empty, s, t)
+  | (Ap(_, { term: Constructor(_, Some(Some(schema))), _ }, _), Sum(_)) =>
+    switch (Typ.written_term(schema)) {
+    | Arrow(_, s) => Typ.is_consistent(Ctx.empty, s, t)
+    | _ => false
+    }
   /* These demands are on the outer constructor. */
   | (_, List(_) | Prod(_) | Sum(_)) => false
   /* No other type witnesses a failed primitive demand. */
@@ -528,17 +525,18 @@ let repeated_fields = (name, arg: Exp.t) =>
 
 let builtin = (name, arg) =>
   !repeated_fields(name, arg)
-  &&
-  switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
-  | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
-  | Some({ typ, _ }) =>
-    switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
-    | Arrow(input, _) => supplies(arg, input)
-    /* No declaration of a demand cannot justify a stop. */
-    | _ => true
+  && (
+    switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
+    | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
+    | Some({ typ, _ }) =>
+      switch (Types.head(Typ.normalize(Builtins.ctx_init(None), typ))) {
+      | Arrow(input, _) => supplies(arg, input)
+      /* No declaration of a demand cannot justify a stop. */
+      | _ => true
+      }
+    | None => true
     }
-  | None => true
-  };
+  );
 
 /* The operation and its operands must explain this particular error. */
 let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {

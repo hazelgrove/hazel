@@ -98,7 +98,7 @@ let evaluate = (elab: Exp.t): Exp.t =>
 
 let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   /* An entry that takes no label may be `(?)`. */
-  switch (Typ.strip_wrappers(ty).term) {
+  switch (Language.Typ.written_term(Typ.strip_wrappers(ty))) {
   | Unknown(_) => true
   | Atom(cls) =>
     switch (Exp.strip_wrappers(v).term) {
@@ -385,7 +385,7 @@ let soundness = (~stops=false, src: string): verdict => {
       };
     let result = evaluate(elab);
     let holds =
-      switch (Typ.strip_wrappers(ty).term) {
+      switch (Language.Typ.written_term(Typ.strip_wrappers(ty))) {
       /* `?` does not say what the value is, but there has to be one, unless it
          has not got what the program asks of it. */
       | Unknown(_) =>
@@ -1722,7 +1722,7 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
     switch (synthesized_type(~normalize=true, map, exp)) {
     | None => Alcotest.failf("no type for `%s`", src)
     | Some(ty) =>
-      switch (Typ.tuple_type(ty)) {
+      switch (Typ.written_tuple(ty)) {
       | Entries(tys) =>
         List.exists(tys, ~f=Typ.is_open_entry)
           ? Fails(
@@ -1858,7 +1858,10 @@ let cast_chain: Gen.t(string) = {
 /* Whether a part of a result is a value of another type than it says: one with
    a cast on it is not, as that shows. */
 let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
-  switch (Exp.strip_wrappers(v).term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (
+    Exp.strip_wrappers(v).term,
+    Typ.written_term(Typ.head(Ctx.empty, ty)),
+  ) {
   | (_, Parens(ty)) => is_of_another_type(v, ty)
   | (Atom(_), Atom(_)) => !has_type(v, ty)
   | (Atom(_), Prod(_))
@@ -2200,7 +2203,7 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
         },
       ~f_typ=
         (continue, t: Typ.t) => {
-          switch (t.term) {
+          switch (Language.Typ.written_term(t)) {
           | Prod(entries) => find(Typ.rep_id(t), entries)
           /* only what has entries is looked for */
           | _ => ()
@@ -2221,7 +2224,7 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
 let errors_beside_labels =
     (~repeating: list(Id.t), map: Statics.Map.t): list(string) => {
   let is_tuple = (info, ty) =>
-    switch (Typ.tuple_type(MatchedTyp.head(Info.ctx_of(info), ty))) {
+    switch (Typ.tuple_type(Info.ctx_of(info), ty)) {
     | Entries(_) => true
     | MayBeTuple
     | NoTuple => false
@@ -2337,13 +2340,13 @@ let labeled_tuples = (map: Statics.Map.t): list(list(labeled_entry)) => {
           entries(~print=bound_name, ps),
           ...found,
         ]
-      | InfoTyp({ user_term: { term: Prod(ts), _ }, _ }) => [
-          entries(~print=Typ.pretty_print, ts),
-          ...found,
-        ]
+      | InfoTyp({ user_term: t, _ }) =>
+        switch (Language.Typ.written_term(t)) {
+        | Prod(ts) => [entries(~print=Typ.pretty_print, ts), ...found]
+        | _ => found
+        }
       | InfoExp(_)
       | InfoPat(_)
-      | InfoTyp(_)
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
@@ -3437,10 +3440,17 @@ let shows_labels_asked_for = ((src, expected)): verdict => {
     switch (Final.observe(map, v)) {
     | {
         status: Indeterminate(Failed_cast),
-        required: [(_, Failed_ascription({ term: Prod(fields), _ }))],
+        required: [(_, Failed_ascription(ty))],
       }
         when
-          Poly.equal(List.map(fields, ~f=TupleEntry.label_status), expected) =>
+          switch (Typ.written_term(ty)) {
+          | Prod(fields) =>
+            Poly.equal(
+              List.map(fields, ~f=TupleEntry.label_status),
+              expected,
+            )
+          | _ => false
+          } =>
       Holds
     /* A waiting match or an unrelated cast does not explain these programs. */
     | _ => Fails(Printf.sprintf("`%s` gives %s", src, show(v)))
@@ -4253,7 +4263,13 @@ let tests = (
           | None => failf("`%s` has errors", src)
           | Some(v) =>
             switch (v.term) {
-            | Asc(_, { term: Atom(Bool), _ }) => ()
+            | Asc(_, ty)
+                when
+                  switch (Language.Typ.written_term(ty)) {
+                  | Atom(Bool) => true
+                  | _ => false
+                  } =>
+              ()
             | _ => failf("`%s` gives %s", src, show(v))
             }
           };

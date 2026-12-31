@@ -90,11 +90,9 @@ let without_reasons_to_give_up = (e: Exp.t): Exp.t => {
         },
     ~f_typ=
       (continue, t) =>
-        switch (t.term) {
-        | Unknown(Hole(Invalid(_))) => {
-            ...t,
-            term: Unknown(Hole(EmptyHole)),
-          }
+        switch (Typ.written_term(t)) {
+        | Unknown(Hole(Invalid(_))) =>
+          Typ.with_term(t, Unknown(Hole(EmptyHole)))
         | _ => continue(t)
         },
     ~f_hyp=

@@ -313,7 +313,11 @@ let core_mark_err_view =
     |> Option.map(~f=parts_view(~view_type));
   let expectation_view =
       (~written_size: option(int), ~is_undecided, ~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
+    switch (
+      shape_mismatch(~written_size, ~ana, ~syn),
+      Typ.written_term(syn),
+      Typ.written_term(ana),
+    ) {
     | (Some(message), _, _) =>
       message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
     | (None, Label(syn_l), Label(an_label)) => [
@@ -385,7 +389,7 @@ let core_mark_err_view =
       | Stopped => [text(Haz3lcore.ErrorPrint.comparison_stopped)]
       | Elements(tys) => inconsistent_elements_view(~globals, ~ctx, cls, tys)
       | Whole(syn) =>
-        switch (ana.term) {
+        switch (Typ.written_term(ana)) {
         | Label(_) => [
             text("Malformed label: "),
             view_any(Typ(Typ.as_shown(syn))),
@@ -510,7 +514,7 @@ let common_ok_view =
         view_type(ana),
       ]
     | (_, Self({ typ, of_constructor })) =>
-      switch (typ.term) {
+      switch (Typ.written_term(typ)) {
       | Label(l) => [label_view(l)]
       | _ =>
         colon_prefix(show_type_colon)
@@ -520,7 +524,7 @@ let common_ok_view =
     | (_, Expected(ana)) =>
       colon_prefix(show_type_colon) @ [view_type(ana)]
     | (_, Equal(syn)) =>
-      switch (syn.term) {
+      switch (Typ.written_term(syn)) {
       | Label(l) => [span([label_view(l), text(" is a valid label")])]
       /* Every type but a label is shown as a type. */
       | _ =>
@@ -549,7 +553,7 @@ let common_ok_view =
         introduced_labels_parts(~prefix="by", introduced_labels)
         @ (reordered ? [text(" after reordering by labels")] : []);
       (
-        switch (syn.term) {
+        switch (Typ.written_term(syn)) {
         | Label(l) => [span([label_view(l), text(" is a valid label")])]
         /* Every type but a label is shown as a type. */
         | _ =>
@@ -657,31 +661,22 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       }
     )
   | ModulePath({ path, signature }) =>
-    switch (Typ.head(ctx, signature).term) {
+    switch (Typ.view(ctx, signature)) {
     | Unknown(_) => [
         view_type(path),
         text("is of unknown type, so it may be a module"),
       ]
     | Atom(_)
     | DrvQuoteTy(_)
-    | Var(_)
+    | Variable(_)
     | List(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
-    | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
     | Poly(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypeMember(_)
+    | Hidden(_)
     | Sig(_) => [
         view_type(path),
         text("is a module with signature"),
@@ -943,7 +938,7 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) =>
+  | Free("abs") when Typ.is_arrow(ctx, ana) =>
     div_err([
       code("abs"),
       text("not found; for integer absolute value, use"),
