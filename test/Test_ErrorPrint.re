@@ -421,7 +421,8 @@ let a_missing_letter_finds_the_binding = ((stem, pos)) => {
   let messages = errors_of("let " ++ name ++ " = 1 in " ++ misspelled);
   switch (messages) {
   | [message] => contains("Did you mean " ++ name ++ "?", message)
-  | _ => false
+  | []
+  | [_, _, ..._] => false
   };
 };
 
