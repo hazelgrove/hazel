@@ -23,6 +23,7 @@ type unbox_request('a) =
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)
   | SumWithArg(string): unbox_request(DHExp.t)
+  | Variant: unbox_request((string, option(DHExp.t)))
   | TypFun: unbox_request(unboxed_tfun)
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
@@ -37,3 +38,11 @@ type unboxed('a) =
   | Matches('a);
 let ( let* ): (unboxed('a), 'a => unboxed('b)) => unboxed('b);
 let unbox: (unbox_request('a), DHExp.t) => unboxed('a);
+
+/* Look through value wrappers on data, rejecting a failed cast.
+   For a function, use unbox to keep its closure. */
+let read_data: (unbox_request('a), DHExp.t) => option('a);
+let read_pair: DHExp.t => option((DHExp.t, DHExp.t));
+let read_triple: DHExp.t => option((DHExp.t, DHExp.t, DHExp.t));
+/* Known items and the unreadable tail, if any. */
+let list_prefix: DHExp.t => (list(DHExp.t), option(DHExp.t));

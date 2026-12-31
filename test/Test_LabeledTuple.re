@@ -495,11 +495,12 @@ let derive_label_inference_info_law = every => {
         );
     switch (
       LabeledTupleHelpers.derive_label_inference_info(
+        ~matched=[],
         original_labels,
         new_labels,
       )
     ) {
-    | Info.MultiLabelInference({ reordered, introduced_labels }) =>
+    | Info.MultiLabelInference({ reordered, introduced_labels, matched: _ }) =>
       if (!Bool.equal(reordered, expected_reordered)
           || !List.equal(String.equal, introduced_labels, expected_introduced)) {
         failf(
@@ -676,7 +677,7 @@ let laws_of_small_tuples =
         (
           "Entries arranged stay as they are: all small tuples",
           arrange_once_is_enough,
-          17,
+          43,
         ),
         /* 2782/F88 */
         (

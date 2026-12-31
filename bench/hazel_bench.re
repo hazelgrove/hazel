@@ -164,6 +164,40 @@ let program_benches = (label, n) => {
   ];
 };
 
+let complete = (z, st: CachedStatics.t) =>
+  TyDi.set_buffer(~ci=Indicated.ci_for_completion(z, st.info_map), z);
+
+/* The first two letters of a name typed at the end of [before], one
+   keystroke at a time. Each expected type asks for other suggestions: any
+   type, a number, and Bool, where the operands of comparisons count too. */
+let name_bench = ((name, before)) => {
+  name: "type-name/" ++ name,
+  run: samples => {
+    let z = zipper_of(before ++ "zz");
+    let st = statics(z);
+    /* Warm the completion tables before measuring either letter. */
+    ignore(complete(z, st));
+    let delete = Action.Destruct(Local(Left, ByChar));
+    let z = EditorWork.perform(z, [delete, delete]);
+    let type_letter = (z, letter) => {
+      let st = statics(z);
+      let z =
+        perform(
+          samples,
+          letter ++ "/insert",
+          z,
+          st,
+          syntax(z, st),
+          Insert(letter),
+        );
+      let st = stage(samples, letter ++ "/statics", () => statics(z));
+      ignore(stage(samples, letter ++ "/completion", () => complete(z, st)));
+      z;
+    };
+    ignore(type_letter(type_letter(z, "O"), "n"));
+  },
+};
+
 let rich =
   "module Numbers = {let answer = 42} in\n"
   ++ "let identity = typfun A -> fun x : A -> x in\n"
@@ -183,15 +217,7 @@ let rich_benches = () => [
     run: samples => {
       let z = zipper_of(rich ++ "Numbers.an");
       let st = statics(z);
-      let result =
-        stage(
-          samples,
-          "completion",
-          () => {
-            let ci = Indicated.ci_for_completion(z, st.info_map);
-            TyDi.set_buffer(~ci, z);
-          },
-        );
+      let result = stage(samples, "completion", () => complete(z, st));
       if (Option.is_none(result)) {
         failwith("missing module completion");
       };
@@ -336,6 +362,10 @@ let () = {
       [("let100", 100), ("let500", 500)],
     )
     @ guard("rich", rich_benches, ~default=[])
+    @ List.map(
+        name_bench,
+        [("alone", ""), ("int", "1 + "), ("bool", "true && ")],
+      )
     @ List.concat_map(
         n =>
           [

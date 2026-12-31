@@ -26,18 +26,20 @@ type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 /* A drawer is drawn again for each letter typed, and in Many mode with up to
  * 30 tables. What depends only on a table's value is done once for it. */
 let parsed: PhysMemo.t(Exp.t, option(v)) = PhysMemo.create();
-type columns = {
+/* The same value can be shown under a different type name after a
+   scope edit. Both the cell text and the preview widths depend on it. */
+type table = {
   numeric: list(bool),
   widths: Lazy.t(list(int)),
+  cells: PhysMemo.t(list(Exp.t), list(Node.t)),
 };
-let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
-/* By row: `parse` makes a list for each, so none is in two tables. */
-let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
+let tables: PhysMemo.t(utility, PhysMemo.t(list(list(Exp.t)), table)) =
+  PhysMemo.create();
 /* By header list, which `parse` makes once for a table */
 let headings: PhysMemo.t(list(option(string)), list(option(Node.t))) =
   PhysMemo.create();
 let forget_cells = () => {
-  PhysMemo.clear(cells);
+  PhysMemo.clear(tables);
   PhysMemo.clear(headings);
 };
 
@@ -361,9 +363,12 @@ let render =
     : Node.t => {
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
-  let { numeric, widths } =
-    PhysMemo.find_or_add(columns, rows, ~compute=() =>
+  let in_scope =
+    PhysMemo.find_or_add(tables, info.utility, ~compute=PhysMemo.create);
+  let { numeric, widths, cells } =
+    PhysMemo.find_or_add(in_scope, rows, ~compute=() =>
       {
+        cells: PhysMemo.create(),
         numeric: numeric_columns(rows),
         widths: lazy(column_widths(info.utility, rows)),
       }

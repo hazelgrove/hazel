@@ -43,6 +43,7 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     | Unknown(_) => true
     | _ => false
     }
+  /* Whether nothing is known: any type but ? says something. */
   | _ => false
   };
 
@@ -94,6 +95,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoDrv(_)
   | InfoLabel(_)
@@ -101,7 +103,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   };
 };
 
-/* A label as it is completed. The name of a type function that has to be applied
+/* A label as it is completed. A type function or a constructor with a payload
  * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
 let label_completion = (labels_to_apply: list(string), label: string): string =>
   List.mem(labels_to_apply, label, ~equal=String.equal)
@@ -127,6 +129,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
           },
       dot_labels,
     )
+  | InfoHyp(_)
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })
   | InfoPat({ cls: Pat(LabelLit), _ })
@@ -148,8 +151,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      TyDiCtx.suggest_variable(~lookahead=true, ~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(ci)
@@ -206,6 +208,10 @@ let quoted_label_completion =
     (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
   let* tok_to_left = token_to_left(z);
   switch (ci) {
+  /* A further projection, with a dot that is not part of the name. */
+  | Some(InfoLabel({ cls: Typ(ModuleMember), _ }))
+      when String.is_suffix(completion, ~suffix=".") =>
+    None
   /* The name of a type, with a parenthesis that is not part of it */
   | Some(InfoLabel({ labels_to_apply, _ }))
       when
@@ -223,6 +229,7 @@ let quoted_label_completion =
   | Some(
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoDrv(_) |
       Secondary(_),
@@ -250,6 +257,16 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
+  let starts_with_typed = ({ content, _ }: TyDiSuggestion.t) =>
+    String.is_prefix(content, ~prefix=tok_to_left);
+  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
+  let long_enough = Util.Unicode.length(tok_to_left) >= min_prefix_len;
+  /* A single letter is completed only to a delimiter the syntax expects (see
+     expectation_backed below). Where none begins with it, as for the first
+     letter of nearly every name, the other suggestions are not computed. */
+  let* _ =
+    long_enough || List.exists(suggest_witnesses(z), ~f=starts_with_typed)
+      ? Some() : None;
   /* witness suggestions need no statics — ci is None on exactly the
      states they serve (completion consumed the prefix token) */
   let suggestions =
@@ -257,11 +274,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
     | None => suggest_witnesses(z)
     };
-  let suggestions =
-    suggestions
-    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-         String.is_prefix(content, ~prefix=tok_to_left)
-       );
+  let suggestions = List.filter(suggestions, ~f=starts_with_typed);
   /* expectation-backed suggestions bypass the length gate: a 1-char
      prefix of a delimiter the syntax expects is high-signal */
   let expectation_backed =
@@ -271,10 +284,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
           strategy == Any(FromMissingShards),
       suggestions,
     );
-  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
-  let* _ =
-    Util.Unicode.length(tok_to_left) >= min_prefix_len || expectation_backed
-      ? Some() : None;
+  let* _ = long_enough || expectation_backed ? Some() : None;
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions

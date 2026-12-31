@@ -94,6 +94,7 @@ let hole_in = (infos: Statics.Map.t): Info.exp =>
          | InfoTPat(_)
          | InfoMod(_)
          | InfoSig(_)
+         | InfoHyp(_)
          | InfoMPat(_)
          | InfoLabel(_)
          | Secondary(_) => None,
@@ -111,6 +112,7 @@ let inline =
 let result = (~cut_types=true, family, n) => {
   let (_, elab) = statics(program(family, "?", n));
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.editable(~inline=true),
       cut_types,
@@ -367,6 +369,7 @@ let cuts = [
         shown,
         text(
           TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=inline,
             doubled_labeled(10, int_ty()),
           ),
@@ -392,7 +395,13 @@ let cuts = [
         string,
         "as a segment",
         ty,
-        text(TypToSegment.typ_to_segment(~settings=inline, info.ana)),
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            info.ana,
+          ),
+        ),
       );
       check(
         bool,
@@ -401,6 +410,7 @@ let cuts = [
         String.is_substring(
           ~substring=ty,
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings={
               ...ExpToSegment.Settings.editable(~inline=true),
               cut_types: true,
@@ -442,7 +452,14 @@ let cuts = [
       let ty = doubled(9, int_ty());
       let exp = Exp.fresh(Asc(Exp.fresh(EmptyHole), ty));
       let settings = ExpToSegment.Settings.editable(~inline=true);
-      let whole = text(ExpToSegment.exp_to_segment(~settings, exp));
+      let whole =
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            exp,
+          ),
+        );
       check(
         int,
         "every Int",
@@ -459,6 +476,7 @@ let cuts = [
         is_cut(
           text(
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings={
                 ...settings,
                 cut_types: true,
@@ -483,9 +501,9 @@ let cuts = [
     "a cut type differs only where the types do",
     `Quick,
     () => {
-      let differing = (~ctx=?, against, ty) => {
+      let differing = (~ctx=ExpToSegment.in_scope_everywhere, against, ty) => {
         let (segment, ids) =
-          Test_TypToSegment.shown_diff(~settings=inline, ~ctx?, ~against, ty);
+          Test_TypToSegment.shown_diff(~settings=inline, ~ctx, ~against, ty);
         Test_TypToSegment.segment_fragments(
           id => Id.Set.mem(ids, id) ? ["differs"] : [],
           segment,
@@ -838,9 +856,9 @@ let walks = [
       List.iter(
         [
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
-          "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
+          "type T = + A(Int) + B in fun (x : T, (y : [test 1 == 1 end])) -> theorem h = true in x",
           "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",
-          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int).a) -> f(b=_, a=1)",
+          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int)..a) -> f(b=_, a=1)",
         ],
         ~f=src =>
         ignore(of_source(src): int)
@@ -853,6 +871,67 @@ let walks = [
           ),
         );
       check(bool, "a closure", true, compare_tags("a closure", closure) > 3);
+    },
+  ),
+  test_case(
+    "a copy gives fresh ids to fact names even inside holes",
+    `Quick,
+    () => {
+      let inside = Hyp.fresh(Var("t"));
+      let name = Hyp.fresh(MultiHole([Hyp(inside)]));
+      let ids = (h: Hyp.t) =>
+        switch (h.term) {
+        | MultiHole([Hyp(inner)]) => [Hyp.rep_id(h), Hyp.rep_id(inner)]
+        | _ => fail("lost the nested fact name")
+        };
+      let check_copy = h =>
+        List.iter(ids(h), ~f=id =>
+          check(
+            bool,
+            "new id",
+            false,
+            List.mem(ids(name), id, ~equal=Id.equal),
+          )
+        );
+      let e =
+        Exp.fresh(
+          Theorem(name, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+        );
+      switch (Exp.replace_all_ids(e).term) {
+      | Theorem(h, _, _) => check_copy(h)
+      | _ => fail("lost the theorem")
+      };
+      let ty = Typ.fresh(Unknown(Hole(MultiHole([Hyp(name)]))));
+      let name_in = (ty: Typ.t) =>
+        switch (ty.term) {
+        | Unknown(Hole(MultiHole([Hyp(h)]))) => h
+        | _ => fail("lost the type hole")
+        };
+      check_copy(name_in(Exp.replace_all_ids_typ(ty)));
+      let temp = Typ.all_ids_temp(ty);
+      check(
+        bool,
+        "temporary ids",
+        true,
+        List.for_all(ids(name_in(temp)), ~f=Id.equal(Id.invalid)),
+      );
+      check(
+        bool,
+        "repeated fact ids in a type get distinct names too",
+        false,
+        List.contains_dup(
+          ids(name_in(fst(Typ.uniquify_ids(temp)))),
+          ~compare=Id.compare,
+        ),
+      );
+      let fresh = ids(name_in(Typ.replace_temp(temp)));
+      check(
+        bool,
+        "ids again",
+        false,
+        List.mem(fresh, Id.invalid, ~equal=Id.equal)
+        || List.contains_dup(fresh, ~compare=Id.compare),
+      );
     },
   ),
   /* So statics keeping the info of an object says nothing new of a program. */
@@ -927,6 +1006,7 @@ let walks = [
         | Some(
             InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
+            InfoHyp(_) |
             InfoMPat(_) |
             InfoLabel(_) |
             Secondary(_),
@@ -947,15 +1027,23 @@ let walks = [
       );
     },
   ),
-  /* A DAG type whose leaves hold expressions (proof_of) is walked once per
+  /* A DAG type whose leaves hold expressions in holes is walked once per
      object by FloatLitBits, while still distinguishing 0.0 from -0.0. */
   test_case(
-    "FloatLitBits walks a DAG type with proof_of once per object",
+    "FloatLitBits walks a DAG type with holes once per object",
     `Quick,
     () => {
       let bits_of = z =>
         FloatLitBits.of_key(
-          ~ana=doubled(30, t(ProofOf(Exp.fresh(Atom(Float(z)))))),
+          ~ana=
+            doubled(
+              30,
+              t(
+                Unknown(
+                  Hole(MultiHole([Exp(Exp.fresh(Atom(Float(z))))])),
+                ),
+              ),
+            ),
           ~ctx=Ctx.empty,
           Exp.fresh(EmptyHole),
         );
@@ -964,7 +1052,7 @@ let walks = [
       check(int, "one float literal", 1, List.length(b0.bits));
       check(
         bool,
-        "0.0 vs -0.0 in proof_of DAG",
+        "0.0 vs -0.0 in type holes",
         false,
         List.equal(Int64.equal, b0.bits, b1.bits),
       );
@@ -1010,18 +1098,22 @@ let walks = [
       );
     },
   ),
-  /* Types nested inside Sig, ProofOf, or MultiHole must be cut too, while a
-     DAG whose leaves are Sig is cut on the outside before desugar_sig runs. */
+  /* Types nested inside Sig or MultiHole must be cut too, while a
+     DAG whose leaves are Sig is cut on the outside. */
   test_case(
-    "cut_to_show cuts shared DAG types inside Sig and ProofOf",
+    "cut_to_show cuts shared DAG types inside Sig and MultiHole",
     `Quick,
     () => {
       let deep = doubled(25, int_ty());
       let sig_with_deep =
         t(
-          Sig([
-            Sig.fresh(SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep)))),
-          ]),
+          Sig(
+            Open([
+              Sig.fresh(
+                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
+              ),
+            ]),
+          ),
         );
       let cut_settings = {
         ...inline,
@@ -1037,7 +1129,13 @@ let walks = [
         String.length(pp) < 3000,
       );
       let seg =
-        text(TypToSegment.typ_to_segment(~settings=inline, sig_with_deep));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            sig_with_deep,
+          ),
+        );
       check(bool, "TypToSegment Sig is cut", true, is_cut(seg));
       check(bool, "TypToSegment Sig short", true, String.length(seg) < 3000);
       let (shown_seg, _) =
@@ -1051,40 +1149,63 @@ let walks = [
       let any_s =
         text(
           ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=cut_settings,
             Typ(sig_with_deep),
           ),
         );
       check(bool, "ExpToSegment any Sig is cut", true, is_cut(any_s));
-      let proof_exp =
+      let hole_exp =
         Exp.fresh(
           Asc(
             Exp.fresh(EmptyHole),
-            t(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), deep)))),
+            t(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(Exp.fresh(Asc(Exp.fresh(EmptyHole), deep))),
+                  ]),
+                ),
+              ),
+            ),
           ),
         );
-      let proof_s =
-        text(ExpToSegment.exp_to_segment(~settings=cut_settings, proof_exp));
-      check(bool, "ExpToSegment ProofOf is cut", true, is_cut(proof_s));
+      let hole_s =
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=cut_settings,
+            hole_exp,
+          ),
+        );
+      check(bool, "ExpToSegment MultiHole is cut", true, is_cut(hole_s));
       check(
         bool,
-        "ExpToSegment ProofOf short",
+        "ExpToSegment MultiHole short",
         true,
-        String.length(proof_s) < 3000,
+        String.length(hole_s) < 3000,
       );
       let deep_of_sig =
         doubled(
           25,
           t(
-            Sig([
-              Sig.fresh(
-                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
-              ),
-            ]),
+            Sig(
+              Open([
+                Sig.fresh(
+                  SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                ),
+              ]),
+            ),
           ),
         );
       let deep_sig_s =
-        text(TypToSegment.typ_to_segment(~settings=inline, deep_of_sig));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            deep_of_sig,
+          ),
+        );
       check(bool, "DAG of Sig is cut", true, is_cut(deep_sig_s));
       check(
         bool,
@@ -1108,6 +1229,7 @@ let copy = (~shown, segment) => {
 let shown_result = src => {
   let (_, elab) = statics(src);
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
       show_ascriptions: true,
@@ -1186,7 +1308,10 @@ let copied = [
         Exp.fresh(
           Asc(Exp.fresh(EmptyHole), doubled(~tuple=pair, 9, int_ty())),
         )
-        |> ExpToSegment.exp_to_segment(~settings)
+        |> ExpToSegment.exp_to_segment(
+             ~ctx=ExpToSegment.in_scope_everywhere,
+             ~settings,
+           )
         |> copy(~shown=true);
       check(bool, "cut", false, String.is_substring(text, ~substring="Int"));
       check(

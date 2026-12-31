@@ -79,6 +79,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoLabel(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -130,7 +131,7 @@ let probe_text_value = (code: string): string => {
       elaborated,
     );
   let probe_map = EvaluatorState.get_probes(state);
-  let rendered = ProbeText.of_zipper(~probe_map, z);
+  let rendered = ProbeText.of_zipper(~info_map, ~probe_map, z);
   switch (String.substr_index(rendered, ~pattern=" ≡ ")) {
   | Some(i) => String.drop_prefix(rendered, i + String.length(" ≡ "))
   | None => failf("expected probe value divider in: %s", rendered)
@@ -153,17 +154,12 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
-  let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
-    | Some(z) => z
-    | None => failf("did not parse: %s", code)
-    };
   CachedStatics.init(
     ~settings=CoreSettings.on,
     ~stitch=Fun.id,
     ~is_dynamic_term=false,
     ~root=Exp,
-    z,
+    AtOnce.zipper(code),
   );
 };
 
@@ -402,7 +398,7 @@ let tests = (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",
             ),
-            ("module Good = { let x = 1 } in Good", ": ( x = Int )"),
+            ("module Good = { let x = 1 } in Good", ": { let x : Int }"),
           ],
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
@@ -781,13 +777,13 @@ let g : b -> a -> ? = f in g|},
               "a variable dropped by a module's alias",
               "g",
               {|module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let g = M.f in g|},
-              ": Int -> Int",
+              ": M . Const ( Int , a ) -> Int",
             ),
             (
               "a variable dropped by a signature's alias",
               "g",
-              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { let f = fun x -> x } in let g = M.f in g|},
-              ": Int -> Int",
+              {|module M : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = fun x -> x } in let g = M.f in g|},
+              ": M . Const ( Int , a ) -> Int",
             ),
             (
               "a variable dropped by a local alias",
@@ -799,7 +795,7 @@ let g : b -> a -> ? = f in g|},
               "variables reordered by a module's alias",
               "g",
               {|module M = { type Swap(x, y) = (y, x); let f : Swap(a, b) -> (a, b) = fun (y, x) -> (x, y) } in let g = M.f in g|},
-              ": ( b , a ) -> ( a , b )",
+              ": M . Swap ( a , b ) -> ( a , b )",
             ),
             (
               "with a variable in it that has no name there",
@@ -835,9 +831,11 @@ let g : b -> a -> ? = f in g|},
             )
             |> List.filter(~f=(entry: Language.Ctx.entry) =>
                  switch (entry) {
-                 | VarEntry({ name, _ }) => String.equal(name, "id")
+                 | VarEntry({ name, _ }) =>
+                   String.equal(TyVar.written(name), "id")
                  | TVarEntry(_) => true
                  | ConstructorEntry(_)
+                 | TheoremEntry(_)
                  | LivelitEntry(_) => false
                  }
                );
@@ -1865,6 +1863,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 (),
               ),
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,

@@ -51,6 +51,22 @@ module Local = {
             ),
           )
         }
+      | InfoMod({ user_term: item, _ }) =>
+        let part =
+          switch (inner_term) {
+          | Pat => Mod.pat(item)
+          | Def => Mod.def(item)
+          | Body => None
+          };
+        switch (part) {
+        | Some(part) => Any.rep_id(part)
+        | None =>
+          raise(
+            Failure(
+              "Module members end at their `;` and have no body; a bare expression or hole item has no pattern",
+            ),
+          )
+        };
       | _ =>
         raise(
           Failure(
@@ -60,14 +76,21 @@ module Local = {
       };
     };
 
-    /* Module members are nodes whose info is the statics expansion's
-       Let/TyAlias wrapper, reclassified to a Mod cls. Their pat/def ids are
-       real syntax; their "body" is the expansion continuation (the REST of
-       the members), which must never be an edit target. */
+    /* Module members are nodes of their own. Their pat/def ids are real
+       syntax; they end at their `;` and have no body to edit. */
     let is_module_member = (node: node): bool =>
       switch (node.info) {
-      | InfoExp({ cls: Mod(_), _ }) => true
-      | _ => false
+      | InfoMod(_) => true
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoHyp(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => false
       };
 
     let member_body_error = (what: string) =>
@@ -600,71 +623,120 @@ module Local = {
     let reserved_words: list(Token.t) =
       List.filter(~f=Token.is_var, Form.delims);
 
-    let identifier_words = (s: string): list(string) => {
-      let is_id_char = c =>
-        c >= 'a'
-        && c <= 'z'
-        || c >= 'A'
-        && c <= 'Z'
-        || c >= '0'
-        && c <= '9'
-        || Char.equal(c, '_')
-        || Char.equal(c, '\'');
-      let (words, last) =
-        String.fold(s, ~init=([], ""), ~f=((words, cur), c) =>
-          is_id_char(c)
-            ? (words, cur ++ String.make(1, c))
-            : String.equal(cur, "") ? (words, "") : ([cur, ...words], "")
-        );
-      List.rev(String.equal(last, "") ? words : [last, ...words]);
-    };
+    /* Whether a binder is still due after [token]. Leading brackets and
+       other non-terminating punctuation bind nothing, so `let (eval` and
+       `let {eval` leave it due; `=`, `->` and whole operands (`()`, `[]`,
+       `{}`, names, literals) end the binder position. */
+    let binder_follows = (binder, token) =>
+      token == "let"
+      || token == "module"
+      || token == "fun"
+      || token == "type"
+      || binder
+      && token != "="
+      && token != "->"
+      && !Token.is_potential_operand(token)
+      /* A closed pattern can contain only an implicit hole, as in `( )`. */
+      && !Token.is_closing_bracket(token)
+      && !Token.is_empty_tuple(token)
+      && !Token.is_empty_list(token)
+      && !Token.is_empty_module(token)
+      && !Token.is_quoted_label(token)
+      && !Token.is_string(token);
 
-    /* Reserved word in binder position (after let/fun/type), or as the
-       entire code string: the misuse behind most agent paste failures,
-       e.g. `let eval = ...` where `eval` opens a filter form. */
-    let find_reserved_binder = (code: string): option(string) => {
-      let reserved = w => List.mem(reserved_words, w, ~equal=Poly.equal);
-      let trimmed = String.strip(code);
-      if (reserved(trimmed)) {
-        Some(trimmed);
-      } else {
-        let rec scan = words =>
-          switch (words) {
-          | [intro, w, ..._]
-              when
-                List.mem(["let", "fun", "type"], intro, ~equal=Poly.equal)
-                && reserved(w) =>
-            Some(w)
-          | [_, ...rest] => scan(rest)
-          | [] => None
+    let reserved = token =>
+      List.mem(reserved_words, token, ~equal=String.equal);
+
+    /* Bound the input to Parser.recover as well as the work it
+       does. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
+    /* Even the diagnostic must be cheap on a rejected paste. The typing
+       tokenizer tries each longer prefix of a run. On oversized input only
+       consider complete runs in the first KiB, so cutting evalStep after
+       eval cannot turn it into a reserved name. */
+    let note_bytes = 1024;
+
+    /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
+       to accept every token (so an unrelated unknown operator like `===` never
+       hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
+       `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
+    let tokens_of_code = (code: string): list(Token.t) => {
+      let oversized = String.length(code) > max_chunk_chars;
+      let n = oversized ? note_bytes : String.length(code);
+      let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
+      let is_delim = c => c == '#' || c == '"' || c == '`';
+      let flush_run = (start, stop, acc) =>
+        stop > start
+          ? List.rev_append(
+              Form.tokens_of_run(
+                String.sub(code, ~pos=start, ~len=stop - start),
+              ),
+              acc,
+            )
+          : acc;
+      let rec scan_delim = (delim, i) =>
+        if (i >= n) {
+          n;
+        } else if (Char.equal(code.[i], delim)) {
+          i + 1;
+        } else {
+          scan_delim(delim, i + 1);
+        };
+      let rec go = (i, run_start, acc) =>
+        if (i >= n) {
+          List.rev(oversized ? acc : flush_run(run_start, n, acc));
+        } else {
+          let c = code.[i];
+          if (is_ws(c)) {
+            go(i + 1, i + 1, flush_run(run_start, i, acc));
+          } else if (is_delim(c)) {
+            let acc = flush_run(run_start, i, acc);
+            let next = scan_delim(c, i + 1);
+            let acc =
+              Char.equal(c, '#') || oversized && next == n
+                ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
+            go(next, next, acc);
+          } else {
+            go(i + 1, run_start, acc);
           };
-        scan(identifier_words(code));
+        };
+      go(0, 0, []);
+    };
+
+    /* For diagnostics without a segment, scan Hazel's tokens directly so
+       unrecognized tokens elsewhere in the edit do not drop the note. */
+    let find_reserved_binder = (code: string): option(string) => {
+      let rec scan = (binder, tokens: list(Token.t)) =>
+        switch (tokens) {
+        | [] => None
+        | [text, ...rest] =>
+          binder && reserved(text)
+            ? Some(text) : scan(binder_follows(binder, text), rest)
+        };
+      switch (tokens_of_code(code)) {
+      | [text] when String.length(code) <= max_chunk_chars && reserved(text) =>
+        Some(text)
+      | tokens => scan(false, tokens)
       };
     };
 
-    let reserved_word_note = (code: string): string =>
-      switch (find_reserved_binder(code)) {
-      | Some(w) =>
-        " Note: `"
-        ++ w
-        ++ "` is a reserved keyword in Hazel and cannot be used as a variable name."
-      | None => ""
-      };
+    let keyword_note = w =>
+      " Note: `"
+      ++ w
+      ++ "` is a reserved keyword in Hazel and cannot be used as a variable name.";
+
+    let reserved_word_note = code =>
+      Option.value_map(
+        find_reserved_binder(code),
+        ~default="",
+        ~f=keyword_note,
+      );
 
     /* Every agent-supplied code string funnels through here. Strip
        per-line leading whitespace (models emit indented code; Hazel
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Text-to-segment parsing simulates typing (Insert.go per char with a
-       full remold/regrout each), so cost is quadratic in chunk size:
-       ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
-       graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only the typing path is capped
-       (even a successful parse can give other forms), trading a multi-second
-       stall against refusing the edit outright; 3000 chars is a ~5s
-       worst case. */
-    let max_chunk_chars = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -762,55 +834,65 @@ module Local = {
         };
       (lead, t, trail);
     };
-    /* Backup molds keep the parser total, so a reserved binder no
-       longer guarantees parse failure; the rejection can't key on
-       to_segment returning None. Two-part gate: the text scan names
-       the misuse (reserved word in binder position) AND the segment
-       shows the word molded as a form-opener tile, not a variable.
-       Completeness is no signal: the stray form can steal delimiters
-       from the enclosing form. A reserved word inside a string
-       literal never produces a tile. */
-    let reserved_binder_garbage = (code: string, segment): option(string) =>
-      switch (find_reserved_binder(code)) {
-      | None => None
-      | Some(w) =>
-        let rec has_opener = (sg: Segment.t): bool =>
-          sg
-          |> List.exists(~f=(p: Piece.t) =>
-               switch (p) {
-               | Tile(t) =>
-                 (
-                   switch (Tile.label(t), t.shards) {
-                   | ([tok, ..._], [0, ..._]) => tok == w
-                   | _ => false
-                   }
-                 )
-                 || List.exists(~f=has_opener, t.children)
-               | _ => false
-               }
-             );
-        has_opener(segment) ? Some(w) : None;
-      };
+    /* Backup molds can turn a reserved binder into a complete form.
+       Check the opener in source order, even when the introducer and
+       binder are separate incomplete tiles. */
+    let reserved_binder_garbage = (code: string, segment): option(string) => {
+      let whole = String.strip(code);
+      let rec scan = (binder, pieces: Segment.t) =>
+        switch (pieces) {
+        | [] => None
+        | [Secondary(_), ...rest] => scan(binder, rest)
+        | [Grout(_) | Projector(_), ...rest] => scan(false, rest)
+        | [Tile(t), ...rest] =>
+          switch (t.shards) {
+          | [index] =>
+            let token = Tile.token(t, index);
+            index == 0 && (binder || token == whole) && reserved(token)
+              ? Some(token) : scan(binder_follows(binder, token), rest);
+          | _ => scan(binder, Tile.disassemble(t) @ rest)
+          }
+        };
+      scan(false, segment);
+    };
 
     /* Settled here and not by Perform, as the statics of the program are asked
        for next. */
     let splice =
-        (~d: Direction.t, ~root, ~pins, ~pin, z: Zipper.t, segment: Segment.t) => {
-      let kept = EditIdentity.reuse(z.selection.content, segment);
-      /* Reused code keeps its own probes. Don't attach submitted
-         probes to discarded ids. Projector contents aren't indexed
-         by reuse, so their pins stay with them. */
-      let before = lazy(EditIdentity.index(segment));
-      let after = lazy(EditIdentity.index(kept));
-      let live = ((id, _)) =>
-        !Id.Map.mem(Lazy.force(before), id)
-        || Id.Map.mem(Lazy.force(after), id);
-      Zipper.insert_segment(
-        pin(List.filter(pins, ~f=live), z),
-        pad_fusing_edges(z, kept),
-      )
-      |> Settle.go(~was=z, ~d, ~root);
-    };
+        (
+          ~code,
+          ~d: Direction.t,
+          ~root,
+          ~pins,
+          ~pin,
+          z: Zipper.t,
+          segment: Segment.t,
+        ) =>
+      switch (reserved_binder_garbage(code, segment)) {
+      | Some(w) =>
+        Error(
+          Action.Failure.Composition_action_failure(
+            "Inserted code does not parse as intended." ++ keyword_note(w),
+          ),
+        )
+      | None =>
+        let kept = EditIdentity.reuse(z.selection.content, segment);
+        /* Reused code keeps its own probes. Don't attach submitted
+           probes to discarded ids. Projector contents aren't indexed
+           by reuse, so their pins stay with them. */
+        let before = lazy(EditIdentity.index(segment));
+        let after = lazy(EditIdentity.index(kept));
+        let live = ((id, _)) =>
+          !Id.Map.mem(Lazy.force(before), id)
+          || Id.Map.mem(Lazy.force(after), id);
+        Ok(
+          Zipper.insert_segment(
+            pin(List.filter(pins, ~f=live), z),
+            pad_fusing_edges(z, kept),
+          )
+          |> Settle.go(~was=z, ~d, ~root),
+        );
+      };
 
     let rec introduce =
             (
@@ -829,7 +911,7 @@ module Local = {
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
-         member insert fell to the quadratic parser */
+         member insert fell to the slower typing parser */
       let (lead_sep, core, trail_sep) =
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
@@ -859,14 +941,6 @@ module Local = {
                })
           : None
       ) {
-      | Some((segment, _))
-          when Option.is_some(reserved_binder_garbage(code, segment)) =>
-        Error(
-          Action.Failure.Composition_action_failure(
-            "Inserted code does not parse as intended."
-            ++ reserved_word_note(code),
-          ),
-        )
       | Some((segment, refractors)) =>
         /* Keep the parsed tokens, separating any that typing would join.
            No size cap needed on this path. */
@@ -897,20 +971,19 @@ module Local = {
           };
         /* Keep a generated terminal hole after the inserted separator
            newline, matching the typing parser's fragment insertion. */
-        Ok(
-          splice(
-            ~d=keep_edge_ws ? Right : Left,
-            ~pins=refractors,
-            ~pin=Triggers.apply_refractors,
-            ~root=splice_root,
-            z,
-            segment,
-          ),
+        splice(
+          ~code,
+          ~d=keep_edge_ws ? Right : Left,
+          ~pins=refractors,
+          ~pin=Triggers.apply_refractors,
+          ~root=splice_root,
+          z,
+          segment,
         );
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
+             pushed us onto the slower path, and roughly how bad */
           print_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))
@@ -929,35 +1002,35 @@ module Local = {
           Action.Failure.Composition_action_failure(
             "Code chunk too large for error recovery ("
             ++ string_of_int(String.length(code))
-            ++ " chars; limit "
+            ++ " bytes, limit "
             ++ string_of_int(max_chunk_chars)
             ++ "). Recovering chunks this size can stall the editor."
+            ++ reserved_word_note(code)
             ++ parse_hint()
             ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
         );
       } else {
-        switch (Parser.read_segment(~loading=true, code, ~root)) {
-        | Some((segment, _))
-            when Option.is_some(reserved_binder_garbage(code, segment)) =>
+        switch (Parser.recover(code, ~root)) {
+        | Ok((segment, manuals)) =>
+          splice(
+            ~code,
+            ~d=Left,
+            ~root=splice_root,
+            ~pins=manuals,
+            ~pin=(ms, z) => Zipper.update_manuals(were => ms @ were, z),
+            z,
+            segment,
+          )
+        | Error(Budget_exceeded) =>
           Error(
             Action.Failure.Composition_action_failure(
-              "Inserted code does not parse as intended."
-              ++ reserved_word_note(code),
+              "This edit exceeds the recovery budget. Please split it into smaller edits."
+              ++ reserved_word_note(code)
+              ++ parse_hint(),
             ),
           )
-        | Some((segment, manuals)) =>
-          Ok(
-            splice(
-              ~d=Left,
-              ~root=splice_root,
-              ~pins=manuals,
-              ~pin=(ms, z) => Zipper.update_manuals(were => ms @ were, z),
-              z,
-              segment,
-            ),
-          )
-        | None =>
+        | Error(Typing_failed) =>
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."
@@ -1303,8 +1376,11 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_names = GeneralTreeUtils.get_var_names_from_pat(old_pat);
-            let new_names = GeneralTreeUtils.get_var_names_from_pat(new_pat);
+            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
+            let names = List.map(~f=(b: Binding.t) => b.name);
+            let old_names = names(old_bindings);
+            let new_names =
+              names(GeneralTreeUtils.pattern_bindings(new_pat));
             /* Old pattern binding no names (hole/wild) has no use sites to
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
@@ -1354,22 +1430,13 @@ module Local = {
                   ),
                 )
               | None =>
-                /* Hybrid refs: pre-edit [[co_ctx]] for the filter, post-edit
-                   term + [[new_info_map]] for the body, so renames see stale
-                   spellings but paths stay consistent after follow-up edits
-                   (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                 let final_z =
                   List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,
-                        ~co_ctx=
-                          GeneralTreeUtils.get_refs_to_after_pattern_edit(
-                            ~pre_edit_let_info=initial_node.info,
-                            ~post_edit_let_info=new_node.info,
-                            new_info_map,
-                          ),
-                        ~old_names,
+                        ~info_map=initial_info_map,
+                        ~old_bindings,
                         ~new_names,
                       );
                 /* Belt-and-suspenders: re-validate after the use-site rewrite;
