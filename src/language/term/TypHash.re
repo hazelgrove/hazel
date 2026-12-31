@@ -63,19 +63,19 @@ let of_int = (n: int): t => (
    Murmur3's differentials hold for every seed; a pair of constructor names
    found in a minute made a failing cast pass) each name is interned: the
    first time it is seen, a number of its own, from 2^20 up so no tag
-   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
-   names hash alike only if they are the same name. */
-let interned: Hashtbl.t(string, int) =
-  Hashtbl.create(~size=256, (module String));
-let interned_tyvars: Hashtbl.t(TyVar.t, int) =
-  Hashtbl.create(~size=256, (module TyVar));
-/* It only goes up, so no number is given again when the tables start over
-   ([start_over]). */
+   (n * 1009 + 17, n small) meets one; and the number hashed as an int. */
+let new_strings = () => Hashtbl.create(~size=256, (module String));
+let new_tyvars = () => Hashtbl.create(~size=256, (module TyVar));
+let interned: ref(Hashtbl.t(string, int)) = ref(new_strings());
+let interned_tyvars: ref(Hashtbl.t(TyVar.t, int)) = ref(new_tyvars());
+/* Keep counting across resets so old cache keys miss. This does not
+   cover sessions spanning 2^30 allocations: of_int masks off the high
+   bits, and answers from before rollover could still be cached. */
 let next_number = ref(0x100000);
-let number = (table: Hashtbl.t('name, int), name: 'name): t =>
+let number = (table: ref(Hashtbl.t('name, int)), name: 'name): t =>
   of_int(
     Hashtbl.find_or_add(
-      table,
+      table^,
       name,
       ~default=() => {
         let n = next_number^;
@@ -100,8 +100,8 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
-/* Each object's hash. VALID until start_over: names are hashed as they are, by numbers
-   that are never given again ([interned]), and ids are left out. So who keeps an
+/* Each object's hash. VALID until start_over: names use the current
+   numbering and ids are left out. So who keeps an
    answer by hash has to see to two things: that the names in the types mean the
    same wherever it is asked, and that the answer is right for types with other
    ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
@@ -298,14 +298,15 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
    in it, is one more. */
 let names_kept = 50_000;
 let names_known = (): int =>
-  Hashtbl.length(interned) + Hashtbl.length(interned_tyvars);
+  Hashtbl.length(interned^) + Hashtbl.length(interned_tyvars^);
 
 let start_over = (): unit =>
   if (names_known() > names_kept) {
-    Hashtbl.clear(interned);
-    Hashtbl.clear(interned_tyvars);
-    /* a name in a type hashed before would have another number than in its copy
-       hashed after, and types are told apart by their hashes */
+    /* Replace rather than clear so a large spike's backing array is freed too. */
+    interned := new_strings();
+    interned_tyvars := new_tyvars();
+    /* A name in a type hashed before would have another number than in its copy
+       hashed after, and types are told apart by their hashes. */
     hashes := ObjectTable.create();
     casts := ObjectTable.create();
   };

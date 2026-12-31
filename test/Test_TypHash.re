@@ -49,27 +49,40 @@ let differ = (name, a, b) =>
     check(bool, "hash apart", false, Poly.equal(hash(a), hash(b)))
   );
 
-/* A run of statics or an evaluation starts over once more names were hashed than
-   are kept, and then a type hashed before is still found the same as a copy of
-   it hashed after, with fresh numbers that were never given before. */
+let variable = name => t(Var(TyVar.of_written(name)));
+
+/* A variable crossing the combined name limit must get a fresh number
+   on the next run. Live types and copies must still agree. */
 let start_over = (what, run: unit => unit) =>
   test_case(
     what ++ " forgets the names of a long session",
     `Quick,
     () => {
-      let var = x => t(Var(TyVar.of_written(x)));
-      let of_names = () => arrow(var("a"), sum([("Mark", None)]));
-      let before = of_names();
-      let old_hash = hash(before);
+      TypHash.start_over();
       let site = Sig.fresh(EmptyHole);
       let signature = () => t(Sig(Closed(ClosedSig.of_items([site]))));
       let original = signature();
       let cast = ty => Option.value_exn(Typ.hash_for_cast(ty));
       let old_cast = cast(original);
-      for (i in 0 to TypHash.names_kept) {
+      for (i in TypHash.names_known() to TypHash.names_kept - 1) {
         ignore(TypHash.of_string(what ++ Int.to_string(i)));
       };
-      check(bool, "many", true, TypHash.names_known() > TypHash.names_kept);
+      TypHash.start_over();
+      check(
+        int,
+        "keep exactly the limit",
+        TypHash.names_kept,
+        TypHash.names_known(),
+      );
+      let name = what ++ "Overflow";
+      let before = variable(name);
+      let old_hash = hash(before);
+      check(
+        int,
+        "count the variable",
+        TypHash.names_kept + 1,
+        TypHash.names_known(),
+      );
       run();
       check(bool, "few", true, TypHash.names_known() < TypHash.names_kept);
       let after = hash(before);
@@ -85,7 +98,12 @@ let start_over = (what, run: unit => unit) =>
         false,
         Poly.equal(old_cast, cast(original)),
       );
-      check(triple(int, int, int), "hash alike", after, hash(of_names()));
+      check(
+        triple(int, int, int),
+        "hash alike",
+        after,
+        hash(variable(name)),
+      );
       check(
         bool,
         "fresh numbers after reset",
@@ -247,7 +265,6 @@ let remembered_is_direct =
   );
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
-let variable = name => t(Var(TyVar.of_written(name)));
 let abs = p => t(TypAbs(p, variable("a")));
 let applied = arg => t(TypParamAp(variable("R"), arg));
 let family = arg => {
