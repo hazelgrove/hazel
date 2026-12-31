@@ -321,4 +321,210 @@ let cmd_d_tests = [
     ),
   ),
 ];
-let tests = ("Types by definition", literal_edits @ cmd_d_tests);
+/* Each attempted key, including refusals, agrees with a full read and check. */
+let keys_agree = (~root, z, actions) => {
+  let next = ((z, previous), action) => {
+    let z = Edit.perform(~root, z, action);
+    (z, step(~root, previous, z));
+  };
+  ignore(
+    List.fold(
+      actions,
+      ~init=(z, step(~root, CachedStatics.empty, z)),
+      ~f=next,
+    ),
+  );
+  true;
+};
+
+let completed = {
+  let shrink = ((s, t, keys), yield) =>
+    QCheck.Shrink.list(keys, xs => yield((s, t, xs)));
+  let draws = size =>
+    QCheck.make(
+      ~print=Edit.show_edit,
+      ~shrink,
+      Test_TypingOrder.gen_actions(~size),
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=60,
+    ~slow_cases=draws(5),
+    "Completed syntax and statics agree after each key",
+    draws(1),
+    ((root, text, actions)) => {
+      let z =
+        String.is_empty(text) ? Zipper.init() : Edit.loaded(~root, text);
+      keys_agree(~root, z, actions);
+    },
+  );
+};
+
+let neighbors = root =>
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=40,
+    ~slow_cases=EditorPrograms.edits(~root, `Slow),
+    "Every neighboring item agrees after edits at " ++ Sort.show(root),
+    EditorPrograms.edits(~root, `Quick),
+    ((seg, left, actions)) =>
+    keys_agree(~root, EditorPrograms.start(seg, left), actions)
+  );
+
+/* Replay adjacent states even through undo, redo, probe and fold changes. */
+let history_agrees = keys => {
+  let prev = ref(CachedStatics.empty);
+  Test_EditSequence.run(
+    ~attempt=_ => (),
+    ~observe=
+      (_, _, _, m) =>
+        prev := step(~root=Exp, prev^, Test_EditSequence.zipper(m)),
+    keys,
+  );
+  true;
+};
+
+let histories =
+  Test_EditSequence.(
+    QuickAndSlow.law(
+      ~quick=0,
+      ~count=30,
+      ~parts=6,
+      "Each undo and redo agrees with a whole check",
+      QCheck.make(~print=show, ~shrink, histories_of(~max_blocks=8, ())),
+      history_agrees,
+    )
+  );
+
+/* The same law for typed and ill-typed edits, with no evaluation premise. */
+let terms_agree = ((exp, edits, probe)) => {
+  let apply = (previous: CachedStatics.t, edit) => {
+    let term = ProgramEdits.apply(edit, previous.term);
+    term_step(~probes=ProgramEdits.probes_of(term, probe), previous, term);
+  };
+  let before = term_step(CachedStatics.empty, exp);
+  let last = List.fold(edits, ~init=before, ~f=apply);
+  let undone = term_step(last, exp);
+  ignore(
+    term_step(
+      ~probes=ProgramEdits.probes_of(last.term, probe),
+      undone,
+      last.term,
+    ),
+  );
+  true;
+};
+
+let edited = programs =>
+  QCheck.triple(
+    programs,
+    QCheck.make(
+      ~print=QCheck.Print.list(ProgramEdits.show),
+      ~shrink=QCheck.Shrink.list,
+      QCheck.Gen.list_size(QCheck.Gen.int_range(1, 3), ProgramEdits.gen),
+    ),
+    QCheck.make(~print=ProgramEdits.show_probing, ProgramEdits.gen_probing),
+  );
+
+let programs = n =>
+  Programs.arb({
+    ...Programs.running,
+    size: n,
+    stuck: true,
+    shadows: true,
+  });
+
+let hidden = {
+  open Test_ModuleNameLaws;
+  let abstract =
+    Abstract.(
+      QCheck.Gen.map(
+        e =>
+          scope(e, e.repr, false)
+          ++ "let p="
+          ++ fst(client(e))
+          ++ " in p@<A.T>(A.x,A.y,A.step)",
+        generate,
+      )
+    );
+  let computed = {
+    open QCheck.Gen;
+    let+ route = Programs.gen_route
+    and+ hide = bool
+    and+ int_ = bool
+    and+ named = bool;
+    let s =
+      spell_box(
+        ~direct=false,
+        ~with_function=true,
+        (route, hide, int_, named),
+      );
+    Computed.client(s) ++ Computed.inner(s) ++ ".x";
+  };
+  QCheck.make(
+    ~print=Programs.show,
+    ~shrink=Programs.shrink,
+    QCheck.Gen.map(Programs.parse, QCheck.Gen.oneof([abstract, computed])),
+  );
+};
+
+let edited_programs =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=25,
+    ~slow_cases=edited(programs(4)),
+    "All sites agree after each program edit",
+    edited(programs(1)),
+    terms_agree,
+  );
+let clients =
+  QuickAndSlow.law(
+    ~quick=0,
+    ~count=40,
+    ~parts=8,
+    "All sites agree in clients of hidden types",
+    edited(hidden),
+    terms_agree,
+  );
+
+let boundaries =
+  test_case(
+    "Resealing, a moved member and a different call argument",
+    `Quick,
+    () => {
+      let before =
+        term_step(
+          CachedStatics.empty,
+          Programs.parse(
+            "module A : {let x:Int} = {let x=1; let y=2} in module B={let x=3} in let f=fun m -> m.x in f(A)",
+          ),
+        );
+      List.iter(
+        ProgramEdits.[Reseal(0), Move_member(0), Redirect(0)],
+        ~f=edit => {
+          let term = ProgramEdits.apply(edit, before.term);
+          check(
+            bool,
+            ProgramEdits.show(edit),
+            false,
+            Exp.fast_equal_with_annotations(before.term, term),
+          );
+          let after = term_step(before, term);
+          ignore(term_step(after, before.term));
+        },
+      );
+    },
+  );
+
+let tests = (
+  "Types by definition",
+  literal_edits
+  @ cmd_d_tests
+  @ [boundaries]
+  @ completed
+  @ neighbors(Exp)
+  @ neighbors(Mod)
+  @ histories
+  @ edited_programs
+  @ clients,
+);

@@ -17,7 +17,8 @@ open Util;
 
 /* What the entries of `term` have wrong, with a probe on each of its
    expressions and patterns */
-let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
+let differences =
+    (~analyze=Statics.mk, ~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   let probe_ids = ref(Id.Map.empty);
   let probe = (continue, t: IdTagged.t(_)) => {
     probe_ids := Id.Map.set(probe_ids^, ~key=IdTagged.rep_id(t), ~data=());
@@ -25,7 +26,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   };
   ignore(Exp.map_term(~f_exp=probe, ~f_pat=probe, term));
   let probe_ids = probe_ids^;
-  let (info_map, elab) = Statics.mk(~probe_ids, CoreSettings.on, ctx, term);
+  let (info_map, elab) = analyze(~probe_ids, CoreSettings.on, ctx, term);
   let eval_info =
     EvalInfo.of_info_map(~probe_all=false, ~targets=Id.Map.empty, info_map);
   let found = ref([]);
@@ -193,8 +194,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
   List.rev(found^);
 };
 
-let check = (~ctx=?, ~what="", term: Exp.t): unit =>
-  switch (differences(~ctx?, term)) {
+let check = (~analyze=?, ~ctx=?, ~what="", term: Exp.t): unit =>
+  switch (differences(~analyze?, ~ctx?, term)) {
   | [] => ()
   | [first, ..._] as all =>
     Alcotest.failf(

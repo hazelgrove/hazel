@@ -4748,7 +4748,43 @@ module Computed = {
   };
 };
 
+let spell_box =
+    (~direct, ~with_function, (route, hide, int_, named)): Computed.spelled => {
+  let (rep, x, read) =
+    int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
+  let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
+  let read_item = item => with_function ? "; " ++ item : "";
+  let signature = head =>
+    fmt(
+      "{type %s; %s; let x:T; let u:U%s}",
+      head,
+      types,
+      read_item("let read:T -> Int"),
+    );
+  let s = signature(hide ? "T" : "T=" ++ rep);
+  let body =
+    fmt(
+      "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
+      rep,
+      types,
+      x,
+      x,
+      read_item(fmt("let read(t:T)=%s", read)),
+    );
+  let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
+  let box = Programs.computed_box(~direct, ~argument, ~body, route);
+  {
+    hides: hide,
+    x,
+    types: pre ++ box.intro,
+    box,
+    leaf: t => signature("T=" ++ t),
+  };
+};
+
 let computed_signatures = {
+  let spelled = (~direct, ((_, with_function, _), route, hide, int_, named)) =>
+    spell_box(~direct, ~with_function, (route, hide, int_, named));
   /* Each property, and whether S has a member that is a function */
   let properties =
     Computed.[
@@ -4780,40 +4816,6 @@ let computed_signatures = {
     and+ int_ = bool
     and+ named = bool;
     (property, route, hide, int_, named);
-  };
-  let spelled =
-      (~direct, ((_, with_function, _), route, hide, int_, named))
-      : Computed.spelled => {
-    let (rep, x, read) =
-      int_ ? ("Int", "3", "t") : ("Bool", "true", "if t then 3 else 0");
-    let types = "type F(a)=[a]; type V=F(T); type U=+Nil+Cons(T,U)";
-    let read_item = item => with_function ? "; " ++ item : "";
-    let signature = head =>
-      fmt(
-        "{type %s; %s; let x:T; let u:U%s}",
-        head,
-        types,
-        read_item("let read:T -> Int"),
-      );
-    let s = signature(hide ? "T" : "T=" ++ rep);
-    let body =
-      fmt(
-        "{type T=%s; %s; let x=%s; let u=Cons(%s,Nil)%s}",
-        rep,
-        types,
-        x,
-        x,
-        read_item(fmt("let read(t:T)=%s", read)),
-      );
-    let (pre, argument) = named ? ("type H=" ++ s ++ " in ", "H") : ("", s);
-    let box = Programs.computed_box(~direct, ~argument, ~body, route);
-    {
-      hides: hide,
-      x,
-      types: pre ++ box.intro,
-      box,
-      leaf: t => signature("T=" ++ t),
-    };
   };
   QuickAndSlow.law(
     ~quick=2,

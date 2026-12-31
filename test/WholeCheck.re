@@ -40,28 +40,73 @@ let pair = (r, a, b) =>
     };
   };
 
-let rec agrees = (r, x: Sexp.t, y: Sexp.t) =>
-  switch (x, y) {
-  | (Atom(a), Atom(b)) when String.length(a) == 36 && String.length(b) == 36 =>
-    switch (Id.of_string(a), Id.of_string(b)) {
-    | (Some(a), Some(b)) => pair(r, a, b)
-    | _ => String.equal(a, b)
+/* A type retained by several fields may itself mention the same type
+   twice at each level. Compare the data graph, remembering pairs like
+   Equality.syntactic_with_annotations_remembering. Serializing even one
+   such elaboration as a tree can exhaust the JS heap. In the test bundle
+   OCaml blocks are arrays (including their tag), Id.t a 16-byte string.
+   Object.is, unlike polymorphic comparison, distinguishes signed zero.
+   The identical builtin tail is common to both runs. */
+let compare_data =
+  Js_of_ocaml.Js.Unsafe.pure_js_expr(
+    {|
+  (function(left, right, builtins, sample, pair) {
+    const seen = new WeakMap(), tail = sample.slice(8);
+    const minted = x => typeof x === "string" && x.length === 16 && x.slice(8) === tail;
+    function visit(x,y) {
+      if (minted(x) || minted(y)) return minted(x) && minted(y) && pair(x,y);
+      if (!Array.isArray(x)) return Object.is(x,y);
+      if (x === builtins && x === y) return true;
+      if (!Array.isArray(y) || x.length !== y.length) return false;
+      let matches = seen.get(x);
+      if (!matches) seen.set(x, matches = new WeakSet());
+      if (matches.has(y)) return true;
+      matches.add(y);
+      for (let i = 0; i < x.length; ++i)
+        if (!visit(x[i],y[i])) return false;
+      return true;
     }
-  | (Atom(a), Atom(b)) => String.equal(a, b)
-  | (List(xs), List(ys)) => List.equal(agrees(r), xs, ys)
-  | _ => false
-  };
+    return visit(left,right) ? 1 : 0;
+  })|},
+  );
+
+let sample = Id.mk();
+let agrees = (r, x: 'a, y: 'a): bool => {
+  open Js_of_ocaml;
+  let link = Js.wrap_callback((a, b) => pair(r, a, b));
+  Js.Unsafe.(
+    fun_call(
+      compare_data,
+      [|
+        inject(x),
+        inject(y),
+        inject(ctx.entries),
+        inject(sample),
+        inject(link),
+      |],
+    )
+  );
+};
 
 let require = (name, ok) =>
   if (!ok) {
     Alcotest.fail(name);
   };
 
-/* Serializing Info forces label offers and keeps the sign of zero. Omit
-   just the identical builtin tail, including inside inferred labels. */
-let info = i => {
-  let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
-  Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
+/* Force type messages and both label offers before comparing. */
+let info = (i: Info.t) => {
+  switch (i) {
+  | InfoTyp({
+      message: Some(TypOk(WHNormalizedTo({ whnormalized, _ }))),
+      _,
+    }) =>
+    ignore(Lazy.force(whnormalized))
+  | InfoLabel(l) =>
+    ignore(Lazy.force(l.dot_labels));
+    ignore(Lazy.force(l.labels_to_apply));
+  | _ => ()
+  };
+  i;
 };
 
 /* A generated key can be mentioned only by its own Info. Try the
@@ -133,7 +178,7 @@ let diagnostics_agree = (r, expected, actual: CachedStatics.t) => {
 let programs_agree = (r, (info_map, program), actual: CachedStatics.t) => {
   require(
     "programs_agree: elaboration",
-    agrees(r, Exp.sexp_of_t(program), Exp.sexp_of_t(actual.elaborated)),
+    agrees(r, program, actual.elaborated),
   );
   let targets =
     CachedStatics.compute_targets(
@@ -145,14 +190,7 @@ let programs_agree = (r, (info_map, program), actual: CachedStatics.t) => {
       ~info_map,
       ~probe_ids=actual.probe_ids,
     );
-  require(
-    "programs_agree: probes",
-    agrees(
-      r,
-      Sample.sexp_of_targets(targets),
-      Sample.sexp_of_targets(actual.targets),
-    ),
-  );
+  require("programs_agree: probes", agrees(r, targets, actual.targets));
 };
 
 let check = (actual: CachedStatics.t) => {
