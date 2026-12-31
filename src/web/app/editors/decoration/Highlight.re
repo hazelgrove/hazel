@@ -385,8 +385,12 @@ let bridge =
 };
 
 /* A segment's rows, blank rows bridged */
-let rows_of_segment = (~measured, ~shape_map, ~shape_init, segment) =>
-  segment_rows(~measured, ~shape_map, ~shape_init, segment) |> bridge;
+let rows_with_blocks =
+    (~on_block, ~measured, ~shape_map, ~shape_init, segment) =>
+  segment_rows(~on_block, ~measured, ~shape_map, ~shape_init, segment)
+  |> bridge;
+
+let rows_of_segment = rows_with_blocks(~on_block=_ => ());
 
 /* --- Unified outline path construction ---
  *
@@ -829,8 +833,9 @@ let draw_rows = (~font_metrics, ~clss, ~sweep, rows) =>
   |> group_consecutive
   |> List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep));
 
-let of_segment =
+let draw_segment =
     (
+      ~on_block,
       ~measured,
       ~shape_map,
       ~font_metrics,
@@ -839,8 +844,10 @@ let of_segment =
       ~sweep=false,
       segment,
     ) =>
-  rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
+  rows_with_blocks(~on_block, ~measured, ~shape_map, ~shape_init, segment)
   |> draw_rows(~font_metrics, ~clss, ~sweep);
+
+let of_segment = draw_segment(~on_block=_ => ());
 
 let selection =
     (
@@ -940,20 +947,10 @@ let color_term =
      piece answers for it. */
   | Some([first, ..._] as segment)
       when Measured.is_laid_out(first, syntax.measured) =>
-    if (!overlay_blocks) {
-      of_segment(
-        ~measured=syntax.measured,
-        ~shape_map=syntax.shape_map,
-        ~font_metrics,
-        ~shape_init=Some(Convex),
-        ~clss,
-        ~sweep,
-        segment,
-      );
-    } else {
-      /* Use the path from ProjectorView.backing_deco above the opaque card. */
-      let blocks = ref([]);
-      let on_block = ((measurement, tips)) =>
+    /* Use the path from ProjectorView.backing_deco above the opaque card. */
+    let blocks = ref([]);
+    let on_block = ((measurement, tips)) =>
+      if (overlay_blocks) {
         blocks :=
           [
             ShardDec.simple(
@@ -966,17 +963,19 @@ let color_term =
             ),
             ...blocks^,
           ];
-      let rows =
-        segment_rows(
-          ~on_block,
-          ~measured=syntax.measured,
-          ~shape_map=syntax.shape_map,
-          ~shape_init=Some(Convex),
-          segment,
-        )
-        |> bridge;
-      draw_rows(~font_metrics, ~clss, ~sweep, rows) @ List.rev(blocks^);
-    }
+      };
+    let text =
+      draw_segment(
+        ~on_block,
+        ~measured=syntax.measured,
+        ~shape_map=syntax.shape_map,
+        ~font_metrics,
+        ~shape_init=Some(Convex),
+        ~clss,
+        ~sweep,
+        segment,
+      );
+    List.is_empty(blocks^) ? text : text @ List.rev(blocks^);
   | Some(_)
   | None => []
   };
