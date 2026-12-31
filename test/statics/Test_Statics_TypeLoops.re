@@ -376,10 +376,8 @@ let through_entries = {
     });
 };
 
-/* Going through two types at once, or looking for a function in one, takes more
-   of the stack at each step than a normal form does. Their steps count for it:
-   the longer of these chains would come to the end of a browser's stack. */
-let levels_of_a_step = {
+/* A long way down a type is no error, wherever it is gone. */
+let long_chains = {
   let chain = (name, last, n) =>
     Printf.sprintf(
       "type %s = (%s, s%d=([%s], %s..s0)) in ",
@@ -657,5 +655,5 @@ let x : mk(1).T = mk(1).cur in x|},
       ),
     ])
   @ through_entries
-  @ levels_of_a_step,
+  @ long_chains,
 );

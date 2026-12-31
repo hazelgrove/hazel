@@ -447,10 +447,9 @@ let doubled_entries = (first: string, n: int): string =>
   );
 
 /* type T = (c0=Int, c1=[T..c0], ..., x0=(T..c300, Int), x1=(T..c300, T..x0), ...):
-   each of the N entries x leads into one that is nested past the limit on
-   unfolding, and so does not come to an end. */
-let endless_entries = (n: int): string => {
-  let past = Language.Unfolding.default_limit + 50;
+   each of the N entries x leads into one that is 300 entries deep. */
+let deep_entries = (n: int): string => {
+  let past = 300;
   Printf.sprintf(
     "type T = (c0=Int%s, x0=(T..c%d, Int)%s) in let v : T..x%d = ? in 1",
     repeat(past, i => Printf.sprintf(", c%d=[T..c%d]", i + 1, i)),
@@ -928,7 +927,7 @@ let editor_families: list(t) = [
   },
   {
     name: "endless entries",
-    text: endless_entries,
+    text: deep_entries,
     edit_after: _ => "in 1",
     largest: 64,
     by_typing: false,

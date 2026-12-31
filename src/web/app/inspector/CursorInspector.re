@@ -411,7 +411,6 @@ let core_mark_err_view =
         text("Expected a variable name in a signature"),
       ]
     | ExpectedTheoremName => [text("Not a valid theorem name")]
-    | TypDoesNotEnd => [text(Haz3lcore.ErrorPrint.type_does_not_end)]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -828,7 +827,6 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
-  | TypDoesNotEnd => [text(Haz3lcore.ErrorPrint.type_does_not_end)]
   | TypOnlyItself(name) => [text(Haz3lcore.ErrorPrint.only_itself(name))]
   | TypEntryDependsOnItself(ty) =>
     entry_depends_on_itself(t => view_type(t), ty)
@@ -950,7 +948,6 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
-  | TypDoesNotEnd => common_from_core()
   | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) =>
     div_err([
       code("abs"),
@@ -1005,7 +1002,6 @@ let exp_mark_err_view =
           TypWantModule(_) |
           TypEntryDependsOnItself(_) |
           TypOnlyItself(_) |
-          TypDoesNotEnd |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
@@ -1427,7 +1423,6 @@ let mod_view =
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       TypOnlyItself(_) |
-      TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
@@ -1586,7 +1581,6 @@ let tpat_view =
       | TypWantTypeFoundAp
       | TypWantProduct(_)
       | TypEntryDependsOnItself(_)
-      | TypDoesNotEnd
       | TypWantConstructorFoundType(_)
       | TypWantConstructorFoundAp
       | TypParseFailure
@@ -1735,7 +1729,6 @@ let label_info_view =
       ExpectedSignatureName |
       TypEntryDependsOnItself(_) |
       TypOnlyItself(_) |
-      TypDoesNotEnd |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -1825,7 +1818,6 @@ let sig_view =
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       TypOnlyItself(_) |
-      TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |
@@ -1898,7 +1890,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       TypOnlyItself(_) |
-      TypDoesNotEnd |
       HiddenType(_) |
       ModuleTypeMemberNotFound(_) |
       TypDotOnType(_) |

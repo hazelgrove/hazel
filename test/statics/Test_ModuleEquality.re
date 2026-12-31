@@ -48,12 +48,10 @@ let fmt = Printf.sprintf;
    ------------------------------------------------------------------------- */
 
 let is_limit_error = (errors: list(string)) =>
-  List.exists(errors, ~f=e =>
-    List.exists(
-      Haz3lcore.ErrorPrint.[type_does_not_end, comparison_stopped],
-      ~f=substring =>
-      String.is_substring(e, ~substring)
-    )
+  List.exists(
+    errors,
+    ~f=
+      String.is_substring(~substring=Haz3lcore.ErrorPrint.comparison_stopped),
   );
 
 type verdict =
@@ -3050,7 +3048,7 @@ let typ_pair_aims = count => {
   let recursive = QuickAndSlow.aim(~minimum=min_cat, "recursive families");
   let functor_ = QuickAndSlow.aim(~minimum=min_cat, "functor paths");
   let computed = QuickAndSlow.aim(~minimum=1, "computed signature routes");
-  let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let limit = QuickAndSlow.aim(~maximum=20, "the comparison stopped");
   let reach_pair = (p: typ_pair) => {
     if (String.is_substring(p.s, ~substring=".T")
         || String.is_substring(p.pre, ~substring="type T;")) {
@@ -3099,7 +3097,7 @@ let law_equivalence = {
 let law_module_strengthening = {
   let deep = QuickAndSlow.aim(~minimum=10, "depth 2-3 submodules");
   let functor_ = QuickAndSlow.aim(~minimum=10, "functor applications");
-  let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
+  let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
     ~quick=3,
     ~count=200,
@@ -3197,7 +3195,7 @@ let law_interchangeable = {
 let law_escape = {
   let allowed = QuickAndSlow.aim(~minimum=20, "escaping allowed");
   let refused = QuickAndSlow.aim(~minimum=20, "escaping refused");
-  let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
+  let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
     ~quick=3,
     ~count=200,
@@ -3220,7 +3218,7 @@ let law_escape = {
 
 let law_order_independence = {
   let count = 300;
-  let limit = QuickAndSlow.aim(~maximum=20, "hit the unfolding limit");
+  let limit = QuickAndSlow.aim(~maximum=20, "the comparison stopped");
   let mismatched =
     QuickAndSlow.aim(~minimum=10, "after an ill-typed earlier check");
   QuickAndSlow.law(
@@ -3244,7 +3242,7 @@ let law_distinct = {
   let sites = QuickAndSlow.aim(~minimum=20, "different abstract sites");
   let functors = QuickAndSlow.aim(~minimum=20, "distinct functor paths");
   let manifest = QuickAndSlow.aim(~minimum=20, "manifest vs abstract");
-  let limit = QuickAndSlow.aim(~maximum=10, "hit the unfolding limit");
+  let limit = QuickAndSlow.aim(~maximum=10, "the comparison stopped");
   QuickAndSlow.law(
     ~quick=4,
     ~count=400,

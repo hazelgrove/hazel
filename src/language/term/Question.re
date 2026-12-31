@@ -649,3 +649,6 @@ and grows = (s, heads: list((Part.t, head))): bool => {
 };
 
 let recursive_call = s => first_staying(~is_staying=comes_back(s), s);
+
+let grows = (s, v) =>
+  List.exists(calls(s, v), ~f=c => Lazy.force(written(s, c.part).grows));

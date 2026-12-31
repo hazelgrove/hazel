@@ -1770,9 +1770,8 @@ module EmbeddedTypes = {
     );
   };
 
-  /* What `normalize` answers for a name past its depth limit, the name's
-     definition as it is written, is not the name's normal form. */
-  let past_the_limit = () => {
+  /* However deep a name stands, it has the one normal form. */
+  let deep_inside = () => {
     let ctx =
       Ctx.empty
       |> alias("B", Typ.fresh(Atom(Int)))
@@ -1782,7 +1781,7 @@ module EmbeddedTypes = {
     let _: Typ.t = StaticsBase.embedded_typ(ctx, nested);
     check(
       typ,
-      "found first past the limit",
+      "found first in a thousand lists",
       Typ.fresh(List(Typ.fresh(Atom(Int)))),
       StaticsBase.embedded_typ(ctx, var("A")),
     );
@@ -1791,7 +1790,7 @@ module EmbeddedTypes = {
   let tests = [
     test_case("Equal types are one object", `Quick, one_object),
     test_case("Types in many scopes", `Quick, many_scopes),
-    test_case("A type past the depth limit", `Quick, past_the_limit),
+    test_case("A name deep inside a type", `Quick, deep_inside),
     test_case("A type is resolved in its own scope", `Quick, by_scope),
     test_case("A name in and out of a binder", `Quick, under_binder),
     test_case("Normal forms follow the root of a path", `Quick, by_path),

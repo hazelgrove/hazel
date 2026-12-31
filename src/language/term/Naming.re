@@ -117,14 +117,10 @@ let definitions_in =
           ? own
           : own
             @ List.concat_map(children, ~f=((label, typ)) =>
-                Unfolding.one_more(
-                  ~otherwise=() => [],
-                  () =>
-                    go(
-                      ~parents,
-                      Typ.project(~last=ModuleStep, path, [label]),
-                      typ,
-                    ),
+                go(
+                  ~parents,
+                  Typ.project(~last=ModuleStep, path, [label]),
+                  typ,
                 )
               );
       };
@@ -165,7 +161,7 @@ let aliases_in = (ctx, definitions) =>
 
 /* One step along an alias, including one at a prefix. Equivalence of
    definitions does not introduce an edge. Only arguments to the same
-   written function are compared by type. */
+   written function are compared by type. Each with what was put in for it. */
 let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
   let path = applied(called);
   let via = (from, to_) => {
@@ -178,17 +174,21 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
         Typ.fast_equal(head, fn) && List.equal(same_type(ctx), args, given);
       };
     Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
-    |> Option.bind(~f=written_name);
+    |> Option.bind(~f=written_name)
+    |> Option.map(~f=name => (to_, name));
   };
   let canonical = Typ.spelled_path(~at=ctx, ctx, called.name);
   let first =
     phys_equal(canonical, called.name)
       ? []
       : [
-        {
-          ...called,
-          name: canonical,
-        },
+        (
+          canonical,
+          {
+            ...called,
+            name: canonical,
+          },
+        ),
       ];
   let modules =
     List.concat_map(
@@ -216,10 +216,13 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
 };
 
 /* Try names in order of distance, including an unreadable intermediate
-   name only as a way to reach the next. Each spelling is tried once. */
-let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
+   name only as a way to reach the next. Each spelling is tried once.
+
+   It ends, as an alias is put in once on the way to a name: where a module is a
+   member of itself, each name would lead to a longer one. */
+let choose_name = (~by_name, ~written_out, ~more, names) => {
   let seen = ref([]);
-  let fresh = called => {
+  let fresh = ((called, _)) => {
     let name = applied(called);
     if (List.exists(seen^, ~f=Typ.fast_equal(name))) {
       false;
@@ -228,15 +231,19 @@ let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
       true;
     };
   };
-  let rec choose = (remaining, names) =>
-    switch (by_name(names)) {
+  let further = ((called, put_in)) =>
+    List.filter_map(more(called), ~f=((alias, other)) =>
+      List.mem(put_in, alias, ~equal=Typ.fast_equal)
+        ? None : Some((other, [alias, ...put_in]))
+    );
+  let rec choose = names =>
+    switch (by_name(List.map(names, ~f=fst))) {
     | Some(ty) => ty
-    | None when remaining <= 0 || List.is_empty(names) => written_out()
+    | None when List.is_empty(names) => written_out()
     | None =>
-      let next = List.concat_map(names, ~f=more) |> List.filter(~f=fresh);
-      choose(remaining - 1, next);
+      choose(List.concat_map(names, ~f=further) |> List.filter(~f=fresh))
     };
-  choose(fuel, List.filter(names, ~f=fresh));
+  choose(List.map(names, ~f=name => (name, [])) |> List.filter(~f=fresh));
 };
 
 /* [arg] without the variables that cannot be read here and stand for no type,
@@ -287,13 +294,16 @@ type declared = {
   id: Id.t,
 };
 
-/* [definitions]: those of [definitions_in], for the whole of the type shown. */
-let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
+/* [definitions]: those of [definitions_in], for the whole of the type shown.
+   [written_out]: the names around this that cannot be read, and that are defined by
+   themselves. Such a one is written out once. */
+let rec called =
+        (~written_out=[], ~definitions, scope: scope, ty: Typ.t): Typ.t =>
   TypWalk.visit(
     scope.shown,
     ty,
     () => {
-      let here = () => called_in_scope(~fuel, ~definitions, scope, ty);
+      let here = () => called_in_scope(~written_out, ~definitions, scope, ty);
       switch (scope.around) {
       /* What it is called outside, if the names in that mean the same here. */
       | Some((outer, names))
@@ -303,7 +313,7 @@ let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
                 Typ.mentioned_vars(ty),
                 ~f=List.mem(names, ~equal=TyVar.equal),
               ) =>
-        let outside = called(~fuel, ~definitions, outer, ty);
+        let outside = called(~written_out, ~definitions, outer, ty);
         let hidden = x =>
           List.exists(names, ~f=name =>
             String.equal(TyVar.written(name), TyVar.written(x))
@@ -314,12 +324,12 @@ let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
       };
     },
   )
-and called_in_scope = (~fuel, ~definitions, scope, ty) => {
+and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   let ctx = scope.ctx;
-  let go = called(~fuel, ~definitions, scope);
+  let go = called(~written_out, ~definitions, scope);
   let under = (tp: TPat.t): (Typ.t => Typ.t) =>
     called(
-      ~fuel,
+      ~written_out,
       ~definitions,
       new_scope(
         ~around=(scope, TPat.tyvars_of(tp)),
@@ -427,15 +437,20 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
              )
              |> Typ.apply_written_abs
        );
-  let otherwise = (~itself, ~written_out) =>
+  let otherwise = (~itself, ~otherwise) =>
     choose_name(
-      ~fuel,
       ~by_name,
-      ~written_out,
+      ~written_out=otherwise,
       ~more=
         name =>
           other_names(definitions, ctx, name)
-          @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
+          @ (
+            Option.bind(defined_as(name), ~f=written_name)
+            |> Option.map(~f=definition =>
+                 (applied(definition), definition)
+               )
+            |> Option.to_list
+          ),
       itself @ Typ.names_of(ty),
     );
   /* A member of a thing that has no name here is called by it, as `X~.n`. It is a thing,
@@ -473,6 +488,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     /* With the view that an argument needs to be passed. */
     | Path(Call(f, x)) =>
       Path(Call(go(f), argument(Typ.written_spelling(ctx, x)))) |> rewrap
+    /* What a member is taken of is a thing too: `N~.J.T`. */
+    | Path(Select(owner, step, label)) =>
+      Path(Select(argument(owner), step, label)) |> rewrap
     | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
@@ -486,18 +504,28 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Prod(tys) => Prod(TupleEntry.map_types(go, tys)) |> rewrap
     | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
     | Sig(Closed(items)) =>
-      Sig(Closed(closed_items(~fuel, ~definitions, scope, items))) |> rewrap
+      Sig(Closed(closed_items(~written_out, ~definitions, scope, items)))
+      |> rewrap
     | Sig(Open(items)) =>
-      Sig(Open(written_items(~fuel, ~definitions, scope, items))) |> rewrap
+      Sig(Open(written_items(~written_out, ~definitions, scope, items)))
+      |> rewrap
     };
   /* What a name or a path that cannot be read here is defined as, at the
      arguments it is applied to. One step, as that can have a name here. */
   let defined = (called_: IdTagged.IdTag.called): Typ.t =>
     switch (defined_as(called_)) {
     | None => structure()
-    | Some(_) when fuel <= 0 => structure()
     | Some(definition) =>
-      called(~fuel=fuel - 1, ~definitions, scope, definition)
+      let comes_back =
+        Option.is_some(Typ.recursive_site(ctx, applied(called_)));
+      if (comes_back
+          && List.mem(written_out, called_.name, ~equal=Typ.fast_equal)) {
+        structure();
+      } else {
+        let written_out =
+          comes_back ? [called_.name, ...written_out] : written_out;
+        called(~written_out, ~definitions, scope, definition);
+      };
     };
   let in_scope = (itself: IdTagged.IdTag.called) => {
     ...itself,
@@ -505,9 +533,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   };
   switch (written_name(ty)) {
   | Some(itself) when !List.is_empty(TypWalk.hidden_in(itself.name)) =>
-    otherwise(~itself=[in_scope(itself)], ~written_out=() =>
-      defined(itself)
-    )
+    otherwise(~itself=[in_scope(itself)], ~otherwise=() => defined(itself))
   /* A name as written means what it reads as. */
   | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>
     /* It can be all that is left of another name, as `a` is of `F(a)` where
@@ -517,15 +543,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | None => structure()
     }
   | Some(itself) =>
-    otherwise(~itself=[itself], ~written_out=() => defined(itself))
-  | None => otherwise(~itself=[], ~written_out=structure)
+    otherwise(~itself=[itself], ~otherwise=() => defined(itself))
+  | None => otherwise(~itself=[], ~otherwise=structure)
   };
 }
 /* A member is a name like any other while its signature is gone through: a
    reference to it is made one, that ctx has with its definition or its type, and
    a reference again at the end. */
 and closed_items =
-    (~fuel, ~definitions, scope, items: ClosedSig.t(Sig.t))
+    (~written_out, ~definitions, scope, items: ClosedSig.t(Sig.t))
     : ClosedSig.t(Sig.t) => {
   let declared = (item: Sig.t): option(declared) => {
     let declared = (root, written, id) => {
@@ -607,7 +633,7 @@ and closed_items =
       (
         below,
         Sig.map_typ(
-          ty => closed(called(~fuel, ~definitions, inside, ty)),
+          ty => closed(called(~written_out, ~definitions, inside, ty)),
           item,
         ),
       );
@@ -617,12 +643,12 @@ and closed_items =
 }
 /* Of a signature in a type as written, each item is read below those before
    it. */
-and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
+and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) =>
   List.folding_map(
     items,
     ~init=scope.ctx,
     ~f=(ctx, item: Sig.t) => {
-      let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
+      let shown = ctx => called(~written_out, ~definitions, new_scope(ctx));
       switch (item.term) {
       | SigType(tp, _) =>
         let (head, params) = Typ.head_and_params(tp);

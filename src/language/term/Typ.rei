@@ -439,6 +439,9 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 /* The written signature hides members, or supplies a transparent view
    of a value path. The latter can be needed to check its spelling. */
 let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
+/* Whether it leads to a definition that calls itself at more and more, as
+   `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */
+let grows: (Ctx.t, t) => bool;
 /* Whether a module is in a value of this type, or in what a function of it gives:
    only then can a type depend on which value it is. */
 let may_have_module: (Ctx.t, t) => bool;

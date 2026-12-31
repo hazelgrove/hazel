@@ -555,12 +555,7 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
         |> Sig.map_values(~f=(x, kept) =>
              switch (Sig.find_value(own, x)) {
              | Some(ty) when !Typ.fast_equal(kept, ty) =>
-               Some(
-                 Unfolding.one_more(
-                   ~otherwise=() => kept,
-                   () => cast(~sig_of=sig_inside(ctx), ~kept, ty),
-                 ),
-               )
+               Some(cast(~sig_of=sig_inside(ctx), ~kept, ty))
              | Some(ty)
                  when
                    StaticsBase.holds_of_definitions(

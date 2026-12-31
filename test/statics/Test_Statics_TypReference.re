@@ -5,7 +5,7 @@ open TypReference;
 /* Consistency and precision (Typ), against the reference model, which unrolls
    both types and knows none of the rules that Typ goes by: on every pair of a
    small enumeration, with recursion that hands on a variable of a `poly`. Where
-   the model does not come to an end, Typ has to, within its limit. */
+   the model does not come to an end, Typ has to. */
 
 let rec to_typ = (t: TypReference.t): Typ.t => Typ.temp(term(t))
 and term = (t): Typ.term =>
