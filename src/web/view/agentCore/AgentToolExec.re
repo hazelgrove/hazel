@@ -25,6 +25,7 @@ module ToolCallHandler = AgentToolCallHandler;
 
 let add_tool_result_to_active_subtask =
     (
+      ~mode: AgentGlobals.Model.session_mode,
       ~tool_result: AgentToolResult.tool_result,
       ~action: CompositionActions.action,
       ~model: Model.t,
@@ -32,8 +33,8 @@ let add_tool_result_to_active_subtask =
     )
     : Model.t => {
   switch (action) {
-  // Only add editor and context tools to subtask tool results for now
-  // i.e. don't include workbench tool calls in the workbench view lol
+  /* A view call is allowed in Converse, but recording it would edit the board. */
+  | AgentContextAction(_) when Poly.equal(mode, AgentGlobals.Model.Converse) => model
   | EditorAction(_)
   | InsertAtProgramBoundary(_)
   | AgentContextAction(_) =>
@@ -246,6 +247,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,
@@ -270,6 +272,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,
@@ -312,6 +315,7 @@ let execute_one_tool_call =
         };
         let model =
           add_tool_result_to_active_subtask(
+            ~mode=settings.agent_globals.session_mode,
             ~tool_result,
             ~action,
             ~model,

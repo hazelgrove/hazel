@@ -784,6 +784,37 @@ let tests = (
     test_case("disabled tools refuse on receipt", `Quick, disabled_tools),
     test_case("preview and record boundary edits", `Quick, boundary_result),
     test_case("overlay tools reject empty targets", `Quick, empty_targets),
+    test_case(
+      "Converse leaves the active step history alone",
+      `Quick,
+      () => {
+        let state =
+          apply(
+            start("let x = 1 in x"),
+            "create_new_task",
+            create("t", ["s"]),
+          );
+        List.iter(
+          ["expand", "collapse"],
+          ~f=name => {
+            let (next, result) =
+              call(
+                ~settings=in_mode(Converse),
+                state,
+                name,
+                [("paths", `List([`String("x")]))],
+              );
+            check(bool, result.content, true, result.success);
+            check(
+              bool,
+              "unchanged board",
+              true,
+              phys_equal(board(state), board(next)),
+            );
+          },
+        );
+      },
+    ),
     test_case("refusal names the requested action", `Quick, reopen_absent),
     test_case("null path prepends", `Quick, () =>
       optional_path("insert_before", "1", "let a = 2 in\n1")
