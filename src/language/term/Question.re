@@ -341,25 +341,29 @@ and comes_back = (s, body: Part.t): bool =>
     /* Of these it is told once more is known. */
     let waiting = ref([]);
     let staying = Hash_set.create((module Int));
+    /* One that is known leads to none that is not: those were found with it. */
     let rec visit = (part: Part.t) =>
-      if (!Hashtbl.mem(below, part.id)) {
+      if (!Hashtbl.mem(below, part.id)
+          && Option.is_none(facts(s, part).comes_back)) {
         Hashtbl.set(below, ~key=part.id, ~data=(part, []));
         let seen = look(s, symbolic(s, part));
-        let on_the_way =
+        /* The parts in a head are led to by the part that is written so. */
+        let (on_the_way, in_head) =
           switch (seen.at) {
-          | Closure(head) => seen.calls @ [head]
+          | Closure({ part: p, _ } as head) when !phys_equal(p, part) => (
+              seen.calls @ [head],
+              [],
+            )
+          | Closure(_)
           | Unknown_type(_)
-          | Made(_) => seen.calls
+          | Made(_) => (seen.calls, parts_in(s, seen.head))
           };
         let on_the_way =
           List.filter_map(on_the_way, ~f=({ part: p, _ }) =>
             phys_equal(p, part) ? None : Some(p)
           );
         waiting := [(part, seen), ...waiting^];
-        lead(
-          part,
-          on_the_way @ arguments(s, seen) @ parts_in(s, seen.head),
-        );
+        lead(part, on_the_way @ arguments(s, seen) @ in_head);
       }
     and lead = (part: Part.t, parts) => {
       let (_, before) = Hashtbl.find_exn(below, part.id);
@@ -370,11 +374,15 @@ and comes_back = (s, body: Part.t): bool =>
       );
       List.iter(parts, ~f=visit);
     };
-    let is_staying = (part: Part.t) => Hash_set.mem(staying, part.id);
+    let is_staying = (part: Part.t) =>
+      Option.value(
+        facts(s, part).comes_back,
+        ~default=Hash_set.mem(staying, part.id),
+      );
     let rec settle = () => {
       let more =
         on_circles(Hashtbl.keys(below), ~next=at =>
-          snd(Hashtbl.find_exn(below, at))
+          Hashtbl.find(below, at) |> Option.value_map(~default=[], ~f=snd)
         );
       List.iter(more, ~f=Hash_set.add(staying));
       let (ready, rest) =

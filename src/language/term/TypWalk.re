@@ -403,14 +403,14 @@ let free_vars_by =
     /* The function and argument may share a long prefix through
        second names, as in let y = f(x)(x). */
     | Path(Call(_))
-    | ProdExtension(_) =>
-      ObjectTable.find_or_add(table, ty, () => of_parts(ty))
+    | ProdExtension(_)
+    /* An argument that grows is a long chain of these. */
+    | List(_) => ObjectTable.find_or_add(table, ty, () => of_parts(ty))
     | Sig(Open(items)) when !types_only =>
       ObjectTable.find_or_add(table, ty, () => of_items(items))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | List(_)
     | Deferral
     | Label(_)
     | Parens(_)

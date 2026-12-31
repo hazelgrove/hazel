@@ -4220,6 +4220,8 @@ type normal_forms = {
      each way to it. Those that have a name of [own] are of that one alone. */
   applied: Hashtbl.Poly.t(TypHash.t, t),
   applied_to_own: Hashtbl.Poly.t(TypHash.t, t),
+  /* Recursive types that are a call. */
+  recursive: TypWalk.visits(t),
   /* For the arguments of a name that a type was called by, None in there: the
      types that these are called by keep theirs as written. Else
      `type T = F(T)` would have a name in a name without an end. */
@@ -4235,13 +4237,14 @@ let new_normal_forms = (~is_held=false, own) => {
     named: Hashtbl.create((module TyVar)),
     applied: Hashtbl.Poly.create(),
     applied_to_own: Hashtbl.Poly.create(),
+    recursive: TypWalk.visits_keeping(~after=0),
     in_names,
   };
   tables(Some(lazy(tables(None))));
 };
+let of_empty_scope = new_normal_forms([]);
 let normal_forms_in: Ctx.t => normal_forms = {
   let of_scope = ObjectTable.create();
-  let of_empty_scope = new_normal_forms([]);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
     | [] => of_empty_scope
@@ -4249,6 +4252,20 @@ let normal_forms_in: Ctx.t => normal_forms = {
       ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
     };
 };
+/* A type that names nothing is the same in every scope, so it is made once for all
+   (as Definition.facts). Not one that is held, or inside a recursive type, which it
+   can have written out in it. */
+let forms_for = (forms: normal_forms, ty: t): normal_forms =>
+  !forms.is_held
+  && List.is_empty(forms.own)
+  && List.is_empty(mentioned_vars(ty))
+  && List.is_empty(TypWalk.hidden_in(ty))
+  && !needs_owner(ty)
+    ? switch (forms.in_names, of_empty_scope.in_names) {
+      | (None, Some(in_names)) => Lazy.force(in_names)
+      | (_, _) => of_empty_scope
+      }
+    : forms;
 
 /* [map(f)] where [f] takes steps (Trampoline), one type after the other. What [map] asks
    [f] of may not depend on what [f] says: all that it asks for is made first, and put in
@@ -4502,7 +4519,11 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
     | Var(x) =>
       Ctx.lookup_alias(ctx, x)
       |> Option.value_map(~default=return(ty), ~f=call(forms, ctx))
-    | Rec(tp, body) => recursive(forms, ctx, ty, tp, body)
+    | Rec(tp, body) =>
+      let forms = forms_for(forms, ty);
+      visit_in_steps(forms.recursive, ty, () =>
+        recursive(forms, ctx, ty, tp, body)
+      );
     | TypParamAp(fn, arg) =>
       let.trampoline fn = Trampoline.Next(() => out(forms, ctx, fn));
       let.trampoline arg =
@@ -4544,6 +4565,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       own: names @ forms.own,
       made: TypWalk.under(names, forms.made),
       applied_to_own: Hashtbl.Poly.create(),
+      recursive: TypWalk.under(names, forms.recursive),
     };
     let forms = {
       ...inside(forms),
@@ -4575,6 +4597,7 @@ let normalize = (ctx: Ctx.t, ty: t): t => {
       let under = forms => {
         ...forms,
         made: TypWalk.under(names, forms.made),
+        recursive: TypWalk.under(names, forms.recursive),
       };
       let forms = {
         ...under(forms),
