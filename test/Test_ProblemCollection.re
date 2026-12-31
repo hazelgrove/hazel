@@ -946,6 +946,7 @@ let is_syntax_error_cases = [
           ("type 123 = Int in 1", Language.Mark.BadToken("123")),
           ("type A B = Int in 1", IsMulti),
           ("type T(1) = Int in 1", TPatNotAVar(NotAParameter)),
+          ("type T(a b) = Int in 0", TPatNotAVar(NotAParameter)),
           ("typfun 1 -> 2", TPatNotAVar(NotAParameter)),
           ("typfun a b -> 2", TPatNotAVar(NotAParameter)),
         ],

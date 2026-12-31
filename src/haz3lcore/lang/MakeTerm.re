@@ -2428,7 +2428,7 @@ and tpat = unsorted => {
         ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
       ) =>
       switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
+      | MultiHole(_) when is_comma_tpat_list(params) => IdTagged.ids(params)
       /* Only a comma list has `,` ids to carry over to the `Param`. */
       | _ => []
       }

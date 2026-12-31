@@ -329,10 +329,16 @@ let token_case = {
   };
   /* The ordinary binder generator separates its parameters with commas. */
   let gap = {
-    let+ body = full;
+    let+ (alias, body) = pair(bool, full);
     let tp =
       G.TPat.multi_hole([TPat(G.TPat.var("a")), TPat(G.TPat.var("b"))]);
-    G.Exp.typ_fun(tp, body, None);
+    alias
+      ? G.Exp.ty_alias(
+          G.TPat.param(G.TPat.var("T"), [tp]),
+          G.Typ.int(),
+          body,
+        )
+      : G.Exp.typ_fun(tp, body, None);
   };
   let+ (token, e) =
     oneof_weighted([
