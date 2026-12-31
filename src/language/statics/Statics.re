@@ -1587,6 +1587,7 @@ and uexp_to_info_map_core =
             Option.some_if(
               !List.is_empty(g.plain)
               || List.length(Lazy.force(bound)) != 1
+              || List.length(g.delayed) != 1
               || List.is_empty(g.functions),
               g,
             );
