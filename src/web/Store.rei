@@ -21,13 +21,7 @@ let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
 let clear_live: unit => unit;
 let report: string => unit;
 let read:
-  (
-    ~contents: contents,
-    ~legacy: bool=?,
-    ~label: string=?,
-    string,
-    Sexplib.Sexp.t => 'a
-  ) =>
+  (~contents: contents, ~label: string=?, string, Sexplib.Sexp.t => 'a) =>
   option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);

@@ -1,24 +1,5 @@
 // A generic key-value store backed by IndexedDB (via HazelDB cache)
 
-/* Legacy localStorage read — for one-time migration of pre-existing
-   data to IndexedDB. Safe to remove once all users have upgraded. */
-let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  /* localStorage may be unavailable or deny access. */
-  | _ => None
-  };
-
 /* Work needs a recovery copy. Preferences can contain private settings
    and should quietly fall back to their defaults. */
 type contents =
@@ -97,12 +78,8 @@ let preserve = (key, data, reason) => {
   keep(1);
 };
 
-let read = (~contents, ~legacy=false, ~label=?, key, of_sexp) => {
-  let stored =
-    switch (HazelDB.kv_get(key)) {
-    | None when legacy => legacy_get(key)
-    | value => value
-    };
+let read = (~contents, ~label=?, key, of_sexp) => {
+  let stored = HazelDB.kv_get(key);
   Option.bind(stored, ~f=data =>
     switch (sexp(Option.value(label, ~default=key), of_sexp, data)) {
     | Ok(value) => Some(value)
@@ -224,7 +201,7 @@ module F =
   };
 
   let load_named = label =>
-    read(~contents, ~legacy=true, ~label, key_string, t_of_sexp)
+    read(~contents, ~label, key_string, t_of_sexp)
     |> Option.value_or_thunk(~default);
 
   let load = () => load_named(key_string);
