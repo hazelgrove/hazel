@@ -261,6 +261,8 @@ let test_span_is_written = (text, spans, z) => {
            last,
          },
        )
+  /* Probes attach to the test as metadata. Any other root, including a
+     hole or a recovery wrapper, means the generated test was lost. */
   | _ => false
   };
 };
