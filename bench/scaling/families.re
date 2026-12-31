@@ -323,6 +323,19 @@ let module_of_many_members = (n: int): string =>
   ++ String.concat(", ", List.init(n, Printf.sprintf("M.x%d")))
   ++ "]";
 
+/* The module of many members, and n modules that each use one of them. */
+let users_of_a_module = (n: int): string =>
+  members_in_turn(n)
+  ++ repeat(n, i =>
+       Printf.sprintf(
+         "module U%d = { type T = M.T%d; let y : T = M.x%d + 1 } in\n",
+         i,
+         i,
+         i,
+       )
+     )
+  ++ Printf.sprintf("U%d.y", n - 1);
+
 /* n modules beside each other. Each uses the one before, one halfway to the
    first, and the first. */
 let modules_beside = (~signature, n: int): string =>
@@ -981,6 +994,22 @@ let editor_families: list(t) = [
     text: module_of_many_members,
     edit_after: middle_lit,
     largest: 1024,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "users of a module",
+    text: users_of_a_module,
+    edit_after: middle_lit,
+    largest: 256,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    name: "modules beside each other",
+    text: modules_beside(~signature=""),
+    edit_after: middle_lit,
+    largest: 128,
     by_typing: false,
     probed: false,
   },
