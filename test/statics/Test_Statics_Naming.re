@@ -609,8 +609,8 @@ let shown_tests = [
     "an error chooses names where it occurred, even when a builtin is shadowed",
     () => {
     error_says(
-      "let x = if true then (Ctrl : KeyMod) else (Ctrl : (+ Meta + Ctrl + Shift + Alt)) in type KeyMod = Int in let y : KeyMod = x in y",
-      "Expecting type KeyMod but got inconsistent type + Meta + Ctrl + Shift + Alt",
+      "let x = if true then (Ctrl : KeyMod) else (Ctrl : (+ Meta + Meta2 + Ctrl + Shift + Alt)) in type KeyMod = Int in let y : KeyMod = x in y",
+      "Expecting type KeyMod but got inconsistent type + Meta + Meta2 + Ctrl + Shift + Alt",
     );
     error_says(
       "let x = if true then (Some(1) : Option(Int)) else (None : (+ None + Some(Int))) in type Option(a) = Int in let y : Option(Int) = x in y",

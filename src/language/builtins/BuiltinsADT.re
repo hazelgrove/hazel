@@ -686,7 +686,8 @@ module Shortcut = {
     | Unbound
     | Bound(list(key_mod), string);
 
-  let all_key_mods = [Meta, Meta2, Ctrl, Shift, Alt];
+  /* Canonical order both in the recorder and in resolved chords. */
+  let all_key_mods = [Meta, Meta2, Ctrl, Alt, Shift];
 
   let name_of_key_mod = (m: key_mod): string =>
     switch (m) {
@@ -778,7 +779,7 @@ module Shortcut = {
     let ordered =
       List.filter(
         ~f=m => List.mem(mods, m, ~equal=equal_key_mod),
-        [Meta, Meta2, Ctrl, Alt, Shift],
+        all_key_mods,
       );
     String.concat(
       ~sep="+",

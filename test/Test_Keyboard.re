@@ -299,115 +299,118 @@ let option_shortcuts_beat_typing = () => {
 /* Recording an Option shortcut in KeybindingProj on macOS must store the base
    key name (e.g. "f", "space", "e") rather than the Option-composed character
    ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
-let keybinding_proj_records_mac_option_base_key = () => {
+let record_option = (~shift=false, ~cmd=false, ~ctrl=false, ~code, key) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
   module P = Haz3lcore.KeybindingProj.M;
-  let record = (~shift=false, ~cmd=false, ~ctrl=false, ~code, key) => {
-    let initial = A.S.Unbound;
-    let syntax_exp = A.S.exp_of_binding(initial);
-    let syntax =
-      List.hd_exn(
-        Haz3lcore.ProjectorInfo.utility_shown.exp_to_seg(
-          ~inline=true,
-          syntax_exp,
-        ),
-      );
-    let id = Haz3lcore.Id.mk();
-    let info =
-      Haz3lcore.ProjectorInfo.mk_info(
-        ~show_implicit_quantifiers=true,
-        Haz3lcore.ProjectorCore.mk(~id, Keybinding, syntax, ""),
-        ~sample_focus=Language.Sample.Focus.init,
-        ~statics=Language.Statics.Map.empty,
-        ~dynamics=Id.Map.empty,
-        ~elaborated=None,
-      );
-    let model = ref(Option.value_exn(P.init(Exp(syntax_exp))));
-    let written = ref(None);
-    let local = a =>
-      Ui_effect.of_sync_fun(() => model := P.update(model^, info, a), ());
-    let parent = (a: Haz3lcore.ProjectorBase.external_action) =>
-      Ui_effect.of_sync_fun(
-        () =>
-          switch (a) {
-          | SetSyntax(seg) =>
-            switch (info.utility.seg_to_term(seg)) {
-            | Some(Exp(e)) => written := A.S.binding_of_exp(e)
-            | Some(_)
-            | None => ()
-            }
-          | Remove
-          | SampleFocus(_)
-          | Probe(_)
-          | Escape(_)
-          | EscapeToLineEnd(_)
-          | JoinTextLines(_)
-          | FocusById(_) => ()
-          },
-        (),
-      );
-    let render = () =>
-      P.view({
-        model: model^,
-        info,
-        local,
-        parent,
-        view_seg:
-          (
-            ~background as _=?,
-            ~classes as _=?,
-            ~text_only as _=?,
-            ~bare as _=?,
-            _,
-            _,
-          ) => Virtual_dom.Vdom.Node.none,
-        status: {
-          kind: Keybinding,
-          sort: Exp,
-          editor_active: true,
-          indication: None,
-          selected: false,
-          error: false,
-          warning: false,
+
+  let initial = A.S.Unbound;
+  let syntax_exp = A.S.exp_of_binding(initial);
+  let syntax =
+    List.hd_exn(
+      Haz3lcore.ProjectorInfo.utility_shown.exp_to_seg(
+        ~inline=true,
+        syntax_exp,
+      ),
+    );
+  let id = Haz3lcore.Id.mk();
+  let info =
+    Haz3lcore.ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
+      Haz3lcore.ProjectorCore.mk(~id, Keybinding, syntax, ""),
+      ~sample_focus=Language.Sample.Focus.init,
+      ~statics=Language.Statics.Map.empty,
+      ~dynamics=Id.Map.empty,
+      ~elaborated=None,
+    );
+  let model = ref(Option.value_exn(P.init(Exp(syntax_exp))));
+  let written = ref(None);
+  let local = a =>
+    Ui_effect.of_sync_fun(() => model := P.update(model^, info, a), ());
+  let parent = (a: Haz3lcore.ProjectorBase.external_action) =>
+    Ui_effect.of_sync_fun(
+      () =>
+        switch (a) {
+        | SetSyntax(seg) =>
+          switch (info.utility.seg_to_term(seg)) {
+          | Some(Exp(e)) => written := A.S.binding_of_exp(e)
+          | Some(_)
+          | None => ()
+          }
+        | Remove
+        | SampleFocus(_)
+        | Probe(_)
+        | Escape(_)
+        | EscapeToLineEnd(_)
+        | JoinTextLines(_)
+        | FocusById(_) => ()
         },
-        core_settings: Language.CoreSettings.on,
-        view_typ: ProjectorStubs.view_typ,
-      }).
-        inline
-      |> H.unsafe_convert_exn
-      |> H.select_first_exn(~selector="input.keybinding-capture");
-    let bool = b => Js.Unsafe.inject(Js.bool(b));
-    let string = s => Js.Unsafe.inject(Js.string(s));
-    let noop = Js.Unsafe.inject(Js.wrap_callback(() => ()));
-    let no_alt_gr = Js.Unsafe.inject(Js.wrap_callback(_ => Js._false));
-    H.trigger(
-      render(),
-      ~event_name="onfocus",
-      ~extra_fields=[("stopPropagation", noop)],
+      (),
     );
-    H.trigger(
-      render(),
-      ~event_name="onkeydown",
-      ~extra_fields=[
-        ("key", string(key)),
-        ("code", string(code)),
-        ("ctrlKey", bool(ctrl)),
-        ("shiftKey", bool(shift)),
-        ("altKey", bool(true)),
-        ("metaKey", bool(cmd)),
-        ("getModifierState", no_alt_gr),
-        ("stopPropagation", noop),
-        ("preventDefault", noop),
-      ],
-    );
-    H.trigger(
-      render(),
-      ~event_name="onblur",
-      ~extra_fields=[("stopPropagation", noop)],
-    );
-    Option.bind(written^, ~f=A.S.string_of_binding);
-  };
+  let render = () =>
+    P.view({
+      model: model^,
+      info,
+      local,
+      parent,
+      view_seg:
+        (
+          ~background as _=?,
+          ~classes as _=?,
+          ~text_only as _=?,
+          ~bare as _=?,
+          _,
+          _,
+        ) => Virtual_dom.Vdom.Node.none,
+      status: {
+        kind: Keybinding,
+        sort: Exp,
+        editor_active: true,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: Language.CoreSettings.on,
+      view_typ: ProjectorStubs.view_typ,
+    }).
+      inline
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector="input.keybinding-capture");
+  let bool = b => Js.Unsafe.inject(Js.bool(b));
+  let string = s => Js.Unsafe.inject(Js.string(s));
+  let noop = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let no_alt_gr = Js.Unsafe.inject(Js.wrap_callback(_ => Js._false));
+  H.trigger(
+    render(),
+    ~event_name="onfocus",
+    ~extra_fields=[("stopPropagation", noop)],
+  );
+  H.trigger(
+    render(),
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", string(key)),
+      ("code", string(code)),
+      ("ctrlKey", bool(ctrl)),
+      ("shiftKey", bool(shift)),
+      ("altKey", bool(true)),
+      ("metaKey", bool(cmd)),
+      ("getModifierState", no_alt_gr),
+      ("stopPropagation", noop),
+      ("preventDefault", noop),
+    ],
+  );
+  H.trigger(
+    render(),
+    ~event_name="onblur",
+    ~extra_fields=[("stopPropagation", noop)],
+  );
+  Option.bind(written^, ~f=A.S.string_of_binding);
+};
+
+let keybinding_proj_records_mac_option_base_key = () => {
+  let record = record_option;
   on(
     Mac,
     () => {
@@ -875,12 +878,13 @@ let survives = (program: string) => {
 
 /* The characters of a US Mac's Option layer that are names in Hazel, alone
    or in a name: letters, and also most of the symbols */
-let names = () =>
+let names = () => {
+  survives({js|let π = 1 in π|js});
   List.iter(
     ~f=
       name => {
         check(bool, name ++ " is a name", true, Language.Token.is_var(name));
-        survives("let " ++ name ++ " = 1 in " ++ name);
+        survives(name);
       },
     [
       {js|π|js},
@@ -899,6 +903,7 @@ let names = () =>
       {js|π_2|js},
     ],
   );
+};
 
 let not_names = () => {
   let is_name = c => Language.Token.is_var(c) || Language.Token.is_ctr(c);
@@ -965,15 +970,22 @@ let browser = () => {
       ++ marker
       ++ {|
     const palette = new NinjaKeys();
-    return function(data, key, ctrlKey, metaKey, altKey, shiftKey) {
+    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"-":189, "_":189, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"ƒ":70, "-":189, "_":189, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
-      const target = {tagName:"DIV", closest() { return null; }};
+      const area = field === "chat-message-input" || field === "text-projector-input";
+      const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
+        type:"text", id:field, closest(selector) {
+          return field === "text-projector-input" && selector.includes(".text-projector-input")
+            ? this : null;
+        }};
+      let prevented = false;
       const event = {type:"keydown", target, key, keyCode, ctrlKey, metaKey,
-        altKey, shiftKey, preventDefault() {}, stopPropagation() {}};
+        altKey, shiftKey, preventDefault() { prevented = true; }, stopPropagation() {}};
       down.forEach(fn => fn(event));
+      return prevented;
     };
   |},
     )
@@ -981,14 +993,14 @@ let browser = () => {
 };
 
 /* An editor or page action consumes the key before the document sees it. */
-let dispatch = (~overrides=[], send, data, hotkey) => {
+let dispatch = (~overrides=[], ~event=?, send, data, hotkey) => {
   module C = Web.CodeEditable;
   module J = Js_of_ocaml.Js;
   let model =
     C.Model.mk(
       Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
     );
-  let key = press_hotkey(hotkey);
+  let key = Option.value(event, ~default=press_hotkey(hotkey));
   let held = h => J.Unsafe.inject(J.bool(Poly.equal(h, Key.Down)));
   switch (
     C.View.dispatch_key(~overrides, model, key),
@@ -996,7 +1008,7 @@ let dispatch = (~overrides=[], send, data, hotkey) => {
     key.key,
   ) {
   | (Ignore, None, D(name)) =>
-    let _: unit =
+    let _: J.t(bool) =
       J.Unsafe.fun_call(
         send,
         [|
@@ -1015,7 +1027,7 @@ let dispatch = (~overrides=[], send, data, hotkey) => {
 
 /* Every default chord must produce exactly its command's page update. */
 let reaches_action =
-    (~overrides=[], send, sys, (actions, ran), action, hotkey) => {
+    (~overrides=[], ~event=?, send, sys, (actions, ran), action, hotkey) => {
   let data = Web.NinjaKeys.data(~overrides, actions);
   let name = sys_name(sys) ++ " " ++ hotkey ++ " runs " ++ A.label(action);
   let updates = () => List.map(ran^, ~f=Web.Page.Update.show);
@@ -1031,7 +1043,7 @@ let reaches_action =
   let expected = updates();
   check(int, name, 1, List.length(expected));
   ran := [];
-  dispatch(~overrides, send, data, hotkey);
+  dispatch(~overrides, ~event?, send, data, hotkey);
   check(list(string), name, expected, updates());
 };
 
@@ -1047,6 +1059,27 @@ let default_dispatch = () =>
       )
     );
   });
+
+let recorded_option_runs = () =>
+  on(
+    Mac,
+    () => {
+      let code = "KeyF";
+      let key = {js|ƒ|js};
+      let binding = record_option(~code, key);
+      let overrides = [(A.label(Fold), binding)];
+      let event = press(~alt=true, ~code, key);
+      reaches_action(
+        ~overrides,
+        ~event,
+        browser(),
+        Mac,
+        page_actions(),
+        Fold,
+        Option.value_exn(binding),
+      );
+    },
+  );
 
 let redo_alias = () =>
   on(
@@ -1065,13 +1098,64 @@ let redo_alias = () =>
     },
   );
 
+/* Commands in the editor must leave the same letters alone in fields. */
+let field_keys = () =>
+  on_both(sys => {
+    module J = Js_of_ocaml.Js;
+    let send = browser();
+    let (actions, ran) = page_actions();
+    let data = Web.NinjaKeys.data(actions);
+    let mac = Poly.equal(sys, Key.Mac);
+    let bool = b => J.Unsafe.inject(J.bool(b));
+    let text = s => J.Unsafe.inject(J.string(s));
+    let check_field = field =>
+      List.iter(
+        ["p", "f", "t", "l", "m"],
+        ~f=letter => {
+          let name = sys_name(sys) ++ " " ++ field ++ " " ++ letter;
+          ran := [];
+          let prevented =
+            J.Unsafe.fun_call(
+              send,
+              [|
+                data,
+                text(letter),
+                bool(mac),
+                bool(false),
+                bool(!mac),
+                bool(false),
+                text(field),
+              |],
+            );
+          check(
+            Alcotest.bool,
+            name ++ " default",
+            false,
+            J.to_bool(prevented),
+          );
+          check(int, name ++ " updates", 0, List.length(ran^));
+        },
+      );
+    List.iter(
+      [
+        "input",
+        "chat-message-input",
+        "text-projector-input",
+        "title-input-box",
+      ],
+      ~f=check_field,
+    );
+  });
+
 let tests = [
   (
     "Keyboard.Keys",
     [
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
+      test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
+      test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
       test_case("Option is for typing", `Quick, option_is_for_typing),
       test_case(
