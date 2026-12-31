@@ -27,6 +27,8 @@ let change = (folds, key, choice) =>
     }
   };
 
+let closed = (folds, key) =>
+  Poly.(Paths.find_opt(key, folds.opened) == Some(false));
 let ellipsis = "…";
 let count_note = (n, noun) =>
   string_of_int(n) ++ " more " ++ noun ++ (n == 1 ? "" : "s");
@@ -112,12 +114,18 @@ and block('source) = {
   suffix: string,
 };
 
+let closing = (closer, suffix) =>
+  String.is_empty(closer) && String.is_empty(suffix) ? 0 : 1;
 let rec rows = (o: out('source)): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
   | Row(_) => 1
   | Block(b) =>
-    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+    List.fold_left(
+      ~f=(acc, k) => acc + rows(k),
+      ~init=1 + closing(b.closer, b.suffix),
+      b.kids,
+    )
   };
 
 let row_count = seg =>
@@ -134,34 +142,37 @@ let fit = (~width, ~rows, ~folds, root) => {
   let queue = Queue.create();
   let remaining = ref(rows - 1);
   let base = ref(no_folds);
-  Queue.enqueue(queue, ("", root, 0, width));
+  Queue.enqueue(queue, ("", root, 0, width, ""));
   while (remaining^ > 0 && !Queue.is_empty(queue)) {
-    let (key, n, indent, room) = Queue.dequeue_exn(queue);
+    let (key, n, indent, room, suffix) = Queue.dequeue_exn(queue);
     switch (n.shape) {
     | Leaf(_) => ()
     | Group(g)
         when
           Option.is_none(g.reference)
-          && Poly.(Paths.find_opt(key, folds.opened) != Some(false))
+          && !closed(folds, key)
           && Option.is_none(flat(n, room)) =>
       let count = Lazy.force(g.count);
-      let whole = count + 1 <= remaining^;
-      let shown = whole ? count : String.is_empty(key) ? remaining^ - 2 : 0;
+      let finish = closing(g.closer, suffix);
+      let whole = count + finish <= remaining^;
+      let shown =
+        whole ? count : String.is_empty(key) ? remaining^ - finish - 1 : 0;
       if (shown > 0) {
         base := change(base^, key, Open(true));
         if (!whole) {
           base := change(base^, key, Show(shown));
         };
-        remaining := remaining^ - (whole ? count + 1 : shown + 2);
+        remaining := remaining^ - finish - (whole ? count : shown + 1);
         if (remaining^ > 0) {
           List.iteri(
             g.take(shown),
             ~f=(i, (label, child)) => {
-              let end_cols = i == count - 1 ? 0 : cols(g.separator);
+              let suffix = i == count - 1 ? "" : g.separator;
+              let end_cols = cols(suffix);
               let room = width - indent - 2 - cols(label) - end_cols;
               Queue.enqueue(
                 queue,
-                (child_key(key, i), child, indent + 2, room),
+                (child_key(key, i), child, indent + 2, room, suffix),
               );
             },
           );
@@ -173,8 +184,11 @@ let fit = (~width, ~rows, ~folds, root) => {
   base^;
 };
 
-let layout = (~width, ~rows, ~folds, root) => {
-  let base = fit(~width, ~rows, ~folds, root);
+let layout = (~width, ~rows, ~fit_rows=?, ~folds, root) => {
+  /* A row in the context shares the automatic budget with its neighbours.
+     Opening it by hand may still request a whole page. */
+  let budget = Option.value(fit_rows, ~default=rows);
+  let base = fit(~width, ~rows=budget, ~folds, root);
   let chunk = max(1, rows - 3);
   let rec emit = (key, indent, label, n, suffix) => {
     let room = width - indent - cols(label) - cols(suffix);
@@ -246,7 +260,7 @@ let layout = (~width, ~rows, ~folds, root) => {
       | None
           when
             opened
-            || rows > 1
+            || budget > 1
             && String.is_empty(key)
             && Option.is_none(choice) =>
         let seg = pretty(max(20, room));

@@ -1,0 +1,17 @@
+open Language;
+open ValueOutline;
+let split: Ctx.t => (list(Ctx.entry), option(Lazy.t(list(Ctx.entry))));
+let name: Ctx.entry => string;
+let is_module: (Ctx.t, Ctx.entry) => bool;
+let search:
+  (~ctx: Ctx.t, ~query: string, list(Ctx.entry)) => list(Ctx.entry);
+type section =
+  | Local
+  | Modules
+  | Prelude;
+let title: section => string;
+let closed: folds;
+let layout:
+  (~width: int, ~rows: int, ~folds: folds, section, list(Ctx.entry)) =>
+  out(Ctx.entry);
+let bindings: list(out(Ctx.entry)) => list(Ctx.entry);

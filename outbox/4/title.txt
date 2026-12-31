@@ -1,0 +1,1 @@
+Organize the context by scope and module and expand long inspector messages

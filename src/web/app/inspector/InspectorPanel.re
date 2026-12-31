@@ -201,7 +201,7 @@ let view = (~globals: Globals.t, ~details, ~context) => {
     let title = showing ? "Context" : "Cursor details";
     let body =
       showing
-        ? [context()]
+        ? [context(~width, ~rows)]
         : details(TypeOutlineView.Panel("cursor-details", width, rows));
     let key = evt =>
       switch (Key.mk(KeyDown, evt).key) {

@@ -143,7 +143,8 @@ let mk =
             ~attrs=[Attr.classes(["fold-kids"])],
             List.map(~f=view, b.kids),
           ),
-          row([text(b.closer ++ b.suffix)]),
+          String.is_empty(b.closer ++ b.suffix)
+            ? none : row([text(b.closer ++ b.suffix)]),
         ],
       )
     };

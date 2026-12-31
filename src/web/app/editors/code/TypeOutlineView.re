@@ -7,6 +7,14 @@ type place =
   | Bar
   | Context(Id.t)
   | Probe(Id.t)
+  | Scope({
+      key: string,
+      width: int,
+      rows: int,
+      budget: int,
+      modules: bool,
+      search: bool,
+    })
   | Panel(string, int, int)
   | Comparison(string, int, int, OutlineDifference.side, Typ.t);
 type activate = Typ.t => list(Attr.t);
@@ -72,6 +80,7 @@ let dimensions = (globals: Globals.t, place) => {
       8,
     )
   | Comparison(key, width, rows, _, _)
+  | Scope({ key, width, rows, _ })
   | Panel(key, width, rows) => (key, width, rows)
   };
 };
@@ -92,6 +101,11 @@ let mk =
     switch (place) {
     | Comparison(_, _, _, side, root) => (true, side.reveal, root)
     | _ => (false, Id.Set.empty, original)
+    };
+  let (modules, search, fit_rows) =
+    switch (place) {
+    | Scope({ modules, search, budget, _ }) => (modules, search, budget)
+    | _ => (false, false, rows)
     };
   let redraw = () => {
     switch (place) {
@@ -143,8 +157,16 @@ let mk =
     };
     let view_inline = view_inline(~activate);
     let layout =
-      OutlineType.make(~compare, ~reveal, ~settings, ~ctx, ty)
-      |> ValueOutline.layout(~width, ~rows, ~folds=state.folds);
+      OutlineType.make(
+        ~compare,
+        ~modules,
+        ~search,
+        ~reveal,
+        ~settings,
+        ~ctx,
+        ty,
+      )
+      |> ValueOutline.layout(~width, ~rows, ~fit_rows, ~folds=state.folds);
     let main =
       switch (layout) {
       | Row("", Text(_, Some(t)) | Reference(_, _, Some(t)), "") =>

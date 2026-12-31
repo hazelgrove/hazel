@@ -5,6 +5,7 @@ type choice =
 type folds;
 let no_folds: folds;
 let change: (folds, string, choice) => folds;
+let closed: (folds, string) => bool;
 let count_note: (int, string) => string;
 let row_count: Segment.t => int;
 
@@ -50,4 +51,5 @@ and block('source) = {
 };
 let rows: out('source) => int;
 let layout:
-  (~width: int, ~rows: int, ~folds: folds, node('source)) => out('source);
+  (~width: int, ~rows: int, ~fit_rows: int=?, ~folds: folds, node('source)) =>
+  out('source);

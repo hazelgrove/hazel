@@ -54,14 +54,33 @@ let fragment = seg =>
   );
 
 let rec make =
-        (~compare, ~reveal, ~already_paren=false, ~settings, ~ctx, ty: Typ.t) => {
+        (
+          ~compare,
+          ~modules,
+          ~search,
+          ~reveal,
+          ~already_paren=false,
+          ~settings,
+          ~ctx,
+          ty: Typ.t,
+        ) => {
   let print = t =>
     TypToSegment.named_to_segment(~already_paren, ~settings, t);
   let child = (~already_paren=false, t) =>
-    make(~compare, ~reveal, ~already_paren, ~settings, ~ctx, t);
+    make(
+      ~compare,
+      ~modules,
+      ~search,
+      ~reveal,
+      ~already_paren,
+      ~settings,
+      ~ctx,
+      t,
+    );
   let visible = Id.Set.mem(reveal, Typ.rep_id(ty));
   let inline = limit =>
-    !(compare && Typ.is_sig(ty)) && Abbreviate.small_type(~limit, ty)
+    !((compare || modules) && Typ.is_sig(ty))
+    && Abbreviate.small_type(~limit, ty)
       ? Some(text(print(ty))) : None;
   let atom = () =>
     leaf(~reveal=visible, ~inline, width =>
@@ -69,7 +88,7 @@ let rec make =
     );
   let parts = (~noun=?, ~opener, ~closer, ~separator="", ~child, xs) =>
     group(
-      ~reveal=visible,
+      ~reveal=visible || search && Typ.is_sig(ty),
       ~noun?,
       ~inline,
       ~opener,
@@ -196,5 +215,14 @@ let rec make =
     };
   already_paren && !compare ? node : from(ty, node);
 };
-let make = (~compare=false, ~reveal=Id.Set.empty, ~settings, ~ctx, ty) =>
-  make(~compare, ~reveal, ~settings, ~ctx, ty);
+let make =
+    (
+      ~compare=false,
+      ~modules=false,
+      ~search=false,
+      ~reveal=Id.Set.empty,
+      ~settings,
+      ~ctx,
+      ty,
+    ) =>
+  make(~compare, ~modules, ~search, ~reveal, ~settings, ~ctx, ty);
