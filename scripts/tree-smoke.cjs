@@ -7,7 +7,7 @@ async function smoke(browser) {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(90000);
-  const base = process.argv[2] || "http://127.0.0.1:8919/";
+  const base = process.argv[2] || "http://127.0.0.1:8920/";
   // Compare rendered pixels independently of scrolling and control overlays.
   await page.addInitScript(() => {
     // Check the JIT's actual graph independently of the visible caption.
@@ -20,6 +20,19 @@ async function smoke(browser) {
           value:(ticket, respond) => install(ticket, event => {
             if (event.c === "Camera") window.firstCamera ??= () => respond(event);
             const reply = respond(event);
+            // A cursor move samples the symbol and both ends of its wire
+            // together, even when an earlier animation was interrupted.
+            if (event.c === "Animate" && reply.v.again && !window.checkedWires) {
+              let roots = 0, wires = 0;
+              for (let p = reply.v.enter; p; p = p.t) {
+                const {pose,wire} = p.h;
+                if (!wire) { roots++; continue; }
+                if (wire.t || wire.h.finish.x !== pose.x || wire.h.finish.y !== pose.y)
+                  throw Error("wire detached from " + p.h.id);
+                wires++;
+              }
+              window.checkedWires = roots === 1 && wires > 0;
+            }
             if (event.c === "Build") {
               const scene = reply.v;
               let leaves = 0, roots = 0;
@@ -154,6 +167,7 @@ async function smoke(browser) {
   });
   await arrows("ArrowUp", "B1");
   await settled();
+  assert.ok(await page.evaluate(() => window.checkedWires), "missing animated wire batch");
   const samples = await page.evaluate(() => window.samples);
   assert.ok(samples.some(([scale,y]) => scale < samples[0][0] && y > samples[0][1] && y < samples.at(-1)[1]),
     "branch did not move and zoom continuously");

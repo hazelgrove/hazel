@@ -30,82 +30,66 @@ function drawMark(parent, {c, v}) {
   }
 }
 
-// Hazel supplies the tween for each keyed element. A lookup returns the
-// last painted pose even if another move interrupted the previous frame.
+// Keep the last painted pose on each live symbol. A second click can
+// interrupt the frame loop before the first transition has finished.
 function motion(canvas, ask) {
   let previous, frame;
-  return next => {
-    cancelAnimationFrame(frame);
-    const before = previous;
-    previous = next;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const positions = next.positions = new Map();
-    const motions = [], lines = [...next.lines];
-    let tweens = null;
-    function align(view, other, departing) {
-      const own = id => (departing ? view.positions : view.targets).get(id);
-      const lookup = id => other?.has(id) ? {h:other.get(id),t:null} : null;
-      return ask("Align", {tree:view.tree, lookup, own, departing, previous:!!before, reduced});
-    }
-    function enqueue(items, placements, layer) {
-      for (let p = placements; p; p = p.t) {
-        const {id,tween} = p.h;
-        const item = items.get(id);
-        if (layer) {
-          for (const attr of ["data-id","role","aria-pressed","tabindex"]) item.g.removeAttribute(attr);
-          layer.append(item.g);
-        }
-        motions.push(item);
-        tweens = {h:tween, t:tweens};
+  const layout = view => ({
+    tree:view?.tree ?? null,
+    find:id => view?.items.has(id) ? {h:view.items.get(id).pose, t:null} : null
+  });
+  function paintFrame(view, drawings) {
+    for (let p = drawings; p; p = p.t) {
+      const {id, pose, symbol, wire} = p.h;
+      if (symbol) {
+        const item = view.items.get(id);
+        item.pose = pose;
+        item.g.setAttribute("transform", `translate(${pose.x},${pose.y}) scale(${pose.size/item.size})`);
+        item.g.setAttribute("opacity", pose.opacity);
       }
-    }
-    const incoming = align(next, before?.positions, false);
-    const animate = incoming.h.animate;
-    canvas.toggleAttribute("data-moving", animate);
-    if (animate) {
-      const retiring = svg("g", {"pointer-events":"none","aria-hidden":true}, canvas);
-      canvas.prepend(retiring);
-      enqueue(before.items, align(before, next.targets, true), retiring);
-      for (const link of before.lines) {
-        if (next.items.has(link.a) && next.items.has(link.b)) continue;
-        retiring.prepend(link.stroke);
-        lines.push({...link, hit:null});
-      }
-      next.retiring = retiring;
-    }
-    enqueue(next.items, incoming);
-    motions.reverse();
-    let startTime;
-    function draw(now) {
-      if (!canvas.isConnected) return;
-      startTime ??= now;
-      let {poses,again} = ask("Animate", {elapsed:now-startTime, animate:!!animate, tweens});
-      for (const item of motions) {
-        const {x,y,size,opacity} = poses.h;
-        positions.set(item.id, poses.h);
-        poses = poses.t;
-        item.g.setAttribute("transform", `translate(${x},${y}) scale(${size/item.size})`);
-        item.g.setAttribute("opacity", opacity);
-      }
-      for (const {a,b,stroke,hit} of lines) {
-        const p = positions.get(a), q = positions.get(b);
-        const {start,first,second,finish,width,opacity} = ask("Connect", {upper:p, lower:q});
+      if (wire) {
+        const {stroke,hit} = view.lines.get(id);
+        const {start,first,second,finish,width,opacity} = wire.h;
         const d = `M${start.x},${start.y} C${first.x},${first.y} ${second.x},${second.y} ${finish.x},${finish.y}`;
         stroke.setAttribute("d", d);
         stroke.setAttribute("stroke-width", width);
         stroke.setAttribute("opacity", opacity);
-        hit?.setAttribute("d", d);
-      }
-      if (next.ground) next.ground.setAttribute("transform", "translate(0," + positions.get(next.origin).y + ")");
-      if (again) frame = requestAnimationFrame(draw);
-      else {
-        canvas.removeAttribute("data-moving");
-        next.retiring?.remove();
-        next.retiring = null;
-        for (const id of positions.keys()) if (!next.items.has(id)) positions.delete(id);
+        hit.setAttribute("d", d);
       }
     }
-    draw(performance.now());
+  }
+  return next => {
+    cancelAnimationFrame(frame);
+    const before = previous;
+    previous = next;
+    const timeline = ask("Align", {before:layout(before), after:layout(next),
+      reduced:matchMedia("(prefers-reduced-motion: reduce)").matches});
+    const retiring = timeline.leave && svg("g", {"pointer-events":"none","aria-hidden":true}, canvas);
+    if (retiring) canvas.prepend(retiring);
+    for (let p = timeline.leave; p; p = p.t) {
+      const {id, symbol, wire} = p.h;
+      if (symbol) {
+        const {g} = before.items.get(id);
+        for (const attr of ["data-id","role","aria-pressed","tabindex"]) g.removeAttribute(attr);
+        retiring.append(g);
+      }
+      if (wire) retiring.prepend(before.lines.get(id).stroke);
+    }
+    canvas.toggleAttribute("data-moving", timeline.animate);
+    const start = performance.now();
+    function draw(now) {
+      if (!canvas.isConnected) return;
+      const sample = ask("Animate", {elapsed:now-start, timeline});
+      paintFrame(next, sample.enter);
+      paintFrame(before, sample.leave);
+      if (next.ground) next.ground.setAttribute("transform", "translate(0," + next.items.get(next.origin).pose.y + ")");
+      if (sample.again) frame = requestAnimationFrame(draw);
+      else {
+        canvas.removeAttribute("data-moving");
+        retiring?.remove();
+      }
+    }
+    draw(start);
   };
 }
 
@@ -157,26 +141,25 @@ export function diagram(root, select, preview, ask) {
     const {left,right,color,dash,gap} = spec.line;
     const ground = sheet.ground && svg("line", {x1:left, x2:right, y1:0, y2:0,
       stroke:paint(color), "stroke-dasharray":dash+" "+gap}, canvas);
-    const lines = [], items = new Map(), targets = new Map();
+    const lines = new Map(), items = new Map();
     for (let p = sheet.wires; p; p = p.t) {
-      const {a,b,target,stroke:role,hit_color,hit_width} = p.h;
+      const {child,target,stroke:role,hit_color,hit_width} = p.h;
       const color = paint(role);
       const stroke = svg("path", {fill:"none",stroke:color}, canvas);
       const hit = svg("path", { fill:"none", stroke:paint(hit_color), "stroke-width":hit_width, cursor:"pointer" }, canvas);
-      lines.push({a,b,stroke,hit});
+      lines.set(child, {stroke,hit});
       hit.dataset.pick = target;
     }
     for (let p = sheet.icons; p; p = p.t) {
-      const {glyph, selected, style} = p.h;
+      const {id, pose, selected, style} = p.h;
       const {title, marks} = style;
       const g = svg("g", { role:"button", tabindex:-1,
-        "aria-label":title, "aria-pressed":selected, "data-id":glyph.id }, canvas);
+        "aria-label":title, "aria-pressed":selected, "data-id":id }, canvas);
       svg("title", {}, g).textContent = title;
       for (let p = marks; p; p = p.t) drawMark(g, p.h);
-      items.set(glyph.id, {id:glyph.id, size:glyph.size, g});
-      targets.set(glyph.id, {x:glyph.x, y:glyph.y, size:glyph.size, opacity:1});
+      items.set(id, {size:pose.size, pose, g});
     }
-    transition({items, targets, lines, ground, tree, origin:sheet.ground});
+    transition({items, lines, ground, tree, origin:sheet.ground});
   };
 }
 
@@ -198,15 +181,14 @@ export function navigation(root, select, ask, current) {
     }
     const cursor = current();
     if (!cursor) return;
-    const motion = ask("ArrowKey", {chord:chord ?? ask("ReleaseKeys"), key:e.key,
+    const motion = ask("ArrowKey", {...cursor, key:{chord:chord ?? ask("ReleaseKeys"), key:e.key,
       released:e.type === "keyup", repeated:e.repeat,
-      modified:e.ctrlKey || e.altKey || e.metaKey || e.shiftKey});
+      modified:e.ctrlKey || e.altKey || e.metaKey || e.shiftKey}});
     chord = motion.chord;
     if (!motion.handled) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (motion.side.c === "Neither") return;
-    select(ask("Navigate", {...cursor,motion}));
+    select(motion.choice);
   }
   window.addEventListener("keydown", handle, options);
   window.addEventListener("keyup", handle, options);

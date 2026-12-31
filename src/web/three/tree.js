@@ -6,7 +6,7 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { draw as geometry } from "./plant.mjs";
 
-import { pick, onPick } from "./pick.mjs";
+import { rayAt, onPick } from "./pick.mjs";
 import { diagram, navigation } from "./diagram.mjs";
 
 export function mount(root) {
@@ -41,10 +41,10 @@ export function mount(root) {
   const targetAt = e => {
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
-    return drawing && pick(camera, drawing.meshes, drawing.graph, ask, studio.tolerance,
+    return rayAt(camera, drawing,
       e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
   };
-  onPick(canvas, targetAt, select, ask, e => {
+  onPick(canvas, targetAt, select, ask, () => !!drawing, e => {
     pointer = e;
     if (!pointer) preview();
     else requestDraw();
@@ -148,7 +148,8 @@ export function mount(root) {
       const pose = source.camera;
       ask("Camera", {before:prior(drawing?.pose), after:pose});
       clearDrawing();
-      drawing = { graph, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
+      const nodes = [...graph.values()].filter(item => item.point);
+      drawing = { graph, nodes, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
       scene.add(...drawing.meshes);
       ring.geometry.dispose();
       ring.geometry = new BufferGeometry().setFromPoints(boundary);
@@ -158,7 +159,7 @@ export function mount(root) {
       hint.textContent = source.guide;
     } catch (error) {
       console.error(error);
-      label.textContent = source.origin?.position ? "Invalid scene" : "Incompatible Tree slide";
+      label.textContent = "Invalid scene";
       recovery.hidden = false;
     }
   }
@@ -180,13 +181,13 @@ export function mount(root) {
   let frame, previous;
   let visible = false;
   function requestDraw() {
-    if (visible && !frame) frame = requestAnimationFrame(draw);
+    if (request && visible && !frame) frame = requestAnimationFrame(draw);
   }
   function draw(now) {
     const tick = ask("Tick", {elapsed_ms:now - (previous ?? now), spinning:controls.autoRotate});
     previous = now;
     controls.update(tick.seconds);
-    if (pointer && drawing) preview(targetAt(pointer));
+    if (pointer && drawing) preview(ask("Pick", targetAt(pointer)));
     renderer.render(scene, camera);
     frame = undefined;
     if (tick.again) requestDraw();
@@ -230,6 +231,14 @@ export function mount(root) {
       requestDraw();
     },
     configure(callback) {
+      // A saved editor URL can pair old callbacks with a newer renderer.
+      // Check before making any requests that depend on the scene format.
+      const source = callback("Build");
+      if (source.protocol !== 2) {
+        label.textContent = "Incompatible Tree slide";
+        recovery.hidden = false;
+        return;
+      }
       request = callback;
       studio = request("Appearance");
       illuminate(studio);
@@ -242,7 +251,7 @@ export function mount(root) {
       controls.maxDistance = studio.farthest;
       resizeCanvas();
       snapshot = undefined;
-      redraw(request("Build"));
+      redraw(source);
     },
     update(after) {
       if (!drawing) return;

@@ -128,10 +128,14 @@ The `marks` list gives the painting order. In `Symbols.halo`, change
 `radius = 18.` to `radius = 19.` and watch the selected ring grow.
 The transparent circle underneath the symbol makes small targets easier
 to click. `Animation.link` supplies the two control points that bend each
-connector. `Animation`
-interpolates position, size and opacity. `Keys.press` recognizes the arrow
+connector. `Animation.transition` chooses the arriving and departing
+symbols and wires, including moves that interrupt a previous animation.
+`Animation.frame` samples them together. Try changing `duration_ms` from
+360 to 900 to see the motion more slowly. `Keys.press` recognizes the arrow
 chords. `Highlight.trace` chooses the overlay on the path back to the base.
 `Pointer.update` decides whether a press becomes a pick or a drag.
+`Pointer.pick` converts the projected endpoints to pixels and chooses
+between a branch and either of its nodes.
 `Viewer.update` compares snapshots and issues commands for changed layers.
 The examples marked `test` exercise these decisions inside Hazel.
 
@@ -161,7 +165,7 @@ callback or hold a WebGL resource in a Hazel value.
   trusted fullscreen gestures.
 - `plant.mjs` validates and batches indexed buffers and indexes the graph by ID.
 - `tree.js` manages the renderer, camera and frame loop.
-- `pick.mjs` translates pointer coordinates and ray intersections.
+- `pick.mjs` reports pointer events, ray intersections and projected 3D coordinates.
 - `diagram.mjs` matches DOM elements by ID and paints SVG frames from the layout and transition replies.
 
 To replace these adapters, the host needs operations for resource

@@ -95,6 +95,32 @@ end in
 Fan(id = pin, edge = f.edge, children = pins(f.children)) :: pins(rest)
 ```
 
+In the current slide, follow the nested `align` function inside
+`Animation.transition`. The browser passes the last visible poses and
+the new layout once. Hazel returns a timeline. Each child owns the wire
+to its parent. When the cursor moves, a shared child can still need a
+departing wire if its previous parent disappears.
+
+Previously the frame loop crossed the JIT boundary once per wire.
+
+```js
+for (const {a,b,stroke,hit} of lines) {
+  const p = positions.get(a), q = positions.get(b);
+  const {start,first,second,finish,width,opacity} = ask("Connect", {upper:p, lower:q});
+  // Paint the path.
+}
+```
+
+Now `Animation.frame` uses one interpolation function for the symbol
+and both endpoints, all at the same time. The browser receives a single
+batch of drawings for each frame.
+
+```hazel
+let pose = at(item.tween) in
+let wire = case item.parent | [] => [] | p :: _ => [link(at(p), pose)] end in
+(id = item.id, pose = pose, symbol = item.symbol, wire = wire) :: draw(rest)
+```
+
 ### Gestures
 
 **Before** — `pick.mjs` remembers a press in a variable shared by several
@@ -239,8 +265,11 @@ if (d < distance) {
 ```
 
 In the slide, find `Pointer.Ray`, then `Pointer.snap`. The renderer
-provides a read-only function that projects one sample. Hazel decides
-whether that sample qualifies.
+provides a read-only function that projects one sample. Hazel converts
+the result to CSS pixels and decides whether that sample qualifies.
+`Pointer.update` stores the chosen ID with the press coordinates in
+`Armed`. Releasing the button after an orbit step selects the original
+object. Dragging cancels the pick.
 
 ```hazel
 if abs_float(p.clip_z) <=. 1. && p.distance <. cloud.tolerance then Found(p) else Miss
