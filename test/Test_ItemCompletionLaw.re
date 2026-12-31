@@ -317,10 +317,13 @@ let history_draw = {
   (member, spec, paste, redo);
 };
 
-let history_text = (member, spec) =>
-  "module M : { module N : { let a : Int; let b : Int; "
-  ++ spec
-  ++ " } } = { module N = { let a = 1; let b = a; "
+let history_text = (~with_signature=true, member, spec) =>
+  "module M"
+  ++ (
+    with_signature
+      ? " : { module N : { let a : Int; let b : Int; " ++ spec ++ " } }" : ""
+  )
+  ++ " = { module N = { let a = 1; let b = a; "
   ++ member
   ++ " } } in M.N.b";
 

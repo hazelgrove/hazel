@@ -350,15 +350,19 @@ let frame = (model: Web.History.Model.t, statics) => {
   QuickAndSlow.reach(frames);
 };
 
+/* Keep the folded submodule and probe in every run. The full law
+   also draws a signature around the same edit. */
+let page_text = (member, spec) =>
+  Edit.history_text(~with_signature=!QuickAndSlow.is_quick_run, member, spec)
+  |> String.substr_replace_all(~pattern="; ", ~with_=";\n")
+  |> String.substr_replace_all(~pattern="{ ", ~with_="{\n")
+  |> String.substr_replace_first(
+       ~pattern="let b = a",
+       ~with_="let b = ^^fold(a)",
+     );
+
 let page = (member, spec) => {
-  let text =
-    Edit.history_text(member, spec)
-    |> String.substr_replace_all(~pattern="; ", ~with_=";\n")
-    |> String.substr_replace_all(~pattern="{ ", ~with_="{\n")
-    |> String.substr_replace_first(
-         ~pattern="let b = a",
-         ~with_="let b = ^^fold(a)",
-       );
+  let text = page_text(member, spec);
   let z =
     PersistentZipper.parse_text(~source="draw", ~root=Exp, text)
     |> Option.value_exn;
@@ -372,10 +376,11 @@ let page = (member, spec) => {
     },
   };
   let model = DrawingWork.model(z, "1");
-  let s = CachedSyntax.init(z);
+  let editor = Web.Page.Update.get_editor(model.current).editor;
   require(
     "fold and probe are present",
-    !Id.Map.is_empty(s.projectors) && !List.is_empty(z.refractors.manuals),
+    !Id.Map.is_empty(editor.syntax.projectors)
+    && !List.is_empty(editor.state.zipper.refractors.manuals),
   );
   (model, EditorWork.statics(~is_dynamic_term=false, z));
 };
@@ -421,7 +426,7 @@ let pages =
     QCheck.make(Edit.history_draw, ~print=((member, spec, paste, redo)) =>
       Printf.sprintf(
         "%s paste %S redo %b",
-        Edit.history_text(member, spec),
+        page_text(member, spec),
         paste,
         redo,
       )

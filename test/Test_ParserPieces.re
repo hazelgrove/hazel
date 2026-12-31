@@ -54,16 +54,23 @@ let same_state = (typed, read) =>
    each of its keys there gives: the code, its holes and the spaces that they
    owe, the caret, and what is probed. */
 let reads_as_typed =
-    (~loading=false, ~was=?, ~zipper_init=Zipper.init(), ~root, text) => {
+    (
+      ~loading=false,
+      ~was=?,
+      ~zipper_init=Zipper.init(),
+      ~observe=ignore,
+      ~root,
+      text,
+    ) => {
   let typed = typed_zipper(~loading, ~was?, ~zipper_init, text, ~root);
+  let parsed =
+    Haz3lcore.Parser.to_zipper(~loading, ~was?, ~zipper_init, text, ~root);
+  observe(parsed);
   /* Who asks for the text to be read in a program settles the edit then. */
   let read =
-    Haz3lcore.Parser.to_zipper(~loading, ~was?, ~zipper_init, text, ~root)
-    |> Option.map(~f=z =>
-         Option.value_map(was, ~default=z, ~f=was =>
-           Settle.go(~was, z, ~root)
-         )
-       );
+    Option.map(parsed, ~f=z =>
+      Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
+    );
   let show =
     Option.value_map(~default="nothing", ~f=z =>
       Sexp.to_string_hum(canonical(z))
@@ -634,8 +641,9 @@ let place_law = {
       QuickAndSlow.reach(aim);
     };
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=400,
+    ~parts=16,
     ~aims=[inside, within, replacing, before, owing],
     "text read at any place in a program, as typed there",
     QCheck.(
@@ -660,20 +668,15 @@ let place_law = {
       reach_if(within, Poly.(was.caret != Outer));
       reach_if(replacing, selection);
       reach_if(before, !List.is_empty(snd(was.relatives.siblings)));
-      reach_if(
-        owing,
-        Option.exists(
-          Haz3lcore.Parser.to_zipper(
-            ~loading,
-            ~was,
-            ~zipper_init,
-            text,
-            ~root=Exp,
-          ),
-          ~f=owes_space,
-        ),
+      reads_as_typed(
+        ~loading,
+        ~was,
+        ~zipper_init,
+        ~observe=
+          parsed => reach_if(owing, Option.exists(parsed, ~f=owes_space)),
+        text,
+        ~root=Exp,
       );
-      reads_as_typed(~loading, ~was, ~zipper_init, text, ~root=Exp);
     },
   );
 };
