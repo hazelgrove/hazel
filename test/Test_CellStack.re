@@ -2434,6 +2434,24 @@ let zoom_button = () =>
     ignore(selected_pane(outline(m, [zoom_m]), "let a = 1"))
   );
 
+let from_evaluation = () =>
+  List.iter([open_row("M"), zoom_m], ~f=button =>
+    with_slide("module M = {let a = 7;let b = a + 2} in M.b", (m, _) => {
+      let selected =
+        step(m, MakeActive(Scratch(Cell(Result(Evaluation())))));
+      let at = outline(selected, [button]);
+      check(
+        bool,
+        "source receives the next command",
+        true,
+        Poly.equal(
+          at.current.selection,
+          Editors.Selection.Scratch(Cell(MainEditor)),
+        ),
+      );
+    })
+  );
+
 let jump_member = () =>
   with_slide("module M = {let a = 1;let b = 2} in M", (m, _) => {
     let at = outline(m, [zoom_m, open_row("a"), jump_row("b")]);
@@ -2598,6 +2616,7 @@ let tests = (
       `Quick,
       jump_test(~zoom=true, ~open_cell=false),
     ),
+    test_case("open and zoom from the evaluation", `Quick, from_evaluation),
     test_case("zoom then jump between members", `Quick, jump_member),
     test_case("jump to a problem in the next pane", `Quick, jump_problem),
     test_case(

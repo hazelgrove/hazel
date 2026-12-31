@@ -1164,15 +1164,20 @@ module View = {
       switch (Editors.Model.code_slide(editors)) {
       | None => Node.none
       | Some({ editor, outline, _ }) =>
+        let enter = action =>
+          Effect.Many([
+            inject(MakeActive(Scratch(Cell(MainEditor)))),
+            inject(Editors(Scratch(Stack(action)))),
+          ]);
         OutlineControl.view(
           ~globals,
           ~problems=problem_collection,
-          ~zoom=id => inject(Editors(Scratch(Stack(Zoom(id))))),
-          ~open_cell=id => inject(Editors(Scratch(Stack(Open(id))))),
+          ~zoom=id => enter(Zoom(id)),
+          ~open_cell=id => enter(Open(id)),
           ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
           editor,
           outline,
-        )
+        );
       };
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
