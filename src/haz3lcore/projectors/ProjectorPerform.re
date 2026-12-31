@@ -246,8 +246,8 @@ let model_at =
     };
   } else {
     let* id = List.nth(projector_list, idx);
-    let+ pr = Id.Map.find(projectors, id);
-    pr.model;
+    let* pr = Id.Map.find(projectors, id);
+    ProjectorCore.Kind.equal(pr.kind, kind) ? Some(pr.model) : None;
   };
 
 let go =
@@ -271,6 +271,22 @@ let go =
   let idx_to_id = (kind: ProjectorCore.Kind.t, idx: int): option(Id.t) =>
     ProjectorCore.Kind.is_refractor(kind)
       ? refractor_idx_to_id(idx) : projector_idx_to_id(idx);
+
+  /* A delayed callback (for example, a CSV file read) may still have
+     an in-range index but now point at a different kind of widget.
+     Its serialized model and its syntax belong to the old kind. */
+  let edit_target = (kind, idx) => {
+    let* id = idx_to_id(kind, idx);
+    if (ProjectorCore.Kind.is_refractor(kind)) {
+      Some(id);
+    } else {
+      switch (TermData.root_piece(id, term_data)) {
+      | Some(Projector(p)) when ProjectorCore.Kind.equal(p.kind, kind) =>
+        Some(id)
+      | _ => None
+      };
+    };
+  };
 
   let select_term =
     Select.current_term(
@@ -384,7 +400,7 @@ let go =
     | None => Error(Cant_project)
     }
   | SetSyntax(idx, kind, seg) =>
-    switch (idx_to_id(kind, idx)) {
+    switch (edit_target(kind, idx)) {
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
@@ -453,7 +469,7 @@ let go =
       };
     }
   | SetModel(idx, kind, new_model) =>
-    switch (idx_to_id(kind, idx)) {
+    switch (edit_target(kind, idx)) {
     | None => Error(Cant_project)
     | Some(id) =>
       Ok(
