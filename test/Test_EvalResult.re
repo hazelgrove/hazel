@@ -312,19 +312,22 @@ let test_superseded_evaluation = () => {
       Evaluator.run_yielding_slice(~step_budget=Int.max_value, evaluation)
     ) {
     | EvaluationCompleted((result, state)) =>
-      ignore(
+      switch (
         WorkerServer.Held.keep(
           ~doc=last_request().doc,
           "cell",
           Ok((result, state)),
-        ),
-      );
-      Web.EvalResult.Update.UpdateResult(
-        ResultOk({
-          result,
-          state,
-        }),
-      );
+        )
+      ) {
+      | Ok((result, state)) =>
+        Web.EvalResult.Update.UpdateResult(
+          ResultOk({
+            result,
+            state,
+          }),
+        )
+      | Error(_) => fail("the completed evaluation failed")
+      }
     | EvaluationYielded(_) => fail("evaluation yielded")
     };
   let reused = model =>
@@ -371,7 +374,24 @@ let test_superseded_evaluation = () => {
   check(int, "and no marks yet", 0, reused(superseding));
 
   let model = update(model, edited(101), finish(evaluation));
-  check(bool, "all marks at the end", true, reused(model) >= 2);
+  let frozen = IncrEval.frozen_ids(previous());
+  check(
+    bool,
+    "both parts reused",
+    true,
+    Id.Map.length(previous().reused) >= 2,
+  );
+  check(bool, "there are frozen marks", true, !List.is_empty(frozen));
+  check(
+    bool,
+    "all marks at the end",
+    true,
+    List.equal(
+      Id.equal,
+      frozen,
+      IncrEval.frozen_ids(Web.EvalResult.Model.latest_incr_eval(model)),
+    ),
+  );
   WorkerServer.Held.clear();
 };
 
