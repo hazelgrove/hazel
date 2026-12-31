@@ -63,7 +63,7 @@ class ReadTimes(unittest.TestCase):
                     f.write(name)
             key = tt.digest(os.path.join(root, "Known.cmo"))
             steps = tt.with_cached({"Ran.cmo": 1.5}, root,
-                                   {f"Known.cmo {key}": [7, None], "Unknown.cmo other": [9, None]})
+                                   {f"Known.cmo {key}": 7, "Unknown.cmo other": 9})
         self.assertEqual({n: s for n, (_, s) in steps.items()},
                          {"Ran.cmo": 1.5, "Known.cmo": 7, "Unknown.cmo": None})
 
@@ -99,6 +99,11 @@ class ReadTimes(unittest.TestCase):
             self.assertEqual(run_measure([finish(["-c"], 35, [f"{root}/default/test/M.cmo"]), run_event],
                                          tt.REFERENCE_RATE, "over.json"), 1)
             self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE / 2, "over-slow.json"), 1)
+            # an old history file with plain seconds does not break a run
+            key = tt.digest(f"{root}/default/test/M.cmo")
+            with open(f"{root}/history/steps.json", "w") as f:
+                json.dump({f"test/M.cmo {key}": 50.0}, f)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "old.json"), 0)
 
     def test_tests_of_the_latest_run(self):
         with tempfile.TemporaryDirectory() as build:
