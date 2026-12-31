@@ -2314,44 +2314,38 @@ let y : O.I.T = ? in y|},
         check(int, "errors", 1, List.length(messages(src)));
       },
     ),
-    test_case(
-      "checking poly placement does not re-walk a subexpression per variable",
-      `Quick,
-      () => {
-        /* 40 curried `poly` binders over a balanced 1024-leaf expression
-           mentioning the last binder: re-walking the expression for each
-           variable and each curried `poly` layer takes O(k^2 * M) (~several
-           seconds), while computing and caching `names_in` once per expression
-           takes a few milliseconds. */
-        let rec tree = depth =>
-          depth <= 0
-            ? "1"
-            : {
-              let sub = tree(depth - 1);
-              "(" ++ sub ++ " + " ++ sub ++ ")";
-            };
-        let k = 40;
+    /* Recomputing names_in for each binder revisits even the integer
+       in the sequence before the function. Count reads of that leaf. */
+    Test_TypWalk.at_once(
+      ~count=Test_TypWalk.looks,
+      ~n=10,
+      ~growth=1,
+      "checking poly placement shares the walk under curried binders",
+      k => {
         let polys =
           List.init(k, ~f=i => Printf.sprintf("poly a%d", i + 1))
           |> String.concat(~sep=" -> ");
         let src =
           Printf.sprintf(
-            "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+            "let f : %s -> Int -> Int = (1 + (let _ : [a%d] = [] in 2)); fun x -> x in f",
             polys,
-            tree(10),
             k,
           );
-        let exp = AtOnce.exp(src);
-        let t0 = Stdlib.Sys.time();
-        let s = statics_unchecked(exp);
-        let dt = Stdlib.Sys.time() -. t0;
-        check(bool, "no static errors", true, List.is_empty(errors(s)));
-        check(
-          bool,
-          Printf.sprintf("took %.2f s", dt),
-          true,
-          Float.(dt < 1.0),
+        let exp = parse_exp(src);
+        iter_exp(
+          e =>
+            switch (e.term) {
+            | Atom(Int(n)) when Bigint.equal(n, Bigint.of_int(1)) =>
+              Test_TypWalk.count_reads(e)
+            /* Only watch the first operand. */
+            | _ => ()
+            },
+          exp,
         );
+        let before = Test_TypWalk.looks^;
+        let s = statics_unchecked(exp);
+        check(bool, "no static errors", true, List.is_empty(errors(s)));
+        check(bool, "read the operand", true, Test_TypWalk.looks^ > before);
       },
     ),
     test_case(
