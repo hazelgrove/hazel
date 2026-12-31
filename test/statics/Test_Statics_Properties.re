@@ -1082,26 +1082,29 @@ f|},
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     Alcotest.test_case(
-      "`use` takes the types of numbers and a hole, and no other", `Quick, () =>
-      Alcotest.(
-        check(
-          list(string),
-          "taken",
-          ["Int", "Nat", "SInt", "Float", "?"],
-          List.filter(
-            ["Int", "Nat", "SInt", "Float", "?", "Bool", "String", "[Int]"]
-            @ ["(Int, Int)", "Int -> Int"],
-            ~f=ty =>
-            List.for_all(["use %s in 1", "use (%s) in 1"], ~f=form =>
-              String.substr_replace_all(form, ~pattern="%s", ~with_=ty)
-              |> AtOnce.exp
-              |> statics
-              |> errors
-              |> List.is_empty
-            )
-          ),
-        )
-      )
+      "`use` accepts number types and a hole, also in parentheses",
+      `Quick,
+      () => {
+        let allowed = ["Int", "Nat", "SInt", "Float", "?"];
+        let refused = ["Bool", "String", "[Int]", "(Int, Int)", "Int -> Int"];
+        List.iter(allowed @ refused, ~f=ty =>
+          List.iter(
+            [ty, "(" ++ ty ++ ")"],
+            ~f=written => {
+              let src = "use " ++ written ++ " in 1";
+              let marks =
+                marked(statics(AtOnce.exp(src)))
+                |> List.concat_map(~f=Info.marks_of);
+              Alcotest.(check(list(string)))(
+                src,
+                List.mem(allowed, ty, ~equal=String.equal)
+                  ? [] : ["InvalidUseMode"],
+                List.map(marks, ~f=Mark.Variants.to_name),
+              );
+            },
+          )
+        );
+      },
     ),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
