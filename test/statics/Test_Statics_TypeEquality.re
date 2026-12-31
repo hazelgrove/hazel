@@ -1091,7 +1091,7 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 };
 
 /* The quick and slow comparisons look to different depths. */
-let comparison = (~speed_level, ~count, name, cases, holds) =>
+let comparison = (~aims=[], ~speed_level, ~count, name, cases, holds) =>
   switch (speed_level) {
   | `Quick => [
       QCheck_alcotest.to_alcotest(
@@ -1099,7 +1099,7 @@ let comparison = (~speed_level, ~count, name, cases, holds) =>
         QCheck.Test.make(~name, ~count, cases, holds),
       ),
     ]
-  | `Slow => QuickAndSlow.law(~count, name, cases, holds)
+  | `Slow => QuickAndSlow.law(~count, ~aims, name, cases, holds)
   };
 
 /* Whether a definition calls itself with something around a parameter, as `F(a)`
@@ -1341,32 +1341,49 @@ let two_and_one_hole = (rs): (case, case) => {
     },
   );
 };
-/* To know less of a type never makes it another: with `?` for a part, two types
-   that met still do. Not where the limit is met, with arguments that grow:
-   there the reference gives up as well. */
+let judgment = case => {
+  let (ctx, left, right) = pair_of(source(case));
+  Typ.compare(ctx, left, right);
+};
+
+let originally_met = QuickAndSlow.aim(~minimum=1200, "pairs that met");
+let both_stopped = QuickAndSlow.aim("both searches stopped");
+
+/* Replacing a part by a hole cannot turn agreement into disagreement. */
+let agreement_survives_a_hole = ((case, less)) =>
+  switch (judgment(case)) {
+  | No
+  | Stopped => true
+  | Yes(_) =>
+    QuickAndSlow.reach(originally_met);
+    switch (judgment(less)) {
+    | Yes(_) => true
+    | No =>
+      QCheck.Test.fail_report(
+        "adding a hole changed agreement to disagreement",
+      )
+    | Stopped =>
+      switch (reference(less)) {
+      | Not_found =>
+        QuickAndSlow.reach(both_stopped);
+        true;
+      | Same
+      | Differ =>
+        QCheck.Test.fail_report("only Hazel stopped after adding a hole")
+      }
+    };
+  };
+
 let still_meets = (~speed_level=`Quick, ~count=12, name) =>
   comparison(
     ~speed_level,
     ~count,
+    ~aims=[originally_met, both_stopped],
     name,
     QCheck.make(two_and_one_hole, ~print=((case, less)) =>
       show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
-    ((case, less)) => {
-      let meets = case => {
-        let (ctx, left, right) = pair_of(source(case));
-        Typ.is_consistent(ctx, left, right);
-      };
-      !meets(case)
-      || meets(less)
-      || (
-        switch (reference(less)) {
-        | Not_found => true
-        | Same
-        | Differ => false
-        }
-      );
-    },
+    agreement_survives_a_hole,
   );
 
 let compared = (name, defs, left, right, expected) =>
