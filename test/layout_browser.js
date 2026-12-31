@@ -550,6 +550,10 @@ async function resultSpace(page, main) {
 
 // Programs whose last line already fits above the middle need no extra scroll.
 async function pageEnd(page) {
+  // firstFit can leave the sample bar open. Start with the normal Scratch height.
+  const bar = page.locator("#sample-focus-bar");
+  await bar.evaluate(el => { el.style.height = "0px"; });
+  await settle(page);
   const main = page.locator("#main");
   for (const [height, source, token] of [[170, "1", "1"], [400, "1+\n".repeat(5) + "42", "42"]]) {
     await page.setViewportSize({width: 820, height});
@@ -557,7 +561,6 @@ async function pageEnd(page) {
     assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0, "fits at " + height);
   }
   await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
-  const bar = page.locator("#sample-focus-bar");
   for (const height of [600, 400]) {
     await page.setViewportSize({width: 820, height});
     if (height === 400) await bar.evaluate(el => { el.style.height = "100px"; });
