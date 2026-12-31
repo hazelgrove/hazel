@@ -41,12 +41,13 @@ let evaluate = (_, { term, _ }: CodeExercise.TermItem.t) => {
   };
 };
 
-let grade = spec => {
-  let eds = CodeExercise.eds_of_spec(spec, ~settings);
+let grade_editors = eds => {
   let stitched_tests =
     CodeExercise.stitch_term(eds) |> CodeExercise.map_stitched(evaluate);
   GradingReport.mk(eds, ~stitched_tests);
 };
+
+let grade = spec => grade_editors(CodeExercise.eds_of_spec(spec, ~settings));
 
 let points = float(1e-9);
 
@@ -161,7 +162,7 @@ let draw = st => {
       st,
     );
   let tests =
-    List.map(conditions, ~f=c => Programs.gen_test(c, st))
+    List.map(conditions, ~f=c => Programs.gen_test(~fold=true, c, st))
     |> String.concat(~sep="; ");
   {
     conditions,
@@ -169,7 +170,7 @@ let draw = st => {
     value: QCheck.Gen.bool(st),
     own:
       QCheck.Gen.oneof_list(["", "test true end; ", "test false end; "], st),
-    hidden: Programs.gen_test("x", st),
+    hidden: Programs.gen_test(~fold=true, "x", st),
     hints: QCheck.Gen.int_range(0, 2, st),
   };
 };
@@ -181,7 +182,8 @@ let exercise = s => {
   let z = AtOnce.zipper;
   {
     ...base,
-    correct_impl: z("let x = true in x"),
+    prelude: z("test true end"),
+    correct_impl: z("test false end; let x = true in x"),
     your_impl: z(program(s)),
     your_tests: {
       ...base.your_tests,
@@ -244,12 +246,16 @@ let implementation = (s, report: GradingReport.t) => {
   points;
 };
 
+let folds = QuickAndSlow.aim(~minimum=1, "folded hidden tests");
 let own = QuickAndSlow.aim(~minimum=1, "tests in the implementation");
 let surplus = QuickAndSlow.aim(~minimum=1, "extra hints");
 let holes = QuickAndSlow.aim(~minimum=1, "unfinished tests");
 let provided = QuickAndSlow.aim(~minimum=1, "only a provided test");
 
 let count_shapes = s => {
+  if (String.is_prefix(s.hidden, ~prefix="^^fold")) {
+    QuickAndSlow.reach(folds);
+  };
   if (!String.is_empty(s.own)) {
     QuickAndSlow.reach(own);
   };
@@ -264,16 +270,43 @@ let count_shapes = s => {
   };
 };
 
+/* Saving cannot change the rubric or introduce extra tests on reload. */
+let reloaded = (work: CodeExercise.spec) => {
+  let spec = CodeExercise.map(work, _ => Haz3lcore.Zipper.init(), Fn.id);
+  let eds = CodeExercise.eds_of_spec(work, ~settings);
+  let saved =
+    CodeExercise.persist({ eds: eds }, ~spec)
+    |> CodeExercise.students_part(~spec);
+  let restored = CodeExerciseMode.Model.unpersist(spec, saved).editors;
+  let text = (e: Haz3lcore.Editor.t) =>
+    Haz3lcore.MarkerParse.to_text(e.state.zipper);
+  if (!String.equal(text(eds.your_impl), text(restored.your_impl))
+      || !
+           String.equal(
+             text(eds.your_tests.tests),
+             text(restored.your_tests.tests),
+           )) {
+    QCheck.Test.fail_report("saving changed the student's work");
+  };
+  grade_editors(restored);
+};
+
+let totals = (law, expected, report) => {
+  let (earned, maximum) = GradingReport.overall_score(report);
+  expect(law, expected, earned);
+  expect(law ++ " maximum", 10., maximum);
+};
+
 let rubric = s => {
   count_shapes(s);
-  let report = grade(exercise(s));
+  let spec = exercise(s);
+  let report = grade(spec);
   let expected =
     validation(s, report)
     +. mutation(s, report)
     +. implementation(s, report);
-  let (earned, maximum) = GradingReport.overall_score(report);
-  expect("sum of points", expected, earned);
-  expect("available points", 10., maximum);
+  totals("sum of points", expected, report);
+  totals("score after student export", expected, reloaded(spec));
   true;
 };
 
@@ -388,7 +421,7 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=5,
       ~count=100,
-      ~aims=[own, surplus, holes, provided],
+      ~aims=[folds, own, surplus, holes, provided],
       "each panel and the total follow the Boolean exercise rubric",
       QCheck.make(~print, draw),
       rubric,

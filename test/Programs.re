@@ -512,11 +512,14 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 let float = pick(["0.5", "1.5", "2.25"]);
 
 /* A test of what `condition` gives, with a hint or without */
-let gen_test = (condition: string, st): string =>
-  pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
-  ++ "test "
-  ++ condition
-  ++ " end";
+let gen_test = (~fold=false, condition: string, st): string => {
+  let test =
+    pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
+    ++ "test "
+    ++ condition
+    ++ " end";
+  fold && QCheck.Gen.bool(st) ? "^^fold(" ++ test ++ ")" : test;
+};
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
