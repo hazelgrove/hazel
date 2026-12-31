@@ -2564,6 +2564,17 @@ let arb_exp = (~with_makers=?, ~minimal_idents=false, size) =>
     gen_exp_sized(~with_makers?, ~minimal_idents, size),
   );
 
+let arb_filter_condition = size =>
+  QCheck.make(
+    ~print=show_exp,
+    ~shrink=shrink_exp,
+    gen_condition(
+      ~action=(act, pat) => ApExp(FilterAction(act), pat),
+      ~wildcard=sel => Wildcard(sel),
+      gen_exp_sized(~minimal_idents=false, size),
+    ),
+  );
+
 /* Every constructor, to a fixed depth (see full_fuel). `size` is the term's
    budget of list-like elements (see ppx_size_budget). */
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>

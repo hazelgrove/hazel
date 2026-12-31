@@ -2632,31 +2632,16 @@ let rec tile_ids = (seg: Segment.t): list(Id.t) =>
          | _ => [],
      );
 
-let rec find_tile_id = (~label: FormLabel.t, seg: Segment.t): option(Id.t) => {
-  let rec find_in_children = (children: list(Segment.t)): option(Id.t) =>
-    switch (children) {
-    | [] => None
-    | [child, ...rest] =>
-      switch (find_tile_id(~label, child)) {
-      | Some(_) as found => found
-      | None => find_in_children(rest)
-      }
-    };
+/* Only a top-level tile can belong to the outer filter. */
+let debug_tile_id = seg =>
+  Segment.tiles(seg)
+  |> List.find(~f=tile =>
+       FormLabel.equal(Tile.label(tile), ["debug", "in"])
+     )
+  |> Option.map(~f=(tile: Tile.t) => tile.id);
 
-  switch (seg) {
-  | [] => None
-  | [Tile(tile), ...rest] =>
-    if (FormLabel.equal(Tile.label(tile), label)) {
-      Some(tile.id);
-    } else {
-      switch (find_in_children(tile.children)) {
-      | Some(_) as found => found
-      | None => find_tile_id(~label, rest)
-      };
-    }
-  | [_, ...rest] => find_tile_id(~label, rest)
-  };
-};
+let distinct_tile_ids = seg =>
+  !List.contains_dup(tile_ids(seg), ~compare=Id.compare);
 
 let unresolved_filter_ids_test =
   test_case({|Filter: unresolved uses outer id|}, `Quick, () => {
@@ -2665,7 +2650,7 @@ let unresolved_filter_ids_test =
       switch (Exp.term_of(term)) {
       | Filter(Unresolved(filt_exp), _) =>
         let seg = exp_to_segment_roundtrip(term);
-        switch (find_tile_id(~label=["debug", "in"], seg)) {
+        switch (debug_tile_id(seg)) {
         | Some(debug_id) =>
           check(
             bool,
@@ -2682,13 +2667,11 @@ let unresolved_filter_ids_test =
         | None => Alcotest.fail("Missing debug/in tile")
         };
 
-        let ids = tile_ids(seg);
-        let unique_ids = List.dedup_and_sort(~compare=Id.compare, ids);
         check(
-          int,
+          bool,
           "pretty-printed filter tile ids are unique",
-          List.length(ids),
-          List.length(unique_ids),
+          true,
+          distinct_tile_ids(seg),
         );
       | _ => Alcotest.fail("Expected unresolved filter term")
       }
@@ -2696,37 +2679,19 @@ let unresolved_filter_ids_test =
     }
   });
 
-/* Property version of the test above: whatever the filter condition is —
-   canonical `act(pat)` applications, filter selectors, or arbitrary
-   unresolved expressions — pretty-printing must give the debug tile the
-   outer filter's id and never reuse an id between tiles. */
-let qcheck_filter_tile_ids_test =
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name="Filter: tile ids are unique and debug tile uses outer id",
-      ~count=500,
-      MenhirParser.AST.arb_exp(5),
-      cond_ast => {
-        let ast =
-          MenhirParser.AST.Filter(cond_ast, Atom(Int(Bigint.of_int(1))));
-        let term =
-          Grammar.map_exp_annotation(
-            _ => IdTagged.IdTag.fresh(),
-            MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-          );
-        let seg = exp_to_segment_roundtrip(term);
-        let ids = tile_ids(seg);
-        let unique_ids = List.dedup_and_sort(~compare=Id.compare, ids);
-        let ids_unique = List.length(ids) == List.length(unique_ids);
-        let debug_id_ok =
-          switch (find_tile_id(~label=["debug", "in"], seg)) {
-          | Some(debug_id) => Id.equal(debug_id, Exp.rep_id(term))
-          | None => false
-          };
-        ids_unique && debug_id_ok;
-      },
-    ),
-  );
+/* Printing any filter gives each tile a distinct id and the outer id to debug. */
+let filter_tile_ids = condition => {
+  let ast =
+    MenhirParser.AST.Filter(condition, Atom(Int(Bigint.of_int(1))));
+  let term =
+    Grammar.map_exp_annotation(
+      _ => IdTagged.IdTag.fresh(),
+      MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+    );
+  let seg = exp_to_segment_roundtrip(term);
+  distinct_tile_ids(seg)
+  && Option.exists(debug_tile_id(seg), ~f=Id.equal(Exp.rep_id(term)));
+};
 
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
@@ -3157,7 +3122,6 @@ in f(42)|},
       {|of_alfa_exp 1  +  2 end|},
     ),
     unresolved_filter_ids_test,
-    qcheck_filter_tile_ids_test,
     roundtrip_text_test({|Drv: of_ctx L|}, {|of_ctx L(x) end|}),
     roundtrip_text_test({|Drv: of_ctx comment L|}, {|of_ctx#note#L(x) end|}),
     roundtrip_text_test(
@@ -3383,6 +3347,13 @@ end|}),
       {|Sig: invalid name|},
       {|type S = { let x : Int; y } in 1|},
     ),
+    ...QuickAndSlow.law(
+         ~quick=60,
+         ~count=500,
+         "Filter: tile ids are unique and debug tile uses outer id",
+         MenhirParser.AST.arb_filter_condition(5),
+         filter_tile_ids,
+       ),
   ],
 );
 

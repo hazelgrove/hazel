@@ -249,6 +249,8 @@ let arb_exp:
   (~with_makers: bool=?, ~minimal_idents: bool=?, int) =>
   QCheck.arbitrary(exp);
 
+let arb_filter_condition: int => QCheck.arbitrary(exp);
+
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
