@@ -570,6 +570,19 @@ let tests = (
   [
     projector,
     repeated_prefix,
+    Alcotest.test_case(
+      "The missing closer leaves the offer on the adjacent i",
+      `Quick,
+      () => {
+        let seg = segment(Test_CompletionScoreboard.build("let x = ((1)i"));
+        let plan = CanonicalCompletion.for_editor(seg);
+        Alcotest.(check(bool))(
+          "the token extended to in leads its own offer",
+          true,
+          keeps(plan, source_words(seg), words(plan.completed_seg)),
+        );
+      },
+    ),
     probe,
     comment_indent,
     exposed_spaces,
