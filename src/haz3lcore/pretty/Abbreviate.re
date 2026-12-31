@@ -1192,3 +1192,6 @@ let abbreviate_typ = (~render, ~available=12, t) => {
 let whole_value = (~show_implicit_quantifiers, ~limit, e) =>
   whole(~cleanup=cleanup_for(show_implicit_quantifiers), limit, Exp(e))
   |> Option.map(~f=as_exp);
+
+let small_type = (~limit, ty) =>
+  Option.is_some(whole(~cleanup=Syntax, limit, Typ(ty)));

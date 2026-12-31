@@ -1097,6 +1097,34 @@ let paren_typ_beside =
   | Tuples => parens(typ)
   };
 
+/* The outline asks the same question when an operand is on its own row. */
+type operand =
+  | Argument
+  | Result
+  | Entry;
+let group_operand = (~parenthesization, place, t: Typ.t) =>
+  switch (place, t.term) {
+  | (Entry, _) => paren_typ_at(~parenthesization, Precedence.comma, t)
+  | (Argument, _) =>
+    paren_typ_beside(
+      ~parenthesization,
+      ~side=Left,
+      ~parens=paren_typ_at(~parenthesization, Precedence.type_arrow),
+      Precedence.type_arrow,
+      t,
+    )
+  /* Of A -> B -> C, only C is asked whether it can end an arrow. */
+  | (Result, Arrow(_)) => t
+  | (Result, _) =>
+    paren_typ_beside(
+      ~parenthesization,
+      ~side=Right,
+      ~parens=paren_typ_assoc_at(~parenthesization, Precedence.type_arrow),
+      Precedence.type_arrow,
+      t,
+    )
+  };
+
 /* Whether a piece reads the same bare after one that ends in a type.
    A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
@@ -2121,7 +2149,7 @@ and parenthesize_typ =
         Labeled(
           IdTagged.IdTag.mk_internal(IdTagged.ids(typ)),
           Label.temp(ExplicitNonlabel),
-          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+          parenthesize_typ(t) |> group_operand(~parenthesization, Entry),
         ),
       ])
       |> rewrap;
@@ -2137,7 +2165,7 @@ and parenthesize_typ =
             ids: IdTagged.ids(typ),
           },
           parenthesize_label(~beside=Precedence.lab, l),
-          parenthesize_typ(t) |> paren_typ_at(Precedence.comma),
+          parenthesize_typ(t) |> group_operand(~parenthesization, Entry),
         ),
       ])
       |> rewrap;
@@ -2149,7 +2177,8 @@ and parenthesize_typ =
         |> List.map(
              ~f=
                parenthesize_entry(t =>
-                 parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+                 parenthesize_typ(t)
+                 |> group_operand(~parenthesization, Entry)
                ),
            ),
       )
@@ -2225,30 +2254,11 @@ and parenthesize_typ =
     )
     |> rewrap
   | Arrow(t1, t2) =>
-    let t2 = parenthesize_typ(t2);
     Arrow(
-      parenthesize_typ(t1)
-      |> paren_typ_beside(
-           ~side=Left,
-           ~parens=paren_typ_at(Precedence.type_arrow),
-           Precedence.type_arrow,
-         ),
-      switch (t2.term) {
-      /* Of `A -> B -> C`, only the C is asked whether it can end an arrow: the
-         `B -> C` ends as it does, and has no other operator open. To ask each
-         arrow of a chain would go through all that follow it. */
-      | Arrow(_) => t2
-      /* any other type is asked itself */
-      | _ =>
-        paren_typ_beside(
-          ~side=Right,
-          ~parens=paren_typ_assoc_at(Precedence.type_arrow),
-          Precedence.type_arrow,
-          t2,
-        )
-      },
+      parenthesize_typ(t1) |> group_operand(~parenthesization, Argument),
+      parenthesize_typ(t2) |> group_operand(~parenthesization, Result),
     )
-    |> rewrap;
+    |> rewrap
   | TypAbs(tp, t) =>
     TypAbs(
       parenthesize_tpat(tp),

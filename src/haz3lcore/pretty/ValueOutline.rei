@@ -14,6 +14,7 @@ type node;
 let leaf: (~inline: int => option(string), int => Segment.t) => node;
 let group:
   (
+    ~reference: string=?,
     ~inline: int => option(string),
     ~opener: string,
     ~closer: string,

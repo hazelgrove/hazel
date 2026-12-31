@@ -9,6 +9,7 @@ type t = {
 let prepare =
     (
       ~as_shown=false,
+      ~already_paren=false,
       ~settings: ExpToSegment.Settings.t,
       ~ctx as ctx_opt: option(Ctx.t)=?,
       typ: Typ.t,
@@ -52,6 +53,7 @@ let prepare =
   let typ =
     written
     |> ExpToSegment.parenthesize_typ(
+         ~already_paren,
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
          ~show_ascriptions=settings.show_ascriptions,
@@ -161,3 +163,6 @@ let typ_to_segment_shown = (~settings, ~show, typ) => {
     shown_with_diff_ids(~against=None, ~settings, ~show, typ);
   (segment, shown);
 };
+
+let named_to_segment = (~already_paren=false, ~settings, ty) =>
+  prepare(~settings, ~already_paren, ty) |> to_segment;

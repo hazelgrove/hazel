@@ -43,6 +43,9 @@ and shape =
   | Leaf(int => Segment.t)
   | Group(group)
 and group = {
+  /* An alias is a reference. Never infer a request to follow it from the
+     space occupied by its spelling. */
+  reference: option(string),
   opener: string,
   closer: string,
   separator: string,
@@ -53,10 +56,12 @@ let leaf = (~inline, pretty) => {
   inline,
   shape: Leaf(pretty),
 };
-let group = (~inline, ~opener, ~closer, ~separator, ~child, items) => {
+let group =
+    (~reference=?, ~inline, ~opener, ~closer, ~separator, ~child, items) => {
   inline,
   shape:
     Group({
+      reference,
       opener,
       closer,
       separator,
@@ -112,7 +117,8 @@ let fit = (~width, ~rows, ~folds, root) => {
     | Leaf(_) => ()
     | Group(g)
         when
-          Poly.(Paths.find_opt(key, folds.opened) != Some(false))
+          Option.is_none(g.reference)
+          && Poly.(Paths.find_opt(key, folds.opened) != Some(false))
           && Option.is_none(flat(n, room)) =>
       let count = Lazy.force(g.count);
       let whole = count + 1 <= remaining^;
@@ -194,6 +200,7 @@ let layout = (~width, ~rows, ~folds, root) => {
         closer: g.closer,
         suffix,
       });
+    | Group({ reference: Some(name), _ }) => row(Summary(key, name))
     | Group(g) =>
       let brief = () => g.opener ++ ellipsis ++ g.closer;
       let summary =
