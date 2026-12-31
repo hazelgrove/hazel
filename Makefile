@@ -29,7 +29,8 @@ change-deps:
 	opam update
 	opam install dune  # a new switch has only the compiler; no-op otherwise
 	dune build hazel.opam
-	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc
+	# Lock the optional language server and its dependencies too.
+	LC_ALL=C opam install ./hazel.opam --deps-only --with-test --with-doc --with-dev-setup
 	opam lock .
 	sed -i'.old' '/host-/d' hazel.opam.locked  # remove host- lines which are arch-specific. Not using -i '' because of portability issues https://stackoverflow.com/questions/4247068/sed-command-with-i-option-failing-on-mac-but-works-on-linux
 	@if [ -z "$$SKIP_OPAM_REPO_BUMP" ] && ! git diff --quiet HEAD -- hazel.opam.locked; then \
