@@ -1516,10 +1516,28 @@ let messages =
     },
   );
 
+let doubled_tuple_argument =
+  test_case(
+    "expanding a shared tuple call argument takes each binding once",
+    `Quick,
+    () => {
+      let src = n =>
+        "let f = fun x -> {type T=Int} in let p0 = 1 in "
+        ++ String.concat(
+             List.init(n, ~f=i =>
+               Printf.sprintf("let p%d = (p%d, p%d) in ", i + 1, i, i)
+             ),
+           )
+        ++ Printf.sprintf("let r = f(p%d) in 0", n);
+      let (m, _) = statics(src(25));
+      check(list(string), "no static errors", [], ErrorPrint.all(m));
+    },
+  );
+
 let tests = (
   "NestedTypes",
   deep
-  @ [orders, doubled_names]
+  @ [orders, doubled_names, doubled_tuple_argument]
   @ growth
   @ cuts
   @ [cut_together]

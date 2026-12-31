@@ -139,6 +139,8 @@ type scope = {
   /* The same of the parts without a name, which mean the same in every scope. None
      for a part that has one. */
   nameless: ObjectTable.t(Part.t, option(facts)),
+  /* Tuple paths expanded for call arguments, shared across repeated entries. */
+  arguments: Lazy.t(ObjectTable.t(path, path)),
 };
 
 type search = {
@@ -179,6 +181,7 @@ let scope: (~casts: bool=?, Ctx.t) => scope = {
         )
       ),
     nameless: of_judgment(~casts, nameless),
+    arguments: lazy(ObjectTable.create()),
   };
 };
 
@@ -974,18 +977,31 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
 and as_argument = (s, p: path) =>
   switch (type_at(s, p)) {
   | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-    let project = name => field(s, p, name);
-    switch (
-      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
-    ) {
-    | Some(tuple) => {
-        ...tuple,
-        called: p.called,
-      }
-    | None => p
-    };
+    ObjectTable.find_or_add(
+      Lazy.force(s.arguments),
+      p,
+      () => {
+        let leaf = x =>
+          Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
+        let project = name => field(s, p, name);
+        switch (
+          arguments(
+            s,
+            ~leaf,
+            ~tuple=tuple_argument,
+            ~project,
+            entries,
+            p.about,
+          )
+        ) {
+        | Some(tuple) => {
+            ...tuple,
+            called: p.called,
+          }
+        | None => p
+        };
+      },
+    )
   | _ => p
   }
 and arguments
