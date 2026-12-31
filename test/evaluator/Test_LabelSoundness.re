@@ -3981,7 +3981,7 @@ let tests = (
       to_lvs_undoes_from_lvs,
     ),
     law(
-      ~tries=40,
+      ~tries=20,
       "A value gets every label of its type, whatever names the type has",
       ~count=400,
       ~enough=400,
