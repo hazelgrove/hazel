@@ -1998,6 +1998,21 @@ let tests = {
       "B(Int)",
     ),
     test_case(
+      "branches at aliases that name themselves in an argument nothing uses",
+      `Quick,
+      () =>
+      check(
+        int,
+        "errors",
+        0,
+        "type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)"
+        |> parse_exp
+        |> statics
+        |> errors
+        |> List.length,
+      )
+    ),
+    test_case(
       "the meet sees a growing family through a projection",
       `Quick,
       () => {
