@@ -872,30 +872,32 @@ let leave_and_reload = () =>
 let closer =
   QuickAndSlow.law(
     ~quick=1,
-    ~count=40,
+    ~count=100,
     "typing a closer between members and continuing agrees with the whole",
-    QCheck.(quad(bool, int_bound(5), int_bound(5), int_bound(8))),
-    ((mod_root, above, below, n)) => {
+    QCheck.(
+      quad(bool, bool, pair(int_bound(6), int_bound(6)), int_bound(9))
+    ),
+    ((mod_root, at_separator, (above, below), n)) => {
       let root = mod_root ? Sort.Mod : Exp;
-      let lines = (start, count) =>
-        List.init(count, ~f=i =>
-          "let x" ++ Int.to_string(start + i) ++ " = 0;\n"
-        )
-        |> String.concat;
+      let member = i =>
+        (at_separator ? "  let x" : "let x") ++ Int.to_string(i) ++ " = 0";
+      let count = above + 1 + below + (at_separator ? 1 : 0);
+      let lines =
+        List.init(count, ~f=i => member(i) ++ ";\n") |> String.concat;
       let text =
         "module M = {\n"
-        ++ lines(0, above + 1)
-        ++ lines(above + 1, below)
+        ++ lines
         ++ "let a = 1\n}"
-        ++ (mod_root ? "" : " in M.a");
+        ++ (mod_root ? at_separator ? "; 3" : "" : " in M.a");
       let source = OutlineHarness.seg(~root, text);
       let m = page(~root, source);
       let entry =
         List.hd_exn(Outline.build(~root, Outline.create(), source));
       let (body, z) = enter(m, entry);
       let row = above + 2;
-      let here = click(z, body, row, 0);
-      let whole = key(m, Move(Point(Util.Point.mk(~row, ~col=0), None)));
+      let col = at_separator ? String.length(member(above + 1)) : 0;
+      let here = click(z, body, row, col);
+      let whole = key(m, Move(Point(Util.Point.mk(~row, ~col), None)));
       same_editor("before the closer", source, whole, here);
       let run = ((here, whole), a) => {
         let expected = key(whole, a);
@@ -907,15 +909,18 @@ let closer =
         };
         (actual, expected);
       };
-      let (after, _) =
-        List.fold(
-          [Action.Insert("}"), Insert(Int.to_string(n))],
-          ~init=(here, whole),
-          ~f=run,
-        );
-      if (String.equal(U.text_of(after), U.text_of(m))) {
+      let closed = run((here, whole), Action.Insert("}"));
+      let braces = m => String.count(U.text_of(m), ~f=Char.equal('}'));
+      if (braces(fst(closed)) != braces(m) + 1) {
         QCheck.Test.fail_report("no closing brace was typed");
       };
+      ignore(
+        List.fold(
+          [Action.Insert(Int.to_string(n)), Insert("2")],
+          ~init=closed,
+          ~f=run,
+        ),
+      );
       true;
     },
   );
