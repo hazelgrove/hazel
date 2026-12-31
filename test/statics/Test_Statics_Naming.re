@@ -1106,6 +1106,16 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  /* Also on dev. The last element chose the nested argument's name. */
+  together(
+    "Nested type arguments keep the same spelling in either list order",
+    "type A=Int in",
+    [
+      "[(?:Option(Option(A))),(?:Option(Option(Int)))]",
+      "[(?:Option(Option(Int))),(?:Option(Option(A)))]",
+    ],
+    "[Option(Option(A))]",
+  ),
   together(
     "Disagreement follows the member in either order of the branches",
     ~said="Age and Size",

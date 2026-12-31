@@ -7122,7 +7122,11 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
       switch (args) {
-      | None => meet(ctx, x, y)
+      | None =>
+        /* Stop at the written arguments. The meet alone takes the first
+           of two equal types, so reversing a list could change its name. */
+        let+ met = meet(ctx, x, y);
+        Option.value(written_shorter(ctx, x, y), ~default=met);
       | Some(visits) =>
         TypWalk.visit_pair(visits, x, y, () =>
           meet(ctx, x, y)
