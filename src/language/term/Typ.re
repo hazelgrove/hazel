@@ -4673,6 +4673,10 @@ let labels_end = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Definition.labels_end(s, Definition.of_typ(s, ty));
 };
+let is_function = (ctx, ty) => {
+  let s = Definition.scope(ctx);
+  Definition.is_function(s, Definition.of_typ(s, ty));
+};
 let grows = (ctx, ty) => {
   let s = Definition.scope(ctx);
   Question.grows(s, Definition.of_typ(s, ty));
@@ -6532,32 +6536,6 @@ let rec is_syn_plus = (ty: t): bool =>
   | ProdExtension(_)
   | TypeMember(_)
   | Sig(_) => false
-  };
-
-let rec is_arrow_like = (ty: t): bool =>
-  switch (term_of(ty)) {
-  | Unknown(_) => true
-  | Arrow(_, _) => true
-  | Poly(_, t) => is_arrow_like(t)
-  | Parens(t)
-  | Projector(_, t) => is_arrow_like(t)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Deferral
-  | Sum(_)
-  | Prod(_)
-  | Label(_)
-  | Rec(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_)
-  | TypeMember(_) => false
   };
 
 /* The elements of a tuple of two or more. Written bare as an argument, in

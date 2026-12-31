@@ -2112,6 +2112,21 @@ let labels_end = (s, v): bool => {
   Option.is_some(nearest_that_says(s, ~says, (), v));
 };
 
+/* RULE. A type is one of functions if it is an arrow, or a `?`, which can be one, or a
+   `poly` whose body is. The least set: `type F = poly a -> F` is none, and
+   `type F(b) = poly a -> F([b])`, which grows, is none either. */
+let is_function = (s, v): bool => {
+  let says = ((), { head, at, _ }: seen) =>
+    switch (head) {
+    | Unknown(_)
+    | Arrow(_) => [Here()]
+    | Poly(_, body, env) => [In(None, (), under(s, ~at, body, env))]
+    /* No other type is applied to a value. */
+    | _ => []
+    };
+  Option.is_some(nearest_that_says(s, ~says, (), v));
+};
+
 /* A module that a path goes through is none of this type's. */
 let may_have_module =
   is_in_tree(
