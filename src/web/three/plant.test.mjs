@@ -2,41 +2,51 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { draw } from "./plant.mjs";
 
-test("the canopy and bare roots share a ground level", () => {
-  const { graph, wood, foliage, leaves, tips } = draw([
-    "camera 6000 2700 16200 1050", "ring 2900", "stem 795031 270 36 24 160 120 70",
-    "move 7 B1 N1", "tube B32 N32 795031 0 480 1120 77 2 -90 9", "blade 420 80",
-    "move 0", "tube B48 N48 966039 0 -2300 800 98 2 115 5", "tip"
-  ].join(";"));
-  assert.equal(leaves, 1);
-  assert.deepEqual(graph.get("N32").surface, {start:0, count:foliage.index.count});
-  assert.ok(foliage.userData.targets.every(id => id === "N32"));
-  assert.equal(graph.get("N48").surface, undefined);
-  assert.equal(tips, 1);
-  for (const mesh of [wood, foliage]) {
-    for (const attr of Object.values(mesh.attributes)) {
-      assert.ok(attr.array.every(Number.isFinite));
-    }
+const list = xs => xs.reduceRight((t,h) => ({h,t}), null);
+function sample(attachment, change = s => s) {
+  const node = (id,depth,kind="Node") => ({id,depth,kind});
+  const scene = {
+    camera:{x:6,y:2,z:16,target:1}, ring:3, seed:1,
+    origin:node("base",0,"Trunk base"),
+    strokes:list([
+      {edge:"B1", parent:"base", node:node("N1",1)},
+      {edge:"B2", parent:"N1", node:node("N2",2)},
+      {edge:"B32", parent:attachment === 7 ? "N1":"N2", node:node("N42",attachment === 7 ? 2:3,"Leaf")},
+      {edge:"B48", parent:"base", node:node("N51",-1,"Root tip")}
+    ])
+  };
+  return draw(change(scene), (event,{stroke, origin, seed}) => {
+    assert.equal(event,"Tessellate");
+    const end = {x:0,y:stroke.node.depth,z:0};
+    const row = p => list([0,1,2].map(x => ({point:{...p,x},shade:1})));
+    const surface = {paint:{c:"RGB",v:0x625342}, wrap:true, rows:list([row(origin),row(end)])};
+    const cap = stroke.node.kind === "Leaf" ? list([{...surface, wrap:false}]) : null;
+    return {surface, points:list([origin,end]), cap, seed:seed+1};
+  });
+}
+
+test("mesh ranges identify only their owner's triangles", () => {
+  const {graph,connections,caps} = sample(14);
+  assert.deepEqual(graph.get("N42").surface,{start:0,count:caps.index.count});
+  assert.equal(graph.get("N51").surface,undefined);
+  for (const mesh of [connections,caps]) {
+    for (const attr of Object.values(mesh.attributes)) assert.ok(attr.array.every(Number.isFinite));
     assert.ok(mesh.index.array.every(i => i < mesh.attributes.position.count));
-    mesh.computeBoundingBox();
+    assert.equal(mesh.userData.targets.length,mesh.index.count/3);
   }
-  assert.ok(foliage.boundingBox.min.y > 0);
-  assert.ok(wood.boundingBox.min.y < 0 && wood.boundingBox.max.y > 0);
+  assert.equal(connections.index.count,4*3*6);
+  assert.equal(caps.index.count,2*6);
+  assert.ok(caps.userData.targets.every(id=>id==="N42"));
+  assert.equal(connections.userData.targets[0],"B1");
+  assert.equal(connections.userData.targets.at(-1),"B48");
 });
 
-test("invalid or unbounded geometry is rejected", () => {
-  assert.throws(() => draw("stem 795031 270 36 999999 160 120 70"));
-  assert.throws(() => draw("pop"));
-  assert.throws(() => draw("camera Infinity 0 0 0"));
+test("invalid scene inputs are rejected", () => {
+  assert.throws(() => sample(14, s => ({...s,ring:Infinity})));
+  assert.throws(() => sample(14, s => ({...s,origin:{...s.origin,id:"N1"}})));
+  assert.throws(() => sample(14, s => ({...s,strokes:s.strokes.t})));
+  assert.throws(() => sample(14, s => {s.strokes.t=s.strokes;return s;}));
 });
-
-
-const sample = attachment => draw([
-  "camera 6000 2700 16200 1050", "ring 2900", "stem 795031 270 36 14 160 120 70",
-  "move 7 B1 N1", "move 14 B2 N2", "move " + attachment,
-  "tube B32 N42 795031 0 480 1120 77 2 -90 9", "blade 420 80",
-  "move 0", "tube B48 N51 966039 0 -2300 800 98 2 115 5", "tip"
-].join(";"));
 
 test("reattachment preserves both cursor identities and changes adjacency", () => {
   const before = sample(7).graph;
@@ -52,19 +62,6 @@ test("reattachment preserves both cursor identities and changes adjacency", () =
       for (const neighbor of item.down) assert.ok(neighbor.up.includes(item));
     }
   }
-});
-
-test("batched triangle IDs resolve to the correct graph objects", () => {
-  const { wood, foliage, graph } = sample(7);
-  for (const mesh of [wood, foliage]) {
-    assert.equal(mesh.userData.targets.length, mesh.index.count / 3);
-    for (const id of mesh.userData.targets) {
-      assert.equal(graph.get(id).kind, mesh === wood ? "Branch" : "Leaf");
-    }
-  }
-  assert.equal(wood.userData.targets[0], "B1");
-  assert.equal(wood.userData.targets.at(-1), "B48");
-  assert.equal(foliage.userData.targets[0], "N42");
 });
 
 test("path to the base alternates branches and joints at signed depths", () => {

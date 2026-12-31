@@ -126,7 +126,7 @@ function motion(canvas, ask) {
         stroke.setAttribute("opacity", Math.min(p.opacity,q.opacity));
         hit?.setAttribute("d", d);
       }
-      if (next.ground) next.ground.setAttribute("transform", "translate(0," + positions.get("base").y + ")");
+      if (next.ground) next.ground.setAttribute("transform", "translate(0," + positions.get(next.origin).y + ")");
       if (u < 1) frame = requestAnimationFrame(draw);
       else {
         canvas.removeAttribute("data-moving");
@@ -160,10 +160,10 @@ export function diagram(root, select, preview, ask) {
   return (focus, up, down) => {
     const { items, links } = layout(focus, up, down, ask);
     panel.querySelector("b").textContent = focus.kind;
-    panel.querySelector("header span").textContent = (focus.id === "base" ? "" : focus.id + "   ·   ") + focus.up.length + " up  ·  " + focus.down.length + " down";
+    panel.querySelector("header span").textContent = (focus.depth === 0 ? "" : focus.id + "   ·   ") + focus.up.length + " up  ·  " + focus.down.length + " down";
     preview();
     canvas.replaceChildren();
-    const base = items.find(i => i.object.id === "base");
+    const base = items.find(i => i.object.depth === 0);
     const ground = base && svg("path", { d:"M-224 0h448", stroke:"var(--tree-line)", "stroke-dasharray":"4 5" }, canvas);
     const lines = [];
     const choose = (el, object) => {
@@ -198,8 +198,8 @@ export function diagram(root, select, preview, ask) {
       const color = selected ? "var(--tree-blue)" : (object.point ?? object.down[0].point).y < 0 ? "var(--tree-wood)" : "var(--tree-green)";
       const props = {class:"glyph", stroke:color, fill:selected || object.points ? color : "var(--tree-paper)", "stroke-width":Math.min(2,r/2)};
       if (object.points) svg("rect", {...props, x:-r*.67,y:-r*.67,width:r*1.34,height:r*1.34,rx:r*.2,transform:"rotate(45)"},g);
-      else if (object.kind === "Leaf") svg("ellipse",{...props,rx:r*.7,ry:r*1.3,transform:"rotate(35)",fill:selected?color:"var(--tree-leaf)"},g);
-      else svg("circle",{...props,r,fill:object.kind==="Root tip"?color:props.fill},g);
+      else if (object.glyph === "oval") svg("ellipse",{...props,rx:r*.7,ry:r*1.3,transform:"rotate(35)",fill:selected?color:"var(--tree-leaf)"},g);
+      else svg("circle",{...props,r,fill:object.glyph==="dot"?color:props.fill},g);
       if (!object.points) {
         const end = Math.abs(y) > 157;
         const narrow = span < 33;
@@ -236,7 +236,7 @@ export function diagram(root, select, preview, ask) {
         }
       });
     }
-    transition({items, lines, ground});
+    transition({items, lines, ground, origin:base?.object.id});
   };
 }
 

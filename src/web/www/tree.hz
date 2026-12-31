@@ -72,66 +72,232 @@ test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0, fo
 # fs counts requests. The browser also allows Escape to exit. #
 test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1, focus = "base", up = 2, down = 2, trace = true) end;
 
-# 3. A branch carries a budget of tips. One tip ends in a leaf or a root tip. #
-# azimuth turns around the trunk. Positive pitch aims up. Angles are in milliradians. #
-# length is in millimetres. The ID pairs branch B with its far node N. #
-type Branch = (id = Int, tips = Int, azimuth = Int, pitch = Int, length = Int, is_root = Bool) in
+# 3. Connect two named nodes. A positive depth grows above ground. #
+type Point = (x = Float, y = Float, z = Float) in
+type Joint = (id = String, depth = Int, kind = String, glyph = String) in
+type Profile = (radius = Int, taper = Int, color = Int) in
+type Twig = (azimuth = Int, pitch = Int, length = Int, bend = Int, steps = Int) in
+type Centerline = + Stem((first = Int, last = Int)) + Curve(Twig) in
+type Ending = + Bare + Blade((length = Int, hue = Int)) in
+type Stroke = (parent = String, edge = String, node = Joint, path = Centerline,
+  profile = Profile, ending = Ending) in
+type CameraPose = (x = Float, y = Float, z = Float, target = Float) in
+type Scene = (origin = Joint, strokes = [Stroke], seed = Int, camera = CameraPose,
+  ring = Float, label = String, guide = String) in
+type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
+  pitch = Int, length = Int, is_root = Bool) in
 type Child = (id = Int, tips = Int, side = Int) in
 type NoiseSample = (key = Int, limit = Int) in
 module Tree = {
-  # 4. Try a smaller spread for tighter forks or a longer leaf_length for fuller foliage. #
-  # The seed makes each edit repeatable. Change it to grow a different specimen. #
+  # 4. Try changing spread, trunk_radius or leaf_length. Distances are in millimetres. #
+  # The seed makes the result repeatable. Angles are in milliradians. #
   let seed = 137;
   let spread = 840;
   let trunk_radius = 270;
   let leaf_length = 380;
-  let number = fun n : Int -> " " ++ string_of_int(n);
   let noise = fun sample : NoiseSample ->
     int_mod(int_mod((sample.key * 16807 + seed) * 48271, 2147483647), sample.limit);
-  let object_ids = fun key : Int ->
-    " B" ++ string_of_int(key) ++ " N" ++ string_of_int(key);
-  # 5. Draw a tube. At a fork, save the junction, draw the left subtree, #
-  # then return to the junction for the right subtree. The tip budgets add up. #
-  let fork : Branch -> String = fun b ->
-    if b.tips < 1 then "" else
+  let node_id = fun key : Int -> if key == 0 then "base" else "N" ++ string_of_int(key);
+  let branch_id = fun key : Int -> "B" ++ string_of_int(key);
+  # 5. One tip ends a branch. A fork shares its remaining tips between two children. #
+  let fork : Branch -> [Stroke] = fun b ->
+    if b.tips < 1 then [] else
     let thickness = if b.is_root then 9 else 18 in
     let radius = int_of_float(float_of_int(thickness) *. (float_of_int(b.tips) **. 0.59)) in
     let taper = if b.tips == 1 then 2 else radius * 73 / 100 in
-    let bend = if b.is_root then 115 else 0 - 90 in
-    let color = if b.is_root then "966039" else "795031" in
-    let tube = ";tube" ++ object_ids(b.id) ++ " " ++ color ++ number(b.azimuth) ++ number(b.pitch) ++ number(b.length)
-      ++ number(radius) ++ number(taper) ++ number(bend) ++ number(if b.tips > 10 then 9 else 5) in
-    if b.tips == 1 then tube ++
-      (if b.is_root then ";tip" else ";blade"
-        ++ number(leaf_length + noise(key = b.id, limit = 280))
-        ++ number(72 + noise(key = b.id, limit = 38)))
-    else
+    let path : Twig = (azimuth = b.azimuth, pitch = b.pitch, length = b.length,
+      bend = if b.is_root then 115 else 0 - 90, steps = if b.tips > 10 then 9 else 5) in
+    let node : Joint = (id = node_id(b.id), depth = b.depth,
+      kind = if b.tips > 1 then "Node" else if b.is_root then "Root tip" else "Leaf",
+      glyph = if b.tips > 1 then "circle" else if b.is_root then "dot" else "oval") in
+    let ending : Ending = if b.tips > 1 || b.is_root then Bare else
+      Blade(length = leaf_length + noise(key = b.id, limit = 280),
+        hue = 72 + noise(key = b.id, limit = 38)) in
+    let stroke : Stroke = (parent = b.parent, edge = branch_id(b.id), node = node,
+      path = Curve(path), profile = (radius = radius, taper = taper,
+        color = if b.is_root then 9855033 else 7950385), ending = ending) in
+    if b.tips == 1 then [stroke] else
       let left = split(tips = b.tips, jitter = noise(key = b.id, limit = 280)) in
       let child = fun c : Child ->
         let turn = c.side * (280 + noise(key = c.id, limit = spread)) in
         let pitch = if b.is_root then 0 - 280 - noise(key = c.id + 31, limit = 1600)
           else 120 + noise(key = c.id + 31, limit = 1450) in
-        fork(id = c.id, tips = c.tips, azimuth = b.azimuth + turn, pitch = pitch,
+        fork(id = c.id, parent = node.id, depth = if b.is_root then b.depth - 1 else b.depth + 1,
+          tips = c.tips, azimuth = b.azimuth + turn, pitch = pitch,
           length = b.length * (660 + noise(key = c.id + 57, limit = 220)) / 1000, is_root = b.is_root)
-      in tube ++ ";push" ++ child(id = b.id * 2, tips = left, side = 0 - 1)
-        ++ ";pop" ++ child(id = b.id * 2 + 1, tips = b.tips - left, side = 1);
+      in [stroke] @ child(id = b.id * 2, tips = left, side = 0 - 1)
+        @ child(id = b.id * 2 + 1, tips = b.tips - left, side = 1);
   # 6. Each turn starts a crown branch at a trunk joint and a root at the base. #
-  let whorl : Int -> String = fun i ->
-    if i == 12 then "" else
+  let anchor = fun n : Int -> if n == 0 then 0 else 7 + ((n - 1) * 17 + 5) / 11;
+  let whorl : Int -> [Stroke] = fun i ->
+    if i == 12 then [] else
     let angle = i * 2400 in
-    let joint = 7 + (i * 17 + 5) / 11 in
     let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(key = i, limit = 580) in
-    ";move" ++ number(joint) ++ object_ids(i + 1)
-      ++ fork(id = i + 32, tips = quota(tips = leaf_count, slot = i), azimuth = angle,
+    let joint : Joint = (id = node_id(i + 1), depth = i + 1, kind = "Node", glyph = "circle") in
+    let trunk : Stroke = (parent = node_id(i), edge = branch_id(i + 1), node = joint,
+      path = Stem(first = anchor(i), last = anchor(i + 1)), ending = Bare,
+      profile = (radius = trunk_radius, taper = 36, color = 7950385)) in
+    [trunk] @ fork(id = i + 32, parent = joint.id, depth = joint.depth + 1,
+        tips = quota(tips = leaf_count, slot = i), azimuth = angle,
         pitch = 480 + i * 100, length = 1120 - i * 54, is_root = false)
-      ++ ";move 0" ++ fork(id = i + 48, tips = quota(tips = root_count, slot = i), azimuth = angle,
+      @ fork(id = i + 48, parent = node_id(0), depth = 0 - 1,
+        tips = quota(tips = root_count, slot = i), azimuth = angle,
         pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true)
-      ++ whorl(i + 1);
+      @ whorl(i + 1);
   let build = fun () ->
-    "camera 6000 2700 16200 1050;ring 2900;stem 795031" ++ number(trunk_radius)
-      ++ " 36 24 160 120 70" ++ whorl(0)
+    ((origin = (id = node_id(0), depth = 0, kind = "Trunk base", glyph = "circle"),
+      strokes = whorl(0), seed = seed, ring = 2.9,
+      camera = (x = 6., y = 2.7, z = 16.2, target = 1.05),
+      label = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips",
+      guide = "Click to pick · Drag to orbit") : Scene)
 } in
-
+# 7. A parametric surface is a grid of vertices. A closed row wraps around a tube. #
+type Vertex = (point = Point, shade = Float) in
+type Paint = + RGB(Int) + HSL((hue = Float, saturation = Float, lightness = Float)) in
+type Grid = (paint = Paint, wrap = Bool, rows = [[Vertex]]) in
+type MeshRequest = (stroke = Stroke, origin = Point, seed = Int) in
+type MeshReply = (points = [Point], surface = Grid, cap = [Grid], seed = Int) in
+module Vec = {
+  let up : Point = (x = 0., y = 1., z = 0.);
+  let east : Point = (x = 1., y = 0., z = 0.);
+  let scale = fun (p : Point, s : Float) -> (x = p.x *. s, y = p.y *. s, z = p.z *. s);
+  let add = fun (a : Point, b : Point) -> (x = a.x +. b.x, y = a.y +. b.y, z = a.z +. b.z);
+  let diff = fun (a : Point, b : Point) -> add(a, scale(b, 0. -. 1.));
+  let dot = fun (a : Point, b : Point) -> a.x *. b.x +. a.y *. b.y +. a.z *. b.z;
+  let unit = fun p : Point -> scale(p, 1. /. float_max(0.000001, sqrt(dot(p, p))));
+  let cross = fun (a : Point, b : Point) -> (x = a.y *. b.z -. a.z *. b.y,
+    y = a.z *. b.x -. a.x *. b.z, z = a.x *. b.y -. a.y *. b.x);
+  let radial = fun (angle : Float, rise : Float) -> (x = cos(angle), y = rise, z = sin(angle))
+} in
+type Series(a) = (values = [a], seed = Int) in
+type Samples(a) = (count = Int, seed = Int, sample = Int -> a) in
+module Random = {
+  let next = fun s : Int -> int_mod(s * 16807, 2147483647);
+  let value = fun s : Int -> float_of_int(s) /. 2147483647.;
+  let skip : (Int, Int) -> Int = fun (s, n) -> if n == 0 then s else skip(next(s), n - 1);
+  let many : poly a -> Samples(a) -> Series(a) =
+    typfun a -> fun spec : Samples(a) ->
+      let loop : (Int, Int) -> Series(a) = fun (s, n) ->
+        if n == 0 then (values = [], seed = s) else
+        let r = next(s) in let tail = loop(r, n - 1) in
+        (values = spec.sample(r) :: tail.values, seed = tail.seed)
+      in loop(spec.seed, spec.count)
+} in
+type Line = (points = [Point], heading = Point, seed = Int) in
+type Track = (index = Int, seed = Int) in
+module Paths = {
+  let joint = fun i : Int ->
+    let t = float_of_int(i) in
+    (x = 0.12 *. sin(t /. 4.), y = 0.16 *. t, z = 0.07 *. sin(t /. 2.4));
+  let stem : Int -> Int -> [Point] = fun first -> fun last ->
+    if first > last then [] else joint(first) :: stem(first + 1)(last);
+  # Sample a bowed line in a vertical plane. A second offset gives it sideways motion. #
+  let grow = fun input : MeshRequest -> fun b : Twig ->
+    let angle = float_of_int(b.azimuth) /. 1000. in
+    let length = float_of_int(b.length) /. 1000. in
+    let heading = Vec.unit(Vec.radial(angle, float_of_int(b.pitch) /. 1000.)) in
+    let side = Vec.radial(angle +. pi /. 2., 0.) in
+    let steps : Track -> Series(Point) = fun r ->
+      if r.index > b.steps then (values = [], seed = r.seed) else
+      let t = float_of_int(r.index) /. float_of_int(b.steps) in
+      let bow = sin(pi *. t) *. float_of_int(b.bend) /. 1000. in
+      let a = Random.next(r.seed) in let c = Random.next(a) in
+      let lift = length *. (bow +. (Random.value(a) -. 0.5) *. 0.065) in
+      let turn = length *. (Random.value(c) -. 0.5) *. 0.12 in
+      let p = Vec.add(Vec.add(input.origin, Vec.scale(heading, t *. length)), Vec.scale(side, turn)) in
+      let y = if b.pitch < 0 then float_min(p.y +. lift, input.origin.y -. length *. t *. 0.16)
+        else p.y +. lift in
+      let tail = steps(index = r.index + 1, seed = c) in
+      (values = (x = p.x, y = y, z = p.z) :: tail.values, seed = tail.seed) in
+    let curve = steps(index = 1, seed = input.seed) in
+    ((points = input.origin :: curve.values, heading = heading, seed = curve.seed) : Line)
+} in
+type Ring = (index = Int, axis = Point, prev = Point, rest = [Point], seed = Int) in
+type Strip = (rows = [[Vertex]], seed = Int, last = Point) in
+module Bark = {
+  # Carry an axis along the centerline so the ridges run lengthwise. #
+  let sweep = fun stroke : Stroke -> fun line : Line ->
+    let profile = stroke.profile in
+    let sides = if profile.radius > 90 then 18 else if profile.radius > 24 then 9 else 5 in
+    let light = Random.next(line.seed) in
+    let base = 0.76 +. 0.42 *. Random.value(light) in
+    let ridges = Random.many@<Float>(count = sides, seed = light, sample = Random.value) in
+    let rows : Ring -> Strip = fun r -> case r.rest
+      | [] => (rows = [], seed = r.seed, last = r.prev)
+      | p :: rest =>
+        let after = case rest | [] => p | q :: _ => q end in
+        let tangent = Vec.unit(Vec.diff(after, r.prev)) in
+        let axis = if abs_float(Vec.dot(r.axis, tangent)) >. 0.99 then Vec.up else r.axis in
+        let across = Vec.unit(Vec.cross(tangent, axis)) in
+        let along = Vec.unit(Vec.cross(across, tangent)) in
+        let t = case stroke.path
+          | Stem(s) => float_of_int(r.index + s.first) /. 24.
+          | Curve(c) => float_of_int(r.index) /. float_of_int(c.steps)
+        end in
+        let taper = float_of_int(profile.taper) in
+        let radius = (taper +. (float_of_int(profile.radius) -. taper) *. (1. -. t) **. 1.5) /. 1000. in
+        let around : [Float] -> Track -> Series(Vertex) = fun xs -> fun at -> case xs
+          | [] => (values = [], seed = at.seed)
+          | ridge :: more =>
+            let angle = float_of_int(at.index) *. 2. *. pi /. float_of_int(sides) in
+            let size = radius *. (0.91 +. 0.18 *. ridge) in
+            let pos = Vec.add(Vec.add(p, Vec.scale(along, size *. cos(angle))),
+              Vec.scale(across, size *. sin(angle))) in
+            let seed = Random.next(at.seed) in
+            let shade = base *. (0.57 +. 0.8 *. ridge +. 0.12 *. Random.value(seed)) in
+            let tail = around(more)(index = at.index + 1, seed = seed) in
+            (values = (point = pos, shade = shade) :: tail.values, seed = tail.seed)
+        end in
+        let ring = around(ridges.values)(index = 0, seed = r.seed) in
+        let tail = rows(index = r.index + 1, axis = along, prev = p, rest = rest, seed = ring.seed) in
+        (rows = ring.values :: tail.rows, seed = tail.seed, last = tail.last)
+    end in
+    rows(index = 0, axis = Vec.east, prev = case line.points | p :: _ => p | [] => Vec.up end,
+      rest = line.points, seed = ridges.seed)
+} in
+module Leaves = {
+  # Each row crosses both edges and the two sides of the central vein. #
+  let sheet = fun (length : Float, hue : Float) -> fun strip : Strip -> fun heading : Point ->
+    let a = Random.next(strip.seed) in let b = Random.next(a) in let c = Random.next(b) in
+    let blade = Vec.unit(Vec.add(heading, Vec.scale(Vec.up, Random.value(a) -. 0.65))) in
+    let axis = Vec.unit(Vec.cross(blade, Vec.up)) in
+    let turn = (Random.value(b) -. 0.5) *. 2.6 in
+    let side = Vec.add(Vec.scale(axis, cos(turn)), Vec.scale(Vec.cross(blade, axis), sin(turn))) in
+    let normal = Vec.cross(side, blade) in
+    let row : Int -> [[Vertex]] = fun i -> if i > 8 then [] else
+      let t = float_of_int(i) /. 8. in
+      let width = length *. 0.29 *. sin(pi *. t) **. 0.8 in
+      let mid = Vec.add(Vec.add(strip.last, Vec.scale(blade, length *. t)),
+        Vec.scale(Vec.up, length *. (0.23 *. t -. 0.43 *. t *. t))) in
+      let vertex = fun offset : Float ->
+        let edge = abs_float(offset) ==. 1. in
+        let p = Vec.add(mid, Vec.scale(side, width *. offset)) in
+        (point = if edge then Vec.add(p, Vec.scale(normal, width *. 0.32)) else p,
+          shade = if edge then 0.62 +. t *. 0.55 else 1.65) in
+      [vertex(0. -. 1.), vertex(0. -. 0.032), vertex(0.032), vertex(1.)] :: row(i + 1)
+    in ((paint = HSL(hue = hue, saturation = 0.55, lightness = 0.105 +. Random.value(c) *. 0.135),
+      wrap = false, rows = row(0)) : Grid)
+} in
+module Geometry = {
+  let mesh = fun input : MeshRequest ->
+    let s = input.stroke in
+    let line : Line = case s.path
+      | Stem(range) => (points = Paths.stem(range.first)(range.last), heading = Vec.up, seed = Tree.seed)
+      | Curve(b) => Paths.grow(input)(b)
+    end in
+    let bark = Bark.sweep(s)(line) in
+    let cap = case s.ending
+      | Blade(leaf) => [Leaves.sheet(float_of_int(leaf.length) /. 1000.,
+          float_of_int(leaf.hue) /. 360.)(bark)(line.heading)]
+      | Bare => []
+    end in
+    let next = case s.path
+      | Stem(range) => if range.first == 0 then Random.skip(input.seed, 469) else input.seed
+      | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(bark.seed, 3) end
+    end in
+    ((points = line.points, surface = (paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
+      cap = cap, seed = next) : MeshReply)
+} in
 # The browser supplies visible neighbors. A fan can hold any kind of ID. #
 type Fan(a) = + Fan((id = a, edge = Bool, children = [Fan(a)])) in
 type Region = (parent = String, x = Float, y = Float, left = Float, width = Float,
@@ -181,10 +347,10 @@ test FocusMap.depth_label(0) == "0" end;
 # The graphics host calls this function on mount and on each interaction. #
 type Hit = (span = Float, upper = Float, lower = Float) in
 type SurfaceEvent = + Arrange(Neighbors) + Ease(Float) + DepthLabel(Int) + Pick(Hit)
-  + Build + Appearance + Navigate((left = Bool, right = Bool, count = Int)) in
+  + Build + Tessellate(MeshRequest) + Appearance + Navigate((left = Bool, right = Bool, count = Int)) in
 type AppearanceSettings = (duration = Int, cursor = String, path = String, hover = String) in
 type SurfaceReply = + Positions([Glyph]) + Fraction(Float) + Caption(String)
-  + Drawing(String) + Palette(AppearanceSettings) + Index(Int) in
+  + Drawing(Scene) + Mesh(MeshReply) + Palette(AppearanceSettings) + Index(Int) in
 module Graphics = {
   let choose = fun (left = left, right = right, count = count) ->
     if left then 0 else if right then count - 1 else (count - 1) / 2;
@@ -192,6 +358,7 @@ module Graphics = {
     let answer : SurfaceReply = case event
       # Start here. Build draws the trunk and calls whorl, which calls fork. #
       | Build => Drawing(Tree.build(()))
+      | Tessellate(input) => Mesh(Geometry.mesh(input))
       | Appearance => Palette(duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
       | Arrange(g) => Positions(FocusMap.layout(g))
       | Ease(t) => Fraction(FocusMap.ease(t))

@@ -59,7 +59,7 @@ export function mount(root) {
     if (object.surface) {
       // Reuse the blade's triangles at their original world coordinates.
       const {start, count} = object.surface;
-      const source = drawing.foliage;
+      const source = drawing.caps;
       const positions = source.getAttribute("position");
       const vertices = [];
       for (let i = start; i < start + count; ++i) {
@@ -95,7 +95,7 @@ export function mount(root) {
   });
   function focusOn(id, up, down) {
     if (!drawing) return;
-    const focus = drawing.graph.get(id) ?? drawing.graph.get("base");
+    const focus = drawing.graph.get(id) ?? drawing.origin;
     const level = n => Number.isInteger(n) ? Math.max(1, Math.min(4, n)) : 2;
     const extent = [level(up), level(down)];
     if (selected === focus && levels === extent.join()) return;
@@ -133,9 +133,8 @@ export function mount(root) {
     }
   }
   function redraw(source) {
-    if (!source || source === drawing?.source) return;
     try {
-      const { graph, wood, foliage, leaves, tips, camera: pose, ring: radius } = geometry(source);
+      const {graph, origin, connections, caps, camera:pose, ring:radius} = geometry(source, request);
       if (!drawing || pose.some((v, i) => v !== drawing.pose[i])) {
         camera.position.set(...pose.slice(0, 3));
         controls.target.set(0, pose[3], 0);
@@ -143,18 +142,18 @@ export function mount(root) {
         controls.saveState();
       }
       clearDrawing();
-      drawing = { graph, source, pose, foliage, meshes: [new Mesh(wood, material), new Mesh(foliage, material)] };
+      drawing = { graph, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
       scene.add(...drawing.meshes);
       ring.scale.setScalar(radius);
-      label.textContent = leaves + " leaves · " + tips + " root tips";
-    } catch {
+      label.textContent = source.label;
+      hint.textContent = source.guide;
+    } catch (error) {
+      console.error(error);
       label.textContent = "Invalid scene";
-      if (drawing) drawing.source = null;
     }
   }
   const hint = document.createElement("span");
   hint.style.cssText = label.style.cssText + ";left:auto;right:calc(50% + 16px)";
-  hint.textContent = "Click to pick · Drag to orbit";
   root.append(hint);
   root.append(label);
 
