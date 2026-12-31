@@ -135,7 +135,7 @@ def instrument(hunks, seed):
     targets = []
     for path, ranges in hunks.items():
         spans = ";".join(f"({n},{n + size - 1})" for n, size in ranges)
-        targets.append(f"({json.dumps(path)}, [{spans}])")
+        targets.append(f"({json.dumps(path, ensure_ascii=False)}, [{spans}])")
     mapper = ppx / "mutaml_ppx.ml"
     text = operators(mapper.read_text())
     text = replace(text, "module Options =", "let targets = [" + ";".join(targets)
@@ -145,7 +145,7 @@ def instrument(hunks, seed):
     # An absolute output prefix also keys the PPX binary on this fresh clone.
     # Otherwise a cache hit could restore a .pp file without its .muts side effect.
     text = replace(text, 'Filename.(remove_extension input_name) ^ ".muts"',
-                   f'Filename.concat {json.dumps(str(Path.cwd()))} (input_name ^ ".muts")')
+                   f'Filename.concat {json.dumps(str(Path.cwd()), ensure_ascii=False)} (input_name ^ ".muts")')
     mapper.write_text(text)
     entry = ppx / "entry.ml"
     gate = replace(entry.read_text(), "let impl_mapper ctx ast =",
@@ -345,13 +345,22 @@ def coverage(pool):
     return cases
 
 
+def check_plan(indices, rows, name):
+    # --bail stops at the failing case. Every preceding case must have passed.
+    failed = rows and rows[-1][0] == "fail"
+    expected = indices[:len(rows)] if failed else indices
+    actual = tuple(int(row[1]) for row in rows)
+    passed = rows[:-1] if failed else rows
+    if actual != tuple(expected) or any(row[0] != "ok" for row in passed):
+        raise ValueError(f"{name} did not run the planned cases in order")
+
+
 def control(item):
     indices, name = item
     plan = name + ".plan"
     Path(plan).write_text("".join(f"{i}\n" for i in indices))
     _, rows, seconds = invoke(name, plan=plan)
-    if tuple(int(r[1]) for r in rows if r[0] == "ok") != indices:
-        raise ValueError(f"filtered control did not run the planned cases in order: {name}")
+    check_plan(indices, rows, name)
     return plan, seconds
 
 
@@ -377,13 +386,13 @@ def exercise(edits):
             plan, seconds = controls[tuple(edit["cases"])]
             status, rows, elapsed = invoke(f"edit{index}", plan=plan, mutant=edit["id"],
                                            timeout=10 * seconds)
-            if status == "unnoticed" and [int(r[1]) for r in rows if r[0] == "ok"] != edit["cases"]:
-                raise ValueError(f"changed case selection for {edit['id']}")
+            if status in ("noticed", "unnoticed"):
+                check_plan(edit["cases"], rows, edit["id"])
             edit.update(status=status, control_seconds=seconds, wall_seconds=elapsed)
             if status == "noticed":
                 edit["failed_case"] = int(rows[-1][1])
             if status == "startup":
-                edit.update(status="noticed", startup_exception=rows[0][0])
+                edit["startup_exception"] = rows[0][0]
             print(edit["id"], status, file=sys.stderr, flush=True)
 
         list(pool.map(attempt, enumerate(edits)))
@@ -413,23 +422,24 @@ def review(args, clone):
 
 def summarize(report):
     statuses = [edit["status"] for edit in report["edits"]]
-    counts = {key: statuses.count(key) for key in ("noticed", "hung", "unnoticed", "not_reached")}
+    counts = {key: statuses.count(key) for key in
+              ("noticed", "unnoticed", "hung", "startup", "not_reached")}
     counts["tried"] = len(statuses) - counts["not_reached"]
-    counts["noticed"] += counts["hung"]
     counts["left_out"] = report["generated"] - len(statuses)
     report["counts"] = counts
-    print(f"{report['generated']} edits")
-    print("  ".join(f"{k}={v}" for k, v in counts.items()), "(noticed includes hung)")
-    print(f"Wall minutes: {report['wall_minutes']}")
-    print("Unnoticed\nfile:line\tbefore\tafter (OCaml replacement)\tsuites")
-    for edit in report["edits"]:
-        place = f"{edit['file']}:{edit['line']}"
-        if edit["status"] == "unnoticed":
-            print(place, *(" ".join(edit[k].splitlines()) for k in ("before", "after")),
-                  ", ".join(edit["suites"]), sep="\t")
-    for edit in report["edits"]:
-        if edit["status"] == "not_reached":
-            print(f"Not reached: {edit['file']}:{edit['line']} ({edit['id']})")
+    print(f"{report['generated']} edits in {report['wall_minutes']} minutes")
+    print("  ".join(f"{k}={v}" for k, v in counts.items()))
+    for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case reached")]:
+        for edit in report["edits"]:
+            if edit["status"] != status:
+                continue
+            print(f"\n{label}  {edit['file']}:{edit['line']}")
+            for prefix, key in [("-", "before"), ("+", "after")]:
+                print(prefix, " ".join(edit[key].splitlines()))
+            if edit["cases"]:
+                suites = edit["suites"]
+                more = f" and {len(suites) - 3} more suites" if len(suites) > 3 else ""
+                print(f"  {len(edit['cases'])} quick cases in {', '.join(suites[:3])}{more}")
 
 
 def main():
@@ -438,7 +448,7 @@ def main():
     parser.add_argument("--head", required=True)
     parser.add_argument("--only", nargs="+")
     parser.add_argument("--cap", type=int, default=60)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=42, help="edit sampling seed (QCheck stays at 42)")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.cap < 0:

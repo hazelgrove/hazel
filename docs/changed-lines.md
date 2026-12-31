@@ -11,6 +11,10 @@ steve build --cpu 4 --mem 6 -- scripts/changed_lines.py \
 The script fetches Mutaml 0.4 and its dependencies with `opam source` in a
 temporary clone. It samples edits inside changed `src/` Reason and OCaml
 implementations, rotating between files and hunks. Use `--only src/path/File.re`
-to narrow the review. Each edit runs against the quick cases that reached it.
-Read survivors as prompts for tests. Unreached edits are separate and can
-include startup code. Slow tests are excluded. Replacements use OCaml syntax.
+to narrow the review. Each edit runs against the passing quick
+cases that reached it, after those cases pass again without the edit.
+
+Read survivors as prompts for tests. The report separates untried edits
+(including startup-only code), startup failures and timeouts (10× control
+time). Slow tests are excluded. Replacements use OCaml syntax. The JSON
+includes the full list of covering suites and case numbers.

@@ -1,5 +1,6 @@
 """Run with python3 scripts/test_changed_lines.py. No Hazel build needed."""
 
+import io
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -48,6 +49,25 @@ rename to src/New.re
             path.return_value.read_text.return_value = ""
             with self.assertRaisesRegex(RuntimeError, "never activated"):
                 review.invoke("edit", mutant="m", timeout=1)
+
+    # A failure may end a replay early, but only at the next scheduled case.
+    def test_failure_preserves_case_order(self):
+        plan = (7, 2, 4)
+        review.check_plan(plan, [("ok", "7"), ("fail", "2")], "correct")
+        for rows in [[("ok", "7")], [("fail", "2")], [("skip", "7"), ("fail", "2")]]:
+            with self.assertRaises(ValueError):
+                review.check_plan(plan, rows, "incomplete")
+
+    # Only a failing quick case earns a catch, even if other edits stop the process.
+    def test_only_quick_failures_count(self):
+        edits = [dict(id=s, status=s, file="f", line=1, cases=[], before="x", after="y")
+                 for s in ("noticed", "startup", "hung", "not_reached")]
+        report = dict(edits=edits, generated=5, wall_minutes=1)
+        with patch("sys.stdout", new_callable=io.StringIO):
+            review.summarize(report)
+        self.assertEqual(report["counts"]["noticed"], 1)
+        self.assertEqual(report["counts"]["left_out"], 1)
+        self.assertEqual(report["counts"]["tried"], 3)
 
 
 if __name__ == "__main__":
