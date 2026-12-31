@@ -302,6 +302,46 @@ let formatted_selection =
     },
   );
 
+/* With the cap on, undo visits the last 250 pre-edit states in reverse. */
+let capped_history =
+  Alcotest.test_case(
+    "Only the oldest edit falls off a full undo stack",
+    `Quick,
+    TestStore.with_clean_store(() => {
+      open Test_Undo;
+      let page = apply(mk_model(), Globals(Set(CapUndoStack)));
+      Alcotest.(check(bool))(
+        "cap enabled",
+        true,
+        page.current.globals.settings.cap_undo_stack,
+      );
+      let rec fill = (n, page, past) =>
+        if (n == 0) {
+          (page, past);
+        } else {
+          let frame = {
+            ...List.hd_exn(call_stack),
+            id: Haz3lcore.Id.mk(),
+          };
+          let next = apply(page, focus_action(TogglePin([frame])));
+          fill(n - 1, next, [page, ...past]);
+        };
+      let (full, past) = fill(251, page, []);
+      Alcotest.(check(int))("undo depth", 250, undo_len(full));
+      let oldest =
+        List.fold(
+          List.take(past, 250),
+          ~init=full,
+          ~f=(m, saved) => {
+            let restored = apply(m, undo);
+            expect("capped undo", saved, restored);
+            restored;
+          },
+        );
+      Alcotest.(check(int))("no older entry", 0, undo_len(oldest));
+    }),
+  );
+
 let tests = (
   "History Law",
   [
@@ -314,5 +354,5 @@ let tests = (
          "Undo and redo restore every editor state",
        ),
   ]
-  @ [formatted_selection],
+  @ [formatted_selection, capped_history],
 );
