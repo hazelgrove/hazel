@@ -316,9 +316,10 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
   };
 };
 
-/* Does the pattern name a field the type leaves open, including inside
-   nested tuples? A written label hole (?=1, b=2) must stay on the value. */
-let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
+/* Does the pattern require a tuple size or a field name that the
+   type leaves open? A written label hole (?=1, b=2) must stay on
+   the value. */
+let rec needs_tuple_cast = (ctx, p: Pat.t, ty: Typ.t): bool => {
   let named = entry => Option.is_some(TupleEntry.known_label_name(entry));
   let bare = Pat.unannotated(p);
   let source =
@@ -329,40 +330,35 @@ let rec names_open_field = (ctx, p: Pat.t, ty: Typ.t): bool => {
     };
   switch (bare.term) {
   | Tuple(ps) =>
-    let has_labeled =
-      Option.is_some(LabeledTupleStaticsHelpers.labeled_pattern(bare));
     switch (Typ.tuple_type(MatchedTyp.head(ctx, source))) {
     | Entries(ts) when List.length(ts) == List.length(ps) =>
+      let has_labeled =
+        Option.is_some(LabeledTupleStaticsHelpers.labeled_pattern(bare));
       List.exists2_exn(ps, ts, ~f=(p_entry, t_entry) =>
         has_labeled
         && Poly.equal(Typ.label_claim(t_entry), Open)
         && named(p_entry)
-        || names_open_field(
+        || needs_tuple_cast(
              ctx,
              TupleEntry.value(p_entry),
              TupleEntry.value(t_entry),
            )
-      )
-    | MayBeTuple =>
-      has_labeled
-      && List.exists(ps, ~f=named)
-      || List.exists(ps, ~f=p_entry =>
-           names_open_field(ctx, TupleEntry.value(p_entry), source)
-         )
+      );
+    | MayBeTuple => true
     | Entries(_)
     | NoTuple => false
-    };
+    }
   /* Only tuple patterns carry field labels. */
   | _ => false
   };
 };
 
-/* Check a label demand at the boundary where the definition meets the
+/* Check a tuple demand at the boundary where the definition meets the
    pattern. In (a=x,y):? the tuple under the ? supplies the labels. In
    (p:T):? it is T that comes next. Using p's labels instead could reorder
    the value before T has seen it. */
-let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) =>
-  if (names_open_field(ctx, p, def_ty)) {
+let cast_for_let_tuple = (ctx, p, pat_ty, d, def_ty, m) =>
+  if (needs_tuple_cast(ctx, p, def_ty)) {
     let p = Pat.strip_wrappers(p);
     let (inner, source) =
       switch (p.term) {
@@ -2085,7 +2081,7 @@ and uexp_to_info_map_core =
         (fixf, whole, m);
       };
     let (def_elab, m) =
-      cast_for_let_labels(ctx, p_elab, p_ana.ty, value, value_ty, m);
+      cast_for_let_tuple(ctx, p_elab, p_ana.ty, value, value_ty, m);
     let (targets, m) =
       FunctionSugar.add_binder_infos(
         ~probe_ids,
