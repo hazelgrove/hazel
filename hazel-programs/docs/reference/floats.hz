@@ -21,8 +21,7 @@ test ^^probe(sum ==. 0.3) == false end;
 # Choose a tolerance appropriate for your calculation. #
 test abs_float(sum -. 0.3) <. 0.000001 end;
 let tiny = 1. /. 10000000. in
-test ^^probe(tiny) >. 0. end;
-test string_of_float(tiny) == "0.0000001" end;
+test string_of_float(^^probe(tiny)) == "0.0000001" end;
 
 # Division and remainder #
 
@@ -76,9 +75,9 @@ test (float_min(nan, 1.), float_max(1., nan)) == (nan, nan) end;
 test float_clamp(5., 0., 1.) == 1. end;
 test is_nan(float_clamp(nan, 0., 1.)) end;
 # A lower bound of positive zero and an upper bound of negative zero #
-# give different signs. Use == to check which zero you got. #
-test ^^probe(float_clamp(-0., 0., 1.)) == 0. end;
-test ^^probe(float_clamp(0., -1., -0.)) == -0. end;
+# give different signs. Probe the text to see each sign. #
+test ^^probe(string_of_float(float_clamp(-0., 0., 1.))) == "0.0" end;
+test ^^probe(string_of_float(float_clamp(0., -1., -0.))) == "-0.0" end;
 
 # Converting between Int and Float #
 
