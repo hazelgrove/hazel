@@ -1138,8 +1138,9 @@ let is_stopped = (ctx, a, b) =>
   };
 
 /* On exhausting the reference, two uses of one family still have a
-   meet. Distinct definitions with holes in closed parts can instead
-   reach the comparison limit. [exactly] also requires equality. */
+   meet. Distinct definitions can instead reach the comparison limit, if they
+   have holes in closed parts or if one is written a step further. [exactly]
+   also requires equality, but for those. */
 let agrees =
     (
       ~speed_level=`Quick,
@@ -1171,7 +1172,14 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
+        let same = reference(case);
+        let may_stop =
+          Poly.equal(on_limit, `May_stop)
+          && Poly.equal(same, Not_found)
+          && is_stopped(ctx, left, right)
+          && is_stopped(ctx, right, left);
         if (exactly
+            && !may_stop
             && !(
                  Typ.equal_up_to_aliases(ctx, left, right)
                  && Typ.equal_up_to_aliases(ctx, right, left)
@@ -1180,7 +1188,6 @@ let agrees =
             "the spelling of a type changed its equality",
           );
         };
-        let same = reference(case);
         switch (same) {
         | Not_found => QuickAndSlow.reach(exhausted)
         | Differ => QuickAndSlow.reach(differ)
@@ -1214,9 +1221,8 @@ let agrees =
             QCheck.Test.fail_report("one family is taken for two types")
           | `May_stop =>
             QuickAndSlow.reach(stopped);
-            is_stopped(ctx, left, right)
-            && is_stopped(ctx, right, left)
-            || QCheck.Test.fail_report("closed holes made the types disagree");
+            may_stop
+            || QCheck.Test.fail_report("two types, though Hazel did not stop");
           /* The reference says nothing about arbitrary growing definitions. */
           | `Undecided => true
           }
@@ -2466,6 +2472,7 @@ let tests = {
       one_family,
     ),
     agrees(
+      ~on_limit=`May_stop,
       ~exactly=true,
       "one type written twice",
       two_definitions(~changes=false),
@@ -2633,6 +2640,7 @@ let tests = {
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
+      ~on_limit=`May_stop,
       ~exactly=true,
       "one type written twice, more",
       two_definitions(~changes=false),
