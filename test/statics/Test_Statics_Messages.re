@@ -90,6 +90,16 @@ let is_drawn = ({ map, editor, _ }, info) =>
       )
   };
 
+/* --- And a property of a term with warnings --- */
+
+/* It does not have the same warning twice. */
+let has_no_warning_twice = (_, info) =>
+  !
+    List.contains_dup(
+      List.map(Info.warnings_of(info), ~f=Warning.show_list_item),
+      ~compare=String.compare,
+    );
+
 /* --- Exceptions: faults that dev has, too --- */
 
 type fault = {
@@ -173,7 +183,10 @@ let of_an_error = [
   property("is said once", is_said_once, ~but=type_in_parentheses),
   property("is drawn", is_drawn, ~but=completed),
 ];
-let of_a_warning = [property("is in the program", is_in_the_program)];
+let of_a_warning = [
+  property("is in the program", is_in_the_program),
+  property("has no warning twice", has_no_warning_twice),
+];
 
 let has = (checked, info, { says, holds, but }) =>
   holds(checked, info)
