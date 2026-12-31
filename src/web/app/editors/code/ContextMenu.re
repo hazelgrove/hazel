@@ -97,7 +97,7 @@ let probe_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_probe => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_probe => [
       action_item(
         ~shortcut=Shortcuts.manual_probe(),
         if (is_def) {
@@ -133,7 +133,7 @@ let type_annotation_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_type => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_type => [
       action_item(
         ~shortcut=Shortcuts.type_annotation(),
         switch (probe_status) {
@@ -176,7 +176,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
@@ -199,6 +199,8 @@ let introduce_data =
         Action.Introduce,
       ),
     ]
+  /* As in Introduce.introduce: only these holes have an expected type to go
+     by. */
   | _ => []
   };
 

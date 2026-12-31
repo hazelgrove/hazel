@@ -33,6 +33,45 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
+module Event: {
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    | Points
+    | Transfer
+    | OfTarget;
+  type field = (string, source, string);
+  type payload =
+    | Position
+    | Value
+    | Check
+    | Paste
+    | Record(string, list(field));
+
+  let touch_point: list(field);
+  /* The parts of the general event, by their labels. */
+  let parts: list((string, payload));
+  /* The constructor, the browser's event, and what its handler takes. */
+  let named: list((string, string, option(payload)));
+};
+/* The allowed elements and attributes of what a livelit draws. */
+module HTML: {
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+  let elements: list((string, element));
+  let t: Typ.t;
+  let attr: Typ.t;
+};
 module Shortcut: {
   let key_mod_typ: Typ.t;
   let chord_typ: Typ.t;

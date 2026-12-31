@@ -13,7 +13,6 @@ let compare = String.compare;
 let equal = String.equal;
 let concat = (sep, xs) => String.concat(~sep, xs);
 let starts_with = (~prefix, s) => String.is_prefix(s, ~prefix);
-let split_on_char = (on, s) => String.split(s, ~on);
 let sort_uniq = xs => List.dedup_and_sort(xs, ~compare);
 let match = StringUtil.match;
 let regexp = StringUtil.regexp;
@@ -47,38 +46,40 @@ let comment_regexp = regexp("^#[^#]*#$");
 /* JS regex `$` also matches before a final newline. Do not absorb the
    newline typed AFTER a closed comment into that comment. */
 let is_comment = t =>
-  String.is_suffix(~suffix="#", t)
-  && match(comment_regexp, t)
-  || String.equal(t, "#");
+  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
 let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
 /* STRINGS: special-case syntax */
 
-/* is_string: last clause is a somewhat hacky way of making sure
-   there are at most two quotes, in order to prevent merges */
-let string_regexp = regexp("^\"[^\n]*\"$"); /* Multiline strings not supported */
-let is_string = t =>
-  match(string_regexp, t) && List.length(split_on_char('"', t)) < 4;
+/* A text up to the next of its delimiters, over line breaks too: Enter in a
+   string makes a text box and not such a line break, but a program that is
+   loaded or pasted can have one, and stays as it is. A backslash is a character
+   like any other. */
+let is_delimited_by = (delim: char, t: t): bool =>
+  String.length(t) >= 2
+  && Char.equal(t.[0], delim)
+  && Char.equal(t.[String.length(t) - 1], delim)
+  && String.count(t, ~f=Char.equal(delim)) == 2;
+let is_string = is_delimited_by('"');
 let string_delim = "\"";
 let empty_string = append(string_delim, string_delim);
 let is_string_delim = y => String.equal(string_delim, y);
-/* Byte-based, which is exactly right here: every delimiter we quote with is
-   a one-byte ASCII character, so the bytes stripped are the delimiters
-   whatever the quoted content is. */
+/* The first and last delimiter of a non-empty quoted token or comment. Each is
+   one ASCII byte, so cut by bytes: a combining mark that follows one shares its
+   grapheme, but is part of the content. */
+let delims = (s: t): (t, t) => (
+  String.sub(s, ~pos=0, ~len=1),
+  String.sub(s, ~pos=String.length(s) - 1, ~len=1),
+);
 let strip_quotes = (~quote="\"", s) =>
   if (String.length(s) < 2) {
     s;
-  } else if (!String.equal(String.sub(s, ~pos=0, ~len=1), quote)
-             || !
-                  String.equal(
-                    String.sub(s, ~pos=String.length(s) - 1, ~len=1),
-                    quote,
-                  )) {
-    s;
   } else {
-    String.sub(s, ~pos=1, ~len=String.length(s) - 2);
+    let (opening, closing) = delims(s);
+    String.equal(opening, quote) && String.equal(closing, quote)
+      ? String.sub(s, ~pos=1, ~len=String.length(s) - 2) : s;
   };
 
 let string_quote = s => "\"" ++ s ++ "\"";
@@ -101,8 +102,7 @@ let bounding_box = (t: t): Point.t => {
   Point.mk(~row, ~col);
 };
 
-let quoted_label_regexp = regexp("^`[^`\n]*`$");
-let is_quoted_label = t => match(quoted_label_regexp, t);
+let is_quoted_label = is_delimited_by('`');
 let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
@@ -115,8 +115,19 @@ let closing_stringlit_or_comment = (char, t: t): bool =>
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
+/* Asked of every token when code is read again, and nearly none is one: the
+   first character settles it. */
 let is_string_or_comment = t =>
-  is_string(t) || is_comment(t) || is_quoted_label(t);
+  !String.is_empty(t)
+  && (
+    switch (t.[0]) {
+    | '"' => is_string(t)
+    | '#' => is_comment(t)
+    | '`' => is_quoted_label(t)
+    /* Each of the three begins with its delimiter. */
+    | _ => false
+    }
+  );
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
@@ -183,17 +194,14 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
-   its comment opened on, so it keeps its place relative to the `#`. Scan
+   its comment opened on, so it keeps its place relative to the `#`, and one of
+   a string or a quoted label loses nothing. Scan
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
-  let s =
-    s
-    |> StringUtil.replace(regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
-  let escaped = ref(false);
   let line_start = ref(true);
   /* columns dropped from the current line, and from the line the open
      comment started on */
@@ -206,10 +214,6 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          if (!Option.equal(Char.equal, quote^, Some('#'))) {
-            quote := None;
-          };
-          escaped := false;
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (
@@ -224,16 +228,8 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := false;
           switch (quote^) {
-          | Some('#') =>
-            if (Char.equal(c, '#')) {
-              quote := None;
-            }
           | Some(q) =>
-            if (escaped^) {
-              escaped := false;
-            } else if (Char.equal(c, '\\')) {
-              escaped := true;
-            } else if (Char.equal(c, q)) {
+            if (Char.equal(c, q)) {
               quote := None;
             }
           | None =>
@@ -304,6 +300,7 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     | Exp
     | Mod
     | Sig
+    | Hyp
     | MPat
     | Label
     | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
@@ -357,51 +354,50 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A mark that joins the character before it, also a space, as a combining
+ * accent does. So it begins no token: after a space the text would be another.
+ * Within a name it is a character like any other. */
+let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\u0EB3])|};
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
-      "^([^"
+      "^"
+      ++ begins_token
+      ++ "([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
   );
 
+/* Operator-shaped. Molding takes any such run for an operator, known or not;
+ * which runs are one token when typed is Form.is_potential_token. */
 let is_potential_operator =
   /* Multiline operators not supported */
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ "]+$"));
+
+/* When typed, the delimiter closes its form before the rest of the
+   operator is entered, as with `>=.` inside a type application. */
+let operator_extends = (~delimiter, token) =>
+  String.length(delimiter) < String.length(token)
+  && String.is_prefix(token, ~prefix=delimiter)
+  && is_potential_operator(token);
 
 /* `^` leads the livelit and projector-invocation prefixes, so a token
  * starting with it wants the same spacing an operator gets. */
 let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
-let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
-    /* This case is necessary due to the ambiguity between operators
-     * beginning with `>` and `>` as closing delimiter for type ap;.
-     * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
-    String.equal(t, ">")
-    || String.equal(t, ">=")
-    || String.equal(t, ">.")
-    || String.equal(t, ">=.");
-  } else {
-    String.equal(t, "()")
-    || String.equal(t, "[]")
-    || String.equal(t, "{}")
-    || String.equal(t, "¿")  /* implicit-hole marker; see Haz3lcore.MarkerParse */
-    || String.equal(t, "⧖")  /* operator-hole marker; see concave_hole_marker */
-    || is_potential_operand(t)
-    || is_potential_operator(t)
-    || is_string(t)
-    || is_comment(t)
-    || is_quoted_label(t);
-  };
+/* Whether a string can be one token is decided by Form.is_potential_token,
+ * since where a run of operator characters splits depends on the forms. */
 
 let int_regexp = regexp("^-?\\d+[0-9_]*$");
 let is_float = match(regexp("^-?[0-9]*\\.?[0-9]*((e|E)-?[0-9]*)?$"));
@@ -434,7 +430,8 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
  * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
-let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
+let name_start_class =
+  begins_token ++ "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
@@ -494,6 +491,7 @@ let label_breaking_words = [
   "case",
   "debug",
   "else",
+  "end",
   "eval",
   "fix",
   "forall",
@@ -513,8 +511,6 @@ let label_breaking_words = [
   "of_prop",
   "pause",
   "poly",
-  "proof_object",
-  "proof_of",
   "rec",
   "test",
   "then",
@@ -574,6 +570,9 @@ let bracket_pairs: list((t, t, list(t))) = [
 let is_opening_bracket = (t: t): bool =>
   List.exists(~f=((op, _, _)) => equal(op, t), bracket_pairs);
 
+let is_closing_bracket = (t: t): bool =>
+  List.exists(~f=((_, cl, _)) => equal(cl, t), bracket_pairs);
+
 let label_of_opening_bracket = (t: t): option(list(t)) =>
   List.find(~f=((op, _, _)) => equal(op, t), bracket_pairs)
   |> Option.map(~f=((_, _, lbl)) => lbl);
@@ -613,7 +612,7 @@ let is_implicit_hole_marker = t => String.equal(t, implicit_hole_marker);
  * OPERATOR hole (`1 <grout> 2`) that no operand marker can spell --
  * printing both shapes as `¿` made persisted text ambiguous AND
  * unparseable by the fast path (`1 ¿ 2` lexes as three operands),
- * dropping every reload of such a document into the quadratic
+ * dropping every reload of such a document into the slower
  * recovering parser. Same atomic-token character requirements as the
  * ¿ marker above. */
 let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */
@@ -681,62 +680,3 @@ let mk_projector_invoke = (kind: ProjectorKind.t): string =>
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";
 let probe_end = "⟧";
-
-/* Whether ExpToSegment's auto-formatting puts a space between adjacent
-   tokens `s1` and `s2`; `left_sort` is the sort of the form `s1` opens.
-   Shared with Abbreviate, which charges exactly these spaces. */
-let should_add_space =
-    (~left_sort: Sort.t=Sort.Exp, s1: string, s2: string): bool =>
-  switch () {
-  | _ when String.is_suffix(s1, ~suffix="(") => false
-  | _ when String.is_suffix(s1, ~suffix="[") => false
-  | _ when String.is_prefix(s2, ~prefix=")") => false
-  | _ when String.is_prefix(s2, ~prefix="]") => false
-  | _ when String.is_prefix(s2, ~prefix=",") => false
-  | _ when String.is_prefix(s2, ~prefix=";") => false
-  | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
-    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
-  | _ when String.is_suffix(s1, ~suffix=" ") => false
-  | _ when String.is_prefix(s2, ~prefix=" ") => false
-  | _ when String.is_suffix(s1, ~suffix="\n") => false
-  | _ when String.is_prefix(s2, ~prefix="\n") => false
-  | _
-      when
-        String.is_suffix(s1, ~suffix="PROJECTOR")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        String.is_suffix(s1, ~suffix=")")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        is_potential_operand(s1)
-        && !is_keyword_for_sort(left_sort, s1)
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
-  | _
-      when
-        String.equal(s1, ".")
-        && (is_quoted_label(s2) || is_var(s2) || is_ctr(s2)) =>
-    false
-  | _
-      when
-        String.equal(s2, ".")
-        && (
-          is_quoted_label(s1)
-          || is_var(s1)
-          || is_ctr(s1)
-          || String.is_suffix(s1, ~suffix=")")
-        ) =>
-    false
-  /* A space is the default for any other pair, since gluing two tokens can
-     change how they lex. */
-  | _ => true
-  };

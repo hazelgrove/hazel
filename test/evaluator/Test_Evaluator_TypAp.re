@@ -2,6 +2,17 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* As in Test_Evaluator_Prelude, but read at once: the programs here are long. */
+let parse_exp = AtOnce.exp;
+let parse_and_evaluate = src => evaluate(elaborate(parse_exp(src)));
+let parse_and_evaluate_test = (~ignore_constructor_types=?, expected, actual) =>
+  evaluation_test(
+    ~ignore_constructor_types?,
+    expected ++ " == " ++ actual,
+    parse_exp(expected),
+    elaborate(parse_exp(actual)),
+  );
+
 /* Verify that a parameterized constructor applied at the expected type
    evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
    i.e. the polymorphic constructor's implicit TypAp wrapper is fully
@@ -9,7 +20,7 @@ open Test_Evaluator_Prelude;
    ascription (no stuck `TypAp` wrapping, no free-constructor errors
    when the result is re-analyzed). */
 let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => {
-  let exp = Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+  let exp = AtOnce.exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
   let evaluated =
@@ -45,24 +56,6 @@ let steps_to = (expected: string, program: string) =>
     check(dhexp_typ, program, parse_exp(expected), result)
   | StepLimitExceeded => fail("step limit exceeded: " ++ program)
   };
-
-/* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
-  Haz3lcore.ExpToSegment.(
-    exp_to_segment(
-      ~settings={
-        ...
-          Settings.of_core(
-            ~inline=true,
-            ~fold_fn_bodies=`NoFold,
-            Language.CoreSettings.off,
-          ),
-        show_ascriptions: true,
-      },
-      exp,
-    )
-  )
-  |> EditingPrelude.print_seg;
 
 /* The test results of a documentation slide, evaluated as the editor
    runs it. */
@@ -117,6 +110,26 @@ let tests = (
     )
   )
   @ [
+    test_case(
+      "a type-only hole keeps its inner binder through alias expansion",
+      `Quick,
+      () => {
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        /* Ignore the extra grouping the printer can put around a hole. */
+        let compact =
+          String.filter(~f=c =>
+            !Char.is_whitespace(c) && !String.mem("()", c)
+          );
+        check(
+          string,
+          "the a in a Int refers to the inner binder in both ascriptions",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */
@@ -485,8 +498,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
   + Nil
   + Cons(a, List((Int, a))) in
 let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -533,8 +545,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
       () => {
         let src = {|type List(a) = + Nil + Cons(a, List(a)) in
 let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -558,7 +569,6 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
       },
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
-    /* The binder is numbered by statics since `y` is in scope (Typ.unshadow). */
     test_case(
       "typfun binder shadows a type alias, so the body keeps `y` (#1717)",
       `Quick,
@@ -567,16 +577,58 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         "type y = Int in typfun y -> (? : y)",
         Language.IdTagged.FreshGrammar.(
           Exp.typ_fun(
-            Language.TPat.rename(TyVar_Util.renamed("y", 1), TPat.var("y")),
-            Exp.asc(
-              Exp.empty_hole(),
-              Language.Typ.temp(Var(TyVar_Util.renamed("y", 1))),
-            ),
+            TPat.var("y"),
+            Exp.asc(Exp.empty_hole(), Typ.var("y")),
             None,
           )
         ),
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
+    ),
+    test_case(
+      "A poly binder named like an outer alias does not capture a path in its body",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "4",
+        {|type T = Int in
+module y = { type U = T } in
+let f : poly T -> (y.U) -> Int = typfun T -> fun x -> x + 1 in
+f@<Bool>(3)|},
+      )
+    ),
+    /* Built by hand: the parser does not put an annotation inside a broken
+       pattern. */
+    test_case(
+      "A type application reaches a broken binder's written annotation",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let body = ty => {
+          let annotated =
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), ty))]),
+            );
+          Exp.let_(
+            Pat.multi_hole([Language.Grammar.Pat(annotated)]),
+            Exp.int(2),
+            Exp.int(1),
+          );
+        };
+        /* Observe substitution before the next step discards the let. */
+        let applied =
+          Exp.typ_ap(
+            Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+            Typ.int(),
+          );
+        check(
+          dhexp_typ,
+          "the annotation is specialized",
+          elaborate(body(Typ.int())),
+          Option.value_exn(single_step(elaborate(applied))),
+        );
+      },
     ),
     /* The closure records its parameter's type with the alias resolved
        (StaticsBase.embedded_typ), so no other `T` is left in the result. */
@@ -587,6 +639,7 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         let print = exp =>
           Haz3lcore.ExpToSegment.(
             exp_to_segment(
+              ~ctx=in_scope_everywhere,
               ~settings=
                 Settings.of_core(~inline=true, Language.CoreSettings.off),
               exp,
@@ -639,37 +692,47 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings,
+             )
           |> EditingPrelude.print_seg,
+        );
+        let src = "type F(b) = poly a -> (b, (a, a Int)) in let g = typfun a -> fun (x : F(a)) -> x in g";
+        let compact = String.filter(~f=c => !Char.equal(c, ' '));
+        check(
+          string,
+          "the a in `a Int` still refers to the inner binder",
+          compact(
+            "typfun a -> fun (x:(poly a1 -> (a, (a1, a1 Int)))):(poly a1 -> (a, (a1, a1 Int))) -> x",
+          ),
+          compact(printed_with_ascriptions(parse_and_evaluate(src))),
         );
       },
     ),
-    /* Both aliases are bound outside the result, so each prints as written.
-       Printed apart by number, the second `T`, Bool, was `T1`: the name of
-       the String alias. That the two print alike is
-       https://github.com/hazelgrove/hazel/issues/2971 */
+    /* Both aliases are bound outside the result, which names each by its
+       definition: printed by name, both would read `T` (#2971), and printed
+       apart by number, the second `T`, Bool, was `T1`, the name of the
+       String alias. */
     test_case(
-      "a result prints a type bound outside it as written, not as another name the program binds",
+      "a result names each alias bound outside it by its definition",
       `Quick,
-      () => {
-        let printed =
-          printed_with_ascriptions(
-            parse_and_evaluate(
-              {|type T1 = String in
+      () =>
+      check(
+        string,
+        "printed",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T1 = String in
 type T = Int in
 let f = fun (x : T) -> x in
 type T = Bool in
 let g = fun (y : T) -> y in
 (f, g)|},
-            ),
-          );
-        check(
-          bool,
-          printed,
-          false,
-          String.is_substring(printed, ~substring="T1"),
-        );
-      },
+          ),
+        ),
+      )
     ),
     /* A constructor has the type it is cast to from there on. */
     test_case("a constructor cast to a more precise type", `Quick, () =>
@@ -747,6 +810,65 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* A constructor is no tuple, so it is the entry of a tuple of one, at type
+       arguments too. */
+    test_case("a constructor where one label is expected", `Quick, () =>
+      List.iter(
+        [
+          ("let x : (l=Option(Int)) = None@<Int> in x", "(l=None)"),
+          ("let x : (l=Option(Int)) = Some@<Int>(3) in x", "(l=Some(3))"),
+          (
+            "module M = { type T(a) = + K(a) + J } in let x : (l=M.T(Int)) = J in x",
+            "(l=J)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    test_case("`_=` in a tuple of a type with parameters", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a) = (_=a, b=Int) in let x : P(Bool) = (_=true, b=2) in x",
+            "(true, b=2)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> (_=x, _=x) in f@<Int>(3)",
+            "(3, 3)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> Some((_=x, 2)) in f@<Bool>(true)",
+            "Some(true, 2)",
+          ),
+          /* The mark makes it a tuple. */
+          (
+            "let f : poly a -> a -> (_=a) = typfun a -> fun x -> (_=x) in f@<Int>(3)",
+            "(_=3)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     /* By whatever name and type a constructor is called, what it holds is of the
        type it takes. */
     test_case("a constructor called by a name", `Quick, () =>
@@ -814,9 +936,11 @@ let g = fun (y : T) -> y in
           ("type T = + C(Int) in (C : Int -> T)", "C"),
           ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
           ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          /* No value of this `poly` type as it is, so under an implicit
+             `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:(poly a -> Bool -> (None + Some(Int)))",
+            "Some:Int -> Option(Int):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
@@ -832,20 +956,21 @@ let g = fun (y : T) -> y in
             "Cons",
           ),
           /* This one takes no argument, and has no cast of its own. */
-          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
+          ("type T = + N in fun x -> (N : T)", "fun x:? -> (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
           ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
-          /* Nor is one that waits for the rest of its argument, but nothing
-             else says what type it has. */
+          /* Nor is one that waits for the rest of its argument. */
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+          /* Its type is shown if the rest can take a label from it. */
           (
-            "type P = + Pair(Int, Int) in Pair(1, _)",
-            "Pair(1, _):Int -> (+ Pair(Int, Int))",
+            "type P = + Pair(Int, b=Int) in Pair(1, b=_)",
+            "Pair(1, b=_):(b=Int) -> (+ Pair(Int, b=Int))",
           ),
         ],
         ~f=((src, value)) => {
@@ -920,7 +1045,7 @@ let g = fun (y : T) -> y in
         [
           (
             "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
-            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+            "\"1\" : (rec F -> abs a -> a -> F(a))(Int)",
           ),
           (
             "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
@@ -928,7 +1053,7 @@ let g = fun (y : T) -> y in
           ),
           (
             "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
-            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+            "[2 : (rec F -> abs a -> a -> [F(a)])(Int)]",
           ),
         ],
         ~f=((src, value)) => {
@@ -973,6 +1098,10 @@ let g = fun (y : T) -> y in
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
             "(1, 2 : String)",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
+            "typfun b, b1 -> (fun x : ? -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {
@@ -1141,8 +1270,8 @@ let g = fun (y : T) -> y in
           {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
         );
         check_matches_unaliased(
-          "Flip through extended modules",
-          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Foo = Int } in type MyFn = Int -> Int in let x : (M1 ... M2).Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          "Flip through two modules",
+          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Flip = M1.Flip } in type MyFn = Int -> Int in let x : M2.Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
           {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
         );
         check_matches_unaliased(
@@ -1154,5 +1283,33 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* A typfun's environment can't mention its binder, so type application
+       must not walk it: when it did, each len@<A> rewrote both 200-element
+       lists, and this took tens of seconds (2493/F26). */
+    test_case(
+      "type application doesn't rewrite the typfun's environment",
+      `Quick,
+      () => {
+        let program = {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(200) in
+let ys = mk(200) in
+let len : poly A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
+f(1) + f(2) + f(3) + f(4)|};
+        let elaborated = elaborate(parse_exp(program));
+        let t0 = Stdlib.Sys.time();
+        let result = evaluate(elaborated);
+        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+        check(dhexp_typ, "result", parse_exp("1610"), result);
+        check(
+          bool,
+          Printf.sprintf("under 3s (took %.0fms)", ms),
+          true,
+          Float.(ms < 3000.),
+        );
+      },
+    ),
   ],
 );

@@ -4,10 +4,8 @@ open Test_Evaluator_Prelude;
 
 /* Step to a value as the stepper panel does: every step on offer is saved as
    its term and that term's index among the program's equal terms, and has to
-   be found again from those, before the first one is taken. [on_step] sees
-   every term on the way, from the elaborated program to the value. */
-let step_to_value =
-    (~step_limit=1000, ~on_step: Exp.t => unit=ignore, src: string): Exp.t => {
+   be found again from those, before the first one is taken. */
+let step_to_value = (~step_limit=1000, src: string): Exp.t => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let reload = (exp, step: EvaluatorStep.step): EvaluatorStep.step => {
@@ -19,7 +17,6 @@ let step_to_value =
     };
   };
   let rec go = (n, exp) => {
-    on_step(exp);
     let steps =
       switch (EvaluatorStep.get_status(~settings, exp, env)) {
       | AutoStep(step) => [step]
@@ -38,17 +35,32 @@ let step_to_value =
   go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
-let steps_to_value = (name, src) =>
-  test_case(name, `Quick, () =>
-    check(
-      testable(
-        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-        Equality.ignoring_ascriptions.exp,
-      ),
-      "the stepper and the evaluator reach the same value",
-      parse_and_evaluate(src),
-      step_to_value(src),
-    )
+/* A program with an error can get stuck, and then does so at the same term
+   both ways. */
+let steps_to_value = (~speed_level=`Quick, name, src) =>
+  test_case(
+    name,
+    speed_level,
+    () => {
+      let exp = AtOnce.exp(src);
+      Test_Statics_Prelude.(
+        check(
+          list(testable_issue),
+          "the program has no errors",
+          [],
+          List.map(errors(statics(exp)), ~f=((_, ms)) => Marks(ms)),
+        )
+      );
+      check(
+        testable(
+          Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+          Equality.ignoring_ascriptions.exp,
+        ),
+        "the stepper and the evaluator reach the same value",
+        evaluate(elaborate(exp)),
+        step_to_value(src),
+      );
+    },
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
@@ -114,38 +126,59 @@ let marks_in_panel = (exp: Exp.t) => {
   |> List.map(~f=((_, marks)) => Test_Statics_Prelude.Marks(marks));
 };
 
-let no_marks_when_stepped = (name, src) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let shown = ref(0);
-      let on_step = exp => {
-        shown := shown^ + 1;
-        check(
-          list(Test_Statics_Prelude.testable_issue),
-          Printf.sprintf("step %d: %s", shown^, src),
-          [],
-          marks_in_panel(exp),
-        );
-      };
-      ignore(step_to_value(~on_step, src): Exp.t);
-      check(bool, "takes steps", true, shown^ > 1);
-    },
-  );
-
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
-  switch (
-    EvaluatorStep.get_status(
-      ~settings=CoreSettings.on,
-      exp,
-      Environment.empty,
-    )
-  ) {
+let offered_steps =
+    (~env=Environment.empty, exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (EvaluatorStep.get_status(~settings=CoreSettings.on, exp, env)) {
   | AutoStep(step) => [step]
   | AvailableSteps(steps) => steps
+  };
+
+let module_bind_steps = (x: string, exp: Exp.t) =>
+  offered_steps(exp)
+  |> List.filter(~f=step =>
+       Transition.equal_step_kind(
+         EvaluatorStep.get_step_kind(step),
+         ModuleBind([x]),
+       )
+     );
+
+/* The types written in [exp], outermost first, printed */
+let written_types = (exp: Exp.t): list(string) => {
+  let found = ref([]);
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (_, ty: Typ.t) => {
+          found := [Typ.pretty_print(ty), ...found^];
+          ty;
+        },
+      exp,
+    ),
+  );
+  List.rev(found^);
+};
+
+let printed = (exp: Exp.t): string =>
+  Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+    ~settings=
+      Haz3lcore.ExpToSegment.Settings.of_core(
+        ~inline=true,
+        ~fold_fn_bodies=`NoFold,
+        CoreSettings.off,
+      ),
+    exp,
+  )
+  |> EditingPrelude.print_seg;
+
+let rec step_to_end = (fuel, exp) =>
+  switch (offered_steps(exp)) {
+  | [first, ..._] when fuel > 0 =>
+    EvaluatorStep.take_step(first)
+    |> Option.value_map(~default=exp, ~f=step_to_end(fuel - 1))
+  | _ => exp
   };
 
 /* A step saved with `persist` must be found again in the state that offered
@@ -187,6 +220,26 @@ let step_through =
   };
   go(100, exp);
 };
+
+let no_marks_when_stepped = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let shown = ref(0);
+      let on_state = (exp, _) => {
+        shown := shown^ + 1;
+        check(
+          list(Test_Statics_Prelude.testable_issue),
+          Printf.sprintf("step %d: %s", shown^, src),
+          [],
+          marks_in_panel(exp),
+        );
+      };
+      ignore(step_through(~on_state, elaborate(AtOnce.exp(src))): Exp.t);
+      check(bool, "takes steps", true, shown^ > 1);
+    },
+  );
 
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
    `pause fac($v)` filter, so the filter sits directly around each redex
@@ -264,6 +317,255 @@ let tests = (
         ),
       )
     }),
+    /* Stepping substitutes, where the evaluator closes over an environment:
+       a module binding has to reach the items that follow it either way. */
+    test_case("Module bindings reach the items that follow", `Quick, () => {
+      check(
+        step_limited,
+        "{ let a = 1; let b = a * 2 } -> { let a = 1; let b = 2 }",
+        LimitedCompleted((
+          elaborate(parse_exp({|{ let a = 1; let b = 2 }|})),
+          EvaluatorState.empty,
+        )),
+        full_small_step_reduction(
+          elaborate(parse_exp({|{ let a = 1; let b = a * 2 }|})),
+        ),
+      )
+    }),
+    /* As in the evaluator, where an evaluated member's closure never sees
+       the bindings after it. */
+    test_case(
+      "A module binding does not reach the members before it",
+      `Quick,
+      () => {
+        let source = {|{ let g = fun u -> h; let h = 1; let k = 2 }|};
+        check(
+          step_limited,
+          source ++ " is a value as written",
+          LimitedCompleted((
+            elaborate(parse_exp(source)),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(source))),
+        );
+      },
+    ),
+    /* The binding rewrites the whole module, but the step belongs to the item:
+       that is what the stepper highlights and what the user clicks. */
+    test_case(
+      "A module binding step is anchored on its item",
+      `Quick,
+      () => {
+        let exp = elaborate(parse_exp({|{ let a = 1; let b = a * 2 }|}));
+        let item_id =
+          switch (Exp.term_of(exp)) {
+          | Module([item, ..._]) => Mod.rep_id(item)
+          | _ => fail("expected a module with items")
+          };
+        switch (module_bind_steps("a", exp)) {
+        | [step, ..._] =>
+          check(
+            id_testable,
+            "the item, not the module",
+            item_id,
+            EvaluatorStep.get_step_id(step),
+          )
+        | [] => fail("expected a module binding step")
+        };
+      },
+    ),
+    /* The item is rendered as its expression, so the step highlights that;
+       the stepper refreshes every id after a step, so the comparison is
+       within one state. */
+    test_case(
+      "Discarding a bare expression item is anchored on the expression",
+      `Quick,
+      () => {
+        let discard_step = exp =>
+          offered_steps(exp)
+          |> List.find(~f=step =>
+               switch (EvaluatorStep.get_step_kind(step)) {
+               | ModuleDiscardExp => true
+               | _ => false
+               }
+             );
+        let rec to_discard = (fuel, exp) =>
+          switch (discard_step(exp), offered_steps(exp)) {
+          | (Some(step), _) => Some((exp, step))
+          | (None, [first, ..._]) when fuel > 0 =>
+            Option.bind(
+              EvaluatorStep.take_step(first),
+              ~f=to_discard(fuel - 1),
+            )
+          | (None, _) => None
+          };
+        switch (
+          to_discard(
+            10,
+            elaborate(parse_exp({|{ let a = 1; a + 1; let b = 2 }|})),
+          )
+        ) {
+        | Some((exp, step)) =>
+          let expression_id =
+            switch (Exp.term_of(exp)) {
+            | Module(items) =>
+              List.find_map(
+                ~f=
+                  (item: Mod.t) =>
+                    switch (item.term) {
+                    | ModExp(e) => Some(Exp.rep_id(e))
+                    | _ => None
+                    },
+                items,
+              )
+            | _ => None
+            };
+          check(
+            option(id_testable),
+            "the expression item",
+            expression_id,
+            Some(EvaluatorStep.get_step_id(step)),
+          );
+        | None => fail("expected a discard step")
+        };
+      },
+    ),
+    /* Binding `N` and then `z` before `N`'s body is evaluated substitutes
+       the body into `z`, so the same pending item appears twice. The stepper
+       selects a step by id, so each copy's step needs its own. */
+    test_case(
+      "Each copy of a substituted module item has its own step",
+      `Quick,
+      () => {
+        let bind = (x, exp) =>
+          switch (module_bind_steps(x, exp)) {
+          | [step, ..._] =>
+            EvaluatorStep.take_step(step)
+            |> Util.OptUtil.get_or_fail("expected the binding to step")
+          | [] => fail("expected a binding step for " ++ x)
+          };
+        let exp =
+          elaborate(
+            parse_exp({|{ module N = { let x = 1 + 1 }; let z = N.x }|}),
+          )
+          |> bind("N")
+          |> bind("z");
+        switch (module_bind_steps("x", exp)) {
+        | [s1, s2] =>
+          check(
+            bool,
+            "distinct step ids",
+            false,
+            Id.equal(
+              EvaluatorStep.get_step_id(s1),
+              EvaluatorStep.get_step_id(s2),
+            ),
+          )
+        | steps =>
+          fail(
+            Printf.sprintf(
+              "expected two binding steps for x, got %d",
+              List.length(steps),
+            ),
+          )
+        };
+      },
+    ),
+    /* Every step's id must be in the rendered program, or it can't be
+       clicked. replace_all_ids mirrors the stepper's refresh. */
+    test_case(
+      "Every module step is anchored on rendered syntax",
+      `Quick,
+      () => {
+        let rec go = (fuel, exp) =>
+          switch (offered_steps(exp)) {
+          | [] => ()
+          | [first, ..._] as steps =>
+            let rendered =
+              exp
+              |> Haz3lcore.ExpToSegment.exp_to_segment(
+                   ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+                   ~settings=
+                     Haz3lcore.ExpToSegment.Settings.of_core(
+                       ~inline=false,
+                       CoreSettings.on,
+                     ),
+                 )
+              |> Haz3lcore.Segment.ids;
+            List.iter(
+              ~f=
+                step =>
+                  check(
+                    bool,
+                    Transition.show_step_kind(
+                      EvaluatorStep.get_step_kind(step),
+                    )
+                    ++ " is anchored on rendered syntax",
+                    true,
+                    List.exists(
+                      ~f=Id.equal(EvaluatorStep.get_step_id(step)),
+                      rendered,
+                    ),
+                  ),
+              steps,
+            );
+            if (fuel > 0) {
+              EvaluatorStep.take_step(first) |> Option.iter(~f=go(fuel - 1));
+            };
+          };
+        List.iter(
+          ~f=
+            source =>
+              go(20, elaborate(parse_exp(source)) |> Exp.replace_all_ids),
+          [
+            {|{ (); let x = 1 + 1; let y = x * 2 }|},
+            {|{ let x = 1 + 1; (); let y = x * 2 }|},
+          ],
+        );
+      },
+    ),
+    /* The variable of a `typfun` is named once, by its site, and a copy of the
+       function keeps the name: a type of the outer `a` still means it under the
+       inner one, before and after a step. */
+    no_marks_when_stepped(
+      "Stepper: a value of the outer of two types of one name, under the inner",
+      "let keep = typfun a -> fun (x : a) -> typfun a -> fun (y : a) -> x in keep@<Int>(1)@<Bool>(true)",
+    ),
+    /* Types are written out before the program runs, so none is left that
+       names a module: a member of a module whose signature has a hole is
+       unknown. */
+    test_case("A type names no value while a program runs", `Quick, () =>
+      List.iter(
+        [
+          "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)",
+          "let f = fun (m : { ? }) -> fun (x : m.N.T) -> if false then f(m)(x) else x in f",
+          "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+          "(fun (m : ?) -> fun (x : m.T) -> x)(5)",
+        ],
+        ~f=program =>
+        List.iter(
+          [
+            ("evaluated", parse_and_evaluate(program)),
+            (
+              "stepped",
+              elaborate(parse_exp(program))
+              |> Exp.replace_all_ids
+              |> step_to_end(10),
+            ),
+          ],
+          ~f=((how, result)) =>
+          check(
+            list(string),
+            program ++ ", " ++ how ++ ": types that name something",
+            [],
+            List.filter(
+              written_types(result),
+              ~f=String.is_substring(~substring="m."),
+            ),
+          )
+        )
+      )
+    ),
     /* Regression: `{ let y = 1; let y = y }` lowers to
        `let y = 1 in let y = y in …`; small-step substitution must not
        capture the inner definition's `y` (found by the confluence
@@ -298,6 +600,76 @@ let tests = (
         | (_, StepLimitExceeded) =>
           Alcotest.fail("evaluation hit step limit")
         };
+      },
+    ),
+    /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
+       Keep the export and name the free variable outside the module. */
+    test_case(
+      "Stepper: a module item does not capture a value's variable",
+      `Quick,
+      () => {
+        let states = ref([]);
+        let result =
+          step_through(
+            ~on_state=
+              (exp, _) => {
+                let shown = printed(exp);
+                if (!List.mem(states^, shown, ~equal=String.equal)) {
+                  states := [shown, ...states^];
+                };
+              },
+            elaborate(
+              parse_exp("(fun x -> { let y = 1; let w = x }.w == 1)(y)"),
+            ),
+          );
+        check(string, "the outer y", "y == 1", printed(result));
+        check(
+          list(string),
+          "every state reads as it means",
+          [
+            "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
+            "y == 1",
+          ],
+          List.rev(states^),
+        );
+      },
+    ),
+    test_case(
+      "Stepper: a renamed member is reached by its label",
+      `Quick,
+      () => {
+        let result = src =>
+          printed(
+            step_through(
+              ~on_state=(_, _) => (),
+              elaborate(parse_exp(src)),
+            ),
+          );
+        check(
+          string,
+          "in a tuple pattern, and under the signature",
+          "(1, y, 1 + y)",
+          result(
+            "(fun x -> let m : { let y : Int; let w : Int; let u : Int } = { let (y, _) = (1, 2); let w = x; let u = y + x } in (m.y, m.w, m.u))(y)",
+          ),
+        );
+        check(
+          string,
+          "a later member of the same name",
+          "(2, y)",
+          result(
+            "(fun x -> let m = { let y = 1; let w = x; let y = y + 1 } in (m.y, m.w))(y)",
+          ),
+        );
+        check(
+          string,
+          "a tuple pattern whose second binder has the next name",
+          "(1, 2, (1, 2, y))",
+          result(
+            "(fun x -> let m = { let (y, y') = (1, 2); let u = (y, y', x) } in (m.y, m.y', m.u))(y)",
+          ),
+        );
       },
     ),
     /* The same program without the module wrapper. */
@@ -353,7 +725,35 @@ map@<Int, String>(string_of_int, Some(3))|},
 let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
 twice@<Int>(3)|},
     ),
-    steps_to_value("Stepper: a program with each parameterized form", demo),
+    /* What is on offer is found again at each of its many steps. */
+    steps_to_value(
+      ~speed_level=`Slow,
+      "Stepper: a program with each parameterized form",
+      demo,
+    ),
+    steps_to_value(
+      "Stepper: an implicit typfun around a module's constructors",
+      {|module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in
+type T = M.IntOpt in
+let f : (a, T) -> M.Opt(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), f@<String>("s", Non))|},
+    ),
+    steps_to_value(
+      "Stepper: a recursive family at an implicit element type",
+      {|type Tree(b) = + Leaf + Node(Tree(b), b, Tree(b)) in
+let mirror : Tree(a) -> Tree(a) = fun t ->
+  case t
+  | Leaf => Leaf
+  | Node(l, x, r) => Node(mirror@<a>(r), x, mirror@<a>(l))
+  end in
+mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
+    ),
+    steps_to_value(
+      "Stepper: a signature's recursive member under an implicit typfun",
+      {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
+  { type L(b) = + Nil + Cons(b, L(b)); let two = fun x -> Cons(x, Cons(x, Nil)) } in
+m.two@<Int>(4)|},
+    ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
       "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
@@ -370,13 +770,65 @@ twice@<Int>(3)|},
     ),
     no_marks_when_stepped(
       "Stepper: an unrolled function of two type variables",
-      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+      /* One recursive call suffices. The full suite also checks the
+         constructors of a user-defined list at every step. */
+      QuickAndSlow.is_quick_run
+        ? "let map : poly a, b -> (a -> b, [a]) -> [b] = typfun a, b -> fun (f, l) -> case l | [] => [] | h :: t => f(h) :: map@<a, b>(f, t) end in map@<Int, String>(string_of_int, [5])"
+        : "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+    ),
+    /* 2892/F13: as above, and with the type written elsewhere. */
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, annotated",
+      "let f : poly A -> A -> Int -> Int = typfun A -> fun x -> fun n -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, its parameter annotated",
+      "let f = typfun A -> fun x : A -> fun n : Int -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "A constructor's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions",
+      "let (e, o) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions, annotated",
+      "let (e, o) : (Int -> Bool, Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F15: the type written on one function is the one it has. */
+    no_marks_when_stepped(
+      "Mutually recursive functions, each annotated",
+      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    /* 2892/F14: the parentheses change nothing. */
+    no_marks_when_stepped(
+      "A recursive function with its type in parentheses",
+      "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f(2)",
     ),
     /* Beside an alias of its name, a binder is renamed when the program is
        elaborated; a step then puts it under another so renamed. */
     no_marks_when_stepped(
       "Stepper: a function under a binder renamed as its own was",
       "type a = Int in let k : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> x in let once : poly b, a -> b -> a -> b = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    /* 2892/F16: the same for the type that a list carries. */
+    no_marks_when_stepped(
+      "Stepper: a list under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> [x] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a cons under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> [a] = typfun a, b -> fun x -> fun y -> x :: [] in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: an append under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> [a] -> b -> [a] = typfun a, b -> fun x -> fun y -> x @ x in let once : poly b, a -> b -> a -> [b] = typfun b, a -> fun x -> fun y -> k@<b, a>([x])(y) in once@<Int, Bool>(3)(true)",
     ),
     no_marks_when_stepped(
       "Stepper: two binders, each renamed as one around them was",
@@ -408,6 +860,24 @@ twice@<Int>(3)|},
     no_marks_when_stepped(
       "Stepper: a function of the outer of two types of one name",
       "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
+    /* The annotation's `a` is renamed, so the `a` in it and in the definition is
+       the outer one, and none that the `typfun` calls otherwise. */
+    no_marks_when_stepped(
+      "Stepper: an alias of the outer of two types of one name, annotated",
+      "let f : poly b -> b -> Bool = typfun a -> fun x -> (type b = a in (let g : poly a -> a -> Option(b) = typfun a -> fun y -> Some(x) in case g@<Int>(1) | Some(z) => true | None => true end)) in f@<Int>(1)",
+    ),
+    no_marks_when_stepped(
+      "A parameter's type at the outer of two type variables of one name",
+      "(typfun A -> fun k : ((A -> Int) -> Int) -> typfun A -> k(fun y -> 0))@<Bool>(fun g -> g(true))@<Int>",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type at the outer of two type variables of one name",
+      "(typfun A -> fun x : A -> typfun A -> fun y : A -> ([x], [y]))@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "A constructor and its pattern at the outer of two type variables of one name",
+      "(typfun A -> fun x : (+ No + Yes(A)) -> typfun A -> fun y : A -> case x | Yes(z) => (Yes(z) : (+ No + Yes(?)), y) | No => (No : (+ No + Yes(?)), y) end)@<Int>(Yes(1))@<Bool>(true)",
     ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
@@ -450,22 +920,30 @@ twice@<Int>(3)|},
                 },
               e,
             );
-          List.iter(subs^, ~f=sub =>
-            check(
-              bool,
-              "nth_exp (exp_idx sub e) returns sub",
-              true,
+          /* One check for all: each is logged, which took most of the time. */
+          check(
+            list(string),
+            "subexpressions that nth_exp (exp_idx sub e) does not return",
+            [],
+            List.filter(subs^, ~f=sub =>
               switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
-              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
-              | None => false
-              },
+              | Some(found) =>
+                !Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => true
+              }
             )
+            |> List.map(~f=Exp.show),
           );
         };
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Two equal siblings, each with a pause directly around it.
+               Every state costs two tree walks per subexpression. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },
@@ -483,11 +961,9 @@ twice@<Int>(3)|},
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  String.equal(
-                    Transition.stepper_justification(
-                      EvaluatorStep.get_step_kind(step),
-                    ),
-                    Transition.stepper_justification(LetBind("x")),
+                  Poly.equal(
+                    EvaluatorStep.get_step_kind(step),
+                    LetBind(["x"]),
                   ),
               offered_steps(exp),
             )
@@ -509,22 +985,22 @@ twice@<Int>(3)|},
           (
             "type T = + C(Int) in let f = C in f(1)",
             false,
-            [Transition.LetBind("f")],
+            [Transition.LetBind(["f"])],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
             true,
-            [LetBind("x"), TypFunAp],
+            [LetBind(["x"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
             false,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>",
             true,
-            [LetBind("f"), TypFunAp],
+            [LetBind(["f"]), TypFunAp(["a"])],
           ),
         ],
         ~f=((src, all, expected)) => {
@@ -554,6 +1030,30 @@ twice@<Int>(3)|},
           );
         },
       )
+    ),
+    /* The stepper runs the builtins by substituting env_init into the
+       program (StepperView.calculate). A builtin's own calls to other
+       builtins must go in with it, out of reach of the user's bindings
+       (issue 2685). */
+    test_case(
+      "slice steps to its value under a user's drop",
+      `Quick,
+      () => {
+        let program =
+          elaborate(
+            parse_exp(
+              {|let drop = fun (xs, n) -> xs in slice(1, 2, [10, 20])|},
+            ),
+          )
+          |> Substitution.in_exp(Builtins.env_init)
+          |> Exp.replace_all_ids;
+        check(
+          testable_exp(),
+          "final state",
+          parse_exp("[20]"),
+          step_through(~on_state=(_, _) => (), program),
+        );
+      },
     ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
@@ -622,5 +1122,340 @@ twice@<Int>(3)|},
         },
       )
     }),
+    /* AscriptionAp must not auto-step ahead of an unevaluated callee:
+       evaluating the callee first preserves nullary-constructor cast failures
+       and parameter casts pushed into functions. */
+    test_case(
+      "Stepping an ascribed unevaluated callee matches whole evaluation",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = + N in let id = fun y -> y in ((id(N)) : Int -> Int)(1)",
+          "let id = fun y -> y in ((id(fun (a=x : Int) -> x)) : Int -> Int)(1)",
+        ],
+        ~f=src =>
+        check(dhexp_typ, src, parse_and_evaluate(src), step_to_value(src))
+      )
+    ),
+    /* The steps of a `case` are not shown, so they are taken without asking. */
+    test_case(
+      "A case is matched only once its scrutinee has a value", `Quick, () =>
+      List.iter(
+        [
+          ("case 1 + 1 | x => fun y -> x end", "fun y -> 2"),
+          (
+            "case [1 + 1] | [x] => fun y -> x | _ => fun y -> 0 end",
+            "fun y -> 2",
+          ),
+          ("case (1 + 1, 2) | (x, z) => fun y -> x end", "fun y -> 2"),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          dhexp_typ,
+          src,
+          parse_exp(expected),
+          step_through(~on_state=(_, _) => (), elaborate(parse_exp(src))),
+        )
+      )
+    ),
+    test_case(
+      "A derivation term reads the variables that it quotes", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let $x = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp fun x : $t -> x end",
+            "of_alfa_exp fun x:Num -> x end",
+          ),
+          (
+            "let $x = of_alfa_exp 2 end in (fun $y -> of_alfa_exp $x + $y end)(of_alfa_exp $x end)",
+            "of_alfa_exp 2 + 2 end",
+          ),
+          (
+            "let $p = of_alfa_pat x end in of_alfa_exp fun $p -> x end",
+            "of_alfa_exp fun x -> x end",
+          ),
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a -> Num end",
+            "of_alfa_typ rec a -> Num end",
+          ),
+          /* A term of another sort, a value that is no term, and no value. */
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_exp $t + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "let $x = 3 in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+          (
+            "of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* In a term that is malformed, the parts are read too: those of a binder
+             as type patterns, as `$a` is. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            "of_alfa_typ rec a is Num -> ? end",
+          ),
+          (
+            "let $p = of_prop Truth end in of_prop $p $p end",
+            "of_prop Truth Truth end",
+          ),
+          /* The variable that has no definition is what is not found. */
+          (
+            "let $x = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* Also inside a function. An ordinary variable without a definition
+             is not named there, as it would look like the derivation's. */
+          (
+            "let $x = $u in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp $u + 1 end",
+          ),
+          (
+            "let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp fun y -> $x end)",
+            "fun z:? -> of_alfa_exp fun y -> Error: Abbreviation not found end",
+          ),
+          /* The stepper renames the inner `$x`. */
+          (
+            "let $x = of_alfa_exp 2 end in let $x = y in fun z -> of_alfa_exp $x + 1 end",
+            "fun z:? -> of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x = y in (fun z -> of_alfa_exp $x + 1 end)(1)",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          /* An annotation on the name changes nothing. */
+          (
+            "let $x : ALFAExp = y in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = $u in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not found + 1 end",
+          ),
+          (
+            "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp 2 + 1 end",
+          ),
+          (
+            "let $x : Int = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+            "of_alfa_exp Error: Abbreviation not a drv term + 1 end",
+          ),
+        ],
+        ~f=((src, expected)) => {
+          let elaborated = elaborate(parse_exp(src));
+          let evaluated = evaluate(elaborated);
+          /* As text, since no program is written with these errors. */
+          check(string, src, expected, Test_Menhir.print_exp(evaluated));
+          check(
+            dhexp_typ,
+            src,
+            evaluated,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
+    /* Otherwise the unfinished definition is no derivation term, for good. */
+    test_case(
+      "Steps in a module remain available and only values enter quotations",
+      `Quick,
+      () => {
+        let rec go = (choose, fuel, exp) =>
+          switch (fuel > 0 ? single_step(~choose, exp) : None) {
+          | Some(exp) => go(choose, fuel - 1, exp)
+          | None => exp
+          };
+        List.iter(
+          [
+            (
+              "let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end in of_alfa_exp $x + 1 end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "(fun $x -> of_alfa_exp $x + 1 end)(if true then of_alfa_exp 2 end else of_alfa_exp 3 end)",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "let f = fun $x -> of_alfa_exp $x + 1 end in f(f(of_alfa_exp 2 end))",
+              "of_alfa_exp 2 + 1 + 1 end",
+            ),
+            (
+              "case (if true then of_alfa_exp 2 end else of_alfa_exp 3 end) | $x => of_alfa_exp $x + 1 end end",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            (
+              "{ let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; let y = of_alfa_exp $x + 1 end }",
+              "{ let $x = of_alfa_exp 2 end; let y = of_alfa_exp 2 + 1 end }",
+            ),
+            (
+              "{ let n = 2; let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; module M = { let y = of_alfa_exp $x + 1 end } }.M.y",
+              "of_alfa_exp 2 + 1 end",
+            ),
+            ({|{ let x = 1 + 1; let ? = 0 }|}, {|{ let x = 2; let ? = 0 }|}),
+            (
+              {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
+              {|{ let x = 2; let y = 2; let ? = 1 }|},
+            ),
+            /* What does not quote it can be bound before. */
+            ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
+          ],
+          ~f=((src, expected)) => {
+            let elaborated = elaborate(parse_exp(src));
+            check(
+              dhexp_typ,
+              src,
+              parse_exp(expected),
+              evaluate(elaborated),
+            );
+            List.iter([List.hd, List.last], ~f=choose =>
+              check(
+                dhexp_typ,
+                src,
+                parse_exp(expected),
+                go(choose, 100, elaborated),
+              )
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "A step waits before quoting or discarding an unfinished expression",
+      `Quick,
+      () => {
+        /* With the step of a `case` shown, as a hidden one waits anyway. */
+        let settings = {
+          ...CoreSettings.on,
+          evaluation: {
+            ...CoreSettings.on.evaluation,
+            show_case_steps: true,
+          },
+        };
+        /* Past the steps that are taken without asking, such as the one that
+           removes the parentheses around a function. */
+        let rec first_choice = exp =>
+          switch (EvaluatorStep.get_status(~settings, exp, Environment.empty)) {
+          | AvailableSteps(steps) => steps
+          | AutoStep(step) =>
+            switch (EvaluatorStep.take_step(step)) {
+            | Some(exp) => first_choice(exp)
+            | None => fail("take_step failed")
+            }
+          };
+        let offers = (kind, src) =>
+          elaborate(parse_exp(src))
+          |> first_choice
+          |> List.exists(~f=step =>
+               String.equal(
+                 Transition.show_step_kind(
+                   EvaluatorStep.get_step_kind(step),
+                 ),
+                 Transition.show_step_kind(kind),
+               )
+             );
+        List.iter(
+          [
+            (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
+            (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
+            (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
+            (
+              ModuleBind(["$x"]),
+              "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
+              false,
+            ),
+            (
+              ModuleBind(["$x"]),
+              "{ let $x = 1 + 1; let $x = of_alfa_exp 2 end; let y = of_alfa_exp $x end }",
+              true,
+            ),
+            (LetBind(["$x"]), "let $x = 1 + 1 in of_alfa_exp $x end", false),
+            (CaseApply(["$x"]), "case 1 + 1 | $x => 2 end", true),
+            (
+              CaseApply(["$x"]),
+              "case 1 + 1 | $x => of_alfa_exp $x end end",
+              false,
+            ),
+            (
+              CaseApply(["$x"]),
+              "case [1 + 1] | [] => 2 | [$x] => of_alfa_exp $x end end",
+              false,
+            ),
+            (FunAp(["$x"]), "(fun $x -> 2)(1 + 1)", true),
+            (FunAp(["$x"]), "(fun $x -> of_alfa_exp $x end)(1 + 1)", false),
+            /* What is quoted here is the inner `$x`. */
+            (
+              LetBind(["$x"]),
+              "let $x = 1 + 1 in let $x = of_alfa_exp 2 end in of_alfa_exp $x end",
+              true,
+            ),
+          ],
+          ~f=((kind, src, expected)) =>
+          check(bool, src, expected, offers(kind, src))
+        );
+      },
+    ),
+    test_case(
+      "A name annotated with the type of derivation terms can be quoted",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let $x : ALFAExp = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "(fun $x : ALFAExp -> of_alfa_exp $x + 1 end)(of_alfa_exp 2 end)",
+          "type T = ALFAExp in let $x : T = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+          "let ($x, y) : (ALFAExp, Int) = (of_alfa_exp 2 end, 1) in of_alfa_exp $x + 1 end",
+          "let $x : ? = of_alfa_exp 2 end in of_alfa_exp $x + 1 end",
+        ],
+        ~f=src => {
+          let (info_map, elaborated) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse_exp(src),
+            );
+          check(
+            int,
+            src ++ ": static errors",
+            0,
+            List.length(Statics.Map.error_ids(info_map)),
+          );
+          let expected = parse_exp("of_alfa_exp 2 + 1 end");
+          check(dhexp_typ, src, expected, evaluate(elaborated));
+          check(
+            dhexp_typ,
+            src,
+            expected,
+            step_through(~on_state=(_, _) => (), elaborated),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
+    ),
   ],
 );

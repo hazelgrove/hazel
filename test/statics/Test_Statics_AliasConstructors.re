@@ -49,12 +49,12 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a labeled tuple's sum",
-    "type P = (t = + A + B(Int), u = Int) in type T = P.t in " ++ uses,
+    "type P = (t = + A + B(Int), u = Int) in type T = P..t in " ++ uses,
     Fits,
   ),
   (
     "a sum in an extended labeled tuple",
-    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int)).t in " ++ uses,
+    "type P = (t = + A + B(Int)) in type T = (P ... (u = Int))..t in " ++ uses,
     Fits,
   ),
   (
@@ -77,7 +77,7 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "a recursive sum in parentheses, projected from a tuple",
-    "type T = ((t = (+ A + B(T)))).t in case B(A) | A => 0 | B(_) => 1 end",
+    "type T = ((t = (+ A + B(T))))..t in case B(A) | A => 0 | B(_) => 1 end",
     Fits,
   ),
   (
@@ -115,23 +115,25 @@ let rows: list((string, string, expected)) = [
   ),
   (
     "an application in a tuple the module projects from",
-    "module M = { type P = (a = Option(Int)); type T = P.a } in type T = M.T in Some(true)",
+    "module M = { type P = (a = Option(Int)); type T = P..a } in type T = M.T in Some(true)",
     Fits,
   ),
+  /* These need a name absent from the prelude. B above is also an
+     HTML element, so it would still be in scope without a projection. */
   (
     "a projection from an application",
-    "type P(a) = (t = + A + B(a)) in type T = P(Int).t in B(3)",
-    Undefined(["B"]),
+    "type P(a) = (t = + A + Projected(a)) in type T = P(Int)..t in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a projection from an application in a module",
-    "module M = { type P(a) = (t = + A + B(a)); type T = P(Int).t } in type T = M.T in B(3)",
-    Undefined(["B"]),
+    "module M = { type P(a) = (t = + A + Projected(a)); type T = P(Int)..t } in type T = M.T in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a projection from an extended application",
-    "type P(a) = (t = + A + B(a)) in type T = (P(Int) ... (u = Int)).t in B(3)",
-    Undefined(["B"]),
+    "type P(a) = (t = + A + Projected(a)) in type T = (P(Int) ... (u = Int))..t in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a module's family",
@@ -196,7 +198,7 @@ let take = (i: int, path: string, step: step): (string, string) => {
     )
   | Field => (
       "type P" ++ n ++ " = (t = " ++ path ++ ", u = Int) in ",
-      "P" ++ n ++ ".t",
+      "P" ++ n ++ "..t",
     )
   | Parens => ("", "(" ++ path ++ ")")
   | Apply => ("type T" ++ n ++ " = Id(" ++ path ++ ") in ", "T" ++ n)
@@ -255,40 +257,63 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
 };
 
 let same_errors = (name, ~apply, ~direct) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name,
-      ~count=30,
-      chain(~apply),
-      chain => {
-        let through_chain = messages(program(chain));
-        let directly = messages(program(~direct=direct(chain), chain));
-        List.equal(String.equal, through_chain, directly)
-        || QCheck.Test.fail_reportf(
-             "through the chain:\n%s\ndirectly:\n%s",
-             String.concat(~sep="\n", through_chain),
-             String.concat(~sep="\n", directly),
-           );
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=30,
+    name,
+    chain(~apply),
+    chain => {
+      let through_chain = messages(program(chain));
+      let directly = messages(program(~direct=direct(chain), chain));
+      List.equal(String.equal, through_chain, directly)
+      || QCheck.Test.fail_reportf(
+           "through the chain:\n%s\ndirectly:\n%s",
+           String.concat(~sep="\n", through_chain),
+           String.concat(~sep="\n", directly),
+         );
+    },
   );
 
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
   @ [
-    same_errors(
+    test_case(
+      "A module member naming another module's sum keeps its constructors",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (true, [Module, Module]),
+          (true, [InnerModule, LowercaseModule]),
+          (false, [Field, Module]),
+        ],
+        ~f=((family, steps)) => {
+          let declaration = {
+            family,
+            steps,
+          };
+          let direct = family ? "abs a -> + A + B(a)" : "+ A + B(Int)";
+          check(
+            list(string),
+            program(declaration),
+            messages(program(~direct, declaration)),
+            messages(program(declaration)),
+          );
+        },
+      )
+    ),
+  ]
+  @ same_errors(
       "a sum named through a chain gives the errors of naming it directly",
       ~apply=false,
       ~direct=({ family, _ }) =>
       family ? "abs a -> + A + B(a)" : "+ A + B(Int)"
-    ),
-    same_errors(
+    )
+  @ same_errors(
       "an application on a chain gives the errors of naming no sum",
       ~apply=true,
       ~direct=_ =>
       "Int"
     ),
-  ],
 );
