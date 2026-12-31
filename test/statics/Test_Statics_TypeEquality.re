@@ -2019,6 +2019,12 @@ let tests = {
       true,
     ),
     stopped(
+      "a nested recursive call carries both parameters",
+      "type A(a,b) = (A(?,A(b,a)), (?,b)) in type B(a,b) = (B(?,B(b,a)), (Int,b)) in",
+      "A(?, Int)",
+      "B(?, ?)",
+    ),
+    stopped(
       "a growing argument used twice in the next call",
       "type A(a, b) = (a, Int, A(b, b -> a)) in type B(a, b) = (a, ?, B(b, b -> a)) in",
       "A(?, ?)",
