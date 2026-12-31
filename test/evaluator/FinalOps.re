@@ -333,8 +333,8 @@ let comparable = (~labels_known=true, a, b) =>
   && signatures_agree(~labels_known, a, b)
   && observable(a, b);
 
-/* Whether data has a constructor whose type has a hole for a label. What is in
-   a function does not matter: it is no data for equality. */
+/* Labels in the types of constructors and module members count for
+   equality, including when the module has no value members. */
 let rec open_label = (v: Exp.t) => {
   let hole =
     Typ.somewhere(
@@ -351,11 +351,12 @@ let rec open_label = (v: Exp.t) => {
   | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
   | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
   | Module(items) =>
-    Option.exists(
-      Mod.value_bindings(items),
-      ~f=List.exists(~f=((_, v)) => open_label(v)),
-    )
-  /* Other data has no constructor in it. */
+    Map.exists(Mod.type_bindings(items), ~f=((_, t)) => hole(t))
+    || Option.exists(
+         Mod.value_bindings(items),
+         ~f=List.exists(~f=((_, v)) => open_label(v)),
+       )
+  /* No other data contributes a type with labels to the comparison. */
   | _ => false
   };
 };
