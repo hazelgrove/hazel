@@ -388,7 +388,8 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
-  | (Dynamic, _) | (_, Dynamic) => Dynamic
+  | (Dynamic, _)
+  | (_, Dynamic) => Dynamic
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -764,7 +765,10 @@ let has_open_sig: t => bool =
 let is_dynamic: TermBase.type_provenance => bool =
   fun
   | Dynamic => true
-  | Internal | Erased(_) | Hole(_) | SynSwitch => false;
+  | Internal
+  | Erased(_)
+  | Hole(_)
+  | SynSwitch => false;
 
 /* A signature hole could declare anything. An item written without a type
    has the type `?`. */

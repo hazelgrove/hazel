@@ -594,25 +594,25 @@ let types =
     : answer => {
   let written = (ty: TermBase.Typ.t) =>
     switch (Grammar.written(ty).term) {
-    | Unknown(Dynamic) => `Dynamic
+    /* More_precise must see the other head, which can be a hole
+       behind a name. Leave this case to [parts]. */
+    | Unknown(Dynamic) when Poly.equal(judgment, More_precise) =>
+      `Part(Part.of_typ(ty))
     | Unknown(_) => `Hole
     | Atom(c) => `Atom(c)
     | _ =>
       let part = Part.of_typ(ty);
       switch (part.form) {
-      | Unknown(Dynamic) => `Dynamic
       | Unknown(_) => `Hole
       | _ => `Part(part)
       };
     };
   let is_hole =
     fun
-    | `Dynamic
     | `Hole => true
     | `Atom(_)
     | `Part(_) => false;
   switch (written(a), written(b)) {
-  | (`Hole, `Dynamic) when Poly.equal(judgment, More_precise) => No
   | (`Atom(c), `Atom(d)) when Atom.equal_cls(c, d) =>
     Yes(Lazy.from_val(false))
   | (x, y)
@@ -623,7 +623,6 @@ let types =
     let of_written = (ty, written) =>
       switch (written) {
       | `Part(part) => value(s, part, [])
-      | `Dynamic
       | `Hole
       | `Atom(_) => of_typ(s, ty)
       };

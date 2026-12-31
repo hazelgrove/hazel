@@ -605,7 +605,8 @@ let rec sides = (piece: Any.t): sides => {
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole) | Erased(_) | Dynamic | Internal | SynSwitch,
+        Hole(Invalid(_) | EmptyHole) | Erased(_) | Dynamic | Internal |
+        SynSwitch,
       )
     | Deferral
     | TypeMember(_)
@@ -5094,7 +5095,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   /* A sibling member reads as its path in the signature. */
   | TypeMember(r) => go(Typ.member_as_written(~id=Typ.rep_id(typ), r))
-  | Unknown(Dynamic) => wrap(typ, text_to_pretty(Typ.rep_id(typ), Sort.Typ, BaseAtom.dynamic_token))
+  | Unknown(Dynamic) =>
+    wrap(
+      typ,
+      text_to_pretty(Typ.rep_id(typ), Sort.Typ, BaseAtom.dynamic_token),
+    )
   | Atom(a) =>
     wrap(
       typ,

@@ -89,7 +89,8 @@ let ident_or_keyword = function
    takes it for: `Ćtr` is a constructor, and a word with U+00A0 no name. *)
 let name ~ascii word =
   let open Language.Token in
-  if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
+  if String.equal word Language.BaseAtom.dynamic_token then DYNAMIC_TYPE
+  else if String.for_all word ~f:(fun c -> Char.to_int c < 128) then ascii word
   else if is_livelit word then LIVELIT_IDENT word
   else if is_unqualified_var word then IDENT word
   else if is_ctr word then CONSTRUCTOR_IDENT word

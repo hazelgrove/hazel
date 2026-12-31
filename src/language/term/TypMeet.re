@@ -232,6 +232,10 @@ let meet_of =
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
+    | (Unknown(Dynamic), _)
+        when !is_own_head(b) && written_unknown(head(ctx, b)) => a
+    | (_, Unknown(Dynamic))
+        when !is_own_head(a) && written_unknown(head(ctx, a)) => b
     | (Unknown(_), _) => with_a_hole(b)
     | (_, Unknown(_)) => with_a_hole(a)
     | _ when keep_members =>

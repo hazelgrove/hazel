@@ -32,7 +32,10 @@ let table: list((string, TermBase.Typ.term)) =
        )
     |> List.sort(~compare=((s, _), (s', _)) => String.compare(s, s'))
   )
-  @ [(dynamic_token, Unknown(Dynamic): TermBase.Typ.term), (void_token, Sum([]): TermBase.Typ.term)]
+  @ [
+    (dynamic_token, Unknown(Dynamic): TermBase.Typ.term),
+    (void_token, Sum([]): TermBase.Typ.term),
+  ]
   @ (
     DrvSort.all
     |> List.map(~f=(s: DrvSort.t) =>

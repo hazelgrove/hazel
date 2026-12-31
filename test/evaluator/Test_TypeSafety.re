@@ -279,8 +279,10 @@ type gaps = {
   typ: bool,
 };
 /* An abstract selection erased by elaboration has a known type.
-   Unknown arguments of that selection still count. */
-let has_gap =
+   Unknown arguments of that selection still count.
+   Only the stronger static guarantees require every type to be known.
+   A dynamic annotation and a hole can both hide a failing cast. */
+let needs_runtime_checks =
   Typ.somewhere(t =>
     switch (Typ.written_term(t)) {
     | Unknown(Erased(path)) => Typ.has_unknown(path)
@@ -305,7 +307,7 @@ let gaps = (e: Exp.t): gaps => {
     | Undefined => hole := true
     | DrvQuote(drv, _) when Drv.Any.contains_hole(drv) => hole := true
     | Constructor(_, Some(Some(t)))
-    | Fun(_, _, Some(t), _) when has_gap(t) => typ := true
+    | Fun(_, _, Some(t), _) when needs_runtime_checks(t) => typ := true
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
@@ -336,7 +338,7 @@ let gaps = (e: Exp.t): gaps => {
   };
   let f_typ = (continue, t) => {
     /* A list as the user wrote it has a type that statics is to settle. */
-    if (has_gap(t) && !Typ.is_syn_switch(t)) {
+    if (needs_runtime_checks(t) && !Typ.is_syn_switch(t)) {
       typ := true;
     };
     continue(t);
@@ -369,7 +371,7 @@ let unknown_builtins = (elab: Exp.t): list(Var.t) =>
   List.filter(Exp.free_vars(elab), ~f=x =>
     Option.exists(
       Ctx.lookup_var(Builtins.ctx_init(None), x), ~f=(entry: Ctx.var_entry) =>
-      Typ.has_unknown(entry.typ)
+      needs_runtime_checks(entry.typ)
     )
   );
 
@@ -558,9 +560,9 @@ let reason =
 
 /* ---- The properties ---- */
 
-/* A complete program has no errors, holes or unknown types in the source,
+/* A fully static program has no errors, holes or gradual types in the source,
    elaboration or types of the builtins it uses. */
-let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
+let is_fully_static = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
   !has_static_error(info_map)
   && List.for_all(
        [exp, elab],
@@ -704,7 +706,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   let typ =
     Test_Evaluator_Prelude.elaborated_type(info, exp)
     |> Types.at_evaluation(info, Ctx.empty);
-  let complete = is_complete(info, exp, elab);
+  let complete = is_fully_static(info, exp, elab);
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
