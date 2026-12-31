@@ -1975,6 +1975,168 @@ let float_spelling = () =>
     },
   );
 
+module Number = {
+  let number_info = src => statics(AtOnce.exp(src));
+  let doc = (sort, info_map): ET.doc =>
+    info_map
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_exn(~f=(d: ET.doc) =>
+         switch (sort, d.form.id) {
+         | (`Exp, Web.ExplainThisForm.IntExp | SIntExp | NatExp | FloatExp)
+         | (`Pat, Web.ExplainThisForm.IntPat | SIntPat | FloatPat) => true
+         /* A case also has a numeric scrutinee and numeric branch bodies. */
+         | _ => false
+         }
+       );
+  let pat_doc = number =>
+    doc(`Pat, number_info("case 1 | " ++ number ++ " => 1 | _ => 2 end"));
+
+  let fun_or_let_explanation = (src: string): string =>
+    number_info(src)
+    |> Id.Map.data
+    |> List.concat_map(~f=swept_docs)
+    |> List.find_map_exn(~f=(d: ET.doc) =>
+         switch (d.form.id) {
+         | Web.ExplainThisForm.FunctionExp(Int | SInt | Float)
+         | Web.ExplainThisForm.LetExp(Int | SInt | Float) =>
+           Some(d.explanation)
+         | _ => None
+         }
+       );
+  let form_text = (d: ET.doc) =>
+    Printer.of_segment(~holes="?", d.form.syntactic_form);
+  /* The heading is one tile of the number's own sort, which gives its color,
+     and is short enough for the sidebar. */
+  let check_heading = (label, sort: Haz3lcore.Sort.t, d: ET.doc) =>
+    switch (d.form.syntactic_form) {
+    | [Tile(t)] =>
+      Alcotest.(check(bool))(
+        label ++ " sort",
+        true,
+        Haz3lcore.Sort.equal(t.sort, sort)
+        && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
+      );
+      Alcotest.(check(bool))(
+        label ++ " length",
+        true,
+        Haz3lcore.Token.length(form_text(d)) <= 32,
+      );
+    | _ => Alcotest.fail(label ++ ": heading is not one tile")
+    };
+  let check_number = (number, expected) => {
+    let e_doc = doc(`Exp, number_info(number));
+    check_heading(number ++ " exp heading", Exp, e_doc);
+    Alcotest.(check(string))(
+      number ++ " exp heading",
+      expected,
+      form_text(e_doc),
+    );
+    let p_doc = pat_doc(number);
+    check_heading(number ++ " pat heading", Pat, p_doc);
+    Alcotest.(check(string))(
+      number ++ " pat heading",
+      expected,
+      form_text(p_doc),
+    );
+    Alcotest.(check(bool))(
+      number ++ " pat explanation names " ++ expected,
+      true,
+      String.is_substring(
+        p_doc.explanation,
+        ~substring="`" ++ expected ++ "`",
+      ),
+    );
+    let f_exp = fun_or_let_explanation("fun " ++ number ++ " -> 1");
+    Alcotest.(check(bool))(
+      number ++ " fun explanation names " ++ expected,
+      true,
+      String.is_substring(f_exp, ~substring="`" ++ expected ++ "`"),
+    );
+    let l_exp = fun_or_let_explanation("let " ++ number ++ " = 1 in 1");
+    Alcotest.(check(bool))(
+      number ++ " let explanation names " ++ expected,
+      true,
+      String.is_substring(l_exp, ~substring="`" ++ expected ++ "`"),
+    );
+  };
+  /* A decimal pattern that fits in the sidebar keeps every digit in its heading. */
+  let pattern_keeps_spelling = ((zeros, digit)) => {
+    let number = "0." ++ String.make(zeros, '0') ++ string_of_int(digit);
+    let heading = form_text(pat_doc(number));
+    Alcotest.(check(string))(
+      "pattern heading for " ++ number,
+      number,
+      heading,
+    );
+    true;
+  };
+
+  let spelling = () => {
+    check_number("0.00000000000000000001", "0.00000000000000000001");
+    check_number("0.00000000000000000002", "0.00000000000000000002");
+    check_number("0.10", "0.10");
+    check_number("100000000000000000000", "100000000000000000000");
+    let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
+    check_number(long_int, "1234567890000000…000009876543210");
+    let long_float = "0." ++ String.make(57, '0') ++ "1";
+    check_number(long_float, "0.00000000000000…000000000000001");
+    check_number(String.make(32, '1'), String.make(32, '1'));
+    check_number(
+      String.make(33, '1'),
+      String.make(16, '1') ++ "…" ++ String.make(15, '1'),
+    );
+    /* Without a lexeme (synthetic terms), canonical spelling (never scientific
+       notation) is used for int, sint, nat, and float, in both exp and pat. */
+    let check_synthetic_exp = (label, atom, expected) => {
+      let e: Exp.t = IdTagged.fresh(Atom(atom): Exp.term);
+      let d = doc(`Exp, statics(e));
+      Alcotest.(check(string))(label, expected, form_text(d));
+    };
+    let check_synthetic_pat = (label, atom, expected) => {
+      let p: Pat.t = IdTagged.fresh(Atom(atom): Pat.term);
+      let e: Exp.t =
+        IdTagged.fresh(
+          Fun(
+            p,
+            IdTagged.fresh(Atom(Int(Bigint.one)): Exp.term),
+            None,
+            None,
+          ): Exp.term,
+        );
+      let d = doc(`Pat, statics(e));
+      Alcotest.(check(string))(label ++ " heading", expected, form_text(d));
+      Alcotest.(check(bool))(
+        label ++ " explanation",
+        true,
+        String.is_substring(d.explanation, ~substring="`" ++ expected ++ "`"),
+      );
+    };
+    check_synthetic_exp(
+      "synthetic float exp 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_pat(
+      "synthetic float pat 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_exp("synthetic sint exp", SInt(42), "42");
+    check_synthetic_pat("synthetic sint pat", SInt(42), "42");
+    check_synthetic_exp(
+      "synthetic nat exp",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
+    );
+    check_synthetic_pat(
+      "synthetic nat pat",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
+    );
+  };
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -2053,6 +2215,10 @@ let tests = (
     Alcotest.test_case("explanations spell floats in full", `Quick, () =>
       float_spelling()
     ),
+    Alcotest.test_case(
+      "number literals show as written and shorten in the middle", `Quick, () =>
+      Number.spelling()
+    ),
     coverage_case,
     pairing_case,
     parameterized_types_vdom_case,
@@ -2061,5 +2227,12 @@ let tests = (
     module_name_docs,
     signature_module_item,
     ...type_name_cases @ List.map(~f=golden_case, corpus),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "A small decimal pattern that fits keeps its spelling",
+      QCheck.make(QCheck.Gen.(pair(int_range(19, 29), int_range(1, 9)))),
+      Number.pattern_keeps_spelling,
+    ),
 );
