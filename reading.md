@@ -1,8 +1,12 @@
 # Reading of #3705 (head 0db98d02c7, against origin/dev 7b96b20cb7)
 
-(In progress. Faults are written down as they are found.)
+Three faults of the four grounds:
 
-Three faults of the four grounds so far: a functor with two parameter lists (B); a module in a labeled tuple, which is another module at each use (B, D; the code does what the page says, so the fault is the page's); and time that doubles with each level of nested modules (C, but only from about 22 levels on).
+1. A functor that takes its parameters one after the other is refused when it includes the first one (B, D).
+2. A module in a labeled tuple is another module each time it is named (D, B). The code does what the page of rules says, so the fault is the page's.
+3. Checking takes twice as long for each module inside a module (C by the letter). It is felt from about 20 levels on, so no ordinary program meets it.
+
+I found no wrong program that is accepted (A), and no crash that dev does not have.
 
 ## Faults of the four grounds
 
@@ -97,7 +101,7 @@ Accepted are `let p = (a=A, b=B) in p.a.f(p.a.x)`, and the last program with `le
 
 Why (which rule): §5 gives a member of a module a path, `(Σ@P).m : σ[P/ζ]/(P.m)`, and nothing to an entry of a tuple at `P`. So an entry whose type is a signature that was written has no path, and by "A thing without a path" (§6) each `p.a` is a `let z = p.a in z` of its own. But the reason that §5 gives for "What counts is what is known of a thing" is "else naming a path with `let` would change what is accepted", and here it does. The page would be right with a rule for entries beside the one for members, or if a name that is bound gave its entries names, as a pattern does. I have not worked out either.
 
-The place: `src/language/statics/Statics.re`, the case of `Dot` on a labeled tuple, and `Path.re`, where a thing gets a path. (By reading; I did not try a change.)
+The place: `src/language/statics/Statics.re`, the case of `Dot` on a module, under the comment "RULE (the page, §6). `e.x` for an e without a path is `let z = e in z.x`": each `p.a` before a dot comes there without a path, and gets a new `it`. The path would have to come from `Path.member` on what is known of `p`, which knows nothing of an entry whose type is written. (By reading; I did not try a change.)
 
 What I ran: all these programs on this head. On dev no signature can hide a type, so there is nothing to compare.
 
@@ -126,9 +130,30 @@ The place: `src/language/term/TypWalk.re`, `free_vars_by`, `free`. The parts of 
 
 ## For issues, one line each
 
-- Computed arguments, and members of tuple entries, are shown in messages as `it~e21.T`, a name the user never wrote.
+- Computed arguments, and members of tuple entries, are shown in messages as `it~e21.T`, a name that the user never wrote.
 - The error of an `if`/`case` whose branches do not fit together is in one case printed only as "(static error)" by the command line.
+- A type in a parameterised module is shown in one place as `(abs a -> ([a], [a]))(a)` instead of `Q(a)` (seen through my runner, not in the editor).
+- `{ module A = M1; module B = M1 }` on top of itself 16 times takes 7 s, and has a second cause beside the one of fault 3.
+- RULES.md does not say whether a signature "around the type" counts through an arrow (fault 1).
+
+## What I did
+
+I read the change against dev 7b96b20cb7 in the order you gave, and tried what I suspected with the command line of this head and of dev. For batches I used a copy of the head outside the repository, with a command that checks, runs, steps, prints and types many programs. In the repository I changed nothing but this file.
+
+- **About 350 small programs** on signatures, hiding, functors, second names, recursion, parameters, branches, lists and holes: checked and run. Those of the first five groups were also stepped up to 60 steps: the results are those of evaluation.
+- **2,435 variants of them** (a type or module named, an alias taken away, a definition put in its place, lets regrouped, a part made a hole). Four refusals looked wrong at first, and all four follow from the page. Not among the variants was a module in a labeled tuple, so fault 2 came out only later, by hand.
+- **Printing and reading back**: whole programs, and the type shown for each part. The programs read back with the same number of errors. Types that did not read back name a module that has ended, or were put in badly by my runner.
+- **About 1,600 damaged programs** (a token deleted, or the end cut off): no crash. One hangs, on dev too, and without any module.
+- **The editor**: I typed 134 programs token by token. After each token I asked for the completion, and rendered the context, and the problem line and the explanation of the caret's term and of each error; for all 352 finished programs I rendered them for every term. Nothing raised an exception. After `in`, `;`, `=`, `(` and the like, I looked by hand through the kinds of errors for the first 64: each is about something that is really missing there. I did not judge whether each completion offered is a good one.
+- **Sizes**: chains of `let`, modules, aliases and types overflow in the same range on both (100 to 200 long, with the stack I gave them), and nested `if`s are fine.
+
+What I did not try: the page in a browser (mouse, jump by a click, highlighting), the exercises, the agent's tools, the performance tests and the test suite.
 
 ## Not read
 
-(to be filled in)
+- The tests (53,000 lines), but for places I looked up.
+- `src/web/app/explainthis/data/*`, `src/web/www/style/sidebar.css`, and the small changes (under 20 lines each) in `src/web/view/ShortcutConfiguration`, `editors/code/ContextMenu`, `src/util/Calc.re`, `src/CLI/Diagnostic.re`.
+- `src/language/dynamics/Unboxing.re`; most of the `.rei` files, whose `.re` I read.
+- `src/web/exercises/SyntaxTest.re`: the first 260 lines of its diff only.
+- In part, quickly: `src/haz3lcore/FastParse.re`, `CanonicalCompletion`, `ProbePerform`, `ProbeTargets`, `AutoProbePerform`, `MultiProbe`; `TypHash.re` (the change, not the rest).
+- `CompositionCore/*`, `projectors/*`, `TableCore`, `ExplainThis.re`, `proof/*`, `SyntaxTest` and `docs/parameterized-types.md` I read as a diff, and tried nothing in them.
