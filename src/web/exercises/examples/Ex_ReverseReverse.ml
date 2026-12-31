@@ -200,7 +200,7 @@ let exercise : Exercise.t =
                 719d3da6-0de4-4085-b589-9ad7108c76f3)(content(Whitespace\" \
                 \")))))((Grout((id 2567f067-c8de-4ca2-940e-b2d796774665)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =
@@ -225,7 +225,7 @@ let exercise : Exercise.t =
                 false)))(relatives((siblings(()((Grout((id \
                 d99aef7b-4e33-4302-8845-ad23ac1f0225)(shape Convex)(spaces \
                 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text = "\194\191\n";
@@ -282,7 +282,7 @@ let exercise : Exercise.t =
                 35640d7b-aa55-4a90-ba71-066d414ebd0a)(content(Whitespace\" \
                 \")))))((Grout((id d672e3e8-daae-461d-88f8-ad3a8deaa4a7)(shape \
                 Convex)(spaces 0))))))(ancestors())))(caret \
-                Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                 -1)(pinned_stack())(indicated_call())(time())(seq \
                 0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
              backup_text =

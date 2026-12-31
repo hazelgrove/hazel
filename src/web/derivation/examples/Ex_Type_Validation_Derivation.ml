@@ -13,7 +13,7 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              efc74579-6572-44f2-aee4-ded4e05dfd42)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+             Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
@@ -84,7 +84,7 @@ let exercise : DerivationExercise.spec =
              \"))))))))))((Grout((id \
              32e53e29-00db-400c-ac2d-f50181ae32e4)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+             Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
@@ -151,7 +151,7 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          ea30a991-2c1d-4a74-abc8-8f722dceaf57)(form(Tok \
                          A))(sort(Drv Typ)))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                         Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$delta |- (fun x : A -> x) : A -> A\n";
@@ -185,7 +185,7 @@ let exercise : DerivationExercise.spec =
                                A))(sort(Drv Typ))))(Secondary((id \
                                5f130cc6-9023-47b5-ae0f-85551b61f85f)(content(Whitespace\" \
                                \"))))))))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                               Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$delta |- valid A end\n";
@@ -220,7 +220,7 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                5a536b52-485d-40c7-925e-4c694e4ec61d)(form(Tok \
                                A))(sort(Drv Typ)))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                               Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$delta' |- x : A\n";

@@ -40,7 +40,8 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
-  [@sexp.default None] [@sexp_drop_default.sexp]
+  /* Require this field even though it stores no history. Older trees
+     can put live code inside a line note and must use the backup. */
   reversal: reversal(t),
 };
 

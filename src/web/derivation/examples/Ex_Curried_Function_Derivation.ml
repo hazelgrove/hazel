@@ -16,7 +16,7 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              42b8e844-b468-4b26-b6e0-dae13ea4cfdd)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+             Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
@@ -93,7 +93,7 @@ let exercise : DerivationExercise.spec =
              \"))))))))))((Grout((id \
              4b9328bc-5f8b-4a5b-ad6e-24e77283fe10)(shape Convex)(spaces \
              0))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+             Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
              -1)(pinned_stack())(indicated_call())(time())(seq \
              0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
@@ -130,7 +130,7 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          f7982761-dd07-4f7c-9645-5765ea94f8bc)(form(Tok \
                          Num))(sort(Drv Typ)))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                         Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$ctx_ab |- a : Num\n";
@@ -165,7 +165,7 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          d6466a4b-8bf5-4f12-9f59-5d7bd6ee1e63)(form(Tok \
                          Num))(sort(Drv Typ)))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                         Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$ctx_ab |- b : Num\n";
@@ -278,7 +278,7 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          70eaae77-3061-4950-9b99-e176db51b5b3)(form(Tok \
                          Num))(sort(Drv Typ)))))()))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                         Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                          -1)(pinned_stack())(indicated_call())(time())(seq \
                          0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
@@ -371,7 +371,7 @@ let exercise : DerivationExercise.spec =
                                2d1a2fb5-4d75-4edb-8c31-46fa40d60001)(form(Tok \
                                Num))(sort(Drv \
                                Typ)))))()))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                               Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                -1)(pinned_stack())(indicated_call())(time())(seq \
                                0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text =
@@ -437,7 +437,7 @@ let exercise : DerivationExercise.spec =
                                      34727f0c-8f47-4cfd-be03-332d06d568d7)(form(Tok \
                                      Num))(sort(Drv \
                                      Typ)))))()))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                                     Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                      -1)(pinned_stack())(indicated_call())(time())(seq \
                                      0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text =
@@ -491,7 +491,7 @@ let exercise : DerivationExercise.spec =
                                            c13feebb-188f-4ba1-a01b-372b845c21fa)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))()))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
+                                           Outer)(reversal())(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
                                            -1)(pinned_stack())(indicated_call())(time())(seq \
                                            0)(step_range())(pending_focus())(anchor())(pinned_span())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text =
