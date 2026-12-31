@@ -1193,6 +1193,13 @@ the Tree into view and raise both extents to four before timing clicks
 and navigation. This also checks that each resize animation finishes.
 Use `tree-smoke.cjs` for visible geometry, picking and live edits.
 
+For each action, `send` measures time to the first evaluator request.
+`lastMessage` measures time from the same click or key to the last worker
+message observed before the result changes. Check `requests` and
+`messages` first. One request can yield several progress updates. The
+interval from `send` to `lastMessage` includes queueing, transfer and
+main-thread delays. It does not measure evaluator CPU time.
+
 When the handler is fast but the next frame is late, profile the main
 thread between those events. For Tree, even clearing a nonexistent
 completion could invalidate syntax. Matching probe selectors against the

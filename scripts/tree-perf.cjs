@@ -21,6 +21,22 @@ async function measure(browser) {
   page.setDefaultTimeout(180000);
   try {
     await page.addInitScript(() => {
+      // Observe only the evaluator. Do not decode messages or touch the
+      // worker protocol. Each action waits for its own result before the next.
+      const evaluator = new WeakSet();
+      window.Worker = class extends Worker {
+        constructor(url, ...args) {
+          super(url, ...args);
+          if (new URL(url, document.baseURI).pathname.endsWith("/worker.js")) {
+            evaluator.add(this);
+            this.addEventListener("message", () => window.treeMessage?.("receive"));
+          }
+        }
+        postMessage(...args) {
+          if (evaluator.has(this)) window.treeMessage?.("send");
+          return super.postMessage(...args);
+        }
+      };
       const times = window.treeTimings = {};
       // Observe the editor while it loads. No whole-page queries during clicks.
       const observer = new MutationObserver(() => {
@@ -86,6 +102,16 @@ async function measure(browser) {
         observe.observe(result, opts);
         const start = performance.now();
         const elapsed = () => Math.round(performance.now() - start);
+        window.treeMessage = direction => {
+          if (row.result != null) return;
+          if (direction === "send") {
+            row.send ??= elapsed();
+            row.requests = (row.requests ?? 0) + 1;
+          } else if (row.send != null) {
+            row.lastMessage = elapsed();
+            row.messages = (row.messages ?? 0) + 1;
+          }
+        };
         dispatch();
         row.handler = elapsed();
         // The first frame observes the updated label. The following frame
@@ -95,6 +121,7 @@ async function measure(browser) {
         await frame();
         row.paintBound = elapsed();
         await until(() => row.result != null);
+        window.treeMessage = null;
         observe.disconnect();
         if (canvas !== panel.querySelector("canvas")) throw Error("Canvas replaced");
         return row;
