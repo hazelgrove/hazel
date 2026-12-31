@@ -20,6 +20,7 @@ let surround = (~root: Sort.t, n, exp) => {
   | (Mod, _) => OutlineHarness.seg(~root, members)
   | (_, 0) => QCheck_Util.editable_segment(e)
   | (_, 1) => OutlineHarness.seg(m)
+  /* The two test roots are Mod and Exp. Only Mod needs a member wrapper. */
   | (_, 2) => OutlineHarness.seg(m ++ "} in M.N.y")
   | _ =>
     OutlineHarness.seg(
