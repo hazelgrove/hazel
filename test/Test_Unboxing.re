@@ -14,6 +14,11 @@ let unboxed_testable = (inner_testable: testable('a)) =>
 let big_int_testable =
   testable(Fmt.using(Bigint.to_string, Fmt.string), Bigint.equal);
 let dhexp_typ = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
+let typed_list =
+  pair(
+    list(dhexp_typ),
+    testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal),
+  );
 
 let test_does_not_match = (name, type_testable, request, term) =>
   test_case(
@@ -68,26 +73,30 @@ let tests = (
       // ListLit requests
       test_matches(
         "ListLit to ListLit",
-        list(dhexp_typ),
+        typed_list,
         ListLit,
-        list_lit([1, 2, 3] |> List.map(~f=int)),
-        [1, 2, 3] |> List.map(~f=int),
+        list_lit(~ty=Typ.int(), [1, 2, 3] |> List.map(~f=int)),
+        ([1, 2, 3] |> List.map(~f=int), Typ.int()),
       ),
       test_does_not_match(
         "ListLit to ListLitn, incorrect length",
         list(dhexp_typ),
         ListLitn(2),
-        list_lit([1, 2, 3] |> List.map(~f=int)),
+        list_lit(~ty=Typ.unknown(Internal), [1, 2, 3] |> List.map(~f=int)),
       ),
       test_indet_match(
         "Cons to ListLit",
-        list(dhexp_typ),
+        typed_list,
         ListLit,
-        cons(1 |> int, cons(2 |> int, empty_hole())),
+        cons(
+          ~ty=Typ.unknown(Internal),
+          1 |> int,
+          cons(~ty=Typ.unknown(Internal), 2 |> int, empty_hole()),
+        ),
       ),
       test_indet_match(
         "Ascribed Hole to ListLit",
-        list(dhexp_typ),
+        typed_list,
         ListLit,
         asc(empty_hole(), Typ.(list(empty_hole()))),
       ),
@@ -96,26 +105,38 @@ let tests = (
         "ListLit to ListLitn, correct length",
         list(dhexp_typ),
         ListLitn(3),
-        list_lit([1, 2, 3] |> List.map(~f=int)),
+        list_lit(~ty=Typ.unknown(Internal), [1, 2, 3] |> List.map(~f=int)),
         [1, 2, 3] |> List.map(~f=int),
       ),
       test_indet_match(
         "Cons to ListLitn, length > cons: indet match",
         list(dhexp_typ),
         ListLitn(3),
-        cons(1 |> int, cons(2 |> int, empty_hole())),
+        cons(
+          ~ty=Typ.unknown(Internal),
+          1 |> int,
+          cons(~ty=Typ.unknown(Internal), 2 |> int, empty_hole()),
+        ),
       ),
       test_does_not_match(
         "Cons to ListLitn, length < cons: does not match",
         list(dhexp_typ),
         ListLitn(1),
-        cons(1 |> int, cons(2 |> int, empty_hole())),
+        cons(
+          ~ty=Typ.unknown(Internal),
+          1 |> int,
+          cons(~ty=Typ.unknown(Internal), 2 |> int, empty_hole()),
+        ),
       ),
       test_matches(
         "ListLitn to Cons, correct length",
         list(dhexp_typ),
         ListLitn(3),
-        cons(1 |> int, list_lit([int(2), int(3)])),
+        cons(
+          ~ty=Typ.unknown(Internal),
+          1 |> int,
+          list_lit(~ty=Typ.unknown(Internal), [int(2), int(3)]),
+        ),
         [1, 2, 3] |> List.map(~f=int),
       ),
       test_indet_match(
@@ -129,28 +150,35 @@ let tests = (
         "ListLit to Cons: empty tail",
         pair(dhexp_typ, dhexp_typ),
         Cons,
-        list_lit([1] |> List.map(~f=int)),
-        (1 |> int, list_lit([])),
+        list_lit(~ty=Typ.unknown(Internal), [1] |> List.map(~f=int)),
+        (1 |> int, list_lit(~ty=Typ.unknown(Internal), [])),
       ),
       test_matches(
         "ListLit to Cons: non-empty tail",
         pair(dhexp_typ, dhexp_typ),
         Cons,
-        list_lit([1, 2, 3] |> List.map(~f=int)),
-        (1 |> int, list_lit([2, 3] |> List.map(~f=int))),
+        list_lit(~ty=Typ.unknown(Internal), [1, 2, 3] |> List.map(~f=int)),
+        (
+          1 |> int,
+          list_lit(~ty=Typ.unknown(Internal), [2, 3] |> List.map(~f=int)),
+        ),
       ),
       test_does_not_match(
         "EmptyList to Cons",
         pair(dhexp_typ, dhexp_typ),
         Cons,
-        list_lit([]),
+        list_lit(~ty=Typ.unknown(Internal), []),
       ),
       test_matches(
         "Cons to Cons",
         pair(dhexp_typ, dhexp_typ),
         Cons,
-        cons(1 |> int, cons(2 |> int, empty_hole())),
-        (1 |> int, cons(2 |> int, empty_hole())),
+        cons(
+          ~ty=Typ.unknown(Internal),
+          1 |> int,
+          cons(~ty=Typ.unknown(Internal), 2 |> int, empty_hole()),
+        ),
+        (1 |> int, cons(~ty=Typ.unknown(Internal), 2 |> int, empty_hole())),
       ),
       test_indet_match(
         "Ascribed Hole to Cons",
@@ -265,8 +293,8 @@ let tests = (
             switch (unbox(LabeledTupleProjection("j"), orig)) {
             | Matches(Entries(entries)) =>
               Matches(Exp.tuple_entries(entries))
-            | Matches(Elements(elements)) =>
-              Matches(Exp.list_lit(elements))
+            | Matches(Elements(elements, ty)) =>
+              Matches(Exp.list_lit(~ty, elements))
             | IndetMatch => IndetMatch
             | DoesNotMatch => DoesNotMatch
             };

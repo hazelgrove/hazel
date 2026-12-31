@@ -99,6 +99,7 @@ let print_any = (any: Any.t): string =>
   switch (
     any
     |> ExpToSegment.any_to_segment(
+         ~ctx=ExpToSegment.in_scope_everywhere,
          ~settings=ExpToSegment.Settings.editable(~inline=true),
        )
     |> Printer.of_segment(~holes="?", _)
@@ -223,8 +224,26 @@ let corpus = [
   ("let-annot-pat", "let x : Int = 1 in x"),
   /* Application patterns — reaches AppPat.funaps/conaps. */
   ("ap-pat", "let f(x) = x * 2 in f(3)"),
-  /* Type functions — reaches TypFunctionExp. */
+  /* Type abstractions — reaches TypFunctionExp. */
   ("typfun", "typfun a -> fun x : a -> x"),
+  /* Parameterized types, type functions, multi-binder poly and type
+     application — reach ParamTyAliasExp, ParamTPat, TypAbsTyp,
+     TypParamApTyp, TypArgsTyp, PolyTyp, TupleTPat and TypFunApExp. */
+  (
+    "param-alias",
+    "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+  ),
+  ("abs", "type F = abs a -> [a] in let x : F(Int) = [1] in x"),
+  /* A deferred type argument — reaches DeferredTypParamApTyp and
+     DeferralTyp. */
+  (
+    "deferred-typ-ap",
+    "type P(a, b) = (a, b) in type S = P(Bool, _) in let r : S(Int) = (true, 1) in r",
+  ),
+  (
+    "poly2",
+    "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+  ),
   /* Labeled tuple pattern — reaches FunctionExp.functions_tuplabel. */
   ("fun-tuplabel", "fun (x=y) -> y"),
   /* Two-level cons pattern — reaches ListPat.cons2. */
@@ -235,6 +254,17 @@ let corpus = [
   /* Partial application — its doc links a synthesized id that is not a real
      term, which shows up as <unmapped>. */
   ("deferred-ap", "let plus = fun (x, y) -> x + y in plus(1, _)"),
+  /* Module paths and member access, in types and terms, and a tuple type
+     projection for contrast. */
+  (
+    "module-path",
+    "module M = { module P = { type T = Int }; let x = 1 } in let y : M.P.T = M.x in y",
+  ),
+  (
+    "sig-module",
+    "let m : { module P : { type T = Int }; let x : Int } = { module P = { type T = Int }; let x = 1 } in m",
+  ),
+  ("tuple-path", "type P = (x = Int) in let a : P..x = 1 in a"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -429,21 +459,21 @@ true => BoolExp colorings=[]|},
   (
     "fun-annot-pat",
     {|Int => IntTyp colorings=[]
-fun x:(Int) -> x => (FunctionExp Base) colorings=[x,x:(Int)]
-fun x:(Int) -> x => (FunctionExp Var) colorings=[x,x]
+fun x:Int -> x => (FunctionExp Base) colorings=[x,x:Int]
+fun x:Int -> x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "let-annot-pat",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-let x:(Int) = 1 in x => (LetExp Base) colorings=[1,x]
-let x:(Int) = 1 in x => (LetExp Var) colorings=[1,x,x]
+let x:Int = 1 in x => (LetExp Base) colorings=[1,x]
+let x:Int = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "ap-pat",
@@ -465,12 +495,118 @@ x => VarPat colorings=[]|},
     "typfun",
     {|a => VarTPat colorings=[]
 a => VarTyp colorings=[]
-fun x:(a) -> x => (FunctionExp Base) colorings=[x,x:(a)]
-fun x:(a) -> x => (FunctionExp Var) colorings=[x,x]
-typfun a -> fun x:(a) -> x => TypFunctionExp colorings=[a,fun x:(a) -> x]
+fun x:a -> x => (FunctionExp Base) colorings=[x,x:a]
+fun x:a -> x => (FunctionExp Var) colorings=[x,x]
+typfun a -> fun x:a -> x => TypFunctionExp colorings=[a,fun x:a -> x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(a) => TypAnnPat colorings=[a,x]|},
+x:a => TypAnnPat colorings=[a,x]|},
+  ),
+  (
+    "param-alias",
+    {|(1, true) => Tuple2Exp colorings=[1,true]
+(1, true) => TupleExp colorings=[]
+(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+1 => IntExp colorings=[]
+Bool => BoolTyp colorings=[]
+Int => IntTyp colorings=[]
+Int, Bool => TypArgsTyp colorings=[Bool,Int]
+T => VarTPat colorings=[]
+T => VarTyp colorings=[]
+T(Int, Bool) => TypParamApTyp colorings=[Bool,Int,T]
+T(a, b) => ParamTPat colorings=[T,a,b]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+let x:T(Int, Bool) = (1, true) in x => (LetExp Base) colorings=[(1, true),x]
+let x:T(Int, Bool) = (1, true) in x => (LetExp Var) colorings=[(1, true),x,x]
+true => BoolExp colorings=[]
+type T(a, b) = (a, b) in let x:T(Int, Bool) = (1, true) in x => ParamTyAliasExp colorings=[(a, b),T,a,b]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+x:T(Int, Bool) => TypAnnPat colorings=[T(Int, Bool),x]|},
+  ),
+  (
+    "abs",
+    {|1 => IntExp colorings=[]
+F => VarTPat colorings=[]
+F => VarTyp colorings=[]
+F(Int) => TypParamApTyp colorings=[F,Int]
+Int => IntTyp colorings=[]
+[1] => ListExp colorings=[]
+[a] => ListTyp colorings=[a]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+abs a -> [a] => TypAbsTyp colorings=[[a],a]
+let x:F(Int) = [1] in x => (LetExp Base) colorings=[[1],x]
+let x:F(Int) = [1] in x => (LetExp Var) colorings=[[1],x,x]
+type F = abs a -> [a] in let x:F(Int) = [1] in x => TyAliasExp colorings=[F,abs a -> [a]]
+x => VarExp colorings=[]
+x => VarPat colorings=[]
+x:F(Int) => TypAnnPat colorings=[F(Int),x]|},
+  ),
+  (
+    "deferred-typ-ap",
+    {|(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+(true, 1) => Tuple2Exp colorings=[1,true]
+(true, 1) => TupleExp colorings=[]
+1 => IntExp colorings=[]
+Bool => BoolTyp colorings=[]
+Bool, _ => TypArgsTyp colorings=[Bool,_]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P(Bool, _) => DeferredTypParamApTyp colorings=[Bool,P,_]
+P(a, b) => ParamTPat colorings=[P,a,b]
+S => VarTPat colorings=[]
+S => VarTyp colorings=[]
+S(Int) => TypParamApTyp colorings=[Int,S]
+_ => DeferralTyp colorings=[]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+let r:S(Int) = (true, 1) in r => (LetExp Base) colorings=[(true, 1),r]
+let r:S(Int) = (true, 1) in r => (LetExp Var) colorings=[(true, 1),r,r]
+r => VarExp colorings=[]
+r => VarPat colorings=[]
+r:S(Int) => TypAnnPat colorings=[S(Int),r]
+true => BoolExp colorings=[]
+type P(a, b) = (a, b) in type S = P(Bool, _) in let r:S(Int) = (true, 1) in r => ParamTyAliasExp colorings=[(a, b),P,a,b]
+type S = P(Bool, _) in let r:S(Int) = (true, 1) in r => TyAliasExp colorings=[P(Bool, _),S]|},
+  ),
+  (
+    "poly2",
+    {|(a, b) -> a => ArrowTyp colorings=[(a, b),a]
+(a, b) => Tuple2Typ colorings=[a,b]
+(a, b) => TupleTyp colorings=[]
+(x, _) => Tuple2Pat colorings=[_,x]
+(x, _) => TuplePat colorings=[]
+Bool => BoolTyp colorings=[]
+Int => IntTyp colorings=[]
+Int, Bool => TypArgsTyp colorings=[Bool,Int]
+_ => WildPat colorings=[]
+a => VarTPat colorings=[]
+a => VarTyp colorings=[]
+a, b => TupleTPat colorings=[a,b]
+b => VarTPat colorings=[]
+b => VarTyp colorings=[]
+f => VarExp colorings=[]
+f => VarPat colorings=[]
+f @< Int, Bool > => TypFunApExp colorings=[Bool,Int,f]
+f:(poly a, b -> (a, b) -> a) => TypAnnPat colorings=[f,poly a, b -> (a, b) -> a]
+fun (x, _) -> x => (FunctionExp Base) colorings=[(x, _),x]
+fun (x, _) -> x => (FunctionExp Tuple) colorings=[(x, _),x]
+fun (x, _) -> x => (FunctionExp Tuple2) colorings=[_,x,x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Base) colorings=[f,typfun a, b -> fun (x, _) -> x]
+let f:(poly a, b -> (a, b) -> a) = typfun a, b -> fun (x, _) -> x in f @< Int, Bool > => (LetExp Var) colorings=[f,f @< Int, Bool >,typfun a, b -> fun (x, _) -> x]
+poly a, b -> (a, b) -> a => PolyTyp colorings=[(a, b) -> a,a,b]
+typfun a, b -> fun (x, _) -> x => TypFunctionExp colorings=[a,b,fun (x, _) -> x]
+x => VarExp colorings=[]
+x => VarPat colorings=[]|},
   ),
   (
     "fun-tuplabel",
@@ -594,7 +730,238 @@ Int => IntTyp colorings=[]
 T => VarTPat colorings=[]
 type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
   ),
+  (
+    "module-path",
+    {|1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+M => ModuleRefTyp colorings=[]
+M => VarExp colorings=[]
+M => VarPat colorings=[]
+M.P => ModuleDotTyp colorings=[]
+M.P.T => ModuleDotTyp colorings=[]
+M.x => ModuleDotExp colorings=[M,x]
+P => ModuleMember colorings=[]
+P => VarPat colorings=[]
+T => ModuleMember colorings=[]
+T => VarTPat colorings=[]
+let x = 1 => ModLetDecl colorings=[]
+let y:M.P.T = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:M.P.T = M.x in y => (LetExp Var) colorings=[M.x,y,y]
+module M = { module P = { type T = Int }; let x = 1 } in let y:M.P.T = M.x in y => ModuleKeywordExp colorings=[]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+x => ModuleMember colorings=[]
+x => VarPat colorings=[]
+y => VarExp colorings=[]
+y => VarPat colorings=[]
+y:M.P.T => TypAnnPat colorings=[M.P.T,y]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]|},
+  ),
+  (
+    "sig-module",
+    {|1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => SigModuleDecl colorings=[]
+P => VarPat colorings=[]
+P:{ type T = Int } => SigModuleDecl colorings=[]
+T => VarTPat colorings=[]
+let m:{ module P:{ type T = Int }; let x:Int } = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
+let m:{ module P:{ type T = Int }; let x:Int } = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
+let x = 1 => ModLetDecl colorings=[]
+let x:Int => SigLetDecl colorings=[]
+m => VarExp colorings=[]
+m => VarPat colorings=[]
+m:{ module P:{ type T = Int }; let x:Int } => TypAnnPat colorings=[m,{ module P:{ type T = Int }; let x:Int }]
+module P = { type T = Int } => ModuleKeywordDecl colorings=[]
+module P:{ type T = Int } => SigModuleDecl colorings=[]
+type T = Int => ModTypeDecl colorings=[]
+type T = Int => SigTypeDecl colorings=[]
+x => VarPat colorings=[]
+x:Int => TypAnnPat colorings=[Int,x]
+{ module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
+{ module P:{ type T = Int }; let x:Int } => SigTyp colorings=[]
+{ type T = Int } => ModuleExp colorings=[]
+{ type T = Int } => SigTyp colorings=[]|},
+  ),
+  (
+    "tuple-path",
+    {|(x=Int) => LabeledTyp colorings=[Int,x]
+1 => IntExp colorings=[]
+Int => IntTyp colorings=[]
+P => VarTPat colorings=[]
+P => VarTyp colorings=[]
+P..x => DotTyp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+a:P..x => TypAnnPat colorings=[P..x,a]
+let a:P..x = 1 in a => (LetExp Base) colorings=[1,a]
+let a:P..x = 1 in a => (LetExp Var) colorings=[1,a,a]
+type P = (x=Int) in let a:P..x = 1 in a => TyAliasExp colorings=[(x=Int),P]
+x => Label colorings=[]|},
+  ),
 ];
+
+/* What the sidebar says about the type names of a program, where they are bound
+   and where they are used. */
+let texts_of_type_names = (src: string): list(string) =>
+  Id.Map.data(info_map_of(src))
+  |> List.filter_map(~f=(info: Info.t) =>
+       switch (info) {
+       /* a constructor of a sum */
+       | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => None
+       | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+       | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
+         switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+         | Doc(d) => Some(d.explanation)
+         | Prose(_)
+         | Markdown(_)
+         | NoDoc
+         | DrvSyntax(_) => None
+         }
+       /* Only names of types are of interest. */
+       | _ => None
+       }
+     )
+  |> List.dedup_and_sort(~compare=String.compare);
+
+let alias_texts = ["`T` is the name of a type.", "`T` names a type."];
+let variable_texts = [
+  "`a` binds a type variable.",
+  "`a` is a type variable.",
+];
+
+let type_name_cases =
+  List.map(
+    [
+      ("type T = Int in let x : T = 1 in x", alias_texts),
+      ("type T = + A + B(T) in let x : T = A in x", alias_texts),
+      ("typfun a -> fun x : a -> x", variable_texts),
+      ("let x : poly a -> a = ? in x", variable_texts),
+      ("let x : rec a -> [a] = ? in x", variable_texts),
+      (
+        "type T = abs a -> [a] in let x : T(Int) = [] in x",
+        alias_texts @ variable_texts,
+      ),
+      (
+        "type T(a) = [a] in let x : T(Int) = [] in x",
+        alias_texts @ variable_texts,
+      ),
+      ("typfun a, a -> 1", ["`a` binds a type variable."]),
+    ],
+    ~f=((src, texts)) =>
+    Alcotest.test_case("type names in " ++ src, `Quick, () =>
+      Alcotest.(check(list(string)))(src, texts, texts_of_type_names(src))
+    )
+  );
+
+let invalid_type_name =
+  Alcotest.test_case(
+    "an invalid type name",
+    `Quick,
+    () => {
+      let said =
+        Id.Map.data(info_map_of("type 1a = Int in 1"))
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTPat(_) =>
+               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               | Prose(text) => Some(text)
+               | Doc(_)
+               | Markdown(_)
+               | NoDoc
+               | DrvSyntax(_) => None
+               }
+             /* Only the type name is of interest. */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=String.compare);
+      Alcotest.(check(list(string)))(
+        "what is said of it",
+        ["This is not a valid type name."],
+        said,
+      );
+    },
+  );
+
+let module_name_docs =
+  Alcotest.test_case(
+    "Only the name of a signature member describes a declaration",
+    `Quick,
+    () => {
+      let check = (src, expected, info_map) => {
+        let found =
+          Id.Map.data(info_map)
+          |> List.filter_map(~f=(info: Info.t) =>
+               switch (info) {
+               | InfoMPat({ user_term: { term: Var("M"), _ }, _ })
+               | InfoPat({ user_term: { term: Var("M"), _ }, _ }) =>
+                 Some(
+                   switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+                   | Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+                   | Prose(msg) => msg
+                   | _ => "other"
+                   },
+                 )
+               | _ => None
+               }
+             )
+          |> List.dedup_and_sort(~compare=String.compare);
+        Alcotest.(check(list(string)))(src, [expected], found);
+      };
+      List.iter(
+        [
+          ("{ module M = { let x = 1 } }", "VarPat"),
+          ("module M = { let x = 1 } in M", "VarPat"),
+          ("type S = { module M : { let x : Int } } in 1", "SigModuleDecl"),
+        ],
+        ~f=((src, expected)) =>
+        check(src, expected, info_map_of(src))
+      );
+      /* While editing, a definition can occur in a hole, outside the literal
+         which would check its binder as an ordinary value pattern. */
+      let m = MPat.fresh(Var("M"));
+      let item = Mod.fresh(ModuleMod(m, Exp.fresh(Module([]))));
+      check(
+        "a definition in a hole",
+        "Module name",
+        statics(Exp.fresh(MultiHole([Mod(item)]))),
+      );
+    },
+  );
+let signature_module_item =
+  Alcotest.test_case(
+    "a module that a signature declares",
+    `Quick,
+    () => {
+      let info_map =
+        info_map_of("type S = { module M : { let x : Int } } in 1");
+      let groups =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoSig({ cls: Sig(SigModule), _ }) =>
+               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               | Doc(d) =>
+                 Some(Web.ExplainThisForm.show_group_id(d.group.id))
+               | Prose(_)
+               | Markdown(_)
+               | NoDoc
+               | DrvSyntax(_) => None
+               }
+             /* Only the module item is of interest. */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=String.compare);
+      Alcotest.(check(list(string)))(
+        "its documentation",
+        ["SigModuleDecl"],
+        groups,
+      );
+    },
+  );
 
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
    guards the docs it visits, so the reached set is asserted exactly: losing
@@ -654,8 +1021,11 @@ let expected_groups = [
   "ConsExp",
   "ConsPat",
   "DeferralExp",
+  "DeferralTyp",
   "DeferredApExp",
+  "DeferredTypParamApTyp",
   "DotExp",
+  "DotTyp",
   "EmptyHoleExp",
   "FunApExp",
   "IfExp",
@@ -665,20 +1035,44 @@ let expected_groups = [
   "Label",
   "LabeledExp",
   "LabeledPat",
+  "LabeledTyp",
   "ListConcatExp",
   "ListExp",
+  "ListTyp",
+  "ModLetDecl",
+  "ModTypeDecl",
+  "ModuleDotExp",
+  "ModuleDotTyp",
+  "ModuleExp",
+  "ModuleKeywordDecl",
+  "ModuleKeywordExp",
+  "ModuleMember",
+  "ModuleRefTyp",
+  "ParamTPat",
+  "ParamTyAliasExp",
   "PipelineExp",
+  "PolyTyp",
   "SeqExp",
+  "SigLetDecl",
+  "SigModuleDecl",
+  "SigTyp",
+  "SigTypeDecl",
   "TestExp",
   "Tuple2Exp",
   "Tuple2Pat",
+  "Tuple2Typ",
   "Tuple3Exp",
   "Tuple3Pat",
   "TupleExp",
   "TuplePat",
+  "TupleTPat",
   "TyAliasExp",
+  "TypAbsTyp",
   "TypAnnPat",
+  "TypArgsTyp",
+  "TypFunApExp",
   "TypFunctionExp",
+  "TypParamApTyp",
   "VarExp",
   "VarPat",
   "VarTPat",
@@ -773,6 +1167,450 @@ let golden_case = ((name, src)) =>
         |> Option.value(~default="<no golden recorded for " ++ name ++ ">");
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
     },
+  );
+
+let find_info = (src: string, pred: Info.t => bool): Info.t => {
+  let info_map = statics(AtOnce.exp(src));
+  let found =
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      Id.equal(id, Info.id_of(info)) && pred(info) ? [info, ...acc] : acc
+    );
+  switch (found) {
+  | [info] => info
+  /* The test is meaningful only when exactly one info matches. */
+  | _ =>
+    Alcotest.failf(
+      "expected 1 matching info in %s, found %d",
+      src,
+      List.length(found),
+    )
+  };
+};
+
+let rendered_pattern_heading = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  List.iter(
+    ["1", String.make(33, '1')],
+    ~f=n => {
+      let cursor =
+        find_info(
+          "fun " ++ n ++ " -> ?",
+          fun
+          | InfoPat({ user_term: { term: Atom(_), _ }, _ }) => true
+          | _ => false,
+        );
+      let view =
+        ET.view(
+          ~globals,
+          ~inject=_ => Ui_effect.Ignore,
+          ~explainThisModel=docs,
+          {
+            cursor: Some(cursor),
+            indicated: None,
+            deduction: None,
+          },
+        )
+        |> H.unsafe_convert_exn;
+      let tokens = H.select(view, ~selector=".syntactic-form .token.Pat");
+      Alcotest.(check(int))(
+        "pattern color for " ++ n,
+        1,
+        List.length(tokens),
+      );
+    },
+  );
+};
+
+let parameterized_types_vdom_case =
+  Alcotest.test_case(
+    "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
+    `Quick,
+    () => {
+      module H = Virtual_dom_test_helpers.Node_helpers;
+      let render_info = (info: Info.t): string =>
+        switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+        | ET.Doc({ group, form, explanation, _ }) =>
+          let (node, _color_map) =
+            ET.mk_explanation(
+              ~globals,
+              ~inject=_ => Ui_effect.Ignore,
+              group.id,
+              form.id,
+              explanation,
+              docs,
+            );
+          node |> H.unsafe_convert_exn |> H.inner_text;
+        /* The test reads rendered documentation, so any decision without it is
+           a failure. */
+        | _ => Alcotest.fail("expected ExplainThis Doc decision")
+        };
+      let typfun_text =
+        render_info(
+          find_info(
+            "let swap : poly a, b -> (a, b) -> (b, a) = typfun a, b -> fun (x, y) -> (y, x) in swap@<Int, Bool>",
+            fun
+            | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+            /* Only the `typfun` is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "typfun explanation mentions type abstraction and poly: "
+        ++ typfun_text,
+        true,
+        String.is_substring(typfun_text, ~substring="type abstraction")
+        && String.is_substring(typfun_text, ~substring="poly"),
+      );
+      let abs_text =
+        render_info(
+          find_info(
+            "type F = abs a -> [a] in let x : F(Int) = [1] in x",
+            fun
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            /* Only the `abs` type is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "abs explanation mentions type function and kind Type -> Type: "
+        ++ abs_text,
+        true,
+        String.is_substring(abs_text, ~substring="type function")
+        && String.is_substring(abs_text, ~substring="Type -> Type"),
+      );
+      /* Not "a type", as statics has it: what the outer `abs` gives is a type
+         function. */
+      let curried_text =
+        render_info(
+          find_info(
+            "type Res = abs e -> abs o -> + Err(e) + Ok(o) in 1",
+            fun
+            | InfoTyp({
+                user_term: { term: TypAbs(_, { term: TypAbs(_), _ }), _ },
+                _,
+              }) =>
+              true
+            /* Only the outer `abs` is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "a curried abs gives a result: " ++ curried_text,
+        true,
+        String.is_substring(
+          curried_text,
+          ~substring="Apply it to a type argument to get the result",
+        ),
+      );
+      let rec_text =
+        render_info(
+          find_info(
+            "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1",
+            fun
+            | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+            /* Only the `rec` type is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "rec explanation mentions type function and kind Type -> Type: "
+        ++ rec_text,
+        true,
+        String.is_substring(rec_text, ~substring="recursive type function")
+        && String.is_substring(rec_text, ~substring="Type -> Type"),
+      );
+      /* Multi-binder `abs`: one "and" between the binders, and the
+         arguments counted rather than spelled as an unexplained `T(…)`
+         (2254/F61, F62). */
+      let abs2_text =
+        render_info(
+          find_info(
+            "type F = abs a, b -> (a, b) in let x : F(Int, Bool) = (1, true) in x",
+            fun
+            | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+            /* Only the `abs` type is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "two-binder abs explanation is concise: " ++ abs2_text,
+        true,
+        String.is_substring(abs2_text, ~substring="mapping a and b to body")
+        && String.is_substring(abs2_text, ~substring="2 type arguments")
+        && !String.is_substring(abs2_text, ~substring=" and returning")
+        && !String.is_substring(abs2_text, ~substring="`T("),
+      );
+      /* Multi-item `links` forms number their labels instead of doubling
+         the noun (2254/F63). */
+      let no_doubled_nouns = (name, text) =>
+        Alcotest.(check(bool))(
+          name ++ " has no doubled nouns: " ++ text,
+          false,
+          List.exists(
+            ["argument argument", "type type", "and and"], ~f=substring =>
+            String.is_substring(String.lowercase(text), ~substring)
+          ),
+        );
+      let numbered = (name, text) =>
+        Alcotest.(check(bool))(
+          name ++ " numbers its type arguments: " ++ text,
+          true,
+          String.is_substring(
+            text,
+            ~substring="type argument 1 and type argument 2",
+          ),
+        );
+      let param_ap_text =
+        render_info(
+          find_info(
+            "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+            fun
+            | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+            /* Only the type application is sought. */
+            | _ => false,
+          ),
+        );
+      numbered("T(Int, Bool)", param_ap_text);
+      no_doubled_nouns("T(Int, Bool)", param_ap_text);
+      let typ_fun_ap_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoExp({ user_term: { term: TypAp(_), _ }, _ }) => true
+            /* Only the `@<…>` application is sought. */
+            | _ => false,
+          ),
+        );
+      numbered("f@<Int, Bool>", typ_fun_ap_text);
+      no_doubled_nouns("f@<Int, Bool>", typ_fun_ap_text);
+      /* A deferred type argument, on the application and on the `_`. */
+      let deferred_src = "type R(e, o) = + E(e) + O(o) in type S = R(String, _) in 1";
+      let deferred_text =
+        render_info(
+          find_info(
+            deferred_src,
+            fun
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
+              TypDeferral.has_deferral(arg)
+            /* Only the application with a deferred argument is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "deferred application explanation: " ++ deferred_text,
+        true,
+        String.is_substring(
+          deferred_text,
+          ~substring="Applies the type function to type argument 1",
+        )
+        && String.is_substring(
+             deferred_text,
+             ~substring="deferring type argument 2",
+           )
+        && String.is_substring(deferred_text, ~substring="Type -> Type")
+        && String.is_substring(
+             deferred_text,
+             ~substring="of the deferred argument.",
+           ),
+      );
+      no_doubled_nouns("R(String, _)", deferred_text);
+      let deferral_text =
+        render_info(
+          find_info(
+            deferred_src,
+            fun
+            | InfoTyp({ user_term: { term: Deferral, _ }, _ }) => true
+            /* Only the `_` argument is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "deferral explanation: " ++ deferral_text,
+        true,
+        String.is_substring(
+          deferral_text,
+          ~substring="Defers this type argument",
+        ),
+      );
+      let all_deferred_text =
+        render_info(
+          find_info(
+            "type F(a) = [a] in type B = F(_) in 1",
+            fun
+            | InfoTyp({ user_term: { term: TypParamAp(_, arg), _ }, _ }) =>
+              TypDeferral.has_deferral(arg)
+            /* Only the application with a deferred argument is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "single deferred slot explanation: " ++ all_deferred_text,
+        true,
+        String.is_substring(
+          all_deferred_text,
+          ~substring="Defers the type argument of the type function",
+        ),
+      );
+      let poly_text =
+        render_info(
+          find_info(
+            "let f : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in f@<Int, Bool>",
+            fun
+            | InfoTyp({ user_term: { term: Poly(_), _ }, _ }) => true
+            /* Only the `poly` type is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "poly explanation mentions polymorphic type and typfun: " ++ poly_text,
+        true,
+        String.is_substring(poly_text, ~substring="polymorphic type")
+        && String.is_substring(poly_text, ~substring="typfun"),
+      );
+      /* Check the embedded examples for layout and static errors. */
+      let check_examples = (src: string, pred: Info.t => bool) => {
+        let info = find_info(src, pred);
+        switch (doc_of(~docs, info)) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.iter(
+            d.form.examples,
+            ~f=(ex: Web.ExplainThisForm.example) => {
+              /* About what the panel shows without scrolling: it is 400px
+                 wide, some 60px of them padding, and a character of the
+                 code font 10.4px. */
+              let fits = line => String.length(line) <= 34;
+              Alcotest.(check(list(string)))(
+                "example has no line wider than the panel: " ++ ex.message,
+                [],
+                Printer.of_segment(~holes="?", Lazy.force(ex.term))
+                |> String.split_lines
+                |> List.map(~f=String.rstrip)
+                |> List.filter(~f=line => !fits(line)),
+              );
+              let exp = MakeTerm.go(Lazy.force(ex.term)).term;
+              let info_map = statics(exp);
+              let error_count =
+                Id.Map.fold(
+                  info_map, ~init=0, ~f=(~key as _, ~data as i, acc) =>
+                  Info.is_error(i) ? acc + 1 : acc
+                );
+              Alcotest.(check(int))(
+                "example has 0 static errors: " ++ ex.message,
+                0,
+                error_count,
+              );
+            },
+          )
+        };
+      };
+      check_examples(
+        "module M : {type T = Int; let x : T} = {type T = Int; let x = 1} in M",
+        fun
+        | InfoSig({ cls: Sig(SigType), _ }) => true
+        | _ => false,
+      );
+      check_examples(
+        "typfun a -> fun x : a -> x",
+        fun
+        | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+        /* Only the `typfun` is sought. */
+        | _ => false,
+      );
+      check_examples(
+        "typfun a, b -> fun (x, y) : (a, b) -> (y, x)",
+        fun
+        | InfoExp({ user_term: { term: TypFun(_), _ }, _ }) => true
+        /* Only the `typfun` is sought. */
+        | _ => false,
+      );
+      check_examples(
+        "type F = abs a -> [a] in 1",
+        fun
+        | InfoTyp({ user_term: { term: TypAbs(_), _ }, _ }) => true
+        /* Only the `abs` type is sought. */
+        | _ => false,
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in let x : T(Int, Bool) = (1, true) in x",
+        fun
+        | InfoExp({ user_term: { term: TyAlias(_), _ }, _ }) => true
+        /* Only the type alias expression is sought. */
+        | _ => false,
+      );
+      List.iter(
+        ["let x : T(Int) = 1 in x", "let x : T(Int, Int) = 1 in x"], ~f=src =>
+        check_examples(
+          src,
+          fun
+          | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+          /* Only the type application is sought. */
+          | _ => false,
+        )
+      );
+      let is_rec: Info.t => bool =
+        fun
+        | InfoTyp({ user_term: { term: Rec(_), _ }, _ }) => true
+        /* Only the `rec` type is sought. */
+        | _ => false;
+      let rec_type = "type P = rec P -> + Z + S(P) in 1";
+      let rec_function = "type T = rec R -> abs a -> + Leaf + Branch(R(a)) in 1";
+      check_examples(rec_type, is_rec);
+      check_examples(rec_function, is_rec);
+      let example_ids = src =>
+        switch (doc_of(~docs, find_info(src, is_rec))) {
+        | None => Alcotest.fail("expected ExplainThis doc for " ++ src)
+        | Some(d) =>
+          List.map(d.form.examples, ~f=(ex: Web.ExplainThisForm.example) =>
+            Web.ExplainThisForm.show_example_id(ex.sub_id)
+          )
+        };
+      Alcotest.(check(list(string)))(
+        "a recursive type has the Peano example",
+        ["RecTyp"],
+        example_ids(rec_type),
+      );
+      Alcotest.(check(list(string)))(
+        "a recursive type function is shown written both ways",
+        ["RecTypFunction"],
+        example_ids(rec_function),
+      );
+      check_examples(
+        "type T(a, b) = (a, b) in type U = T(Int, _) in 1",
+        fun
+        | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+        /* Only the application with a deferred argument is sought. */
+        | _ => false,
+      );
+    },
+  );
+
+/* A capitalized name is parsed as a constructor; when its newest binding is
+   a module, it is documented as the variable it is. */
+let capitalized_reference_case =
+  Alcotest.test_case(
+    "a module reference is a variable, a constructor stays one", `Quick, () =>
+    List.iter(
+      ~f=
+        ((src, expected)) =>
+          Alcotest.check(
+            Alcotest.bool,
+            src ++ " documents M as " ++ expected,
+            true,
+            List.mem(
+              String.split_lines(doc_fingerprint(src)),
+              "M => " ++ expected ++ " colorings=[]",
+              ~equal=String.equal,
+            ),
+          ),
+      [
+        ("module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in module M = { let x = 1 } in M", "VarExp"),
+        ("type C = + M in M", "CtrExp"),
+        ("module M = { let x = 1 } in type C = + M in M", "CtrExp"),
+      ],
+    )
   );
 
 /* `narrow_color_map` keeps one id's entry (or none, for an absent id) when
@@ -872,6 +1710,112 @@ let narrow_color_map_tests = [
     },
   ),
 ];
+
+/* 2254/F156: the parentheses of a binder explain what they hold. */
+let parenthesized_binders = () =>
+  List.iter(
+    [
+      "typfun (a, b) -> 0",
+      "typfun ((a, b)) -> 0",
+      "typfun (a) -> 0",
+      "type T = abs (a, b) -> a in 0",
+    ],
+    ~f=src => {
+      let term =
+        switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+        | Some(e) => e
+        | None => Alcotest.fail("Failed to parse: " ++ src)
+        };
+      let info_map = statics(term);
+      let form = info =>
+        doc_of(~docs, info)
+        |> Option.map(~f=(d: ET.doc) =>
+             Web.ExplainThisForm.show_form_id(d.form.id)
+           );
+      let parens =
+        Id.Map.data(info_map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTPat({ user_term: { term: Parens(inner), _ }, _ }) =>
+               Some((info, inner))
+             /* Only parenthesized type patterns are sought. */
+             | _ => None
+             }
+           );
+      Alcotest.(check(bool))(
+        src ++ ": has a parenthesized binder",
+        false,
+        List.is_empty(parens),
+      );
+      List.iter(
+        parens,
+        ~f=((info, inner)) => {
+          Alcotest.(check(bool))(
+            src ++ ": documented",
+            true,
+            Option.is_some(form(info)),
+          );
+          Alcotest.(check(option(string)))(
+            src ++ ": as what it holds",
+            Option.bind(Id.Map.find(info_map, TPat.rep_id(inner)), ~f=form),
+            form(info),
+          );
+        },
+      );
+    },
+  );
+
+/* An implicitly quantified annotation is explained as it is written: what
+   the explanation highlights is in the program (2955/F18). */
+let implicit_poly_annotation = () => {
+  let info_map = info_map_of("let id : a -> a = fun x -> x in id");
+  let colorings =
+    Id.Map.data(info_map)
+    |> List.concat_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoPat({ user_term: { term: Asc(_, _), _ }, _ }) =>
+           List.concat_map(swept_docs(info), ~f=(d: ET.doc) => d.colorings)
+         /* only the annotated pattern's explanation is asked for */
+         | _ => []
+         }
+       );
+  Alcotest.(check(list(string)))(
+    "highlights",
+    ["a -> a", "id"],
+    List.map(colorings, ~f=((_, id)) => canonical_id(info_map, id))
+    |> List.sort(~compare=String.compare),
+  );
+};
+
+/* The head of `type T(a) = …` may be in parentheses, and is explained as the
+   same declaration. */
+let parenthesized_alias_head = () => {
+  let form = src => {
+    let term =
+      switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+      | Some(e) => e
+      | None => Alcotest.fail("Failed to parse: " ++ src)
+      };
+    Id.Map.find(statics(term), Exp.rep_id(term))
+    |> Option.bind(~f=doc_of(~docs))
+    |> Option.map(~f=(d: ET.doc) =>
+         Web.ExplainThisForm.show_form_id(d.form.id)
+       );
+  };
+  let explains = (expected, src) =>
+    Alcotest.(check(option(string)))(src, form(expected), form(src));
+  explains("type T(a) = [a] in 1", "type (T(a)) = [a] in 1");
+  explains("type T = Int in 1", "type (T) = Int in 1");
+  Alcotest.(check(bool))(
+    "a parameterized declaration has an explanation of its own",
+    false,
+    Option.equal(
+      String.equal,
+      form("type T(a) = [a] in 1"),
+      form("type T = Int in 1"),
+    ),
+  );
+};
 
 /* A labeled entry's `=` belongs to the term whose entries it is in (a
    tuple, or a partial application's arguments), so the indicated tile
@@ -1065,34 +2009,25 @@ let float_spelling = () =>
     },
   );
 
-let number_literal_spelling = () => {
-  let exp_doc = (src: string): ET.doc =>
-    info_map_of(src)
+module Number = {
+  let number_info = src => statics(AtOnce.exp(src));
+  let doc = (sort, info_map): ET.doc =>
+    info_map
     |> Id.Map.data
     |> List.concat_map(~f=swept_docs)
     |> List.find_exn(~f=(d: ET.doc) =>
-         switch (d.form.id) {
-         | Web.ExplainThisForm.IntExp
-         | Web.ExplainThisForm.SIntExp
-         | Web.ExplainThisForm.NatExp
-         | Web.ExplainThisForm.FloatExp => true
+         switch (sort, d.form.id) {
+         | (`Exp, Web.ExplainThisForm.IntExp | SIntExp | NatExp | FloatExp)
+         | (`Pat, Web.ExplainThisForm.IntPat | SIntPat | FloatPat) => true
+         /* A case also has a numeric scrutinee and numeric branch bodies. */
          | _ => false
          }
        );
-  let pat_doc = (src: string): ET.doc =>
-    info_map_of(src)
-    |> Id.Map.data
-    |> List.concat_map(~f=swept_docs)
-    |> List.find_exn(~f=(d: ET.doc) =>
-         switch (d.form.id) {
-         | Web.ExplainThisForm.IntPat
-         | Web.ExplainThisForm.SIntPat
-         | Web.ExplainThisForm.FloatPat => true
-         | _ => false
-         }
-       );
+  let pat_doc = number =>
+    doc(`Pat, number_info("case 1 | " ++ number ++ " => 1 | _ => 2 end"));
+
   let fun_or_let_explanation = (src: string): string =>
-    info_map_of(src)
+    number_info(src)
     |> Id.Map.data
     |> List.concat_map(~f=swept_docs)
     |> List.find_map_exn(~f=(d: ET.doc) =>
@@ -1105,8 +2040,6 @@ let number_literal_spelling = () => {
        );
   let form_text = (d: ET.doc) =>
     Printer.of_segment(~holes="?", d.form.syntactic_form);
-  /* The heading is one tile of the number's own sort, which gives its color,
-     and is short enough for the sidebar. */
   let check_heading = (label, sort: Haz3lcore.Sort.t, d: ET.doc) =>
     switch (d.form.syntactic_form) {
     | [Tile(t)] =>
@@ -1115,23 +2048,18 @@ let number_literal_spelling = () => {
         true,
         Haz3lcore.Sort.equal(t.sort, sort)
         && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
-      );
-      Alcotest.(check(bool))(
-        label ++ " length",
-        true,
-        Haz3lcore.Token.length(form_text(d)) <= 32,
-      );
+      )
     | _ => Alcotest.fail(label ++ ": heading is not one tile")
     };
   let check_number = (number, expected) => {
-    let e_doc = exp_doc(number);
+    let e_doc = doc(`Exp, number_info(number));
     check_heading(number ++ " exp heading", Exp, e_doc);
     Alcotest.(check(string))(
       number ++ " exp heading",
       expected,
       form_text(e_doc),
     );
-    let p_doc = pat_doc("case 1 | " ++ number ++ " => 1 | _ => 2 end");
+    let p_doc = pat_doc(number);
     check_heading(number ++ " pat heading", Pat, p_doc);
     Alcotest.(check(string))(
       number ++ " pat heading",
@@ -1139,113 +2067,194 @@ let number_literal_spelling = () => {
       form_text(p_doc),
     );
     Alcotest.(check(bool))(
-      number ++ " pat explanation names " ++ expected,
+      number ++ " pat explanation names " ++ number,
       true,
-      String.is_substring(
-        p_doc.explanation,
-        ~substring="`" ++ expected ++ "`",
-      ),
+      String.is_substring(p_doc.explanation, ~substring="`" ++ number ++ "`"),
     );
     let f_exp = fun_or_let_explanation("fun " ++ number ++ " -> 1");
     Alcotest.(check(bool))(
-      number ++ " fun explanation names " ++ expected,
+      number ++ " fun explanation names " ++ number,
       true,
-      String.is_substring(f_exp, ~substring="`" ++ expected ++ "`"),
+      String.is_substring(f_exp, ~substring="`" ++ number ++ "`"),
     );
     let l_exp = fun_or_let_explanation("let " ++ number ++ " = 1 in 1");
     Alcotest.(check(bool))(
-      number ++ " let explanation names " ++ expected,
+      number ++ " let explanation names " ++ number,
       true,
-      String.is_substring(l_exp, ~substring="`" ++ expected ++ "`"),
+      String.is_substring(l_exp, ~substring="`" ++ number ++ "`"),
     );
   };
-  check_number("0.00000000000000000001", "0.00000000000000000001");
-  check_number("0.10", "0.10");
-  check_number("100000000000000000000", "100000000000000000000");
-  let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
-  check_number(long_int, "1234567890000000…000009876543210");
-  let long_float = "0." ++ String.make(57, '0') ++ "1";
-  check_number(long_float, "0.00000000000000…000000000000001");
-  check_number(String.make(32, '1'), String.make(32, '1'));
-  check_number(
-    String.make(33, '1'),
-    String.make(16, '1') ++ "…" ++ String.make(15, '1'),
-  );
-  /* Without a lexeme (synthetic terms), canonical spelling (never scientific
-     notation) is used for int, sint, nat, and float, in both exp and pat. */
-  let check_synthetic_exp = (label, atom, expected) => {
-    let e: Exp.t = IdTagged.fresh(Atom(atom): Exp.term);
-    let d =
-      statics(e)
-      |> Id.Map.data
-      |> List.concat_map(~f=swept_docs)
-      |> List.find_exn(~f=(d: ET.doc) =>
-           switch (d.form.id) {
-           | Web.ExplainThisForm.IntExp
-           | Web.ExplainThisForm.SIntExp
-           | Web.ExplainThisForm.NatExp
-           | Web.ExplainThisForm.FloatExp => true
-           | _ => false
-           }
-         );
-    Alcotest.(check(string))(label, expected, form_text(d));
+  /* A decimal pattern that fits keeps every digit in its heading. */
+  let pattern_keeps_spelling = number => {
+    let heading = form_text(pat_doc(number));
+    Alcotest.(check(string))(
+      "pattern heading for " ++ number,
+      number,
+      heading,
+    );
   };
-  let check_synthetic_pat = (label, atom, expected) => {
-    let p: Pat.t = IdTagged.fresh(Atom(atom): Pat.term);
-    let e: Exp.t =
-      IdTagged.fresh(
-        Fun(p, IdTagged.fresh(Atom(Int(Bigint.one)): Exp.term), None, None): Exp.term,
+  /* Selecting parentheses preserves the inner decimal’s trailing zero. */
+  let wrapper_keeps_spelling = number => {
+    let wrapped = "(" ++ number ++ "0)";
+    let outer =
+      find_info(
+        wrapped,
+        fun
+        | InfoExp({ user_term: { term: Parens(_), _ }, _ }) => true
+        | _ => false,
       );
-    let d =
-      statics(e)
-      |> Id.Map.data
-      |> List.concat_map(~f=swept_docs)
-      |> List.find_exn(~f=(d: ET.doc) =>
-           switch (d.form.id) {
-           | Web.ExplainThisForm.IntPat
-           | Web.ExplainThisForm.SIntPat
-           | Web.ExplainThisForm.FloatPat => true
-           | _ => false
-           }
-         );
-    Alcotest.(check(string))(label ++ " heading", expected, form_text(d));
-    Alcotest.(check(bool))(
-      label ++ " explanation",
-      true,
-      String.is_substring(d.explanation, ~substring="`" ++ expected ++ "`"),
+    switch (doc_of(~docs, outer)) {
+    | Some(d) =>
+      Alcotest.(check(string))(
+        "wrapped heading for " ++ wrapped,
+        number ++ "0",
+        form_text(d),
+      )
+    | None => Alcotest.fail("missing heading for " ++ wrapped)
+    };
+  };
+  let decimal_headings = ((zeros, digit)) => {
+    let number = "0." ++ String.make(zeros, '0') ++ string_of_int(digit);
+    pattern_keeps_spelling(number);
+    wrapper_keeps_spelling(number);
+    true;
+  };
+
+  let spelling = () => {
+    check_number("0.00000000000000000001", "0.00000000000000000001");
+    check_number("0.00000000000000000002", "0.00000000000000000002");
+    check_number("0.10", "0.10");
+    let first = String.make(16, '1');
+    let last = String.make(15, '1');
+    List.iter(["00", "01"], ~f=middle =>
+      check_number(first ++ middle ++ last, first ++ "…" ++ last)
+    );
+
+    check_number("100000000000000000000", "100000000000000000000");
+    let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
+    check_number(long_int, "1234567890000000…000009876543210");
+    let long_float = "0." ++ String.make(57, '0') ++ "1";
+    check_number(long_float, "0.00000000000000…000000000000001");
+    check_number(String.make(32, '1'), String.make(32, '1'));
+    check_number(
+      String.make(33, '1'),
+      String.make(16, '1') ++ "…" ++ String.make(15, '1'),
+    );
+    /* Without a lexeme (synthetic terms), canonical spelling (never scientific
+       notation) is used for int, sint, nat, and float, in both exp and pat. */
+    let check_synthetic_exp = (label, atom, expected) => {
+      let e: Exp.t = IdTagged.fresh(Atom(atom): Exp.term);
+      let d = doc(`Exp, statics(e));
+      Alcotest.(check(string))(label, expected, form_text(d));
+    };
+    let check_synthetic_pat = (label, atom, expected) => {
+      let p: Pat.t = IdTagged.fresh(Atom(atom): Pat.term);
+      let e: Exp.t =
+        IdTagged.fresh(
+          Fun(
+            p,
+            IdTagged.fresh(Atom(Int(Bigint.one)): Exp.term),
+            None,
+            None,
+          ): Exp.term,
+        );
+      let d = doc(`Pat, statics(e));
+      Alcotest.(check(string))(label ++ " heading", expected, form_text(d));
+      Alcotest.(check(bool))(
+        label ++ " explanation",
+        true,
+        String.is_substring(d.explanation, ~substring="`" ++ expected ++ "`"),
+      );
+    };
+    check_synthetic_exp(
+      "synthetic float exp 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_pat(
+      "synthetic float pat 1e-20",
+      Float(1e-20),
+      "0.00000000000000000001",
+    );
+    check_synthetic_exp("synthetic sint exp", SInt(42), "42");
+    check_synthetic_pat("synthetic sint pat", SInt(42), "42");
+    check_synthetic_exp(
+      "synthetic nat exp",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
+    );
+    check_synthetic_pat(
+      "synthetic nat pat",
+      Nat(Bigint.of_string("100000000000000000000")),
+      "100000000000000000000",
     );
   };
-  check_synthetic_exp(
-    "synthetic float exp 1e-20",
-    Float(1e-20),
-    "0.00000000000000000001",
-  );
-  check_synthetic_pat(
-    "synthetic float pat 1e-20",
-    Float(1e-20),
-    "0.00000000000000000001",
-  );
-  check_synthetic_exp("synthetic sint exp", SInt(42), "42");
-  check_synthetic_pat("synthetic sint pat", SInt(42), "42");
-  check_synthetic_exp(
-    "synthetic nat exp",
-    Nat(Bigint.of_string("100000000000000000000")),
-    "100000000000000000000",
-  );
-  check_synthetic_pat(
-    "synthetic nat pat",
-    Nat(Bigint.of_string("100000000000000000000")),
-    "100000000000000000000",
-  );
 };
 
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case(
+      "member explanations cover a projection from a signature",
+      `Quick,
+      () => {
+        let src = "type S = { type T = Int } in let x : S..T = 1 in x";
+        let docs =
+          info_map_of(src) |> Id.Map.data |> List.concat_map(~f=swept_docs);
+        let doc =
+          List.find_exn(docs, ~f=(d: ET.doc) =>
+            switch (d.group.id) {
+            | ModuleMember => true
+            | _ => false
+            }
+          );
+        Alcotest.(
+          check(
+            bool,
+            doc.explanation,
+            true,
+            String.is_substring(doc.explanation, ~substring="signature"),
+          )
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A folded binder is explained as a variable", `Quick, () =>
+      List.iter(
+        [
+          ("fun ^^fold(x) -> x", "FunctionExp"),
+          ("let ^^fold(x) = 1 in x", "LetExp"),
+        ],
+        ~f=((src, form)) =>
+        Alcotest.(check(bool))(
+          src,
+          true,
+          String.is_substring(
+            doc_fingerprint(src),
+            ~substring="(" ++ form ++ " Var)",
+          ),
+        )
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
+    Alcotest.test_case(
+      "a parenthesized binder is explained as what it holds",
+      `Quick,
+      parenthesized_binders,
+    ),
+    Alcotest.test_case(
+      "a parenthesized alias head is explained as without parentheses",
+      `Quick,
+      parenthesized_alias_head,
+    ),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case(
+      "an implicitly quantified annotation is highlighted (2955/F18)",
+      `Quick,
+      implicit_poly_annotation,
     ),
     Alcotest.test_case(
       "ExplainThis.decide picks the indicated labeled entry",
@@ -1262,10 +2271,27 @@ let tests = (
     ),
     Alcotest.test_case(
       "number literals show as written and shorten in the middle", `Quick, () =>
-      number_literal_spelling()
+      Number.spelling()
+    ),
+    Alcotest.test_case(
+      "numeric pattern headings render as patterns",
+      `Quick,
+      rendered_pattern_heading,
     ),
     coverage_case,
     pairing_case,
-    ...List.map(~f=golden_case, corpus),
-  ],
+    parameterized_types_vdom_case,
+    capitalized_reference_case,
+    invalid_type_name,
+    module_name_docs,
+    signature_module_item,
+    ...type_name_cases @ List.map(~f=golden_case, corpus),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "Decimal patterns and parenthesized decimals keep their spelling",
+      QCheck.make(QCheck.Gen.(pair(int_range(19, 28), int_range(1, 9)))),
+      Number.decimal_headings,
+    ),
 );

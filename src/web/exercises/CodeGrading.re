@@ -47,20 +47,22 @@ let int_of_box =
     : None;
 };
 
-let read_int_input = (id: string): option(int) =>
-  int_of_box(
-    Js_of_ocaml.Js.Opt.get(
-      Js_of_ocaml.Dom_html.CoerceTo.input(JsUtil.get_elem_by_id(id)), () =>
-      assert(false)
-    ),
-  );
-
-let read_text_input = (id: string): option(string) =>
+let input_by_id = id =>
   JsUtil.get_elem_by_id_opt(id)
   |> Option.bind(~f=el =>
        Js_of_ocaml.Js.Opt.to_option(Js_of_ocaml.Dom_html.CoerceTo.input(el))
-     )
-  |> Option.map(~f=el => Js_of_ocaml.Js.to_string(el##.value));
+     );
+
+let read_int_input = id => input_by_id(id) |> Option.bind(~f=int_of_box);
+
+/* Pending or missing results can leave a stored hint without an input. */
+let read_hints = (input_id, results) =>
+  List.mapi(results, ~f=(i, (_, stored)) =>
+    switch (input_by_id(input_id(i))) {
+    | Some(el) => Js_of_ocaml.Js.to_string(el##.value)
+    | None => stored
+    }
+  );
 
 module TestValidationReport = {
   /* Its own, as other panels' point editors can be open at the same time. */
@@ -257,6 +259,7 @@ module TestValidationReport = {
 };
 
 module MutationTestingReport = {
+  let hint_input_id = i => "hint-input-" ++ string_of_int(i);
   /* Its own, as other panels' point editors can be open at the same time. */
   let points_input_id = "mut-test-point-max-input";
 
@@ -360,12 +363,12 @@ module MutationTestingReport = {
         ~inject_update_mut_test_rep,
         ~eval_pending,
         ~score,
-        ~total,
         ~found,
         ~results: list((TestStatus.t, hint)),
         ~max_points,
       )
       : Node.t => {
+    let total = List.length(results);
     let score_node = eval_pending ? pending_score_view() : score_view(score);
     div(
       ~attrs=[Attr.class_("test-text")],
@@ -389,11 +392,7 @@ module MutationTestingReport = {
                   Widgets.button(Icons.confirm, _ =>
                     switch (read_int_input(points_input_id)) {
                     | Some(dist) =>
-                      let new_hints =
-                        List.mapi(results, ~f=(i, (_, stored)) =>
-                          read_text_input("hint-input-" ++ string_of_int(i))
-                          |> Option.value(~default=stored)
-                        );
+                      let new_hints = read_hints(hint_input_id, results);
                       Virtual_dom.Vdom.Effect.Many([
                         inject_editing_mut_test_rep,
                         inject_update_mut_test_rep(dist, new_hints),
@@ -481,7 +480,6 @@ module MutationTestingReport = {
           ~select_textbox,
           ~eval_pending,
           ~score=score_of_percent(percentage(report), max_points),
-          ~total,
           ~found,
           ~results=report.results,
           ~max_points,
@@ -523,7 +521,7 @@ module MutationTestingReport = {
           input(
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
-              Attr.id("hint-input-" ++ string_of_int(i)),
+              Attr.id(hint_input_id(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
@@ -634,6 +632,7 @@ module MutationTestingReport = {
 };
 
 module SyntaxReport = {
+  let hint_input_id = i => "syntax-hint-input-" ++ string_of_int(i);
   type t = {
     hinted_results: list((bool, hint)),
     percentage,
@@ -682,7 +681,7 @@ module SyntaxReport = {
           input(
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
-              Attr.id("syntax-hint-input-" ++ string_of_int(i)),
+              Attr.id(hint_input_id(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
@@ -776,14 +775,9 @@ module SyntaxReport = {
                                 Icons.confirm,
                                 _ => {
                                   let new_hints =
-                                    List.mapi(
+                                    read_hints(
+                                      hint_input_id,
                                       syntax_report.hinted_results,
-                                      ~f=(i, (_, stored)) =>
-                                      read_text_input(
-                                        "syntax-hint-input-"
-                                        ++ string_of_int(i),
-                                      )
-                                      |> Option.value(~default=stored)
                                     );
 
                                   let update_events = [
@@ -834,6 +828,7 @@ module SyntaxReport = {
 };
 
 module ImplGradingReport = {
+  let hint_input_id = i => "impl-hint-input-" ++ string_of_int(i);
   /* Its own, as other panels' point editors can be open at the same time. */
   let points_input_id = "impl-grd-point-max-input";
 
@@ -965,7 +960,7 @@ module ImplGradingReport = {
           input(
             ~attrs=[
               Attr.classes(["test-hint", "test-instance"]),
-              Attr.id("impl-hint-input-" ++ string_of_int(i)),
+              Attr.id(hint_input_id(i)),
               Attr.value(hint),
               Attr.create("min", "0"),
               Attr.on_focus_js_of_ocaml(_ => select_textbox),
@@ -1106,14 +1101,9 @@ module ImplGradingReport = {
                                   switch (read_int_input(points_input_id)) {
                                   | Some(dist) =>
                                     let new_hints =
-                                      List.mapi(
+                                      read_hints(
+                                        hint_input_id,
                                         report.hinted_results,
-                                        ~f=(i, (_, stored)) =>
-                                        read_text_input(
-                                          "impl-hint-input-"
-                                          ++ string_of_int(i),
-                                        )
-                                        |> Option.value(~default=stored)
                                       );
                                     Virtual_dom.Vdom.Effect.Many([
                                       inject_set_editing_impl_grd_rep,

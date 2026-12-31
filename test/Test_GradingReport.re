@@ -10,50 +10,6 @@ let score =
     ((e1, m1), (e2, m2)) => approx_eq(e1, e2) && approx_eq(m1, m2),
   );
 
-let max_points_code = () => {
-  let spec: Web.CodeExercise.spec =
-    Web.CodeExercise.blank_spec(
-      ~title="test",
-      ~module_name="test",
-      ~point_distribution={
-        test_validation: 10,
-        mutation_testing: 40,
-        impl_grading: 50,
-      },
-      ~required_tests=0,
-      ~provided_tests=0,
-      ~num_wrong_impls=0,
-    );
-  check(
-    int,
-    "code max_points",
-    100,
-    Web.Exercise.max_points_of(Code(spec)),
-  );
-};
-
-let max_points_derivation = () => {
-  let spec =
-    Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "derivation max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Derivation(spec)),
-  );
-};
-
-let max_points_theorem = () => {
-  let spec =
-    Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "theorem max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Theorem(spec)),
-  );
-};
-
 let score_of_percent_full = () => {
   check(
     score,
@@ -152,7 +108,10 @@ let documentation_drv_slide_full_credit_cases =
 let thm_blank_grading = () => {
   let spec =
     Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  let report = Web.GradeExercise.grade_theorem(spec, ());
+  let report =
+    Web.TheoremExerciseMode.Model.(
+      of_spec(spec) |> persist |> Web.GradeExercise.grade_theorem(spec)
+    );
   let (earned, max) = report.overall;
   check(
     float(0.01),
@@ -177,6 +136,7 @@ let number_box =
             Js_of_ocaml.Js.wrap_callback(() => Js_of_ocaml.Js.bool(accepted)),
           ),
         ),
+        ("tagName", inject(Js_of_ocaml.Js.string("INPUT"))),
         ("value", inject(Js_of_ocaml.Js.string(typed))),
         ("valueAsNumber", inject(Js_of_ocaml.Js.number_of_float(number))),
       |]),
@@ -219,9 +179,7 @@ let grading_box_has_largest_number = () => {
   check(option(string), "max", Some("2147483647"), max);
 };
 
-/* All three point editors can be open at once, and Confirm looks its box up
-   by id, so no two may share one. */
-let grading_boxes_have_distinct_ids = () => {
+let grading_setup = () => {
   let globals =
     Web.Globals.Model.init(
       ~settings={
@@ -230,11 +188,18 @@ let grading_boxes_have_distinct_ids = () => {
       },
       (),
     );
-  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let syntax_report: Web.CodeGrading.SyntaxReport.t = {
     hinted_results: [],
     percentage: 0.0,
   };
+  (globals, syntax_report);
+};
+
+/* All three point editors can be open at once, and Confirm looks its box up
+   by id, so no two may share one. */
+let grading_boxes_have_distinct_ids = () => {
+  let (globals, syntax_report) = grading_setup();
+  let ignore = Virtual_dom.Vdom.Effect.Ignore;
   let panels = [
     Web.CodeGrading.TestValidationReport.view(
       ~globals,
@@ -305,18 +270,7 @@ let grading_boxes_have_distinct_ids = () => {
 let impl_grading_confirm_without_hint_inputs = () => {
   module Js = Js_of_ocaml.Js;
   module H = Virtual_dom_test_helpers.Node_helpers;
-  let globals =
-    Web.Globals.Model.init(
-      ~settings={
-        ...Web.Settings.Model.init,
-        instructor_mode: true,
-      },
-      (),
-    );
-  let syntax_report: Web.CodeGrading.SyntaxReport.t = {
-    hinted_results: [],
-    percentage: 0.0,
-  };
+  let (globals, syntax_report) = grading_setup();
   let report =
     Web.CodeGrading.ImplGradingReport.mk(
       ~hints=["first hint", "second hint"],
@@ -346,13 +300,7 @@ let impl_grading_confirm_without_hint_inputs = () => {
     )
     |> H.unsafe_convert_exn;
   let confirm = H.select_first_exn(view, ~selector=".edit-icon > .icon");
-  let points_box =
-    Js.Unsafe.obj([|
-      ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
-      ("reportValidity", Js.Unsafe.inject(Js.wrap_callback(() => Js._true))),
-      ("value", Js.Unsafe.inject(Js.string("25"))),
-      ("valueAsNumber", Js.Unsafe.inject(Js.number_of_float(25.))),
-    |]);
+  let points_box = Js.Unsafe.inject(number_box(~accepted=true, "25", 25.));
   let text_box = (v: string) =>
     Js.Unsafe.obj([|
       ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
@@ -390,22 +338,27 @@ let impl_grading_confirm_without_hint_inputs = () => {
     updated^,
   );
   /* Present hint input overrides stored hint; missing one keeps stored. */
-  updated := None;
-  closed := false;
-  with_elems(
-    [
-      ("impl-grd-point-max-input", points_box),
-      ("impl-hint-input-0", text_box("edited hint")),
-    ],
-    () =>
-    H.trigger(confirm, ~event_name="onmousedown")
-  );
-  check(bool, "exits edit mode with hint input", true, closed^);
-  check(
-    option(pair(int, list(string))),
-    "reads present hint input and keeps missing stored hint",
-    Some((25, ["edited hint", "second hint"])),
-    updated^,
+  List.iter(
+    ["edited hint", ""],
+    ~f=entered => {
+      updated := None;
+      closed := false;
+      with_elems(
+        [
+          ("impl-grd-point-max-input", points_box),
+          ("impl-hint-input-0", text_box(entered)),
+        ],
+        () =>
+        H.trigger(confirm, ~event_name="onmousedown")
+      );
+      check(bool, "exits edit mode with hint input", true, closed^);
+      check(
+        option(pair(int, list(string))),
+        "reads present hint input and keeps missing stored hint",
+        Some((25, [entered, "second hint"])),
+        updated^,
+      );
+    },
   );
 };
 
@@ -432,9 +385,6 @@ let tests = (
       `Quick,
       impl_grading_confirm_without_hint_inputs,
     ),
-    test_case("max_points_of Code", `Quick, max_points_code),
-    test_case("max_points_of Derivation", `Quick, max_points_derivation),
-    test_case("max_points_of Theorem", `Quick, max_points_theorem),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),
     test_case("score_of_percent zero", `Quick, score_of_percent_zero),

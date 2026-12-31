@@ -1,9 +1,9 @@
 open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
-   when these are the same. What it loses is dropped (parentheses, projectors,
-   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
-   prints alike is written one way. Parentheses that group need no trace of
+   when these are the same. What it loses is dropped (parentheses that group, projectors,
+   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type, the
+   element type of a list), and what prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
    named apart first, as the printer does it, so every name below is the one
    that prints.
@@ -13,7 +13,7 @@ open Util;
 
    Some forms that only elaboration or evaluation makes stay different from
    the form they read back as: the literal `Int(-1)` from the negation of 1,
-   the negation of a float x from `0.0 -. x`, and a constructor held as a
+   the negation of a float x from `-0.0 -. x`, and a constructor held as a
    variable from the constructor. A parser that mixes up two such forms must
    not go unnoticed, so a caller with elaborated or evaluated terms rewrites
    these first. */
@@ -69,10 +69,84 @@ let form = (any: Any.t): Any.t => {
     );
   };
 
+  /* The parentheses of a hole's postfix `(…)` do not group: `A(Int)` is another
+     program than `A` and `(Int)` side by side, so they stay. */
+  let with_postfixes = (written: list(Any.t), formed: list(Any.t)) => {
+    let is_postfix = IdTagged.IdTag.is_hole_parens;
+    let with_postfix = (written: Any.t, formed: Any.t): Any.t =>
+      switch (written, formed) {
+      | (Exp({ term: Parens(_), annotation }), Exp(e))
+          when is_postfix(annotation) =>
+        Exp({
+          term: Parens(e),
+          annotation,
+        })
+      | (Pat({ term: Parens(_), annotation }), Pat(p))
+          when is_postfix(annotation) =>
+        Pat({
+          term: Parens(p),
+          annotation,
+        })
+      | (Typ({ term: Parens(_), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          term: Parens(t),
+          annotation,
+        })
+      | (TPat({ term: Parens(_), annotation }), TPat(tp))
+          when is_postfix(annotation) =>
+        TPat({
+          term: Parens(tp),
+          annotation,
+        })
+      /* The `()` of an empty argument list is a unit, told from one that is a
+         piece of its own by its token alone. */
+      | (Exp({ term: Tuple([]), annotation }), Exp(e))
+          when is_postfix(annotation) =>
+        Exp({
+          ...e,
+          annotation,
+        })
+      | (Pat({ term: Tuple([]), annotation }), Pat(p))
+          when is_postfix(annotation) =>
+        Pat({
+          ...p,
+          annotation,
+        })
+      | (Typ({ term: Prod([]), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          ...t,
+          annotation,
+        })
+      /* Whatever else a piece is, it is no pair of postfix parentheses. */
+      | _ => formed
+      };
+    switch (written, formed) {
+    /* The first piece has none before it to be a postfix of, as where a
+       signature takes `1()` for two items. */
+    | ([_, ...written], [first, ...formed]) => [
+        first,
+        ...List.map2_exn(written, formed, ~f=with_postfix),
+      ]
+    | ([], _)
+    | (_, []) => formed
+    };
+  };
+
   let label = (continue, l: Label.t): Label.t =>
     switch (l.term) {
-    | EmptyHole
-    | MultiHole(_) => continue(l)
+    | EmptyHole => continue(l)
+    | MultiHole(written) =>
+      let formed = continue(l);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* `continue` only goes to the parts, so it is still a MultiHole. */
+      | _ => formed
+      };
     | Invalid(_)
     | Label(_)
     | ExplicitNonlabel =>
@@ -106,17 +180,33 @@ let form = (any: Any.t): Any.t => {
     | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
+    /* All three list forms carry their element type after elaboration.
+       Only a separate ascription can say it in the text. */
+    | ListLit((xs, _)) => continue(rewrap(ListLit((xs, Typ.unsettled))))
+    | Cons(x, xs, _) => continue(rewrap(Cons(x, xs, Typ.unsettled)))
+    | ListConcat(xs, ys, _) =>
+      continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
     | BuiltinFun(f) => rewrap(Var(f))
-    | Deferral(_) => rewrap(Deferral(OutsideAp))
+    /* Statics numbers the slots. A `_` in parentheses is no slot. */
+    | Deferral(InAp | InApNth(_)) => rewrap(Deferral(InAp))
+    | Deferral(OutsideAp) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
-    | EmptyHole
-    | MultiHole(_) => continue(e)
+    | EmptyHole => continue(e)
+    | MultiHole(written) =>
+      let formed = continue(e);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* `continue` only goes to the parts, so it is still a MultiHole. */
+      | _ => formed
+      };
     | Invalid(_)
     | Undefined
     | DrvQuote(_)
-    | ListLit(_)
     | Tuple(_)
     | LabelLit(_)
     | Dot(_)
@@ -124,7 +214,6 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -136,8 +225,6 @@ let form = (any: Any.t): Any.t => {
     | Test(_)
     | HintedTest(_)
     | Filter(Filter(_), _)
-    | Cons(_)
-    | ListConcat(_)
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
@@ -158,8 +245,17 @@ let form = (any: Any.t): Any.t => {
       continue(rewrap(Tuple([marked(p.annotation, x)])))
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | Atom(a) => rewrap(Atom(atom(a)))
-    | EmptyHole
-    | MultiHole(_) => continue(p)
+    | EmptyHole => continue(p)
+    | MultiHole(written) =>
+      let formed = continue(p);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Invalid(_)
     | Wild
     | ListLit(_)
@@ -167,8 +263,32 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | Qualified(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => continue(rewrap(p.term))
+    };
+  };
+
+  /* The payload of a constructor written as the application of a type: its
+     arguments are a tuple, and nothing is deferred. */
+  let payload = (arg: Typ.t): Typ.t => {
+    let arg =
+      TypDeferral.map_slots(arg, ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          }
+          : slot
+      );
+    switch (arg.term) {
+    | TypTuple(args) => {
+        ...arg,
+        term: Prod(List.map(~f=Typ.entry_of_arg, args)),
+      }
+    /* Any other is one argument. */
+    | _ => arg
     };
   };
 
@@ -185,10 +305,18 @@ let form = (any: Any.t): Any.t => {
          applied, and as a bad entry whatever else it is. */
       | BadEntry({ term: Var(name), _ }) =>
         Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
+      | BadEntry({ term: TypParamAp({ term: Var(name), _ }, arg), _ }) =>
+        Variant(
+          TyVar.written(name),
+          ConstructorMap.empty_variant_ann,
+          Some(typ(continue, payload(arg))),
+        )
       | BadEntry(t) =>
         switch (typ(continue, t)) {
-        /* A name in parentheses is something else, so these stay. */
-        | { term: Var(_), _ } as name => BadEntry(rewrap(Parens(name)))
+        /* A name in parentheses, alone or applied, is something else, so these
+           stay. */
+        | { term: Var(_) | TypParamAp({ term: Var(_), _ }, _), _ } as name =>
+          BadEntry(rewrap(Parens(name)))
         /* Whatever else it is, its parentheses tell nothing. */
         | t => BadEntry(t)
         }
@@ -212,24 +340,122 @@ let form = (any: Any.t): Any.t => {
       | _ => formed
       };
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) => {
+    | Unknown(Internal | Erased(_) | SynSwitch | Hole(EmptyHole)) => {
         ...t,
         term: Unknown(Hole(EmptyHole)),
       }
-    | Unknown(Hole(MultiHole(_))) => continue(t)
+    | Unknown(Hole(MultiHole(written))) =>
+      let formed = continue(t);
+      switch (formed.term) {
+      | Unknown(Hole(MultiHole(pieces))) => {
+          ...formed,
+          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Unknown(Hole(Invalid(_)))
     | Atom(_)
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
     | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => continue(rewrap(t.term))
+    };
+  };
+
+  let rec tpat = (continue, tp: TPat.t): TPat.t =>
+    switch (tp.term) {
+    | Parens(x) => tpat(continue, x)
+    | EmptyHole => continue(tp)
+    | MultiHole(written) =>
+      let formed = continue(tp);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
+    | Invalid(_)
+    | Var(_)
+    | Param(_)
+    | Tuple(_) =>
+      continue({
+        ...tp,
+        annotation: without_token(tp.annotation),
+      })
+    };
+
+  let hyp = (continue, h: Hyp.t): Hyp.t => {
+    let formed: Hyp.t = continue(h);
+    switch (h.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
+
+  let mpat = (continue, mp: MPat.t): MPat.t => {
+    let formed: MPat.t = continue(mp);
+    switch (mp.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
+
+  let mod_ = (continue, m: Mod.t): Mod.t => {
+    let formed: Mod.t = continue(m);
+    switch (m.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let sig_ = (continue, s: Sig.t): Sig.t => {
+    let formed: Sig.t = continue(s);
+    switch (s.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
+    };
+  };
+
+  let rul = (continue, r: Rul.t): Rul.t => {
+    let formed: Rul.t = continue(r);
+    switch (r.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* as in a module's name */
+    | _ => formed
     };
   };
 
@@ -239,6 +465,12 @@ let form = (any: Any.t): Any.t => {
        ~f_exp=exp,
        ~f_pat=pat,
        ~f_typ=typ,
+       ~f_tpat=tpat,
+       ~f_mpat=mpat,
+       ~f_hyp=hyp,
+       ~f_mod=mod_,
+       ~f_sig=sig_,
+       ~f_rul=rul,
        ~f_label=label,
        ~f_eq=without_token,
      );
@@ -248,18 +480,25 @@ let form = (any: Any.t): Any.t => {
    correct print has all the digits it takes to read the same one back. Of the
    annotations, a hole's token counts, as part of what the hole is: `??` and
    `?a`, which are not `?`, and what joins its pieces, an operator
-   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`). A
-   plain `?` has a token or none. */
+   (`1 === 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`), and
+   the `(` of a postfix `(…)` in it. A plain `?` has a token or none. */
 let equal: Equality.equality = {
   let hole_token = (ann: IdTagged.IdTag.t) =>
     Option.filter(ann.lexeme, ~f=lexeme =>
-      Token.is_potential_operator(lexeme)
+      IdTagged.IdTag.is_hole_parens(ann)
+      || Token.is_potential_operator(lexeme)
       || Token.is_keyword(lexeme)
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)
     );
+  /* A nullary call and a call with the unit argument both carry
+     an empty tuple. Its flag is the spelling the printer keeps. */
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b));
+    Option.equal(String.equal, hole_token(a), hole_token(b))
+    && Bool.equal(
+         Id.is_nullary_ap_flag(a.ids),
+         Id.is_nullary_ap_flag(b.ids),
+       );
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

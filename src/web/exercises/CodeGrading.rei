@@ -53,7 +53,6 @@ module MutationTestingReport: {
         (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
       ~eval_pending: bool,
       ~score: (points, points),
-      ~total: int,
       ~found: int,
       ~results: list((Language.TestStatus.t, CodeExercise.hint)),
       ~max_points: int

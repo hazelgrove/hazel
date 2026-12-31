@@ -62,7 +62,9 @@ type target =
   | Editor
   | Cell
   | Probe(Id.t)
+  | StayProbe(Id.t)
   | TextArea(string, int, int, string)
+  | TextAreaEdge(string, Direction.t)
   | EditorIfMissing(Id.t)
   | Stay(Js.t(Dom_html.element));
 
@@ -85,6 +87,10 @@ let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
 };
 
+let schedule_textarea_edge = (id: Id.t, d: Direction.t): unit => {
+  scheduled := Some(TextAreaEdge(Id.cls(id), d));
+};
+
 let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
   Js.Opt.to_option(Dom_html.document##.activeElement)
   |> Option.exists(~f=active =>
@@ -101,10 +107,16 @@ let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
           )
      );
 
-let schedule_stay = (): unit =>
+let schedule_stay = (~probe=?, ()): unit =>
   scheduled :=
-    Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.map(~f=el => Stay(el));
+    (
+      switch (probe) {
+      | Some(id) => Some(StayProbe(id))
+      | None =>
+        Js.Opt.to_option(Dom_html.document##.activeElement)
+        |> Option.map(~f=el => Stay(el))
+      }
+    );
 
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
@@ -147,7 +159,13 @@ let execute = (): bool =>
   | Some(Cell) =>
     scheduled := None;
     JsUtil.focus_active_cell();
-  | Some(Probe(probe_id)) =>
+  /* A chevron restores dropped focus. Explicit focus requests still win. */
+  | Some(StayProbe(_) | Stay(_))
+      when
+        !fell_to_nothing(Js.Opt.to_option(Dom_html.document##.activeElement)) =>
+    scheduled := None;
+    false;
+  | Some(Probe(probe_id) | StayProbe(probe_id)) =>
     scheduled := None;
     let elem_id = Id.cls(probe_id);
     switch (JsUtil.get_elem_in_selected_cell(elem_id)) {
@@ -179,11 +197,24 @@ let execute = (): bool =>
       }
     | None => false
     };
+  | Some(TextAreaEdge(id, d)) =>
+    scheduled := None;
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
+    | Some(elem) =>
+      switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
+      | Some(textarea) =>
+        switch (d) {
+        | Left => WebUtil.TextArea.set_caret_to_start(textarea)
+        | Right => WebUtil.TextArea.set_caret_to_end(textarea)
+        };
+        true;
+      | None => false
+      }
+    | None => false
+    };
   | Some(Stay(el)) =>
     scheduled := None;
-    let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && fell_to_nothing(active)) {
+    if (JsUtil.connected(el)) {
       focus_no_scroll(el);
       true;
     } else {

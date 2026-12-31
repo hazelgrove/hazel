@@ -11,4 +11,4 @@
 # The daily update_deps workflow bumps these alongside the lock file, and so
 # does `make change-deps` when it changes the lock file. To bump them by hand,
 # run scripts/bump-opam-repositories.sh.
-default: https://github.com/ocaml/opam-repository/archive/52953e515f60b01c6662df718c2c29ab42ad97c4.tar.gz
+default: https://github.com/ocaml/opam-repository/archive/da01f8fcf288d1fb5e87ecc68850f0c4b113f901.tar.gz
