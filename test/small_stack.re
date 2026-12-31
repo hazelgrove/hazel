@@ -533,9 +533,15 @@ let page = () => {
     );
     switch (e.term) {
     | Let(p, def, body) =>
-      check_true("probe_all targets the pattern", Id.Map.mem(all_targets, Pat.rep_id(p)));
-      check_true("probe_all targets the definition", Id.Map.mem(all_targets, Exp.rep_id(def)));
-      last(body)
+      check_true(
+        "probe_all targets the pattern",
+        Id.Map.mem(all_targets, Pat.rep_id(p)),
+      );
+      check_true(
+        "probe_all targets the definition",
+        Id.Map.mem(all_targets, Exp.rep_id(def)),
+      );
+      last(body);
     | _ => Exp.rep_id(e)
     };
   };
@@ -679,28 +685,35 @@ let depth = () => {
   let stage = (expected, model) => {
     let settings = Web.Settings.Model.init;
     let globals =
-      Web.Globals.Model.init(~settings={...settings, core: CoreSettings.on}, ());
-    let footer = Web.EvalResult.View.footer(
-      ~globals={...globals, inject_global: _ => Ui_effect.Ignore},
-      ~signal=_ => Ui_effect.Ignore,
-      ~inject=_ => Ui_effect.Ignore,
-      ~selected=None,
-      ~locked=false,
-      model,
-    );
+      Web.Globals.Model.init(
+        ~settings={
+          ...settings,
+          core: CoreSettings.on,
+        },
+        (),
+      );
+    let footer =
+      Web.EvalResult.View.footer(
+        ~globals={
+          ...globals,
+          inject_global: _ => Ui_effect.Ignore,
+        },
+        ~signal=_ => Ui_effect.Ignore,
+        ~inject=_ => Ui_effect.Ignore,
+        ~selected=None,
+        ~locked=false,
+        model,
+      );
     module H = Virtual_dom_test_helpers.Node_helpers;
     let node = Virtual_dom.Vdom.Node.div(footer) |> H.unsafe_convert_exn;
-    check_true("the error bar renders", String.is_substring(H.inner_text(node), ~substring=ProgramResult.depth_message(expected)));
-    switch (shown(model)) {
-    | ResultFail(NestedTooDeeply(stage)) =>
-      check(
-        string,
-        "reported stage",
-        ProgramResult.depth_message(expected),
-        ProgramResult.depth_message(stage),
-      )
-    | _ => fail("no depth message")
-    };
+    check(
+      string,
+      "the footer reports the stage",
+      ProgramResult.depth_message(expected),
+      H.select(node, ~selector=".error-msg")
+      |> List.map(~f=H.inner_text)
+      |> String.concat,
+    );
   };
   let failed = calculate(deep, Web.EvalResult.Model.init);
   stage(Checking, failed);
@@ -732,17 +745,25 @@ let depth = () => {
     ),
   );
   value(4, calculate(statics("4"), failed));
-  let tuple = Fn.apply_n_times(
-    ~n=1500,
-    e => F.Exp.tuple([e, F.Exp.int(1)]),
-    F.Exp.int(0),
-  );
+  let tuple =
+    Fn.apply_n_times(
+      ~n=1500,
+      e => F.Exp.tuple([e, F.Exp.int(1)]),
+      F.Exp.int(0),
+    );
   let pending = calculate(~queue_worker=Some(_ => ()), request, short);
-  let reply = Web.EvalResult.Update.update(
-    ~settings=Web.Settings.Model.init,
-    UpdateResult(ResultOk({result: tuple, state: EvaluatorState.empty})),
-    pending,
-  ).model;
+  let reply =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(
+        ResultOk({
+          result: tuple,
+          state: EvaluatorState.empty,
+        }),
+      ),
+      pending,
+    ).
+      model;
   let failed = calculate(request, reply);
   stage(Evaluation, failed);
   value(5, calculate(statics("5"), failed));
@@ -777,7 +798,10 @@ let closes_under_lets = e => {
     | Fun(p, body, ty, name) => F.Exp.fn(p, in_function(body), ty, name)
     | _ => fail("expected a returned function")
     };
-  Equality.syntactic.exp(expected, close(in_function(shadow(F.Exp.var("captured")))));
+  Equality.syntactic.exp(
+    expected,
+    close(in_function(shadow(F.Exp.var("captured")))),
+  );
 };
 
 /* Unused bindings preserve both the type at the end and the type of the program. */

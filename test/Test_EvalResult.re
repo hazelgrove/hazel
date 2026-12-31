@@ -660,13 +660,21 @@ let tests = (
           );
         let batch: IncrEval.outbox(EvaluatorState.t) = {
           ...IncrEval.empty_outbox,
-          current: Some({id: Exp.rep_id(first.term), state: EvaluatorState.empty}),
+          current:
+            Some({
+              id: Exp.rep_id(first.term),
+              state: EvaluatorState.empty,
+            }),
         };
         let model = update(StartStreamingEval, model);
         shows("after a late start", too_deep, model);
         let model = update(MergeStreamingEval(batch), model);
-        check(bool, "no late batch", true,
-          Option.is_none(Util.Calc.get_saved(None, model.streaming_outbox)));
+        check(
+          bool,
+          "no late batch",
+          true,
+          Option.is_none(Util.Calc.get_saved(None, model.streaming_outbox)),
+        );
         let model =
           model
           |> update(UpdateResult(answer))

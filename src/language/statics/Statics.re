@@ -5206,13 +5206,13 @@ and uexp_to_info_map_core =
           ))
         | [(item, exports), ...rest] =>
           let go_rest = (~view=view, ~changes=?, ~ctx, ~siblings, m) => {
-            let resume = redefined => Trampoline.Next(
+            let resume = redefined =>
+              Trampoline.Next(
                 () => go_items(~view, ~ctx, ~siblings, ~redefined, rest, m),
               );
             switch (changes) {
             | None
-            | Some((_, [])) =>
-              resume(redefined)
+            | Some((_, [])) => resume(redefined)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5233,8 +5233,7 @@ and uexp_to_info_map_core =
                   | TypeRoot(_) => [d, ...acc]
                   }
                 );
-              let.checked (c, m) =
-                resume(redefined);
+              let.checked (c, m) = resume(redefined);
               (
                 {
                   ...c,
