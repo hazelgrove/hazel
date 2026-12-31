@@ -27,6 +27,10 @@ type t = {
   inside: Typ.t,
   /* The scope of the other equations if they are needed before their lines. */
   peers: option(Ctx.t),
+  /* The scope in which typ is closed, shared by forward declarations. */
+  at: Ctx.t,
+  /* With the other names still in scope, for the public signature. */
+  equation: Typ.t,
   circle: bool,
   previous: bool,
   reexport: bool,

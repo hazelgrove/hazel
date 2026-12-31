@@ -5397,9 +5397,9 @@ and uexp_to_info_map_core =
       };
       let leave_dispute = (~inner, ty) =>
         leaving(~inner).typ(Typ.signature_member(inner, ty));
-      let check_items = (ctx, resolve:TypeDecl.reader) => {
       let rec go_items =
               (
+                ~resolve:TypeDecl.reader,
                 ~view,
                 ~ctx,
                 /* The members the items before these export: the name each is
@@ -5432,7 +5432,7 @@ and uexp_to_info_map_core =
             switch (changes) {
             | None
             | Some((_, [])) =>
-              go_items(~view, ~ctx, ~siblings, ~redefined, rest, m)
+              go_items(~resolve,~view, ~ctx, ~siblings, ~redefined, rest, m)
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
@@ -5454,7 +5454,7 @@ and uexp_to_info_map_core =
                   }
                 );
               let (c, m) =
-                go_items(~view, ~ctx, ~siblings, ~redefined, rest, m);
+                go_items(~resolve,~view, ~ctx, ~siblings, ~redefined, rest, m);
               (
                 {
                   ...c,
@@ -5666,7 +5666,7 @@ and uexp_to_info_map_core =
                   item,
                   ModType(
                     TPat.to_written(decl.binder),
-                    embedded_typ(ctx, decl.typ),
+                    embedded_typ(decl.at, decl.typ),
                   ),
                 );
               (
@@ -5678,7 +5678,7 @@ and uexp_to_info_map_core =
                         Sig.type_item(
                           ~id=TPat.rep_id(decl.binder),
                           label,
-                          Typ.signature_member(ctx, decl.typ),
+                          Typ.signature_member(ctx, decl.equation),
                         ),
                         ...c.members,
                       ]
@@ -5858,14 +5858,13 @@ and uexp_to_info_map_core =
             );
           };
         };
-        go_items(
-          ~view,
+      let check_items = (ctx,resolve) => go_items(
+          ~resolve,~view,
           ~ctx,
           ~siblings=Ctx.TyVarMap.empty,
           ModuleHelpers.exported_names(items),
           m,
         );
-      };
       let (c,m) = TypeDecl.with_module(ctx,items,check_items);
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest

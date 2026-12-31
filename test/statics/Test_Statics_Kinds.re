@@ -2091,7 +2091,7 @@ let only_itself = {
       "type Second(a, b) = b in type T"
       ++ (with_hole ? "(?)" : "")
       ++ " = "
-      ++ List.fold(ways, ~init="T", ~f=around)
+      ++ List.fold(ways, ~init=with_hole ? "T" : "Second(Int, T)", ~f=around)
       ++ " in 1"
       ++ (is_used && !with_hole ? " : T" : ""),
     );

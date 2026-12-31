@@ -1083,10 +1083,10 @@ let two_with_entries = (rs): case => {
   below(2, rs) == 0 ? case : case_written_through(case, rs);
 };
 
-let show_case = c =>
+let show_case = (~group=false,c) =>
   Printf.sprintf(
     "%s\nreference: %s",
-    source(c),
+    source(~group,c),
     switch (reference(c)) {
     | Differ => "differ"
     | Same => "same"
@@ -1161,7 +1161,7 @@ let agrees =
     ~speed_level,
     ~count,
     name,
-    QCheck.make(gen, ~print=show_case),
+    QCheck.make(gen, ~print=c => show_case(~group,c)),
     {
       let is_meet = is_meet(~limit);
       case => {

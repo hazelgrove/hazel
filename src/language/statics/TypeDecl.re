@@ -12,6 +12,10 @@ type t = {
   inside: Typ.t,
   /* The scope of the other equations if they are needed before their lines. */
   peers: option(Ctx.t),
+  /* The scope in which typ is closed, shared by forward declarations. */
+  at: Ctx.t,
+  /* With the other names still in scope, for the public signature. */
+  equation: Typ.t,
   circle: bool,
   previous: bool,
   reexport: bool,
@@ -32,7 +36,7 @@ let bind_params = (ctx, params) =>
 let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t => {
   let ctx = Option.value(decl.peers, ~default=ctx);
   bind_params(
-    decl.previous ? ctx : switch (decl.meaning) {
+    decl.previous ? Ctx.at_type_item(ctx,TyVar.written(decl.name)) : switch (decl.meaning) {
     /* Erasing a bad application can remove the only reference to self.
        The written callee still needs the alias to explain that error. */
     | Plain
@@ -297,6 +301,8 @@ let together = (ctx, decls: list(t)) => {
   let refer = Typ.to_member_refs(~siblings);
   let items = List.map2_exn(decls,labels,~f=(d,label) =>
     Sig.type_item(~id=TPat.rep_id(d.binder),label,refer(d.typ)));
+  let items = List.sort(items,~compare=(a,b) =>
+    String.compare(fst(Option.value_exn(Sig.declared_by(a))),fst(Option.value_exn(Sig.declared_by(b)))));
   let signature = Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
   let scope = Definition.scope(ctx);
   let seen = Hash_set.create((module Int));
@@ -313,7 +319,7 @@ let together = (ctx, decls: list(t)) => {
     };
     let typ = Option.is_some(nonrec_line) || !List.is_empty(cycle)
       ? Typ.type_function(d.params,Typ.temp(Unknown(Internal))) : typ;
-    {...d,typ,inside:typ,circle};
+    {...d,typ,inside:typ,circle,equation: Option.is_some(nonrec_line) || !List.is_empty(cycle) ? typ : d.equation};
   });
 };
 
@@ -328,8 +334,12 @@ let reader = (~read:reader, lines, deps, ~paths, ~record): reader => {
   let by_site = Array.foldi(lines,~init=Ctx.TyVarMap.empty,~f=(i,m,l) =>
     Ctx.TyVarMap.set(m,~key=l.name,~data=i));
   let resolve = (ctx,i) => {
-    let next = i => List.filter(deps[i],~f=j =>
+    let next = i => {
+      let through = List.concat_map(paths[i],~f=(v:Ctx.var_entry) =>
+        List.filter_map(Typ.free_vars(v.typ),~f=Ctx.TyVarMap.find(by_site)));
+      List.filter(deps[i] @ through,~f=j =>
       Option.is_none(Ctx.lookup_tvar(ctx,lines[j].name)));
+    };
     let at = i => List.fold(paths[i],~init=ctx,~f=(ctx,v) => Ctx.extend(ctx,VarEntry(v)));
     let peers = i => List.fold(next(i),~init=at(i),~f=(ctx,j) =>
       switch (done_[j]) {
@@ -342,7 +352,7 @@ let reader = (~read:reader, lines, deps, ~paths, ~record): reader => {
       let d = Option.value_exn(read(inner,tp,body));
       let keep = name => Option.exists(Ctx.TyVarMap.find(by_site,name), ~f=j => Option.is_none(done_[j]));
       let typ = phys_equal(inner,ctx) ? d.typ : Typ.leave_scope(~keep,~inner,~outer=ctx,()).typ(d.typ);
-      {...d, typ};
+      {...d, typ,at:ctx};
     };
     let finish = group => {
       let ds = List.map(group,~f=one);
@@ -471,7 +481,8 @@ let rec resolve_in =
        let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
-         peers: None,
+         peers: None,at:ctx,
+         equation:typ,
          circle: false,
          previous,
          reexport: TPat.reexports(tpat,def),
@@ -575,10 +586,15 @@ and sig_item_scopes_in =
     | (SigType(tp,Some(def)),Some(_)) => Some((tp,def))
     | _ => None
     });
+  let types = List.fold(declarations, ~init=Ctx.TyVarMap.empty,~f=(types,(item,declares)) =>
+    switch (declares) {
+    | Some((label,name)) when Sig.declares_type(item) => Ctx.TyVarMap.set(types,~key=name,~data=Grammar.TypeRoot(label))
+    | _ => types
+    });
   with_lines(~read=resolve_in(~scope,~own), ctx,defs,(ctx,resolve) =>
   List.folding_map(
     declarations,
-    ~init=(ctx, Ctx.TyVarMap.empty),
+    ~init=(ctx, types),
     ~f=((ctx, siblings), (written, declares)) => {
       let refer = Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
@@ -663,7 +679,7 @@ and sig_item_scopes_in =
           )
         | Some(decl) =>
           let label = TyVar.of_written(TyVar.written(decl.written));
-          let typ = refer(Typ.signature_member(ctx, decl.typ));
+          let typ = refer(Typ.signature_member(ctx, decl.equation));
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>

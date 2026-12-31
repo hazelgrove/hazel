@@ -2840,14 +2840,18 @@ let occurrences_among =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
-      /* Each item is read below those before it (resolve_vars_in_items). */
+      let all = List.fold(Sig.items(s),~init=ctx,~f=(ctx,item) =>
+        switch (item.term) {
+        | SigType(tp,_) => bind(ctx,fst(head_and_params(tp)))
+        | _ => ctx
+        });
       List.folding_map(
         Sig.items(s),
         ~init=ctx,
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(ctx, tp, def)
+          | SigType(tp, def) => in_decl(~all,ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -2867,11 +2871,12 @@ let occurrences_among =
     };
   }
   /* Those of `type tp = def`, and ctx below it. */
-  and in_decl = (~unbound, ctx, tp, def) => {
+  and in_decl = (~unbound, ~all,ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let (ctx_def, ctx) = bind_alias(ctx, head, ~params);
+    let below = bind(ctx,head);
+    let ctx_def = Option.exists(def,~f=TPat.in_previous_scope(tp)) ? bind_binders(ctx,params) : bind_binders(all,params);
     (
-      ctx,
+      below,
       List.concat_map([head, ...params], ~f=binders)
       @ List.concat_map(
           Option.to_list(def),
@@ -4800,7 +4805,8 @@ let rec signature_reading = (ctx, s): Sig.prefix => {
     }
   | _ =>
     let read = scope =>
-      Sig.read_in_order(items, ~f=read_item(scope, `Alone));
+      Sig.read_in_order(items, ~f=read_item(scope, `Alone),
+        ~recursive=name => Sig.Manifest(temp(ProdProjection(temp(Sig(s)),Label.temp(Label(name))))));
     switch (
       ObjectTable.find_or_add(
         shared_readings,
@@ -5219,7 +5225,7 @@ let rec resolve_vars =
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (~on_line=(_, p) => p, ~forward=Fn.id,ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -5230,7 +5236,7 @@ and resolve_vars_in_decl =
       TPat.unwrap_parens(head),
     );
   let (def_ctx, params) =
-    List.fold_map(params, ~init=TPat.in_previous_scope(tp, def) ? ctx : bound_as(Abstract), ~f=(ctx, p) =>
+    List.fold_map(params, ~init=TPat.in_previous_scope(tp, def) ? ctx : forward(bound_as(Abstract)), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let def = resolve_vars(~in_hole=true, ~on_line, def_ctx, def);
@@ -5288,7 +5294,7 @@ and resolve_vars_in_items =
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
        | SigType(tp, Some(def)) when in_hole && Option.is_some(declares) =>
-         let (_, tp, def) = resolve_vars_in_decl(~on_line, forward(ctx,tp,def), tp, def); let ctx = keep_written(ctx, fst(head_and_params(tp)));
+         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ~forward=c => forward(c,tp,def),ctx, tp, def);
          (
            ctx,
            {

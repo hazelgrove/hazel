@@ -135,6 +135,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_name(name_in_pat(p))
   | SigModule(mp) => read_name(name_in_mpat(mp))
+  | SigType({term: Nonrec({term: Var(name),_}),_},Some(ty))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -610,30 +611,41 @@ let lookup = {
 
 /* Force only the declarations a lookup needs. Reading Next in
    { module Next : R; type U = ... Next.U ... } must not ask for U.
-   The index of an item limits its view to the prefix before it. */
+   A recursive equation stays folded where it is already being read. */
 type prefix = {
   items: Lazy.t(list(t)),
   lookup: Grammar.member_root => meaning,
 };
-let read_in_order = (items, ~f) => {
+let read_in_order = (~recursive=_ => Missing, items, ~f) => {
   let table = Index.create(List.length(items));
   let read = (before, k) =>
     switch (Index.find_opt(table, k)) {
-    | Some((pos, m)) when pos < before => Lazy.force(m)
+    | Some((pos, reading, m)) =>
+      switch (k) {
+      | Grammar.TypeRoot(label) when reading^ => recursive(label)
+      | ValueRoot(_) when pos >= before || reading^ => Missing
+      | _ => Lazy.force(m)
+      }
     | _ => Missing
     };
   let each =
     List.mapi(
       items,
       ~f=(pos, item) => {
-        let result = lazy(f(read(pos), item));
+        let reading = ref(false);
+        let result = lazy({
+          reading := true;
+          let item = f(read(pos),item);
+          reading := false;
+          item;
+        });
         Option.iter(
           member_of_item(item),
           ~f=m => {
             let k = key(m);
             if (!Index.mem(table, k)) {
               let m = lazy(meaning(member_of_item(Lazy.force(result))));
-              Index.add(table, k, (pos, m));
+              Index.add(table, k, (pos, reading, m));
             };
           },
         );

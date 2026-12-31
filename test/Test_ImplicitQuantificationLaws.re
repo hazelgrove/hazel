@@ -23,8 +23,8 @@
    The generator tells its variables apart by more than the name (`typ`), and
    writes one only where its name means it (`writable`).
 
-   Not generated: recursive types and calls that recur, which
-   Statics.ImplicitQuantification covers by example.
+   A module and its signature can have mutually recursive type items.
+   Calls that recur are covered by example in Statics.ImplicitQuantification.
 
    `Programs` puts such definitions among its own, with the quantifiers left
    out: the laws about running programs see them there. */
@@ -1176,6 +1176,15 @@ let gen_module =
       : outside;
   let aliases = env.aliases;
   let members = String.is_empty(aliases) ? [same(alias_items)] : [];
+  /* The bound a belongs to a type equation. A value line can still
+     quantify its own variables beside these parameterized members. */
+  let group =
+    Gen.bool(rs)
+      ? [
+        same("type Branch(a) = (a, Leaves(a)); type Leaves(a) = [Branch(a)]"),
+      ]
+      : [];
+  let members = group @ members;
   let names = rs =>
     List.init(1 + Gen.int_bound(1, rs), ~f=_ => fresh(counter, "v"));
   let fields =
@@ -2090,6 +2099,11 @@ let tests = (
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
+            "let f : a -> a = module a = {type T=Int} in let y : a.T=1 in fun x -> x in f",
+            "type T = + C(Int) in C(1)",
+            /* A constructor is a name in a sum. Its argument can use
+               the surrounding variable, even through the other member. */
+            "module M = {type A(a) = + L(a) + R(B(a)); type B(b) = [A(b)]; let f : a -> A(a) = fun x -> L(x)} in M.f",
           ],
           ~f=text =>
           check(bool, text, true, shows_its_variables(text))

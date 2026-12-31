@@ -32,7 +32,7 @@ let check = (source, expected) => {
       | Var("witness") => true
       | _ => false,
     );
-  let ty = Typ.normalize(ctx, elab_syn_ty);
+  let ty = Typ.leave_scope(~inner=ctx,~outer=Ctx.empty,()).typ(elab_syn_ty) |> Typ.normalize(Ctx.empty);
   if (Typ.has_unknown(ty)) {
     QCheck.Test.fail_reportf(
       "unknown in %s\n%s",
