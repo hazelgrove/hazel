@@ -1796,6 +1796,29 @@ let tests = (
       )
     ),
     test_case(
+      "a re-export links to the alias in scope before it",
+      `Quick,
+      () => {
+        let infos = infos("type T = Int in type T = T in 1");
+        check(
+          token,
+          "re-export",
+          {
+            text: "T",
+            jumps_to: Some(binder(infos, "T", ~shadows=false)),
+            tag: None,
+          },
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
+            | _ => false
+            }
+          )
+          |> subject,
+        );
+      },
+    ),
+    test_case(
       "a type variable links to the binding it refers to",
       `Quick,
       () => {

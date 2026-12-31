@@ -5397,6 +5397,7 @@ and uexp_to_info_map_core =
       };
       let leave_dispute = (~inner, ty) =>
         leaving(~inner).typ(Typ.signature_member(inner, ty));
+      let check_items = (ctx, resolve:TypeDecl.reader) => {
       let rec go_items =
               (
                 ~view,
@@ -5528,7 +5529,7 @@ and uexp_to_info_map_core =
                 ~only_type,
                 ~ctx,
                 ~ancestors,
-                ~decl=TypeDecl.resolve(ctx, tpat, def),
+                ~decl=resolve(ctx, tpat, def),
                 tpat,
                 def,
                 m,
@@ -5857,7 +5858,6 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let (c, m) =
         go_items(
           ~view,
           ~ctx,
@@ -5865,6 +5865,8 @@ and uexp_to_info_map_core =
           ModuleHelpers.exported_names(items),
           m,
         );
+      };
+      let (c,m) = TypeDecl.with_module(ctx,items,check_items);
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest
          definition of ?. Read the public view left by the seal. */
@@ -9481,6 +9483,7 @@ and type_decl_to_info_map =
         decl.def,
         Lazy.force(decl.needs_entries_of_itself),
       );
+    let m = decl.circle ? append_mark_typ(m,decl.def,[TypEntryDependsOnItself(Typ.temp(Var(decl.written)))]) |> Option.value(~default=m) : m;
 
     (
       {

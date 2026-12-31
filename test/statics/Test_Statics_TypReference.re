@@ -60,8 +60,8 @@ let rec renamed = (t: TypReference.t): TypReference.t =>
 let most_work = 60_000;
 
 /* What is wrong with the answers for [a] and [b], if something is. */
-let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
-  let (ty_a, ty_b) = (to_typ(a), to_typ(b));
+let wrong = (~first=to_typ, a: TypReference.t, b: TypReference.t): option(string) => {
+  let (ty_a, ty_b) = (first(a), to_typ(b));
   let before = TypWalk.work^;
   let met = Typ.meet(Ctx.empty, ty_a, ty_b);
   let work = TypWalk.work^ - before;
@@ -89,11 +89,11 @@ let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
   };
 };
 
-let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
+let check_all = (~first=?, pairs: list((TypReference.t, TypReference.t))) => {
   let failures =
     List.filter_map(pairs, ~f=((a, b)) =>
       (
-        switch (wrong(a, b)) {
+        switch (wrong(~first?,a, b)) {
         | exception Loop => None
         | exception Stack_overflow => Some("does not end")
         | wrong => wrong
@@ -119,11 +119,11 @@ let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
 };
 
 /* A quick run compares one of [every] pairs, the slow one all. */
-let enumerated = (~every=5, name, pairs) => [
+let enumerated = (~every=5, ~first=?, name, pairs) => [
   test_case(name, `Quick, () =>
-    check_all(List.filteri(pairs(), ~f=(i, _) => i % every == 0))
+    check_all(~first?,List.filteri(pairs(), ~f=(i, _) => i % every == 0))
   ),
-  test_case(name ++ ", all of them", `Slow, () => check_all(pairs())),
+  test_case(name ++ ", all of them", `Slow, () => check_all(~first?,pairs())),
 ];
 
 let int = Base("Int");
@@ -248,12 +248,32 @@ let in_two_orders = (order: list(string), n: int) => {
   );
 };
 
+/* Split a generated recursion into two signature equations. Only the
+   implementation sees the split, the reference still unrolls one binder. */
+let through_sibling = t =>
+  switch (t) {
+  | App(Rec("F", body), [arg]) =>
+    let items = [
+      Sig.type_item(~id=Id.mk(), "F", to_typ(Var("G"))),
+      Sig.type_item(~id=Id.mk(), "G", to_typ(body)),
+    ];
+    let fn = Typ.temp(ProdProjection(Typ.temp(Sig(Open(items))), Label.temp(Label("F"))));
+    let ty = Typ.temp(TypParamAp(fn,to_typ(arg)));
+    TypeDecl.read(Ctx.empty,Typ.resolve_vars(Ctx.empty,ty));
+  | _ => failwith("expected a recursive application")
+  };
+
 /* With holes, each says what the other does not, so the meet is a third, of
    which the recursion can come up under other names than those it is made
    with. */
 let tests = (
   "Statics.TypReference",
-  enumerated(~every=71, "a recursion and its unrollings", () =>
+  enumerated(~every=43,~first=through_sibling,"two sibling equations agree with a single recursive binder", () =>
+    List.concat_map(definitions,~f=d =>
+      List.map([int,bool,Hole],~f=arg => (call(family(d),int),call(family(d),arg)))
+    )
+  )
+  @ enumerated(~every=71, "a recursion and its unrollings", () =>
     List.concat_map(
       definitions,
       ~f=definition => {

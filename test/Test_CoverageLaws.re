@@ -792,9 +792,12 @@ let mutual = aim("mutual references");
 
 /* Every entry has the same two constructors, so a C1 can lead to the
    same entry or a sibling. Only C0 inspects the parameter. */
-let chain_spelling = (~note, rs, elem): K.ty => {
+let chain_spelling = (~note, ~group, rs, elem): K.ty => {
   let ty =
-    switch (QCheck.Gen.int_bound(2, rs)) {
+    switch (QCheck.Gen.int_bound(3, rs)) {
+    | 3 =>
+      note(mutual);
+      group(elem);
     | 0 =>
       note(renamed);
       K.Rec("S", Sum([elem, Var("S")]));
@@ -823,8 +826,8 @@ let chain_spelling = (~note, rs, elem): K.ty => {
 
 /* Build both annotations together, decorating closed subterms before their
    parents so declarations can refer to earlier names. */
-let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
-  let sub = render(~note, ~wrap, rs, false);
+let rec render = (~note, ~wrap, ~group, rs, top, ty: ty): (K.ty, K.ty) => {
+  let sub = render(~note, ~wrap, ~group, rs, false);
 
   let (plain, written): (K.ty, K.ty) =
     switch (ty) {
@@ -848,7 +851,10 @@ let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
     | Chain(t) =>
       note(recursive);
       let (a, b) = sub(t);
-      (Rec("R", Sum([a, Var("R")])), chain_spelling(~note, rs, b));
+      (
+        Rec("R", Sum([a, Var("R")])),
+        chain_spelling(~note, ~group, rs, b),
+      );
     /* Only types with both a plain and a written rendering can
        participate. Fail if the generator strays outside that fragment. */
     | _ => failwith(show_ty(ty))
@@ -873,7 +879,19 @@ let annotations = (ty, rs) => {
     } else {
       t;
     };
-  let (plain, written) = render(~note, ~wrap, rs, true, ty);
+  let group = elem => {
+    let m = "Chain" ++ Int.to_string(List.length(items^));
+    let decl = (name, other): K.decl => {
+      name,
+      params: [],
+      def: Sum([elem, Var(other)]),
+      kind: Type,
+    };
+    items :=
+      items^ @ [K.Module(m, [decl("Even", "Odd"), decl("Odd", "Even")])];
+    K.ModuleEntry(m, "Even");
+  };
+  let (plain, written) = render(~note, ~wrap, ~group, rs, true, ty);
   (
     plain,
     written,

@@ -25,6 +25,9 @@ type t = {
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
+  /* The scope of the other equations if they are needed before their lines. */
+  peers: option(Ctx.t),
+  circle: bool,
   previous: bool,
   reexport: bool,
 };
@@ -124,3 +127,6 @@ let read:
 let part:
   (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
   Part.t;
+
+type reader = (Ctx.t, TPat.t, Typ.t) => option(t);
+let with_module: (Ctx.t,list(Mod.t),(Ctx.t,reader) => 'a) => 'a;

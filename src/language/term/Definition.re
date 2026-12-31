@@ -1991,7 +1991,7 @@ let on_the_way = (s, seen: seen): list(closure) => {
   of_seen(seen);
 };
 
-let circle = (s, v): list(Part.t) => {
+let head_circle = (s, v): list(Part.t) => {
   let found = ref([]);
   let on_look = ({ stuck, _ }: seen) =>
     switch (stuck) {
@@ -2000,6 +2000,10 @@ let circle = (s, v): list(Part.t) => {
     | None => ()
     };
   ignore(at_new(~on_look, s, v): (int, head));
+  found^;
+};
+
+let circle = (s, v) => {
   let rec taken = (part: Part.t) =>
     switch (part.form) {
     | Project(_)
@@ -2008,7 +2012,7 @@ let circle = (s, v): list(Part.t) => {
     /* An entry is taken by no other form. */
     | _ => []
     };
-  List.concat_map(found^, ~f=taken);
+  List.concat_map(head_circle(s,v), ~f=taken);
 };
 
 let is_unknown_applied = (s, v): bool => {

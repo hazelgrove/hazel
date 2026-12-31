@@ -125,8 +125,12 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       };
     "type Box(a) = + Put(a) in type B = Box in " ++ prefix ++ " " ++ test;
   };
+  let members = E.module_items(graph);
+  let member = E.at(graph, ModuleEntry("M", E.label(index)), Int);
   [
     use([def], "B", field(folded)),
+    use([Module("M", members)], "Box", member),
+    use([Module("M", List.rev(members))], "Box", member),
     use([def], "Box", field(unrolled)),
     use([], "B", field(renamed)),
     use([def, alias], "Box", field(Var("Alias"))),
@@ -253,7 +257,14 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
       if (!one_mark_per_circle(graph, m)) {
         fail("expected one error on each circle");
       };
-      (errors, []);
+      /* A circle in a module is marked on a type definition and the
+         same circle in a product at a projection. [one_mark_per_circle]
+         has checked every location, kind and count. */
+      let kinds =
+        Id.Map.data(m)
+        |> List.concat_map(~f=Info.marks_of)
+        |> List.map(~f=Mark.Variants.to_name);
+      (kinds, []);
     } else {
       let expected = bad ? ["Boolean literal: ExpectationMismatch"] : [];
       if (!List.equal(String.equal, expected, errors)) {

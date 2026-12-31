@@ -84,7 +84,7 @@ let spellings = ({ order, family, grow, start, use }) => {
   let name = Printf.sprintf("T%d");
   let field = Printf.sprintf("t%d");
   let named = (i, a) => name(i) ++ at(a);
-  let paired = (i, a) => "Pair" ++ at(a) ++ "." ++ field(i);
+  let paired = (i, a) => "Pair" ++ at(a) ++ ".." ++ field(i);
   let body = (refers, i) =>
     Printf.sprintf(
       "+ Stop%d(%s) + Step%d(%s)",
@@ -339,8 +339,8 @@ let examples = {
         same_observation(
           [
             use(
-              "type Both = (tree = + Node(Int, Both.forest), forest = + Nil + Cons(Both.tree, Both.forest))",
-              "Both.tree",
+              "type Both = (tree = + Node(Int, Both..forest), forest = + Nil + Cons(Both..tree, Both..forest))",
+              "Both..tree",
             ),
             use(
               "module M = {type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest)}",

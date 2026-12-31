@@ -196,13 +196,13 @@ let rec is_written = ty =>
   };
 
 /* The definitions in front of a program with these types in it. */
-let print_defs_for = (defs, tys: list(typ)): string => {
+let print_defs_for = (~group=false, defs, tys: list(typ)): string => {
   let written =
     List.exists(defs, ~f=d => is_written(d.body))
     || List.exists(tys, ~f=is_written);
   let def = (i, { arity, body }) =>
     Printf.sprintf(
-      "type T%d%s = %s in ",
+      "type T%d%s = %s%s",
       i,
       arity == 0
         ? ""
@@ -212,21 +212,23 @@ let print_defs_for = (defs, tys: list(typ)): string => {
       | Open(entries) => print_sum(entries) ++ " + ?"
       | _ => print(body)
       },
+      group ? "; " : " in ",
     );
   (
     written
       ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
       : ""
   )
-  ++ String.concat(List.mapi(defs, ~f=def));
+  ++ (group ? "{ " : "") ++ String.concat(List.mapi(defs, ~f=def));
 };
 
-let source = ({ defs, left, right }) =>
+let source = (~group=false, { defs, left, right }) =>
   Printf.sprintf(
-    "%slet x : (%s, %s) = ? in 0",
-    print_defs_for(defs, [left, right]),
+    "%slet x : (%s, %s) = ?%s",
+    print_defs_for(~group, defs, [left, right]),
     print(left),
     print(right),
+    group ? " }" : " in 0",
   );
 
 /* The reference. */
@@ -694,6 +696,17 @@ let one_family = (rs): case => {
   };
 };
 
+/* The same parameter travels through both families. Their other entries
+   are drawn by the usual type generator. */
+let mutually_recursive = rs => {
+  let side = j => {
+    let entry = typ(~params=1,~arities=[],1,rs);
+    {arity:1, body:record(entry,Use(j,[Param(0)]))};
+  };
+  let defs = [side(1),side(0)];
+  {defs,left:use(defs,0,rs),right:use(defs,below(2,rs),rs)};
+};
+
 /* A bare `?` in a tuple leaves the label open. Wrapping it, even in
    Id, would assert the absence of a label and change the type (#3687). */
 let respell_parts = (f, ty) =>
@@ -1141,7 +1154,7 @@ type made =
    [always]: they are of one definition, or of two that are written alike, so statics
    needs no limit, and finds what the reference does even where that gave up. */
 let agrees =
-    (~speed_level=`Quick, ~count=8, ~made=Any_two, ~always=false, name, gen) => {
+    (~group=false, ~speed_level=`Quick, ~count=8, ~made=Any_two, ~always=false, name, gen) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   comparison(
@@ -1152,7 +1165,7 @@ let agrees =
     {
       let is_meet = is_meet(~limit);
       case => {
-        let (ctx, left, right) = pair_of(source(case));
+        let (ctx, left, right) = pair_of(source(~group,case));
         let there = Typ.meet(ctx, left, right);
         let back = Typ.meet(ctx, right, left);
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
@@ -2447,6 +2460,8 @@ let tests = {
     compared(name, defs, left, right, expected),
   ];
   let comparisons = [
+    agrees(~group=true,~count=6,"mutual type members agree with unrolling",mutually_recursive),
+    agrees(~group=true,~speed_level=`Slow,~count=200,"mutual type members agree with unrolling, more",mutually_recursive),
     agrees(
       ~always=true,
       ~count=15,
