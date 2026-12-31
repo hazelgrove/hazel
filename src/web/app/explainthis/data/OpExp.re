@@ -109,8 +109,8 @@ let float_plus_ex = {
 };
 let float_minus_ex = {
   sub_id: Float(Minus),
-  term: mk_example("2. -. 1.5"),
-  message: "`2.` minus `1.5` evaluates to `0.5`.",
+  term: mk_example("2.5 -. 1.0"),
+  message: "`2.5` minus `1.0` evaluates to `1.5`.",
 };
 let float_times_ex = {
   sub_id: Float(Times),

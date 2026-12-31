@@ -130,11 +130,7 @@ let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t): form => {
   explanation: let_base_exp_explanation(~def_id, ~pat_id),
   examples: [let_base_ex],
 };
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let exp_def = exp("e_def");
 let let_empty_hole_exp_coloring_ids =
   pat_def_let_exp_coloring_ids(Piece.id(p), Piece.id(exp_def));
@@ -144,11 +140,7 @@ let let_empty_hole_exp_form = [
   linebreak(),
   exp("e_body"),
 ];
-let let_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let let_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   id: let_empty_hole_exp_id,
   syntactic_form: let_empty_hole_exp_form,
@@ -271,7 +263,7 @@ let let_sint_exp =
   id: let_sint_exp_id,
   syntactic_form: let_sint_exp_form,
   colorings: let_sint_exp_coloring_ids(~pat_id, ~def_id, ~body_id),
-  expandable_id: Some((Piece.id(p), [pat("IntLit")])),
+  expandable_id: Some((Piece.id(p), [p])),
   explanation:
     sprintf(
       "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%d`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
@@ -371,10 +363,10 @@ let let_str_exp =
   expandable_id: Some((Piece.id(p), [pat("StringLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is %s. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      s,
+      code_string_lit(s),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -424,7 +416,7 @@ let let_listlit_exp = (~def_id: Id.t, ~pat_id: Id.t, ~n: int): form => {
   id: let_listlit_exp_id,
   syntactic_form: let_listlit_exp_form,
   colorings: let_listlit_exp_coloring_ids(~pat_id, ~def_id),
-  expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
+  expandable_id: Some((Piece.id(p), [p])),
   explanation:
     sprintf(
       "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",
@@ -747,10 +739,10 @@ let let_funap_exp = (~def_id: Id.t, ~x_id: Id.t, ~arg_id: Id.t): form => {
     Some((Piece.id(let_funap_exp_ap), [pat_fun, mk_ap_pat([[pat_arg]])])),
   explanation:
     sprintf(
-      "The only values for the [*definition*](%s) that match the *pattern* are the [*function*](%s) where the *argument* matches the [*argument pattern*](%s).",
-      Id.to_string(def_id),
+      "Defines a [*function*](%s) with [*arguments*](%s) whose body is the [*definition*](%s).",
       Id.to_string(x_id),
       Id.to_string(arg_id),
+      Id.to_string(def_id),
     ),
   examples: [let_funap_ex],
 };
@@ -780,7 +772,7 @@ let let_curried_funap_exp =
       (Piece.id(exp_def), def_id),
       ...List.map2_exn(args, arg_ids, ~f=(a, id) => (Piece.id(a), id)),
     ],
-    expandable_id: None,
+    expandable_id: Some((Piece.id(pat_fun), [pat_fun, ...aps])),
     explanation:
       Printf.sprintf(
         "Defines a curried [*function*](%s) %s, whose result is the [*definition*](%s).",

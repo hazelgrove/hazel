@@ -19,8 +19,8 @@ let single = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
    * as to associate representative and concrete subterms ids for
    * syntax highlighting purposes. */
   abstract:
-    Simple.mk_2(("p", pat_id), ("e", body_id), (p, e) =>
-      [mk_fix([[space(), p, space()]]), space(), e]
+    Simple.mk_2(~first=pat, ("p", pat_id), ("e_body", body_id), (p, body) =>
+      [mk_fix([[space(), p, space()]]), space(), body]
     ),
   /* (D) The explanation which will appear in the sidebar below the abstract */
   explanation:

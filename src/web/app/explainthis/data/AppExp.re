@@ -71,16 +71,15 @@ let deferred_funapp_exp_coloring_ids =
   (Piece.id(exp_fun), x_id),
   (Piece.id(exp_deferral), deferred_id),
 ];
-let deferred_funapp_exp_comma = comma_exp();
 let deferred_funapp_exp_form = [
   exp_fun,
   mk_ap_exp([
     [
       exp("…"),
-      deferred_funapp_exp_comma,
+      comma_exp(),
       space(),
       exp_deferral,
-      deferred_funapp_exp_comma,
+      comma_exp(),
       space(),
       exp("…"),
     ],

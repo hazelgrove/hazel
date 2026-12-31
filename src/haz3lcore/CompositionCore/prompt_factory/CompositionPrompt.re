@@ -157,6 +157,8 @@ let program_model = [
   "",
   "**Module members:** paths also descend into module literals — `{ let a = ...; type T = ...; ... }` — bound as `module M = { ... }`. Each member (value or type) is addressed by `owner/member`. Members end at their `;`, so they have **no body**: use `update_definition`, `update_pattern`, `update_binding_clause`, `delete_binding_clause`, `insert_before`, `insert_after` at member paths, never `update_body`/`delete_body`. Edit ONE member rather than re-emitting the whole module. Renaming a member that is referenced outside the module (`M.member`) is rejected rather than breaking those references. All path-taking tools resolve the same grammar — view/probe/statics/projector tools accept member paths too.",
   "",
+  "In a type annotation, use a single dot to select from a module (`M.T` or `M.Inner.T`). Use two dots to select from a type, such as a tuple type (`Person..age`) or a signature (`S..T`). A value projection such as `person.age` keeps one dot.",
+  "",
   "Example program and its paths:",
   "```",
   "let utils =               # path: \"utils\" #",
