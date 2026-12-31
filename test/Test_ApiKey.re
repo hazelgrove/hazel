@@ -547,6 +547,22 @@ let refuses_each = (model, slide, file) => {
 /* Refuse a damaged field or a selection that cannot be opened. */
 let refuses_components = (model, all: Export.all) => {
   let cut = s => String.drop_suffix(s, 1);
+  let slides = names =>
+    (
+      0,
+      List.map(names, ~f=name =>
+        ScratchMode.Scratchpad.{
+          name,
+          kind:
+            CodePersist({
+              editor: None,
+              agent: None,
+            }),
+        }
+      ),
+    )
+    |> ScratchMode.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string;
   let config = configuration => (
     "configuration",
     {
@@ -582,6 +598,27 @@ let refuses_components = (model, all: Export.all) => {
         {
           ...all,
           documentation: cut(all.documentation),
+        },
+      ),
+      (
+        "list key",
+        {
+          ...all,
+          scratch: slides(["_meta"]),
+        },
+      ),
+      (
+        "chat key",
+        {
+          ...all,
+          documentation: slides(["A", "A:agent"]),
+        },
+      ),
+      (
+        "repeated name",
+        {
+          ...all,
+          scratch: slides(["A", "A"]),
         },
       ),
       config(cut(all.configuration)),

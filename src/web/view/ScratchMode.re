@@ -126,6 +126,16 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
+  let slide_keys = (prefix, name) => [
+    slide_key(prefix, name),
+    agent_key(prefix, name),
+  ];
+
+  let storage_keys = (prefix, names) => [
+    meta_key(prefix),
+    ...List.concat_map(names, ~f=slide_keys(prefix)),
+  ];
+
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
      "A:agent" that of A's conversation. No new name ends ":agent", with a
@@ -133,8 +143,8 @@ module Persist = {
      unchanged, would not be written again. Every new name is to pass this. */
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
-    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
-    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
+    let keys = slide_keys(prefix);
+    let used = storage_keys(prefix, names);
     !String.is_suffix(name, ~suffix=":agent")
     && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
@@ -446,11 +456,21 @@ module Persist = {
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  let decode = data =>
-    data
-    |> Sexplib.Sexp.of_string
-    |> Model.persistent_of_sexp
-    |> Store.check_selection;
+  let decode = data => {
+    let saved =
+      data
+      |> Sexplib.Sexp.of_string
+      |> Model.persistent_of_sexp
+      |> Store.check_selection;
+    /* All entries share one prefix. A collision would lose a slide, its
+       chat or the list itself, even when clearing an untouched slide. */
+    let names =
+      List.map(snd(saved), ~f=(sp: Scratchpad.persistent) => sp.name);
+    if (List.contains_dup(storage_keys("", names), ~compare=String.compare)) {
+      raise(ExportFormat.Refused);
+    };
+    saved;
+  };
 
   let import_all =
       (prefix: string, (current, scratchpads): Model.persistent): unit => {
