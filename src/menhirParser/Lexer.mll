@@ -358,7 +358,9 @@ let token ~is_potential_token lexbuf =
     | OPEN_PAREN -> Option.is_some (Language.Token.of_projector_invoke last)
     | _ -> false in
   let label = match token with
-    | PROJECTOR_INVOKE _ -> label
+    (* Conversion.Exp.label_of_menhir_ast also looks through indications.
+       Other tokens start their own context, except the trigger's paren. *)
+    | PROJECTOR_INVOKE _ | OPEN_TRIPLE_CURLY -> label
     | _ -> projects token || (label && opens_trigger) in
   (* A projector stands for a pattern here. Dropping the wrapper in the
      grammar would turn a misplaced pattern into a fact name. A refractor
