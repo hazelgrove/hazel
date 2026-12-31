@@ -59,6 +59,9 @@
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
      written as the type has it, precision holds in both.
+   - Precision: `let x : (a=Int, b=Int) = fix (p, a=q) -> (a=1, b=2) in x` is
+     (a=1, b=2), and (b=2, a=1) with x : ?, a known fault below. There the
+     pattern alone gives the body an order.
    - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
@@ -674,6 +677,44 @@ let known_filling_fault = (src, filled: Exp.t) =>
   /* Only the equality on constructor payloads can be excused here. */
   | _ => false
   };
+
+/* A program whose value is another one where a type in braces is not known */
+let precision_fault = (name, raw) =>
+  Test_Evaluator_Prelude.known_fault(name, () =>
+    switch (precision(raw)) {
+    | Fails(_) => false
+    | Holds => true
+    | SaysNothing => fail("the law says nothing of the program")
+    }
+  );
+
+let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
+
+/* Whether the fixpoint of a program, as `... = fix p -> e in ...`, has the entries
+   of its body `e` in another order: its pattern put them there. */
+let fixpoint_reorders = (src: string): bool => {
+  let names_of = src =>
+    switch (Option.map(result(src), ~f=v => Exp.strip_wrappers(v).term)) {
+    | Some(Tuple(es)) => Some(List.map(es, ~f=TupleEntry.known_label_name))
+    /* no tuple, so it has no entries */
+    | _ => None
+    };
+  let reorders = {
+    let ( let* ) = Option.(>>=);
+    let* start = String.substr_index(src, ~pattern="fix ");
+    let* end_ = String.substr_index(src, ~pos=start, ~pattern=" in ");
+    let fixpoint = between(src, start, end_);
+    let* arrow = String.substr_index(fixpoint, ~pattern=" -> ");
+    let* names = names_of(fixpoint);
+    let* names' = names_of(String.drop_prefix(fixpoint, arrow + 4));
+    let sorted = List.sort(~compare=Option.compare(String.compare));
+    Some(
+      !Poly.equal(names, names')
+      && Poly.equal(sorted(names), sorted(names')),
+    );
+  };
+  Option.value(reorders, ~default=false);
+};
 
 let filling_fault = (name, src) =>
   Test_Evaluator_Prelude.known_fault(
@@ -1414,7 +1455,6 @@ let after_group = (src: string, i: int): int => {
     };
   go(i, 0);
 };
-let between = (src, i, j) => String.sub(src, ~pos=i, ~len=j - i);
 
 /* The definition of a type and a use of it: in a module, without a signature and
    with one. The braces are written `«` and `»`, as `{Int}` is a type that may be
@@ -3171,12 +3211,12 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
+let law = (~tries=?, ~excused=?, name, ~count, ~enough, ~print, gen, verdict) => {
   let checked = QuickAndSlow.aim(~minimum=enough, "said something");
   QuickAndSlow.law(
     ~quick=Option.value(tries, ~default=max(4, count / 40)),
     ~count,
-    ~aims=[checked],
+    ~aims=[checked, ...Option.to_list(excused)],
     name,
     QCheck.make(~print, gen),
     input =>
@@ -3189,6 +3229,11 @@ let law = (~tries=?, name, ~count, ~enough, ~print, gen, verdict) => {
     }
   );
 };
+
+/* The programs excused by the known fault of a fixpoint's pattern. Of 4,800 there
+   was one. */
+let reordered_by_fixpoint =
+  QuickAndSlow.aim(~maximum=3, "excused, as a fixpoint reorders its body");
 
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
@@ -3579,13 +3624,20 @@ let tests = (
       soundness,
     ),
     law(
+      ~excused=reordered_by_fixpoint,
       "A program gives the same with some of its types unknown",
       ~count=320,
       ~enough=20,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_program,
-      ((raw, as_typed)) => precision(~as_typed, raw),
+      ((raw, as_typed)) =>
+        switch (precision(~as_typed, raw)) {
+        | Fails(_) when fixpoint_reorders(with_unknowns(as_typed)) =>
+          QuickAndSlow.reach(reordered_by_fixpoint);
+          SaysNothing;
+        | (Holds | SaysNothing | Fails(_)) as verdict => verdict
+        },
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
@@ -4670,6 +4722,11 @@ let tests = (
       "It waits where the hole could be the label of the entry beside it",
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
+    ),
+    /* It gives (b=2, a=1), and (a=1, b=2) with the type known. */
+    precision_fault(
+      "a fixpoint's pattern puts the entries of its body in its own order",
+      "let x : {(a=Int, b=Int)} = fix (p, a=q) -> (a=1, b=2) in x",
     ),
     filling_fault(
       "a label filled in a fixpoint pattern can stop a cast",
