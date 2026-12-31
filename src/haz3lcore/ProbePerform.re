@@ -770,6 +770,9 @@ let go =
     )
     : Zipper.t =>
   switch (a) {
+  | ToggleFocused(id) =>
+    FocusEffect.schedule_editor();
+    toggle_probe(~syntax, id, ~info_map, z);
   | ToggleManual =>
     FocusEffect.schedule_editor();
     switch (toggle_target(~syntax, z)) {

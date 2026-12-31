@@ -112,6 +112,7 @@ module QueryParams: {
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };
+let focused_probe_id: unit => option(Id.t);
 /** Whether an event comes from a focused probe, or from something in it. */
 let from_probe: Js_of_ocaml.Js.t(#Js_of_ocaml.Dom_html.event) => bool;
 /** Whether an event comes from the text field of a projector. */
