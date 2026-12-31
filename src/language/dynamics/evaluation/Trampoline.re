@@ -78,9 +78,13 @@ module Yielding = {
       /* Closing a scope costs no step, even at its deadline. */
       | (Done(_), EndScope(rest), Inside(limit, _, _, _)) =>
         run_slice(remaining, count, Outside(limit), t, rest)
+      /* After the close above, expiry abandons every instruction and
+         frame up to the saved stack, regardless of their kind. */
       | (_, _, Inside(limit, start, fallback, outer))
           when count - start >= limit =>
         run_slice(remaining, count, Outside(limit), fallback(), outer)
+      /* Entering a scope saves the entire stack. Nested scopes keep the
+         outer deadline and need no frame of their own. */
       | (Scope(body, fallback), _, Outside(limit)) =>
         run_slice(
           remaining,
@@ -91,6 +95,8 @@ module Yielding = {
         )
       | (Scope(body, _), _, Inside(_)) =>
         run_slice(remaining, count, scope, body, stack)
+      /* Ordinary steps preserve any active deadline. Only a return
+         inspects the stack, which must otherwise pass through intact. */
       | (Bind(t, f), _, _) =>
         run_slice(remaining - 1, count + 1, scope, t, Continue(f, stack))
       | (Next(f), _, _) =>
