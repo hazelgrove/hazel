@@ -175,6 +175,7 @@ let label_error_ids = (label: Language.Label.t): list(Id.t) =>
   | Label(_)
   | Invalid(_)
   | EmptyHole
+  | Many(_) => []
   | ExplicitNonlabel => [Language.Label.rep_id(label)]
   };
 

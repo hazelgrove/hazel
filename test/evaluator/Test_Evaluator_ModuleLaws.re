@@ -1910,7 +1910,7 @@ module Imports = {
     let leaves = List.map(d.leaves, ~f=((path, _)) => String.drop_prefix(path, 2));
     let names =
       List.map(leaves, ~f=path =>
-        String.take_while(path, ~f=c => !Char.equal(c, '(') && !Char.equal(c, '.'))
+        List.hd_exn(String.split_on_chars(path, ~on=['(', '.']))
       ) |> List.dedup_and_sort(~compare=String.compare);
     let items =
       Printf.sprintf("%s; type Number = Int; let first = %d; let second = 11", d.items, n);
@@ -1965,6 +1965,7 @@ module Imports = {
     });
 
   let tests = [
+    example("module M = { module M = {let x = 2}; let x = 1 } in import M.(M, x) in M.x + x", "3"),
     example("module M = { type T = Int; module T = { let n = 6 } } in import M.(T) in let x : T = T.n in x", "6"),
     example("module M = {let x = 3} in module N = { import M.(x); let y = x + 1 } in N.y", "4"),
     example("module M = {let x = 3; ?} in import M.(unknown, x) in x + 1", "4"),

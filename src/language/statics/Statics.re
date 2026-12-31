@@ -2321,8 +2321,7 @@ and uexp_to_info_map_core =
         } else {
           let id = Label.rep_id(member.label);
           let p: Pat.t = IdTagged.mk_internal([id], Var(member.name));
-          let def: Exp.t = IdTagged.derived(~salt="import-dot", id,
-            member.missing ? EmptyHole : Dot(receiver, member.label));
+          let def = ImportNames.definition(receiver, member);
           let (b, generated) = let_binding(~ctx=inner, ~ancestors, p, def, Map.empty);
           let (f, _) = let_finish(~ctx=inner, ~ancestors, ~user_pat=p,
             b, ~scope_co_ctx=CoCtx.empty, generated);
@@ -4451,9 +4450,15 @@ and uexp_to_info_map_core =
       let (body, body_elab, m) = go(~result, ~guide, ~ctx=inner, ~ana, body, m);
       let (co_ctx, m) = finish(body.co_ctx, m);
       let leave = leaving(~inner);
-      let elab_term = List.fold_right(bindings, ~init=body_elab, ~f=((p, def), body) =>
-        IdTagged.derived(~salt="import-let", Pat.rep_id(p), Let(p, def, body): Exp.term)
-      );
+      let elab_term =
+        switch (bindings) {
+        | [] => body_elab
+        | [(first, rhs), ...rest] =>
+          let nested = List.fold_right(rest, ~init=body_elab, ~f=((p, def), body) =>
+            IdTagged.derived(~salt="import-let", Pat.rep_id(p), Let(p, def, body): Exp.term)
+          );
+          Let(first, rhs, nested) |> rewrap;
+        };
       add(~elab_term,
           ~elab_syn_ty=leave.typ(body.elab_syn_ty),
           ~syn_ty=leave.typ(body.syn_ty),
@@ -9913,7 +9918,6 @@ and label_to_info_map =
   let (co_ctx, l_elab, marks, m): (CoCtx.t, Label.t, list(Mark.t), Map.t) =
     switch (l.term) {
     | Many(ls) =>
-      let seen = Hash_set.create((module String));
       let checks =
         Option.value_or_thunk(field, ~default=() => List.map(ls, ~f=_ => []));
       let (children, m) =
@@ -9922,16 +9926,6 @@ and label_to_info_map =
           checks,
           ~init=([], m),
           ~f=((acc, m), child, marks) => {
-            let marks =
-              switch (Label.name(child)) {
-              | Some(name) when Hash_set.mem(seen, name) => [
-                  Mark.DuplicateLabel(name, Typ.temp(Label(name))),
-                ]
-              | Some(name) =>
-                Hash_set.add(seen, name);
-                marks;
-              | None => marks
-              };
             let (co, elab, m) =
               label_to_info_map(
                 ~only_type,
@@ -9951,7 +9945,7 @@ and label_to_info_map =
         );
       let (cos, ls) = List.unzip(List.rev(children));
       let marks =
-        List.is_empty(ls)
+        projection || List.is_empty(ls)
           ? [Mark.BadLabel(Label(l))] : [];
       (
         CoCtx.union(cos),

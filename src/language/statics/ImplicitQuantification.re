@@ -546,6 +546,9 @@ and names_from_let = (p, def, after) => {
   let (p, def) = SugaredLet.desugar(p, def);
   names_from_def(Pat(p), written_type(p), def, after);
 }
+and names_from_import = (source, after) =>
+  let bound = Mod.import_bindings(source) |> Binding.variable_names |> List.map(~f=TyVar.of_written);
+  Names.union(names_in(Exp(source)), except(after, bound))
 and names_from_module = (mp, def, after) =>
   names_from_let(MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */
@@ -566,6 +569,7 @@ and compute_names_in = (part: Any.t): Names.t => {
       add(names_from_type(tp, Some(def), names_in(Exp(body))))
     | Let(p, def, body) =>
       add(names_from_let(p, def, names_in(Exp(body))))
+    | Import(source, body) => add(names_from_import(source, names_in(Exp(body))))
     | ModuleExp(mp, def, body) =>
       add(names_from_module(mp, def, names_in(Exp(body))))
     | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
@@ -575,12 +579,12 @@ and compute_names_in = (part: Any.t): Names.t => {
         | ModType(tp, def) => names_from_type(tp, Some(def), after)
         | ModLet(p, def)
         | ModRenamed(_, p, def) => names_from_let(p, def, after)
+        | ModImport(source) => names_from_import(source, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
         /* These bind no type name and are not annotated. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModImport(_)
         | ModExp(_) => Names.union(names_in(Mod(item)), after)
         | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
         }
@@ -729,6 +733,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Theorem(h, def, _) => Inside([Hyp(h), Exp(def)])
   | TyAlias(tp, def, _) =>
     Inside([Exp(Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole))))])
+  | Import(source, _) => Inside([Exp(source)])
   | Use(t, _) => Inside([Typ(t)])
   | ModuleExp(mp, def, _) =>
     Inside([Exp(Exp.fresh(ModuleExp(mp, def, Exp.fresh(EmptyHole))))])

@@ -140,6 +140,7 @@ let label_text = (l: TermBase.Label.t): option(string) =>
   | Invalid(name) => Some(name)
   | EmptyHole
   | MultiHole(_)
+  | Many(_) => None
   | ExplicitNonlabel => None
   };
 

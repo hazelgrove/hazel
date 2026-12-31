@@ -1094,6 +1094,9 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
+    | Import(source, body) =>
+      go(bound, source);
+      under(Mod.import_bindings(source) @ bound, [body]);
     | ModuleExp(mp, def, body) =>
       let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
       go_pat(bound, p);
@@ -1127,9 +1130,9 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
           );
           switch (item.term) {
           | ModVal(_, _) => bound
+          | ModImport(source) => Mod.import_bindings(source) @ bound
           | ModLet(_)
           | ModRenamed(_)
-          | ModImport(_)
           | ModuleMod(_)
           | ModType(_)
           | ModExp(_)

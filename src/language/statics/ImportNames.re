@@ -27,7 +27,7 @@ let read = (~ctx, receiver: Info.exp, labels) => {
   let names =
     Option.value_map(exports, ~default=[], ~f=e => e.labels)
     @ Sig.type_names(members)
-    |> List.stable_dedup;
+    |> List.stable_dedup(~compare=String.compare);
   let receiver_error =
     switch (signature, Typ.head(ctx, receiver.elab_syn_ty).term) {
     | (Some(_), _)
@@ -39,6 +39,8 @@ let read = (~ctx, receiver: Info.exp, labels) => {
   let read_one = label =>
     switch (Label.name(label)) {
     | None => (None, [])
+    | Some(name) when !Token.is_label_name(name) =>
+      (None, [Mark.BadLabel(Label(label))])
     | Some(name) when Hash_set.mem(seen, name) =>
       (None, [Mark.DuplicateLabel(name, Typ.temp(Label(name)))])
     | Some(name) =>
@@ -73,7 +75,27 @@ let read = (~ctx, receiver: Info.exp, labels) => {
       (Some({label, name, value: field || missing, type_, constructor, missing}), marks);
     };
   let (requested, errors) = List.unzip(List.map(labels, ~f=read_one));
-  {names, members: List.filter_opt(requested), errors, receiver_error};
+  /* In M.(M,x) the x still comes from the outer M. Bind a name
+     that shadows the root of the path after its other selections. */
+  let (root, others) =
+    List.partition_tf(List.filter_opt(requested), ~f=m =>
+      Option.is_some(Util.VarMap.lookup(receiver.co_ctx, m.name))
+    );
+  {names, members: others @ root, errors, receiver_error};
+};
+
+/* A generated M.x is a separate occurrence from M.y. In particular
+   the label of the selection and its binder cannot share a cache key. */
+let definition = (receiver, member: member) => {
+  let id = Label.rep_id(member.label);
+  let copy = (tag: IdTagged.IdTag.t) => {
+    ...tag,
+    ids: List.map(tag.ids, ~f=Id.derive(~salt="import-" ++ member.name)),
+  };
+  let term: Exp.term =
+    member.missing ? EmptyHole :
+    Dot(Grammar.map_exp_annotation(copy, receiver), Grammar.map_label_annotation(copy, member.label));
+  IdTagged.derived(~salt="import-dot", id, term);
 };
 
 let aliases = (ctx, member: member) => {

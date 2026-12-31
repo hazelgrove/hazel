@@ -273,6 +273,7 @@ let rec match_exp =
   | (Use(_, _), _) => None
   /* A module is matched as a whole, not item by item: its items bind names
      for one another. */
+  | (Import(_), Import(_))
   | (Module(_), Module(_))
   | (ModuleExp(_), ModuleExp(_)) =>
     equal_modules(alphas, ctx, exp_r, exp) ? Some(ctx) : None

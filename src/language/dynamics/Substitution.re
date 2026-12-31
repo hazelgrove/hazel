@@ -270,6 +270,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | LabelLit(_)
         | Dot(_)
         | TyAlias(_)
+        | Import(_)
         | Use(_)
         | Ap(_)
         | TypAp(_)

@@ -64,6 +64,7 @@ module Utils = {
     | Projector(_, _)
     | Var(_)
     | Module(_) => []
+    | Import(def, body)
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };
@@ -77,7 +78,6 @@ module Utils = {
         switch (Exp.term_of(term)) {
         | Let(_) => Some(start_point) // if it is a let binding, then this term is a nominee
         | TyAlias(_) => Some(start_point) // if it is a type binding, then this term is a nominee
-        | Import(_)
         | ModuleExp(_) => Some(start_point) // if it is a module binding, then this term is a nominee
         | Module(_) => Some(start_point)
         | _ => None
