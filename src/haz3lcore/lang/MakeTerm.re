@@ -2904,6 +2904,8 @@ and unsorted =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
+    /* Only comma and label build entries of this same argument. Every other
+       operator starts its own operand context. */
     | _ => `Other
     };
   // maintaining this alternating ordered structure
