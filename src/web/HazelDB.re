@@ -503,13 +503,10 @@ let kv_load_all =
 let log_add = (key: string, value: string): unit =>
   with_db(db => IDBStore.add(~key, ~callback=_ => (), log_store(db), value));
 
-let log_get_all = (f: list(string) => unit): unit => {
-  let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(
-    ~unavailable=() => f([]),
-    db => IDBStore.get_all(~error, log_store(db), f),
+let log_get_all = (~unavailable, f: list(string) => unit): unit =>
+  with_db(~unavailable, db =>
+    IDBStore.get_all(~error=_ => unavailable(), log_store(db), f)
   );
-};
 
 /* Reads no entry: an imported file is logged whole, so entries can be
    megabytes. */

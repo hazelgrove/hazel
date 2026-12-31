@@ -37,8 +37,20 @@ module Entry = {
     );
 };
 
-let get_and = (f: string => unit): unit =>
-  DB.get_all(entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")"));
+let get_and = (f: string => unit): unit => {
+  let export = entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")");
+  /* A tab that released its connection can still rescue the current work. */
+  DB.get_all(
+    ~unavailable=
+      () =>
+        if (JsUtil.confirm(
+              "Hazel can't read the log. Export the submission without it?",
+            )) {
+          export([]);
+        },
+    export,
+  );
+};
 
 // Sync the cached count with the database
 let sync_count = (): unit => HazelDB.log_count(LogCount.set);

@@ -14,7 +14,7 @@ let other_key = "sk-or-v1-another-invented-key-0-9Zk4";
    runs when it is set. */
 let fake_browser = {|
 (function () {
-  var before = { alert: globalThis.alert, indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
+  var before = { confirm: globalThis.confirm, alert: globalThis.alert, indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
   var alerts = [], writes = 0;
   globalThis.alert = text => alerts.push(text);
   var kv = {}, log = [], headers = [], requests = [], reads = 0;
@@ -48,6 +48,7 @@ let fake_browser = {|
   }
   var version = 2;
   var db = {
+    close: function () {},
     createObjectStore: store,
     deleteObjectStore: function (name) { if (name === "log") log = []; },
     transaction: function () { return { objectStore: store }; }
@@ -82,6 +83,12 @@ let fake_browser = {|
     click() { downloads.push({name: this.download, text: this.href}); }
   });
   globalThis.__fake_browser = {
+    retire: function () {
+      db.onversionchange({});
+      globalThis.confirm = text => { alerts.push(text); return false; };
+      return "";
+    },
+    accept: function () { globalThis.confirm = () => true; return ""; },
     alert: function () { return alerts.splice(0).join("\n"); },
     writes: function () { return String(writes); },
     beforeUpgrade: function () { version = 1; return ""; },
@@ -970,6 +977,16 @@ let tests = (
       let _ = reload();
       check(string, "new log", "new", ask_browser("log"));
       kept("scratch:A:agent", "new");
+    }),
+    browser("export without a log needs confirmation after an upgrade", () => {
+      let _ = reload();
+      HazelDB.log_add("123", "(123 Start)");
+      check(string, "available", "((123 Start))", log_text());
+      ignore(ask_browser("retire"));
+      Log.get_and(_ => fail("exported after cancellation"));
+      contains("warns", ask_browser("alert"), "without it");
+      ignore(ask_browser("accept"));
+      check(string, "confirmed export", "()", log_text());
     }),
     browser("counting the log does not read it", () => {
       List.iter(["a", "b", "c"], ~f=HazelDB.log_add("1700000000000"));

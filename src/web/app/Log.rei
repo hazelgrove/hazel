@@ -1,6 +1,5 @@
 module DB: {
   let add: (string, string) => unit;
-  let get_all: (list(string) => unit) => unit;
   let clear_and: (unit => unit) => unit;
 };
 module Entry: {
