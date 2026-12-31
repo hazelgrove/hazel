@@ -2588,6 +2588,7 @@ let rec complete_segment =
            let abs =
              switch (chosen_id, middle) {
              | (Some(id), Some((_, _, _, Some(sp)))) => [(id, sp), ...abs]
+             /* An absorption needs both the selected tile ID and the prefix witnessed by its split. Without either there is nothing to record. */
              | _ => abs
              };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
