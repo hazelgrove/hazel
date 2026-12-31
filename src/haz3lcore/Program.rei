@@ -5,7 +5,8 @@ type cell = {
   zipper: Zipper.t,
 };
 type t;
-/* Pass the editor's already assembled segment for this zipper when available. */
+/* At a shared edge prefer the given pane or the owner of the jump target.
+   Pass the editor's already assembled segment for this zipper when available. */
 let divide:
   (~root: Sort.t, ~prefer: Id.t=?, ~assembled: Segment.t=?, Zipper.t) => t;
 let active: t => cell;

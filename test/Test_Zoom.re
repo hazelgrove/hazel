@@ -1284,35 +1284,17 @@ let remove_probes = () =>
 /* Press the bar's button with automatic probes enabled. It sends
    page actions as well as the command to the active editor. */
 let clear_button = m => {
-  module H = Virtual_dom_test_helpers.Node_helpers;
   let m = step(m, Globals(Set(SetAutoprobe(All))));
-  let sent = ref([]);
-  let inject = Ui_effect.of_sync_fun(a => sent := [a, ...sent^]);
-  let cursor =
-    Page.Selection.get_cursor_info(
-      ~inject,
-      ~selection=m.current.selection,
-      m.current,
-    );
-  let nodes =
-    Page.View.main_view(
-      ~get_log_and=_ => (),
-      ~log_model={
-        messages: [],
-        is_playing: false,
-        current_step: 0,
-        total_steps: 0,
-        show_details: false,
+  page_events(
+    m,
+    [
+      node => {
+        let button =
+          H.select_first_exn(node, ~selector="#sample-focus-bar .clear-all");
+        H.trigger(button, ~event_name="onpointerdown");
       },
-      ~inject,
-      ~cursor,
-      m.current,
-    );
-  let node = H.unsafe_convert_exn(Virtual_dom.Vdom.Node.div(nodes));
-  let button =
-    H.select_first_exn(node, ~selector="#sample-focus-bar .clear-all");
-  H.trigger(button, ~event_name="onpointerdown");
-  List.fold(List.rev(sent^), ~init=m, ~f=step);
+    ],
+  );
 };
 
 let probe_targets = m =>

@@ -110,13 +110,18 @@ let divide = (~root, ~prefer=?, ~assembled=?, z: Zipper.t) => {
   let start = common(0, l, source);
   let suffix = common(0, List.rev(r), List.rev(source));
   let stop = List.length(source) - suffix;
-  /* At a shared edge an inner caret belongs to the token on its
-     right. Otherwise keep the pane the user was editing. */
+  /* At a shared edge a jump can name the piece on the right instead
+     of its pane (e.g. the test in ();test true end==()). Only the
+     first piece can start here. For ordinary edits prefer the pane. */
   let follows = rest =>
     switch (rest, z.caret, prefer) {
     | ([], _, _) => false
     | (_, Inner(_), _) => true
-    | ([(id, _), ..._], Outer, Some(wanted)) => Id.equal(id, wanted)
+    | ([(id, pieces), ..._], Outer, Some(wanted)) =>
+      Id.equal(id, wanted)
+      || Option.exists(List.hd(pieces), ~f=p =>
+           Id.equal(Piece.id(p), wanted)
+         )
     | _ => false
     };
   let rec through = (n, tail) =>

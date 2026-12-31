@@ -2321,6 +2321,136 @@ let fast_paste = () =>
     );
   });
 
+/* Go through the page's actual controls and effects. A row's title or
+   its highlight cannot tell us which pane will receive the next key. */
+module H = Virtual_dom_test_helpers.Node_helpers;
+let page_events = (m: History.Model.t, actions) => {
+  /* Like the page, keep one dispatcher for rows reused on the next draw. */
+  let sent = ref([]);
+  let inject = Ui_effect.of_sync_fun(a => sent := [a, ...sent^]);
+  List.fold(
+    actions,
+    ~init=m,
+    ~f=(m, send) => {
+      sent := [];
+      let current = m.History.Model.current;
+      let cursor =
+        Page.Selection.get_cursor_info(
+          ~inject,
+          ~selection=current.selection,
+          current,
+        );
+      let nodes =
+        Page.View.main_view(
+          ~get_log_and=_ => (),
+          ~log_model=Frames.empty_log_model,
+          ~inject,
+          ~cursor,
+          current,
+        );
+      send(H.unsafe_convert_exn(Virtual_dom.Vdom.Node.div(nodes)));
+      if (List.is_empty(sent^)) {
+        fail("the control sent no action");
+      };
+      List.fold(List.rev(sent^), ~init=m, ~f=step);
+    },
+  );
+};
+let outline = (m, actions) =>
+  page_events(step(m, Globals(Set(ShowOutline(true)))), actions);
+let outline_button = (name, page) => {
+  open Js_of_ocaml;
+  let selector = "button[aria-label=\"" ++ name ++ "\"]";
+  H.User_actions.click_on(
+    H.select_first_exn(page, ~selector),
+    ~extra_event_fields=[
+      ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+    ],
+  );
+};
+let open_row = name => outline_button("Open " ++ name ++ " as cell");
+let zoom_m = outline_button("Zoom into M");
+let jump_row = (name, page) => {
+  let row =
+    H.select(page, ~selector=".outline-row")
+    |> List.find_exn(~f=row =>
+         String.equal(
+           H.inner_text(H.select_first_exn(row, ~selector=".outline-name")),
+           name,
+         )
+       );
+  H.User_actions.click_on(row);
+};
+
+/* Select all and copy (or cut) must see exactly the destination item,
+   even if the previous pane ends at the very same caret position. */
+let selected_pane = (~cut=false, m, text) => {
+  let send = frame(m);
+  let (after, copied) =
+    clipboard("", () => {
+      let selected = send(~ctrl=true, m, "a");
+      send(~ctrl=true, selected, cut ? "x" : "c");
+    });
+  check(list(string), "whole destination pane", [text], copied);
+  after;
+};
+let jump_cut = (result, ()) =>
+  with_slide(
+    "1;" ++ result,
+    (m, _) => {
+      let at = outline(m, [open_row("statement"), jump_row("result")]);
+      let after = selected_pane(~cut=true, at, result);
+      check(
+        string,
+        "cut leaves the statement and a hole",
+        "1;?",
+        U.text_of(after),
+      );
+      check(
+        string,
+        "undo",
+        "1;" ++ result,
+        U.text_of(step(after, Globals(Undo))),
+      );
+    },
+  );
+
+let jump_test = (~zoom, ~open_cell, ()) => {
+  let item = "test true end==()" ++ (zoom ? ";" : "");
+  let text = "();" ++ item ++ (zoom ? "42" : "");
+  with_slide(
+    zoom ? "module M = {" ++ text ++ "} in M" : text,
+    (m, _) => {
+      let visit =
+        open_cell
+          ? [open_row("true")] : [open_row("statement"), jump_row("true")];
+      let at = outline(m, zoom ? [zoom_m, ...visit] : visit);
+      ignore(selected_pane(at, item));
+    },
+  );
+};
+
+let jump_problem = () =>
+  with_slide("();x", (m, _) => {
+    let at =
+      key(
+        outline(m, [open_row("statement")]),
+        Move(Goal(NextProblem(Right))),
+      );
+    ignore(selected_pane(at, "x"));
+  });
+
+let zoom_button = () =>
+  with_slide("module M = {let a = 1} in M", (m, _) =>
+    ignore(selected_pane(outline(m, [zoom_m]), "let a = 1"))
+  );
+
+let jump_member = () =>
+  with_slide("module M = {let a = 1;let b = 2} in M", (m, _) => {
+    let at = outline(m, [zoom_m, open_row("a"), jump_row("b")]);
+    ignore(selected_pane(at, "let b = 2"));
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -2393,5 +2523,31 @@ let tests = (
     test_case("copy and cut in the same frame as crossing", `Quick, fast_cut),
     test_case("paste inside a string in the same frame", `Quick, fast_paste),
   ]
-  @ Neighbours.law,
+  @ Neighbours.law
+  @ [
+    test_case("cut after jump across a shared edge", `Quick, jump_cut("2")),
+    test_case("cut after jump past a space", `Quick, jump_cut(" 2")),
+    test_case(
+      "open a test in a result",
+      `Quick,
+      jump_test(~zoom=false, ~open_cell=true),
+    ),
+    test_case(
+      "jump to a test in a result",
+      `Quick,
+      jump_test(~zoom=false, ~open_cell=false),
+    ),
+    test_case(
+      "jump to a test in a module",
+      `Quick,
+      jump_test(~zoom=true, ~open_cell=false),
+    ),
+    test_case("zoom then jump between members", `Quick, jump_member),
+    test_case("jump to a problem in the next pane", `Quick, jump_problem),
+    test_case(
+      "Zoom opens the body, without its declaration",
+      `Quick,
+      zoom_button,
+    ),
+  ],
 );

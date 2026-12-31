@@ -632,6 +632,23 @@ let in_cell =
       } else {
         let* editor =
           CodeEditable.Update.update(~scope?, ~settings, a, w.editor);
+        /* A jump names its destination, even when the caret didn't
+           move. As for Open, refresh keeps only the owning pane.
+           A joined module remains a single pane until explicitly split. */
+        let target =
+          switch (a) {
+          | Perform(Move(Goal(TileId(target)))) => Some(target)
+          | Perform(Move(Goal(_)) | Probe(StepInto(_))) =>
+            Indicated.index(editor.editor.state.zipper)
+          | _ => None
+          };
+        let s =
+          switch (target) {
+          | Some(i) when !Option.exists(s.zoom, ~f=active(s)) =>
+            focus();
+            select(s, i);
+          | _ => s
+          };
         (
           s,
           {
