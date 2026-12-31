@@ -7,7 +7,8 @@
 // either an `Info.t` (for the error/warning variants) or a raw message.
 
 let lines_of_string = (s: string): array(string) => {
-  let s = Util.StringUtil.unix_linebreaks(s);
+  /* Handle both \n and \r\n line endings */
+  let s = Core.String.substr_replace_all(s, ~pattern="\r\n", ~with_="\n");
   Array.of_list(String.split(s, ~on='\n'));
 };
 

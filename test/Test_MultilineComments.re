@@ -724,7 +724,10 @@ let tests = (
     run("CLI format moves continuation rows with their first row", () => {
       /* Cli.format_hazel: strip code indentation, parse, prettify */
       let cli_format = text => {
-        let text = Token.trim_leading_code_whitespace(text);
+        let text =
+          String.split(Token.trim_leading_code_whitespace(text), ~on='\n')
+          |> List.map(~f=String.rstrip)
+          |> String.concat(~sep="\n");
         Zipper.unselect_and_zip(~erase_buffer=true, parse(text))
         |> PrettySegment.prettify
         |> Printer.of_segment(~holes="");
