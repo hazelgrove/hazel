@@ -25,6 +25,7 @@ let tests =
     Test_ModuleNameLaws.tests,
     Test_ModuleEquality.tests,
     Test_ModuleQuestions.tests,
+    Test_ModuleScopes.tests,
     Test_ModuleHoles.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,

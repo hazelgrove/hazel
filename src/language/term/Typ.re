@@ -2472,19 +2472,20 @@ let place_in_scope: (Ctx.t, TyVar.t) => option(t) = {
       )
     };
 };
-let hidden_in_scope = ctx =>
+let at_places = place_of =>
   TypWalk.map_roots(path =>
     switch (path.term) {
     | Path(Hidden({ name, _ })) =>
-      Option.value(place_in_scope(ctx, name), ~default=path)
+      Option.value(place_of(name), ~default=path)
     | _ => path
     }
   );
+let hidden_in_scope = ctx => at_places(place_in_scope(ctx));
 
 /* Give the first names of the modules selected by [resolve] and keep the
    views needed to pass the arguments. When leaving a scope, only names
-   ending there need to be replaced. */
-let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
+   ending there need to be replaced. [place_of]: the place of a hidden name. */
+let spell_path = (~at: Ctx.t, ~resolve, ~place_of, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
     /* A hole can stand for either of two different things. It gives neither
@@ -2529,12 +2530,18 @@ let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
     },
     path,
   )
-  |> hidden_in_scope(ctx)
+  |> at_places(place_of)
   |> (spelled => equal(spelled, path) ? path : spelled);
 };
 
 let spelled_path = (~at, ctx, path) =>
-  spell_path(~at, ~resolve=_ => true, ctx, path);
+  spell_path(
+    ~at,
+    ~resolve=_ => true,
+    ~place_of=place_in_scope(ctx),
+    ctx,
+    path,
+  );
 
 type shown_var = {
   var: TyVar.t,
@@ -5728,9 +5735,21 @@ let leave_scope =
       /* A simple alias ends with its name. A call can keep its spelling
          by replacing just the names that end, including in its views. */
       let ends = x => !keep(x) && has_ended(x);
+      /* RULE. What has ended is called only by what does not end here. A module that
+         ends can hold it: with `module Q = {module R = …; let r = p(R.q)}`, what is
+         known of Q has `p(R.q)` for an R that has ended, and to call that `Q.R` where
+         Q ends asks what is known of Q again. */
+      let place_of = h =>
+        List.find_map([outer, inner], ~f=ctx =>
+          place_in_scope(ctx, h)
+          |> Option.filter(~f=place =>
+               !List.exists(free_vars(place), ~f=ends)
+             )
+        );
       let spelled = name =>
         has_arguments_or_view(name) && changes(name)
-          ? spell_path(~at=inner, ~resolve=ends, inner, name) : name;
+          ? spell_path(~at=inner, ~resolve=ends, ~place_of, inner, name)
+          : name;
       let ty =
         map_names(
           ~paths=true,
