@@ -43,28 +43,10 @@ let restart_caret_animation = {
     );
 };
 
-/* In tutorials and exercises the selection can be in another cell than
-   Page.Update.get_editor's fixed one. Include that cell in the key. */
-let selected_cursor = (page: Page.Model.t) => {
-  let key = Editors.Model.editor_key(page.editors);
-  let cursor =
-    Editors.Selection.get_cursor_info(
-      ~inject=_ => Ui_effect.Ignore,
-      ~selection=page.selection,
-      page.editors,
-    );
-  let key =
-    switch (cursor.editor) {
-    | Some(_) => key ++ "/" ++ Editors.Selection.show(page.selection)
-    | None => key
-    };
-  (key, cursor);
-};
-
 /* The editor that RefractorShift keeps in place and the drawer rows of
    every cell on the page, as a drawer in one moves those below it. */
 let shift_editor = (page: Page.Model.t) => {
-  let (key, cursor) = selected_cursor(page);
+  let (key, cursor) = EditorLayout.selected_cursor(page);
   let editor =
     Option.value_or_thunk(cursor.editor, ~default=() =>
       Page.Update.get_editor(page).editor
@@ -82,7 +64,7 @@ let apply =
     (
       model: CrashHandling.Model.t,
       action: CrashHandling.Update.t,
-      ~last_edit,
+      ~on_edit,
       ~schedule_action,
       ~schedule_autosave,
     )
@@ -113,7 +95,7 @@ let apply =
 
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
-    last_edit := latest_page^;
+    on_edit(model'.model.current.current);
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SetAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
@@ -169,10 +151,7 @@ let apply =
 };
 
 let start = default_model => {
-  /* An arrow can follow typing before the next display. Remember where the
-     last edit left the caret so the arrow still counts as movement. */
-  let last_edit = ref(None);
-  let track_cursor = EditorLayout.track_cursor();
+  let (on_edit, track_cursor) = EditorLayout.track_cursor();
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
     Bonsai.state_machine_with_input(
@@ -191,7 +170,7 @@ let start = default_model => {
               schedule_event(alarm_inject(action))
             | Inactive => ()
             };
-          apply(~last_edit, ~schedule_action, ~schedule_autosave);
+          apply(~on_edit, ~schedule_action, ~schedule_autosave);
         },
       ~default_model,
       save_scheduler,
@@ -331,20 +310,8 @@ let start = default_model => {
               );
           },
         );
-        let baseline =
-          Option.map(
-            last_edit^,
-            ~f=page => {
-              let (key, at_edit) =
-                phys_equal(page, model.model.current.current)
-                  ? (shift_key, cursor) : selected_cursor(page);
-              (key, at_edit.editor);
-            },
-          );
-        last_edit := None;
         track_cursor(
-          ~last_edit=baseline,
-          ~pending=CodeWithStatics.StaticsDebounce.pending(),
+          model.model.current.current,
           ~editor_key=shift_key,
           cursor,
         );

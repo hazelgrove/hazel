@@ -153,12 +153,13 @@ let with_fake_dom = f => {
   );
 };
 
-let render_page = (m: History.Model.t) =>
+let render_page =
+    (~inject=_ => Virtual_dom.Vdom.Effect.Ignore, m: History.Model.t) =>
   with_fake_dom(() =>
     Page.View.view(
       ~log_model=empty_log_model,
       ~get_log_and=_ => (),
-      ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~inject,
       m.current,
     )
   );
@@ -282,7 +283,15 @@ let elaborating = (m: History.Model.t): History.Model.t => {
   };
 };
 
-let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
+let step =
+    (
+      ~evaluate=?,
+      ~defer=false,
+      ~on_edit=?,
+      clipboard,
+      m: History.Model.t,
+      key,
+    ) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
@@ -311,14 +320,19 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     /* The UI's two ways of declining an action (e.g. no undo left). */
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
     | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
-      |> Option.value(evaluate, ~default=Fn.id);
+      CodeWithStatics.StaticsDebounce.force_on_next := !defer;
+      let after =
+        History.Update.calculate(
+          ~schedule_action=_ => (),
+          ~is_edited=u.is_edit,
+          ~dynamics=false,
+          u.model,
+        )
+        |> Option.value(evaluate, ~default=Fn.id);
+      if (u.is_edit) {
+        Option.iter(on_edit, ~f=notify => notify(after.current));
+      };
+      after;
     | u => u.model
     };
   check_caret(zipper(after));

@@ -1290,6 +1290,10 @@ module View = {
         ),
         /* always focusable so a click gives DOM focus (caret/accent gated on :focus) */
         Attr.tabindex(0),
+        /* Tab can focus another editor with no pointer press. Its key
+           listener and caret belong to the selection. */
+        selected
+          ? Attr.empty : Attr.on_focus_js_of_ocaml(_ => signal(MakeActive)),
         Attr.create("role", "textbox"),
         Attr.create("aria-label", label),
         Attr.create("aria-multiline", "true"),

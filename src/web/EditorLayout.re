@@ -26,6 +26,24 @@ let sample = in_editor(AfterLayout.scroll, ());
 let glide = in_editor(AfterLayout.once, () => ());
 let rows = in_editor(AfterLayout.once, () => ());
 
+/* In tutorials and exercises the selection can be in another cell than
+   Page.Update.get_editor's fixed one. Include that cell in the key. */
+let selected_cursor = (page: Page.Model.t) => {
+  let key = Editors.Model.editor_key(page.editors);
+  let cursor =
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=page.selection,
+      page.editors,
+    );
+  let key =
+    switch (cursor.editor) {
+    | Some(_) => key ++ "/" ++ Editors.Selection.show(page.selection)
+    | None => key
+    };
+  (key, cursor);
+};
+
 let moved = (before: Haz3lcore.Editor.t, after: Haz3lcore.Editor.t) => {
   let a = before.state.zipper;
   let b = after.state.zipper;
@@ -47,16 +65,32 @@ let moved = (before: Haz3lcore.Editor.t, after: Haz3lcore.Editor.t) => {
 let track_cursor = () => {
   let schedule = in_editor(AfterLayout.once, () => ());
   let (announce, clear_status) = CursorInspector.announcer();
+  /* An arrow may follow typing before the next display. Only a later
+     edit can replace the starting position for that arrow. */
+  let last_edit = ref(None);
+  let on_edit = page => last_edit := Some(page);
   let previous = ref(None);
   let announced = ref(false);
   let clear = () => {
     announced := false;
     clear_status;
   };
-  (~last_edit, ~pending, ~editor_key, cursor: Cursor.cursor(_)) => {
-    let old = Option.first_some(last_edit, previous^);
+  let display = (page, ~editor_key, cursor: Cursor.cursor(_)) => {
+    let edited = Option.is_some(last_edit^);
+    let old =
+      switch (last_edit^) {
+      | None => previous^
+      | Some(at_edit) when phys_equal(at_edit, page) =>
+        Some((editor_key, cursor.editor))
+      | Some(at_edit) =>
+        let (key, before) = selected_cursor(at_edit);
+        Some((key, before.editor));
+      };
+    last_edit := None;
     let waiting =
-      pending && Option.is_some(old) && Option.is_some(cursor.editor);
+      CodeWithStatics.StaticsDebounce.pending()
+      && Option.is_some(old)
+      && Option.is_some(cursor.editor);
     previous := waiting ? old : Some((editor_key, cursor.editor));
     let request =
       switch (old, cursor.editor) {
@@ -71,15 +105,13 @@ let track_cursor = () => {
             ) =>
         announced := true;
         Some(announce(~editor_key, cursor));
-      | _
-          when
-            announced^
-            && (Option.is_some(last_edit) || Option.is_none(cursor.editor)) =>
+      | _ when announced^ && (edited || Option.is_none(cursor.editor)) =>
         Some(clear)
       | _ => None
       };
     schedule(editor_key, request);
   };
+  (on_edit, display);
 };
 
 /* All clients register for this paint together. AfterLayout puts the
