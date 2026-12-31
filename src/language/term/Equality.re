@@ -1078,21 +1078,28 @@ let equality_with =
         }
       | _ => p
       };
-    let receiver = (p, q) =>
-      /* In syntactic comparisons both correspondences are identities.
-         Do not rebuild the value correspondence for every path on
-         every name of a type when checking for evaluation reuse. */
-      if ((exp_alpha || type_alpha)
-          && TypWalk.is_name(p)
-          && TypWalk.is_name(q)) {
-        let names =
-          List.map(alphas_exp, ~f=((x, y)) =>
-            (TyVar.of_written(x), TyVar.of_written(y))
-          );
-        typ_among(TypWalk.visits(), alphas_exp, names, p, q);
-      } else {
-        exp_alpha || type_alpha
-          ? typ'(as_call(p), as_call(q)) : typ'(p, q);
+    let rec receiver = (p: Typ.t, q: Typ.t) =>
+      switch (p.term, q.term) {
+      | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
+        List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
+      | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
+        List.equal(receiver, xs, ys)
+      | _ =>
+        /* In syntactic comparisons both correspondences are identities.
+           Do not rebuild the value correspondence for every path on
+           every name of a type when checking for evaluation reuse. */
+        if ((exp_alpha || type_alpha)
+            && TypWalk.is_name(p)
+            && TypWalk.is_name(q)) {
+          let names =
+            List.map(alphas_exp, ~f=((x, y)) =>
+              (TyVar.of_written(x), TyVar.of_written(y))
+            );
+          typ_among(TypWalk.visits(), alphas_exp, names, p, q);
+        } else {
+          exp_alpha || type_alpha
+            ? typ'(as_call(p), as_call(q)) : typ'(p, q);
+        }
       };
     let under = (bound, t1, t2) =>
       typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);

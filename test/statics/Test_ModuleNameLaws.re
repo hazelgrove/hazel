@@ -4299,15 +4299,21 @@ module Abstract = {
   let applications = (~curried, e) => {
     let n = 1 + List.length(e.d.inside);
     let entries = List.init(n, ~f=i => i);
-    let group = xs => "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
+    let group = xs =>
+      "(" ++ String.concat(~sep=curried ? ")(" : ",", xs) ++ ")";
     let labeled = (i, x) => e.d.shadow ? fmt("a%d=%s", i, x) : x;
-    let (binding, name) = e.d.int_ ? ("module Make", "Make") : ("let make", "make");
+    let (binding, name) =
+      e.d.int_ ? ("module Make", "Make") : ("let make", "make");
     let params = List.map(entries, ~f=i => labeled(i, fmt("x%d:Id", i)));
     let pre =
       scope(e, e.repr, false)
-      ++ fmt("module B:Id=%s in %s@<t>%s:Id=%s in ",
-           implementation(e, e.repr, true), binding, group(params),
-           implementation(e, e.repr, false));
+      ++ fmt(
+           "module B:Id=%s in %s@<t>%s:Id=%s in ",
+           implementation(e, e.repr, true),
+           binding,
+           group(params),
+           implementation(e, e.repr, false),
+         );
     let arg = i => i % 2 == 0 ? "A" : "B";
     let args = List.map(entries, ~f=i => labeled(i, arg(i)));
     let call = xs => name ++ "@<Int>" ++ group(xs);
@@ -4315,7 +4321,8 @@ module Abstract = {
     let spelled = call(!curried && e.d.shadow ? List.rev(args) : args);
     let changed =
       List.map(entries, ~f=j =>
-        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i))));
+        call(List.map(entries, ~f=i => arg(i == j ? i + 1 : i)))
+      );
     let via = curried ? spelled : name ++ "@<Int>(p)";
     let pre = curried ? pre : pre ++ fmt("let p=%s in ", group(args));
     (pre, direct, spelled, via, changed);
@@ -4323,7 +4330,8 @@ module Abstract = {
 
   /* Naming the arguments and supplying labels gives the same readable hidden type. */
   let same_arguments = ((pre, direct, spelled, via, _)) => {
-    let source = pre ++ fmt("let it=%s.x in %s.read((it:%s.T))", via, direct, spelled);
+    let source =
+      pre ++ fmt("let it=%s.x in %s.read((it:%s.T))", via, direct, spelled);
     let c = closed(source);
     let (ctx, ty) = at_it(c);
     reads(source, ctx, ty, inspect(ctx, ty));
@@ -4333,7 +4341,10 @@ module Abstract = {
   /* Changing any one argument gives a different hidden type. */
   let different_arguments = ((pre, direct, _, _, changed)) =>
     List.iter(changed, ~f=other =>
-      read_mismatch(other ++ ".T", pre ++ fmt("%s.read(%s.x)", direct, other))
+      read_mismatch(
+        other ++ ".T",
+        pre ++ fmt("%s.read(%s.x)", direct, other),
+      )
     );
 
   let law = (~aims=[], ~count=72, name, holds) => {
@@ -4584,11 +4595,15 @@ module Abstract = {
         ("labels", e => e.d.shadow),
       ],
       "curried and uncurried calls agree exactly on the same arguments",
-      e => List.iter([false, true], ~f=curried => {
-        let calls = applications(~curried, e);
-        same_arguments(calls);
-        different_arguments(calls);
-      }),
+      e =>
+      List.iter(
+        [false, true],
+        ~f=curried => {
+          let calls = applications(~curried, e);
+          same_arguments(calls);
+          different_arguments(calls);
+        },
+      )
     );
   let nested_law =
     law(

@@ -3906,7 +3906,7 @@ and uexp_to_info_map_core =
             : add(
                 ~elab_term,
                 ~elab_syn_ty=ty_out,
-                ~known=Path.call(ctx, fn.known, arg.known),
+                ~known=Path.call(ctx, fn.known, arg.elab_syn_ty, arg.known),
                 ~marks=[],
                 ~co_ctx=co_ap,
                 ~probe_targets=probe_targets_ap,

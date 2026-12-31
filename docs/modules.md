@@ -314,6 +314,9 @@ start at the same number. A second name for `tickets` works too. If the
 function has type parameters, the type arguments also count. For instance,
 when `type N = Int`, `make@<N>(Red).T` and `make@<Int>(Alias).T` agree.
 
+For several arguments, `F(One, Two).T` is the same type whenever each argument
+has the same path in parameter order, including through labels or a name for the tuple.
+
 A path may contain further calls, selections from modules and constants.
 A signature view such as `(Big : Desk)` can explicitly drop extra members.
 A computed argument, including a choice between desks, needs a name first.

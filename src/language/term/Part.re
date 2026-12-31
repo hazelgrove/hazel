@@ -69,6 +69,7 @@ and path =
   | Beyond(int, string)
   | Select(path, string)
   | Call(path, path)
+  | Tuple(list(TupleEntry.t(path)))
   | Instantiate(path, list(t))
   | Narrow(path, t)
   | Ended(Grammar.hidden(IdTagged.IdTag.t))
@@ -418,6 +419,10 @@ and path_form = (scope, ty: Typ.t): option(path) => {
     Option.map2(here(p), Label.name(label), ~f=(p, name) =>
       Select(p, name)
     )
+  | Prod(entries) =>
+    List.map(entries, ~f=e => here(TupleEntry.value(e)))
+    |> Option.all
+    |> Option.map(~f=xs => Tuple(TupleEntry.with_values(entries, xs)))
   | Path(Call(f, x)) =>
     Option.map2(here(f), here(x), ~f=(f, x) => Call(f, x))
   | Path(Instantiate(p, args)) =>
@@ -436,7 +441,6 @@ and path_form = (scope, ty: Typ.t): option(path) => {
   | Label(_)
   | List(_)
   | Arrow(_)
-  | Prod(_)
   | Sum(_)
   | TypAbs(_)
   | Poly(_)
