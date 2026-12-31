@@ -150,7 +150,7 @@ let tests = (
     evaluates_to(
       "and where its type is not known",
       "(v = [(v = [])])",
-      nest ++ "let u : ? = [[]] in (u : B(Int))",
+      nest ++ "let u : ? = (v=[(v=[])]) in (u : B(Int))",
     ),
     evaluates_to(
       "and a pattern",
@@ -277,8 +277,8 @@ let tests = (
       "let x : (l = Option(Int, Int), m = Int)..l = Some(1) in case x | Some(n) => n | None => 0 end",
     ),
     /* Many labels, but an end to them. */
-    without_errors(
-      "a value of a chain of recursive types",
+    one_error(
+      "a reference to a recursive value needs an explicit wrapper",
       finite_chain(~depth=40)
       ++ "fun (v : R40) -> let w : (a = R40) = v in w.a",
     ),
@@ -293,7 +293,9 @@ let tests = (
       "and where its type is not known",
       "1",
       finite_chain(~depth=20)
-      ++ "let u : ? = 1 in let w : R20 = u in w"
+      ++ "let u : ? = "
+      ++ nested(~depth=20, "(x=", "1", ")")
+      ++ " in let w : R20 = u in w"
       ++ String.concat(List.init(20, ~f=_ => ".x")),
     ),
     /* It calls itself, in an argument that K does not need. */

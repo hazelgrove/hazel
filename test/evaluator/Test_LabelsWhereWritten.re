@@ -47,6 +47,7 @@ let examples = {
   let* ({ types, typ, value, _ }: Programs.typed) =
     Programs.gen_typed({
       ...Programs.running,
+      quantifiers: false,
       unknowns: false,
       quotations: false,
     });

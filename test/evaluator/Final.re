@@ -121,55 +121,6 @@ let rec parameters = (v: Exp.t) =>
   | _ => None
   };
 
-/* A cast can put a value into one named field. An existing singleton
-   with the wrong label can only be the field when that field may itself
-   be a tuple. A recursive chain of labels with no end cannot be built. */
-let lifts = (v: Exp.t, ~singleton, inner) => {
-  /* T(T(Int)) visits the same family twice with different arguments.
-     Count the allowed 16 unfoldings per family inside the outer label.
-     Looking only for a repeated application would miss R(a) = (x=R([a])). */
-  let rec finite = (seen, t) =>
-    switch (Types.head(t)) {
-    | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
-      switch (Typ.recursive_site(Ctx.empty, t)) {
-      | Some(h) =>
-        List.count(seen, ~f=Id.equal(h)) < 16
-        && finite([h, ...seen], child)
-      | None => finite(seen, child)
-      }
-    /* Only one named field continues the chain. */
-    | _ => true
-    };
-  let possible =
-    switch (v.term) {
-    | _ when singleton =>
-      switch (Types.head(inner)) {
-      | Prod(_)
-      | Unknown(_) => true
-      /* A tuple cannot provide this field. */
-      | _ => false
-      }
-    | Module(items) =>
-      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
-    | Atom(_)
-    | DrvQuote(_)
-    | LabelLit(_)
-    | Fun(_)
-    | BuiltinFun(_)
-    | DeferredAp(_)
-    | TypFun(_)
-    | Tuple(_)
-    | ListLit(_)
-    | Cons(_)
-    | Constructor(_, Some(Some(_))) => true
-    | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
-    | Asc(_) => callable(v) || Option.is_some(parameters(v))
-    /* An indeterminate term may still turn out to have the label. */
-    | _ => false
-    };
-  possible && finite([], inner);
-};
-
 /* A cast that reveals the same outer form. Its parts may still have
    casts of their own, even when the outer form is visible. */
 let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
@@ -208,7 +159,7 @@ let waits = (v, ty: Typ.term) =>
 
 let pattern = {
   let passes = (v, t, ty) => reveals(v, t, ty) || waits(v, ty);
-  let tuple_fields = FinalPattern.tuple_fields(~lifts, ~passes);
+  let tuple_fields = FinalPattern.tuple_fields(~passes);
   FinalPattern.observe(~tuple_fields);
 };
 
@@ -468,9 +419,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
     steps()
   | (If(_) | Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
-    switch (
-      FinalPattern.product(~lifts=lifts(v), ts, FinalPattern.entries(v), v)
-    ) {
+    switch (FinalPattern.product(ts, FinalPattern.entries(v))) {
     | Ordered(_) => steps()
     | Undecided => Some(Hole)
     | Different => blocked()
@@ -487,7 +436,8 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
 let supplies_slots = (es, arg: Exp.t) => {
   let vacant = List.filter(es, ~f=e => Exp.is_deferral(TupleEntry.value(e)));
   switch (vacant, arg.term) {
-  | ([Unlabeled(_)], _) => true
+  | ([Unlabeled(_)], _)
+  | ([Labeled(_, _, { term: Deferral(InApBare), _ })], _) => true
   | (_, Tuple(vs)) => List.length(vacant) == List.length(vs)
   /* A tuple was required. */
   | _ => false

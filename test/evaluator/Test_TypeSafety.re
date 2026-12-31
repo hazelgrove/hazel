@@ -1599,9 +1599,9 @@ let recursive_labels = () => {
   let rec nested = n =>
     n == 0 ? typ("Int") : Typ.temp(TypParamAp(family, nested(n - 1)));
   let cast = ty => Exp.fresh(Asc(Exp.fresh(Atom(Int(Bigint.one))), ty));
-  check_cast(~steps=true, cast(nested(3)));
-  /* It does not come back to itself, so its labels end, however many. */
-  check_cast(~steps=true, cast(nested(18)));
+  check_cast(~steps=false, cast(nested(3)));
+  /* Even a finite chain may only check labels that are there. */
+  check_cast(~steps=false, cast(nested(18)));
   check_cast(~steps=false, cast(typ("rec R -> (x=R)")));
   let growing = typ("rec R -> abs a -> (x=R([a]))");
   check_cast(
@@ -1755,12 +1755,12 @@ let observations = () => {
   through(
     "case (1 : ?) | ((a=x) : (a=Int)) => x end",
     one,
-    FinalPattern.Select,
+    FinalPattern.Blocked,
   );
   through("case (? : ?) | ((a=x) : (a=Int)) => x end", hole, Blocked);
-  through("case (1 : ?) | ((a=0) : (a=?)) => 4 | _ => 3 end", one, Next);
-  through("case (1 : ?) | ((a=(b=1)) : (a=(b=Int))) => 2 end", one, Select);
-  through("case (1 : ?) | (((a=x) : (a=Int)) : Int) => x end", one, Select);
+  through("case (1 : ?) | ((a=0) : (a=?)) => 4 | _ => 3 end", one, Blocked);
+  through("case (1 : ?) | ((a=(b=1)) : (a=(b=Int))) => 2 end", one, Blocked);
+  through("case (1 : ?) | (((a=x) : (a=Int)) : Int) => x end", one, Blocked);
   through("case (1 : ?) | (((a=x) : (a=Int)) : Bool) => x end", one, Blocked);
   expect_stop("a successful cast", false, cast(one, Atom(Int)));
   expect_stop("a failed cast needs a mark", false, cast(one, Atom(Bool)));
@@ -2573,11 +2573,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       `Quick,
       operations,
     ),
-    Alcotest.test_case(
-      "lifting through recursive labels",
-      `Quick,
-      recursive_labels,
-    ),
+    Alcotest.test_case("checking recursive labels", `Quick, recursive_labels),
     Alcotest.test_case("adjacent casts", `Quick, nested_casts),
     Alcotest.test_case("sealing and selecting members", `Quick, module_casts),
     holds_of(
