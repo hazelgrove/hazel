@@ -183,15 +183,9 @@ module Program =
           ? items(visit, visit(acc, item), rest) : acc
       };
 
-    let item = (typ, acc, m) => {
+    let item = (acc, m) => {
       acc.note(Mod.rep_id(m));
-      switch (m.annotation.checked) {
-      | Exports(entries) =>
-        List.fold(entries, ~init=acc, ~f=(a, (_, t)) => typ(a, t))
-      | Unchecked
-      | Selected
-      | SelectedAt(_) => acc
-      };
+      acc;
     };
 
     /* As in TermBase.Typ.map_term, visit each object once within a type.

@@ -106,7 +106,7 @@ module Walk =
       Option.fold(Option.join(t), ~init=acc, ~f=typ);
     let environment = environment;
     let items = (f, acc, items) => List.fold(items, ~init=acc, ~f);
-    let item = (_, acc, _) => acc;
+    let item = (acc, _) => acc;
   });
 
 open Walk;

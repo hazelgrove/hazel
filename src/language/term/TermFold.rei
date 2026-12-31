@@ -15,7 +15,7 @@ module type Visitor = {
     ((acc, TermBase.exp_t) => acc, acc, Environment.t(TermBase.exp_t)) => acc;
   /* A module may stop early. An individual item may also occur in a hole. */
   let items: ((acc, TermBase.mod_t) => acc, acc, list(TermBase.mod_t)) => acc;
-  let item: ((acc, TermBase.typ_t) => acc, acc, TermBase.mod_t) => acc;
+  let item: (acc, TermBase.mod_t) => acc;
 };
 
 module Make:

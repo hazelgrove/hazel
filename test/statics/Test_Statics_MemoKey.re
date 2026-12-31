@@ -467,9 +467,68 @@ let few_large_ones_kept =
     },
   );
 
+let checked_export_signed_zero =
+  test_case(
+    "the key keeps a signed zero inside a module item's checked exports",
+    `Quick,
+    () => {
+      let mod_tag = IdTagged.IdTag.fresh();
+      let item_tag = IdTagged.IdTag.fresh();
+      let val_tag = IdTagged.IdTag.fresh();
+      let mk_mod = x => {
+        let item: Mod.t = {
+          term:
+            ModVal(
+              "x",
+              IdTagged.FreshGrammar.Exp.empty_hole(~ann=val_tag, ()),
+            ),
+          annotation: {
+            ...item_tag,
+            checked: Exports([("x", type_hole(x))]),
+          },
+        };
+        (
+          {
+            term: Module([item]),
+            annotation: mod_tag,
+          }: Exp.t
+        );
+      };
+      let bits = x =>
+        FloatLitBits.of_key(
+          ~ana=Typ.temp(Unknown(Internal)),
+          ~ctx=Ctx.empty,
+          mk_mod(x),
+        ).
+          bits;
+      List.iter([0.0, (-0.0)], ~f=x =>
+        check(
+          list(bits_testable),
+          "checked export bits",
+          [float_bits(x)],
+          bits(x),
+        )
+      );
+      let run = x => {
+        let (_, elab) = Statics.mk(CoreSettings.on, ctx_init(), mk_mod(x));
+        switch (elab.term) {
+        | Module([item]) =>
+          switch (Mod.exported(item)) {
+          | [("x", ty)] => hole_bits(ty)
+          | _ => fail("expected exported type for x")
+          }
+        | _ => fail("expected Module")
+        };
+      };
+      check(bits_testable, "first +0.0", float_bits(0.0), run(0.0));
+      check(bits_testable, "then -0.0", float_bits(-0.0), run(-0.0));
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    checked_export_signed_zero,
     few_large_ones_kept,
     path_argument,
     closure_chain_linear(20),

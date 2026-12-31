@@ -15,7 +15,7 @@ module type Visitor = {
     ((acc, TermBase.exp_t) => acc, acc, Environment.t(TermBase.exp_t)) => acc;
   /* A module may stop early. An individual item may also occur in a hole. */
   let items: ((acc, TermBase.mod_t) => acc, acc, list(TermBase.mod_t)) => acc;
-  let item: ((acc, TermBase.typ_t) => acc, acc, TermBase.mod_t) => acc;
+  let item: (acc, TermBase.mod_t) => acc;
 };
 
 module Make = (F: Visitor) => {
@@ -173,7 +173,14 @@ module Make = (F: Visitor) => {
     | Tuple(l) => list(tpat, acc, l)
     }
   and mod_ = (acc, m: TermBase.mod_t) => {
-    let acc = F.item(typ, acc, m);
+    let acc = F.item(acc, m);
+    let acc =
+      switch (m.annotation.checked) {
+      | Exports(entries) => list((a, (_, t)) => typ(a, t), acc, entries)
+      | Unchecked
+      | Selected
+      | SelectedAt(_) => acc
+      };
     switch (m.term) {
     | Invalid(_)
     | EmptyHole => acc
