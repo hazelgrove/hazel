@@ -215,7 +215,7 @@ let int_value = (e: Language.Exp.t): option(int) =>
   | _ => None
   };
 
-/* Put a probed binary expression on either side of another operator. */
+/* Triggers on separate or nested operands, and on either side of an operator. */
 let probed_operand = {
   open QCheck.Gen;
   let op =
@@ -223,32 +223,52 @@ let probed_operand = {
       n => Language.FormId.bin_op_to_string(Int(n)),
       oneof_list(Language.Operators.all_of_op_bin_num),
     );
-  let gen =
-    map3(
-      (inner, outer, (left, operand)) => {
-        let probe = "^^probe(" ++ operand ++ " " ++ inner ++ " 2)";
-        let place = x =>
-          left ? x ++ " " ++ outer ++ " 3" : "3 " ++ outer ++ " " ++ x;
-        (place(probe), place("§(x)¦"), probe);
-      },
-      op,
-      op,
-      pair(bool, oneof_list(["1", "f()", "f(1)"])),
-    );
+  let marked = body => {
+    let* kind = oneof_list(["^^probe", "^^statics"]);
+    let+ body = body;
+    kind ++ "(" ++ body ++ ")";
+  };
+  let binary = (l, r) =>
+    map3((l, op, r) => l ++ " " ++ op ++ " " ++ r, l, op, r);
+  let atom = oneof_list(["1", "f()", "f(1)"]);
+  let operand = marked(binary(atom, pure("2")));
+  let other = marked(binary(pure("3"), pure("4")));
+  let gen = {
+    let* left = bool;
+    let* outer = op;
+    let+ trigger =
+      oneof([
+        operand,
+        marked(binary(operand, pure("3"))),
+        binary(operand, other),
+        marked(binary(operand, other)),
+      ]);
+    let place = x =>
+      left ? x ++ " " ++ outer ++ " 3" : "3 " ++ outer ++ " " ++ x;
+    (place(trigger), place("§(x)¦"), trigger);
+  };
   QCheck.make(~print=((code, _, _)) => code, gen);
 };
 
-/* The editor keeps both the grouping Menhir read and the exact operand probed. */
-let keeps_operand = (code, probe, z) => {
+/* The program groups as in the grammar and every trigger covers its original tokens. */
+let keeps_operand = (code, z) => {
   let expected = Test_MenhirFuzz.menhir_parse(code) |> Option.value_exn;
   Test_MenhirFuzz.equal_terms(expected, term_of(z))
-  && String.is_substring(Printer.of_zipper(z), ~substring=probe);
+  && Test_ParserAgreement.keeps_probes(code, z);
+};
+
+/* Saving and loading again leaves both the program and the trigger text alone. */
+let stable_save = z => {
+  let printed = Printer.of_zipper(z);
+  let again = load(printed);
+  Test_MenhirCorpus.equal_terms(term_of(z), term_of(again))
+  && String.equal(printed, Printer.of_zipper(again));
 };
 
 /* Replacing the selected operand with a probe reads like the whole program. */
 let paste_keeps_operand = ((code, context, probe)) => {
   let pasted = Test_Editing.(perform(mk_zipper(context), [Paste(probe)]));
-  keeps_operand(code, probe, pasted);
+  keeps_operand(code, pasted) && stable_save(pasted);
 };
 
 let grouping_law =
@@ -257,8 +277,10 @@ let grouping_law =
     ~count=300,
     "loading keeps the probed operand and the grouping",
     probed_operand,
-    ((code, _, probe)) =>
-    keeps_operand(code, probe, load(code))
+    ((code, _, _)) => {
+      let z = load(code);
+      keeps_operand(code, z) && stable_save(z);
+    },
   )
   @ QuickAndSlow.law(
       ~quick=6,
