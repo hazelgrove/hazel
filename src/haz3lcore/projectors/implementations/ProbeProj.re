@@ -758,6 +758,15 @@ let value_view =
       );
     };
 
+  let (failure_classes, explanation) =
+    switch (List.last_exn(Exp.value_path(sample.value)).term) {
+    | DynamicErrorHole(_, err) => (
+        ["failed"],
+        Attr.title(InvalidOperationError.err_msg(err)),
+      )
+    /* Only a failure of the whole sample describes the whole chip. */
+    | _ => ([], Attr.empty)
+    };
   div(
     ~attrs=[
       Attr.classes(
@@ -770,14 +779,9 @@ let value_view =
           )
         @ (Option.is_some(ap_id) ? ["ap"] : [])
         @ (!ValueChecker.is_value(sample.value) ? ["indet"] : [])
-        @ (
-          switch (List.last_exn(Exp.value_path(sample.value)).term) {
-          | DynamicErrorHole(_) => ["failed"]
-          /* An error in a part is marked there. */
-          | _ => []
-          }
-        ),
+        @ failure_classes,
       ),
+      explanation,
       Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
       ),

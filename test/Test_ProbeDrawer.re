@@ -357,6 +357,16 @@ let failed_operations = [
             samples(Option.value_exn(view(plain).offside)),
           );
           check(
+            list(string),
+            "the failed sample explains itself on hover",
+            ["Division by zero has no result"],
+            H.select(
+              H.unsafe_convert_exn(Option.value_exn(view(plain).offside)),
+              ~selector=".value",
+            )
+            |> List.filter_map(~f=attribute(_, "title")),
+          );
+          check(
             int,
             "one failed",
             1,
