@@ -40,6 +40,7 @@ let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
 let apply_overlay_action =
     (
       ~tool_label: string,
+      ~changes_syntax: bool,
       ~resolve_path: (HighLevelNodeMap.t, string) => option(Id.t),
       ~perform:
          (~info_map: _, ~syntax: CachedSyntax.t, Zipper.t, Id.t) =>
@@ -96,10 +97,29 @@ let apply_overlay_action =
         ),
       );
     } else {
-      let new_z = Materialize.all(new_z, ~root=Exp);
-      let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+      /* A probe or statics pin only changes refractors. Materializing the
+         whole program here also accepts completions and drops selections. */
       let new_cws =
-        CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
+        if (changes_syntax) {
+          let new_z = Materialize.all(new_z, ~root=Exp);
+          let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+          CodeWithStatics.Model.mk(
+            ~dynamics=editor.dynamics,
+            new_editor_model,
+          );
+        } else {
+          {
+            ...editor,
+            editor: {
+              ...editor.editor,
+              state: {
+                ...editor.editor.state,
+                zipper: new_z,
+              },
+              syntax: CachedSyntax.init(new_z),
+            },
+          };
+        };
 
       if (!List.is_empty(paths_to_expand)) {
         let expand_action = AgentContext.Update.Expand(paths_to_expand);
@@ -303,6 +323,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Probe",
+      ~changes_syntax=false,
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
         (~info_map, ~syntax, z, id) =>
@@ -333,6 +354,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Statics",
+      ~changes_syntax=false,
       ~resolve_path=HighLevelNodeMap.Public.path_to_id_opt,
       ~perform=
         (~info_map, ~syntax, z, id) => {
@@ -374,6 +396,7 @@ let update =
       };
     apply_overlay_action(
       ~tool_label="Syntax projector",
+      ~changes_syntax=true,
       ~resolve_path=HighLevelNodeMap.Public.path_to_syntax_projector_target_id_opt,
       ~perform=
         (~info_map as _, ~syntax, z, id) => {
