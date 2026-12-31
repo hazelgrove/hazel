@@ -3449,8 +3449,22 @@ let rec drv_exp_to_pretty =
     settings.secondary == PreserveExact || settings.inline
       ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
+  /* Evaluation erases grouping around a binary expression, even
+     when one of its operands is a hole. Restore what binds it. */
+  let precedence = op =>
+    operator_precedence((Form.Compound(drv_bin_form(op)), Sort.Drv(Exp)));
+  let operand = (outer, side, e: Drv.Exp.t) => {
+    let+ printed = go(e, ~sort=Exp);
+    switch (settings.parenthesization, e.term) {
+    | (Defensive, BinOp(inner, _, _))
+        when !reads_bare(outer, side, Some(precedence(inner))) =>
+      let id = Id.derive(~salt="drv-parens", Drv.Exp.rep_id(e));
+      [mk_form(Parens, id, [printed])];
+    | _ => printed
+    };
+  };
   let prj = (name, e) => {
-    let+ e = go(e, ~sort=Exp);
+    let+ e = operand(Precedence.dot, Left, e);
     let name_id = drv_part_id(syntax, "name");
     e
     @ [mk_form(Dot, id, [])]
@@ -3594,28 +3608,12 @@ let rec drv_exp_to_pretty =
       ),
     )
   | Neg(e) =>
-    let+ e = go(e, ~sort=Exp);
+    let+ e = operand(Precedence.neg, Right, e);
     wrap_outer([mk_form(UnaryMinus, id, [])] @ e);
   | BinOp(op, l, r) =>
-    /* Evaluation erases grouping around a binary expression, even
-       when one of its operands is a hole. Restore what binds it. */
-    let precedence = op =>
-      operator_precedence((
-        Form.Compound(drv_bin_form(op)),
-        Sort.Drv(Exp),
-      ));
-    let operand = (side, e: Drv.Exp.t) => {
-      let+ printed = go(e, ~sort=Exp);
-      switch (settings.parenthesization, e.term) {
-      | (Defensive, BinOp(inner, _, _))
-          when !reads_bare(precedence(op), side, Some(precedence(inner))) =>
-        let id = Id.derive(~salt="drv-parens", Drv.Exp.rep_id(e));
-        [mk_form(Parens, id, [printed])];
-      | _ => printed
-      };
-    };
-    let+ l = operand(Left, l)
-    and+ r = operand(Right, r);
+    let outer = precedence(op);
+    let+ l = operand(outer, Left, l)
+    and+ r = operand(outer, Right, r);
     wrap_outer(l @ [mk_form(drv_bin_form(op), id, [])] @ r);
   | True => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), "True"))
   | False => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), "False"))
@@ -3638,7 +3636,7 @@ let rec drv_exp_to_pretty =
     and+ e = go(e, ~sort=Exp);
     wrap_outer([mk_form(Fun, id, [p])] @ e);
   | Ap(l, r) =>
-    let+ l = go(l, ~sort=Exp)
+    let+ l = operand(Precedence.ap, Left, l)
     and+ r = go(r, ~sort=Exp);
     wrap_outer(l @ [mk_form(Ap, id, [r])]);
   | Pair(l, r) =>

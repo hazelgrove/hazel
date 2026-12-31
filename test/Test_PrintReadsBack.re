@@ -242,11 +242,18 @@ module OfForms = {
         (Drv(TPat), "of_alfa_tpat", "", "/", ""),
       ]);
     let* words = list_size(int_range(2, 3), operand_word(sort));
-    let+ nested = bool;
+    let* nested = bool;
+    let+ context =
+      oneof_list([
+        ("(", ")*3"),
+        ("-(", ")"),
+        ("(", ")(x)"),
+        ("(", ").fst"),
+      ]);
     let body = String.concat(~sep=sign, words);
     let body =
       switch (sort) {
-      | Drv(Exp) when nested => "(" ++ body ++ "+2)*3"
+      | Drv(Exp) when nested => fst(context) ++ body ++ "+2" ++ snd(context)
       | Drv(Typ) when nested => before ++ "(" ++ body ++ "),a" ++ after
       | _ => before ++ body ++ after
       };
@@ -399,6 +406,9 @@ let quotation_examples =
       (true, "of_alfa_typ 1/a end"),
       (true, "of_alfa_exp 01/x end"),
       (true, "of_alfa_exp (1/x+2)*3 end"),
+      (true, "of_alfa_exp -(1/x+2) end"),
+      (true, "of_alfa_exp (1/x+2)(x) end"),
+      (true, "of_alfa_exp (1/x+2).fst end"),
       (false, "of_alfa_exp (1+2)*3 end"),
       (true, "of_alfa_exp 3*(2+1/x) end"),
       (false, "of_alfa_exp 1-(2-3) end"),
