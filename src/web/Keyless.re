@@ -103,6 +103,8 @@ and clean_field = (siblings, field: Sexp.t): Sexp.t =>
     let key = String.drop_prefix(text, String.length(key_message));
     let hint = ApiKey.hint_of_text(key) |> ApiKey.hint_to_string;
     List([content, Atom(key_message ++ hint)]);
+  /* The user's own messages, which can be any words */
+  | List([Atom("pending_send_queue"), _]) => field
   | Atom(_)
   | List(_) => clean_sexp(field)
   }

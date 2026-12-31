@@ -1018,6 +1018,8 @@ let tests = (
           "((label(api_key))(shards(0)))",
           "(content\"let api_key = 1 in KeyOutput\")",
           "(content\"OpenRouter API key: get one, then set api_key\")",
+          "((pending_send_queue(SetApiKey hello)))",
+          "((pending_send_queue(KeyOutput hello)))",
         ],
       )
     ),
