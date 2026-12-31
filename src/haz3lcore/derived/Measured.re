@@ -179,12 +179,20 @@ let find_t_opt = (~inconsistent, t: Tile.t, map) => {
   open OptUtil.Syntax;
   let* shards = find_shards_opt(t, map);
   let find = shard => List.Assoc.find(~equal=Int.equal, shards, shard);
-  switch (find(Tile.l_shard(t)), find(Tile.r_shard(t))) {
-  | (Some(first), Some(last)) =>
-    Some(mk_measurement(first.origin, last.last))
-  | (None, Some(_))
-  | (Some(_), None)
-  | (None, None) => inconsistent(t.id)
+  /* A selection may contain only part of a tile. Check the indices it
+     requests, including any between its two ends. */
+  let rec span = (first: measurement, last: measurement, rest) =>
+    switch (rest) {
+    | [] => Some(mk_measurement(first.origin, last.last))
+    | [i, ...tail] =>
+      switch (find(i)) {
+      | None => inconsistent(t.id)
+      | Some(m) => span(first, m, tail)
+      }
+    };
+  switch (find(Tile.l_shard(t))) {
+  | None => inconsistent(t.id)
+  | Some(first) => span(first, first, List.tl_exn(t.shards))
   };
 };
 let lookup = (~inconsistent, p: Piece.t, map) =>

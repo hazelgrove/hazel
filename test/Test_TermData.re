@@ -331,19 +331,49 @@ let incomplete_span = () => {
   );
 };
 
-let damaged_let = () => {
+let damaged_let = (~keep_last=false, ()) => {
   let editor = editor_of_src("let x = 1 in x");
   let z = Test_Editing.perform(editor.state.zipper, [Select(All)]);
   let id = term_id_of_label(["let", "=", "in"], editor.syntax);
   let measured = editor.syntax.measured;
-  let first = Id.Map.find_exn(measured.tiles, id) |> List.hd_exn;
+  let shards = Id.Map.find_exn(measured.tiles, id);
+  let first = List.hd_exn(shards);
+  let data = keep_last ? [first, List.last_exn(shards)] : [first];
   (
     z,
     measured,
     {
       ...measured,
-      tiles: Id.Map.set(measured.tiles, ~key=id, ~data=[first]),
+      tiles: Id.Map.set(measured.tiles, ~key=id, ~data),
     },
+  );
+};
+
+let missing_middle = () => {
+  let (z, _, measured) = damaged_let(~keep_last=true, ());
+  let selection = z.selection.content;
+  let piece = List.hd_exn(selection);
+  check_raises(
+    "required lookup reports a missing equals sign",
+    Failure(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(Haz3lcore.Piece.id(piece)),
+    ),
+    () =>
+    Measured.find_p(piece, measured) |> ignore
+  );
+  check(
+    bool,
+    "no hit on an unpainted binding",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured,
+      {
+        row: 0,
+        col: 1,
+      },
+    ),
   );
 };
 
@@ -531,6 +561,7 @@ let find_p_opt_all_piece_kinds = () => {
 let tests = (
   "TermData",
   [
+    test_case("missing middle shard", `Quick, missing_middle),
     test_case("selection needs whole endpoints", `Quick, selection_bounds),
     test_case("overlay needs whole endpoints", `Quick, overlay_bounds),
     test_case("root_piece finds grout", `Quick, root_piece_finds_grout),
