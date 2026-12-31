@@ -219,6 +219,51 @@ let tyalias_tests = [
   ),
 ];
 
+/* Putting a definition before a let preserves the caret probe in its RHS. */
+let continuation_probe = ((family, header)) =>
+  auto(
+    ~name=Form.show_family(family) ++ " preserves the continuation probe",
+    ~input=header ++ "let x = ¦5 in x + 1",
+    ~probed="5",
+  );
+
+let definition_form_tests =
+  List.map(Test_DefForm.def_families, ~f=continuation_probe)
+  @ [
+    auto(
+      ~name="theorem: cursor in body probes body",
+      ~input="theorem t = true in ¦x + 1",
+      ~probed="x + 1",
+    ),
+    auto(
+      ~name="theorem: cursor on keyword does not probe the whole program",
+      ~input="¦theorem t = true in x + 1",
+      ~probed="<none>",
+    ),
+    /* A cursor inside a header that is never evaluated probes nothing, as on
+       its keyword: it must not fall back to probing the cursor's subterm. */
+    auto(
+      ~name="theorem: cursor in proposition probes nothing",
+      ~input="let x = 1 in theorem t = ¦true in x",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="theorem: cursor in a let inside the proposition probes nothing",
+      ~input="theorem t = (let a = ¦true in a) in 1",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="filter: cursor in pattern probes nothing",
+      ~input="hide ¦1 in 2",
+      ~probed="<none>",
+    ),
+    auto(
+      ~name="use: cursor in type probes nothing",
+      ~input="use Fl¦oat in 2",
+      ~probed="<none>",
+    ),
+  ];
+
 /* fn-def sugar anchors the param pattern separately
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
@@ -289,16 +334,13 @@ let param_anchor_tests = [
   ),
 ];
 
-/* Mirrors step_into_call_stack. Regression: sugar defs resolved to
-   "<no body>" because Pat.bindings dropped the function name. */
-let step_into_resolution = (~fn: string, program: string): (string, string) => {
+let head_program = (program: string) => {
   let zipper =
     switch (Parser.to_zipper(~root=Exp, program)) {
     | Some(z) => z
     | None => fail("parse: " ++ program)
     };
-  let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(zipper));
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
@@ -313,38 +355,45 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<not-in-syntax>"
     };
-  let binding_id =
-    Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
-      switch (acc, info) {
-      | (Some(_), _) => acc
-      | (
-          None,
-          Info.InfoExp({ user_term: { term: Ap(_, fexpr, _), _ }, _ }),
-        ) =>
-        switch (IdTagged.term_of(fexpr)) {
-        | Var(n) when n == fn =>
-          Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)
-          |> Option.bind(~f=Info.get_binding_site)
-        | _ => None
+  let find = (pred: Exp.t => bool): Id.t =>
+    switch (
+      Id.Map.fold(info_map, ~init=None, ~f=(~key as id, ~data as info, acc) =>
+        switch (acc, info) {
+        | (None, Info.InfoExp({ user_term, _ })) when pred(user_term) =>
+          Some(id)
+        | _ => acc
         }
-      | _ => acc
+      )
+    ) {
+    | Some(id) => id
+    | None => fail("no matching term in: " ++ program)
+    };
+  (info_map, render, find);
+};
+
+/* Resolve through the same static lookup that stepping uses. */
+let step_into_resolution = (~fn: string, program: string): (string, string) => {
+  let (info_map, render, find) = head_program(program);
+  let ap_id =
+    find(e =>
+      switch (e.term) {
+      | Ap(_, f, _) =>
+        switch (Exp.strip_wrappers(f).term) {
+        | Var(n) => String.equal(n, fn)
+        | _ => false
+        }
+      | _ => false
       }
     );
-  switch (binding_id) {
-  | None => ("<no binding>", "<no binding>")
-  | Some(bid) =>
-    switch (
-      Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id=bid)
-    ) {
-    | None => ("<no body>", "<no body>")
-    | Some(body_id) =>
-      let param =
-        switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
-        | [] => "<none>"
-        | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
-        };
-      (render(body_id), param);
-    }
+  switch (ProbePerform.static_callee_body_id(info_map, ap_id)) {
+  | None => ("<no body>", "<no body>")
+  | Some(body_id) =>
+    let param =
+      switch (ProbePerform.function_sugar_param_anchors(info_map, body_id)) {
+      | [] => "<none>"
+      | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
+      };
+    (render(body_id), param);
   };
 };
 
@@ -493,6 +542,87 @@ let called_definition_tests = [
     ~name="a written typfun and what is in it",
     ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
     ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+  ),
+];
+
+/* Function-position heads seen through Parens/Projector wrappers: probing the
+ * function name of `(f)(2)` probes the call, and step-into resolves the
+ * callee statically, as for a bare `f(2)`. */
+let head_target = (~name, ~fn, ~program, ~probed) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info_map, render, find) = head_program(program);
+      let var_id =
+        find(e =>
+          switch (IdTagged.term_of(e)) {
+          | Var(n) => n == fn
+          | _ => false
+          }
+        );
+      check(
+        list(string),
+        "probed",
+        probed,
+        ProbeTargets.target_subterm_ids(var_id, info_map)
+        |> List.map(~f=render),
+      );
+    },
+  );
+
+let wrapped_head_tests = [
+  head_target(
+    ~name="probing f in f(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in f(2)",
+    ~probed=["f(2)"],
+  ),
+  head_target(
+    ~name="probing f in (f)(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in (f)(2)",
+    ~probed=["(f)(2)"],
+  ),
+  head_target(
+    ~name="probing f in ((f))(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~probed=["((f))(2)"],
+  ),
+  head_target(
+    ~name="probing f in ^^fold(f)(2) probes the call",
+    ~fn="f",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
+    ~probed=["^^fold(f)(2)"],
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: bare function position",
+    ~program="let f(x: Int): Int = x + 1 in f(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: parenthesized function position",
+    ~program="let f(x: Int): Int = x + 1 in (f)(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: nested-paren function position",
+    ~program="let f(x: Int): Int = x + 1 in ((f))(2)",
+    ~body="x + 1",
+  ),
+  step_into(
+    ~fn="f",
+    ~param="x: Int",
+    ~name="static step-into: projector-wrapped function position",
+    ~program="let f(x: Int): Int = x + 1 in ^^fold(f)(2)",
+    ~body="x + 1",
   ),
 ];
 
@@ -834,4 +964,6 @@ let tests = [
   ("Autoprobe.FunctionSugar", function_sugar_tests),
   ("Autoprobe.BareExpression", bare_expression_tests),
   ("Autoprobe.TyAlias", tyalias_tests),
+  ("Autoprobe.DefinitionForms", definition_form_tests),
+  ("Autoprobe.WrappedHeads", wrapped_head_tests),
 ];

@@ -400,13 +400,10 @@ let toggle_multi =
 /* A definition can span several lines. Toggle one probe per line. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(
-      InfoExp({
-        user_term:
-          { term: Let(_) | ModuleExp(_) | Test(_) | HintedTest(_), _ },
-        _,
-      }),
-    )
+  | Some(InfoExp({ user_term: { term: Test(_) | HintedTest(_), _ }, _ })) =>
+    true
+  | Some(InfoExp({ user_term, _ })) =>
+    Option.exists(DefForm.parts(user_term), ~f=d => Option.is_some(d.value))
   | Some(
       InfoMod({
         user_term: { term: ModLet(_) | ModuleMod(_) | ModRenamed(_), _ },
@@ -534,7 +531,14 @@ let function_sugar_param_anchors =
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+        | Some(InfoExp({ user_term, _ })) =>
+          switch (DefForm.parts(user_term)) {
+          | Some({ binding: Some({ binder, _ }), value: Some(def), _ }) =>
+            Option.bind(DefForm.value_pattern(binder), ~f=pat =>
+              anchor(pat, def)
+            )
+          | _ => climb(rest)
+          }
         | Some(
             InfoMod({
               user_term:
@@ -543,9 +547,6 @@ let function_sugar_param_anchors =
             }),
           ) =>
           anchor(pat, def)
-        | Some(
-            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
-          )
         | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
           anchor(MPat.to_pat(mp), def)
         | _ => climb(rest)
@@ -554,6 +555,22 @@ let function_sugar_param_anchors =
     climb(Info.ancestors_of(ci));
   };
   Option.value(anchors, ~default=[]);
+};
+
+let static_callee_body_id = (info_map: Statics.Map.t, ap_id) => {
+  let* ci_ap = Statics.Map.lookup(ap_id, info_map);
+  let* binding_id =
+    switch (ci_ap) {
+    | InfoExp({ user_term: { term: Ap(_, head, _), _ }, _ }) =>
+      switch (Exp.strip_wrappers(head)) {
+      | { term: Var(_), _ } as fn =>
+        let* ci_var = Statics.Map.lookup(Exp.rep_id(fn), info_map);
+        Info.get_binding_site(ci_var);
+      | _ => None
+      }
+    | _ => None
+    };
+  Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
 };
 
 /* Step-into is sample-level: a sample with call_stack [a,b,c] gives the body
@@ -570,21 +587,7 @@ let step_into_call_stack =
     : option(Zipper.t) => {
   let ap_id = frame.id;
   /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
-  let static_body_id = {
-    let* ci_ap = Statics.Map.lookup(ap_id, info_map);
-    let* binding_id =
-      switch (ci_ap) {
-      | InfoExp({
-          user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
-          _,
-        }) =>
-        let* ci_var =
-          Statics.Map.lookup(IdTagged.rep_id(fun_expr), info_map);
-        Info.get_binding_site(ci_var);
-      | _ => None
-      };
-    Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
-  };
+  let static_body_id = static_callee_body_id(info_map, ap_id);
   /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
   let* body_id =
     switch (static_body_id) {

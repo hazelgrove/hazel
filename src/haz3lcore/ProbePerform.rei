@@ -64,3 +64,6 @@ let go:
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, Language.Statics.Map.t) => bool;
+
+let static_callee_body_id:
+  (Language.Statics.Map.t, Language.Id.t) => option(Language.Id.t);
