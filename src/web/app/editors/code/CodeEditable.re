@@ -535,14 +535,16 @@ module View = {
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
       ) => {
-    /* one flatten + one completion shared by every completion-aware
-       decoration; lazy so healthy-code renders with quiver off never
-       pay them */
+    /* The displayed segment is already zipped. An unparsed suggestion
+       is visible there but absent from the completion input. */
     let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+      lazy(
+        !syntax.old && phys_equal(z, Zipper.clear_unparsed_buffer(z))
+          ? syntax.segment : Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
     let completion =
       Lazy.from_fun(() =>
-        CanonicalCompletion.for_editor(Lazy.force(engine_seg))
+        CanonicalCompletion.for_query(Lazy.force(engine_seg))
       );
     [
       CaretDec.view(
@@ -584,40 +586,43 @@ module View = {
     ]
     @ (
       globals.settings.quiver
-        ? [
-          QuiverDec.view(
-            ~flagpole=globals.settings.quiver_flagpole,
-            ~head_padding=
-              CompletionQuery.chip_at_caret(~seg=Lazy.force(engine_seg), z)
-              |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
-                   List.hd(i.delimiters)
-                 )
-              |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
-                   d.typed_len == None
-                     ? Some(CompletionQuery.padding(z, d)) : None
-                 ),
-            ~measured=syntax.measured,
-            ~font_metrics=globals.live.font_metrics,
-            ~caret_pos={
-              let p = Zipper.Caret.point(syntax.measured, z);
-              Some((p.row, p.col));
-            },
-            ~caret_form=
-              Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
-            ~on_apply,
-            ~droppable=
-              z.caret == Outer
-                ? Zipper.missing_shards_hd(z)
-                  |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
-                       (t.id, Haz3lcore.Tile.l_shard(t))
-                     )
-                : None,
-            /* the caret's chips — the same query Tab dispatches */
-            ~owned=
-              CompletionQuery.chips_at_caret(~seg=Lazy.force(engine_seg), z),
-            Lazy.force(engine_seg),
-          ),
-        ]
+        ? {
+          let seg = Lazy.force(engine_seg);
+          let owned = CompletionQuery.chips_at_caret(~seg, z);
+          [
+            QuiverDec.view(
+              ~flagpole=globals.settings.quiver_flagpole,
+              ~head_padding=
+                List.hd(owned)
+                |> Option.bind(_, ~f=(i: CanonicalCompletion.insertion) =>
+                     List.hd(i.delimiters)
+                   )
+                |> Option.bind(_, ~f=(d: CanonicalCompletion.delimiter_info) =>
+                     d.typed_len == None
+                       ? Some(CompletionQuery.padding(z, d)) : None
+                   ),
+              ~measured=syntax.measured,
+              ~font_metrics=globals.live.font_metrics,
+              ~caret_pos={
+                let p = Zipper.Caret.point(syntax.measured, z);
+                Some((p.row, p.col));
+              },
+              ~caret_form=
+                Some((CaretDec.side_of(z), Zipper.Caret.direction(z))),
+              ~on_apply,
+              ~droppable=
+                z.caret == Outer
+                  ? Zipper.missing_shards_hd(z)
+                    |> Option.map(~f=(t: Haz3lcore.Tile.t) =>
+                         (t.id, Haz3lcore.Tile.l_shard(t))
+                       )
+                  : None,
+              /* the caret's chips — the same query Tab dispatches */
+              ~owned,
+              seg,
+            ),
+          ];
+        }
         : []
     );
   };

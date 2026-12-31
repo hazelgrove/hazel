@@ -1502,13 +1502,17 @@ let skel = (~sort=Sort.Exp, seg) => {
 
 module Trim = {
   type seg = t;
-  type t = Aba.t(list(Secondary.t), Grout.t);
+  /* Carry a space or newline as the piece we were given. Rewrapping a
+     whole affix would make the next item look edited on every key. */
+  type t = Aba.t(seg, Grout.t);
+
+  let grouts = snd;
 
   let empty = Aba.mk([[]], []);
 
   let rev = Aba.rev(List.rev, Fn.id);
 
-  let cons_w = (w: Secondary.t, (wss, gs)) => {
+  let cons_w = (w: Piece.t, (wss, gs)) => {
     // safe bc Aba always has at least one A element
     let (ws, wss) = ListUtil.split_first(wss);
     Aba.mk([[w, ...ws], ...wss], gs);
@@ -1517,17 +1521,18 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   /* The trim without its grout, which gives back the spaces it owes. */
-  let secondaries = (trim: t): list(Secondary.t) =>
-    trim |> Aba.join(Fn.id, Grout.owed_spaces) |> List.concat;
-
   let ws = (trim: t): seg =>
-    List.map(secondaries(trim), ~f=Piece.secondary);
+    trim
+    |> Aba.join(Fn.id, g =>
+         List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
+       )
+    |> List.concat;
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
   let strip_grout = (trim: t): t =>
     switch (trim) {
     | (_, []) => trim
-    | _ => Aba.mk([secondaries(trim)], [])
+    | _ => Aba.mk([ws(trim)], [])
     };
 
   // postcond: result is either <ws> or <ws,g,ws'>
@@ -1574,32 +1579,27 @@ module Trim = {
      one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
     switch (trim) {
-    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
-    | _ =>
-      trim
-      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-      |> List.concat
+    | ([ws], []) => ws
+    | _ => trim |> Aba.join(Fn.id, g => [Piece.Grout(g)]) |> List.concat
     };
 };
+
+/* Grout and restored spaces can have fresh wrappers. */
+let shared_piece = (p: Piece.t, q: Piece.t) =>
+  phys_equal(p, q)
+  || (
+    switch (p, q) {
+    | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+    | (Grout(a), Grout(b)) => phys_equal(a, b)
+    | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+    }
+  );
 
 /* `seg` itself if `made` has the same pieces: what no edit changed stays the same
    in memory, so that who looks for a change (`differences`, the caches) need not
    look into it. */
 let shared = (seg: t, made: t): t =>
-  List.equal(
-    (p: Piece.t, q: Piece.t) =>
-      phys_equal(p, q)
-      || (
-        switch (p, q) {
-        | (Secondary(a), Secondary(b)) => phys_equal(a, b)
-        | (Grout(a), Grout(b)) => phys_equal(a, b)
-        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
-        }
-      ),
-    seg,
-    made,
-  )
-    ? seg : made;
+  List.equal(shared_piece, seg, made) ? seg : made;
 
 let rec regrout = (~deep=true, (l, r), seg) => {
   let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
@@ -1613,7 +1613,7 @@ and regrout_affix =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
-        | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Secondary(_) => (Trim.cons_w(p, trim), r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
@@ -2624,7 +2624,10 @@ let settle_reading =
         @ List.map2_exn(same, tail, ~f=(p, q) =>
             switch (p, q) {
             | (Tile(t), Tile(u))
-                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) =>
+              /* A remolded suffix with the same form, sort and children
+                 can keep the input pieces for the next preview. */
+              List.equal(phys_equal, t.children, u.children) ? p : q
             | _ => inside(q)
             }
           );
@@ -3008,10 +3011,11 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
-/* The segment, its holes owing no spaces (see Grout.t) */
-let without_owed_spaces: t => t =
-  map_deep(
-    List.map(~f=(p: Piece.t) =>
+/* A preview can forget the spaces at one level after it has dealt with
+   the children. A committed edit can still redeem them. */
+let without_owed_spaces_here = (seg: t): t =>
+  ListUtil.map_keep(
+    (p: Piece.t) =>
       switch (p) {
       | Grout({ spaces, _ } as g) when spaces > 0 =>
         Piece.Grout({
@@ -3022,9 +3026,11 @@ let without_owed_spaces: t => t =
       | Tile(_)
       | Projector(_)
       | Secondary(_) => p
-      }
-    ),
+      },
+    seg,
   );
+
+let without_owed_spaces = map_deep(without_owed_spaces_here);
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
@@ -3244,15 +3250,42 @@ module SecondaryCollection = {
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
 
-  let read = (levels: levels, seg: t): level => {
-    let level = {
-      seg,
-      pieces: Array.of_list(seg),
-      skel:
+  /* Skel.mk sees the positions of the non-secondary pieces and
+     their shapes and chaining. For tiles both are determined by
+     form, sort and shards alone. Always read the current pieces and
+     whitespace, even when the skeleton is the same. */
+  let same_input = (a: Piece.t, b: Piece.t) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Tile(a), Tile(b)) => Tile.same_header(a, b)
+      | (Secondary(_), Secondary(_)) => true
+      | _ => false
+      }
+    );
+
+  let read = (~previous=?, levels: levels, seg: t): level => {
+    let pieces = Array.of_list(seg);
+    let last =
+      switch (previous, seg) {
+      | (Some(previous), [p, ..._]) =>
+        Stdlib.Hashtbl.find_opt(previous, Piece.id(p))
+      | _ => None
+      };
+    let skel =
+      switch (last) {
+      | Some(earlier) when Array.equal(same_input, pieces, earlier.pieces) =>
+        earlier.skel
+      | _ =>
         switch (skel(seg)) {
         | skel => Some(skel)
         | exception Skel.Nonconvex_segment => None
-        },
+        }
+      };
+    let level = {
+      seg,
+      pieces,
+      skel,
     };
     switch (seg) {
     | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
@@ -3300,7 +3333,7 @@ module SecondaryCollection = {
           (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
     let level = read(levels, child_seg);
     switch (level.skel) {
-    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
+    | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
     | None => acc
     };
   }
@@ -3322,7 +3355,7 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      (levels: option(levels), seg: pieces, skel: Skel.t, acc: secondary_map)
       : secondary_map => {
     let root = Skel.root(skel);
 
@@ -3353,29 +3386,33 @@ module SecondaryCollection = {
        inside the tile's `children` field. We need to collect secondary from
        those segments too. */
     let acc =
-      List.fold_left(
-        ~f=
-          (acc, idx) =>
-            switch (seg[idx]) {
-            | Tile({ children, _ }) =>
-              List.fold_left(
-                ~f=
-                  (acc, child_seg) =>
-                    collect_from_seg(levels, child_seg, acc),
-                ~init=acc,
-                children,
-              )
-            | Projector({ syntax, _ }) =>
-              /* Projectors wrap their content in parentheses. Extract the inner
-                 segment and recursively collect secondary from it. */
-              let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(levels, inner_seg, acc);
-            | Grout(_)
-            | Secondary(_) => acc
-            },
-        ~init=acc,
-        Aba.get_as(root),
-      );
+      switch (levels) {
+      | None => acc
+      | Some(levels) =>
+        List.fold_left(
+          ~f=
+            (acc, idx) =>
+              switch (seg[idx]) {
+              | Tile({ children, _ }) =>
+                List.fold_left(
+                  ~f=
+                    (acc, child_seg) =>
+                      collect_from_seg(levels, child_seg, acc),
+                  ~init=acc,
+                  children,
+                )
+              | Projector({ syntax, _ }) =>
+                /* Projectors wrap their content in parentheses. Extract the inner
+                   segment and recursively collect secondary from it. */
+                let inner_seg = Piece.unparenthesize(syntax);
+                collect_from_seg(levels, inner_seg, acc);
+              | Grout(_)
+              | Secondary(_) => acc
+              },
+          ~init=acc,
+          Aba.get_as(root),
+        )
+      };
 
     /* Process children of this skeleton node (operands between operators) */
     let children = Aba.get_bs(root);
@@ -3395,6 +3432,17 @@ module SecondaryCollection = {
       let acc = collect_from_skel(levels, seg, left, acc);
       collect_from_skel(levels, seg, right, acc);
     };
+  };
+
+  /* The incremental reader enters children itself on a miss. */
+  let one_level = (~previous, ~levels, seg, acc) => {
+    let level = read(~previous, levels, seg);
+    let acc =
+      switch (level.skel) {
+      | Some(skel) => collect_from_skel(None, level.pieces, skel, acc)
+      | None => acc
+      };
+    (level, acc);
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
