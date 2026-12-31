@@ -248,20 +248,12 @@ module M: Projector = {
      mean the same thing on another machine. In particular, Alt recorded on
      PC must not become Option on a Mac, which types characters. */
   let mods_of = (key: Key.t): list(S.key_mod) => {
-    let platform =
-      switch (key.sys) {
-      | Mac =>
-        (Poly.equal(key.meta, Down) ? [S.Meta] : [])
-        @ (Poly.equal(key.ctrl, Down) ? [S.Meta2] : [])
-        @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
-      | PC =>
-        (
-          Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
-            ? [S.Meta] : []
-        )
-        @ (Poly.equal(key.alt, Down) ? [S.Meta2] : [])
-      };
-    platform @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
+    List.map(Key.mods(key), ~f=fun
+      | Key.Meta => S.Meta
+      | Ctrl => S.Meta2
+      | Alt => Poly.equal(key.sys, PC) ? S.Meta2 : S.Alt
+      | Shift => S.Shift
+    );
   };
 
   /* What the widget currently shows: a capture in progress wins over what

@@ -1777,7 +1777,7 @@ let key_handler =
       };
     Many([effect, Stop_propagation, Prevent_default]);
   /* PC Alt+Left/Right belong to the page's active shortcuts. */
-  | D("ArrowRight" | "ArrowLeft") when key.sys == PC && key.alt == Down && key.ctrl == Up && key.meta == Up => Ignore
+  | D("ArrowRight" | "ArrowLeft") when Key.browser_history(key) => Ignore
   | D("ArrowRight") =>
     /* Prevent_default stops aggressive horizontal scroll. */
     Many([move_cursor(ctx, -1), Stop_propagation, Prevent_default])

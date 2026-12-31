@@ -578,6 +578,20 @@ let labels = () => {
 
 /* ---- The page ---- */
 
+/* Only the two PC history chords need the extra browser guard. */
+let browser_history = () =>
+  on_both(sys =>
+    List.iter(["ArrowLeft", "ArrowRight"], ~f=name => {
+      let guarded = (expected, key) =>
+        check(bool, Key.show(key), expected, Key.browser_history(key));
+      guarded(Poly.equal(sys, PC), press(~alt=true, name));
+      guarded(false, press(~ctrl=true, name));
+      guarded(false, press(~alt=true, ~ctrl=true, name));
+      guarded(false, press(~alt=true, ~shift=true, name));
+      guarded(false, press(~alt=true, ~cmd=true, name));
+    })
+  );
+
 let page_keys = () => {
   let is = (name, expected: option(Web.Page.Update.t), key) =>
     check(
@@ -1018,6 +1032,7 @@ let tests = [
       ),
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),
+      test_case("browser history", `Quick, browser_history),
       test_case("the page's own keys", `Quick, page_keys),
       test_case("Cmd/Ctrl+P does not print", `Quick, printing),
       test_case("the page offers the actions", `Quick, page_offers_actions),
