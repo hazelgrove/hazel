@@ -4,14 +4,38 @@ open Outline;
 let rec flatten = (rows: t) =>
   List.concat_map(rows, ~f=r => [r, ...flatten(r.children)]);
 
-let rec show = (rows: t) =>
+/* Label and kind are separate. The same spelling can be a value,
+   a module or a function. */
+let rec show = (~kinds=false, rows: t) => {
+  let title = (e: entry) =>
+    if (kinds) {
+      switch (e.kind) {
+      | Module => "module " ++ e.label
+      | Function => "fn " ++ e.label
+      | Value => "let " ++ e.label
+      | Type => "type " ++ e.label
+      | Theorem => "theorem " ++ e.label
+      | Test => "test " ++ e.label
+      | Statement when !String.equal(e.label, "statement") =>
+        "statement " ++ e.label
+      | Statement
+      | Use
+      | Result => e.label
+      };
+    } else {
+      e.label;
+    };
   String.concat(
     ~sep=", ",
     List.map(rows, ~f=e =>
-      e.label
-      ++ (List.is_empty(e.children) ? "" : " [" ++ show(e.children) ++ "]")
+      title(e)
+      ++ (
+        List.is_empty(e.children)
+          ? "" : " [" ++ show(~kinds, e.children) ++ "]"
+      )
     ),
   );
+};
 
 let seg = (~root=Sort.Exp, s) =>
   switch (Parser.to_segment(~root, s)) {
