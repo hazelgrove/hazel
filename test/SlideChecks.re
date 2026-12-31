@@ -8,6 +8,8 @@ let sites = term => {
     switch (e.term) {
     | Test(_)
     | HintedTest(_) => tests := [e, ...tests^]
+    /* Only these two surface forms denote written test assertions.
+       Every other node is still traversed for assertions inside it. */
     | _ => ()
     };
     cont(e);
