@@ -374,108 +374,83 @@ module Mentions = {
     );
 };
 
-/* A generated binding form with known binder names, references, and
-   whether a hole is present in scope. */
+/* A binding, and the names that are to be called unused in it */
 type binding_case = {
   src: string,
   expected_unused: list(string),
 };
 
-let gen_binding_case: QCheck.Gen.t(binding_case) =
-  QCheck.Gen.(
-    let* var = oneof_list(["x", "y", "_x"]);
-    let* used = bool;
-    let* has_hole = bool;
-    let is_wild = String.is_prefix(var, ~prefix="_");
-    let body =
-      switch (used, has_hole) {
-      | (true, true) => Printf.sprintf("(%s, ?)", var)
-      | (true, false) => var
-      | (false, true) => "(1, ?)"
-      | (false, false) => "1"
-      };
-    let warn_var = !is_wild && !used && !has_hole ? [var] : [];
-    oneof_list([
-      {
-        /* Plain let */
-
-        src: Printf.sprintf("let %s = 1 in %s", var, body),
-        expected_unused: warn_var,
-      },
-      {
-        /* A variable for a tuple of one label */
-
-        src: Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body),
-        expected_unused: warn_var,
-      },
-      {
-        /* A parameter that is called as the label of its type is lifted into
-           the tuple */
-
-        src:
-          Printf.sprintf(
-            "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
-            var,
-            var,
-            body,
-          ),
-        expected_unused: warn_var,
-      },
-      {
-        /* Function sugar (including curried + return annotation) */
-
-        src: Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body),
-        expected_unused: warn_var,
-      },
-      {
-        /* Theorem binder is exempt from unused warnings */
-
-        src: Printf.sprintf("theorem %s = true in %s", var, body),
-        expected_unused: [],
-      },
-      {
-        /* Invalid pattern application head binds nothing (including under theorem) */
-
-        src: Printf.sprintf("theorem %s(p) = true in 0", var),
-        expected_unused: [],
-      },
-      {
-        src:
-          Printf.sprintf(
-            "case 1 | %s(p) => %s | _ => 0 end",
-            var,
-            has_hole ? "?" : used ? "p" : "0",
-          ),
-        expected_unused: !used && !has_hole ? ["p"] : [],
-      },
-      {
-        /* Redundant branch keeps its unused-variable warning once */
-
-        src: Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body),
-        expected_unused: warn_var,
-      },
-    ])
-  );
-
-/* UnusedVar warnings match the independent binding/hole specification. */
-let unused_warnings_match_spec = ({ src, expected_unused }: binding_case) => {
-  let actual = unused_warnings(statics(AtOnce.exp(src)));
-  let expected = List.sort(~compare=String.compare, expected_unused);
-  List.equal(String.equal, expected, actual)
-  || QCheck.Test.fail_reportf(
-       "expected unused [%s], got [%s]",
-       String.concat(~sep=", ", expected),
-       String.concat(~sep=", ", actual),
-     );
+/* Each form that binds a name, with a name that is used or not, or that a hole
+   could still use. The last two bind nothing. */
+let binding_cases: list(binding_case) = {
+  let ( let* ) = (options, f) => List.concat_map(options, ~f);
+  let* var = ["x", "_x"];
+  let* used = [true, false];
+  let* has_hole = [true, false];
+  let body =
+    switch (used, has_hole) {
+    | (true, true) => Printf.sprintf("(%s, ?)", var)
+    | (true, false) => var
+    | (false, true) => "(1, ?)"
+    | (false, false) => "1"
+    };
+  let is_warned = !used && !has_hole;
+  let unused = is_warned && !String.is_prefix(var, ~prefix="_") ? [var] : [];
+  let binds = src => {
+    src,
+    expected_unused: unused,
+  };
+  [
+    binds(Printf.sprintf("let %s = 1 in %s", var, body)),
+    binds(Printf.sprintf("let %s : (a=Int) = (a=1) in %s", var, body)),
+    /* A parameter that is called as the label of its type is lifted into the
+       tuple. */
+    binds(
+      Printf.sprintf(
+        "let _ : (%s=Int) -> ? = fun %s -> %s in 0",
+        var,
+        var,
+        body,
+      ),
+    ),
+    binds(Printf.sprintf("let %s(p)(q) : Int = p + q in %s", var, body)),
+    binds(Printf.sprintf("module N = { let n(%s) = %s } in N", var, body)),
+    binds(Printf.sprintf("case 1 | _ => 0 | %s => %s end", var, body)),
+    {
+      /* The head of an application is no variable, but it has one inside. */
+      src:
+        Printf.sprintf(
+          "case 1 | %s(p) => %s | _ => 0 end",
+          var,
+          has_hole ? "?" : used ? "p" : "0",
+        ),
+      expected_unused: is_warned ? ["p"] : [],
+    },
+    /* The name of a theorem need not be used. */
+    {
+      src: Printf.sprintf("theorem %s = true in %s", var, body),
+      expected_unused: [],
+    },
+    {
+      src: Printf.sprintf("theorem %s(p) = true in 0", var),
+      expected_unused: [],
+    },
+  ];
 };
 
-let warning_laws =
-  QuickAndSlow.law(
-    ~quick=40,
-    ~count=300,
+let bindings_are_warned_of =
+  test_case(
     "a binding that is not used is called unused once, and nothing else is",
-    QCheck.make(~print=c => c.src, gen_binding_case),
-    unused_warnings_match_spec,
+    `Quick,
+    () =>
+    List.iter(binding_cases, ~f=({ src, expected_unused }) =>
+      check(
+        list(string),
+        src,
+        expected_unused,
+        unused_warnings(statics(AtOnce.exp(src))),
+      )
+    )
   );
 
 let tests = (
@@ -934,7 +909,7 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
-    ...warning_laws,
+    bindings_are_warned_of,
   ]
   @ [Mentions.shadowed]
   @ Mentions.law,
