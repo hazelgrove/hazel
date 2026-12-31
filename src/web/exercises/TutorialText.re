@@ -42,7 +42,6 @@ let name_of =
 
 let parse_sections = (~rel, content) =>
   HztText.sections(
-    ~indented_markers=true,
     ~marker_of=
       (name, arg) =>
         List.find(all_of_marker, ~f=m =>
@@ -82,8 +81,7 @@ let has_solution = source =>
 /* Filename -> module_name / title, matching the retired generator so the
    per-slide config table (TutorialProbeConfig) keeps its keys. */
 let chop_lesson_ext = (rel: string): string =>
-  Filename.check_suffix(rel, ".hzt")
-    ? Filename.chop_suffix(rel, ".hzt") : Filename.chop_suffix(rel, ".hz");
+  String.chop_suffix_exn(rel, ~suffix=".hzt");
 
 let module_name_of = (rel: string): string => {
   let camel =

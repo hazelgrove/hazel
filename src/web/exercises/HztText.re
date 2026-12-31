@@ -42,16 +42,7 @@ let marker_line = line => {
 /* Each body line has a terminator. Exactly one empty line immediately
    before another marker is a separator, if present. Further empty lines,
    and all empty lines at EOF, belong to the body. */
-let sections =
-    (
-      ~indented_markers=false,
-      ~rel,
-      ~marker_of,
-      ~default,
-      ~repeatable,
-      ~equal,
-      content,
-    ) => {
+let sections = (~rel, ~marker_of, ~default, ~repeatable, ~equal, content) => {
   let close = (~last, cur, acc) => {
     let lines =
       switch (cur.lines) {
@@ -94,22 +85,6 @@ let sections =
                lines: [s, ...cur.lines],
              },
            );
-           /* Old lessons allowed indentation before a complete marker.
-              Other indented lines, including Hazel's @ operator, are content. */
-           let raw =
-             if (indented_markers) {
-               let trimmed = String.strip(raw);
-               if (String.is_prefix(trimmed, ~prefix="@")
-                   && Option.is_some(
-                        marker_of(String.drop_prefix(trimmed, 1), ""),
-                      )) {
-                 trimmed;
-               } else {
-                 raw;
-               };
-             } else {
-               raw;
-             };
            if (String.is_prefix(raw, ~prefix="@@")) {
              add(String.drop_prefix(raw, 1));
            } else if (String.is_prefix(raw, ~prefix="@")) {
@@ -177,7 +152,8 @@ let settings = (~rel, ~keys, ~switches=[], s) =>
                tok,
                "",
              )
-           | _ =>
+           | Some(_)
+           | None =>
              error(
                rel,
                line,
@@ -204,7 +180,8 @@ let settings = (~rel, ~keys, ~switches=[], s) =>
 let number = (~rel, key, (line, value)) =>
   switch (Int.of_string_opt(value)) {
   | Some(n) when n >= 0 && String.for_all(value, ~f=Char.is_digit) => n
-  | _ =>
+  | Some(_)
+  | None =>
     error(
       rel,
       line,

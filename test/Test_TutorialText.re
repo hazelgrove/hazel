@@ -250,6 +250,7 @@ let solution_tests =
     ("a marker with a trailing space", "@code\n1\n@solution \n2\n", true),
     ("a marker on the first line", "@solution\n2\n", true),
     ("an empty section", "@solution\n\n@test\n", false),
+    ("an indented marker is content", "@code\n1\n @solution\n2\n", false),
     ("no marker", "@code\n1\n", false),
   ]
   |> List.map(~f=((name, source, expected)) =>
@@ -392,28 +393,29 @@ let export_tests =
   [
     test_case("Export for Init offers the lesson", `Quick, page_download),
     test_case(
-      "indented lesson solution stays out of student code",
+      "a marker inside an edited comment stays in the starter",
       `Quick,
       () => {
-        let spec =
+        let spec = OneLessonPage.lesson("Basics / Holes");
+        let code = "# note\n  @solution\n#\n1";
+        let your_impl =
+          Haz3lcore.PersistentZipper.from_backup_text(code, ~root=Exp);
+        let source =
+          TutorialText.to_text({
+            ...spec,
+            your_impl,
+          });
+        let loaded =
           Lazy.force(
-            TutorialText.lesson_of(
-              0,
-              ("answer.hzt", "@code\n1\n @solution\n2"),
-            ).
-              spec,
+            TutorialText.lesson_of(0, ("01-holes.hzt", source)).spec,
           );
-        check(
-          string,
-          "starter",
-          "1",
-          Haz3lcore.MarkerParse.to_text(spec.your_impl),
-        );
+        let text = Haz3lcore.MarkerParse.to_text;
+        check(string, "starter", code, text(loaded.your_impl));
         check(
           string,
           "solution",
-          "2",
-          Haz3lcore.MarkerParse.to_text(Option.value_exn(spec.solution)),
+          text(Option.value_exn(spec.solution)),
+          text(Option.value_exn(loaded.solution)),
         );
       },
     ),
@@ -463,7 +465,11 @@ let export_tests =
           "@code\n@code",
           "@code\n@tes",
           "@flags\nwrapper wrapper",
+          "@flags\nwrapper=true",
+          "@flags\nversion",
+          "@flags\nversion=abc",
           "@flags\nversion=-1",
+          "@flags\nversion=0x10",
           "@flags\nid=bad",
         ],
         ~f=body =>

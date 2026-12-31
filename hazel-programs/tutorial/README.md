@@ -37,13 +37,15 @@ not).
 
 In instructor mode, **Export Lesson (.hzt)** downloads the current
 lesson under its original filename. The file includes the current edits,
-tests and any solution. Review it before sharing it with students.
+tests and any solution. Export preserves probe triggers but can lose manual
+display settings such as turning off rich display.
+Review the file before sharing it with students.
 To load the edited lesson, replace its source file and rebuild.
 **Export Submission** still saves a submission as JSON.
 
-Start each marker at column zero and use it only once. Older lessons
-may indent a marker on its own line. It still starts a section. Write a literal
-`@` at the start of a body line as `@@`, including in Hazel code.
+Start each marker at column zero and use it only once. An indented `@`
+is always content. Write a literal `@` at column zero as `@@`, including in
+Hazel code.
 For example, `@@test` in a prompt displays as `@test`. One blank line
 before the next marker separates sections. Additional blank lines are
 content. Each flag can appear once and versions are nonnegative integers.
@@ -114,10 +116,9 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
 the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.
 
-### Upgrading existing lessons
+### A literal `@` at column zero
 
-Earlier readers accepted an unescaped `@` at the start of a Hazel line.
-For example, if a lesson continues `[1]` on the next line with `@ [2]`,
+If a lesson continues `[1]` on the next line with `@ [2]`,
 write the two lines as follows. The editor still shows a single `@`.
 
 ```
