@@ -1230,6 +1230,8 @@ let unfinished = {
       ("type " ++ name, "{type " ++ name ++ "==a=1}in", None),
       ("module:a", "{let " ++ name ++ " == b = 1}", None),
       ("", name ++ ")", Some(3)),
+      ("", name ++ ")then", Some(3)),
+      ("let x", " 1 in " ++ name, Some(5)),
       ("if " ++ word ++ " ", "", None),
       ("let x = case(" ++ name ++ ")", "in x", Some(8)),
       ("", ") )", None),
@@ -1263,6 +1265,15 @@ let tests = (
     opener_at_caret,
     opener_with_holes,
     caret_examples,
+    Alcotest.test_case(
+      "A letter past a filled form stays separate",
+      `Quick,
+      () => {
+        ignore(all_offers(("let x", " 1 in y", Some(5), "z")));
+        ignore(all_offers(("let x = 1", " ?", Some(5), "z")));
+        ignore(all_offers(("", "x)then", Some(3), "z")));
+      },
+    ),
     ...sequence_law
        @ letter_law
        @ caret_law

@@ -1101,17 +1101,20 @@ let room_for_operand = (z: Zipper.t) => {
     };
   /* Even without an operand hole, a letter after 'end' must start a
      new token. Inside an empty pair the brackets already separate it. */
-  let needs_blank = (d, rs) =>
+  let rec needs_blank = (d, rs) =>
     switch (Relatives.pop(d, rs)) {
-    | Some((Tile(t), _))
-        when Tile.is_multidelimiter(t) || !List.is_empty(gap) =>
-      let text = Tile.token(t, Tile.l_shard(t));
+    | Some((p, rest)) when Piece.is_gap(p) => needs_blank(d, rest)
+    | Some((Tile(t), _)) =>
+      let text =
+        Tile.token(t, d == Left ? Tile.r_shard(t) : Tile.l_shard(t));
       Token.is_wordish(text)
+      || Token.is_explicit_hole(text)
       || !List.is_empty(gap)
       && CompletionQuery.spaced_delimiter(text);
-    | _ => false
+    | Some((Grout(_) | Secondary(_) | Projector(_), _))
+    | None => false
     };
-  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+  let space = SpaceNormalize.space;
   if (z.caret != Outer) {
     z;
   } else {

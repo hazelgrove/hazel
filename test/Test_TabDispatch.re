@@ -590,7 +590,7 @@ let padding_tests =
     padding_case("if true then ¿¦\n", " else ?", "if true then ¦? else ?\n"),
     padding_case("let x = 1¦\n¿", " in", "let x = 1 in\n¦?"),
     padding_case("let x = 1¦\n?", " in", "let x = 1 in ¦\n?"),
-    padding_case("let x = 1¦ ?", " in", "let x = 1 in ¦?"),
+    padding_case("let x = 1¦ ?", " in", "let x = 1 in ¦ ?"),
     padding_case("if true then ¦\n?", "? else", "if true then ¦? else\n?"),
     padding_case(
       "let x = ¿ ¦\nlet y = 2 in y",
