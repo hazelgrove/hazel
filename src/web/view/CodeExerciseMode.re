@@ -486,7 +486,11 @@ module Update = {
           switch (pos) {
           | YourTestsTesting => user_tests
           | YourImpl => user_impl
-          | _ => calculate_cell(pos, item, cell)
+          | Prelude
+          | CorrectImpl
+          | YourTestsValidation
+          | HiddenBugs(_)
+          | HiddenTests => calculate_cell(pos, item, cell)
           },
         stitched_elabs,
         model.cells,
