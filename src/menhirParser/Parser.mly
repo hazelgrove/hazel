@@ -228,7 +228,7 @@ let left_exp e =
   | Ascription (SumTyp entries) -> (
       match List.last entries with
       | Some (BadEntry t) when open_for_colon t -> give_up ()
-      | Some _ | None -> e)
+      | Some (BadEntry _ | Variant _) | None -> e)
   | Ascription t when open_for_colon t -> give_up ()
   | Ascription _ | BodyAfterIn | OtherExp -> e
 
