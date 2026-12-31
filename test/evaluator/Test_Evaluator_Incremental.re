@@ -147,26 +147,97 @@ let eval_info_of_statics = StandaloneProgram.eval_info;
 let has_reuse = (incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(incr.reused);
 
+let program_cache = (root: Exp.t, state, ids) =>
+  List.fold_left(ids, ~init=IncrEval.empty, ~f=(cache, id) =>
+    IncrEval.add_entry(
+      id,
+      IncrEval.{
+        prev_program_term: root,
+        prev_ascribed: None,
+        prev_reuse_map: empty_reuse_map,
+        prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
+        value: root,
+        state,
+      },
+      cache,
+    )
+  );
+
+/* The reference walk visits expressions and module items, counting repeats. */
+let program_ids = root => {
+  let ids = ref([]);
+  let visit = (continue, node) => {
+    ids := [IdTagged.rep_id(node), ...ids^];
+    continue(node);
+  };
+  ignore(Exp.map_term(~f_exp=visit, ~f_mod=visit, root));
+  ids^;
+};
+
+/* With just the root published, its visible ids are all the program ids. */
+let visible_program = (root, ids) => {
+  let batch = program_cache(root, (), [Exp.rep_id(root)]);
+  let sorted = List.sort(~compare=Id.compare);
+  let visible = IncrEval.visible_ids(~finished=IncrEval.empty, batch);
+  List.equal(Id.equal, sorted(ids), sorted(visible));
+};
+
+/* Reusing a root transfers every descendant entry and leaves the root out. */
+let copies_descendants = (root, ids) => {
+  let root_id = Exp.rep_id(root);
+  let prev = program_cache(root, (), ids);
+  let copied =
+    IncrEval.copy_descendant_entries(~root_id, ~root, ~prev, IncrEval.empty);
+  Id.Map.equal(
+    phys_equal,
+    Id.Map.remove(prev.entries, root_id),
+    copied.entries,
+  );
+};
+
+/* Neither cache walk constructs a term node. */
+let builds_nothing = (name, property, root, ids) => {
+  let before = IdTagged.built^;
+  let ok = property(root, ids);
+  let built = IdTagged.built^ - before;
+  ok
+  && (
+    built == 0
+    || QCheck.Test.fail_reportf("%s built %d term nodes", name, built)
+  );
+};
+
+let cache_walk_law =
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=1000,
+    "Cache walks preserve program ids and entries and build no terms",
+    Test_MapTerm.cases(2),
+    term => {
+      let root = Exp.fresh(MultiHole([term]));
+      let ids = program_ids(root);
+      (
+        builds_nothing("visible_ids", visible_program, root, ids)
+        || QCheck.Test.fail_report("wrong visible ids")
+      )
+      && (
+        builds_nothing(
+          "copy_descendant_entries",
+          copies_descendants,
+          root,
+          ids,
+        )
+        || QCheck.Test.fail_report("wrong descendant entries")
+      );
+    },
+  );
+
 /* add_stream merges from the smaller side, but the side must not show: either
    way the stream's entry is the one kept. The number is the state of the
    entry, saying which cache it came from. */
 let test_add_stream_keeps_the_streams_entry = () => {
   let ids = List.init(5, ~f=_ => Id.mk());
-  let cache = (state: int, ids): IncrEval.t(int) =>
-    List.fold_left(ids, ~init=IncrEval.empty, ~f=(cache, id) =>
-      IncrEval.add_entry(
-        id,
-        IncrEval.{
-          prev_program_term: parse_exp("1"),
-          prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
-          prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
-          value: parse_exp("1"),
-          state,
-        },
-        cache,
-      )
-    );
+  let cache = program_cache(parse_exp("1"));
   let states = (~stream, incr) => {
     let merged = IncrEval.add_stream(stream, incr);
     List.map(ids, ~f=id =>
@@ -4548,7 +4619,8 @@ module Waiting = {
 
 let tests = (
   "Evaluator.Incremental",
-  module_annotation_edits
+  cache_walk_law
+  @ module_annotation_edits
   @ [
     test_case(
       "only the same environment shares its clean bindings",
