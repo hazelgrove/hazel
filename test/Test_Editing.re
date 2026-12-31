@@ -9048,6 +9048,7 @@ let word_deletion_tests = {
     word(Left, "1 : 1¦.poly a -> a", "1 : ¦.poly a -> a"),
     word(Right, "1.2¦34", "1.2¦"),
     continues(Left, "x+1¦.23", "0", "x+0.23"),
+    continues(Left, "1¦.234", "2", "2.234"),
     probe_survives(
       "Two cuts keep a valid float and its probe",
       ~start="let a =11.23¦ in a",
