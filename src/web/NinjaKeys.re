@@ -32,7 +32,7 @@ let of_contextual_action =
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
         "alias": Js.readonly_prop(Js.optdef(string)),
-        "hotkey": Js.readonly_prop(Js.optdef(string)),
+        "hotkey": Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
         "title": Js.readonly_prop(string),
         "section": Js.readonly_prop(Js.optdef(string)),
       } => {
@@ -45,7 +45,7 @@ let of_contextual_action =
        Js.Optdef.option(
          Poly.equal(action.id, ShortcutAction.Redo) ? redo_alias : None,
        );
-     val hotkey = Js.Optdef.option(action.hotkey);
+     val hotkey = Js.Optdef.option(Option.map(action.hotkey, ~f=Js.string));
      val section = Js.Optdef.option(action.section);
      val accepts = accepts(action.id);
      val handler =
@@ -77,6 +77,21 @@ let apply_override =
   hotkey: ShortcutAction.hotkey(~overrides, action.id),
 };
 
+/* Match character keys as recorded. Named navigation keys and their aliases
+   still go through hotkeys-js. */
+let character_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
+  let key = Key.mk(KeyDown, evt);
+  let chord =
+    switch (key.key) {
+    | D(raw) when String.equal(raw, "Dead") || Unicode.length(raw) == 1 =>
+      ShortcutAction.S.binding_of_key(key)
+      |> Option.bind(~f=ShortcutAction.S.string_of_binding)
+    | D(_)
+    | U(_) => None
+    };
+  Js.Optdef.option(Option.map(chord, ~f=Js.string));
+};
+
 let data =
     (
       ~overrides: list((string, option(string)))=[],
@@ -101,12 +116,15 @@ let data =
            )
          )
       ? Some("ctrl+y") : None;
-  actions
-  |> List.map(~f=apply_override(~overrides))
-  |> List.map(~f=of_contextual_action(~redo_alias))
-  |> Array.of_list
-  |> Js.array
-  |> Js.Unsafe.inject;
+  let items =
+    actions
+    |> List.map(~f=apply_override(~overrides))
+    |> List.map(~f=of_contextual_action(~redo_alias))
+    |> Array.of_list
+    |> Js.array;
+  Js.Unsafe.set(items, "mac", Js.bool(Os.is_mac^));
+  Js.Unsafe.set(items, "characterChord", Js.wrap_callback(character_chord));
+  Js.Unsafe.inject(items);
 };
 
 let initialize = (~overrides=?, actions: list(ContextualAction.t)) =>

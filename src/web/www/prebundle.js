@@ -25,6 +25,9 @@ NinjaKeys.prototype.close = function (...args) {
   return result;
 };
 
+// One keydown belongs to the palette or to one action, even across listeners.
+const handledShortcuts = new WeakSet();
+
 // This is the default behavior for the hotkeys module but I'm overriding it for the
 // ninja-keys command palette (which lives inside a shadow DOM).
 hotkeys.filter = event => {
@@ -45,6 +48,8 @@ hotkeys.filter = event => {
   // the arrow/enter keys navigate it.
   const inNinjaKeys = path.some(el => el && el.tagName === 'NINJA-KEYS');
   if (inNinjaKeys) {
+    // Enter can close the palette before the action listeners see this event.
+    handledShortcuts.add(event);
     return ['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace', 'Tab'].includes(event.key);
   }
 
@@ -54,7 +59,8 @@ hotkeys.filter = event => {
   // JsUtil.text_projector_selector.
   if (target.closest?.('.text-projector-input, .cp-text, select')) {
     const opensPalette = (event.metaKey || event.ctrlKey)
-      && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k';
+      && !event.shiftKey && !event.altKey
+      && (event.keyCode || event.which || event.charCode) === 75;
     return !opensPalette;
   }
 
@@ -70,9 +76,9 @@ hotkeys.filter = event => {
   return flag;
   };
 
-// Different key names in a hand-written slide (e.g. Enter and Return)
-// can match the same native event even after resolving duplicate chords.
-const handledShortcuts = new WeakSet();
+// In a hotkeys-js pattern * is a wildcard, + and , are separators and
+// whitespace is stripped. Match those keys literally in the wildcard listener.
+const patternKey = /[*+,\s]$/;
 
 // ninja-keys binds a hotkeys-js handler for every hotkeyed action each time
 // `data` is set, which is on every render, and never releases it (#2586).
@@ -85,15 +91,31 @@ NinjaKeys.prototype.update = function (changedProperties) {
     this._flatData = this._flattern(this.data);
     if (!this.disableHotkeys) {
       this._boundKeys ??= new Set();
-      for (const hotkey of this._flatData.flatMap(a => [a.hotkey, a.alias])) {
+      const keys = this._flatData.flatMap(a => [a.hotkey, a.alias])
+        .map(key => patternKey.test(key) ? '*' : key);
+      if (this.data.mac) keys.push('*');
+      for (const hotkey of keys) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
         hotkeys(hotkey, (event) => {
           // The palette's own keys go through hotkeys.filter while it is
           // open, and one of them, Shift+Tab, is also an action's hotkey.
           if (this.visible || handledShortcuts.has(event)) return;
+          let chord = hotkey;
+          if (hotkey === '*') {
+            const option = this.data.mac && event.altKey;
+            if (!option && !patternKey.test(event.key)) return;
+            chord = this.data.characterChord(event);
+            if (!chord) return;
+            // The wildcard runs first. An Option character must never
+            // fall through to an unrelated keyCode on a different layout.
+            if (option) handledShortcuts.add(event);
+          }
           for (const action of this._flatData) {
-            if ((action.hotkey !== hotkey && action.alias !== hotkey) || !action.accepts(event)) continue;
+            const matches = action.hotkey === chord || (hotkey === '*'
+              ? action.hotkey?.toLowerCase() === chord
+              : action.alias === chord);
+            if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);
             event.preventDefault();
             if (action.handler) action.handler(action);

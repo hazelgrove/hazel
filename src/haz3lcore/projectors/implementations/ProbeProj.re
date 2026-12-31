@@ -1723,6 +1723,7 @@ let key_handler =
     Many([
       local(ResetSettings),
       parent(SampleFocus(Reset)),
+      Stop_propagation,
       Prevent_default,
     ]);
   | (_, Some(([], "Escape"))) when drawer_mode_active =>

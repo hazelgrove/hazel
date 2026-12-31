@@ -99,12 +99,40 @@ module Update = {
    * waits for. */
   let reads_term_info = (action: Action.t): bool =>
     switch (action) {
-    | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
+    | Probe(
+        ToggleManual | ToggleFocused(_) | ToggleAuto | ToggleStatics |
+        StepInto(_) |
+        Pin(_),
+      )
     | Introduce
     | Select(Term(Current) | Smart(_))
     | Move(Goal(BindingSiteOfIndicatedVar))
     | Buffer(Set(TyDi)) => true
-    | _ => false
+    | Probe(RemoveAll)
+    | Buffer(Set(LLM(_)) | Accept | Clear)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | NextProblem(_) | TileId(_)),
+      )
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Project(_)
+    | Unselect
+    | Destruct(_)
+    | Insert(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
@@ -335,7 +363,19 @@ module Selection = {
            ~action=action(Project(SetIndicated(Specific(Fold)))),
            Fold,
          ),
-         of_shortcut(~action=action(Probe(ToggleManual)), Probe),
+         /* Focus can land past the operator in n+m. Read the actual probe
+            at invocation, since focus may change without a new cursor. */
+         of_shortcut(
+           ~action=
+             Ui_effect.bind(
+               Ui_effect.of_sync_fun(JsUtil.focused_probe_id, ()),
+               ~f=
+                 fun
+                 | Some(id) => action(Probe(ToggleFocused(id)))
+                 | None => action(Probe(ToggleManual)),
+             ),
+           Probe,
+         ),
          of_shortcut(~action=action(Probe(ToggleStatics)), Statics),
          of_shortcut(
            ~action=action(Project(SetIndicated(ChooseLivelit))),
@@ -422,6 +462,8 @@ module Selection = {
                      model.editor.state.zipper,
                    ) =>
              Update.Perform(Insert(" "))
+           /* Only this inserted space needs the string-context check.
+              Leave all other actions exactly as the keyboard chose them. */
            | _ => Update.Perform(action)
            }
          )

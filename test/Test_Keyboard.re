@@ -241,6 +241,16 @@ let option_shortcuts_beat_typing = () => {
       );
       check(
         result,
+        "Option+5 types [ despite the bracket shortcut",
+        inserts("["),
+        fire(
+          ~overrides=[(A.label(Fold), Some("alt+["))],
+          ~code="Digit5",
+          "[",
+        ),
+      );
+      check(
+        result,
         "bound Option+F reaches palette",
         passes,
         fire(~overrides, ~code="KeyF", {js|ƒ|js}),
@@ -285,12 +295,11 @@ let option_shortcuts_beat_typing = () => {
   );
 };
 
-/* Recording an Option shortcut in KeybindingProj on macOS must store the base
-   key name (e.g. "f", "space", "e") rather than the Option-composed character
-   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
-let record_option =
+/* Capture a chord in the widget and read back the syntax it writes on blur. */
+let record_binding =
     (
       ~decode=A.S.string_of_binding,
+      ~alt=true,
       ~shift=false,
       ~cmd=false,
       ~ctrl=false,
@@ -391,7 +400,7 @@ let record_option =
       ("code", string(code)),
       ("ctrlKey", bool(ctrl)),
       ("shiftKey", bool(shift)),
-      ("altKey", bool(true)),
+      ("altKey", bool(alt)),
       ("metaKey", bool(cmd)),
       ("getModifierState", no_alt_gr),
       ("stopPropagation", noop),
@@ -407,7 +416,7 @@ let record_option =
 };
 
 let keybinding_proj_records_mac_option_base_key = () => {
-  let record = record_option;
+  let record = record_binding;
   on(
     Mac,
     () => {
@@ -922,10 +931,10 @@ let browser = () => {
       ++ marker
       ++ {|
     const palette = new NinjaKeys();
-    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
+    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"Ω":90, "ƒ":70, "±":226, "*":56, "+":187, ",":188, Shift:16, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -934,8 +943,8 @@ let browser = () => {
             ? this : null;
         }};
       let prevented = false;
-      const event = {type:"keydown", target, key, keyCode, ctrlKey, metaKey,
-        altKey, shiftKey, preventDefault() { prevented = true; }, stopPropagation() {}};
+      const event = {type:"keydown", target, key, code, keyCode, ctrlKey, metaKey,
+        altKey, shiftKey, getModifierState() { return false; }, preventDefault() { prevented = true; }, stopPropagation() {}};
       down.forEach(fn => fn(event));
       return prevented;
     };
@@ -970,6 +979,8 @@ let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) =>
           held(key.meta),
           held(key.alt),
           held(key.shift),
+          J.Unsafe.inject(J.undefined),
+          J.Unsafe.inject(J.string(key.code)),
         |],
       );
     check(
@@ -1017,24 +1028,57 @@ let default_dispatch = () =>
     );
   });
 
+/* A literal shortcut runs exactly once on replay and never on a different key. */
+let recorded_literal_runs = (code, key) =>
+  on(
+    PC,
+    () => {
+      let binding =
+        record_binding(~ctrl=true, ~shift=true, ~alt=false, ~code, key);
+      let overrides = [(A.label(Fold), binding)];
+      let send = browser();
+      let (actions, ran) = page_actions();
+      let data = Web.NinjaKeys.data(~overrides, actions);
+      let press = press(~ctrl=true, ~shift=true);
+      List.iter(["Shift", "J"], ~f=other => {
+        dispatch(~prevented=false, ~overrides, ~event=press(other), send, data, other);
+        check(int, other ++ " runs nothing", 0, List.length(ran^));
+      });
+      reaches_action(
+        ~overrides,
+        ~event=press(~code, key),
+        send,
+        PC,
+        (actions, ran),
+        Fold,
+        Option.value_exn(binding),
+      );
+    },
+  );
+
+/* An Option character the editor yields to a recorded binding runs its command. */
 let recorded_option_runs = () =>
   on(
     Mac,
     () => {
-      let code = "KeyF";
-      let key = {js|ƒ|js};
-      let binding = record_option(~code, key);
-      let overrides = [(A.label(Fold), binding)];
-      let event = press(~alt=true, ~code, key);
-      reaches_action(
-        ~overrides,
-        ~event,
-        browser(),
-        Mac,
-        page_actions(),
-        Fold,
-        Option.value_exn(binding),
-      );
+      let try_key = (code, key) => {
+        let binding = record_binding(~code, key);
+        let overrides = [(A.label(Fold), binding)];
+        let event = press(~alt=true, ~code, key);
+        reaches_action(
+          ~overrides,
+          ~event,
+          browser(),
+          Mac,
+          page_actions(),
+          Fold,
+          Option.value_exn(binding),
+        );
+      };
+      try_key("KeyF", {js|ƒ|js});
+      try_key("KeyY", {js|Ω|js});
+      try_key("IntlBackslash", {js|±|js});
+      try_key("", {js|Ω|js});
     },
   );
 
@@ -1057,23 +1101,68 @@ let print_without_command = () =>
     check(int, "no Probe", 0, List.length(ran^));
   });
 
+let resolved_modifiers = () => {
+  open A.S;
+  let chord = mods => string_of_chord(mods, "f");
+  on(Mac, () =>
+    check(string, "one Control", "ctrl+f", chord([Meta2, Ctrl]))
+  );
+  on(
+    PC,
+    () => {
+      check(string, "one Alt", "alt+f", chord([Meta2, Alt]));
+      let overrides = [
+        (A.label(Fold), Some(chord([Meta2, Ctrl]))),
+        (A.label(Statics), Some(chord([Meta, Meta2]))),
+      ];
+      check(
+        list(string),
+        "same modifiers",
+        ["Ctrl+Alt+F runs Fold. Choose another key for Statics."],
+        A.conflicts(~overrides),
+      );
+      reaches_action(
+        ~overrides,
+        browser(),
+        PC,
+        page_actions(),
+        Fold,
+        "ctrl+alt+f",
+      );
+    },
+  );
+};
+
 let alias_collision = () =>
   on(
     PC,
     () => {
-      let overrides = [
-        (A.label(Fold), Some("ctrl+enter")),
-        (A.label(Statics), Some("ctrl+return")),
-      ];
-      let (actions, ran) = page_actions();
-      dispatch(
-        ~event=press(~ctrl=true, "Enter"),
-        ~overrides,
-        browser(),
-        Web.NinjaKeys.data(~overrides, actions),
-        "ctrl+enter",
+      let send = browser();
+      let page = page_actions();
+      let try_keys = (first, second) => {
+        let overrides = [
+          (A.label(Fold), Some(first)),
+          (A.label(Statics), Some(second)),
+        ];
+        reaches_action(
+          ~event=press(~alt=true, "Enter"),
+          ~overrides,
+          send,
+          PC,
+          page,
+          Fold,
+          first,
+        );
+        overrides;
+      };
+      ignore(try_keys("alt+return", "alt+enter"));
+      let overrides = try_keys("alt+enter", "alt+return");
+      check(
+        list(string),
+        "warn about the losing row",
+        ["Alt+RETURN runs Fold. Choose another key for Statics."],
+        A.conflicts(~overrides),
       );
-      check(int, "one update for Enter", 1, List.length(ran^));
     },
   );
 
@@ -1152,7 +1241,14 @@ let tests = [
     [
       test_case("the keys of the actions", `Quick, keys_of_actions),
       test_case("every default reaches its action", `Quick, default_dispatch),
-      test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
+      test_case(
+        "recorded Option keys run Fold across layouts",
+        `Quick,
+        recorded_option_runs,
+      ),
+      test_case("literal *", `Quick, () => recorded_literal_runs("Digit8", "*")),
+      test_case("literal +", `Quick, () => recorded_literal_runs("Equal", "+")),
+      test_case("literal comma", `Quick, () => recorded_literal_runs("Comma", ",")),
       test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
       test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
@@ -1169,7 +1265,7 @@ let tests = [
             option(string),
             "PC Alt becomes Mac Control",
             Some("ctrl+f"),
-            record_option(
+            record_binding(
               ~decode=b => on(Mac, () => A.S.string_of_binding(b)),
               ~code="KeyF",
               "f",
@@ -1243,6 +1339,7 @@ let tests = [
         keybinding_proj_records_mac_option_base_key,
       ),
       test_case("the old keys do nothing", `Quick, old_keys),
+      test_case("resolved modifiers", `Quick, resolved_modifiers),
       test_case("labels", `Quick, labels),
       test_case("the page's own keys", `Quick, page_keys),
       test_case("the page offers the actions", `Quick, page_offers_actions),

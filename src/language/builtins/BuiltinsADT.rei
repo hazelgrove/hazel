@@ -82,13 +82,14 @@ module Shortcut: {
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
-  let all_key_mods: list(key_mod);
+  let ordered_mods: list(key_mod) => list(key_mod);
   let name_of_key_mod: key_mod => string;
   let ctr: string => Exp.t;
   let exp_of_key_mod: key_mod => Exp.t;
   let exp_of_binding: binding => Exp.t;
   let key_mod_of_exp: Exp.t => option(key_mod);
   let binding_of_exp: Exp.t => option(binding);
+  let binding_of_key: Util.Key.t => option(binding);
   let string_of_key_mod: key_mod => string;
   let string_of_chord: (list(key_mod), string) => string;
   let string_of_binding: binding => option(string);

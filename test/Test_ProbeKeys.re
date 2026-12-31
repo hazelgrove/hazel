@@ -117,14 +117,7 @@ let probe_leaves_keys = () => {
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
-  is(
-    "Shift+Escape",
-    {
-      ...left,
-      prevented: true,
-    },
-    press(~shift=true, probe, "Escape"),
-  );
+  is("Shift+Escape", taken, press(~shift=true, probe, "Escape"));
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
@@ -269,10 +262,29 @@ let actions_in_probe = () => {
   is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
 };
 
+let toggle_focused_sum = () => {
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_zipper("1+2¦"),
+      [Select(All), Probe(ToggleManual)],
+    );
+  let (id, _) = List.hd_exn(z.refractors.manuals);
+  let z = Option.value_exn(Move.jump_to_tile(z, id));
+  let z = Test_Editing.perform(z, [Probe(ToggleFocused(id))]);
+  check(
+    int,
+    "no probe left on either term",
+    0,
+    List.length(z.refractors.manuals),
+  );
+  FocusEffect.scheduled := None;
+};
+
 let tests = [
   (
     "ProbeKeys",
     [
+      test_case("remove the focused sum", `Quick, toggle_focused_sum),
       test_case(
         "a probe leaves the keys it has no use for",
         `Quick,
