@@ -1006,8 +1006,7 @@ and arguments
     List.map(Lazy.force(entries), ~f=({ value, _ }: Part.entry(value)) =>
       value
     );
-  let entry = (i, e) => {
-    let part = Known.entry(k, i);
+  let entry = ((e, part: Known.t)) => {
     let found =
       switch (part.at, part.parts) {
       | (Some(x), _) => leaf(x)
@@ -1023,7 +1022,7 @@ and arguments
     | _ => found
     };
   };
-  Option.all(List.mapi(entries, ~f=entry))
+  Option.all(List.map(Known.entries_for(k, entries), ~f=entry))
   |> Option.map(~f=xs => tuple(TupleEntry.with_values(entries, xs)));
 }
 /* A path by its first name. One object of it is read once. */

@@ -63,6 +63,24 @@ let entry = (k: t, i) =>
     | Elements(_) => nothing
     },
   );
+/* Read a whole product in order, including fields beyond the known prefix. */
+let entries_for = (k: t, fields) => {
+  let parts =
+    switch (k.parts) {
+    | Entries(ks) => ks
+    | Nothing
+    | Members(_)
+    | Result(_)
+    | Elements(_) => []
+    };
+  fields
+  |> List.folding_map(~init=parts, ~f=(rest, field) =>
+       switch (rest) {
+       | [part, ...tail] => (tail, (field, part_of(k, part)))
+       | [] => ([], (field, part_of(k, nothing)))
+       }
+     );
+};
 let member = (k: t, name) =>
   part_of(
     k,

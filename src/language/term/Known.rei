@@ -37,6 +37,7 @@ let elements: t => t;
 
 /* What is known of a part. */
 let entry: (t, int) => t;
+let entries_for: (t, list('a)) => list(('a, t));
 let member: (t, string) => t;
 let result_of: t => t;
 let element_of: t => t;
