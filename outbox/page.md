@@ -7,7 +7,7 @@ Here « » delimit gray text. P means (x=Int,y=Int), add takes P, first takes tw
 | `id(1)` | `id«@<Int>»(1)` | paste Int over Int → `id@<Int>(1)` |
 | `Some(3)` | `Some«@<Int>»(3)` | 3 to true → `Some«@<Bool>»(true)` |
 | `None : Option(Int)` | `None«@<Int>» : Option(Int)` | cut gray → original |
-| `id(?) + 2` | `id«@<Int>»(?) + 2` | 2 to 3 → `id«@<Int>»(?) + 3` |
+| `id(?) + 2` | `id«@<?>»(?) + 2` | 2 to 3 → `id«@<?>»(?) + 3` |
 | `first(1,"a")` | `first«@<Int,String>»(1,"a")` | String to Bool → `first@<Int,Bool>(1,"a")` |
 | `k@<Int>(1,true)` | `k@<Int>«@<Bool>»(1,true)` | cut gray → given Int stays |
 | `k(1,true)` | `k«@<Int>@<Bool>»(1,true)` | Bool to Int → `k@<Int>@<Int>(1,true)` |

@@ -9,13 +9,14 @@ type t = {
 /* Lossless: holes print as markers, `¿` for an operand hole and `⧖` for
    an operator hole (MarkerParse turns them back into Grout on read), so
    crash-recovery text and share links keep hole positions. */
-let to_string = z => MarkerParse.to_text(z);
+let to_string = z => MarkerParse.to_text(CaretPreserving.source(z));
 
 /* Stored text = printed content + one final newline; readers strip
    exactly that one (strip_final_newline in from_backup_text). Matches
    the POSIX final newline in committed .hz files, and keeps buffers
    that genuinely end in blank lines lossless across a round-trip. */
 let persist = (zipper: Zipper.t) => {
+  let zipper = CaretPreserving.source(zipper);
   {
     zipper: Zipper.sexp_of_t(zipper) |> Sexplib.Sexp.to_string,
     backup_text: to_string(zipper) ++ "\n",
@@ -49,6 +50,7 @@ let multi_positions = (z: Zipper.t) => {
    projectors. The ids of the probed terms are left out: a text-backed
    original mints fresh ones on every load. */
 let text_and_models = (z: Zipper.t) => {
+  let z = CaretPreserving.source(z);
   let models = ref([]);
   let record = model => models := [model, ...models^];
   let projector_to_segment = (p: Base.projector) => {

@@ -52,6 +52,7 @@ let handle_key_event = (k: Key.t): option(Action.t) => {
     | (Down, "Backspace") => now(AdjustIndent(Left, AtBoundary))
     | (_, "Delete") => now(Destruct(Local(Right, ByChar)))
     | (Up, "Escape") => now(Unselect)
+    | (Up, "F8") => now(ToggleExplicables)
     | (Up, "F12") => now(Move(Goal(BindingSiteOfIndicatedVar)))
     | (Down, "Tab") => now(Move(Goal(NextProblem(Left))))
     | (Down, "ArrowLeft") => now(Select(Resize(Local(Left, def))))

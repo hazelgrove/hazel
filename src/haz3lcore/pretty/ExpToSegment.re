@@ -6874,11 +6874,11 @@ let exp_to_segment =
   any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));
 
 /* The left part of a labeled entry, without reprinting the user's value. */
-let label_prefix = name => {
+let label_prefix = (sort, name) => {
   let settings = Settings.editable(~inline=true);
   let label =
     label_to_seg(~settings, IdTagged.fresh(Label(name): Label.term));
-  labeled_segment(~secondary=settings.secondary, Exp, Id.mk(), label, []);
+  labeled_segment(~secondary=settings.secondary, sort, Id.mk(), label, []);
 };
 
 /* Print an application in its scope, keeping just the postfix on a fresh

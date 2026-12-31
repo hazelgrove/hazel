@@ -293,8 +293,11 @@ module View = {
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+    let inserted = Inserted.ids(z.inserted);
+    let classes = id => Id.Set.mem(inserted, id) ? ["inserted"] : [];
     let code_text_view =
       CodeViewable.view(
+        ~classes,
         ~globals,
         ~measured,
         ~term_data,

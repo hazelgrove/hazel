@@ -150,5 +150,5 @@ let collect_shard_masks:
 let types_searched: ref(int);
 /* How many holes the precedence check inspected. */
 let holes_searched: ref(int);
-let label_prefix: string => Segment.t;
+let label_prefix: (Sort.t, string) => Segment.t;
 let type_arguments: (~ctx: Language.Ctx.t, Language.Typ.t) => Segment.t;

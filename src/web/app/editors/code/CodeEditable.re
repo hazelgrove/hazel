@@ -553,6 +553,19 @@ module View = {
         ~font_metrics=globals.live.font_metrics,
         z,
       ),
+      Explicables.hidden(z, info_map)
+        ? Node.span(
+            ~attrs=[
+              Attr.classes(["insertion-available"]),
+              Attr.create("title", "F8 shows what Hazel inserted"),
+              DecUtil.position(
+                ~font_metrics=globals.live.font_metrics,
+                Zipper.Caret.point(syntax.measured, z),
+              ),
+            ],
+            [Node.text("⋮")],
+          )
+        : Node.none,
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>

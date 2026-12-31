@@ -1006,9 +1006,39 @@ let settle =
 };
 
 let go =
-    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    (
+      ~settings: Language.CoreSettings.t,
+      ~statics: CachedStatics.t,
+      ~syntax: CachedSyntax.t,
+      ~root,
+      a: Action.t,
+      state,
+    )
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
+  /* Operations that rewrite or wrap the source must never take the
+     temporary pieces into the rewritten text or a projector. */
+  let (z, syntax, was) =
+    switch (a, z.inserted) {
+    | (
+        Format(_) | Reparse | Structural(_) | ToggleLineComment |
+        Project(SetIndicated(_) | RemoveIndicated | SetSyntax(_)),
+        [_, ..._],
+      ) =>
+      let z = CaretPreserving.source(z);
+      (
+        z,
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+          ~info_map=statics.info_map,
+          ~dyn_map=syntax.shape_dyn_map,
+          ~elaborated=Some(statics.elaborated),
+          z,
+        ),
+        z,
+      );
+    | _ => (z, syntax, state.zipper)
+    };
   let reformat = reformat(~settings, a, z);
   act(
     ~settings,
@@ -1021,8 +1051,9 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
+  |> Result.map(~f=((z', grout_id)) => {
+       let settled =
+         settle(~grout_id, ~statics, ~was, ~root, a, z') |> reformat;
+       Action.is_edit(a) ? Explicables.after_edit(z, settled) : settled;
+     });
 };

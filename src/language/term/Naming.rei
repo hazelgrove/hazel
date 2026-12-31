@@ -27,6 +27,10 @@
    Completion shows no types. */
 let called_here: (Ctx.t, Typ.t) => Typ.t;
 
+/* Does a free variable still name the same binding here, including at
+   the root of a module path? */
+let is_free_var_readable: (Ctx.t, TyVar.t) => bool;
+
 /* The same for a type that is shown by itself, and so with its written type
    functions applied (Typ.as_displayed). In an expression they stay as
    written. */
