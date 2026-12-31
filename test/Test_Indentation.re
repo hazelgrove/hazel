@@ -81,12 +81,10 @@ let indentation_tests = [
     check(
       testable(Fmt.string, String.equal),
       "flush repro 2",
-      /* NOTE vs artifact-grout: there the same gesture suggests 2
-         (level_of derives the let's def hole fresh, so the fresh
-         line reads as the def slot); this branch's stored-grout
-         channel has no hole here, so the suggestion is flat. Both
-         are NON-ADDITIVE, which is the pinned property. */
-      "let a =\nlet b =\nlet c =\nlet d =\n9",
+      /* The caret is before the hole of the last definition, as when its
+         `let` is typed, so the new line is the definition's. That it is
+         one level in and not four is the pinned property. */
+      "let a =\nlet b =\nlet c =\nlet d =\n  9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =")]
       @ string_to_ltr_actions("\n9")
       |> perform(Zipper.init())
@@ -278,8 +276,25 @@ Var("bro")))
   ),
   test_indent(
     ~name="Case rules with and without linebreaks after `=>`",
-    ~init=
-      {|let length : [Int] -> Int =
+    ~init={|fun x ->
+case x
+| 0 => 1
+| _ =>
+2
+end|},
+    ~goal={|fun x ->
+  case x
+  | 0 => 1
+  | _ =>
+    2
+  end|},
+  ),
+  /* Typing the whole recursive function checks it after every character. */
+  slow(
+    test_indent(
+      ~name="Case rules in the definition of length",
+      ~init=
+        {|let length : [Int] -> Int =
 fun xs ->
 case xs
 | [] => 0
@@ -287,8 +302,8 @@ case xs
 1 + length(tl)
 end
 in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
+      ~goal=
+        {|let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
@@ -296,6 +311,7 @@ in 1|},
       1 + length(tl)
     end
 in 1|},
+    ),
   ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */
@@ -1221,9 +1237,77 @@ let level_map_tests = [
   ),
 ];
 
+/* Issue 1783: a leftover closing delimiter or middle shard (its opener
+   deleted) must not open a block over the code after it when indentation is
+   recomputed. */
+let deleted_opener_tests = [
+  test_case(
+    "reindent after deleting an opening paren does not indent what follows",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let a = (1)\nin\na")] |> perform(Zipper.init());
+      let z =
+        [move_point(~row=0, ~col=9, ()), bsp, Action.Format(Indent)]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        "let a = 1)\nin\na",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
+  ),
+  test_case(
+    "reindent after deleting fun does not indent what follows",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let go =\nfun x ->\nx\nin\ngo(1)")]
+        |> perform(Zipper.init());
+      let z =
+        [
+          move_point(~row=1, ~col=3, ()),
+          bsp,
+          bsp,
+          bsp,
+          Action.Format(Indent),
+        ]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        /* The flush x starts a new partition in the binding child.
+           The leftover arrow no longer indents it as a function body. */
+        "let go =\n   x ->\n  x\nin\ngo(1)",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
+  ),
+  test_case(
+    "reindent after deleting if does not indent what follows the leftover then/else",
+    `Quick,
+    () => {
+      let z0 =
+        [Action.Paste("let a =\nif true\nthen 1\nelse 2\nin\na")]
+        |> perform(Zipper.init());
+      let z =
+        [move_point(~row=1, ~col=2, ()), bsp, bsp, Action.Format(Indent)]
+        |> perform(z0);
+      check(
+        string,
+        "no extra indent",
+        "let a =\n   true\n  then 1\n  else 2\nin\na",
+        Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
+  ("Editing.Indentation.DeletedOpener", deleted_opener_tests),
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),
   ("Editing.SelectiveReindent", selective_reindent_tests),

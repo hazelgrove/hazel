@@ -1,6 +1,5 @@
 /* Language.DefForm, the one classifier of definition forms, and the places
- * that have to agree with it: the piece-level Select.is_def_header (read off
- * the mold) and EditorUtil.append_exp (threads through any DefForm body). */
+ * that have to agree with it: the piece-level Tile.ends_with_in and EditorUtil.append_exp (threads through any DefForm body). */
 open Alcotest;
 open Haz3lcore;
 open Language;
@@ -12,29 +11,63 @@ let term_of_string = (program: string): Exp.t =>
   };
 
 /* The surface families of the definition forms, with a sample program for
-   each. A new Exp- or Drv(Exp)-sorted `P.let_` prefix form makes the first
+   each. A new form ending in `in` makes the first
    test fail: add it here, and decide in DefForm.parts whether it is a
    definition form. */
 let def_families: list((Form.family, string)) = [
-  (Let, "let x = 1 in x"),
-  (Theorem, "theorem t = true in 1"),
-  (TypeAlias, "type T = Int in 1"),
-  (Use, "use Float in 1"),
-  (ModuleExp, "module M = {let a = 1} in 1"),
-  (FilterHide, "hide 1 in 2"),
-  (FilterEval, "eval 1 in 2"),
-  (FilterPause, "pause 1 in 2"),
-  (FilterDebug, "debug 1 in 2"),
+  (Let, "let y = 1 in "),
+  (Theorem, "theorem t = true in "),
+  (TypeAlias, "type T = Int in "),
+  (Use, "use Float in "),
+  (ModuleExp, "module M = {let a = 1} in "),
+  (FilterHide, "hide 1 in "),
+  (FilterEval, "eval 1 in "),
+  (FilterPause, "pause 1 in "),
+  (FilterDebug, "debug 1 in "),
 ];
 
 let is_def_header_family = (fam: Form.family): bool =>
-  List.exists(Form.rows_of(fam), ~f=((_, mold)) =>
-    Select.is_def_header_mold(mold)
+  List.exists(Form.defs_of(fam), ~f=def =>
+    switch (
+      Piece.mk_tile(
+        (Compound(fam), def.mold.out),
+        List.map(def.mold.in_, ~f=_ => []),
+      )
+    ) {
+    | Tile(t) => Tile.ends_with_in(t)
+    | _ => fail("expected tile")
+    }
   );
 
+/* Appending a cell puts the next expression inside every continuation. */
+let appends_next = ((family, header)) => {
+  let next = term_of_string("42");
+  let result =
+    Web.EditorUtil.append_exp(
+      ~modules=true,
+      term_of_string(header ++ "1"),
+      next,
+    );
+  switch (DefForm.body(result)) {
+  | Some({ term: Seq(_, last), _ }) =>
+    check(
+      bool,
+      Form.show_family(family),
+      true,
+      Id.equal(Exp.rep_id(next), Exp.rep_id(last)),
+    )
+  | _ => fail("missing appended cell under " ++ Form.show_family(family))
+  };
+};
+
 let cross_check_tests = [
+  test_case("each definition retains the appended cell", `Quick, () =>
+    List.iter(def_families, ~f=appends_next)
+  ),
   test_case(
-    "is_def_header selects exactly the definition-form families", `Quick, () =>
+    "Tile.ends_with_in selects exactly the definition-form families",
+    `Quick,
+    () =>
     check(
       list(string),
       "families",
@@ -52,7 +85,7 @@ let cross_check_tests = [
         bool,
         Form.show_family(fam),
         true,
-        DefForm.is_def_form(term_of_string(program)),
+        Option.is_some(DefForm.parts(term_of_string(program ++ "1"))),
       )
     )
   ),
@@ -69,6 +102,7 @@ let append_exp_tests = {
       () => {
         let result =
           Web.EditorUtil.append_exp(
+            ~modules=true,
             term_of_string(prelude),
             term_of_string(next),
           );
@@ -76,7 +110,7 @@ let append_exp_tests = {
           bool,
           "result is still a definition form",
           true,
-          DefForm.is_def_form(result),
+          Option.is_some(DefForm.parts(result)),
         );
         /* and the next part is in scope: it type checks without errors */
         let (info_map, _) =
@@ -103,9 +137,9 @@ let append_exp_tests = {
       "a",
     ),
     appended_is_def(
-      ~name="theorem prelude scopes over the next part",
-      "theorem t = true in ?",
-      "t",
+      ~name="a theorem leaves the value namespace intact",
+      "let t = 5 in theorem t = true in ?",
+      "t + 1",
     ),
   ];
 };

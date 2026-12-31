@@ -288,6 +288,22 @@ let edit_action_tests = (
       },
     ),
     test_case(
+      "update_pattern leaves a livelit of the same name",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let slider = 1 in let n = 2 in ^slider(n) + slider",
+            Update(Pattern, "slider", "x"),
+          );
+        check_rendered(
+          "update_pattern",
+          "let x = 1 in let n = 2 in ^slider(n) + x",
+          result,
+        );
+      },
+    ),
+    test_case(
       "update_pattern renames in let def",
       `Quick,
       () => {
@@ -696,6 +712,18 @@ let update_pattern_tests = (
   "AgentTools.UpdatePattern",
   [
     test_case(
+      "update_pattern on a folded binder renames its use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let ^^fold(a) = 1 in a + 1",
+            Update(Pattern, "a", "x"),
+          );
+        check_rendered("update_pat_folded", "let x = 1 in x + 1", result);
+      },
+    ),
+    test_case(
       "update_pattern with type annotation",
       `Quick,
       () => {
@@ -746,15 +774,35 @@ let update_pattern_tests = (
       },
     ),
     test_case(
-      "update_pattern on a folded binder renames its use sites",
+      "update_pattern renames a member (internal uses follow)",
       `Quick,
       () => {
         let result =
           apply_and_render(
-            "let ^^fold(a) = 1 in a + 1",
-            Update(Pattern, "a", "x"),
+            "let m = {\n  let x = 1;\n  let y = x\n} in m.y",
+            Update(Pattern, "m/x", "z"),
           );
-        check_rendered("update_pat_folded", "let x = 1 in x + 1", result);
+        check_rendered(
+          "update_pat_member_rename",
+          "let m = {\n  let z = 1;\n  let y = z\n} in m.y",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member with no use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1\n} in 42",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_unused_member_rename",
+          "let m = {\n  let z = 1\n} in 42",
+          result,
+        );
       },
     ),
     test_case(
@@ -1487,169 +1535,6 @@ let name_list = (nodes: list(HighLevelNodeMap.node)) =>
 let high_level_node_map_tests = (
   "HighLevelNodeMap",
   [
-    test_case(
-      "top-level nodes from let chain",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let top_level_ids = HighLevelNodeMap.gather_top_level(node_map);
-        let top_level_names =
-          List.map(
-            ~f=(id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
-            top_level_ids,
-          )
-          |> List.sort(~compare=String.compare);
-        check(
-          list(string),
-          "top-level names",
-          ["a", "b", "c"],
-          top_level_names,
-        );
-      },
-    ),
-    test_case(
-      "path_to_id resolves simple names",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let id_b = HighLevelNodeMap.path_to_id(node_map, "b");
-        check(
-          string,
-          "path_to_id",
-          "b",
-          HighLevelNodeMap.id_to_name(node_map, id_b),
-        );
-      },
-    ),
-    test_case(
-      "duplicate sibling path is ambiguous; #k disambiguates",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let n = 1 in let n = 2 in n");
-        check(
-          bool,
-          "bare duplicate path is ambiguous",
-          true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "n") == None,
-        );
-        let id_n1 = HighLevelNodeMap.path_to_id(node_map, "n#1");
-        let node = HighLevelNodeMap.find(node_map, id_n1);
-        check(int, "n#1 is sibling_idx 0", 0, node.sibling_idx);
-        check(
-          bool,
-          "path_to_id_opt matches path_to_id on #1",
-          true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "n#1") == Some(id_n1),
-        );
-      },
-    ),
-    test_case(
-      "children reflect nested lets in def",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = let b = 1 in b in a");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        let child_names =
-          HighLevelNodeMap.children_of(node_map, node_a) |> name_list;
-        check(list(string), "children names", ["b"], child_names);
-      },
-    ),
-    test_case(
-      "siblings include siblings at top level",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in c");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
-        let sibling_names =
-          HighLevelNodeMap.siblings_of(node_map, node_b) |> name_list;
-        check(
-          list(string),
-          "siblings names",
-          ["a", "b", "c"],
-          sibling_names,
-        );
-      },
-    ),
-    test_case(
-      "path_to_id_opt returns None for missing path",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = 1 in a");
-        check(
-          bool,
-          "missing path returns None",
-          true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "nonexistent") == None,
-        );
-      },
-    ),
-    test_case(
-      "path_to_id_opt returns Some for valid path",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = 1 in a");
-        check(
-          bool,
-          "valid path returns Some",
-          true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
-        );
-      },
-    ),
-    test_case(
-      "nested path_to_id resolves child",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = let b = 1 in b in a");
-        let id_b = HighLevelNodeMap.path_to_id(node_map, "a/b");
-        check(
-          string,
-          "nested path_to_id",
-          "b",
-          HighLevelNodeMap.id_to_name(node_map, id_b),
-        );
-      },
-    ),
-    test_case(
-      "parent_of returns correct parent",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = let b = 1 in b in a");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "a/b");
-        switch (HighLevelNodeMap.parent_of(node_map, node_b)) {
-        | Some(parent) => check(string, "parent name", "a", parent.name)
-        | None => Alcotest.fail("Expected parent for nested node")
-        };
-      },
-    ),
-    test_case(
-      "parent_of top-level returns None",
-      `Quick,
-      () => {
-        let node_map = build_node_map("let a = 1 in let b = 2 in a + b");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        check(
-          bool,
-          "top-level parent is None",
-          true,
-          HighLevelNodeMap.parent_of(node_map, node_a) == None,
-        );
-      },
-    ),
-    test_case(
-      "descendants_of returns nested levels",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = let b = let c = 1 in c in b in a");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        let desc_levels = HighLevelNodeMap.descendants_of(node_map, node_a);
-        check(int, "descendants depth", 2, List.length(desc_levels));
-      },
-    ),
     /* Bindings after (or inside) non-node forms must stay in the map: the
        walk used to stop at theorem (and in DeferredAp args / projectors). */
     test_case(
@@ -1804,17 +1689,17 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
-      "update_pattern renames a theorem",
+      "update_pattern renames a theorem without changing a value",
       `Quick,
       () => {
         let result =
           apply_and_render(
-            "theorem t = true in let a = t in a",
-            Update(Pattern, "t", "u"),
+            "let x = 5 in theorem t = true in x",
+            Update(Pattern, "t", "x"),
           );
         check_rendered(
           "update_theorem_pat",
-          "theorem u = true in let a = u in a",
+          "let x = 5 in theorem x = true in x",
           result,
         );
       },
@@ -1854,6 +1739,223 @@ let high_level_node_map_tests = (
           "inner let inside theorem proposition is not registered at t/a",
           true,
           HighLevelNodeMap.path_to_id_opt(node_map, "t/a") == None,
+        );
+      },
+    ),
+    test_case(
+      "a module literal has an outline at its braces and in its items",
+      `Quick,
+      () => {
+        let z = Test_Editing.parse_zipper("{ let x = 1; let y = x ¦+ 1 }");
+        let info_map = mk_statics(z);
+        let start_point = Indicated.ci_of(z, info_map) |> Option.value_exn;
+        check(
+          bool,
+          "the sum has a top-level term",
+          true,
+          Option.is_some(
+            HighLevelNodeMap.Utils.top_level_term_of(~start_point, ~info_map),
+          ),
+        );
+        List.iter(
+          [Move.to_start(z), z, Move.to_end(z)],
+          ~f=z => {
+            let nodes =
+              HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+            let x = HighLevelNodeMap.path_to_node(nodes, "x");
+            check(
+              list(string),
+              "sibling bindings",
+              ["x", "y"],
+              name_list(HighLevelNodeMap.siblings_of(nodes, x)),
+            );
+          },
+        );
+        let nodes =
+          build_node_map("{ type T = Int; module M = { let f(x) = x } }");
+        List.iter(["T", "M", "M.f"], ~f=path =>
+          check(
+            bool,
+            path,
+            true,
+            Option.is_some(HighLevelNodeMap.path_to_id_opt(nodes, path)),
+          )
+        );
+      },
+    ),
+    test_case(
+      "top-level nodes from let chain",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
+        let top_level_ids = HighLevelNodeMap.gather_top_level(node_map);
+        let top_level_names =
+          List.map(
+            ~f=(id: Id.t) => HighLevelNodeMap.id_to_name(node_map, id),
+            top_level_ids,
+          )
+          |> List.sort(~compare=String.compare);
+        check(
+          list(string),
+          "top-level names",
+          ["a", "b", "c"],
+          top_level_names,
+        );
+      },
+    ),
+    test_case(
+      "path_to_id resolves simple names",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
+        let id_b = HighLevelNodeMap.path_to_id(node_map, "b");
+        check(
+          string,
+          "path_to_id",
+          "b",
+          HighLevelNodeMap.id_to_name(node_map, id_b),
+        );
+      },
+    ),
+    test_case(
+      "duplicate sibling path is ambiguous; #k disambiguates",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let n = 1 in let n = 2 in n");
+        check(
+          bool,
+          "bare duplicate path is ambiguous",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "n") == None,
+        );
+        let id_n1 = HighLevelNodeMap.path_to_id(node_map, "n#1");
+        let node = HighLevelNodeMap.find(node_map, id_n1);
+        check(int, "n#1 is sibling_idx 0", 0, node.sibling_idx);
+        check(
+          bool,
+          "path_to_id_opt matches path_to_id on #1",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "n#1") == Some(id_n1),
+        );
+      },
+    ),
+    test_case(
+      "children reflect nested lets in def",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = let b = 1 in b in a");
+        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
+        let child_names =
+          HighLevelNodeMap.children_of(node_map, node_a) |> name_list;
+        check(list(string), "children names", ["b"], child_names);
+      },
+    ),
+    test_case(
+      "siblings include siblings at top level",
+      `Quick,
+      () => {
+        let node_map =
+          build_node_map("let a = 1 in let b = 2 in let c = 3 in c");
+        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
+        let sibling_names =
+          HighLevelNodeMap.siblings_of(node_map, node_b) |> name_list;
+        check(
+          list(string),
+          "siblings names",
+          ["a", "b", "c"],
+          sibling_names,
+        );
+      },
+    ),
+    test_case(
+      "node at the caret does not depend on the spaces at an operator",
+      `Quick,
+      () => {
+        let node_at = (code: string): string => {
+          let z = Test_Editing.parse_zipper(code);
+          let info_map = mk_statics(z);
+          switch (HighLevelNodeMap.build(z, info_map)) {
+          | Some(node_map) =>
+            HighLevelNodeMap.node_of_cursor(node_map, z, info_map).name
+          | None => Alcotest.fail("Failed to build HighLevelNodeMap")
+          };
+        };
+        List.iter(
+          [
+            "let a = (let b = 1 in b) + ¦2 in a",
+            "let a = (let b = 1 in b)+¦2 in a",
+            "let a = (let b = 1 in b)+2¦ in a",
+          ],
+          ~f=code =>
+          check(string, code, "a", node_at(code))
+        );
+      },
+    ),
+    test_case(
+      "path_to_id_opt returns None for missing path",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = 1 in a");
+        check(
+          bool,
+          "missing path returns None",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "nonexistent") == None,
+        );
+      },
+    ),
+    test_case(
+      "path_to_id_opt returns Some for valid path",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = 1 in a");
+        check(
+          bool,
+          "valid path returns Some",
+          true,
+          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+        );
+      },
+    ),
+    test_case(
+      "nested path_to_id resolves child",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = let b = 1 in b in a");
+        let id_b = HighLevelNodeMap.path_to_id(node_map, "a/b");
+        check(
+          string,
+          "nested path_to_id",
+          "b",
+          HighLevelNodeMap.id_to_name(node_map, id_b),
+        );
+      },
+    ),
+    test_case(
+      "parent_of returns correct parent",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = let b = 1 in b in a");
+        let node_b = HighLevelNodeMap.path_to_node(node_map, "a/b");
+        switch (HighLevelNodeMap.parent_of(node_map, node_b)) {
+        | Some(parent) => check(string, "parent name", "a", parent.name)
+        | None => Alcotest.fail("Expected parent for nested node")
+        };
+      },
+    ),
+    test_case(
+      "parent_of top-level returns None",
+      `Quick,
+      () => {
+        let node_map = build_node_map("let a = 1 in let b = 2 in a + b");
+        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
+        check(
+          bool,
+          "top-level parent is None",
+          true,
+          HighLevelNodeMap.parent_of(node_map, node_a) == None,
         );
       },
     ),
@@ -1976,20 +2078,20 @@ let high_level_node_map_tests = (
         );
       },
     ),
-    test_case(
-      "build returns None for non-binding program",
-      `Quick,
-      () => {
-        let z = mk_zipper("1 + 2");
-        let info_map = mk_statics(z);
-        check(
-          bool,
-          "no bindings => None",
-          true,
-          HighLevelNodeMap.build(z, info_map) == None,
-        );
-      },
-    ),
+    test_case("build returns None for non-binding program", `Quick, () => {
+      List.iter(
+        ["1 + 2", "{}", "{ 1 + 2 }"],
+        ~f=code => {
+          let z = mk_zipper(code);
+          check(
+            bool,
+            code,
+            true,
+            Option.is_none(HighLevelNodeMap.build(z, mk_statics(z))),
+          );
+        },
+      )
+    }),
     test_case(
       "deeply nested path resolution (3 levels)",
       `Quick,
@@ -2023,82 +2125,6 @@ let high_level_node_map_tests = (
           ["T", "a"],
           top_level_names,
         );
-      },
-    ),
-    test_case(
-      "next_sibling_of wraps from last to first",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_c = HighLevelNodeMap.path_to_node(node_map, "c");
-        switch (HighLevelNodeMap.next_sibling_of(node_c)) {
-        | None => Alcotest.fail("expected wrap-around from c to a")
-        | Some(id) =>
-          check(
-            string,
-            "wraps to a",
-            "a",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "prev_sibling_of wraps from first to last",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_a = HighLevelNodeMap.path_to_node(node_map, "a");
-        switch (HighLevelNodeMap.prev_sibling_of(node_a)) {
-        | None => Alcotest.fail("expected wrap-around from a to c")
-        | Some(id) =>
-          check(
-            string,
-            "wraps to c",
-            "c",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "next_sibling_of steps forward within chain",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
-        switch (HighLevelNodeMap.next_sibling_of(node_b)) {
-        | None => Alcotest.fail("expected b -> c")
-        | Some(id) =>
-          check(
-            string,
-            "b next is c",
-            "c",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
-      },
-    ),
-    test_case(
-      "prev_sibling_of steps backward within chain",
-      `Quick,
-      () => {
-        let node_map =
-          build_node_map("let a = 1 in let b = 2 in let c = 3 in a + b + c");
-        let node_b = HighLevelNodeMap.path_to_node(node_map, "b");
-        switch (HighLevelNodeMap.prev_sibling_of(node_b)) {
-        | None => Alcotest.fail("expected b -> a")
-        | Some(id) =>
-          check(
-            string,
-            "b prev is a",
-            "a",
-            HighLevelNodeMap.id_to_name(node_map, id),
-          )
-        };
       },
     ),
   ],
@@ -3512,25 +3538,15 @@ let error_print_tests = (
    ============================================================ */
 
 let get_tool_name = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("name", func)) {
-    | Some(name_json) => API.Json.str(name_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("name"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let get_tool_description = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("description", func)) {
-    | Some(desc_json) => API.Json.str(desc_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("description"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let tool_json_tests = (
@@ -3600,7 +3616,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let first_tool = List.nth_exn(tools, 0);
+        let first_tool = List.hd_exn(tools);
         switch (get_tool_name(first_tool)) {
         | Some("expand") => ()
         | Some(name) =>
@@ -4049,39 +4065,78 @@ let agent_tools_with_projectors_tests = (
 );
 
 /* ============================================================
-   GENERAL TREE — get_refs_to_after_pattern_edit vs get_refs_to
+   GENERAL TREE — use the binding sites from before the edit
    ============================================================ */
-
 let general_tree_refs_tests = (
   "AgentTools.GeneralTreeRefs",
   [
     test_case(
-      "get_refs_to_after_pattern_edit matches get_refs_to when pre/post let info agree",
+      "a reference in the definition can have another binding",
       `Quick,
       () => {
-        let code = "let k = 1 in k + k";
-        let z = mk_zipper(code);
-        let info_map = mk_statics(z);
-        switch (HighLevelNodeMap.build(z, info_map)) {
-        | None => Alcotest.fail("expected node map")
-        | Some(nm) =>
-          let node = HighLevelNodeMap.path_to_node(nm, "k");
-          let co_plain = GeneralTreeUtils.get_refs_to(node.info, info_map);
-          let co_hybrid =
-            GeneralTreeUtils.get_refs_to_after_pattern_edit(
-              ~pre_edit_let_info=node.info,
-              ~post_edit_let_info=node.info,
-              info_map,
-            );
-          check(
-            string,
-            "co_ctx same as plain get_refs_to",
-            CoCtx.show(co_plain),
-            CoCtx.show(co_hybrid),
-          );
-        };
+        let code = "let a = 1 in module M : { let b : Int } = { let a = a + 1; let b = a * 2 } in M.b + a";
+        check_rendered(
+          "only the inner a",
+          "let a = 1 in module M : { let b : Int } = { let y = a + 1; let b = y * 2 } in M.b + a",
+          apply_and_render(code, Update(Pattern, "M/a", "y")),
+        );
       },
     ),
+    test_case("rewrite the module's value uses and its path roots", `Quick, () => {
+      List.iter(
+        [
+          (
+            "module M = { let x = 1 } in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = 1 } in Q.x",
+          ),
+          (
+            "module M = { module P = { let x = 1 }; let y = P.x } in M.y",
+            "M/P",
+            "Q",
+            "module M = { module Q = { let x = 1 }; let y = Q.x } in M.y",
+          ),
+          (
+            "let m = { type T = Int; let x : T = 1 } in let y : m.T = m.x in y",
+            "m",
+            "q",
+            "let q = { type T = Int; let x : T = 1 } in let y : q.T = q.x in y",
+          ),
+          (
+            "module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y",
+            "M",
+            "Q",
+            "module Q = { type T = Int; let x : T = 1 } in let y : Q.T = Q.x in y",
+          ),
+          (
+            "module M = { let p = { type T = Int }; let v : p.T = 1 } in M.v",
+            "M/p",
+            "q",
+            "module M = { let q = { type T = Int }; let v : q.T = 1 } in M.v",
+          ),
+          (
+            "module M = { let x = true } in theorem t = M.x in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = true } in theorem t = Q.x in Q.x",
+          ),
+        ],
+        ~f=((code, path, name, expected)) =>
+        check_rendered(
+          code,
+          expected,
+          apply_and_render(code, Update(Pattern, path, name)),
+        )
+      )
+    }),
+    test_case("two uses of one binding", `Quick, () => {
+      check_rendered(
+        "both uses",
+        "let x = 1 in x + x",
+        apply_and_render("let k = 1 in k + k", Update(Pattern, "k", "x")),
+      )
+    }),
   ],
 );
 
@@ -4843,6 +4898,177 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    test_case("module also needs a binder", `Quick, () =>
+      expect_failure_mentioning(
+        "let x = 1 in x",
+        Insert(Before, "x", "module eval = { let a = 1 }"),
+        ["Note: `eval` is a reserved keyword"],
+        "insert_module_eval",
+      )
+    ),
+    /* A reserved word where a binder is due is refused by name, whatever
+       brackets, punctuation or comments come before it. */
+    test_case("keyword where a binder is due is named", `Quick, () =>
+      List.iter(
+        [
+          ("let (eval, x) = (1, 2) in", "eval"),
+          ("let [[test]] = 1 in", "test"),
+          ("let f = fun (eval, y) -> y in", "eval"),
+          ("let {eval = 1 in", "eval"),
+          ("module # c # test = {} in", "test"),
+          ("let # c # eval = 1 in", "eval"),
+        ],
+        ~f=((code, word)) =>
+        expect_failure_mentioning(
+          "let a = 1 in a",
+          Insert(After, "a", code),
+          ["Note: `" ++ word ++ "` is a reserved keyword"],
+          code,
+        )
+      )
+    ),
+    /* Past the binder, the same words are ordinary openers. */
+    test_case(
+      "a keyword after a complete pattern starts the body",
+      `Quick,
+      () => {
+        let same = code => (code, code);
+        List.iter(
+          [
+            same("module M = test true end in"),
+            same("let () = test true end in"),
+            same("let (_) = test true end in"),
+            same("let ? = test true end in"),
+            same("let π = test true end in"),
+            same("let f = fun π -> if true then π else 2 in"),
+            same("let … = test true end in"),
+            ("let ( ) = test true end in", "let (? ) = test true end in"),
+          ],
+          ~f=((code, expected)) =>
+          check_rendered(
+            code,
+            "let a = 1 in " ++ expected ++ " a",
+            apply_and_render("let a = 1 in a", Insert(After, "a", code)),
+          )
+        );
+      },
+    ),
+    test_case(
+      "missing binder before = or -> does not flag body keywords as reserved binders",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let = if true then 1 else 2 in 3",
+          "fun -> if true then 1 else 2",
+          "type = rec a -> a in 1",
+        ],
+        ~f=code => {
+          check(
+            option(string),
+            "find_reserved_binder: " ++ code,
+            None,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          );
+          switch (
+            CompositionGo.Local.PerformUtils.introduce(Zipper.init(), code)
+          ) {
+          | Ok(_) => ()
+          | Error(err) =>
+            Alcotest.failf(
+              "introduce rejected `%s`: %s",
+              code,
+              Action.Failure.show(err),
+            )
+          };
+        },
+      )
+    ),
+    test_case(
+      "oversized diagnostics use only complete runs at the start",
+      `Quick,
+      () => {
+        module U = CompositionGo.Local.PerformUtils;
+        let long = String.make(120000, 'a');
+        let code = "let x = " ++ long ++ " ===";
+        switch (U.introduce_slow(~root=Exp, Zipper.init(), code)) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "the rejection explains the limit",
+            true,
+            contains_str(~needle="too large", msg),
+          )
+        | _ => fail("expected oversized edit to fail")
+        };
+        let pad = String.make(1024 - String.length("let eval"), ' ');
+        check(
+          option(string),
+          "an unbounded suffix is skipped",
+          None,
+          U.find_reserved_binder(long ++ " let eval = "),
+        );
+        check(
+          option(string),
+          "partial name",
+          None,
+          U.find_reserved_binder(pad ++ "let evalStep = " ++ long),
+        );
+        check(
+          option(string),
+          "first word is not a binder",
+          None,
+          U.find_reserved_binder("eval " ++ long),
+        );
+        check(
+          option(string),
+          "complete name",
+          Some("eval"),
+          U.find_reserved_binder("let eval = " ++ long),
+        );
+      },
+    ),
+    test_case(
+      "reserved binder note survives unrecognized tokens in oversized edits",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("let eval = 1 === 2", Some("eval")),
+            ("let x = 1 === 2 in let eval = 3 in x", Some("eval")),
+            ("let x = 1 === 2 in x", None),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            option(string),
+            code,
+            expected,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          )
+        );
+        let pad =
+          String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, ' ');
+        let oversized = "let eval = 1 === 2 in " ++ pad ++ "1";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce(
+            ~fast=true,
+            Zipper.init(),
+            oversized,
+          )
+        ) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "oversized edit names reserved keyword: " ++ msg,
+            true,
+            contains_str(~needle="`eval` is a reserved keyword", msg),
+          )
+        | Ok(_) => Alcotest.fail("expected oversized edit to fail")
+        | Error(err) =>
+          Alcotest.fail("unexpected error: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {
       check_rendered(
         "insert_let_evalStep",
@@ -4900,9 +5126,6 @@ let paste_funnel_tests = (
     }),
     test_case(
       "reserved word inside a string literal is not rejected", `Quick, () => {
-      /* the binder text scan alone fires on `let eval` INSIDE the
-         string; the structural witness (an incomplete tile the word
-         actually leads) keeps legitimate code insertable */
       check_rendered(
         "insert_reserved_in_string",
         "let a = 1 in let msg = \"let eval\" in a",
@@ -5179,6 +5402,37 @@ let fn_sugar_tests = (
         )
       ),
     test_case(
+      "a definition may name the type variables that its annotation quantifies",
+      `Quick,
+      () => {
+        check_rendered(
+          "implicit_poly_let",
+          "let id : a -> a = fun (x : a) -> x in id@<Int>(1)",
+          apply_and_render(
+            "let id : a -> a = fun x -> x in id@<Int>(1)",
+            Update(Definition, "id", "fun (x : a) -> x"),
+          ),
+        );
+        check_rendered(
+          "implicit_typfun_module",
+          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          apply_and_render(
+            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
+            Update(Definition, "M", "fun (x : a) -> 1"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a definition that names another type variable is rejected", `Quick, () =>
+      expect_failure_mentioning(
+        "let id : a -> a = fun x -> x in id@<Int>(1)",
+        Update(Definition, "id", "fun (x : b) -> x"),
+        ["Type variable b is not bound"],
+        "implicit_poly_other_name",
+      )
+    ),
+    test_case(
       "place_probe on sugared fn path",
       `Quick,
       () => {
@@ -5346,6 +5600,12 @@ let whitespace_normalization_tests = (
    AGGREGATE ALL TESTS
    ============================================================ */
 
+/* The same oversized literal, alone and in a tuple Menhir refuses. */
+let oversized_literal = () =>
+  "\""
+  ++ String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, 'x')
+  ++ "\"";
+
 /* Module MEMBER operations: paths descend into module literals
    ("m/x"). The node map chains through the statics expansion
    (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
@@ -5353,6 +5613,135 @@ let whitespace_normalization_tests = (
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case(
+      "expanding a member keeps the route to it open",
+      `Quick,
+      () => {
+        let z =
+          mk_zipper(
+            "module M = { let x = 111; module N = { let y = 222; let z = 333 } } in M.x",
+          );
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let shown = path => {
+          let ctx =
+            AgentContext.Utils.add_paths([path], AgentContext.Utils.init());
+          let text = CompositionView.Public.print(editor, ctx);
+          let has = substring => String.is_substring(text, ~substring);
+          check(
+            list(bool),
+            text,
+            path == "M/x" ? [true, false, false] : [false, true, false],
+            List.map(["111", "222", "333"], ~f=has),
+          );
+        };
+        List.iter(["M/x", "M/N/y"], ~f=shown);
+      },
+    ),
+    test_case(
+      "a module's definition is folded, a member or not",
+      `Quick,
+      () => {
+        let z = mk_zipper("module M = { module N = { let y = 2 } } in M");
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        List.iter(
+          ~f=
+            path =>
+              check(
+                option(string),
+                path,
+                Some("Module expression"),
+                HighLevelNodeMap.path_to_id_opt(node_map, path)
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.bind(
+                     ~f=CompositionView.Local.Utils.def_id_of_binding,
+                   )
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.map(~f=info =>
+                     Language.Cls.show(Language.Info.cls_of(info))
+                   ),
+              ),
+          ["M", "M/N"],
+        );
+      },
+    ),
+    test_case(
+      "syntax projector target of a member is its definition",
+      `Quick,
+      () => {
+        let code = "let m = { let x = 1; type T = Int; module N = { let y = 2 } } in m";
+        let z = mk_zipper(code);
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        let target = path =>
+          HighLevelNodeMap.path_to_syntax_projector_target_id_opt(
+            node_map,
+            path,
+          )
+          |> Option.bind(~f=Id.Map.find(info_map))
+          |> Option.map(~f=info =>
+               Language.Cls.show(Language.Info.cls_of(info))
+             );
+        List.iter(
+          ~f=
+            ((path, expected)) =>
+              check(option(string), path, Some(expected), target(path)),
+          [
+            ("m/x", "Number literal"),
+            ("m/T", "Base type"),
+            ("m/N", "Module expression"),
+            ("m/N/y", "Number literal"),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "editing a member just before a semicolon",
+      `Quick,
+      () => {
+        let code = "{ let x = 1; let y = x + 1 }";
+        List.iter(
+          [
+            Action.Structural.Update(Definition, "x", "5"),
+            Update(BindingClause, "x", "let x = 5"),
+          ],
+          ~f=action =>
+          check_rendered(
+            "first member",
+            "{ let x = 5; let y = x + 1 }",
+            apply_and_render(code, action),
+          )
+        );
+        check_rendered(
+          "type member",
+          "{ type T = Bool; let y = 1 }",
+          apply_and_render(
+            "{ type T = Int; let y = 1 }",
+            Update(Definition, "T", "Bool"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the edit checks its own member for errors",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let bad = true + 1 } in M.x";
+        check_rendered(
+          "unrelated error",
+          "module M = { let x = 2 + 2; let bad = true + 1 } in M.x",
+          apply_and_render(code, Update(Definition, "M/x", "2 + 2")),
+        );
+        expect_failure_mentioning(
+          "{ let x = 1; let y = x }",
+          Update(Definition, "x", "true + 2"),
+          ["static error"],
+          "edited member",
+        );
+      },
+    ),
     test_case(
       "update_definition on a member",
       `Quick,
@@ -5529,6 +5918,66 @@ let module_member_tests = (
         );
       },
     ),
+    test_case(
+      "member rename checks the rest of the module for capture",
+      `Quick,
+      () => {
+        let code = "module M = { let x = 1; let y = 2; let z = x + y } in M.z";
+        List.iter(
+          [
+            (
+              "let m = { type T = Int } in let k = { type T = Bool } in let f = fun (x : m.T) -> x in (f : ?)(1)",
+              "k",
+              "m",
+            ),
+            (
+              "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
+              "k",
+              "m",
+            ),
+            (code, "M/x", "y"),
+            (code, "M/y", "x"),
+            ("let x = 100 in { let y = 2; let z = x + y }", "y", "x"),
+            ("let x = 100 in { let y = 2; x }", "y", "x"),
+            (
+              "let x = { type T = Int } in { let y = { type T = Int }; let z : x.T = 1 }",
+              "y",
+              "x",
+            ),
+            (
+              "module A = { let x = 1 } in { module B = { let x = 2 }; let z = A.x }",
+              "B",
+              "A",
+            ),
+            ("module M = { let x = 1; let y = 2 } in M.x", "M/y", "x"),
+            (
+              "{ let f(a) = a; module N = { let g = 2; let y = f(g) } }",
+              "f",
+              "g(a)",
+            ),
+          ],
+          ~f=((code, path, pattern)) =>
+          expect_failure_mentioning(
+            code,
+            Update(Pattern, path, pattern),
+            ["already occurs"],
+            code,
+          )
+        );
+      },
+    ),
+    test_case(
+      "locals in earlier member definitions cannot capture a rename",
+      `Quick,
+      () => {
+        let code = "{ let f(a) = a; let x = 1; let z = f(x) }";
+        check_rendered(
+          "earlier parameter",
+          "{ let f(a) = a; let a = 1; let z = f(a) }",
+          apply_and_render(code, Update(Pattern, "x", "a")),
+        );
+      },
+    ),
     test_case("update_body on a member errors clearly", `Quick, () => {
       switch (
         run_agent_action(
@@ -5591,32 +6040,22 @@ let module_member_tests = (
       "oversized chunk on the fast path succeeds",
       `Slow,
       () => {
-        /* The size cap guards only the quadratic fallback; Menhir-
-           parseable chunks of any size take the linear fast path. Slow:
-           re-selecting the new 400-term definition to revalidate its
-           projectors (Select.term) walks it token by token. */
-        let big =
-          String.concat(~sep=" + ", List.init(400, ~f=string_of_int));
-        switch (
-          run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
-        ) {
-        | Ok(_) => ()
-        | Error(e) =>
-          Alcotest.fail(
-            "fast path should take oversized parseable chunks: "
-            ++ Action.Failure.show(e),
-          )
-        };
+        let big = oversized_literal();
+        let result =
+          apply_and_render("let a = 1 in ?", Update(Definition, "a", big));
+        check_rendered(
+          "oversized update",
+          "let a = " ++ big ++ " in ?",
+          result,
+        );
       },
     ),
     test_case(
       "oversized fallback chunk is rejected with guidance",
       `Quick,
       () => {
-        /* Bare comma tuple: editor-parseable, Menhir-rejected even with
-           hole completion, so this reliably exercises the capped
-           fallback. */
-        let big = String.concat(~sep=", ", List.init(900, ~f=string_of_int));
+        /* The bare comma makes Menhir refuse the same large literal. */
+        let big = "1, " ++ oversized_literal();
         switch (
           run_agent_action("let a = 1 in ?", Update(Definition, "a", big))
         ) {
@@ -5632,6 +6071,140 @@ let module_member_tests = (
           Alcotest.fail(
             "unexpected failure kind: " ++ Action.Failure.show(e),
           )
+        };
+      },
+    ),
+    test_case(
+      "the recovered probe still names the inserted piece",
+      `Quick,
+      () => {
+        let recover = (~reused=false, z, text) =>
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              z,
+              text,
+            )
+          ) {
+          | Error(e) => fail(Action.Failure.show(e))
+          | Ok(result) =>
+            switch (result.refractors.manuals) {
+            | [] when reused =>
+              let id = Piece.id(List.hd_exn(z.selection.content));
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              );
+            | [(id, _)] when !reused =>
+              check(
+                bool,
+                text,
+                true,
+                Option.is_some(Segment.find_ctx(Zipper.zip(result), id)),
+              )
+            | _ => fail("unexpected manuals in " ++ text)
+            }
+          };
+        recover(Zipper.init(), "^^probe(1 + 2)");
+        let selected =
+          Zipper.replace_and_select(
+            Left,
+            Zipper.zip(mk_zipper("1")),
+            Zipper.unzip([]),
+          );
+        /* As on the fast path, reuse keeps the old piece's own pins. */
+        recover(~reused=true, selected, "^^statics(1)");
+        recover(selected, "^^statics(2)");
+      },
+    ),
+    test_case(
+      "stop recovery on several compact sums",
+      `Slow,
+      () => {
+        let sum = String.concat(~sep="+", List.init(740, ~f=_ => "111"));
+        let code =
+          "let change=-5 in let a = "
+          ++ sum
+          ++ " in let b = "
+          ++ sum
+          ++ " in 0";
+        let before = Segment.tiles_remolded^;
+        let result =
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          );
+        switch (result) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "explains the budget",
+            true,
+            String.is_substring(msg, ~substring="recovery budget"),
+          );
+          check(
+            bool,
+            "suggests splitting",
+            true,
+            String.is_substring(msg, ~substring="split"),
+          );
+        | _ => Alcotest.fail("expected a recovery budget error")
+        };
+        check(bool, "started typing", true, before < Segment.tiles_remolded^);
+      },
+    ),
+    test_case(
+      "recovery types long string contents in one step",
+      `Quick,
+      () => {
+        let load = text => {
+          let code = "let change=-5 in " ++ Token.string_quote(text);
+          let before = Segment.tiles_remolded^;
+          switch (
+            CompositionGo.Local.PerformUtils.introduce_slow(
+              ~root=Exp,
+              Zipper.init(),
+              code,
+            )
+          ) {
+          | Ok(z) =>
+            check_rendered_exact("complete string", code, render_zipper(z))
+          | Error(e) => Alcotest.fail(Action.Failure.show(e))
+          };
+          Segment.tiles_remolded^ - before;
+        };
+        let spaced = String.concat(List.init(700, ~f=_ => "word "));
+        check(
+          int,
+          "the longer string remolds no more tiles",
+          load(spaced),
+          load(String.make(15000, 'x')),
+        );
+      },
+    ),
+    test_case(
+      "frequent cuts keep a long module within the recovery budget",
+      `Slow,
+      () => {
+        let members =
+          String.concat(
+            ~sep=";\n",
+            List.init(1100, ~f=i => Printf.sprintf("let x%04d = 11", i)),
+          );
+        let code =
+          "let change=-5 in module M = {\n" ++ members ++ "\n} in M.x0000";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce_slow(
+            ~root=Exp,
+            Zipper.init(),
+            code,
+          )
+        ) {
+        | Ok(_) => ()
+        | Error(e) => Alcotest.fail(Action.Failure.show(e))
         };
       },
     ),

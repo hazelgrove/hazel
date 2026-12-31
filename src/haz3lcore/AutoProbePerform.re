@@ -2,17 +2,11 @@
  * mode — Caret: the enclosing top-level def (+ function-sugar params), All:
  * the program root — and reconciles them onto the zipper as multi-probes.
  * Driven by Editor.calculate. */
-open Util;
 open Language;
 
-/* Walk ancestors outermost-to-innermost, passing through the bodies of
- * definition forms (DefForm: let, type, use, theorem, module, filters) and
- * Seqs, picking the evaluated def of the enclosing definition / first
- * component of a Seq / the bare expression at the cursor. A cursor anywhere in
- * a header with nothing evaluated (a type, theorem proposition or filter
- * pattern) probes nothing. Only when no definition or Seq encloses the cursor
- * does it fall back to the cursor's own piece. A Test target is rewritten to
- * its body (unwrap_test) to probe the boolean condition. */
+/* Traverse continuation bodies and module members. An unevaluated
+   header stops the search even when the caret sits on an expression.
+   A test probes its condition. */
 let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
@@ -20,7 +14,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
     | Some(
         InfoExp({
-          user_term: {term: Test(body) | HintedTest(body, _), _},
+          user_term: { term: Test(body) | HintedTest(body, _), _ },
           _,
         }),
       ) =>
@@ -30,52 +24,71 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({user_term: {term: Seq(e1, _), _}, _})) =>
+    | Some(InfoMod({ user_term, _ })) =>
+      switch (Mod.def(user_term)) {
+      | Some(Exp(def)) => Some(Exp.rep_id(def))
+      | _ => None
+      }
+    | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
-    | Some(InfoExp({user_term, _})) =>
+    | Some(InfoExp({ user_term, _ })) =>
       switch (DefForm.parts(user_term)) {
-      | Some({value, _}) => Option.map(~f=IdTagged.rep_id, value)
-      | None => Some(IdTagged.rep_id(user_term))
+      | Some({ value, _ }) => Option.map(value, ~f=Exp.rep_id)
+      | None => Some(Exp.rep_id(user_term))
       }
     | _ => None
     };
 
-  /* None: no enclosing definition or Seq (fall back to the cursor's piece).
-     Some(None): inside a header with nothing to probe. */
-  let find_target =
-      (starting_id: Id.t, ancestors: list(Id.t)): option(option(Id.t)) => {
-    let len = List.length(ancestors);
-    let rec walk = (idx: int): option(option(Id.t)) =>
-      if (idx < 0) {
-        None;
-      } else {
-        let anc_id = List.nth_exn(ancestors, idx);
-        let child_id =
-          if (idx == 0) {
-            starting_id;
-          } else {
-            List.nth_exn(ancestors, idx - 1);
-          };
+  /* A module's items are separate definitions, like a chain of lets. */
+  let rec module_literal = (e: Exp.t) =>
+    switch (e.term) {
+    | Module(_) => true
+    | Parens(inner)
+    | Projector(_, inner)
+    | Asc(inner, _) => module_literal(inner)
+    | _ => false
+    };
+
+  let find_target = (starting_id, ancestors) => {
+    /* Only falling off the end uses the caret piece as a fallback. */
+    let rec walk = ids =>
+      switch (ids) {
+      | [] => probe_for_piece(starting_id)
+      | [anc_id, ...rest] =>
+        let child_id = Option.value(List.hd(rest), ~default=starting_id);
+        let descend = def =>
+          Id.equal(child_id, Exp.rep_id(def)) && module_literal(def);
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({user_term: {term: Seq(e1, e2), _}, _})) =>
-          let e1_id = IdTagged.rep_id(e1);
-          let e2_id = IdTagged.rep_id(e2);
-          if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
-            walk(idx - 1);
-          } else {
-            Some(Some(e1_id));
-          };
-        | Some(InfoExp({user_term, _})) =>
-          switch (DefForm.parts(user_term)) {
-          | Some({body, _}) when Id.equal(child_id, IdTagged.rep_id(body)) =>
-            walk(idx - 1)
-          | Some({value, _}) => Some(Option.map(~f=IdTagged.rep_id, value))
-          | None => Some(Some(anc_id))
+        | Some(InfoExp({ user_term, _ })) when module_literal(user_term) =>
+          walk(rest)
+        | Some(InfoMod({ user_term, _ })) =>
+          switch (Mod.def(user_term)) {
+          | Some(Exp(def)) when descend(def) => walk(rest)
+          | Some(Exp(def)) => Some(Exp.rep_id(def))
+          | _ => None
           }
-        | _ => Some(Some(anc_id))
+        | Some(InfoExp({ user_term: { term: Seq(first, second), _ }, _ })) =>
+          if (Id.equal(child_id, Exp.rep_id(first))
+              || Id.equal(child_id, Exp.rep_id(second))) {
+            walk(rest);
+          } else {
+            Some(Exp.rep_id(first));
+          }
+        | Some(InfoExp({ user_term, _ })) =>
+          switch (DefForm.parts(user_term)) {
+          | Some({ body, value, _ }) =>
+            if (Id.equal(child_id, Exp.rep_id(body))
+                || Option.exists(value, ~f=descend)) {
+              walk(rest);
+            } else {
+              Option.map(value, ~f=Exp.rep_id);
+            }
+          | None => Some(anc_id)
+          }
+        | _ => Some(anc_id)
         };
       };
-    walk(len - 1);
+    walk(List.rev(ancestors));
   };
 
   /* WORKAROUND: function-sugar reuses the surface Let's id, so it appears twice
@@ -94,11 +107,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
   switch (Statics.Map.lookup(id, statics)) {
   | Some(info) =>
     let ancestors = dedup_adjacent(Info.ancestors_of(info));
-    let target =
-      switch (find_target(id, ancestors)) {
-      | Some(result) => result
-      | None => probe_for_piece(id)
-      };
+    let target = find_target(id, ancestors);
     Option.map(~f=unwrap_test, target);
   | None => None
   };
@@ -141,42 +150,30 @@ let current_toplevel_def =
     (info_map: Statics.Map.t, z: Zipper.t): option(Id.t) => {
   let try_id = id => toplevel_def_body_id(~statics=info_map, ~id);
 
-  let from_indicated = () =>
-    switch (Indicated.index(z)) {
-    | None => None
-    | Some(cursor_id) => try_id(cursor_id)
-    };
-
   let from_left = () => {
     let (l_sibs, _) = ZipperBase.sibs_with_sel(z);
     /* trim right-end secondaries, then take the last piece (nearest non-secondary on the left). */
     let trimmed = Segment.trim_secondary(Right, l_sibs);
-    switch (ListUtil.split_last_opt(trimmed)) {
-    | Some((_, last)) => try_id(Piece.id(last))
-    | None => None
-    };
+    Option.bind(List.last(trimmed), ~f=last => try_id(Piece.id(last)));
   };
 
   let from_right = () => {
     let (_, r_sibs) = ZipperBase.sibs_with_sel(z);
     let trimmed = Segment.trim_secondary(Left, r_sibs);
-    switch (trimmed) {
-    | [first, ..._] => try_id(Piece.id(first))
-    | [] => None
-    };
+    Option.bind(List.hd(trimmed), ~f=first => try_id(Piece.id(first)));
   };
 
   let from_ancestor = () =>
-    switch (z.relatives.ancestors) {
-    | [] => None
-    | [(ancestor, _), ..._] => try_id(ancestor.id)
-    };
+    Option.bind(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
+      try_id(ancestor.id)
+    );
 
-  [from_indicated, from_right, from_left, from_ancestor]
-  |> List.fold_left(
-       ~f=(acc, f) => Option.is_none(acc) ? f() : acc,
-       ~init=None,
-     );
+  /* An indicated type can have no probe. Falling back to the braces there
+     would probe the whole module while editing a type declaration. */
+  switch (Indicated.index(z)) {
+  | Some(id) when Id.Map.mem(info_map, id) => try_id(id)
+  | _ => [from_right, from_left, from_ancestor] |> List.find_map(~f=f => f())
+  };
 };
 
 /* Program root id: the single `All`-mode anchor (expands to one probe per row).
@@ -187,10 +184,9 @@ let root_id_result: ref(option(Id.t)) = ref(None);
 
 let program_root_id = (syntax: CachedSyntax.t): option(Id.t) => {
   let stable =
-    switch (root_id_segment^) {
-    | Some(seg) => phys_equal(seg, syntax.segment)
-    | None => false
-    };
+    Option.exists(root_id_segment^, ~f=seg =>
+      phys_equal(seg, syntax.segment)
+    );
   if (stable) {
     root_id_result^;
   } else {
@@ -246,11 +242,9 @@ let update_autoprobe =
       let current_def = current_toplevel_def(info_map, z);
       /* Function-sugar: also anchor the param patterns so params are probed on the header line(s). */
       let current_params =
-        switch (current_def) {
-        | Some(def_id) =>
+        Option.value_map(current_def, ~default=[], ~f=def_id =>
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
-        | None => []
-        };
+        );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */
       let add = z =>
