@@ -795,7 +795,6 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
-      WorkerClient.cancel();
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
@@ -806,7 +805,6 @@ module Update = {
         },
       );
     | AddSlide =>
-      WorkerClient.cancel();
       Updated.return(
         add_new_slide(
           ~kind=NewCode,
@@ -814,9 +812,8 @@ module Update = {
           model,
           is_documentation,
         ),
-      );
+      )
     | AddDrvSlide =>
-      WorkerClient.cancel();
       Updated.return(
         add_new_slide(
           ~kind=NewDrv,
@@ -824,7 +821,7 @@ module Update = {
           model,
           is_documentation,
         ),
-      );
+      )
     | RenameSlide =>
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
@@ -864,7 +861,6 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);

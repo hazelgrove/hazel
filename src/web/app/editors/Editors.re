@@ -397,11 +397,9 @@ module Update = {
       )
       |> return;
     | (ShowConfig(config_type), Config(m)) =>
-      let next = ConfigurationMode.Model.switch_config(config_type, m);
-      if (next.current != m.current) {
-        WorkerClient.cancel();
-      };
-      Model.Config(next) |> return;
+      /* Both slides remain live and worker replies carry their destination. */
+      Model.Config(ConfigurationMode.Model.switch_config(config_type, m))
+      |> return
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
       let config = Store.load_config(~settings=globals.settings.core);

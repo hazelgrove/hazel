@@ -240,6 +240,7 @@ let hidden_results = () => {
     |> Option.value_exn
     |> Haz3lcore.Zipper.zip;
   send(AgentAction(asker.id, LoadSegmentIntoEditor(segment)));
+  send(AddSlide);
   finish_worker();
   switch (List.hd_exn(model^.scratchpads).kind) {
   | Code({ editor, _ }) =>

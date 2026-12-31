@@ -554,6 +554,25 @@ let background_result = () => {
     |> Option.value_exn
     |> Zipper.zip;
   send(AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)));
+  let show = ct => {
+    let updated =
+      Web.Editors.Update.update(
+        ~globals=Web.Globals.Model.init(),
+        ~schedule_action=_ => (),
+        ~schedule_global=_ => (),
+        ShowConfig(ct),
+        Config(m^),
+      );
+    switch (updated.model) {
+    | Config(next) => m := next
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Exercises(_) => fail("left configuration")
+    };
+  };
+  show(Shortcuts);
+  show(ColorScheme);
   Test_ScratchAgent.finish_worker();
   check(
     bool,
