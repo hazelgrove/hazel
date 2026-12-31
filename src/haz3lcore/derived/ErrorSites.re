@@ -102,7 +102,14 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-        InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+        InfoTyp({
+          user_term:
+            {
+              term: ProdProjection(_, label) | Path(Select(_, _, label)),
+              _,
+            },
+          _,
+        }),
       )
         when is_projection_label(id, label) =>
       Some(parent)

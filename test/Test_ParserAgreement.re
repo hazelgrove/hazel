@@ -553,6 +553,9 @@ let found = [
       "theorem (x, y) = true in 0",
       "theorem (t) = true in 0",
       "theorem t : Bool = true in 0",
+      "theorem t@<a> = true in 0",
+      "theorem M.C = true in 0",
+      "theorem M.N.C(x) = true in 0",
       "theorem ^^fold(x) = 1 in x",
       "( A :: theorem ^^fold(x) = 1 in x )",
       "{let x=1 ; theorem ^^fold(x) = 1 in x }",
@@ -609,6 +612,17 @@ let found = [
       "1 + 2 ⧖ ¿",
       "(x ⧖ ¿)",
       "let y = x ⧖ ¿ in y",
+    ],
+  ),
+  (
+    "a missing operator at a line break can start another item",
+    [
+      "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
+      "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
+      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
+      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
     ],
   ),
   (
@@ -793,6 +807,15 @@ let found = [
       "x . 007",
       "x . 1.00",
       "x . 1.",
+      "x @< Int>. 1e3 ",
+      "x @< Int> . 1e3",
+      "M@<Int>.1e3",
+      "x@<Int>.1",
+      "x @< Int> . 1",
+      "(x). 1e3",
+      "x@<Int>.007",
+      "x@<Int>. # c # 1.00",
+      "x@<M@<Int>.T>.1e2",
       "x.007",
       "x . # c # 007",
       "x . (007)",
@@ -812,6 +835,10 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a floating-point comparison keeps a numeric operand",
+    ["x >. 1e3", "x@<Int> >. 1.00"],
+  ),
+  (
     "fact names and ordinary identifiers",
     [
       "theorem t = true in t",
@@ -820,6 +847,15 @@ let agree = [
       "theorem ^^statics(t) = true in t",
       "theorem (^^fold(t)) = true in ()",
       "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
+  (
+    "a separator after a broken abstract type still starts the next item",
+    [
+      "1:{type ^_^; type B}",
+      "1:{type ^_^; ?}",
+      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
     ],
   ),
   (
@@ -996,7 +1032,7 @@ let module_with_int_type = text => {
         term.
         term
     ) {
-    | Asc(_, { term: Sig([item, ..._]), _ }) => item
+    | Asc(_, { term: Sig(Open([item, ..._])), _ }) => item
     | _ => Alcotest.fail(text)
     };
   switch (item.term) {

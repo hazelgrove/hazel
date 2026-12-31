@@ -121,6 +121,9 @@ let tests = (
         [
           ("theorem (t : (fun y -> x, 1)) = true in 0", ["x"]),
           ("fun x -> theorem (t : (fun y -> x, 1)) = true in 0", []),
+          ("theorem (t : M.T) = true in 0", ["M"]),
+          ("module M = {type T=Int} in theorem (t : M.T) = true in 0", []),
+          ("theorem (t : {module M : {}; let x : M.T}) = true in 0", []),
           ("theorem t = t in t", ["t"]),
         ],
         ~f=((source, free)) =>
