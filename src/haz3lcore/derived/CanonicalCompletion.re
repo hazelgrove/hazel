@@ -543,7 +543,9 @@ let keeps_forms =
       ~f=
         fun
         | Piece.Tile(t) => open_bracket(t) || !List.is_empty(t.children)
-        | _ => false,
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
     )
   || fits(seg, Segment.remold(seg, sort));
 };
