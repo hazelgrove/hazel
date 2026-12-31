@@ -1182,6 +1182,69 @@ let pending_reply = () =>
     check_queue([]);
   });
 
+let blocked_open = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    open Js_of_ocaml;
+    let file = Test_LivePage.export(Off);
+    save("scratch", 0, [("A", "1")]);
+    Editors.StoreMode.save(Scratch);
+    let page = Logged.Model.load();
+    flush();
+    let scheduled = ref([]);
+    let send = action =>
+      Logged.Update.update(
+        ~import_log=Log.import,
+        ~get_log_and=Log.get_and,
+        ~schedule_action=a => scheduled := [a, ...scheduled^],
+        action,
+        page,
+      ).
+        model;
+    let expire = ref(() => fail("no open deadline"));
+    let arm = (callback, _) => {
+      expire := (() => Js.Unsafe.fun_call(callback, [||]));
+      1;
+    };
+    FakePage.with_props(
+      FakePage.window,
+      [
+        ("setTimeout", Js.Unsafe.inject(Js.wrap_callback(arm))),
+        ("clearTimeout", Js.Unsafe.inject(Js.wrap_callback(_ => ()))),
+      ],
+      () => {
+        ignore(send(Globals(FinishImportAll(Some(file)))));
+        check(
+          bool,
+          "saving",
+          true,
+          Poly.equal(Page.Store.phase^, Page.Store.Saving),
+        );
+        reported("Could not save", () => expire^());
+      },
+    );
+    /* A successful open after the deadline cannot write the file. */
+    flush();
+    check(
+      list(string),
+      "only one refusal",
+      [Page.Update.show(ImportFinished(false))],
+      List.map(scheduled^, ~f=Page.Update.show),
+    );
+    List.iter(scheduled^, ~f=action => ignore(send(action)));
+    check(
+      bool,
+      "input restored",
+      true,
+      Poly.equal(Page.Store.phase^, Page.Store.Idle),
+    );
+    check(
+      option(string),
+      "no late write",
+      None,
+      get(P.slide_key("scratch", "empty")),
+    );
+  });
+
 let failed_file = () =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
     let file = Test_LivePage.small_export(Off);
@@ -1332,6 +1395,7 @@ let tests = (
     ),
     row("replay never deletes recovery data", replay_copies),
     row("scheduled replies follow the surviving page", pending_reply),
+    row("a blocked import expires before a late open", blocked_open),
     row("a failed file write commits neither work nor log", failed_file),
     row(
       "off-screen slide survives a failed database open",

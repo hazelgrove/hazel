@@ -133,7 +133,7 @@ let transactions = () =>
       return {
         open() {
           const pending = [];
-          const r = {result: {transaction(names) {
+          const r = {result: {close() {}, transaction(names) {
             const tx = transaction(names);
             pending.push(tx);
             return tx;
