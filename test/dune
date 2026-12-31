@@ -201,14 +201,20 @@
   (env_var QCHECK_LONG_FACTOR)
   (env_var HAZEL_TEST_RERUN))
  (action
-  (setenv HAZEL_JUNIT_PATH %{targets} (run
-   node
-   --stack-size=768
-   --require
-   ./%{dep:idb_stub.js}
-   %{dep:small_stack.bc.js}
-   test
-   -q))))
+  (setenv
+   HAZEL_JUNIT_PATH
+   %{targets}
+   (setenv
+    QCHECK_SEED
+    %{env:QCHECK_SEED=42}
+    (run
+     node
+     --stack-size=768
+     --require
+     ./%{dep:idb_stub.js}
+     %{dep:small_stack.bc.js}
+     test
+     -q)))))
 
 (rule
  (alias test-small-stack)
@@ -222,12 +228,18 @@
   (env_var QCHECK_LONG_FACTOR)
   (env_var HAZEL_TEST_RERUN))
  (action
-  (setenv HAZEL_JUNIT_PATH %{targets} (run
-   node
-   --stack-size=768
-   --require
-   ./%{dep:idb_stub.js}
-   %{dep:small_stack.bc.js}))))
+  (setenv
+   HAZEL_JUNIT_PATH
+   %{targets}
+   (setenv
+    QCHECK_SEED
+    %{env:QCHECK_SEED=42}
+    (run
+     node
+     --stack-size=768
+     --require
+     ./%{dep:idb_stub.js}
+     %{dep:small_stack.bc.js})))))
 
 ; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).

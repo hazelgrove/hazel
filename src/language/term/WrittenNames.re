@@ -893,31 +893,47 @@ let apart =
         }
       };
     }
-    and exp = (~let_rhs=?,scope,go,e) =>
-      E.program(~enter,~f_exp=ordinary(~let_rhs?),~f_typ=in_type,scope,go,e)
-    and enter = (scope,e:E.t)=>{
-      let (term,wrap): (E.term,E.term=>E.t)=IdTagged.unwrap(e);
-      switch(term){
+    and exp = (~let_rhs=?, scope, go, e) =>
+      E.program(
+        ~enter,
+        ~f_exp=ordinary(~let_rhs?),
+        ~f_typ=in_type,
+        scope,
+        go,
+        e,
+      )
+    and enter = (scope, e: E.t) => {
+      let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
+      switch (term) {
       | Let(p, d, _) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(scope, p, d);
-        Some((below,body=>wrap(Let(p, d, body))));
+        Some((below, (body => wrap(Let(p, d, body)))));
       | ModuleExp(mp, d, _) when module_binder(mp) =>
         let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
-        Some((below,body=>wrap(
-          ModuleExp(
-            Option.value(MPat.of_pat(p), ~default=mp),
-            d,
-            body,
+        Some((
+          below,
+          (
+            body =>
+              wrap(
+                ModuleExp(
+                  Option.value(MPat.of_pat(p), ~default=mp),
+                  d,
+                  body,
+                ),
+              )
           ),
-        )));
+        ));
       | TyAlias(tp, def, _) =>
         let (below, inside, tp) = declaration(scope, tp);
         let member = empty();
         let below = constructors(below, member, def);
-        Some((below,body=>outside(
-          member,
-          wrap(TyAlias(tp, typ(inside, def), body)),
-        )));
+        Some((
+          below,
+          (
+            body =>
+              outside(member, wrap(TyAlias(tp, typ(inside, def), body)))
+          ),
+        ));
       | _ => None
       };
     }

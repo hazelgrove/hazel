@@ -340,17 +340,11 @@ module rec Exp: {
     | _ => None
     };
   let rec of_menhir_ast = (exp: AST.exp): IndicatedG.exp =>
-    switch (body_of_ast(exp)) {
-    | None => of_menhir_ast_node(of_menhir_ast, exp)
-    | Some(_) =>
-      Language.Grammar.fold_program(
-        ~body_of=body_of_ast,
-        ~enter=Fn.id,
-        ~leaf=of_menhir_ast,
-        ~finish=(node, body) => of_menhir_ast_node(_ => body, node),
-        exp,
-      )
-    }
+    Language.Grammar.map_program(
+      ~body_of=body_of_ast,
+      of_menhir_ast_node,
+      exp,
+    )
   and of_menhir_ast_node = (map_body, exp: AST.exp): IndicatedG.exp => {
     switch (exp) {
     | InvalidExp(s) => invalid(s)
@@ -730,17 +724,11 @@ module rec Exp: {
     };
 
   let rec of_core = (exp: IndicatedG.exp): AST.exp =>
-    switch (Language.Grammar.program_body(exp)) {
-    | None => of_core_node(of_core, exp)
-    | Some(_) =>
-      Language.Grammar.fold_program(
-        ~body_of=Language.Grammar.program_body,
-        ~enter=Fn.id,
-        ~leaf=of_core,
-        ~finish=(node, body) => of_core_node(_ => body, node),
-        exp,
-      )
-    }
+    Language.Grammar.map_program(
+      ~body_of=Language.Grammar.program_body,
+      of_core_node,
+      exp,
+    )
   and of_core_node = (map_body, exp: IndicatedG.exp): AST.exp => {
     switch (exp.term) {
     /* Keep the payload: the printer emits it verbatim, and shrinking converts

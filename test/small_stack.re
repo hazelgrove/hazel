@@ -15,7 +15,7 @@ let read = text =>
     segment;
   };
 
-let bindings = () => {
+let read_bindings = () => {
   let text = EditorWork.let_chain(lines);
   let seg = read(text);
   check(string, "layout", text, print(PrettySegment.prettify(seg)));
@@ -109,10 +109,10 @@ let context = () => {
 };
 
 let members = () => {
-  let e =
-    F.Exp.module_(
-      List.init(lines, ~f=i => F.Mod.mod_let(F.Pat.var("x"), F.Exp.int(i))),
-    );
+  let items = List.init(lines, ~f=i => "let x = " ++ Int.to_string(i));
+  let text = "{ " ++ String.concat(~sep="; ", items) ++ " }";
+  let seg = read(text);
+  let e = MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
   let st =
     CachedStatics.init_from_term(
       ~settings=CoreSettings.on,
@@ -210,15 +210,26 @@ let condition = () => {
 
 let display = ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on);
 let render = () => {
-  let seg = ExpToSegment.exp_to_segment(~ctx,~settings=display,other_forms());
-  let text=print(seg);
-  check(bool,"the last expression is printed",true,String.is_substring(text,~substring="false"));
-  check(bool,"the first binding is printed",true,String.is_substring(text,~substring="x0"));
+  let seg =
+    ExpToSegment.exp_to_segment(~ctx, ~settings=display, other_forms());
+  let text = print(seg);
+  check(
+    bool,
+    "the last expression is printed",
+    true,
+    String.is_substring(text, ~substring="false"),
+  );
+  check(
+    bool,
+    "the first binding is printed",
+    true,
+    String.is_substring(text, ~substring="x0"),
+  );
 };
 let tests = (
   "Long programs",
   [
-    test_case("display the first and last lines",`Slow,render),
+    test_case("display the first and last lines", `Slow, render),
     test_case(
       "check a program in a condition and at a labeled type",
       `Slow,
@@ -227,7 +238,7 @@ let tests = (
     test_case("check 4000 mixed bindings", `Slow, mixed),
     test_case("index and rebase a context", `Quick, context),
     test_case("check all module members", `Slow, members),
-    test_case("read and lay out 3000 bindings", `Slow, bindings),
+    test_case("read and lay out 3000 bindings", `Slow, read_bindings),
     test_case("read a semicolon chain", `Slow, () =>
       ignore(
         read(String.concat(~sep="; ", List.init(lines, ~f=Int.to_string))),
@@ -236,236 +247,246 @@ let tests = (
   ],
 );
 
-  /* Reuse the bindings and their ids when changing just the last literal. */
-  let bindings = n =>
-    List.init(n, ~f=_ =>
-      (IdTagged.IdTag.fresh(), F.Pat.var("x"), F.Exp.int(1))
-    );
+/* Reuse the bindings and their ids when changing just the last literal. */
+let bindings = n =>
+  List.init(n, ~f=_ =>
+    (IdTagged.IdTag.fresh(), F.Pat.var("x"), F.Exp.int(1))
+  );
 
-  /* let x = 1 in ... let x = 1 in LAST, and what the evaluator is told of it */
-  let chain = (bindings, last: Exp.t): (Exp.t, EvalInfo.t) => {
-    let statics = ref(Id.Map.empty);
-    let noted = (e: Exp.t) => {
-      let entry: EvalInfo.entry = {
-        program_term: e,
-        co_ctx: CoCtx.empty,
-        probe_targets: ProbeTargets(SubexpProbeTargets.empty),
-      };
-      statics := Id.Map.set(statics^, ~key=Exp.rep_id(e), ~data=entry);
-      e;
+/* let x = 1 in ... let x = 1 in LAST, and what the evaluator is told of it */
+let chain = (bindings, last: Exp.t): (Exp.t, EvalInfo.t) => {
+  let statics = ref(Id.Map.empty);
+  let noted = (e: Exp.t) => {
+    let entry: EvalInfo.entry = {
+      program_term: e,
+      co_ctx: CoCtx.empty,
+      probe_targets: ProbeTargets(SubexpProbeTargets.empty),
     };
-    let program =
-      List.fold(bindings, ~init=noted(last), ~f=(body, (ann, pat, rhs)) =>
-        noted(F.Exp.let_(~ann, pat, noted(rhs), body))
-      );
-    (
-      program,
-      {
-        ...EvalInfo.empty,
-        statics: statics^,
-      },
-    );
+    statics := Id.Map.set(statics^, ~key=Exp.rep_id(e), ~data=entry);
+    e;
   };
+  let program =
+    List.fold(bindings, ~init=noted(last), ~f=(body, (ann, pat, rhs)) =>
+      noted(F.Exp.let_(~ann, pat, noted(rhs), body))
+    );
+  (
+    program,
+    {
+      ...EvalInfo.empty,
+      statics: statics^,
+    },
+  );
+};
 
-  /* What the worker gets: a copy, in which the program shares nothing with the
-     cache. */
-  let sent = (request: 'a): 'a =>
-    Marshal.from_string(Marshal.to_string(request, []), 0);
+/* What the worker gets: a copy, in which the program shares nothing with the
+   cache. */
+let sent = (request: 'a): 'a =>
+  Marshal.from_string(Marshal.to_string(request, []), 0);
 
-  let evaluate = (~prev=IncrEval.empty, (program, eval_info)) => {
-    let (prev, program, eval_info) = sent((prev, program, eval_info));
-    let (value, state) =
-      Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, program);
-    (value, state.incr_eval);
+let evaluate = (~prev=IncrEval.empty, (program, eval_info)) => {
+  let (prev, program, eval_info) = sent((prev, program, eval_info));
+  let (value, state) =
+    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, program);
+  (value, state.incr_eval);
+};
+
+let count = Id.Map.length;
+
+/* Check multiplicity as well as identity. A reused parent stands for
+   every expression under it, even after the worker copies its entries. */
+let check_frozen = (label, ids, cache) => {
+  let sorted = List.sort(~compare=Id.compare);
+  let actual = IncrEval.frozen_ids(cache);
+  check(int, label, List.length(ids), List.length(actual));
+  check(
+    bool,
+    label,
+    true,
+    List.equal(Id.equal, sorted(ids), sorted(actual)),
+  );
+};
+
+let reuse = (n, ()) => {
+  let bindings = bindings(n);
+  let last = F.Exp.int(0);
+  let (program, info) as request = chain(bindings, last);
+  let (value, first) = evaluate(request);
+  check(
+    bool,
+    "evaluates to zero",
+    true,
+    Equality.syntactic.exp(last, value),
+  );
+  check(
+    int,
+    "each expression has an entry",
+    2 * n + 1,
+    count(first.entries),
+  );
+
+  let (value, again) = evaluate(~prev=first, request);
+  check(bool, "still zero", true, Equality.syntactic.exp(last, value));
+  check(
+    bool,
+    "the program is reused as a whole",
+    true,
+    Id.Map.mem(again.reused, Exp.rep_id(program)),
+  );
+  check(int, "with every entry in it", 2 * n + 1, count(again.entries));
+  check_frozen(
+    "and all of it shows as reused",
+    Id.Map.keys(info.statics),
+    again,
+  );
+  let next = F.Exp.int(~ann=last.annotation, 2);
+  let (value, after) = evaluate(~prev=again, chain(bindings, next));
+  check(
+    bool,
+    "only the last digit changed",
+    true,
+    Equality.syntactic.exp(next, value),
+  );
+  check(
+    bool,
+    "old whole program invalid",
+    false,
+    Id.Map.mem(after.reused, Exp.rep_id(program)),
+  );
+  check_frozen(
+    "keeps exactly the unchanged right hand sides",
+    List.map(bindings, ~f=((_, _, rhs)) => Exp.rep_id(rhs)),
+    after,
+  );
+  check(int, "still every entry", 2 * n + 1, count(after.entries));
+};
+
+/* Each comparison must reach the final literal without using the stack
+   once per definition. The two chains share neither syntax nor ids. */
+let compare_last = (~erased, name, wrap) => {
+  let chain = last => Fn.apply_n_times(~n=1000, wrap, F.Exp.int(last));
+  let original = chain(0);
+  let copy = chain(0);
+  let changed = chain(1);
+  let check_last = (how, same) => {
+    check(bool, name ++ how ++ " equal", true, same(original, copy));
+    check(bool, name ++ how ++ " changed", false, same(original, changed));
   };
+  let remembered = Equality.syntactic_with_annotations_remembering();
+  check(
+    bool,
+    name ++ " remembers a copy",
+    true,
+    remembered.exp(original, sent(original)),
+  );
+  check_last(" syntax", Equality.syntactic.exp);
+  check_last(" meaning", Equality.semantic.exp);
+  let erase =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      ignore_dynamic_errors: true,
+      ignore_ascriptions: true,
+    });
+  check_last(" ignoring wrappers", erase.exp);
+  let bare = F.Exp.int(0);
+  check(
+    bool,
+    name ++ " syntax keeps the form",
+    false,
+    Equality.syntactic.exp(original, bare),
+  );
+  check(bool, name ++ " on the left", erased, erase.exp(original, bare));
+  check(bool, name ++ " on the right", erased, erase.exp(bare, original));
+};
 
-  let count = Id.Map.length;
-
-  /* Check multiplicity as well as identity. A reused parent stands for
-     every expression under it, even after the worker copies its entries. */
-  let check_frozen = (label, ids, cache) => {
-    let sorted = List.sort(~compare=Id.compare);
-    let actual = IncrEval.frozen_ids(cache);
-    check(int, label, List.length(ids), List.length(actual));
-    check(
-      bool,
-      label,
-      true,
-      List.equal(Id.equal, sorted(ids), sorted(actual)),
+/* All forms that bind or sequence what follows, including erased filters. */
+let comparisons = {
+  let through = (~erased, (name, wrap)) =>
+    test_case("compare through 1,000 " ++ name ++ " forms", `Quick, () =>
+      compare_last(~erased, name, wrap)
     );
-  };
-
-  let reuse = (n, ()) => {
-    let bindings = bindings(n);
-    let last = F.Exp.int(0);
-    let (program, info) as request = chain(bindings, last);
-    let (value, first) = evaluate(request);
-    check(
-      bool,
-      "evaluates to zero",
-      true,
-      Equality.syntactic.exp(last, value),
-    );
-    check(
-      int,
-      "each expression has an entry",
-      2 * n + 1,
-      count(first.entries),
-    );
-
-    let (value, again) = evaluate(~prev=first, request);
-    check(bool, "still zero", true, Equality.syntactic.exp(last, value));
-    check(
-      bool,
-      "the program is reused as a whole",
-      true,
-      Id.Map.mem(again.reused, Exp.rep_id(program)),
-    );
-    check(int, "with every entry in it", 2 * n + 1, count(again.entries));
-    check_frozen(
-      "and all of it shows as reused",
-      Id.Map.keys(info.statics),
-      again,
-    );
-    let next = F.Exp.int(~ann=last.annotation, 2);
-    let (value, after) = evaluate(~prev=again, chain(bindings, next));
-    check(
-      bool,
-      "only the last digit changed",
-      true,
-      Equality.syntactic.exp(next, value),
-    );
-    check(
-      bool,
-      "old whole program invalid",
-      false,
-      Id.Map.mem(after.reused, Exp.rep_id(program)),
-    );
-    check_frozen(
-      "keeps exactly the unchanged right hand sides",
-      List.map(bindings, ~f=((_, _, rhs)) => Exp.rep_id(rhs)),
-      after,
-    );
-    check(int, "still every entry", 2 * n + 1, count(after.entries));
-  };
-
-  /* Each comparison must reach the final literal without using the stack
-     once per definition. The two chains share neither syntax nor ids. */
-  let compare_last = (~erased, name, wrap) => {
-    let chain = last => Fn.apply_n_times(~n=1000, wrap, F.Exp.int(last));
-    let original = chain(0);
-    let copy = chain(0);
-    let changed = chain(1);
-    let check_last = (how, same) => {
-      check(bool, name ++ how ++ " equal", true, same(original, copy));
-      check(bool, name ++ how ++ " changed", false, same(original, changed));
-    };
-    let remembered=Equality.syntactic_with_annotations_remembering();
-    check(bool, name ++ " remembers a copy",true,remembered.exp(original,sent(original)));
-    check_last(" syntax", Equality.syntactic.exp);
-    check_last(" meaning", Equality.semantic.exp);
-    let erase =
-      Equality.equality({
-        ...Equality.semantic_settings,
-        ignore_dynamic_errors: true,
-        ignore_ascriptions: true,
-      });
-    check_last(" ignoring wrappers", erase.exp);
-    let bare = F.Exp.int(0);
-    check(
-      bool,
-      name ++ " syntax keeps the form",
-      false,
-      Equality.syntactic.exp(original, bare),
-    );
-    check(bool, name ++ " on the left", erased, erase.exp(original, bare));
-    check(bool, name ++ " on the right", erased, erase.exp(bare, original));
-  };
-
-  /* All forms that bind or sequence what follows, including erased filters. */
-  let comparisons = {
-    let through = (~erased, (name, wrap)) =>
-      test_case("compare through 1,000 " ++ name ++ " forms", `Quick, () =>
-        compare_last(~erased, name, wrap)
-      );
-    F.(
-      List.map(
-        ~f=through(~erased=false),
+  F.(
+    List.map(
+      ~f=through(~erased=false),
+      [
+        ("let", body => Exp.let_(Pat.var("x"), Exp.int(1), body)),
+        (
+          "theorem",
+          body => Exp.theorem(Hyp.var("t"), Exp.bool(true), body),
+        ),
+        ("type", body => Exp.ty_alias(TPat.var("A"), Typ.int(), body)),
+        ("use", body => Exp.use(Typ.int(), body)),
+        (
+          "module",
+          body => Exp.module_exp(MPat.var("M"), Exp.module_([]), body),
+        ),
+        ("semicolon", body => Exp.seq(Exp.int(1), body)),
+      ],
+    )
+    @ List.map(
+        ~f=through(~erased=true),
         [
-          ("let", body => Exp.let_(Pat.var("x"), Exp.int(1), body)),
           (
-            "theorem",
-            body => Exp.theorem(Hyp.var("t"), Exp.bool(true), body),
+            "filter",
+            body =>
+              Exp.filter(
+                Filter({
+                  pat: Exp.int(3),
+                  act: (Eval, All),
+                }),
+                body,
+              ),
           ),
-          ("type", body => Exp.ty_alias(TPat.var("A"), Typ.int(), body)),
-          ("use", body => Exp.use(Typ.int(), body)),
           (
-            "module",
-            body => Exp.module_exp(MPat.var("M"), Exp.module_([]), body),
+            "residue",
+            body => Exp.filter(StepperFilter.residue(0, (Step, One)), body),
           ),
-          ("semicolon", body => Exp.seq(Exp.int(1), body)),
+          ("parentheses", body => Exp.parens(body)),
+          (
+            "fold",
+            body =>
+              Exp.projector(
+                {
+                  kind: Fold,
+                  model: "",
+                },
+                body,
+              ),
+          ),
+          ("ascription", body => Exp.asc(body, Typ.int())),
+          (
+            "dynamic error",
+            body => Exp.dynamic_error_hole(body, DivideByZero),
+          ),
         ],
       )
-      @ List.map(
-          ~f=through(~erased=true),
-          [
-            (
-              "filter",
-              body =>
-                Exp.filter(
-                  Filter({
-                    pat: Exp.int(3),
-                    act: (Eval, All),
-                  }),
-                  body,
-                ),
-            ),
-            (
-              "residue",
-              body =>
-                Exp.filter(StepperFilter.residue(0, (Step, One)), body),
-            ),
-            ("parentheses", body => Exp.parens(body)),
-            (
-              "fold",
-              body =>
-                Exp.projector(
-                  {
-                    kind: Fold,
-                    model: "",
-                  },
-                  body,
-                ),
-            ),
-            ("ascription", body => Exp.asc(body, Typ.int())),
-            (
-              "dynamic error",
-              body => Exp.dynamic_error_hole(body, DivideByZero),
-            ),
-          ],
-        )
-    );
-  };
-
+  );
+};
 
 let stream = () => {
-  let last=F.Exp.int(lines);
-  let check_last=(name,e)=>{
-    let stream:IncrEval.outbox(EvaluatorState.t) = {
+  let last = F.Exp.int(lines);
+  let check_last = (name, e) => {
+    let stream: IncrEval.outbox(EvaluatorState.t) = {
       ...IncrEval.empty_outbox,
-      current:Some({id:Exp.rep_id(last),state:{...EvaluatorState.empty,step_count:17}}),
+      current:
+        Some({
+          id: Exp.rep_id(last),
+          state: {
+            ...EvaluatorState.empty,
+            step_count: 17,
+          },
+        }),
     };
-    let state=StreamCollector.collect_stream_state(stream,e);
-    check(int,name,17,state.step_count);
+    let state = StreamCollector.collect_stream_state(stream, e);
+    check(int, name, 17, state.step_count);
   };
-  let (program,_)=chain(bindings(lines),last);
-  let through_bindings=()=>check_last("through bindings",program);
-  let xs=List.init(20000,~f=F.Exp.int) @ [last];
-  check_last("through the list",F.Exp.list_lit(~ty=F.Typ.int(),xs));through_bindings();
+  let (program, _) = chain(bindings(lines), last);
+  check_last("through bindings", program);
+  let xs = List.init(20000, ~f=F.Exp.int) @ [last];
+  check_last("through the list", F.Exp.list_lit(~ty=F.Typ.int(), xs));
 };
 
 module H = Virtual_dom_test_helpers.Node_helpers;
-let check_true=(what,b)=>check(bool,what,true,b);
+let check_true = (what, b) => check(bool, what, true, b);
 let view = syntax => {
   let { segment, measured, shape_map, refractor_rows, term_data, _ }: CachedSyntax.t = syntax;
   let nodes =
@@ -480,8 +501,11 @@ let view = syntax => {
       segment,
     );
   let last = "x" ++ Int.to_string(lines - 1);
-  check(bool,"the last reference is visible",true,
-    List.exists(List.rev(nodes), ~f=node =>
+  check(
+    int,
+    "both the final definition and its use are visible",
+    2,
+    List.count(nodes, ~f=node =>
       String.equal(H.inner_text(H.unsafe_convert_exn(node)), last)
     ),
   );
@@ -502,15 +526,16 @@ let page = () => {
       ~info_map=statics.info_map,
       ~probe_ids=Id.Map.empty,
     );
-  check_true(
-    "probe_all targets every line",
-    Id.Map.length(all_targets) >= lines,
-  );
-  let rec last = (e: Exp.t) =>
+  let rec last = (e: Exp.t) => {
+    check_true(
+      "probe_all targets every line",
+      Id.Map.mem(all_targets, Exp.rep_id(e)),
+    );
     switch (e.term) {
     | Let(_, _, body) => last(body)
     | _ => Exp.rep_id(e)
     };
+  };
   let id = last(statics.term);
   check_true(
     "scope at the end",
@@ -528,145 +553,259 @@ let page = () => {
     secondary: PreserveExact,
     parenthesization: Structural,
   };
-  let same = (what, seg) => check_true(what, String.equal(text, print(seg)));
+  let same = (what, seg) =>
+    check_true(what, String.equal(text, print(seg)));
   same(
     "source",
-    ExpToSegment.exp_to_segment(
-      ~ctx,
-      ~settings=exact,
-      statics.term,
-    ),
+    ExpToSegment.exp_to_segment(~ctx, ~settings=exact, statics.term),
   );
   same(
     "display",
-    ExpToSegment.exp_to_segment(
-      ~ctx,
-      ~settings=display,
-      statics.elaborated,
-    ),
+    ExpToSegment.exp_to_segment(~ctx, ~settings=display, statics.elaborated),
   );
   same("layout", PrettySegment.prettify(syntax.segment));
 
   let edit = suffix => {
-    let z=switch(Perform.go(~settings=CoreSettings.on,~statics,~syntax,~root=Exp, Insert(suffix), {zipper,col_target:None})) {
-    | Ok(z) => z
-    | Error(_) => fail("insert at end")
-    };
-    let st=EditorWork.statics(z);
-    check(int,"errors after typing",0,List.length(st.error_ids));
-    let syntax=EditorWork.syntax(z,st);
-    check(string,"after typing",text ++ suffix,print(syntax.segment));
+    let z =
+      switch (
+        Perform.go(
+          ~settings=CoreSettings.on,
+          ~statics,
+          ~syntax,
+          ~root=Exp,
+          Insert(suffix),
+          {
+            zipper,
+            col_target: None,
+          },
+        )
+      ) {
+      | Ok(z) => z
+      | Error(_) => fail("insert at end")
+      };
+    let st = EditorWork.statics(z);
+    check(int, "errors after typing", 0, List.length(st.error_ids));
+    let syntax = EditorWork.syntax(z, st);
+    check(string, "after typing", text ++ suffix, print(syntax.segment));
     view(syntax);
     st;
   };
   ignore(edit("\n"));
-  let evaluate = (~prev=IncrEval.empty, st:CachedStatics.t,expected) => {
-    let info=EvalInfo.of_info_map(~probe_all=false,~targets=st.targets,st.info_map);
-    let (term,eval_info)=sent((st.elaborated,info));
-    let (value,state)=Evaluator.evaluate(~prev,~eval_info,~env=Builtins.env_init,term);
-    check_true("value of last line", Equality.syntactic.exp(value,F.Exp.int(expected)));
+  let evaluate = (~prev=IncrEval.empty, st: CachedStatics.t, expected) => {
+    let info =
+      EvalInfo.of_info_map(
+        ~probe_all=false,
+        ~targets=st.targets,
+        st.info_map,
+      );
+    let (term, eval_info) = sent((st.elaborated, info));
+    let (value, state) =
+      Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, term);
+    check_true(
+      "value of last line",
+      Equality.syntactic.exp(value, F.Exp.int(expected)),
+    );
     state.incr_eval;
   };
-  let prev=evaluate(statics,lines-1);
-  let after=evaluate(~prev,edit("1"),lines);
-  check_true("reused unchanged definitions",Id.Map.length(after.reused)>=lines);
+  let prev = evaluate(statics, lines - 1);
+  let after = evaluate(~prev, edit("1"), lines);
+  check_true(
+    "reused unchanged definitions",
+    Id.Map.length(after.reused) >= lines,
+  );
 };
 
-let worker = ("Long evaluation",[
-test_case("collect the last step",`Slow,stream),
-test_case("edit and run the last line",`Slow,page),
-test_case("reuse and edit 1000 lets",`Slow,reuse(1000)),
-] @ comparisons);
+let worker = (
+  "Long evaluation",
+  [
+    test_case("collect the last step", `Slow, stream),
+    test_case("edit and run the last line", `Slow, page),
+    test_case("reuse and edit 1000 lets", `Slow, reuse(1000)),
+  ]
+  @ comparisons,
+);
 
 let depth = () => {
   let statics = z => {
-    let editor = Editor.Model.mk(~root=Exp,z);
+    let editor = Editor.Model.mk(~root=Exp, z);
     Web.CodeWithStatics.Update.calculate(
-      ~settings=CoreSettings.on, ~is_dynamic_term=false, ~is_edited=true,
-      ~stitch=Fn.id, ~dynamics=Dynamics.Map.empty,Web.CodeWithStatics.Model.mk(editor)
-    ).statics;
+      ~settings=CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~is_edited=true,
+      ~stitch=Fn.id,
+      ~dynamics=Dynamics.Map.empty,
+      Web.CodeWithStatics.Model.mk(editor),
+    ).
+      statics;
   };
-  let body = Fn.apply_n_times(~n=1500,e=>F.Exp.bin_op(Int(Plus),e,F.Exp.int(1)),F.Exp.int(0));
-  let fn=F.Exp.fn(F.Pat.var("x"),body,None,None);
-  switch(WorkerServer.evaluate_sync({expr:fn,eval_info_map:EvalInfo.empty,prev:IncrEval.empty})){
-    | Error(NestedTooDeeply(Evaluation))=>()
-    | Error(_) | Ok(_) =>fail("expected depth failure in the worker")
+  let body =
+    Fn.apply_n_times(
+      ~n=1500,
+      e => F.Exp.bin_op(Int(Plus), e, F.Exp.int(1)),
+      F.Exp.int(0),
+    );
+  let fn = F.Exp.fn(F.Pat.var("x"), body, None, None);
+  switch (
+    WorkerServer.evaluate_sync({
+      expr: fn,
+      eval_info_map: EvalInfo.empty,
+      prev: IncrEval.empty,
+    })
+  ) {
+  | Error(NestedTooDeeply(Evaluation)) => ()
+  | Error(_)
+  | Ok(_) => fail("expected depth failure in the worker")
   };
-  let text=String.concat(~sep="+",List.init(1500,~f=_=>"1"));
-  let z=PersistentZipper.parse_text(~source="depth",~root=Exp,text) |> Option.value_exn;
-  check(string,"preserves the program",text,print(Zipper.zip(z)));
-  let deep=statics(z);
-  let statics = text=>statics(EditorWork.zipper_of(text));
-  let calculate = (~queue_worker=None,st,model) =>
-    Web.EvalResult.Update.calculate(~settings=CoreSettings.on,~queue_worker,~is_edited=true,st,model);
-  let shown = (model:Web.EvalResult.Model.t) => Util.Calc.get_value(model.result);
-  let stage = (expected,model) =>
-    switch(shown(model)){
+  let text = String.concat(~sep="+", List.init(1500, ~f=_ => "1"));
+  let z =
+    PersistentZipper.parse_text(~source="depth", ~root=Exp, text)
+    |> Option.value_exn;
+  check(string, "preserves the program", text, print(Zipper.zip(z)));
+  let deep = statics(z);
+  let statics = text => statics(EditorWork.zipper_of(text));
+  let calculate = (~queue_worker=None, st, model) =>
+    Web.EvalResult.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~queue_worker,
+      ~is_edited=true,
+      st,
+      model,
+    );
+  let shown = (model: Web.EvalResult.Model.t) =>
+    Util.Calc.get_value(model.result);
+  let stage = (expected, model) =>
+    switch (shown(model)) {
     | ResultFail(NestedTooDeeply(stage)) =>
-      check(string,"reported stage",ProgramResult.depth_message(expected),ProgramResult.depth_message(stage))
-    | _=>fail("no depth message")
+      check(
+        string,
+        "reported stage",
+        ProgramResult.depth_message(expected),
+        ProgramResult.depth_message(stage),
+      )
+    | _ => fail("no depth message")
     };
-  let failed = calculate(deep,Web.EvalResult.Model.init);
-  stage(Checking,failed);
-  let value=(expected,model)=>switch(shown(model)){
-    | ResultOk({result,_}) => check_true("shallow program ran",Equality.syntactic.exp(result,F.Exp.int(expected)))
-    | _=>fail("evaluation did not resume")
+  let failed = calculate(deep, Web.EvalResult.Model.init);
+  stage(Checking, failed);
+  let value = (expected, model) =>
+    switch (shown(model)) {
+    | ResultOk({ result, _ }) =>
+      check_true(
+        "shallow program ran",
+        Equality.syntactic.exp(result, F.Exp.int(expected)),
+      )
+    | _ => fail("evaluation did not resume")
     };
-  let short=calculate(statics("2"),failed);
-  value(2,short);
-  let request=statics("3");
-  let failed=calculate(~queue_worker=Some(_=>raise(Stack_overflow)),request,short);
-  stage(Evaluation,failed);
-  stage(Evaluation,calculate(~queue_worker=Some(_=>fail("retried the same program")),request,failed));
-  value(4,calculate(statics("4"),failed));
+  let short = calculate(statics("2"), failed);
+  value(2, short);
+  let request = statics("3");
+  let failed =
+    calculate(
+      ~queue_worker=Some(_ => raise(Stack_overflow)),
+      request,
+      short,
+    );
+  stage(Evaluation, failed);
+  stage(
+    Evaluation,
+    calculate(
+      ~queue_worker=Some(_ => fail("retried the same program")),
+      request,
+      failed,
+    ),
+  );
+  value(4, calculate(statics("4"), failed));
 };
 /* The usual programs are short. Put an arbitrary one after more
    definitions than a recursive pass could cross at this limit. */
-let under_lets = e => Fn.apply_n_times(~n=640,body=>F.Exp.let_(F.Pat.wild(),F.Exp.int(0),body),e);
-let programs = Programs.arb({...Programs.running,size:1});
+let under_lets = (n, e) =>
+  Fn.apply_n_times(
+    ~n,
+    body => F.Exp.let_(F.Pat.wild(), F.Exp.int(0), body),
+    e,
+  );
+let in_function = under_lets(640);
+let in_program = under_lets(360);
+let programs =
+  Programs.arb({
+    ...Programs.running,
+    size: 1,
+  });
 
 /* Closing a function substitutes through unused bindings and leaves the parameter bound. */
 let closes_under_lets = e => {
   let close = body => {
-    let fn=F.Exp.fn(F.Pat.var("arg"),body,None,None);
-    let term=F.Exp.let_(F.Pat.var("captured"),F.Exp.int(7),fn);
-    fst(Evaluator.evaluate(~env=Builtins.env_init,term));
+    let fn = F.Exp.fn(F.Pat.var("arg"), body, None, None);
+    let term = F.Exp.let_(F.Pat.var("captured"), F.Exp.int(7), fn);
+    fst(Evaluator.evaluate(~env=Builtins.env_init, term));
   };
-  let tail=F.Exp.tuple([F.Exp.var("captured"),F.Exp.var("arg"),e]);
-  let expected=switch(close(tail).term){
-    | Fun(p,body,ty,name)=>F.Exp.fn(p,under_lets(body),ty,name)
-    | _=>fail("expected a returned function")
-  };
-  Equality.syntactic.exp(expected,close(under_lets(tail)));
+  let tail = F.Exp.tuple([F.Exp.var("captured"), F.Exp.var("arg"), e]);
+  let expected =
+    switch (close(tail).term) {
+    | Fun(p, body, ty, name) => F.Exp.fn(p, in_function(body), ty, name)
+    | _ => fail("expected a returned function")
+    };
+  Equality.syntactic.exp(expected, close(in_function(tail)));
 };
 
 /* Unused bindings preserve both the type at the end and the type of the program. */
 let preserves_type = e => {
-  let typ = (m,e)=> (Statics.Map.lookup_exp(Exp.rep_id(e),m) |> Option.value_exn).elab_syn_ty;
-  let checked=e=>fst(Statics.mk(CoreSettings.on,ctx,e));
-  let expected=typ(checked(e),e);
-  let long=under_lets(e);
-  let m=checked(long);
+  let typ = (m, e) =>
+    (Statics.Map.lookup_exp(Exp.rep_id(e), m) |> Option.value_exn).
+      elab_syn_ty;
+  let checked = e => fst(Statics.mk(CoreSettings.on, ctx, e));
+  let expected = typ(checked(e), e);
+  let long = in_program(e);
+  let m = checked(long);
   let same = Test_Statics_Prelude.typ_equal(expected);
-  same(typ(m,e)) && same(typ(m,long));
+  same(typ(m, e)) && same(typ(m, long));
 };
-let laws = ("Long scope",
-  QuickAndSlow.law(~quick=1,~count=10,~parts=1,"closing a function commutes with unused lets", programs,closes_under_lets)
-  @ QuickAndSlow.law(~quick=1,~count=10,~parts=1,"unused lets preserve the inner and outer types",programs,preserves_type)
+let laws = (
+  "Long scope",
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=10,
+    ~parts=1,
+    "closing a function commutes with unused lets",
+    programs,
+    closes_under_lets,
+  )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=10,
+      ~parts=1,
+      "unused lets preserve the inner and outer types",
+      programs,
+      preserves_type,
+    ),
 );
 /* Only a real orphan rule asks completion to inspect the whole
    skeleton. Cut case and end off a match after the bindings. */
 let orphan = () => {
-  let prefix=String.concat(List.init(5000,~f=_=>"let x = 1 in "));
-  let defs=read(prefix ++ "1") |> List.drop_last_exn;
+  let prefix = String.concat(List.init(5000, ~f=_ => "let x = 1 in "));
+  let defs = read(prefix ++ "1") |> List.drop_last_exn;
   let rule = Test_CanonicalCompletion.orphan_rules_seg("case 1 | A => 2 end");
-  let result = CanonicalCompletion.complete_segment_deep(~sort=Exp, defs @ rule);
-  let text=Test_CanonicalCompletion.print_seg(result.completed_seg);
-  check(string,"all definitions and the rule wrapped once","case" ++ prefix ++ " 1 | A => 2end ",text);
+  let result =
+    CanonicalCompletion.complete_segment_deep(~sort=Exp, defs @ rule);
+  let text = Test_CanonicalCompletion.print_seg(result.completed_seg);
+  check(
+    string,
+    "all definitions and the rule wrapped once",
+    "case" ++ prefix ++ " 1 | A => 2end ",
+    text,
+  );
 };
 let () =
-  SuiteRunner.run(SuiteRunner.prepare([
-      tests,worker,laws,("Orphan",[test_case("a case after bindings",`Slow,orphan)]),("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
+  SuiteRunner.run(
+    SuiteRunner.prepare([
+      tests,
+      worker,
+      laws,
+      ("Orphan", [test_case("a case after bindings", `Slow, orphan)]),
+      (
+        "Depth",
+        [test_case("recover after checking and evaluation", `Slow, depth)],
+      ),
       Test_LongSegments.tests,
       ("Long prints", [Test_ExpToSegment.strip_long]),
-    ]));
+    ]),
+  );

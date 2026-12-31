@@ -548,15 +548,23 @@ module Update = {
   /* Preparing the request or displaying the answer can exhaust the
      stack here as well as in the worker. Keep the keys so the same
      program is not retried on every update, and drop the stream. */
-  let calculate = (~settings,~queue_worker,~is_edited,statics:Haz3lcore.CachedStatics.t,model:Model.t):Model.t =>
-    try(calculate(~settings,~queue_worker,~is_edited,statics,model)) {
+  let calculate =
+      (
+        ~settings,
+        ~queue_worker,
+        ~is_edited,
+        statics: Haz3lcore.CachedStatics.t,
+        model: Model.t,
+      )
+      : Model.t =>
+    try(calculate(~settings, ~queue_worker, ~is_edited, statics, model)) {
     | Stack_overflow => {
         ...Model.init,
-        theorems:model.theorems,
-        cached_settings:Calculated(settings),
-        cached_targets:Calculated(statics.targets),
-        elab:Calculated(statics.elaborated),
-        result:OldValue(ResultFail(NestedTooDeeply(Evaluation))),
+        theorems: model.theorems,
+        cached_settings: Calculated(settings),
+        cached_targets: Calculated(statics.targets),
+        elab: Calculated(statics.elaborated),
+        result: OldValue(ResultFail(NestedTooDeeply(Evaluation))),
       }
     };
 };

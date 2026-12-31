@@ -38,6 +38,7 @@ type t('a) =
 let awaiting_worker_ack = ResultPending(AwaitingWorkerAck);
 let evaluating = ResultPending(Evaluating);
 
-let depth_message = fun
+let depth_message =
+  fun
   | Checking => "This program is nested too deeply to be checked"
   | Evaluation => "This program is nested too deeply to be evaluated";

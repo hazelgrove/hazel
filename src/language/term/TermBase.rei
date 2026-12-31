@@ -100,9 +100,9 @@ and Exp: {
      the line through its continuation, with the body already mapped. */
   let program:
     (
-      ~enter: ('s,t) => option(('s, t => t))=?,
-      ~f_exp: ('s,t => t,t) => t,
-      ~f_typ: ('s,Typ.t => Typ.t,Typ.t) => Typ.t,
+      ~enter: ('s, t) => option(('s, t => t))=?,
+      ~f_exp: ('s, t => t, t) => t,
+      ~f_typ: ('s, Typ.t => Typ.t, Typ.t) => Typ.t,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
@@ -113,8 +113,11 @@ and Exp: {
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
-      's,t => t,t
-    ) => t;
+      's,
+      t => t,
+      t
+    ) =>
+    t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -398,17 +401,18 @@ and StepperFilterKind: {
 
 let map_program:
   (
-      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
-      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
-      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
-      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
-      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
-      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
-      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
-      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
-      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
-      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
-      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
-      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
-      Any.t
-  ) => Any.t;
+    ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+    ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+    ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+    ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+    ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+    ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+    ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+    ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+    ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+    ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+    ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+    ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+    Any.t
+  ) =>
+  Any.t;

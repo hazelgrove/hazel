@@ -2,11 +2,11 @@ open Transition;
 
 /* Use the transition's order, including module steps. A requirement
    and the step that follows it can each be the rest of a program. */
-let append = (left,right) => {
+let append = (left, right) => {
   open Trampoline.Syntax;
   let.trampoline l = left;
   let.trampoline r = right;
-  Trampoline.return(EvaluatorState.append(l,r));
+  Trampoline.return(EvaluatorState.append(l, r));
 };
 
 module CollectStreamEVMode =
@@ -21,7 +21,8 @@ module CollectStreamTransition = Transition(CollectStreamEVMode);
 let rec collect_stream_state_for =
         (stream: IncrEval.outbox(EvaluatorState.t), d: DHExp.t)
         : Trampoline.t(EvaluatorState.t) => {
-  let next = child=> Trampoline.Next(()=>collect_stream_state_for(stream,child));
+  let next = child =>
+    Trampoline.Next(() => collect_stream_state_for(stream, child));
   let id = DHExp.rep_id(d);
   switch (Id.Map.find(stream.completed.entries, id)) {
   | Some(entry) => Trampoline.return(EvaluatorState.rebase(entry.state))
@@ -48,8 +49,7 @@ let rec collect_stream_state_for =
         );
       switch (rule) {
       | Step({ expr, is_value: false, _ })
-      | ModuleStep({ rest: expr, _ }) =>
-        append(req_state,next(expr))
+      | ModuleStep({ rest: expr, _ }) => append(req_state, next(expr))
       | Step({ is_value: true, _ })
       | Constructor
       | Value

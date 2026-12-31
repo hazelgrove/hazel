@@ -362,32 +362,37 @@ let program_body = (e: exp_t('a)) =>
   | _ => None
   };
 
-let fold_program = (~body_of, ~find=?, ~enter, ~leaf, ~finish, root) => {
-  let rec unwind = (frames, answer) =>
-    switch (frames) {
-    | [] => answer
-    | [frame, ...rest] => unwind(rest, finish(frame, answer))
-    };
-  switch (find) {
-  | None =>
-    let rec go = (pending, e) =>
+let fold_program = (~body_of, ~find=_ => None, ~enter, ~leaf, ~finish, root) => {
+  let unwind = (frames, answer) =>
+    List.fold(frames, ~init=answer, ~f=(answer, frame) =>
+      finish(frame, answer)
+    );
+  let rec go = (pending, e) =>
+    switch (find(e)) {
+    | Some(answer) => unwind(pending, answer)
+    | None =>
       switch (body_of(e)) {
       | Some(body) => go([enter(e), ...pending], body)
       | None => unwind(pending, leaf(e))
-      };
-    go([], root);
-  | Some(find) =>
-    let rec go = (pending, e) =>
-      switch (find(e)) {
-      | Some(answer) => unwind(pending, answer)
-      | None =>
-        switch (body_of(e)) {
-        | Some(body) => go([enter(e), ...pending], body)
-        | None => unwind(pending, leaf(e))
-        }
-      };
-    go([], root);
-  };
+      }
+    };
+  go([], root);
+};
+
+let map_program = (~body_of, node, root) => {
+  let rec go = e =>
+    switch (body_of(e)) {
+    | None => node(go, e)
+    | Some(_) =>
+      fold_program(
+        ~body_of,
+        ~enter=Fn.id,
+        ~leaf=go,
+        ~finish=(line, body) => node(_ => body, line),
+        e,
+      )
+    };
+  go(root);
 };
 
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =

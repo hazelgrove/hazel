@@ -172,8 +172,13 @@ let copy_descendant_entries =
     };
     continue(e);
   };
-  let (later,finish)=Exp.pending_lines();
-  let _ = TermBase.Exp.map_term(~f_exp=(continue,e)=>copy(later(continue),e), ~f_mod=copy, root);
+  let (later, finish) = Exp.pending_lines();
+  let _ =
+    TermBase.Exp.map_term(
+      ~f_exp=(continue, e) => copy(later(continue), e),
+      ~f_mod=copy,
+      root,
+    );
   finish();
   acc^;
 };
@@ -197,7 +202,7 @@ let ids_under =
   Id.Map.iteri(
     entries,
     ~f=(~key as root_id, ~data as entry) => {
-      let (later,finish)=Exp.pending_lines();
+      let (later, finish) = Exp.pending_lines();
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
         acc := [id, ...acc^];
@@ -218,7 +223,7 @@ let ids_under =
               ...e,
               term: (Module(items): Exp.term),
             });
-          | _ => later(continue,e)
+          | _ => later(continue, e)
           };
         };
       };

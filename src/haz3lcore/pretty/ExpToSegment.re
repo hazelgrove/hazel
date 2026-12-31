@@ -1400,21 +1400,19 @@ let rec parenthesize =
           exp: Exp.t,
         )
         : Exp.t => {
-  let go = e =>
-    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e);
-  let node =
-    parenthesize_node(~parenthesization, ~show_filters, ~show_ascriptions);
-  switch (Grammar.program_body(exp)) {
-  | None => node(~already_paren, go, exp)
-  | Some(_) =>
-    Grammar.fold_program(
-      ~body_of=Grammar.program_body,
-      ~enter=Fn.id,
-      ~leaf=go,
-      ~finish=(line, body) => node(~already_paren=already_paren && phys_equal(line,exp), _ => body, line),
-      exp,
-    )
-  };
+  Grammar.map_program(
+    ~body_of=Grammar.program_body,
+    (map_body, line) =>
+      parenthesize_node(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        ~already_paren=already_paren && phys_equal(line, exp),
+        map_body,
+        line,
+      ),
+    exp,
+  );
 }
 and parenthesize_node =
     (
@@ -4090,21 +4088,12 @@ let item_name =
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* Defensive printing puts parentheses between a semicolon and
      the next binding. They too can recur once per line. */
-  let body_of = (e: Exp.t) => switch(e.term) {
-  | Parens(body) => Some(body)
-  | _ => Grammar.program_body(e)
-  };
-  switch (body_of(exp)) {
-  | None => exp_to_pretty_node(~settings, exp_to_pretty(~settings), exp)
-  | Some(_) =>
-    Grammar.fold_program(
-      ~body_of,
-      ~enter=Fn.id,
-      ~leaf=exp_to_pretty(~settings),
-      ~finish=(line, body) => exp_to_pretty_node(~settings, _ => body, line),
-      exp,
-    )
-  };
+  let body_of = (e: Exp.t) =>
+    switch (e.term) {
+    | Parens(body) => Some(body)
+    | _ => Grammar.program_body(e)
+    };
+  Grammar.map_program(~body_of, exp_to_pretty_node(~settings), exp);
 }
 and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -7225,8 +7214,12 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   let f_pat = f_pat(~hide=hidden_asc);
   let rec f_hyp = (_, h) =>
     Hyp.map_term(~f_pat=name_pat, ~f_exp=inner_exp, ~f_typ=inner_typ, h)
-  and inner_exp = (_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, e)
-  and inner_typ = (_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp, t)
+  and inner_exp = (_, e) =>
+    inner(Grammar.Exp(e)) |> Any.is_exp |> Option.value_exn
+  and inner_typ = (_, t) =>
+    inner(Grammar.Typ(t)) |> Any.is_typ |> Option.value_exn
+  and inner = (any: Any.t) =>
+    TermBase.map_program(~f_exp, ~f_pat, ~f_sig, ~f_hyp, any)
   and f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
     /* The types its pattern ascribes are the item's own (see

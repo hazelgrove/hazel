@@ -72,7 +72,7 @@ let should_probe = (info: Info.t): bool =>
  * incremental evaluator from reusing what is around them. */
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
-  let (later,finish)=Exp.pending_lines();
+  let (later, finish) = Exp.pending_lines();
   let found = ref(Id.Map.empty);
   let visit = (continue, t: IdTagged.t(_)) => {
     List.iter(IdTagged.ids(t), ~f=id =>
@@ -84,7 +84,7 @@ let all_probeable_ids =
   };
   ignore(
     Exp.map_term(
-      ~f_exp=(continue,e)=>visit(later(continue),e),
+      ~f_exp=(continue, e) => visit(later(continue), e),
       ~f_pat=visit,
       ~f_mod=visit,
       ~f_mpat=visit,

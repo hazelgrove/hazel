@@ -576,9 +576,9 @@ and Exp: {
      the line through its continuation, with the body already mapped. */
   let program:
     (
-      ~enter: ('s,t) => option(('s, t => t))=?,
-      ~f_exp: ('s,t => t,t) => t,
-      ~f_typ: ('s,Typ.t => Typ.t,Typ.t) => Typ.t,
+      ~enter: ('s, t) => option(('s, t => t))=?,
+      ~f_exp: ('s, t => t, t) => t,
+      ~f_typ: ('s, Typ.t => Typ.t, Typ.t) => Typ.t,
       ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
@@ -589,8 +589,11 @@ and Exp: {
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
-      's,t => t,t
-    ) => t;
+      's,
+      t => t,
+      t
+    ) =>
+    t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -768,10 +771,11 @@ and Exp: {
         ~f_eq,
         ~f_any,
       );
-    let map_body = switch(line) {
-    | None => exp_map_term
-    | Some((_,body)) => _=>body
-    };
+    let map_body =
+      switch (line) {
+      | None => exp_map_term
+      | Some((_, body)) => (_ => body)
+      };
     let rec_call = ({ term, _ } as exp: t) => {
       ...exp,
       term:
@@ -875,46 +879,77 @@ and Exp: {
             ),
           )
         | ModuleExp(mp, def, body) =>
-          ModuleExp(
-            mpat_map_term(mp),
-            exp_map_term(def),
-            map_body(body),
-          )
+          ModuleExp(mpat_map_term(mp), exp_map_term(def), map_body(body))
         },
     };
     let rec_call = node => {
       incr(IdTagged.built);
       rec_call(node);
     };
-    switch(line){
-    | None => f_exp(rec_call,x)
-    | Some((at_root,_)) => at_root(rec_call,x)
+    switch (line) {
+    | None => f_exp(rec_call, x)
+    | Some((at_root, _)) => at_root(rec_call, x)
     };
   };
-  let map_term=map_node(~line=None);
-  let program=(~enter=(_,_)=>None, ~f_exp, ~f_typ, ~f_pat=?, ~f_mod=?, ~f_sig=?, ~f_hyp=?, ~f_tpat=?,~f_rul=?,~f_mpat=?,~f_label=?,~f_eq=?,~f_any=?, scope, descend, root) => {
-    let rec visit=(scope,descend,e)=>
-      switch(Grammar.program_body(e)){
-      | None => f_exp(scope,descend,e)
-      | Some(_) => lines(scope,[],e)
+  let map_term = map_node(~line=None);
+  let program =
+      (
+        ~enter=(_, _) => None,
+        ~f_exp,
+        ~f_typ,
+        ~f_pat=?,
+        ~f_mod=?,
+        ~f_sig=?,
+        ~f_hyp=?,
+        ~f_tpat=?,
+        ~f_rul=?,
+        ~f_mpat=?,
+        ~f_label=?,
+        ~f_eq=?,
+        ~f_any=?,
+        scope,
+        descend,
+        root,
+      ) => {
+    let rec visit = (scope, descend, e) =>
+      switch (Grammar.program_body(e)) {
+      | None => f_exp(scope, descend, e)
+      | Some(_) => lines(scope, [], e)
       }
-    and lines=(scope,pending,e)=>{
-      let map=map_node(~f_exp=visit(scope),~f_typ=f_typ(scope),~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?);
-      switch(Grammar.program_body(e)){
+    and lines = (scope, pending, e) => {
+      let map =
+        map_node(
+          ~f_exp=visit(scope),
+          ~f_typ=f_typ(scope),
+          ~f_pat?,
+          ~f_mod?,
+          ~f_sig?,
+          ~f_hyp?,
+          ~f_tpat?,
+          ~f_rul?,
+          ~f_mpat?,
+          ~f_label?,
+          ~f_eq?,
+          ~f_any?,
+        );
+      switch (Grammar.program_body(e)) {
       | None =>
-        let last=map(~line=None,e);
-        List.fold(pending,~init=last,~f=(body,finish)=>finish(body));
+        let last = map(~line=None, e);
+        List.fold(pending, ~init=last, ~f=(body, finish) => finish(body));
       | Some(body) =>
-        let (below,finish)=switch(enter(scope,e)){
-        | Some(binding)=>binding
-        | None => (scope,answer=>map(~line=Some((f_exp(scope),answer)),e))
-        };
-        lines(below,[finish,...pending],body);
+        let (below, finish) =
+          switch (enter(scope, e)) {
+          | Some(binding) => binding
+          | None => (
+              scope,
+              (answer => map(~line=Some((f_exp(scope), answer)), e)),
+            )
+          };
+        lines(below, [finish, ...pending], body);
       };
     };
-    visit(scope,descend,root);
+    visit(scope, descend, root);
   };
-
 }
 and Pat: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -2330,7 +2365,49 @@ and StepperFilterKind: {
   };
 };
 
-let map_program=(~f_exp=continue,~f_typ=continue,~f_pat=?,~f_mod=?,~f_sig=?,~f_hyp=?,~f_tpat=?,~f_rul=?,~f_mpat=?,~f_label=?,~f_eq=?,~f_any=?,any)=>
+let map_program =
+    (
+      ~f_exp=continue,
+      ~f_typ=continue,
+      ~f_pat=?,
+      ~f_mod=?,
+      ~f_sig=?,
+      ~f_hyp=?,
+      ~f_tpat=?,
+      ~f_rul=?,
+      ~f_mpat=?,
+      ~f_label=?,
+      ~f_eq=?,
+      ~f_any=?,
+      any,
+    ) =>
   Any.map_term(
-    ~f_exp=Exp.program(~f_exp=()=>f_exp,~f_typ=()=>f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?,()),
-    ~f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?,any);
+    ~f_exp=
+      Exp.program(
+        ~f_exp=() => f_exp,
+        ~f_typ=() => f_typ,
+        ~f_pat?,
+        ~f_mod?,
+        ~f_sig?,
+        ~f_hyp?,
+        ~f_tpat?,
+        ~f_rul?,
+        ~f_mpat?,
+        ~f_label?,
+        ~f_eq?,
+        ~f_any?,
+        (),
+      ),
+    ~f_typ,
+    ~f_pat?,
+    ~f_mod?,
+    ~f_sig?,
+    ~f_hyp?,
+    ~f_tpat?,
+    ~f_rul?,
+    ~f_mpat?,
+    ~f_label?,
+    ~f_eq?,
+    ~f_any?,
+    any,
+  );

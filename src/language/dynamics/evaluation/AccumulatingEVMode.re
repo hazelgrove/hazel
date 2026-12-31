@@ -29,7 +29,10 @@ module Make =
 
   let req_all_final = (f, _, xs) => {
     let rev = List.rev_map(xs, ~f=x => fst(f(x)));
-    (List.fold(rev, ~init=M.empty, ~f=(acc,next)=>M.combine(next,acc)),xs);
+    (
+      List.fold(rev, ~init=M.empty, ~f=(acc, next) => M.combine(next, acc)),
+      xs,
+    );
   };
 
   let otherwise = (_, c) => (M.empty, (), c);

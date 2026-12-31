@@ -2141,20 +2141,36 @@ let map_types_in_exp =
       ~f_typ=(_, ty) => f_typ(ctx, ty),
       exp,
     )
-  and node = (ctx,continue,e) =>
-    TermBase.Exp.program(~enter,~f_exp=ordinary, ~f_typ=(ctx,_,ty)=>f_typ(ctx,ty),ctx,continue,e)
-  and enter = (ctx,exp:TermBase.Exp.t) => {
-    let (term,rewrap) = IdTagged.unwrap(exp);
-    switch(term){
+  and node = (ctx, continue, e) =>
+    TermBase.Exp.program(
+      ~enter,
+      ~f_exp=ordinary,
+      ~f_typ=(ctx, _, ty) => f_typ(ctx, ty),
+      ctx,
+      continue,
+      e,
+    )
+  and enter = (ctx, exp: TermBase.Exp.t) => {
+    let (term, rewrap) = IdTagged.unwrap(exp);
+    switch (term) {
     | TyAlias(tp, def, _) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
-      Some((ctx,body=>(TyAlias(tp, def, body): TermBase.Exp.term) |> rewrap));
+      Some((
+        ctx,
+        (body => (TyAlias(tp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
     | Let(p, def, _) =>
       let (below, p, def) = binding(ctx, p, def);
-      Some((below,body=>(Let(p, def, body): TermBase.Exp.term) |> rewrap));
+      Some((
+        below,
+        (body => (Let(p, def, body): TermBase.Exp.term) |> rewrap),
+      ));
     | ModuleExp(mp, def, _) =>
       let (below, mp, def) = module_binding(ctx, mp, def);
-      Some((below,body=>(ModuleExp(mp, def, body): TermBase.Exp.term) |> rewrap));
+      Some((
+        below,
+        (body => (ModuleExp(mp, def, body): TermBase.Exp.term) |> rewrap),
+      ));
     | _ => None
     };
   }
