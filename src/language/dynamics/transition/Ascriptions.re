@@ -1011,6 +1011,22 @@ let has_label_hole: Typ.t => bool =
     }
   );
 
+/* Whether a constructor in a value has a type with a label still to be filled
+   in, on which it can depend what the value may be compared with. A function
+   cannot be compared, whatever its body is or its result would be. */
+let rec awaits_label = (d: DHExp.t): bool => {
+  let own =
+    switch (DHExp.term_of(d)) {
+    | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
+    | Constructor(_, Some(Some(ty)))
+    | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
+      has_label_hole(ty)
+    /* No other data has a type that counts for [==]. */
+    | _ => false
+    };
+  own || Option.exists(parts_of_value(d), ~f=List.exists(~f=awaits_label));
+};
+
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {

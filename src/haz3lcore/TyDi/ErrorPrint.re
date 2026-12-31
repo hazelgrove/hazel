@@ -547,6 +547,7 @@ let no_meet =
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
+  | DynamicError(err) => InvalidOperationError.err_msg(err)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
     prn(
@@ -769,7 +770,8 @@ let exp_mark_to_string =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
+  | CompareFun(_)
+  | DynamicError(_) => common_from_core()
   | ExpectationMismatch({ ana, syn, _ }) =>
     switch (
       Option.bind(term, ~f=term =>
@@ -880,6 +882,7 @@ let typ_mark_string =
      label's own node. */
   | InvalidLabel(_)
   | DuplicateLabel(_)
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -982,6 +985,7 @@ let sig_mark_string: Mark.t => string =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | DynamicError(_)
   | ExpectedSignatureName
   | ExpectedTheoremName
   | DuplicateLabel(_)
@@ -999,6 +1003,7 @@ let tpat_mark_string: Mark.t => string =
       "%s(...) declares a parameterized type, which is only allowed as the name in a type alias",
       name,
     )
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)

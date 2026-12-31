@@ -48,7 +48,7 @@ module Model: {
     (DerivationExercise.pos, t) => option(DrvGrading.VerifiedTree.info);
   let get_problem_editors:
     (~scratch_mode: bool, t) =>
-    list((option(string), list(CodeEditable.Model.t)));
+    list((option(string), list(CellEditor.Model.t)));
 };
 let verified_tree:
   (

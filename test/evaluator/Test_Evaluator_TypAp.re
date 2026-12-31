@@ -164,9 +164,9 @@ let tests = (
       switch (parse_and_evaluate(src).term, expected) {
       | (Atom(Bool(actual)), Some(value)) =>
         check(bool, src, value, actual)
-      | (BinOp(_), None) => ()
-      /* A case expects its boolean or, for incomparable values, a stuck
-         `BinOp`, so any other result is wrong. */
+      | (DynamicErrorHole({ term: BinOp(_), _ }, Incomparable), None) => ()
+      /* A case expects its boolean or, for incomparable values, an error
+         around the `BinOp`, so any other result is wrong. */
       | _ => fail("Unexpected equality result for " ++ src)
       }
     )

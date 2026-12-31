@@ -179,7 +179,7 @@ let string_of_float = (f: float): string =>
    or NaN it would raise instead of reporting a failed conversion. */
 let bigint_of_float = f =>
   Float.is_finite(f)
-    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.IntegerTooBig);
+    ? Ok(Bigint.of_float(f)) : Error(InvalidOperationError.NonFiniteFloat);
 
 let sint_of_bigint = n =>
   switch (Bigint.to_int(n)) {
@@ -238,7 +238,7 @@ let convert =
   | (Float, SInt) => Result.bind(bigint_of_float(v), ~f=sint_of_bigint)
   | (Float, Int) => bigint_of_float(v)
   | (Float, Nat) =>
-    Float.(v < 0.0)
+    Float.is_finite(v) && Float.(v < 0.0)
       ? Error(InvalidOperationError.NegativeNat) : bigint_of_float(v)
   | (Float, Bool) => Ok(!Float.equal(v, 0.0))
   | (Float, String) => Ok(string_of_float(v))
@@ -275,7 +275,7 @@ let convert =
   | (String, Bool) =>
     switch (bool_of_string_opt(v)) {
     | Some(b) => Ok(b)
-    | None => Error(InvalidOperationError.InvalidOfString)
+    | None => Error(InvalidOperationError.InvalidBoolOfString)
     }
   };
 };

@@ -816,11 +816,40 @@ and gen_stuck = (t: ty, st): string => {
        draws the name on its own. */
     | Int =>
       pick(
-        ["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}, "(^slider)"],
+        [
+          "(^slider)",
+          "(1 / 0)",
+          "(2 ** (-1))",
+          "int_mod(1, 0)",
+          "head([])",
+          "nth([1], 5)",
+          "find([1], fun x -> false)",
+          "assoc([(1,2)], 0)",
+          "int_of_float(nan)",
+          {|int_of_string("a")|},
+        ],
         st,
       )
-    | String => pick(["(^emotion)", "(^js)"], st)
-    | Bool => "(forall x -> true)"
+    | String =>
+      pick(
+        [
+          "(^emotion)",
+          "(^js)",
+          {|string_sub("a", 1, 1)|},
+          {|string_replace("[", "", "")|},
+        ],
+        st,
+      )
+    | Float => {|float_of_string("a")|}
+    | Bool =>
+      pick(
+        [
+          "(forall x -> true)",
+          {|bool_of_string("a")|},
+          {|((1 : ?) == ("a" : ?))|},
+        ],
+        st,
+      )
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
     };

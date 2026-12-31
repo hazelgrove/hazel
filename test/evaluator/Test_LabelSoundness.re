@@ -676,7 +676,8 @@ let ascription = ((program, tuple): (string, string)): verdict => {
    the other fills of this very program, including any change of value. */
 let known_filling_fault = (src, filled: Exp.t) =>
   switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
+  | BinOp(Poly(Equals), _, _)
+  | DynamicErrorHole({ term: BinOp(Poly(Equals), _, _), _ }, _) =>
     String.is_substring(src, ~substring="type O(t)")
     && String.is_substring(src, ~substring="y == ")
   /* Only the equality on constructor payloads can be excused here. */

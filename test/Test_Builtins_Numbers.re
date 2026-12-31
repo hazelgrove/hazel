@@ -2,11 +2,12 @@ open Language;
 open Test_Evaluator_Prelude;
 open IdTagged.FreshGrammar.Exp;
 
-/* Run actual applications, including the partial ones which must stop intact. */
+/* Run actual applications, including the partial ones which must report their errors. */
 let call = (name, arg) => ap(Forward, builtin_fun(name), arg);
 let expect = (name, arg, value) =>
   evaluation_test(name, value, call(name, arg));
-let stopped = (name, arg) => expect(name, arg, call(name, arg));
+let stopped = (name, arg, err) =>
+  expect(name, arg, dynamic_error_hole(call(name, arg), err));
 
 let integers = {
   let signed = QCheck.gen(Test_Atom.short_digits);
@@ -56,7 +57,7 @@ let magnitudes = (x, y) => {
 /* Only nonnegative integers convert to Nat, including zero. */
 let natural = n =>
   if (Bigint.(n < zero)) {
-    stopped("nat_of_int", big_int(n));
+    stopped("nat_of_int", big_int(n), NegativeNat);
   } else {
     expect("nat_of_int", big_int(n), nat(n));
   };
@@ -94,7 +95,11 @@ let small_integer = f => {
       )) {
     expect("sint_of_float", float(f), sint(int_of_float(truncated)));
   } else {
-    stopped("sint_of_float", float(f));
+    stopped(
+      "sint_of_float",
+      float(f),
+      Float.is_finite(f) ? IntegerTooBig : NonFiniteFloat,
+    );
   };
   true;
 };
@@ -102,13 +107,13 @@ let small_integer = f => {
 /* A sign or base prefix without digits does not denote zero. */
 let needs_digits = ((sign, prefix)) => {
   let arg = string(sign ++ prefix);
-  stopped("int_of_string", arg);
-  stopped("nat_of_string", arg);
+  stopped("int_of_string", arg, InvalidOfString);
+  stopped("nat_of_string", arg, InvalidOfString);
   let one = string(sign ++ prefix ++ "1");
   let negative = String.equal(sign, "-");
   expect("int_of_string", one, int(negative ? (-1) : 1));
   if (negative) {
-    stopped("nat_of_string", one);
+    stopped("nat_of_string", one, NegativeNat);
   } else {
     expect("nat_of_string", one, nat(Bigint.one));
   };
@@ -139,7 +144,7 @@ let numeric_conversions = n => {
         }
       );
       if (n < 0) {
-        stopped("nat_of_" ++ src, arg);
+        stopped("nat_of_" ++ src, arg, NegativeNat);
       };
       expect("bool_of_" ++ src, arg, bool(n != 0));
       let text = String.equal(src, "float") ? digits ++ ".0" : digits;
@@ -148,7 +153,7 @@ let numeric_conversions = n => {
     },
   );
   if (n < 0) {
-    stopped("nat_of_string", string(digits));
+    stopped("nat_of_string", string(digits), NegativeNat);
   };
 };
 
@@ -176,7 +181,7 @@ let conversions =
   );
 
 /* Small integer operators agree with exact arithmetic. Named division and
-   power outside their domains leave the call in place. */
+   power outside their domains mark the failed call. */
 let arithmetic = (kind, make, x, y) => {
   let args = tuple([make(x), make(y)]);
   let name = op => kind ++ "_" ++ op;
@@ -187,7 +192,7 @@ let arithmetic = (kind, make, x, y) => {
     gives("minus", x - y);
   };
   if (y == 0) {
-    stopped(name("divide"), args);
+    stopped(name("divide"), args, DivideByZero);
     let op = name("mod");
     expect(
       op,
@@ -202,7 +207,7 @@ let arithmetic = (kind, make, x, y) => {
     };
   };
   if (y < 0) {
-    stopped(name("power"), args);
+    stopped(name("power"), args, NegativeExponent);
   } else {
     gives("power", List.fold(List.init(y, ~f=_ => x), ~init=1, ~f=( * )));
   };

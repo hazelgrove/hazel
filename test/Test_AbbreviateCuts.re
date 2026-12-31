@@ -886,13 +886,20 @@ let laws =
 
 /* The laws take the text of these from Abbreviate itself. */
 let names_test =
-  Alcotest.test_case("a function and an error show their names", `Quick, () =>
+  Alcotest.test_case(
+    "a function shows its name, an error its operation", `Quick, () =>
     List.iter(
       [
         (identity(Some("f")), "<f>"),
         (identity(None), "<function>"),
         (E.builtin_fun("string_of_int"), "<string_of_int>"),
-        (E.dynamic_error_hole(E.int(1), DivideByZero), "<DivideByZero>"),
+        (
+          E.dynamic_error_hole(
+            E.bin_op(Int(Divide), E.int(1), E.int(0)),
+            DivideByZero,
+          ),
+          "1 / 0",
+        ),
       ],
       ~f=((value, text)) =>
       Alcotest.check(Alcotest.string, text, text, displayed(40, value))

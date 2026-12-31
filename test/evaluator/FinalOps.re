@@ -10,8 +10,7 @@ let oversized_power = (base, exponent) => {
   Bigint.(lower * exponent >= of_int(1073741824));
 };
 
-/* Division and power have two spellings. With an operator there must be an
-   error hole. With a named function the call itself is indeterminate. */
+/* Division and power have two spellings, an operator and a function. */
 let arithmetic =
     (op: Operators.op_bin, x: Atom.t, y: Atom.t)
     : option(InvalidOperationError.t) =>
@@ -55,34 +54,28 @@ let bad_pattern = src => {
   rejected("u") && rejected("");
 };
 
-let outside_domain = (name, arg: Exp.t) =>
+/* Why a call to this builtin has no result, if it has none. */
+let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
+  let error = (undefined, err) =>
+    Option.some_if(undefined, err: InvalidOperationError.t);
   switch (name, arg.term) {
-  | ("from_lvs", ListLit((pairs, _))) =>
-    /* The declared input type checks each pair. It cannot say that the
-       strings in different pairs must be distinct. */
-    let field = (pair: Exp.t) =>
-      switch (pair.term) {
-      | Tuple(fields) => TupleEntry.find("label", fields)
-      /* A non-pair fails the input type check. */
-      | _ => None
-      };
-    let labels =
-      List.filter_map(pairs, ~f=pair =>
-        switch (field(pair)) {
-        | Some({ term: Atom(String(s)), _ }) => Some(s)
-        /* Only a known string witnesses a repeated name. */
-        | _ => None
-        }
-      );
-    List.contains_dup(labels, ~compare=String.compare);
+  | ("head" | "tail", ListLit(([], _))) => Some(EmptyList)
+  | ("nth", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
+    Some(ListIndexOutOfBounds)
+  | ("find", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
+    Some(NoMatchingElement)
+  | ("assoc", Tuple([Unlabeled({ term: ListLit(([], _)), _ }), _])) =>
+    Some(MissingKey)
   | ("string_unescaped", Atom(String(s))) =>
     /* The whole input must be readable as the contents of a string. */
-    Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ()))
+    error(
+      Option.is_none(Scanf.sscanf_opt("\"" ++ s ++ "\"", "%S%!", _ => ())),
+      InvalidEscape,
+    )
   | (
       "string_match" | "string_replace",
       Tuple([Unlabeled({ term: Atom(String(re)), _ }), ..._]),
-    ) =>
-    bad_pattern(re)
+    )
   | (
       "string_search",
       Tuple([
@@ -91,37 +84,59 @@ let outside_domain = (name, arg: Exp.t) =>
         Unlabeled({ term: Atom(Int(_)), _ }),
       ]),
     ) =>
-    bad_pattern(re)
+    error(bad_pattern(re), InvalidPattern)
+  | (
+      "string_sub",
+      Tuple([
+        Unlabeled({ term: Atom(String(s)), _ }),
+        Unlabeled({ term: Atom(Int(start)), _ }),
+        Unlabeled({ term: Atom(Int(len)), _ }),
+      ]),
+    ) =>
+    let size = Bigint.of_int(Util.HazelString.length(s));
+    error(
+      Bigint.(start < zero || len < zero || start + len > size),
+      IndexOutOfBounds,
+    );
   | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
-    | None => true
+    | None => Some(InvalidOfString)
     | Some(n) =>
       /* Zarith accepts bare signs and prefixes as zero. The machine
          parser can check these short spellings without overflow. */
       let sign = c => Char.equal(c, '+') || Char.equal(c, '-');
-      String.exists(String.drop_prefix(s, 1), ~f=sign)
-      || String.length(s) <= 3
-      && Option.is_none(int_of_string_opt(s))
-      || String.equal(name, "nat_of_string")
-      && Bigint.(n < zero);
+      if (String.exists(String.drop_prefix(s, 1), ~f=sign)
+          || String.length(s) <= 3
+          && Option.is_none(int_of_string_opt(s))) {
+        Some(InvalidOfString);
+      } else {
+        error(
+          String.equal(name, "nat_of_string") && Bigint.(n < zero),
+          NegativeNat,
+        );
+      };
     }
   | ("sint_of_string", Atom(String(s))) =>
-    Option.is_none(int_of_string_opt(s))
+    error(Option.is_none(int_of_string_opt(s)), InvalidOfString)
   | ("bool_of_string", Atom(String(s))) =>
-    Option.is_none(bool_of_string_opt(s))
+    error(Option.is_none(bool_of_string_opt(s)), InvalidBoolOfString)
   | ("float_of_string", Atom(String(s))) =>
-    Option.is_none(float_of_string_opt(s))
-  | ("nat_of_int", Atom(Int(n))) => Bigint.(n < zero)
-  | ("nat_of_sint", Atom(SInt(n))) => n < 0
+    error(Option.is_none(float_of_string_opt(s)), InvalidOfString)
+  | ("nat_of_int", Atom(Int(n))) => error(Bigint.(n < zero), NegativeNat)
+  | ("nat_of_sint", Atom(SInt(n))) => error(n < 0, NegativeNat)
+  | ("int_of_float" | "sint_of_float" | "nat_of_float", Atom(Float(n)))
+      when !Float.is_finite(n) =>
+    Some(NonFiniteFloat)
+  | ("nat_of_float", Atom(Float(n))) => error(Float.(n < 0.), NegativeNat)
   | ("sint_of_float", Atom(Float(n))) =>
     let z = Stdlib.Float.trunc(n);
-    !Float.is_finite(z)
-    || Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value));
-  | ("int_of_float", Atom(Float(n))) => !Float.is_finite(n)
-  | ("nat_of_float", Atom(Float(n))) =>
-    !Float.is_finite(n) || Float.(n < 0.)
+    error(
+      Float.(z < of_int(Int.min_value) || z > of_int(Int.max_value)),
+      IntegerTooBig,
+    );
   | ("sint_of_int", Atom(Int(n)))
-  | ("sint_of_nat", Atom(Nat(n))) => Option.is_none(Bigint.to_int(n))
+  | ("sint_of_nat", Atom(Nat(n))) =>
+    error(Option.is_none(Bigint.to_int(n)), IntegerTooBig)
   | (
       _,
       Tuple([
@@ -129,70 +144,26 @@ let outside_domain = (name, arg: Exp.t) =>
         Unlabeled({ term: Atom(y), _ }),
       ]),
     ) =>
-    let undefined = op => Option.is_some(arithmetic(op, x, y));
-    switch (name) {
-    | "int_divide" => undefined(Int(Divide))
-    | "sint_divide" => undefined(SInt(Divide))
-    | "nat_divide" => undefined(Nat(Divide))
-    | "int_power" => undefined(Int(Power))
-    | "nat_power" => undefined(Nat(Power))
-    | "sint_power" => undefined(SInt(Power))
-    /* Other binary calls have no such domain restriction. */
-    | _ => false
-    };
-  /* An argument of the wrong shape is an unboxing failure instead. */
-  | _ => false
-  };
-
-/* The call and its arguments must explain this particular error. */
-let domain_error = (op: Exp.t, err: InvalidOperationError.t) =>
-  switch (op.term, err) {
-  | (BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }), _) =>
-    Option.exists(arithmetic(op, x, y), ~f=InvalidOperationError.equal(err))
-  | (
-      Ap(
-        _,
-        { term: BuiltinFun(name), _ },
-        {
-          term:
-            Tuple([
-              Unlabeled({ term: Atom(x), _ }),
-              Unlabeled({ term: Atom(y), _ }),
-            ]),
-          _,
-        },
-      ),
-      DivideByZero,
-    ) =>
     switch (name, x, y) {
     | ("int_mod", Int(_), Int(n))
-    | ("nat_mod", Nat(_), Nat(n)) => Bigint.equal(n, Bigint.zero)
-    | ("sint_mod", SInt(_), SInt(0)) => true
-    | ("float_mod", Float(_), Float(n)) => Float.equal(n, 0.)
-    /* Only modulus by zero makes such a hole around a call. */
-    | _ => false
+    | ("nat_mod", Nat(_), Nat(n)) =>
+      error(Bigint.equal(n, Bigint.zero), DivideByZero)
+    | ("sint_mod", SInt(_), SInt(n)) => error(n == 0, DivideByZero)
+    | ("float_mod", Float(_), Float(n)) =>
+      error(Float.equal(n, 0.), DivideByZero)
+    | ("int_divide", _, _) => arithmetic(Int(Divide), x, y)
+    | ("sint_divide", _, _) => arithmetic(SInt(Divide), x, y)
+    | ("nat_divide", _, _) => arithmetic(Nat(Divide), x, y)
+    | ("int_power", _, _) => arithmetic(Int(Power), x, y)
+    | ("nat_power", _, _) => arithmetic(Nat(Power), x, y)
+    | ("sint_power", _, _) => arithmetic(SInt(Power), x, y)
+    /* Other binary calls have no such domain restriction. */
+    | _ => None
     }
-  | (
-      Ap(
-        _,
-        { term: BuiltinFun("string_sub"), _ },
-        {
-          term:
-            Tuple([
-              Unlabeled({ term: Atom(String(s)), _ }),
-              Unlabeled({ term: Atom(Int(start)), _ }),
-              Unlabeled({ term: Atom(Int(len)), _ }),
-            ]),
-          _,
-        },
-      ),
-      IndexOutOfBounds,
-    ) =>
-    let size = Bigint.of_int(Util.HazelString.length(s));
-    Bigint.(start < zero || len < zero || start + len > size);
-  /* No other primitive creates a dynamic error hole. */
-  | _ => false
+  /* An argument of the wrong shape is an unboxing failure instead. */
+  | _ => None
   };
+};
 
 /* The type of the observable data used by equality. An empty list says
    nothing about its elements. Collect the evidence across *both* lists,
@@ -361,10 +332,34 @@ let comparable = (a, b) =>
   && signatures_agree(a, b)
   && observable(a, b);
 
+/* Whether data has a constructor whose type has a hole for a label. What is in
+   a function does not matter: it is no data for equality. */
+let rec open_label = (v: Exp.t) => {
+  let hole =
+    Typ.somewhere(
+      fun
+      | { term: Prod(es), _ } => List.exists(es, ~f=TupleEntry.label_unknown)
+      /* Labels are in tuple types only. */
+      | _ => false,
+    );
+  switch (v.term) {
+  | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
+  | Constructor(_, Some(Some(t))) => hole(t)
+  | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
+    hole(t) || open_label(payload)
+  | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
+  | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
+  /* Other data has no constructor in it. */
+  | _ => false
+  };
+};
+
 type demand =
   | Ready
   | Wrong_shape
-  | Undefined;
+  /* The type has no such operator, as Nat has no minus. */
+  | No_operator
+  | Open_label;
 
 let atom = (cls: Atom.cls, v: Exp.t) =>
   switch (v.term) {
@@ -380,7 +375,7 @@ let unary = (op: Operators.op_un, v) => {
   | SInt(_) => needs(SInt)
   | Float(_) => needs(Float)
   | Bool(_) => needs(Bool)
-  | Nat(Minus) => Undefined
+  | Nat(Minus) => No_operator
   };
 };
 
@@ -392,9 +387,13 @@ let binary = (op: Operators.op_bin, a, b) => {
   | Float(_) => needs(Float)
   | Bool(_) => needs(Bool)
   | String(_) => needs(String)
-  | Nat(Minus) => Undefined
+  | Nat(Minus) => No_operator
   | Nat(_) => needs(Nat)
-  | Poly(_) => comparable(a, b) ? Ready : Undefined
+  /* If the two cannot be compared it steps to an error hole, unless a label
+     in a type of theirs is open, which could still settle it. */
+  | Poly(_) =>
+    comparable(a, b) || !(open_label(a) || open_label(b))
+      ? Ready : Open_label
   };
 };
 
@@ -502,7 +501,34 @@ let tuple_input = (kind: Ctx.custom_statics, v: Exp.t) =>
   | _ => false
   };
 
+/* Repeated field names cannot be unboxed into a tuple. This is a failed
+   input demand, unlike an operation that produces an error hole. */
+let repeated_fields = (name, arg: Exp.t) =>
+  switch (name, arg.term) {
+  | ("from_lvs", ListLit((pairs, _))) =>
+    /* The declared input type checks each pair. It cannot say that the
+       strings in different pairs must be distinct. */
+    let field = (pair: Exp.t) =>
+      switch (pair.term) {
+      | Tuple(fields) => TupleEntry.find("label", fields)
+      /* A non-pair fails the input type check. */
+      | _ => None
+      };
+    let labels =
+      List.filter_map(pairs, ~f=pair =>
+        switch (field(pair)) {
+        | Some({ term: Atom(String(s)), _ }) => Some(s)
+        /* Only a known string witnesses a repeated name. */
+        | _ => None
+        }
+      );
+    List.contains_dup(labels, ~compare=String.compare);
+  | _ => false
+  };
+
 let builtin = (name, arg) =>
+  !repeated_fields(name, arg)
+  &&
   switch (Ctx.lookup_var(Builtins.ctx_init(None), name)) {
   | Some({ custom_statics: Some(kind), _ }) => tuple_input(kind, arg)
   | Some({ typ, _ }) =>
@@ -513,3 +539,18 @@ let builtin = (name, arg) =>
     }
   | None => true
   };
+
+/* The operation and its operands must explain this particular error. */
+let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
+  let explained =
+    switch (op.term) {
+    | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
+      arithmetic(op, x, y)
+    /* It needs all its arguments before it can fail on one of them. */
+    | Ap(_, { term: BuiltinFun(name), _ }, arg) when builtin(name, arg) =>
+      outside_domain(name, arg)
+    /* Nothing else is an operation on data. */
+    | _ => None
+    };
+  Option.exists(explained, ~f=InvalidOperationError.equal(err));
+};

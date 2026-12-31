@@ -10,10 +10,13 @@ open Language;
 let max_column_length = 12;
 
 let value_view = (utility: utility, view_seg, exp) => {
-  let (seg, _length) =
-    ProbeUtil.abbreviated_seg_of(utility, max_column_length, exp);
+  let (seg, _length, classes) =
+    ProbeUtil.marked_seg_of(utility, max_column_length, exp);
 
-  Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
+  Node.div(
+    ~attrs=[Attr.classes(["value"])],
+    [view_seg(~classes, Sort.Exp, seg)],
+  );
 };
 
 /* --- Heading Rendering --- */
@@ -34,7 +37,7 @@ let heading_view =
     (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
   Node.span(
     ~attrs=[Attr.classes(["column-label"])],
-    [view_seg(Sort.Label, heading_seg(utility, name))],
+    [view_seg(~classes=_ => [], Sort.Label, heading_seg(utility, name))],
   );
 
 /* A column is numeric when every cell is printed as a number: a literal,

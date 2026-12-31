@@ -199,7 +199,8 @@ let render =
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
-      ~view_seg as _: (Sort.t, Segment.t) => Node.t,
+      ~view_seg as
+        _: (~classes: Id.t => list(string), Sort.t, Segment.t) => Node.t,
       ~model: m,
       ~local: a => Ui_effect.t(unit),
       ~parent: external_action => Ui_effect.t(unit),

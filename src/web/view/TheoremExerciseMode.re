@@ -112,10 +112,10 @@ module Model = {
      cells are always rendered (Prelude read-only, Theorem prove-only) and
      all are jumpable, so all are listed. */
   let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
+      (model: t): list((option(string), list(CellEditor.Model.t))) => [
+    (Some("Prelude"), [model.cells.prelude]),
+    (Some("Lemmas"), [model.cells.lemmas]),
+    (Some("Theorem"), [model.cells.theorem]),
   ];
 
   /* That the lemmas change what the goal means */
@@ -231,6 +231,18 @@ module Update = {
           MainEditor(action),
           model.cells.prelude,
         );
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
+    /* Its result and samples come from the worker for a student too. */
+    | Prelude(ResultAction(result_action) as action)
+        when EvalResult.Update.applies_to_read_only(result_action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
       {
         ...model,
         cells: {

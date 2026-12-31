@@ -169,13 +169,13 @@ module Update = {
      RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
-      (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
+      (model: Model.t): list((option(string), list(CellEditor.Model.t))) => {
     let scratchpad_editors =
         (m: ScratchMode.Model.t)
-        : list((option(string), list(CodeEditable.Model.t))) => {
+        : list((option(string), list(CellEditor.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({ editor, _ }) => [(None, [editor.editor])]
+      | Code({ editor: cell, _ }) => [(None, [cell])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -188,16 +188,14 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
         m,
       )
-    | Config(m) => [
-        (None, [(List.nth_exn(m.configs, m.current) |> snd).editor]),
-      ]
+    | Config(m) => [(None, [List.nth_exn(m.configs, m.current) |> snd])]
     };
   };
 

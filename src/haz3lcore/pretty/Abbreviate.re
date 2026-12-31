@@ -168,8 +168,44 @@ type cleanup =
   | HideImplicit;
 let cleanup_for = show => show ? ShowImplicit : HideImplicit;
 
-/* Values have no source syntax for closures and errors. Keep their usual
-   probe names. Projectors and casts don't appear in samples. */
+/* The value in a failed operation can be elsewhere in the sample too, where
+   nothing is wrong with it: in the operation it gets ids of its own. */
+let own_error_ids = (e: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | DynamicErrorHole(operation, error) =>
+      let operation = Exp.replace_all_ids(operation);
+      let operation =
+        switch (operation.term) {
+        /* A call is written with the builtin's name, not as a function value. */
+        | Ap(way, { term: BuiltinFun(name), _ } as fn, arg) => {
+            ...operation,
+            term: (
+              Ap(
+                way,
+                {
+                  ...fn,
+                  term: Var(name),
+                },
+                arg,
+              ): Exp.term
+            ),
+          }
+        /* An operator has no name to print. */
+        | _ => operation
+        };
+      {
+        ...e,
+        term: DynamicErrorHole(operation, error),
+      };
+    /* Nothing else is such an operation. */
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, e);
+};
+
+/* Values have no source syntax for closures. Keep their usual probe names. An
+   error stays around its operation, so that a view can mark that. Projectors and casts don't appear in samples. */
 let rec value = (cleanup, e: Exp.t): Exp.t =>
   switch (cleanup) {
   | Syntax => e
@@ -186,8 +222,7 @@ and visible = (cleanup, e: Exp.t): Exp.t =>
   | Fun(_, _, _, name) =>
     Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
   | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
-  | DynamicErrorHole(_, error) =>
-    Exp.fresh(Invalid("<" ++ InvalidOperationError.show(error) ++ ">"))
+  | DynamicErrorHole(_) => own_error_ids(e)
   | DrvQuote(_) => Exp.fresh(Var("<drv term>"))
   /* These types are evaluation metadata. They can be much larger than the
      value, and are never printed. */
@@ -645,6 +680,19 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
       Some((text, (width => var(shorten_number(~width, text)))));
     };
   switch (node) {
+  /* An operation without a result shows whole, or else what went wrong. */
+  | Exp({ term: DynamicErrorHole(operation, error), _ }) =>
+    let words =
+      switch (operation.term) {
+      | Invalid(cut) => cut
+      /* What fails is an operation, no such token of ours. */
+      | _ => InvalidOperationError.short_msg(error)
+      };
+    let cut = (w): Any.t => {
+      let words = columns(words) <= w ? words : prefix(w, words);
+      Exp(Exp.fresh(DynamicErrorHole(Exp.fresh(Invalid(words)), error)));
+    };
+    Some((words, cut));
   | Exp({ term: Atom(a), _ }) =>
     atom(exp, a => Exp(Exp.fresh(Atom(a))), a)
   | Pat({ term: Atom(a), _ }) =>
