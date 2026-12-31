@@ -531,13 +531,18 @@ module Update = {
           : model.globals;
       /* Keep a compatible selection. The final clamp below still checks
          the path inside a derivation after the edit. */
+      let switched =
+        !
+          EditorMode.equal(
+            Editors.Model.mode_of(model.editors),
+            Editors.Model.mode_of(editors),
+          );
+      let keep = Editors.Selection.fits(~switched, model.selection, editors);
+      if (switched || !keep) {
+        Haz3lcore.FocusEffect.schedule_cell();
+      };
       let selection =
-        if (Editors.Selection.fits(model.selection, editors)) {
-          model.selection;
-        } else {
-          Haz3lcore.FocusEffect.schedule_cell();
-          Editors.Selection.default_selection(editors);
-        };
+        keep ? model.selection : Editors.Selection.default_selection(editors);
       {
         ...model,
         editors,

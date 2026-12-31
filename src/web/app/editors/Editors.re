@@ -519,14 +519,15 @@ module Selection = {
      and to the kind of exercise or scratchpad shown (a code cell selection
      reaches no editor on a derivation one). Page.Update replaces a
      selection that doesn't fit with default_selection. */
-  let fits = (selection: t, editors: Model.t): bool =>
+  let fits = (~switched=false, selection: t, editors: Model.t): bool =>
     switch (resolve(selection, editors)) {
     | Scratch(s, m) => ScratchMode.Selection.fits(s, m)
     | Exercises(s, m) => ExercisesMode.Selection.fits(s, m)
     /* every tutorial and config slide has the same cells */
     | Tutorial(_)
-    | Configuration(_)
-    | Assistant => true
+    | Configuration(_) => true
+    /* Sidebar focus survives its own updates, but leaves with the mode. */
+    | Assistant => !switched
     | OtherMode => false
     };
 

@@ -437,6 +437,24 @@ let reload_selects_config_editor = () => {
 
 module D = Test_DerivationSelection;
 
+module Focus = Haz3lcore.FocusEffect;
+
+let with_page = f => {
+  let prior = Focus.scheduled^;
+  Fun.protect(
+    ~finally=() => Focus.scheduled := prior,
+    () => D.with_clean_store(f),
+  );
+};
+
+let check_focus = () =>
+  check(
+    bool,
+    "cell focus scheduled",
+    true,
+    Poly.equal(Focus.scheduled^, Some(Focus.Cell)),
+  );
+
 let scratch_page = () =>
   OneLessonPage.first()
   |> D.page_update(Editors(SwitchMode(Scratch)))
@@ -446,8 +464,10 @@ let apply = (action, page) => D.page_update(Editors(action), page);
 
 /* Switching into Configuration mode replaces the old mode's selection. */
 let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
-  D.with_clean_store(() => {
-    let page = apply(action, scratch_page());
+  with_page(() => {
+    let page = D.page_update(MakeActive(Assistant), scratch_page());
+    Focus.scheduled := None;
+    let page = apply(action, page);
     check(
       bool,
       "in Configuration mode",
@@ -466,6 +486,7 @@ let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
       true,
       selects_an_editor(page.selection, page.editors),
     );
+    check_focus();
   });
 
 /* ── The selection follows mode, scratchpad and exercise switches ───── */
@@ -474,7 +495,9 @@ let switch_selects_config_editor = (action: Web.Editors.Update.t, ()) =>
    their selection type, so a switch between them keeps what was clicked. */
 let fitting_selection_is_kept = () => {
   let page = scratch_page();
+  Focus.scheduled := None;
   let next = apply(SwitchMode(Documentation), page);
+  check_focus();
   check(
     bool,
     "scratch cell fits documentation",
@@ -602,21 +625,21 @@ let tests = [
     "Editors.selection",
     [
       test_case("Exercises code to derivation", `Quick, () =>
-        D.with_clean_store(exercise_kind_switch)
+        with_page(exercise_kind_switch)
       ),
       test_case(
         "a fitting selection is kept (Scratch -> Documentation)", `Quick, () =>
-        D.with_clean_store(fitting_selection_is_kept)
+        with_page(fitting_selection_is_kept)
       ),
       test_case("Exercises -> Scratch selects the scratch editor", `Quick, () =>
-        D.with_clean_store(exercises_to_scratch_selects_editor)
+        with_page(exercises_to_scratch_selects_editor)
       ),
       test_case("Exercises starts on a cell students can edit", `Quick, () =>
-        D.with_clean_store(exercises_selects_editable_cell)
+        with_page(exercises_selects_editable_cell)
       ),
       test_case(
         "a new derivation scratchpad selects a derivation cell", `Quick, () =>
-        D.with_clean_store(derivation_pad_selects_editor)
+        with_page(derivation_pad_selects_editor)
       ),
     ],
   ),
