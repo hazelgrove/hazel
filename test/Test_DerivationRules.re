@@ -608,6 +608,20 @@ let test_annotation_rules = () => {
 };
 
 let test_let_ann = () => {
+  let step = name =>
+    RuleVerify.verify(
+      RuleSpec.of_spec(T_LetAnn),
+      (
+        parse_jdmt(~holes=true, "[a : ] |- (let x : Num = 1 in x) : Num"),
+        [
+          jdmt("[a : Num] |- 1 : Num"),
+          jdmt("[(" ++ name ++ " : Num), (x : Num)] |- x : Num"),
+        ],
+      ),
+    )
+    |> grade;
+  check(bool, "the definition fixes the blank", true, step("a") == `Partial);
+  check(bool, "the body must keep a", true, step("b") == `Wrong);
   let num = "(let x : Num = 1 in x)";
   wrong(
     T_LetAnn,

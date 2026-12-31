@@ -530,8 +530,9 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       (String.Map.empty, []),
     );
   let (m, n) = (List.length(prems), List.length(prems_syntax));
-  /* If the premise count doesn't match, or we already found match errors,
-     skip the side-condition tests — they'd only produce noisy failures. */
+  /* A blank can disagree with a complete match that still determines
+     every input of a side condition. Check those conditions before
+     awarding partial credit. */
   let res = res @ (m != n ? [Mismatch(m, n)] : []);
 
   let go_tests: (map, list(failure), list(test)) => list(failure) =
@@ -542,8 +543,24 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       | Some(failure) => [failure, ...res]
       }
     );
-  List.is_empty(res) && !List.is_empty(tests)
-    ? go_tests(Map.map(matches, ~f=List.hd_exn), res, tests) : res;
+  if (List.is_empty(tests) || m != n) {
+    res;
+  } else {
+    let map = Map.map(matches, ~f=List.hd_exn);
+    let determined = test =>
+      List.for_all(RuleFormula.get_symbols(test), ~f=s =>
+        Option.exists(Map.find(map, s), ~f=((_, syntax)) =>
+          !DrvTerm.Any.contains_hole(syntax)
+        )
+      );
+    if (List.is_empty(res)) {
+      go_tests(map, res, tests);
+    } else if (Option.is_some(all_partial_correct(res))) {
+      res @ go_tests(map, [], List.filter(tests, ~f=determined));
+    } else {
+      res;
+    };
+  };
 };
 
 /* Debug helper: print every rule's spec (premises, conclusion, test count)
