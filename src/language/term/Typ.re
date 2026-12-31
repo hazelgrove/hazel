@@ -2386,8 +2386,8 @@ let at_this = (this: t, path: t): t =>
   | Path(This) => this
   | _ => path
   };
-let resolved = (~this: t) =>
-  Known.map_members(~f=TypWalk.map_roots(at_this(this)));
+let resolved = (~this: t, k) =>
+  Known.map_members(~f=TypWalk.map_roots(at_this(this)), k);
 
 /* The places of a name that are other modules, itself first if it is one, each with
    that one's path. What is in a module that is at two of them is at the first. */
@@ -5821,14 +5821,18 @@ let leave_scope =
   and in_an_entry = ty =>
     leave(~keep=_ => false, ~bound=[], ~inner, in_entries, ty)
   and in_what_is_known = known =>
-    /* Most scopes that end leave all that is known as it is. */
-    List.exists(TypWalk.mentioned_vars_in_known(known), ~f=has_ended)
-      ? Known.map(known, ~made=known_in_entries, ~f=path =>
+    Known.map(
+      known,
+      ~through=
+        parts =>
+          List.exists(TypWalk.mentioned_vars_in_parts(parts), ~f=has_ended),
+      ~made=known_in_entries,
+      ~f=
+        path =>
           Some(
             changes(path) ? in_an_entry(canonical_path(inner, path)) : path,
-          )
-        )
-      : known;
+          ),
+    );
   {
     typ: leave(~keep, ~bound=[], ~inner, once()),
     known: in_what_is_known,

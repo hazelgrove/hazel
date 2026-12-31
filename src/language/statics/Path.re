@@ -10,6 +10,13 @@ let by_first_name = (ctx, path) =>
 /* What is known of the thing [this], as it is known of a thing without a name. */
 let relative = (~this: TyVar.t) =>
   Known.map_members(
+    ~through=
+      parts =>
+        List.mem(
+          TypWalk.mentioned_vars_in_parts(parts),
+          this,
+          ~equal=TyVar.equal,
+        ),
     ~f=
       TypWalk.map_roots(path =>
         switch (path.term) {
@@ -1163,29 +1170,39 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
    that a type has does not depend on what else the module has. [siblings]: the
    names of the members where [ty] is. */
 let of_members = (ctx, ~siblings, k: Known.t, ty) => {
-  let thing =
-    TypWalk.map_roots(path =>
-      switch (path.term) {
-      | Var(x) =>
-        switch (Ctx.TyVarMap.find(siblings, x)) {
-        | Some(Grammar.ValueRoot(label)) =>
-          Option.value(Known.member(k, label).at, ~default=path)
-        | Some(TypeRoot(_))
-        | None => path
-        }
-      | _ => path
-      }
-    );
-  let own =
-    List.filter_map(Known.first_places(k), ~f=((path, _)) =>
-      switch (path.term) {
-      | Path(Hidden({ name, _ })) => Some(name)
-      | _ => None
-      }
-    );
+  let thing = ty =>
+    List.exists(Typ.free_vars(ty), ~f=Ctx.TyVarMap.mem(siblings))
+      ? TypWalk.map_roots(
+          path =>
+            switch (path.term) {
+            | Var(x) =>
+              switch (Ctx.TyVarMap.find(siblings, x)) {
+              | Some(Grammar.ValueRoot(label)) =>
+                Option.value(Known.member(k, label).at, ~default=path)
+              | Some(TypeRoot(_))
+              | None => path
+              }
+            | _ => path
+            },
+          ty,
+        )
+      : ty;
   let closed = Typ.bind_paths(~siblings);
-  let (in_type, _, _) = naming(ctx, ~own, ~thing, ());
-  closed(in_type(part_in(ctx, closed(ty), k), ty));
+  /* Most types speak of nothing whose name has ended. All that is known of the
+     modules in this one is gone through only for those that do. */
+  if (List.is_empty(TypWalk.hidden_in(thing(ty)))) {
+    closed(ty);
+  } else {
+    let own =
+      List.filter_map(Known.first_places(k), ~f=((path, _)) =>
+        switch (path.term) {
+        | Path(Hidden({ name, _ })) => Some(name)
+        | _ => None
+        }
+      );
+    let (in_type, _, _) = naming(ctx, ~own, ~thing, ());
+    closed(in_type(part_in(ctx, closed(ty), k), ty));
+  };
 };
 
 type lost = {
