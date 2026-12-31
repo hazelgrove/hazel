@@ -49,6 +49,8 @@ if (typeof document === "undefined") {
 }
 // js_of_ocaml captures this one too. It never answers: a test reads what was
 // asked from WorkerClient.latest_request.
+// Like a pending worker, a file reader can be completed by the test.
+globalThis.FileReader ??= class FileReader { readAsText() {} };
 globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {

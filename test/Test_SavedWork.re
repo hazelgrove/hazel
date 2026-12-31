@@ -1284,7 +1284,14 @@ let pending_reply = () =>
       );
       scheduled := [];
     };
-    Page.Store.phase := Reading;
+    send(Globals(SetMetaDown(true)));
+    send(Globals(InitImportAll(Js_of_ocaml.Js.Unsafe.eval_string("{}"))));
+    check(
+      bool,
+      "inert page releases modifiers",
+      false,
+      page^.current.current.globals.live.meta_down,
+    );
     fire^();
     check_queue([]);
     reported("export file", () =>

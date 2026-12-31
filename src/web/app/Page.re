@@ -376,7 +376,14 @@ module Update = {
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
       );
-      model |> return_quiet;
+      /* Making the page inert removes its key and blur listeners. A
+         release while reading the file may never reach the page. */
+      model
+      |> Model.with_live({
+           ...model.globals.live,
+           meta_down: false,
+         })
+      |> return_quiet;
     | SetMetaDown(meta_down) =>
       model
       |> Model.with_live({
