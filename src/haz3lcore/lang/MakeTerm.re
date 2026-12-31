@@ -948,7 +948,10 @@ let drv_hole = tm =>
       set_lexeme(token);
       is_hole_label(token) ? EmptyHole : Invalid(token);
     }
-  | _ => Any.drv_hole(hole_kids(tm))
+  | Op(_)
+  | Pre(_)
+  | Post(_)
+  | Bin(_) => Any.drv_hole(hole_kids(tm))
   };
 
 /* The operator a hole among a signature's items is made of. Such a hole stays
