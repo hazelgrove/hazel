@@ -454,6 +454,7 @@ module Focus = {
     | Constructor(name, _)
     | BuiltinFun(name) => name
     | Fun(_) => {js|λ|js}
+    /* Any expression can be called. Without a syntax-specific display name, use its reference name or the generic call label. */
     | _ => Option.value(named_head(head), ~default="fn")
     };
   };
