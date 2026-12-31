@@ -5,6 +5,7 @@
 let view:
   (
     ~globals: Globals.t,
+    ~scoped: bool,
     ~refractors: Haz3lcore.Refractors.t,
     ~info_map: Language.Statics.Map.t,
     ~indicated_id: option(Uuidm.t)

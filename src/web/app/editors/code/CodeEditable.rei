@@ -8,7 +8,9 @@ module Update: {
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
   exception CantReset;
-  let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
+  let update:
+    (~scope: Haz3lcore.Perform.scope=?, ~settings: Settings.t, t, Model.t) =>
+    Updated.t(Model.t);
   /* A SetModel is an undo step only if undo would visibly restore
    * something. */
   let model_step:
@@ -146,7 +148,9 @@ module View: {
     | Paste
     | Action(Update.t)
     | Ignore;
+  let at_edge: (Util.Direction.t, Haz3lcore.Zipper.t) => bool;
   let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
+  let copy_selection: (~shown: bool, Haz3lcore.Zipper.t) => Ui_effect.t(unit);
   let view:
     (
       ~globals: Globals.t,
@@ -156,6 +160,7 @@ module View: {
       ~lines: bool,
       ~gutter: bool=?,
       ~cull: bool=?,
+      ~stack_key: Update.t => Ui_effect.t(unit)=?,
       ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,

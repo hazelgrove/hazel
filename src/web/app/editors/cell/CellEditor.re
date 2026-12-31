@@ -243,6 +243,7 @@ module View = {
         ~lines: bool,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
+        ~stack_key=?,
         /* opt out for cells that are as wide as their code, which then has
            nowhere to scroll */
         ~scroll_code=true,
@@ -301,6 +302,7 @@ module View = {
         ~lines,
         ~gutter=true,
         ~cull,
+        ~stack_key?,
         ~dynamics=EvalResult.Model.dynamics(model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
