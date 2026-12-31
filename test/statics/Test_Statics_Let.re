@@ -3,47 +3,36 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds =
-    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
-  Alcotest.test_case(
-    name,
-    speed,
-    () => {
-      let exp = program();
-      let t0 = Stdlib.Sys.time();
-      let s = statics_unchecked(exp);
-      let dt = Stdlib.Sys.time() -. t0;
-      Alcotest.check(
-        Alcotest.bool,
-        "no static errors",
-        well_typed,
-        List.is_empty(errors(s)),
-      );
-      Alcotest.check(
-        Alcotest.option(testable_typ),
-        "type",
-        Some(int()),
-        synthesized_type(s, exp),
-      );
-      Alcotest.check(
-        Alcotest.bool,
-        Printf.sprintf("took %.1f s", dt),
-        true,
-        Float.(dt < 10.),
-      );
-    },
+/* Doubling depth from 5 to 10 costs at most 4x for quadratic work,
+   but 32x if every let checks its definition twice. */
+let nested_lets = (~well_typed=true, ~speed=`Quick, what, program) =>
+  Alcotest.test_case("nested " ++ what, speed, () =>
+    WorkCount.check_growth(
+      ~n=5,
+      ~what="nodes",
+      depth => {
+        let exp = program(depth);
+        let (s, nodes) = WorkCount.nodes_built(() => statics_unchecked(exp));
+        Alcotest.check(
+          Alcotest.bool,
+          "no static errors",
+          well_typed,
+          List.is_empty(errors(s)),
+        );
+        Alcotest.check(
+          Alcotest.option(testable_typ),
+          "type",
+          Some(int()),
+          synthesized_type(s, exp),
+        );
+        nodes;
+      },
+    )
   );
 
-/* Twelve let-bound functions, each holding the next
-   (EditorWork.nested_functions, which the scaling check in bench/scaling
-   counts at several depths). Every let used to analyze its definition up to
-   four times, so this took 4^n passes, over 300 s. NAME names the i-th
-   function: helpers that all shadow one another (`go`) or a builtin
-   (`length`) are as fast. */
-let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
-  checks_in_seconds(
-    Printf.sprintf("twelve nested %s check in a few seconds", what), () =>
-    AtOnce.exp(EditorWork.nested_functions(~name, 12))
+let nested_functions = (~name=Printf.sprintf("f%d"), what) =>
+  nested_lets(what, depth =>
+    AtOnce.exp(EditorWork.nested_functions(~name, depth))
   );
 
 /* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
@@ -111,17 +100,8 @@ let nested = (~depth, level): Exp.t => {
   IdTagged.FreshGrammar.(Exp.let_(Pat.var("x"), Exp.int(1), body));
 };
 
-/* The same for functions that call themselves, which took 3^n passes: over
-   a minute. The most expensive ones are left to the full run. */
-let nested_recursive_lets_are_fast =
-    (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
-  checks_in_seconds(
-    ~well_typed?,
-    ~speed?,
-    Printf.sprintf("%d nested %s check in a few seconds", depth, what),
-    () =>
-    nested(~depth, level)
-  );
+let nested_recursive_lets = (~well_typed=?, ~speed=?, what, level) =>
+  nested_lets(~well_typed?, ~speed?, what, depth => nested(~depth, level));
 
 /* Programs of let-bound functions that call themselves, each other and the
    ones around them: annotated, unannotated and mutually recursive, some of
@@ -779,13 +759,13 @@ let tests = (
       {|let f = fun x -> x in let f = fun y -> y + 1 in f(2)|},
       Some(int()),
     ),
-    nested_lets_are_fast("let-bound functions"),
-    nested_lets_are_fast(~name=_ => "go", "helpers all named go"),
-    nested_lets_are_fast(
+    nested_functions("let-bound functions"),
+    nested_functions(~name=_ => "go", "helpers all named go"),
+    nested_functions(
       ~name=_ => "length",
       "helpers all named length, a builtin",
     ),
-    nested_recursive_lets_are_fast("recursive functions", (i, inner) =>
+    nested_recursive_lets("recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> if x < 1 then 1 else (%s) + f%d(x - 1) in f%d(1)",
         i,
@@ -794,8 +774,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
-      "annotated recursive functions", (i, inner) =>
+    nested_recursive_lets("annotated recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d : Int -> Int = fun x -> (%s) + f%d(x - 1) in f%d(1)",
         i,
@@ -804,7 +783,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions that return a labeled tuple", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> (a=if x < 1 then 1 else (%s) + f%d(x - 1).a) in f%d(1).a",
@@ -814,7 +793,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions with a labeled parameter", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun (a=x : Int) -> if x < 1 then 1 else (%s) + f%d(a=x - 1) in f%d(1)",
@@ -824,7 +803,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~speed=`Slow,
       "recursive functions in a label builtin's tuple",
       (i, inner) =>
@@ -836,7 +815,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
       ~speed=`Slow,
       "recursive functions in the type of a list pattern's element",
@@ -853,9 +832,7 @@ let tests = (
        there is asked for first. */
   ]
   @ List.map(
-      ~f=
-        ((what, level)) =>
-          nested_recursive_lets_are_fast(~depth=20, what, level),
+      ~f=((what, level)) => nested_recursive_lets(what, level),
       [
         (
           "functions annotated to return a labeled tuple",
@@ -903,8 +880,7 @@ let tests = (
       ],
     )
   @ [
-    nested_recursive_lets_are_fast(
-      "pairs of mutually recursive functions", (i, inner) =>
+    nested_recursive_lets("pairs of mutually recursive functions", (i, inner) =>
       Printf.sprintf(
         "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
         i,
@@ -915,7 +891,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions that call the outermost", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x -> (%s) + f%d(x) + f0(x) in f%d(1) + 1",
@@ -925,7 +901,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false, "ill-typed recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> (%s) + f%d(true) in f%d(1)",
@@ -935,9 +911,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
-      /* 2^n passes, not 3^n */
-      ~depth=16,
+    nested_recursive_lets(
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
       Printf.sprintf(
@@ -970,7 +944,7 @@ let tests = (
         ("a hole in a type", "(? : Int (", "))", false, `Quick),
       ],
       ~f=((what, before, after, well_typed, speed)) =>
-      nested_recursive_lets_are_fast(
+      nested_recursive_lets(
         ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
         Printf.sprintf(
           "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
@@ -984,7 +958,7 @@ let tests = (
       )
     )
   @ [
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       "recursive functions in a theorem statement", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> theorem t = (%s) == 1 in f%d(x - 1) in f%d(1) + 1",
@@ -994,9 +968,7 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
-      /* 2^n passes, not 3^n */
-      ~depth=16,
+    nested_recursive_lets(
       ~speed=`Slow,
       "recursive functions in a theorem under unary negation",
       (i, inner) =>
@@ -1008,10 +980,8 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
-      /* 2^n passes, not 3^n */
-      ~depth=20,
       "functions annotated with a type that is not a function's",
       (i, inner) =>
       Printf.sprintf(
@@ -1022,9 +992,8 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
-      ~depth=20,
       "functions ascribed a type that is not a function's",
       (i, inner) =>
       Printf.sprintf(
@@ -1065,9 +1034,8 @@ let tests = (
       "Int",
       ~recursive=true,
     ),
-    nested_recursive_lets_are_fast(
+    nested_recursive_lets(
       ~well_typed=false,
-      ~depth=20,
       "functions with a derivation, annotated with a type that is not a function's",
       (_, inner) =>
       Printf.sprintf(
@@ -1075,8 +1043,8 @@ let tests = (
         inner,
       )
     ),
-    nested_recursive_lets_are_fast(
-      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
+    nested_recursive_lets(
+      ~speed=`Slow, "functions with a derivation", (_, inner) =>
       Printf.sprintf(
         "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
         inner,

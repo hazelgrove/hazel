@@ -163,39 +163,10 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 /* [f] at a size and at twice that: [count] says how much it did, and the second
    does at most [growth] times as much. */
 let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let start = Stdlib.Sys.time();
-      let work = n => {
-        let before = count^;
-        f(n);
-        count^ - before;
-      };
-      /* The small one first: what is found of it can be in the large one, not
-         the other way round. */
-      let once = work(n);
-      let twice = work(2 * n);
-      check(
-        bool,
-        Printf.sprintf(
-          "%s: %d looks, and at twice the size %d",
-          name,
-          once,
-          twice,
-        ),
-        true,
-        twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
-      );
-    },
+  test_case(name, `Quick, () =>
+    WorkCount.check_growth(~n, ~growth, ~what=name, n =>
+      snd(WorkCount.counted(count, () => f(n)))
+    )
   );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large
@@ -335,23 +306,6 @@ let of_one: list((string, Typ.t => unit)) = [
               ty,
             ),
           ),
-        ),
-      ),
-  ),
-  (
-    "a name that shadows",
-    ty =>
-      ignore(
-        Ctx.extend_alias(
-          Ctx.extend_alias(
-            Ctx.extend_alias(ctx, x, Id.invalid, int_ty()),
-            TyVar.of_written("y"),
-            Id.invalid,
-            ty,
-          ),
-          x,
-          Id.invalid,
-          t(Atom(Bool)),
         ),
       ),
   ),
@@ -1279,6 +1233,27 @@ let shown_together = {
   ];
 };
 
+/* Extending the context need not read earlier types at all. */
+let shadowing = (shape, make) =>
+  test_case("shadowing leaves earlier aliases unread, " ++ shape, `Quick, () =>
+    List.iter(
+      leaves,
+      ~f=((_, leaf)) => {
+        let y = TyVar.of_written("y");
+        let ty = make(20, leaf());
+        let outer = Ctx.extend_alias(ctx, x, Id.invalid, int_ty());
+        let shadow = () => {
+          let ctx = Ctx.extend_alias(outer, y, Id.invalid, ty);
+          Ctx.extend_alias(ctx, x, Id.invalid, t(Atom(Bool)));
+        };
+        let (inner, reads) = WorkCount.counted(looks, shadow);
+        check(int, "type reads", 0, reads);
+        let kept = Option.value_exn(Ctx.lookup_alias(inner, y));
+        check(bool, "earlier alias retained", true, phys_equal(kept, ty));
+      },
+    )
+  );
+
 let tests = (
   "TypWalk",
   programs
@@ -1287,11 +1262,12 @@ let tests = (
   @ shared
   @ deep
   @ List.concat_map(shapes, ~f=((shape, make)) =>
-      List.map(of_one, ~f=((name, f)) =>
-        at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
-          List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
+      [shadowing(shape, make)]
+      @ List.map(of_one, ~f=((name, f)) =>
+          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+            List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
+          )
         )
-      )
       @ List.map(
           of_two,
           ~f=((name, f)) => {
