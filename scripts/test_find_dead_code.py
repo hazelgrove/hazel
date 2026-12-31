@@ -3,6 +3,7 @@
 
 import contextlib
 import io
+import json
 import os
 import sys
 import unittest
@@ -145,45 +146,25 @@ and related uids:{{}}
                     self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
 
 
-class Suppressions(unittest.TestCase):
-    def test_local_binding_cannot_keep_a_missing_api_on_the_list(self):
-        path = "src/util/Aba.re"
-        analyzer = dead.Analyzer({
-            "Aba.1": {dead.Occurrence(path, 2, 6, 2, 10, "cons")},
-        }, {"Aba": [path]})
-        analyzer._src = {path + "i": None, path: [
-            "let f = () => {", "  let cons = 1;", "  ();", "};",
-        ]}
-        analyzer._contracted = set()
-        rows, _ = analyzer.run()
-        self.assertEqual([r["sup"] for r in rows], [["scope:expression"]])
-        self.assertIn((path, "cons"), dead.stale_entries(rows))
-
-    def test_named_exclusions_require_the_right_file_and_binding(self):
-        for path, name, expected in [
-            ("src/web/exercises/Tutorial.re", "transition", ["generated-source"]),
-            ("src/web/exercises/Tutorial.re", "other", []),
-            ("src/web/exercises/Other.re", "transition", []),
-            ("src/util/Aba.re", "cons", ["kept-on-purpose"]),
-            ("src/util/Aba.re", "other", []),
-            ("src/other/Aba.re", "cons", []),
-            ("src/haz3lcore/projectors/implementations/ProbeProj.re", "str", []),
+class Bindings(unittest.TestCase):
+    def test_a_wrapped_type_does_not_hide_the_binding(self):
+        for source, expected in [
+            (["let x: int = 1;"], ["DEAD"]),
+            (["let x:", "  (~a: int=?) => int =", "  f;"], ["DEAD"]),
+            (["let x", "    : int =", "  1;"], ["DEAD"]),
+            (["let x: int;", "let y = 1;"], []),
+            (["let x:", "  (~a: int=?) => int;", "let y = 1;"], []),
         ]:
-            with self.subTest(path=path, name=name):
-                module = os.path.basename(path)[:-3]
-                occ = {module + ".0": {
-                    dead.Occurrence(file, 1, 4, 1, 4 + len(name), name)
-                    for file in (path, path + "i")
-                }}
-                analyzer = dead.Analyzer(occ, {module: [path]})
-                analyzer._src = {
-                    path: [f"let {name} = 1;"],
-                    path + "i": [f"let {name}: int;"],
-                }
+            with self.subTest(source=source):
+                occ = {"A.1": {dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")}}
+                analyzer = dead.Analyzer(occ, {"A": ["src/A.re"]})
+                analyzer._src = {"src/A.re": source}
                 analyzer._contracted = set()
                 rows, _ = analyzer.run()
-                self.assertEqual([r["sup"] for r in rows], [expected])
+                self.assertEqual([r["kind"] for r in rows], expected)
 
+
+class Marks(unittest.TestCase):
     def test_nested_bindings(self):
         path = "src/haz3lcore/projectors/implementations/ProbeProj.re"
         analyzer = dead.Analyzer({
@@ -196,52 +177,149 @@ class Suppressions(unittest.TestCase):
         ]}
         analyzer._contracted = set()
         rows, _ = analyzer.run()
+        self.assertFalse(dead.apply_marks(rows, [(path, 2, "str", "keep")]))
         self.assertEqual({r["qual"]: r["sup"] for r in rows}, {
-            "Debug.str": ["kept-on-purpose"], "Debug.Inner.str": [],
+            "Debug.str": ["keep"], "Debug.Inner.str": [],
         })
 
-    def test_kept_on_purpose_does_not_suppress_test_only_binding(self):
-        path = "src/util/Aba.re"
-        test_path = "test/Test_Aba.re"
-        occ = {
-            dead.Occurrence(path, 1, 4, 1, 8, "cons"),
-            dead.Occurrence(test_path, 1, 8, 1, 16, "Aba.cons"),
-        }
-        analyzer = dead.Analyzer({"Aba.1": occ}, {"Aba": [path]})
-        analyzer._src = {path: ["let cons = 1;"], path + "i": None, test_path: ["let y = Aba.cons;"]}
+    def check(self, mark, *, test=False, live=False):
+        path = "src/A.re"
+        name = "x"
+        uses = {dead.Occurrence(path, 2, 4, 2, 5, name)}
+        sources = {path: ["", "let x = 1;"]}
+        for client, include in [("test/T.re", test), ("src/B.re", live)]:
+            if include:
+                sources[client] = ["let y = A.x;"]
+                uses.add(dead.Occurrence(client, 1, 8, 1, 11, "A.x"))
+        analyzer = dead.Analyzer({"A.1": uses}, {"A": [path]})
+        analyzer._src = sources
         analyzer._contracted = set()
         rows, _ = analyzer.run()
-        self.assertEqual([(r["kind"], r["sup"]) for r in rows], [("TEST-ONLY", [])])
+        marks = [(path, 2, name, mark)] if mark else []
+        return dead.apply_marks(rows, marks) + dead.unmarked(rows)
 
-    def test_check_rejects_used_and_missing_entries_even_with_baseline(self):
+    def test_the_mark_must_follow_the_callers(self):
+        for mark, test, live, valid in [
+            (None, False, False, False),
+            ("keep", False, False, True),
+            ("for_tests", False, False, False),
+            ("keep", True, False, False),
+            (None, True, False, False),
+            ("for_tests", True, False, True),
+            ("for_tests", True, True, False),
+            ("keep", False, True, False),
+            (None, True, True, True),
+        ]:
+            with self.subTest(mark=mark, test=test, live=live):
+                errors = self.check(mark, test=test, live=live)
+                self.assertEqual(not errors, valid, errors)
+                if errors:
+                    self.assertIn("src/A.re:2", errors[0])
+                    self.assertIn("x", errors[0])
+
+    def test_mark_on_and_does_not_hide_its_binding(self):
         path = "src/A.re"
-        for client in (None, "test/B.re", "src/B.re", "missing"):
-            with self.subTest(client=client), contextlib.ExitStack() as stack:
-                occ = {dead.Occurrence(path, 1, 4, 1, 5, "x")}
-                if client == "missing":
-                    occ.clear()
-                elif client:
-                    occ.add(dead.Occurrence(client, 1, 8, 1, 11, "A.x"))
-                analyzer = dead.Analyzer({"A.1": occ}, {"A": [path]})
-                analyzer._src = {path: ["let x = 1"], client: ["let y = A.x"]}
-                analyzer._contracted = set()
-                stack.enter_context(mock.patch.object(dead, "KEPT_ON_PURPOSE", {path: {"x"}}))
-                for name in ("find_indexes", "check_freshness", "load_occurrences", "build_module_map"):
-                    stack.enter_context(mock.patch.object(dead, name))
-                stack.enter_context(mock.patch.object(dead, "Analyzer", return_value=analyzer))
-                stack.enter_context(mock.patch.object(sys, "argv", [
-                    "dead", "--no-build", "--check", "--baseline", os.devnull,
-                ]))
-                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                err = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
-                if client is None:
-                    dead.main()
-                else:
-                    with self.assertRaises(SystemExit) as ex:
-                        dead.main()
-                    self.assertEqual(ex.exception.code, 1)
-                    self.assertIn("src/A.re::x", err.getvalue())
+        line = 'and [@keep "by hand"] g = 2;'
+        col = line.index("g =")
+        occ = dead.Occurrence(path, 2, col, 2, col + 1, "g")
+        analyzer = dead.Analyzer({"A.1": {occ}}, {"A": [path]})
+        analyzer._contracted = set()
+        analyzer._src = {path: ["let rec f = 1", line]}
+        rows, _ = analyzer.run()
+        self.assertEqual([r["name"] for r in rows], ["g"])
+        self.assertFalse(dead.apply_marks(rows, [(path, 2, "g", "keep")]))
+        self.assertEqual(rows[0]["sup"], ["keep"])
 
+    def test_keep_for_a_pull_request_is_refused(self):
+        error = self.check("pr_keep")[0]
+        self.assertIn("remove the definition", error)
+        self.assertIn("pull request", error)
+        self.assertIn("Git", error)
+
+    def test_invalid_marks(self):
+        self.assertIn("reason", self.check("bad_keep")[0])
+        self.assertIn("implementation", self.check("misplaced")[0])
+        self.assertIn("payload", self.check("bad_for_tests")[0])
+
+    def test_one_mark_cannot_cover_another_binding(self):
+        marks = [("src/A.re", 1, "x", "keep")]
+        rows = [dict(file="src/A.re", line=3, name="x", qual="M.x", kind="DEAD", sup=[])]
+        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("M.x", " ".join(errors))
+
+
+class IndexHealth(unittest.TestCase):
+    def test_only_current_targets_in_stable_order(self):
+        paths = ["_build/default/" + name + ".ocaml-index" for name in ("a", "b")]
+        rules = [{"targets": {"files": [path]}} for path in reversed(paths)]
+        with mock.patch.object(dead.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(rules))), \
+             mock.patch.object(dead.os, "walk", return_value=[(dead.DEFAULT, [], ["old.ocaml-index"])]):
+            self.assertEqual(dead.find_indexes("release"), [os.path.join(dead.REPO, p) for p in paths])
+
+    def test_check_explains_a_failure_in_two_lines(self):
+        path = "src/A.re"
+        analyzer = dead.Analyzer({"A.1": {dead.Occurrence(path, 1, 4, 1, 5, "x")}}, {"A": [path]})
+        analyzer._src = {path: ["let x = 1;"]}
+        analyzer._contracted = set()
+        with contextlib.ExitStack() as stack:
+            for name in ("find_indexes", "load_occurrences", "build_module_map", "check_coverage", "read_marks"):
+                stack.enter_context(mock.patch.object(dead, name))
+            stack.enter_context(mock.patch.object(dead, "Analyzer", return_value=analyzer))
+            stack.enter_context(mock.patch.object(sys, "argv", ["check", "--check", "--no-build"]))
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as failure:
+                dead.main()
+        self.assertEqual(failure.exception.code, 1)
+        finding, advice = err.getvalue().splitlines()
+        self.assertIn("src/A.re:1 x", finding)
+        self.assertIn("[@keep", finding)
+        self.assertIn("implementation", advice)
+        self.assertIn("make check-dead-code", advice)
+
+
+    def test_dump_must_be_readable_and_complete(self):
+        for text in ["", "0 uids:\n{}\nand related uids:{}", "1 uids:\n{uid: A.1; locs:",
+                     "20 uids:\n{}\nand related uids:{}"]:
+            with self.subTest(text=text), contextlib.redirect_stderr(io.StringIO()) as err:
+                with mock.patch.object(dead.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                    with self.assertRaises(SystemExit):
+                        dead.load_occurrences(["empty.ocaml-index"])
+                self.assertIn("empty.ocaml-index", err.getvalue())
+
+    def test_missing_program(self):
+        with mock.patch.object(dead.subprocess, "run", side_effect=FileNotFoundError):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                dead.load_occurrences(["example.ocaml-index"])
+            self.assertIn("ocaml-index not found", err.getvalue())
+
+    def test_small_but_parseable_index_cannot_pass(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            dead.check_coverage({"src": 1, "test": 1, "exports": 1})
+        self.assertIn("too few", err.getvalue())
+
+
+class Files(unittest.TestCase):
+    def test_a_client_use_cannot_replace_the_owners_index(self):
+        own = dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")
+        use = dead.Occurrence("src/B.re", 1, 8, 1, 11, "A.x")
+        analyzer = dead.Analyzer({"A.1": {use}}, {"A": ["src/A.re"]})
+        analyzer._src = {"src/A.re": ["let x = 1;"], "src/B.re": ["let y = A.x;"]}
+        analyzer._contracted = set()
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            analyzer.run()
+        self.assertIn("src/A.re", err.getvalue())
+        analyzer.occ["A.1"].add(own)
+        rows, _ = analyzer.run()
+        self.assertEqual(rows, [])
+
+    def test_a_basename_in_several_libraries(self):
+        paths = [f"{d}/Slides.re" for d in ("src/docslides", "src/tutorialslides", "src/b2t2", "test")]
+        analyzer = dead.Analyzer({}, {"Slides": paths})
+        for lib, path in zip(("Docslides", "Tutorialslides", "B2t2", "HazelTests"), paths):
+            self.assertEqual(analyzer.deffile(f"{lib}__Slides.1"), path)
+
+
+class Suppressions(unittest.TestCase):
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [
             ("BlankCodeExercise", ["exercise-template"]),

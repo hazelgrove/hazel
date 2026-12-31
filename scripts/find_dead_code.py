@@ -12,6 +12,7 @@ records occurrences in its own files keyed by the defining uid. Reading them
 together lets a call in one library keep a definition in another alive.
 
     make dead-code
+    make check-dead-code  # also reject missing, invalid and stale marks
 
 THE PREDICATE
 
@@ -51,7 +52,9 @@ WHAT THIS WILL NOT CATCH
 SUPPRESSION
 
 Suppressed candidates are classified, not dropped; pass --show-suppressed to see
-them with their reason. See KEPT_ON_PURPOSE for the APIs reviewers asked to keep.
+them with their reason. Put [@keep "reason"] on an intentionally unused
+implementation binding or [@for_tests] on one referenced only by tests.
+The check rejects a mark once the binding no longer fits its category.
 
 The `ppx-name` rule is blunt and will hide a genuinely
 dead `pp_foo`. It is also non-negotiable: the index has no record of
@@ -62,8 +65,8 @@ Deleting it on that evidence breaks the build.
 
 CAVEATS
 
-  - Results are per-profile. ExerciseSettings_instructor vs _student change what
-    is reachable; run both if you care.
+  - Both settings modules are indexed. The copies selected by the Makefile
+    differ only in a boolean literal, so one build sees all references.
   - Never analyse an `--instrument-with bisect_ppx` build; uid numbering differs.
   - This is a "no recorded reference" tool, not a reachability analysis. Delete,
     then build. The compiler is the oracle.
@@ -94,10 +97,13 @@ NO_LOC_RE = re.compile(r'"[^"]+": File "_none_", line 1;?')
 FRAME_RE = re.compile(r"[{}, ]*(?:\d+ approx shapes: [ {},]*)?(?:and shapes for CUS .*)?")
 
 # The identifier must be the first token after a line-initial let / let rec / and.
-BINDER = re.compile(r"^\s*(let|and)\s+(rec\s+)?$")
-# ...and be followed by a real `=`. Rejects signature declarations inside inline
-# module types, e.g. `module Exp: { let pat_of_mpat: ... => AST.pat; }`.
-BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>])")
+# refmt puts an attribute after "and" on the same line. OCaml uses
+# let[@keep "..."]. The AST reader validates the attribute payload.
+BINDER = re.compile(r'^\s*(let|and)(?:\s*\[@(?:keep|for_tests)\b.*\])?\s+(rec\s+)?$')
+# ...and be followed by a real `=`, on a later line if refmt wraps the type.
+# Rejects signature declarations inside inline module types, e.g.
+# `module Exp: { let pat_of_mpat: (~a: int=?) => AST.pat; }`.
+BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>?])")
 CHAIN = re.compile(r"^(let|type|module|exception|external|and|class)\b")
 CLOSER = re.compile(r"^[}\])>;]")
 
@@ -120,47 +126,43 @@ EXERCISE_TEMPLATES = {
     for kind in ("Code", "Derivation", "Theorem")
 }
 
-# Reviewers asked to retain these APIs in 780d9e5b25 and #3619.
-KEPT_ON_PURPOSE = {
-    # Keep constructors consistent across module patterns, modules and signatures.
-    "src/language/term/Mod.re": {"temp"},
-    "src/haz3lcore/projectors/implementations/ProbeProj.re": {
-        "Debug.str",  # inspect probe samples
-    },
-    "src/web/app/Log.re": {"to_actions"},  # inspect recorded actions
-    "src/util/JsUtil.re": {"print_timestamp"},  # browser-local timestamps
-    "src/util/Aba.re": {"cons"},  # prepend to an alternating sequence
-}
-
 ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
 # Copied into place by Makefile:29-35; they look orphaned but are not.
 ENTRY_GLOB = re.compile(r"^src/web/exercises/settings/(ExerciseSettings|TutorialSettings)")
 
-LIBDIR = {
+# src/web/util/dune copies one of these to CoverageHook.re, whose locations name the copy.
+COPIED_FILES = {
+    "src/web/util/CoverageHook.disabled.re",
+    "src/web/util/CoverageHook.enabled.re",
+}
+
+# Dune library names identify both their index and their wrapped module uids.
+LIBRARIES = {
     "util": "src/util",
     "language": "src/language",
     "haz3lcore": "src/haz3lcore",
     "b2t2": "src/b2t2",
-    "menhirparser": "src/menhirParser",
+    "docslides": "src/docslides",
+    "tutorialslides": "src/tutorialslides",
+    "menhirParser": "src/menhirParser",
     "web": "src/web",
+    "hazelTests": "test",
 }
+
+LIBDIR = {name.lower(): path for name, path in LIBRARIES.items()}
 
 # Source path -> owning index, most specific first. Used for the freshness check.
 INDEX_OWNERS = [
     ("src/web/Main.re", "src/web/.main.eobjs/cctx.ocaml-index"),
     ("src/web/Worker.re", "src/web/.worker.eobjs/cctx.ocaml-index"),
     ("src/web/WorkerServer.re", "src/web/.workerServer.objs/cctx.ocaml-index"),
-    ("src/util/", "src/util/.util.objs/cctx.ocaml-index"),
-    ("src/language/", "src/language/.language.objs/cctx.ocaml-index"),
-    ("src/haz3lcore/", "src/haz3lcore/.haz3lcore.objs/cctx.ocaml-index"),
-    ("src/b2t2/", "src/b2t2/.b2t2.objs/cctx.ocaml-index"),
-    ("src/menhirParser/", "src/menhirParser/.menhirParser.objs/cctx.ocaml-index"),
     ("src/CLI/", "src/CLI/.cli.eobjs/cctx.ocaml-index"),
-    ("src/web/", "src/web/.web.objs/cctx.ocaml-index"),
     ("test/haz3ltest.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/perf_budgets.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/runner_standin.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
-    ("test/", "test/.hazelTests.objs/cctx.ocaml-index"),
+] + [
+    (path + "/", f"{path}/.{name}.objs/cctx.ocaml-index")
+    for name, path in LIBRARIES.items()
 ]
 
 
@@ -169,13 +171,22 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def find_indexes():
-    out = []
-    for root, _dirs, files in os.walk(BUILD):
-        for fn in files:
-            if fn.endswith(".ocaml-index"):
-                out.append(os.path.join(root, fn))
-    return sorted(out)
+def find_indexes(profile):
+    """Read only targets of the current alias. Old builds can leave other
+    indexes under _build/default, including references from deleted clients."""
+    try:
+        result = subprocess.run(
+            ["dune", "rules", "--format=json", "--profile", profile, "@ocaml-index"],
+            cwd=REPO, encoding="utf-8", stdout=subprocess.PIPE, check=True,
+        )
+        return sorted({
+            os.path.join(REPO, path)
+            for rule in json.loads(result.stdout)
+            for path in rule["targets"]["files"]
+            if path.startswith("_build/default/") and path.endswith(".ocaml-index")
+        })
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as e:
+        die(f"cannot list @ocaml-index targets ({e})")
 
 
 def check_freshness():
@@ -242,13 +253,15 @@ def load_occurrences(indexes):
             proc = subprocess.run(
                 ["ocaml-index", "dump", idx],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 check=True,
             )
         except FileNotFoundError:
             die("ocaml-index not found on PATH (it is a declared dep in dune-project)")
+        except (UnicodeError, OSError) as e:
+            die(f"cannot read ocaml-index dump for {idx}: {e}")
         except subprocess.CalledProcessError as e:
-            die(f"ocaml-index dump failed on {idx}: {e.stderr.strip()}")
+            die(f"ocaml-index dump failed on {idx}: {(e.stderr or str(e)).strip()}")
 
         lines = proc.stdout.split("\n")
         if not lines or not HEADER_RE.match(lines[0].strip()):
@@ -256,28 +269,42 @@ def load_occurrences(indexes):
                 f"ocaml-index dump format changed: {idx} does not start with "
                 f"'N uids:' (got {lines[0][:60]!r})"
             )
+        expected = int(lines[0].split()[0])
+        has_relations = False
+        records = locations = 0
         cur = None
         for n, ln in enumerate(lines[1:], 2):
             ln = ln.strip()
             if ln.startswith("and related uids:"):
+                if not proc.stdout.rstrip().endswith("}"):
+                    die(f"truncated ocaml-index dump: {idx}")
                 for group in re.findall(r"\(([^()]*)\)", " ".join(lines[n - 1:])):
+                    has_relations = True
                     uids = set(group.split())
                     for uid in uids:
                         related[uid].update(uids - {uid})
                 break
             m = UID_RE.search(ln)
             if m and FRAME_RE.fullmatch(ln[:m.start()]):
+                records += 1
                 cur = m.group(1).strip()
                 ln = ln[m.end():].lstrip()
             # A valid uid must not mask an unrecognised location on its line.
             while cur is not None and (lm := LOC_RE.match(ln)):
                 name, path, line, first, last, a, b = lm.groups()
+                locations += 1
                 occ[cur].add(
                     Occurrence(path, int(line or first), int(a), int(line or last), int(b), name)
                 )
                 ln = ln[lm.end():].lstrip(" ;")
             if ln and not FRAME_RE.fullmatch(ln) and not NO_LOC_RE.fullmatch(ln):
                 die(f"ocaml-index dump format changed: {idx}:{n}: {ln[:100]}")
+
+        else:
+            die(f"incomplete ocaml-index dump: {idx} has no related-uids table")
+        if records != expected or (not locations and (expected or not has_relations)):
+            die(f"unreadable ocaml-index dump: {idx} has {records}/{expected} uids "
+                f"and {locations} locations")
 
     # Only join an isolated implementation/interface pair. A client index
     # can separately relate either end to a required signature, for example
@@ -331,6 +358,8 @@ class Analyzer:
         self._src = {}
         self._contracted = None
         self._literals = {}
+        self.marked_files = set()
+        self.counts = collections.Counter()
 
     def contracted_modules(self):
         """Module names whose members are required by an off-site signature."""
@@ -342,7 +371,10 @@ class Analyzer:
                         if not fn.endswith((".re", ".rei", ".ml", ".mli")):
                             continue
                         with open(os.path.join(root, fn), encoding="latin-1") as f:
-                            for ln in f:
+                            text = f.read()
+                            if re.search(r"\[@+\s*(keep|for_tests)\b", text):
+                                self.marked_files.add(os.path.relpath(f.name, REPO))
+                            for ln in text.splitlines():
                                 names.update(FIRST_CLASS.findall(ln))
                                 m = MOD_ALIAS.match(ln)
                                 if m:
@@ -410,7 +442,7 @@ class Analyzer:
             return cands[0]
         if not cands:
             return None
-        # Four basenames collide across libraries: Id, Sort, Secondary, Message.
+        # Some basenames are in several libraries, such as Id, Sort and Slides.
         if lib in LIBDIR:
             scoped = [p for p in cands if p.startswith(LIBDIR[lib] + "/")]
             if len(scoped) == 1:
@@ -519,6 +551,8 @@ class Analyzer:
         return "module", mods
 
     def run(self):
+        indexed_files = set()
+        contracted = self.contracted_modules()
         rows = []
         skipped = collections.Counter()
         for uid, occs in self.occ.items():
@@ -530,35 +564,43 @@ class Analyzer:
             if not path.endswith((".re", ".ml")) or lines is None:
                 skipped["no-impl-source"] += 1
                 continue
-
             cands = []
             for o in occs:
-                if o.path != path or o.line != o.end_line or not self.is_real(o):
+                if o.path != path:
+                    continue
+                # A client can mention the uid even when its owner is missing.
+                indexed_files.add(path)
+                if o.line != o.end_line or not self.is_real(o):
                     continue
                 line = lines[o.line - 1]
                 m = BINDER.match(line[:o.start])
                 if not m:
                     continue
-                if not BINDS.search(line[o.end:]):
-                    continue
                 if o.name[:1].isupper():  # `and Exp: {...}` in a module rec chain
                     continue
                 if m.group(1) == "and" and self.chain_head(path, o.line) != "let":
                     continue
-                cands.append(o)
+                _, last = self.span(path, o.line)
+                if BINDS.search(line[o.end:]) or any(
+                    BINDS.search(lines[i]) for i in range(o.line, last)
+                ):
+                    cands.append((o, last))
             if not cands:
                 skipped["not-a-let-binding"] += 1
                 continue
 
-            d = min(cands, key=lambda o: (o.line, o.start))
+            d, hi = min(cands, key=lambda pair: (pair[0].line, pair[0].start))
             name = d.name
-            lo, hi = self.span(path, d.line)
+            lo = d.line
             interface = self.interface(path)
             declarations = {
                 o for o in occs
                 if o.path == interface and o.name == name and self.is_real(o)
                 and re.fullmatch(r"\s*(let|val)\s+", self.src(interface)[o.line - 1][:o.start])
             }
+            self.counts[path.split("/")[0]] += 1
+            if declarations:
+                self.counts["exports"] += 1
             uses = [
                 o
                 for o in occs
@@ -582,18 +624,11 @@ class Analyzer:
                 sup.append("entry-point")
             if path in EXERCISE_TEMPLATES and name == "exercise":
                 sup.append("exercise-template")
-            # export_transitionary_module writes this call into tutorial source.
-            if (
-                path == "src/web/exercises/Tutorial.re"
-                and scope == "toplevel"
-                and name == "transition"
-            ):
-                sup.append("generated-source")
             if interface and not declarations:
                 sup.append("private-or-contract")
             filemod = os.path.basename(path).rsplit(".", 1)[0]
             filemod = filemod[0].upper() + filemod[1:]
-            if self.contracted_modules() & set(mods + [filemod]):
+            if contracted & set(mods + [filemod]):
                 sup.append("contracted-module")
             if PPX_NAME.search(name):
                 sup.append("ppx-name")
@@ -601,10 +636,6 @@ class Analyzer:
                 sup.append("gensym")
             if scope in ("sig-module", "functor-or-call", "expression"):
                 sup.append("scope:" + scope)
-
-            # A local or private namesake cannot stand in for a missing API.
-            if not sup and kind == "DEAD" and qual in KEPT_ON_PURPOSE.get(path, ()):
-                sup.append("kept-on-purpose")
 
             rows.append(
                 dict(
@@ -623,7 +654,97 @@ class Analyzer:
                     n_test_uses=len(in_test),
                 )
             )
+        self.check_files(indexed_files)
+        rows.sort(key=lambda r: (r["file"], r["line"], r["qual"], r["uid"]))
         return rows, skipped
+
+    def check_files(self, indexed_files):
+        """Each source file with a let must be in an index under its own path. A
+        library's missing index, or a basename that deffile cannot tell apart, would
+        otherwise leave its definitions unchecked."""
+        missing = sorted(
+            path
+            for paths in self.by_mod.values()
+            for path in paths
+            if path not in indexed_files
+            and path not in COPIED_FILES
+            and any(re.match(r"\s*let\b", line) for line in self.src(path) or [])
+        )
+        if missing:
+            die(f"{len(missing)} source file(s) are in no index, so they were not checked: "
+                f"{', '.join(missing[:10])}. Rebuild @ocaml-index. If a basename is in "
+                "several libraries, add the library to LIBRARIES.")
+
+
+def check_coverage(counts):
+    # Count real bindings before filtering by use. A clean report may have
+    # zero findings. Floors are just under half the initial 16959/13155/4315.
+    for group, minimum in (("src", 8000), ("test", 6000), ("exports", 2000)):
+        if counts[group] < minimum:
+            die(f"ocaml-index found too few {group} bindings "
+                f"({counts[group]}, expected at least {minimum}). "
+                "Rebuild @ocaml-index and check the dump format.")
+
+
+def read_marks(paths):
+    try:
+        result = subprocess.run(
+            [os.path.join(DEFAULT, "scripts/dead_code_marks.exe"), *sorted(paths)],
+            cwd=REPO, encoding="utf-8", stdout=subprocess.PIPE, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as e:
+        die(f"could not read definition attributes ({e}). Run make check-dead-code.")
+    for line in result.stdout.splitlines():
+        file, number, name, mark = line.split("\t")
+        yield file, int(number), name, mark
+
+
+def apply_marks(rows, marks):
+    """Match the exact binding, even if another module defines the same name."""
+    candidates = {(r["file"], r["line"], r["name"]): r for r in rows if not r["sup"]}
+    errors = []
+    seen = set()
+    for path, line, name, mark in marks:
+        key = path, line, name
+        row = candidates.get(key)
+        where = f"{path}:{line} {row['qual'] if row else name}"
+        if key in seen:
+            errors.append(f"{where}: use only one mark.")
+        elif mark == "misplaced":
+            errors.append(f"{where}: put the mark on a named let in the implementation.")
+        elif mark == "pr_keep":
+            errors.append(f"{where}: a pull request cannot justify [@keep]. "
+                          "Remove the mark and remove the definition if unused. "
+                          "The pull request that needs it can restore it from Git.")
+            if row and row["kind"] == "DEAD":
+                row["invalid_keep"] = True
+        elif mark == "bad_keep":
+            errors.append(f'{where}: give a nonempty reason, e.g. [@keep "for manual debugging"].')
+        elif mark == "bad_for_tests":
+            errors.append(f"{where}: use [@for_tests] without a payload.")
+        elif not row:
+            errors.append(f"{where}: remove [@{mark}]. This binding is used or outside the check.")
+        elif (mark == "keep" and row["kind"] == "DEAD") or (
+            mark == "for_tests" and row["kind"] == "TEST-ONLY"
+        ):
+            row["sup"].append(mark)
+        seen.add(key)
+
+    return errors
+
+
+def unmarked(rows):
+    errors = []
+    for row in rows:
+        if row["sup"] or row.get("invalid_keep"):
+            continue
+        where = f'{row["file"]}:{row["line"]} {row["qual"]}'
+        if row["kind"] == "TEST-ONLY":
+            errors.append(f"{where}: only tests use this. Remove it or mark it [@for_tests].")
+        else:
+            errors.append(f'{where}: unused. Remove it or explain why it stays, '
+                          'e.g. [@keep "for manual debugging"].')
+    return errors
 
 
 def sections(rows, include_tests):
@@ -699,23 +820,13 @@ def fmt_markdown(rows, include_tests):
     return "\n".join(out)
 
 
-def key(r):
-    return f"{r['file']}::{r['qual']}"
-
-
-def stale_entries(rows):
-    expected = {(path, name) for path, names in KEPT_ON_PURPOSE.items() for name in names}
-    unused = {(r["file"], r["qual"]) for r in rows if "kept-on-purpose" in r["sup"]}
-    return sorted(expected - unused)
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""An unreferenced name can still be required by a functor, an include,
 a ppx such as [@deriving], or code emitted as text.
-Use --show-suppressed to inspect exclusions, including Tutorial.transition
+Use --show-suppressed to inspect exclusions, including intentional marks
 and the blank exercise templates. See the module docstring for details.""",
     )
     ap.add_argument(
@@ -728,45 +839,42 @@ and the blank exercise templates. See the module docstring for details.""",
     ap.add_argument(
         "--include-tests", action="store_true", help="also report dead code in test/"
     )
-    ap.add_argument("--baseline", metavar="FILE", help="known findings, one key per line")
     ap.add_argument(
         "--check",
         action="store_true",
-        help="with --baseline, exit 1 for new findings or stale KEPT_ON_PURPOSE entries",
-    )
-    ap.add_argument(
-        "--write-baseline", metavar="FILE", help="write current findings as a baseline"
+        help="fail on unmarked values, stale marks or invalid attributes",
     )
     args = ap.parse_args()
 
+    profile = "release" if args.check else "dev"
     if not args.no_build:
         subprocess.run(
-            ["dune", "build", "@ocaml-index", "--profile", "dev"],
+            ["dune", "build", "@ocaml-index", "scripts/dead_code_marks.exe", "--profile", profile],
             cwd=REPO,
             check=True,
         )
 
-    indexes = find_indexes()
+    indexes = find_indexes(profile)
     if not indexes:
         die("no .ocaml-index files under _build/; run `dune build @ocaml-index`")
-    check_freshness()
+    if args.no_build and not args.check:
+        check_freshness()
 
-    rows, skipped = Analyzer(load_occurrences(indexes), build_module_map()).run()
-
-    stale = stale_entries(rows)
-    if stale:
-        print("KEPT_ON_PURPOSE entries now used or missing:", file=sys.stderr)
-        for path, name in stale:
-            print(f"  {path}::{name}", file=sys.stderr)
-        if args.check:
-            sys.exit(1)
-
-    if args.write_baseline:
-        kept = [r for r in rows if not r["sup"]]
-        with open(args.write_baseline, "w") as f:
-            f.write("\n".join(sorted(key(r) for r in kept)) + "\n")
-        print(f"wrote {len(kept)} entries to {args.write_baseline}", file=sys.stderr)
+    analyzer = Analyzer(load_occurrences(indexes), build_module_map())
+    rows, skipped = analyzer.run()
+    check_coverage(analyzer.counts)
+    errors = apply_marks(rows, read_marks(analyzer.marked_files))
+    if args.check:
+        errors.extend(unmarked(rows))
+        if errors:
+            die("\n".join(sorted(errors)) +
+                "\nPut marks on the implementation let, then rerun make check-dead-code "
+                "(see CONTRIBUTING.md).", 1)
+        print(f"Checked {analyzer.counts['src']} source and {analyzer.counts['test']} test "
+              f"bindings including {analyzer.counts['exports']} explicit exports.")
         return
+    for error in errors:
+        print(error, file=sys.stderr)
 
     if args.format == "json":
         json.dump(rows, sys.stdout, indent=1)
@@ -776,18 +884,6 @@ and the blank exercise templates. See the module docstring for details.""",
     else:
         print(fmt_text(rows, args.include_tests, args.show_suppressed))
         print(f"\nskipped uids: {dict(skipped)}", file=sys.stderr)
-
-    if args.check:
-        if not args.baseline:
-            die("--check requires --baseline")
-        with open(args.baseline) as f:
-            known = {ln.strip() for ln in f if ln.strip()}
-        new = [r for r in rows if not r["sup"] and key(r) not in known]
-        if new:
-            print(f"\n{len(new)} finding(s) not in the baseline:", file=sys.stderr)
-            for r in new:
-                print(f"  {r['file']}:{r['line']}  {r['qual']}", file=sys.stderr)
-            sys.exit(1)
 
 
 if __name__ == "__main__":
