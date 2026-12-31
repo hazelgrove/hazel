@@ -584,6 +584,7 @@ let svg_of_group =
       ~font_metrics: FontMetrics.t,
       ~clss: list(string),
       ~sweep: bool=false,
+      ~path_attrs: list(Attr.t)=[],
       rows: list(row_data),
     )
     : option(Node.t) =>
@@ -663,7 +664,7 @@ let svg_of_group =
           ),
           Attr.create("preserveAspectRatio", "none"),
         ],
-        [SvgUtil.Path.view(~attrs=[], path_cmds)] @ active_sweep,
+        [SvgUtil.Path.view(~attrs=path_attrs, path_cmds)] @ active_sweep,
       ),
     );
   };
@@ -844,6 +845,7 @@ let of_segment =
       ~shape_init: ShardDec.tip,
       ~clss: list(string),
       ~sweep: bool=false,
+      ~path_attrs: list(Attr.t)=[],
       segment: Segment.t,
     )
     : list(Node.t) => {
@@ -851,7 +853,10 @@ let of_segment =
     rows_of_segment(~measured, ~shape_map, ~shape_init, segment)
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
-  List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
+  List.filter_map(
+    ~f=svg_of_group(~font_metrics, ~clss, ~sweep, ~path_attrs),
+    groups,
+  );
 };
 
 let selection =
@@ -941,6 +946,7 @@ let color =
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~sweep: bool=false,
+      ~path_attrs: list(Attr.t)=[],
       clss: list(string),
       id: Id.t,
     ) =>
@@ -958,6 +964,7 @@ let color =
       ~shape_init=Some(Convex),
       ~clss,
       ~sweep,
+      ~path_attrs,
       segment,
     )
   | Some(_)
@@ -968,6 +975,7 @@ let colors =
     (
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
+      ~path_attrs: Id.t => list(Attr.t)=_ => [],
       color_highlights: option(ColorSteps.colorMap),
     ) =>
   div_c(
@@ -975,7 +983,13 @@ let colors =
     List.concat_map(
       ~f=
         ((id, c)) =>
-          color(~syntax, ~font_metrics, ["highlight-code-" ++ c], id),
+          color(
+            ~syntax,
+            ~font_metrics,
+            ~path_attrs=path_attrs(id),
+            ["highlight-code-" ++ c],
+            id,
+          ),
       switch (color_highlights) {
       | Some(colorMap) => ColorSteps.to_list(colorMap)
       | _ => []

@@ -125,6 +125,11 @@
   z-index: var(--explainthis-expander-z);
 }
 
+/* Only painted paths opt back in, so overlapping boxes do not steal hover. */
+#explain-this .syntactic-form .color-highlights svg {
+  pointer-events: none;
+}
+
 #explain-this .clickable {
   cursor: pointer;
 }

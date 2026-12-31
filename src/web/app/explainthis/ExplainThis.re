@@ -87,6 +87,16 @@ let example_feedback_view =
 let code_node = text =>
   Node.span(~attrs=[clss(["code"])], [Node.text(text)]);
 
+let link_attrs = (~globals: Globals.t, id: Id.t): list(Attr.t) => [
+  Attr.on_mouseenter_js_of_ocaml(_ =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
+  ),
+  Attr.on_mouseleave_js_of_ocaml(_ =>
+    globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
+  ),
+  Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
+];
+
 let highlight =
     (
       ~globals: Globals.t,
@@ -97,16 +107,9 @@ let highlight =
     )
     : (Node.t, ColorSteps.t) => {
   let (c, mapping) = ColorSteps.get_color(id, mapping);
-  let classes = clss(["highlight-" ++ c, "clickable"]);
   let attrs = [
-    classes,
-    Attr.on_mouseenter_js_of_ocaml(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(Hover(id)))))
-    ),
-    Attr.on_mouseleave_js_of_ocaml(_ =>
-      globals.inject_global(Set(ExplainThis(SetHighlight(UnsetHover))))
-    ),
-    Attr.on_click_js_of_ocaml(_ => globals.inject_global(JumpToTile(id))),
+    clss(["highlight-" ++ c, "clickable"]),
+    ...link_attrs(~globals, id),
   ];
   (Node.span(~attrs, msg), mapping);
 };
@@ -2008,6 +2011,16 @@ let view_doc =
       Highlight.colors(
         ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
+        ~path_attrs=
+          form_id =>
+            switch (List.Assoc.find(colorings, ~equal=Id.equal, form_id)) {
+            | None => []
+            | Some(id) => [
+                clss(["clickable"]),
+                Attr.create("pointer-events", "visiblePainted"),
+                ...link_attrs(~globals, id),
+              ]
+            },
         highlights,
       ),
     ];

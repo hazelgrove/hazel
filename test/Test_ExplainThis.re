@@ -1975,10 +1975,70 @@ let float_spelling = () =>
     },
   );
 
+module HoverNode = Virtual_dom_test_helpers.Node_helpers;
+
+let syntax_form_hover = () => {
+  let injected = ref([]);
+  let globals = {
+    ...globals,
+    inject_global: action => {
+      injected := [action, ...injected^];
+      Ui_effect.Ignore;
+    },
+  };
+  let exp = AtOnce.exp("let x = 1 in x");
+  let info = Id.Map.find(statics(exp), Exp.rep_id(exp)) |> Option.value_exn;
+  let d = doc_of(~docs, info) |> Option.value_exn;
+  let node =
+    ET.view(
+      ~globals,
+      ~inject=_ => Ui_effect.Ignore,
+      ~explainThisModel=docs,
+      {
+        cursor: Some(info),
+        indicated: None,
+        deduction: None,
+      },
+    )
+    |> HoverNode.unsafe_convert_exn;
+  Alcotest.(check(int))("colored pieces", 3, List.length(d.colorings));
+  let colors = ET.color_map_of(~globals, Doc(d));
+  List.iter(
+    d.colorings,
+    ~f=((_, id)) => {
+      let (color, _) = Web.ColorSteps.get_color(id, colors);
+      let piece =
+        HoverNode.select_first_exn(
+          node,
+          ~selector=
+            ".syntactic-form svg.highlight-code-" ++ color ++ " > path",
+        );
+      injected := [];
+      HoverNode.User_actions.mouseenter(piece);
+      HoverNode.trigger(piece, ~event_name="onmouseleave");
+      HoverNode.trigger(piece, ~event_name="onclick");
+      switch (injected^) {
+      | [
+          JumpToTile(target),
+          Set(ExplainThis(SetHighlight(UnsetHover))),
+          Set(ExplainThis(SetHighlight(Hover(actual)))),
+        ] =>
+        Alcotest.(check(bool))(
+          color,
+          true,
+          Id.equal(id, actual) && Id.equal(id, target),
+        )
+      | _ => Alcotest.fail("expected hover, leave and click on " ++ color)
+      };
+    },
+  );
+};
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
   @ [
+    Alcotest.test_case("syntax form hover", `Quick, syntax_form_hover),
     Alcotest.test_case(
       "member explanations cover a projection from a signature",
       `Quick,

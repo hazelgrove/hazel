@@ -29,6 +29,7 @@ type bbox = {
   min_row: int,
   max_row: int,
 };
+/* path_attrs applies to each painted path, excluding empty space in its box. */
 let of_segment:
   (
     ~measured: Haz3lcore.Measured.t,
@@ -37,6 +38,7 @@ let of_segment:
     ~shape_init: ShardDec.tip,
     ~clss: list(string),
     ~sweep: bool=?,
+    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     Haz3lcore.Segment.t
   ) =>
   list(Util.WebUtil.Node.t);
@@ -66,19 +68,23 @@ let indicated_refractor:
     Haz3lcore.Segment.t
   ) =>
   Util.WebUtil.Node.t;
+/* path_attrs applies to each painted path, excluding empty space in its box. */
 let color:
   (
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~font_metrics: FontMetrics.t,
     ~sweep: bool=?,
+    ~path_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
     list(string),
     Haz3lcore.Id.t
   ) =>
   list(Util.WebUtil.Node.t);
+/* path_attrs applies to each painted path, excluding empty space in its box. */
 let colors:
   (
     ~font_metrics: FontMetrics.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
+    ~path_attrs: Haz3lcore.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
     option(ColorSteps.colorMap)
   ) =>
   Util.WebUtil.Node.t;
