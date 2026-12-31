@@ -29,6 +29,183 @@ Keep related types next to their operations. Use a type parameter where
 the algorithm works for several payloads, as in `Fan(a)`. Give objects
 stable IDs so selection survives a change of parent or drawing order.
 
+## Before and after conversion
+
+Look for the decision inside a browser operation. For example, when an
+arrow key moves the cursor, the browser knows which key was pressed.
+The graph knows which objects are reachable.
+
+These paired excerpts compare the [Part 9-B JavaScript](https://github.com/hazelgrove/hazel/tree/33e5f954f6910befaed48981ac1d6885ecd75472/src/web/three)
+with the [experimental Hazel slide](https://github.com/hazelgrove/hazel/blob/45b48202a02b871b6054af0313fcb99dcc472fb4/src/web/www/tree.hz).
+They show the relevant expressions inside longer functions. The standalone
+`Keys` example above can be pasted directly into Scratch.
+
+| If you find this in JavaScript | Look for this decision | Hazel example |
+| --- | --- | --- |
+| `querySelectorAll`, `dataset` | Which object is next? | [Navigation](#navigation) |
+| `Map.get`, `??` | What happens when an item appears or disappears? | [Animation](#animation) |
+| `pointerId`, `Math.hypot` | Is this a click or a drag? | [Gestures](#gestures) |
+| `ResizeObserver`, `.fov` | What fits in the viewport? | [Camera](#camera) |
+| Repeated property assignments | Which layers actually changed? | [Updates](#updates) |
+| `indices.push`, `% width` | Which vertices share a face? | [Geometry](#geometry) |
+| A recursive walk through object references | Where does a path end? | [Paths](#paths) |
+
+### Navigation
+
+**Before** — `diagram.mjs` reads the order of rendered elements.
+
+```js
+const neighbors = [...area.querySelectorAll("[data-neighbor]")]
+  .filter(n => n.dataset.neighbor === motion.side.c);
+const i = ask("Navigate", {bias: motion.bias, count: neighbors.length});
+if (neighbors[i]) select(neighbors[i].dataset.id);
+```
+
+**After** — `Network.jump` uses the graph's ordered IDs. An empty direction
+keeps the current ID, even if the DOM still contains fading elements.
+
+```hazel
+let ids = neighbors(s.lookup(s.id))(s.motion.side) in
+let at : Int -> [String] -> String = fun i -> fun xs -> case xs
+  | [] => s.id
+  | id :: rest => if i == 0 then id else at(i - 1)(rest)
+end in at(Keys.choose(bias = s.motion.bias, count = size(ids)))(ids)
+```
+
+### Animation
+
+**Before** — `diagram.mjs` decides whether an item existed in the other
+layout while preparing data for the renderer.
+
+```js
+const id = item.object.id, previous = other.get(id);
+const pin = {id, shared: !!previous, pose: pose(previous ?? item)};
+```
+
+**After** — `Animation.align` turns a `Fan(String)` into a `Fan(Pin)`.
+The lookup returns zero or one pose. Only shared pins anchor a transition.
+An unshared pin moves from the nearest shared position, or from the center
+if no position survives. The browser schedules frames.
+
+```hazel
+let pin : Pin = case a.lookup(f.id)
+  | [] => (id = f.id, shared = false, pose = center)
+  | p :: _ => (id = f.id, shared = true, pose = p)
+end in
+Fan(id = pin, edge = f.edge, children = pins(f.children)) :: pins(rest)
+```
+
+### Gestures
+
+**Before** — `pick.mjs` remembers a press in a variable shared by several
+event handlers.
+
+```js
+const moved = e => !press || e.pointerId !== press.pointerId ||
+  Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 4;
+```
+
+**After** — `Pointer.update` distinguishes `Free` and `Armed(Contact)`.
+In the armed case, compare squared distances. Four pixels still count as
+a click. Five cancel it.
+
+```hazel
+let dx = p.x -. a.x in let dy = p.y -. a.y in
+if p.pointer != a.pointer || dx *. dx +. dy *. dy >. 16. then answer(Free, Clear)
+else if e.phase == Release then answer(Free, Confirm) else answer(e.previous, Ignore)
+```
+
+The host raycasts on press. Confirming that same target on release matters
+when the tree turns beneath a stationary pointer.
+
+### Camera
+
+**Before** — `tree.js` mixes viewport measurements with camera settings.
+
+```js
+camera.aspect = w / h;
+camera.fov = 2 * Math.atan(Math.max(studio.vertical, studio.horizontal / camera.aspect))
+  * 180 / Math.PI;
+```
+
+**After** — `Viewer.lens` takes a labeled `Size` and returns a `Lens`.
+The host measures pixels and applies the result. You can try a tall or
+wide viewport by calling the function with different dimensions in Hazel.
+
+```hazel
+let aspect = s.width /. s.height in
+let half = atan(float_max(studio.vertical, studio.horizontal /. aspect)) in
+((aspect = aspect, degrees = 360. *. half /. pi) : Lens)
+```
+
+### Updates
+
+**Before** — `tree.js` writes orbit settings on every update.
+
+```js
+controls.autoRotate = rpm > 0;
+controls.autoRotateSpeed = rpm;
+```
+
+**After** — `Viewer.update` compares the previous and current snapshots.
+When only RPM changes, the browser receives one `Spin` command. The
+camera, selection and geometry stay mounted.
+
+```hazel
+let orbit : Command = Spin(enabled = m.rpm > 0, speed = m.rpm) in
+let spin = if old.rpm != m.rpm then [orbit] else [] in
+selection @ path @ home @ spin
+```
+
+### Geometry
+
+**Before** — `plant.mjs` writes six indices for each pair of triangles.
+
+```js
+const a = first + i, b = first + (i + 1) % width;
+indices.push(a - width, b - width, b, a - width, b, a);
+```
+
+**After** — `Triangles.band` names the three corners of each face.
+The offset starts at the previous row. Set `wrap` for a bark ring and
+leave it off for a leaf. The host validates indices, adds the batch
+offset and uploads the buffers.
+
+```hazel
+let left = b.offset + i in
+let right = b.offset + int_mod(i + 1, b.width) in
+(a = left, b = right, c_index = right + b.width)
+  :: (a = left, b = right + b.width, c_index = left + b.width)
+  :: pair(i + 1)
+```
+
+### Paths
+
+**Before** — `tree.js` follows references between renderer objects and
+constructs a list in the JIT's internal representation.
+
+```js
+const path = item => {
+  if (!item) return null;
+  const geometry = {c: item.surface ? "LeafMesh" : item.points ? "BranchLine" : "NodePoint"};
+  return {h: {id: item.id, geometry}, t: path(item.towardBase)};
+};
+```
+
+**After** — `Network.path` asks for one record per ID. Each `toward`
+list contains the next ID or ends at the base. Test this with a tiny
+lookup containing one leaf, one branch and the base. The test needs no
+WebGL context.
+
+```hazel
+let climb : [String] -> [Highlight.Target] = fun xs -> case xs
+  | [] => []
+  | id :: _ =>
+    let v = r.lookup(id) in
+    (id = v.id, geometry = v.geometry) :: climb(v.toward)
+end in Highlight.trace(preview = r.preview, path = climb([r.id]))
+```
+
 ## Decide what a click changes
 
 - Use a livelit action and a pure state transition for a control. Keep
@@ -46,8 +223,8 @@ In Part 9-B, `Graphics.install` uses the JS monad to register a compiled
 callback with a one-use ticket. Pass typed events in and return typed
 drawing descriptions. For example, Hazel chooses a leaf surface and the
 [renderer](../src/web/three/tree.js) reuses its triangles. Keep browser
-objects inside the host. A missing host operation is a boundary to document,
-not a reason to embed JavaScript source in a Hazel string.
+objects inside the host. Document missing host operations explicitly. Keep raw JavaScript out of
+Hazel strings.
 
 ## Verify both paths
 
