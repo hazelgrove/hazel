@@ -1221,6 +1221,16 @@ let call_paths = {
       true,
     ),
     check(
+      "partially known nested labeled tuple preserves nested projections",
+      "module G(outer=o:(x=Int,y=Int)):S=f@<Int>(A) in fun (a:Int) -> let p=(outer=(x=a+1,y=1)) in let t:G(p).T=G(outer=p.outer).v in G(p).read(t)",
+      true,
+    ),
+    check(
+      "partially known nested tuple in multi-field argument",
+      "module G(outer=o:(x=Int,y=Int),k=z:Int):S=f@<Int>(A) in fun (a:Int) -> let p=(outer=(x=a+1,y=1),k=2) in let t:G(p).T=G(outer=p.outer,k=2).v in G(p).read(t)",
+      true,
+    ),
+    check(
       "a shared chain of tuple arguments stays linear",
       {
         let n = 20;

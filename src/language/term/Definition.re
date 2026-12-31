@@ -980,7 +980,7 @@ and as_argument = (~expanded, s, p: path) =>
           path_of_known(s, ~this=p, x),
           ~f=as_argument(~expanded, s),
         );
-      let project = name => field(s, p, name);
+      let project = labels => List.fold(labels, ~init=p, ~f=field(s));
       switch (
         arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
       ) {
@@ -1000,7 +1000,7 @@ and arguments
           scope,
           ~leaf: Typ.t => option('a),
           ~tuple: list(TupleEntry.t('a)) => 'a,
-          ~project: string => 'a=?,
+          ~project: list(string) => 'a=?,
           Lazy.t(list(Part.entry(value))),
           Known.t
         ) =>
@@ -1013,18 +1013,23 @@ and arguments
     );
   let entry = (i, e) => {
     let part = Known.entry(k, i);
+    let label = TupleEntry.known_label_name(e);
     let found =
       switch (part.at, part.parts) {
       | (Some(x), _) => leaf(x)
       | (None, Entries(_)) =>
         switch (head_of(s, TupleEntry.value(e))) {
-        | Prod({ entries, _ }) => arguments(s, ~leaf, ~tuple, entries, part)
+        | Prod({ entries, _ }) =>
+          let inner_project =
+            Option.both(project, label)
+            |> Option.map(~f=((f, outer), inner) => f([outer, ...inner]));
+          arguments(s, ~leaf, ~tuple, ~project=?inner_project, entries, part);
         | _ => None
         }
       | _ => None
       };
     switch (found, project) {
-    | (None, Some(f)) => Option.map(TupleEntry.known_label_name(e), ~f)
+    | (None, Some(f)) => Option.map(label, ~f=name => f([name]))
     | _ => found
     };
   };
