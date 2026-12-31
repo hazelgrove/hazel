@@ -60,6 +60,23 @@ module Model = {
 
   let get_statics = (model: t) => model.statics;
 
+  /* Proof and debug commands need a synchronous check. Take
+     the expression and its scope from that same check. With statics off
+     they have the same empty expression as an uninitialized editor. */
+  let checked_input = (model: t) => {
+    let source =
+      PageStatics.of_cache(
+        CachedStatics.up_to_date(model.editor.state.zipper, model.statics),
+      );
+    let term =
+      switch (PageStatics.elaboration(source)) {
+      | Current(_, term) => term
+      | NotAsked
+      | Pending(_) => CachedStatics.empty.elaborated
+      };
+    (source, term);
+  };
+
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     let source = PageStatics.of_cache(model.statics);
     {

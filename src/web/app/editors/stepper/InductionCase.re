@@ -120,12 +120,11 @@ module F = (Stepper: STEPPER) => {
         model.pattern,
       );
 
-    let source =
-      PageStatics.of_cache(CodeEditable.Model.get_statics(pattern));
+    let (source, elaborated) = CodeEditable.Model.checked_input(pattern);
     let elab_pattern =
       Calc.set(
         ~eq=Pat.fast_equal_with_annotations,
-        CodeEditable.Model.get_statics(pattern).elaborated
+        elaborated
         |> ProofHacks.remove_wrapping_function
         /* The proof reads it as the user wrote it. */
         |> StaticsBase.without_inserted_casts,

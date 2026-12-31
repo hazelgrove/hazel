@@ -8,10 +8,8 @@ open Poly;
 let print =
     (~settings: Settings.t, editor: CodeWithStatics.Model.t, key: string)
     : unit => {
-  let { editor: { state: { zipper, _ }, _ }, statics, _ }: CodeWithStatics.Model.t = editor;
-  let statics = CachedStatics.up_to_date(zipper, statics);
-  let source = PageStatics.of_cache(statics);
-  let term = statics.term;
+  let zipper = editor.editor.state.zipper;
+  let (source, elaborated) = CodeWithStatics.Model.checked_input(editor);
   let map =
     switch (PageStatics.analysis(source)) {
     | Current(_, map) => map
@@ -22,7 +20,12 @@ let print =
   switch (key) {
   | "F1" => zipper |> Zipper.show |> print
   | "F2" => zipper |> Zipper.unselect_and_zip |> Segment.show |> print
-  | "F3" => term |> Language.Exp.show |> print
+  | "F3" =>
+    switch (PageStatics.term(source)) {
+    | Current(_, term) => term |> Language.Exp.show |> print
+    | NotAsked => print("Statics disabled")
+    | Pending(_) => print("Waiting for statics")
+    }
   | "F4" =>
     switch (PageStatics.debug_info_map(source)) {
     | Current(_, text) => print(text)
@@ -31,8 +34,7 @@ let print =
     }
   | "F5" when settings.core.dynamics =>
     let env_init = Language.Builtins.env_init;
-    let (result, _) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let (result, _) = Language.Evaluator.evaluate(~env=env_init, elaborated);
     result |> Language.DHExp.show |> print;
   | "F5" => print("Dynamics disabled, cannot show evaluation.")
   | "F6" =>
@@ -87,8 +89,7 @@ let print =
       };
 
     let env_init = Language.Builtins.env_init;
-    let (_, state) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let (_, state) = Language.Evaluator.evaluate(~env=env_init, elaborated);
     let res = print_summary(state);
     switch (res) {
     | Some(summary) => print(summary)
@@ -97,8 +98,7 @@ let print =
   | "F9" =>
     /* Print program with probes in text-only format */
     let env_init = Language.Builtins.env_init;
-    let (_, state) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let (_, state) = Language.Evaluator.evaluate(~env=env_init, elaborated);
     let probe_map = state.probes |> Language.Sample.Map.finalize;
     let text =
       ProbeText.of_zipper(

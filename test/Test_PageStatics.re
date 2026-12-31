@@ -79,6 +79,7 @@ let waits = (page: Code.Model.t, id) => {
   require("waiting entry", waiting(Q.entry_value(source, id)));
   require("waiting analysis", waiting(Q.analysis(source)));
   require("waiting term", waiting(Q.term(source)));
+  require("waiting elaboration", waiting(Q.elaboration(source)));
   require("waiting completion", waiting(Q.completion(source)));
   require("waiting problems", waiting(Q.problems(source)));
 };
@@ -266,18 +267,24 @@ let ids = (page: Code.Model.t) => [
   ...Segment.IDs.all(MakeTerm.semantic_source(page.editor.state.zipper)),
 ];
 
-/* Every answer after an edit, undo or redo agrees with a fresh check. */
-let agreement = (~settings, page: Code.Model.t) => {
-  let checked = check_now(~settings, page);
+/* The source, completion and elaboration describe the same program. */
+let program = (checked: CachedStatics.t, page: Code.Model.t) => {
+  let source = Q.of_cache(page.statics);
   require(
     "source",
     Equality.syntactic.exp(
-      current(page.statics.requested, Q.term(Q.of_cache(page.statics))),
+      current(page.statics.requested, Q.term(source)),
       checked.term,
     ),
   );
-  let snapshot =
-    current(page.statics.requested, Q.completion(Q.of_cache(page.statics)));
+  require(
+    "elaboration",
+    Equality.syntactic.exp(
+      current(page.statics.requested, Q.elaboration(source)),
+      checked.elaborated,
+    ),
+  );
+  let snapshot = current(page.statics.requested, Q.completion(source));
   require(
     "completion describes this source",
     Option.exists(snapshot, ~f=s =>
@@ -287,6 +294,12 @@ let agreement = (~settings, page: Code.Model.t) => {
       )
     ),
   );
+};
+
+/* Every answer after an edit, undo or redo agrees with a fresh check. */
+let agreement = (~settings, page: Code.Model.t) => {
+  let checked = check_now(~settings, page);
+  program(checked, page);
   problems(checked, page.statics);
   List.iter(
     ids(page),

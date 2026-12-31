@@ -26,6 +26,7 @@ module Model: {
     ) =>
     t;
   let get_statics: t => Haz3lcore.CachedStatics.t;
+  let checked_input: t => (Haz3lcore.PageStatics.t, Language.Exp.t);
   let get_cursor_info: t => Cursor.cursor(Haz3lcore.Action.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Haz3lcore.Editor.Model.persistent;

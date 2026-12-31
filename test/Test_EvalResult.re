@@ -489,9 +489,47 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* A result editor first opened during the pause must never queue the old term. */
+let waits_for_source = () => {
+  let (_, waiting) = Test_Autoprobe.typed_and_waiting("1¦", ["2"]);
+  let sent = ref([]);
+  let queue = (request: WorkerServer.Request.value) =>
+    sent := [request.expr, ...sent^];
+  let calculate =
+    Web.EvalResult.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~is_edited=false,
+      ~queue_worker=Some(queue),
+    );
+  let editor = waiting.editor;
+  let paused = calculate(editor.statics, Web.EvalResult.Model.init);
+  check(int, "requests before the check", 0, List.length(sent^));
+  let checked =
+    Haz3lcore.CachedStatics.up_to_date(
+      editor.editor.state.zipper,
+      editor.statics,
+    );
+  ignore(calculate(checked, paused));
+  check(int, "requests after the check", 1, List.length(sent^));
+  check(
+    bool,
+    "the edited expression",
+    true,
+    Language.Exp.fast_equal(
+      List.hd_exn(sent^),
+      Test_Evaluator_Prelude.parse_exp("12"),
+    ),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case(
+      "Evaluation waits for the current check",
+      `Quick,
+      waits_for_source,
+    ),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

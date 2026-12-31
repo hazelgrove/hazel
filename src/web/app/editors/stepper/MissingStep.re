@@ -212,7 +212,7 @@ module Update = {
         let cached_exp =
           Calc.set(
             ~eq=Exp.fast_equal_with_annotations,
-            CodeEditable.Model.get_statics(editor).elaborated,
+            snd(CodeEditable.Model.checked_input(editor)),
             cached_exp,
           );
         // Reset result if editor changes

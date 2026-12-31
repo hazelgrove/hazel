@@ -201,10 +201,11 @@ module F =
         ~is_dynamic_term=true,
         scrut,
       );
+    let (source, elaborated) = CodeEditable.Model.checked_input(scrut);
     let elab_scrut_raw =
       Calc.set(
         ~eq=Exp.fast_equal_with_annotations,
-        CodeEditable.Model.get_statics(scrut).elaborated,
+        elaborated,
         elab_scrut_raw,
       );
     let elab_scrut_sub =
@@ -215,9 +216,7 @@ module F =
         let env = SemanticCtx.get_env(sem_ctx);
         Substitution.in_exp(env, raw);
       };
-    let scrut_statics = CodeEditable.Model.get_statics(scrut);
-    let scrut_rep_id = Exp.rep_id(scrut_statics.elaborated);
-    let source = PageStatics.of_cache(scrut_statics);
+    let scrut_rep_id = Exp.rep_id(elaborated);
     let scrut_ty = {
       let self_ty =
         switch (

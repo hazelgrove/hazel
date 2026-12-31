@@ -56,4 +56,5 @@ let count: t => int;
 let term: t => answer(Language.Exp.t);
 /* Only for existing whole-program analyses. Use the individual questions
    above for the editor. */
+let elaboration: t => answer(Language.Exp.t);
 let analysis: t => answer(Language.Statics.Map.t);

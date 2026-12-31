@@ -155,6 +155,7 @@ let count = (s: t) =>
   };
 
 let term = s => from_editor(s, s => s.term);
+let elaboration = s => read(s, s => s.elaborated, Fn.id);
 
 /* Whole-program analyses (proofs, evaluation and agent tools) still run
    locally. Never release a previous map to them while a check is pending. */
