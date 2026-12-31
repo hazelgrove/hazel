@@ -2403,6 +2403,36 @@ let tests = (
   @ write_tests
   @ error_tests
   @ shape_tests
+  @ [
+    test_case(
+      "explicit block dimensions leave room for a board",
+      `Quick,
+      () => {
+        let board = (w, h) =>
+          shape(
+            def(
+              ~name="board",
+              ~view=
+                Printf.sprintf(
+                  {|fun m -> Pure(Div([Width("%s"), Height("%s")], [Text("board")]))|},
+                  w,
+                  h,
+                ),
+              "^^livelit(^board(1))",
+            ),
+          );
+        let box = board("72ch", "27lh");
+        check(int, "columns", 72, box.horizontal);
+        check(int, "lines", 27, rows(box));
+        check(
+          int,
+          "unrelated dimensions remain inline",
+          1,
+          rows(board("100%", "50px")),
+        );
+      },
+    ),
+  ]
   @ key_tests
   @ init_tests
   @ cache_tests

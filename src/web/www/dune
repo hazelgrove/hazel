@@ -13,3 +13,17 @@
    prebundle.js
    --bundle
    --outfile=bundled.js)))
+
+; Load Three.js only when a scene mounts, including in branch previews.
+
+(rule
+ (targets tree.js)
+ (deps ../three/tree.js ../three/plant.mjs)
+ (action
+  (run
+   %{project_root}/node_modules/esbuild/bin/esbuild
+   ../three/tree.js
+   --bundle
+   --format=esm
+   --minify
+   --outfile=tree.js)))

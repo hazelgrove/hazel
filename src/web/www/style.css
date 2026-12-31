@@ -567,3 +567,44 @@ ninja-keys {
   --ninja-modal-shadow: 0px 10px 20px var(--menu-shadow);
   --ninja-overflow-background: none;
 }
+
+/* Part 9-B. Keep the scene dimensions stable while Three.js loads. */
+.tree-study {
+  width: min(100%, 440px);
+  height: min(100%, 552px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #bdc9ba;
+  border-radius: 12px;
+  background: #f3f4ec;
+  color: #20372b;
+}
+.tree-study hazel-tree {
+  display: block;
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  background: radial-gradient(ellipse at 48% 42%, #fffef8 14%, #e2e9de);
+}
+.tree-study .tree-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px;
+  font: 12px system-ui;
+}
+.tree-study .tree-controls button {
+  border: 1px solid #bccab9;
+  background: #fffef9;
+  color: #20372b;
+  border-radius: 6px;
+  font: 500 12px system-ui;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.tree-study .tree-controls button:first-child { background: #205640; color: white; }
+.tree-study .tree-controls button:hover { filter: brightness(0.92); }
+.tree-study .tree-controls button:disabled { opacity: 0.45; cursor: default; }

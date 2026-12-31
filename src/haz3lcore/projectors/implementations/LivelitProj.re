@@ -559,7 +559,9 @@ module M: Projector = {
               model,
             )
           ) {
-          | Ok(_) =>
+          | Ok((_, _, html)) =>
+            let size =
+              Option.value(HazelDOM.block_size(html), ~default=size);
             switch (failure) {
             | None => size
             | Some(reason) =>
@@ -574,7 +576,7 @@ module M: Projector = {
                 horizontal: max(size.horizontal, message.horizontal),
                 vertical: Block(rows(size) + rows(message) - 1),
               };
-            }
+            };
           | Error(err) => error_shape(err)
           }
         }

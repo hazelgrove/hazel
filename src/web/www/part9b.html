@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Part 9-B · Tree</title>
+<p>Opening Tree in Hazel Scratch…</p>
+<script type="module">
+  try {
+    const response = await fetch("./tree.hz");
+    if (!response.ok) throw Error(response.statusText);
+    const editor = new URL("./", location.href);
+    editor.searchParams.set("name", "Tree");
+    editor.searchParams.set("scene", "tree");
+    editor.searchParams.set("share", encodeURIComponent(await response.text()));
+    location.replace(editor);
+  } catch (error) {
+    document.querySelector("p").textContent = "Could not open tree.hz. " + error.message;
+  }
+</script>

@@ -1,0 +1,30 @@
+# Part 9-B   /   Tree study #
+let ^tree = {
+  type Model = (moving = Bool, rpm = Int, home = Int);
+  type Action = Int;
+  type Expansion = Model;
+  let init = pure((moving = true, rpm = 2, home = 0));
+  let update = fun m : Model -> fun a : Action ->
+    let state = obj(m) in
+    let change =
+      if a == 0 then set(field(state, "moving"), if m.moving then false else true)
+      else if a == 2 then set(field(state, "home"), m.home + 1)
+      else set(field(state, "rpm"), m.rpm + a)
+    in bind(change, fun _ -> fields(state));
+  let view = fun m : Model ->
+    Pure(Div([Class("tree-study"), Width("50ch"), Height("24lh")], [
+      Node("hazel-tree", [
+        Data("rpm", if m.moving then string_of_int(m.rpm) else "0"),
+        Data("home", string_of_int(m.home))
+      ], []),
+      Div([Class("tree-controls")], [
+        Button([OnClick(0)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
+        Button([OnClick(0 - 1), Disabled(m.rpm == 1)], [Text("Slower")]),
+        Span([], [Text(string_of_int(m.rpm) ++ " rpm")]),
+        Button([OnClick(1), Disabled(m.rpm == 8)], [Text("Faster")]),
+        Button([OnClick(2)], [Text("Reset camera")])
+      ])
+    ]));
+  let expand = fun m : Model -> m
+} in
+^^livelit(^tree(moving = true, rpm = 2, home = 0))
