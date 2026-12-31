@@ -588,6 +588,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => acc

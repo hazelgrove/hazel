@@ -144,6 +144,12 @@ let is_in_place = (e: Exp.t): bool => {
           | (Invalid(text): TPat.term) => is_no_token(text)
           | _ => false,
         ),
+      ~f_hyp=
+        ask(
+          fun
+          | (Invalid(text): Hyp.term) => is_no_token(text)
+          | _ => false,
+        ),
       ~f_mpat=
         ask(
           fun
@@ -419,6 +425,12 @@ let holes_as_text = (e: Exp.t): Exp.t => {
         switch (tp.term) {
         | MultiHole(_) => TPat.fresh(Invalid(text(TPat(tp))))
         | _ => continue(tp)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | MultiHole(_) => Hyp.fresh(Invalid(text(Hyp(h))))
+        | _ => continue(h)
         },
     ~f_mpat=
       (continue, mp) =>

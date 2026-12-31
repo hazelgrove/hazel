@@ -86,14 +86,35 @@ let grade_derivation =
   };
 };
 
-let grade_theorem = (spec: TheoremExercise.spec, _persistent_state): report => {
+let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
   let max = float_of_int(spec.max_points);
+  let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
+    TheoremExerciseMode.Model.unpersist(~settings, spec, persistent_state).
+      cells;
+  let term = (cell: CellEditor.Model.t) =>
+    MakeTerm.from_zip_for_sem(cell.editor.editor.state.zipper, ~root=Exp).
+      term;
+  let prelude = term(prelude);
+  let (scratch, _) =
+    TheoremExerciseMode.stitch(
+      ~prelude,
+      ~lemmas=term(lemmas),
+      ~theorem=term(theorem),
+    );
+  let { info_map, _ }: CachedStatics.t =
+    CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, scratch);
+  let redefinitions =
+    Redefinitions.message(~prelude, ~scratch, info_map)
+    |> Option.value_map(~default="", ~f=message =>
+         Redefinitions.to_string(message) ++ "\n"
+       );
   {
     summary:
       sprintf(
         "Theorem: manual grading required (%.0f points possible)\n",
         max,
-      ),
+      )
+      ++ redefinitions,
     overall: (0., max),
   };
 };
