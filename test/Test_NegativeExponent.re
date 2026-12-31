@@ -1,12 +1,11 @@
 open Haz3lcore;
 
 /* `1e-5` is one token, `1e-x` is a subtraction, and which of the two a text is
-   must not depend on how it was edited. Checked here: after any edits, the
-   program has the tokens and the term it has when its text is loaded whole.
+   must not depend on how it was edited. Compare unprobed edits with a
+   fresh load, and test the scope of a probe separately.
    Text alone cannot tell, since both readings print the same. */
 
-let load = (text: string): Zipper.t =>
-  Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
+let load = Test_Editing.parse_text;
 
 /* A hole prints as a space: the tokens around it do not touch */
 let text_of = (z: Zipper.t): string => Printer.of_zipper(~holes=" ", z);
@@ -46,7 +45,65 @@ let case = (start: string, name: string, acts, expected: list(string)) =>
 
 let type_ = Test_Editing.string_to_ltr_actions;
 
+let toggle = Action.Probe(ToggleManual);
+
 let examples = [
+  Test_Editing.probe_survives(
+    "A separate probe on the subtrahend stays separate",
+    ~start="1e-x3¦",
+    ~edit=[left, bksp],
+    ~expected="1e-⟦3⟧",
+  ),
+  Test_Editing.probe_survives(
+    "A corrected exponent recovers the whole probe",
+    ~start="1e-3¦",
+    ~edit=[left, Insert("x"), bksp],
+    ~expected="⟦1e-3⟧",
+  ),
+  case(
+    "1e-3¦",
+    "correct before minus and remove probe",
+    [toggle, left, left, Insert("x"), bksp, toggle],
+    ["1e-3"],
+  ),
+  case(
+    "1e-3¦+2",
+    "correct beside another operator",
+    [left, Insert("x"), bksp],
+    ["1e-3", "+", "2"],
+  ),
+  Alcotest.test_case(
+    "A structural splice separates a name from an exponent",
+    `Quick,
+    () => {
+      let pad = CompositionGo.Local.PerformUtils.pad_fusing_edges;
+      let x = Zipper.unselect_and_zip(load("x"));
+      List.iter(
+        [("1e-3¦", " x"), ("¦1e-3", "x ")], ~f=((start, expected)) =>
+        Alcotest.(check(string))(
+          start,
+          expected,
+          Printer.of_segment(pad(Test_Editing.parse_with_caret(start), x)),
+        )
+      );
+    },
+  ),
+  Alcotest.test_case(
+    "Loading cuts the same exponent words as editing", `Quick, () =>
+    List.iter(
+      ["1e-3", "1e-3x", "1e-3.5", "1e-3_0", "1e- 3", "1e -3", "1e-3+2"],
+      ~f=text => {
+        let words =
+          String.split(text, ~on=' ')
+          |> List.concat_map(~f=Form.tokens_of_run);
+        Alcotest.(check(list(string)))(
+          text,
+          words,
+          tokens_of(load(text)),
+        );
+      },
+    )
+  ),
   Test_Editing.probe_survives(
     "A digit inserted inside an exponent keeps its probe",
     ~start="1e-5¦",
@@ -176,6 +233,7 @@ let edits: array(Action.t) = [|
   Insert(" "),
   Insert("+"),
   Insert("_"),
+  Insert("."),
   left,
   left,
   left,
@@ -202,7 +260,7 @@ let rec left_of_holes = (z: Zipper.t): Zipper.t =>
   | Some(Grout(_)) =>
     switch (Test_Editing.perform_one(left, z)) {
     | Ok(z) => left_of_holes(z)
-    | Error(_) => z
+    | Error(err) => Alcotest.fail(Action.Failure.show(err))
     }
   | Some(Tile(_) | Secondary(_) | Projector(_))
   | None => z
@@ -253,7 +311,11 @@ let apply_edits = ((start, ns)) => {
       ~f=(z, n) =>
       switch (Test_Editing.perform_one(edits[n], z)) {
       | Ok(z) => left_of_holes(z)
-      | Error(_) => z /* a move past the edge, say */
+      | Error(Cant_move | Cant_select | Cant_destruct) => z /* past an edge */
+      | Error(err) =>
+        Alcotest.fail(
+          Action.show(edits[n]) ++ " " ++ Action.Failure.show(err),
+        )
       }
     );
   QCheck.assume(!List.exists(tokens_of(z), ~f=is_cut_float));
@@ -290,7 +352,43 @@ let numbers = {
   QCheck.make(~print=Fn.id, gen);
 };
 
+/* Correcting a typo beside the sign restores the probed number even
+   after toggling the probe off. */
+let probe_recovers = ((number, before_minus)) => {
+  let start = Test_Editing.perform(Zipper.init(), type_(number) @ [toggle]);
+  let (mantissa, _) = String.lsplit2_exn(number, ~on='-');
+  let steps =
+    String.length(number) - String.length(mantissa) - (before_minus ? 0 : 1);
+  let fixed =
+    Test_Editing.perform(
+      start,
+      Test_Editing.mv_l(steps) @ [Insert("x"), bksp],
+    );
+  let bare = Test_Editing.perform(fixed, [toggle]);
+  List.equal(String.equal, tokens_of(fixed), [number])
+  && (
+    switch (Zipper.unselect_and_zip(fixed)) {
+    | [Tile(t)] =>
+      Zipper.has_manual(fixed, t.id) && Zipper.has_manual(start, t.id)
+    | _ => false
+    }
+  )
+  && List.is_empty(bare.refractors.manuals)
+  && List.equal(String.equal, tokens_of(bare), [number])
+  && reads_as_loaded(bare);
+};
+
 let tests = [
+  (
+    "Negative exponent: probe",
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "correcting beside the sign restores the probed number",
+      QCheck.pair(numbers, QCheck.bool),
+      probe_recovers,
+    ),
+  ),
   (
     "Negative exponent: correction",
     QuickAndSlow.law(

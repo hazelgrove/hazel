@@ -556,34 +556,34 @@ let insertion_tests = [
    * the `-` must stay in the number, so no operator grout appears. */
   test(
     ~name="Type float with negative exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-5"),
+    ~acts=string_to_ltr_actions("1e-5"),
     ~goal={|1e-5¦|},
   ),
   test(
     ~name="Type float with fraction and negative exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("1.e-5"),
+    ~acts=string_to_ltr_actions("1.e-5"),
     ~goal={|1.e-5¦|},
   ),
   /* What follows can rule the number out, and then the `-` is a subtraction
    * after all: no operator grout between it and what was typed. */
   test(
     ~name="Type name after unfinished exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-x"),
+    ~acts=string_to_ltr_actions("1e-x"),
     ~goal={|1e-x¦|},
   ),
   test(
     ~name="Type letter after negative exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-5a"),
+    ~acts=string_to_ltr_actions("1e-5a"),
     ~goal={|1e-5a¦|},
   ),
   test(
     ~name="Type space after unfinished exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e- x"),
+    ~acts=string_to_ltr_actions("1e- x"),
     ~goal={|1e- x¦|},
   ),
   test(
     ~name="Close parens on unfinished exponent",
-    ~acts=mk({|¦|}) @ string_to_ltr_actions("(1e-)"),
+    ~acts=string_to_ltr_actions("(1e-)"),
     ~goal={|(1e-?)¦|},
   ),
   test(

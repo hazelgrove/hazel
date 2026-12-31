@@ -160,7 +160,12 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
   /* Reassociate joins the number with its first tile's id. Retyping
      the minus here would only split the number again and lose that id. */
   if (List.equal(String.equal, tokens, wanted)
-      || List.exists(wanted, ~f=Token.has_negative_exponent)) {
+      || (
+        switch (wanted) {
+        | [word] => Token.has_negative_exponent(word)
+        | _ => false
+        }
+      )) {
     z;
   } else {
     let length = List.sum((module Int), ~f=Token.length);

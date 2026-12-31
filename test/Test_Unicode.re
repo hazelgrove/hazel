@@ -310,25 +310,24 @@ let operator_tests = [
   ),
   test_case("negative exponents are joined from their parts", `Quick, () => {
     List.iter(
-      ["1e-5", "2.5E-10", "1e-x", "1e-5a", "_1e-1", "1-5", "1e-", "->"],
-      ~f=text => {
-        let expected =
-          switch (text) {
-          | "1e-x" => ["1e", "-", "x"]
-          | "1e-5a" => ["1e", "-", "5a"]
-          | "_1e-1" => ["_1e", "-", "1"]
-          | "1-5" => ["1", "-", "5"]
-          | "1e-" => ["1e", "-"]
-          | _ => [text]
-          };
-        check(
-          list(string),
-          text,
-          expected,
-          Haz3lcore.Form.tokens_of_run(text),
-        );
-      },
-    )
+      [
+        ("1e-5", ["1e-5"]),
+        ("2.5E-10", ["2.5E-10"]),
+        ("1e-x", ["1e", "-", "x"]),
+        ("1e-5a", ["1e", "-", "5a"]),
+        ("_1e-1", ["_1e", "-", "1"]),
+        ("1-5", ["1", "-", "5"]),
+        ("1e-", ["1e", "-"]),
+        ("->", ["->"]),
+      ],
+      ~f=((text, expected)) => {
+      check(
+        list(string),
+        text,
+        expected,
+        Haz3lcore.Form.tokens_of_run(text),
+      )
+    })
   }),
   test_case(
     "the non-ASCII whitelist is operator, and it is the Drv vocabulary",
