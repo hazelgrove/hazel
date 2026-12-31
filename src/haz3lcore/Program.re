@@ -122,7 +122,7 @@ let divide = (~root, ~prefer=?, ~assembled=?, z: Zipper.t) => {
       || Option.exists(List.hd(pieces), ~f=p =>
            Id.equal(Piece.id(p), wanted)
          )
-    | _ => false
+    | ([_, ..._], Outer, None) => false
     };
   let rec through = (n, tail) =>
     switch (tail) {
