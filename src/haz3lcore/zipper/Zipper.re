@@ -1189,12 +1189,24 @@ let do_towards_point =
 
   let init = caret_point(z);
   let d_to_goal = direction_to_from(goal, init);
-  let max_iter = 100_000;
+  /* A click may cross the whole document. Count the possible caret
+   * positions (including each line end) only on unusually long walks.
+   * A malformed step can advance its column forever on the same token,
+   * so the no-progress check alone is insufficient. */
+  let ordinary_walk = 100_000;
+  let positions =
+    lazy(
+      Measured.Rows.fold(
+        (_, row: Measured.Rows.shape, n) => n + row.max_col + 1,
+        measured.rows,
+        0,
+      )
+    );
   let rec go = (iter: int, prev: t, curr: t) => {
-    if (iter > max_iter) {
+    if (iter > ordinary_walk && iter > Lazy.force(positions)) {
       failwith(
         "do_towards_point: exceeded "
-        ++ string_of_int(max_iter)
+        ++ string_of_int(max(ordinary_walk, Lazy.force(positions)))
         ++ " iterations (goal="
         ++ Point.show(goal)
         ++ ", init="

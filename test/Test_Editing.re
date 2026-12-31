@@ -6626,6 +6626,25 @@ let smart_selection_tests = [
 ];
 
 let move_after_char_select_tests = [
+  test_case(
+    "Move.Point across more than 100,000 characters",
+    `Quick,
+    () => {
+      let line = "#" ++ String.make(99, 'a') ++ "#\n";
+      let text =
+        "123 +\n" ++ String.concat(List.init(1000, ~f=_ => line)) ++ "0";
+      let z =
+        Zipper.unzip(Option.value_exn(FastParse.of_text(~root=Exp, text)));
+      let measured = CachedSyntax.init(z).measured;
+      let at = z => Zipper.Caret.point(measured, z);
+      let first = perform(z, [move_point(~row=0, ~col=2, ())]);
+      check(int, "row", 0, at(first).row);
+      check(int, "column", 2, at(first).col);
+      let last = perform(first, [move_point(~row=1001, ~col=1, ())]);
+      check(int, "return row", at(z).row, at(last).row);
+      check(int, "return column", at(z).col, at(last).col);
+    },
+  ),
   test_terminates(
     ~name="Move.Point after char-level Select: cross linebreak",
     ~acts=
