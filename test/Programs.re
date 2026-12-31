@@ -520,6 +520,19 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
+/* Equality pairs exports by name even when an operand has type ?.
+   Mismatched names leave the comparison stuck. */
+let gen_member_comparison = st => {
+  let n = digit(st);
+  Printf.sprintf(
+    "let m={let x=%s} in (m:?) %s {let %s=%s}",
+    n,
+    pick(["==", "!="], st),
+    pick(["x", "y"], st),
+    n,
+  );
+};
+
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
   let written = t => written(scope, t, st);
@@ -911,6 +924,13 @@ and gen_operation = (scope, t, fuel, st): string => {
     switch (pick([`Int, `Float, `Any, `Any, `Any], st)) {
     | `Int => operation(["<", "<=", ">", ">="], Int)
     | `Float => operation(["<.", "<=.", ">.", ">=.", "==.", "!=."], Float)
+    | `Any
+        when
+          scope.options.stuck
+          && scope.options.unknowns
+          && scope.options.shadows
+          && percent(20, st) =>
+      "(" ++ gen_member_comparison(st) ++ ")"
     | `Any =>
       let compared =
         pick([Int, Int, String, Bool, List(Int), Pair(Int, String)], st);

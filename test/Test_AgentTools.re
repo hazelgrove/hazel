@@ -5768,12 +5768,12 @@ let module_member_tests = (
       () => {
         let result =
           apply_and_render(
-            "let m = { let x = 1; let y = x + 2 } in m",
+            "let m = { let x = 1; let y = x == 2 } in m",
             Update(Pattern, "m/x", "base"),
           );
         check_rendered(
           "member_rename",
-          "let m = { let base = 1; let y = base + 2 } in m",
+          "let m = { let base = 1; let y = base == 2 } in m",
           result,
         );
       },
@@ -5895,6 +5895,26 @@ let module_member_tests = (
           Update(Pattern, "M/x", "z"),
           ["member"],
           read,
+        )
+      )
+    ),
+    test_case(
+      "equality observes either member name through an unknown type",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(m:?) == {let x=1}",
+          "(m:?) == {let y=1}",
+          "(m:?) == ({let x=1}:?)",
+          "m != {let x=1}",
+        ],
+        ~f=comparison =>
+        expect_failure_mentioning(
+          "let m={let x=1} in " ++ comparison,
+          Update(Pattern, "m/x", "y"),
+          ["equality"],
+          comparison,
         )
       )
     ),
@@ -6117,6 +6137,7 @@ module RenameLaw = {
     by: string,
     replacement: string,
     fresh: bool,
+    member: bool,
   };
 
   let nodes = z =>
@@ -6156,12 +6177,14 @@ module RenameLaw = {
     | _ => None
     };
 
-  /* Change a leading name without changing its parameters or annotation.
-     For exports only draw fresh names so the inverse is unambiguous. */
-  let proposal = (nodes, collide, (id, node)) => {
-    let name = HighLevelNodeMap.id_to_name(nodes, id);
-    let member = CompositionGo.Local.Utils.is_module_member(node);
-    if (Token.is_var(name) || Token.is_ctr(name)) {
+  /* Use fresh names for exports so the inverse is unambiguous, except
+     when deliberately making compared members agree or disagree. */
+  let proposal = (~comparison, ~member, collide, name) =>
+    if (comparison && !member) {
+      None;
+    } else if (comparison && collide) {
+      Some((name, String.equal(name, "x") ? "y" : "x", false));
+    } else if (Token.is_var(name) || Token.is_ctr(name)) {
       let upper = Char.is_uppercase(name.[0]);
       let quoted = String.is_prefix(name, ~prefix="$");
       let fresh = !collide || member || quoted;
@@ -6179,21 +6202,22 @@ module RenameLaw = {
     } else {
       None;
     };
-  };
 
-  let choose = (z, index, collide) => {
+  let choose = (~comparison, z, index, collide) => {
     let ns = nodes(z);
     let available =
       Id.Map.to_alist(ns)
-      |> List.filter_map(~f=((id, node) as candidate) =>
-           Option.map(proposal(ns, collide, candidate), ~f=names =>
-             (id, node, names)
-           )
-         );
+      |> List.filter_map(~f=((id, node)) => {
+           let member = CompositionGo.Local.Utils.is_module_member(node);
+           let name = HighLevelNodeMap.id_to_name(ns, id);
+           Option.map(proposal(~comparison, ~member, collide, name), ~f=names =>
+             (id, node, member, names)
+           );
+         });
     if (List.is_empty(available)) {
       QCheck.assume_fail();
     };
-    let (id, node, (name, by, fresh)) =
+    let (id, node, member, (name, by, fresh)) =
       List.nth_exn(available, index mod List.length(available));
     QCheck.assume(!String.equal(name, by));
     let pat = CompositionGo.Local.Utils.get_inner_term_id(Pat, node);
@@ -6216,6 +6240,7 @@ module RenameLaw = {
       by,
       replacement: by ++ rest,
       fresh,
+      member,
     };
   };
 
@@ -6311,7 +6336,11 @@ module RenameLaw = {
     | Action.Failure.Composition_action_failure(why)
         when
           String.is_prefix(why, ~prefix="Not ")
-          && (!edit.fresh || String.is_substring(why, ~substring="member")) =>
+          && (
+            !edit.fresh
+            || edit.member
+            && String.is_substring(why, ~substring="member")
+          ) =>
       true
     | _ =>
       QCheck.Test.fail_report(
@@ -6319,20 +6348,30 @@ module RenameLaw = {
       )
     };
 
-  let cases = options =>
+  let cases = (~comparisons=false, options) => {
+    let ordinary =
+      QCheck.Gen.map(
+        code => (code, false),
+        Programs.gen(~one_result=true, options),
+      );
+    let compared =
+      QCheck.Gen.map(code => (code, true), Programs.gen_member_comparison);
     QCheck.make(
       ~print=
-        ((code, i, c)) =>
+        (((code, _), i, c)) =>
           Printf.sprintf("%s\nchoice %d, try collision %b", code, i, c),
       QCheck.Gen.triple(
-        Programs.gen(~one_result=true, options),
+        comparisons
+          ? QCheck.Gen.oneof_weighted([(9, ordinary), (1, compared)])
+          : ordinary,
         QCheck.Gen.int_range(0, 999),
         QCheck.Gen.bool,
       ),
     );
+  };
 
   /* Renaming a declaration preserves the program or explains the refusal. */
-  let keeps_meaning = ((code, index, collide)) => {
+  let keeps_meaning = (((code, comparison), index, collide)) => {
     let z =
       switch (
         FastParse.of_text(
@@ -6344,7 +6383,7 @@ module RenameLaw = {
       | Some(seg) => Zipper.unzip(seg)
       | None => mk_zipper(code)
       };
-    let edit = choose(z, index, collide);
+    let edit = choose(~comparison, z, index, collide);
     let undo =
       edit.fresh
         ? String.substr_replace_all(~pattern=edit.by, ~with_=edit.name)
@@ -6370,11 +6409,14 @@ module RenameLaw = {
       ~count=100,
       ~parts=10,
       ~slow_cases=
-        cases({
-          ...Programs.running,
-          shadows: true,
-          size: 2,
-        }),
+        cases(
+          ~comparisons=true,
+          {
+            ...Programs.running,
+            shadows: true,
+            size: 2,
+          },
+        ),
       "a rename keeps the value, type and errors or explains its refusal",
       cases({
         ...Programs.running,

@@ -153,7 +153,7 @@ let update_body: API.Json.t =
 let update_pattern_description = {|
 Renames or changes the pattern (left-hand side of `=`) of the binding at the given path.
 Updates references to the renamed values, modules and type aliases.
-Works at module MEMBER paths ("M/helper") — internal uses follow the rename. A selection (`M.member`) or signature mentioning the old or new name may refer to the member, so it blocks the rename.
+Works at module MEMBER paths ("M/helper") — internal uses follow the rename. A selection (`M.member`) or signature mentioning the old or new name may refer to the member, so it blocks the rename. Equality that may compare modules also blocks the rename because it observes member names.
 
 Parameters:
 path: string — slash-delimited path to the binding to rename. Nested defs: use outer/inner. Duplicate sibling names are ambiguous — disambiguate with "name#k" (k-th occurrence in program order, 1-based).

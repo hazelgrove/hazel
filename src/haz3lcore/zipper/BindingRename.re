@@ -96,17 +96,30 @@ let member_read = (info: Info.t) =>
   switch (info) {
   | InfoSig({ user_term, _ }) =>
     Option.map(Sig.declared_by(user_term), ~f=fst)
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoMPat(_)
-  | InfoLabel(_)
-  | InfoMod(_)
-  | InfoHyp(_)
-  | InfoDrv(_)
-  | Secondary(_) => Option.bind(Info.selection_label(info), ~f=Label.name)
+  /* Info knows all the selection forms outside signatures. */
+  | _ => Option.bind(Info.selection_label(info), ~f=Label.name)
   };
+
+/* Equality pairs module members by name, even inside other values.
+   A hole or a type parameter can conceal a module at run time. */
+let compares_modules = (map, info: Info.t) => {
+  let possible = e =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
+    | None => true
+    | Some({ typ_ctx, syn_ty, _ }) =>
+      Typ.has_unknown(syn_ty)
+      || !List.is_empty(Typ.free_vars(syn_ty))
+      || Typ.may_have_module(typ_ctx, syn_ty)
+    };
+  switch (info) {
+  | InfoExp({
+      user_term: { term: BinOp(Poly(Equals | NotEquals), left, right), _ },
+      _,
+    }) =>
+    possible(left) || possible(right)
+  | _ => false
+  };
+};
 
 /* Mod.type_name is for evaluated items. A written member can
    still have parameters and parentheses. */
@@ -155,6 +168,8 @@ let member_refusal = (~before, ~after, (old, by): change) => {
     Some(
       "a selection or signature may refer to this member by its old or new name.",
     );
+  } else if (Id.Map.exists(before, ~f=compares_modules(before))) {
+    Some("module equality may depend on this member's name.");
   } else {
     None;
   };
