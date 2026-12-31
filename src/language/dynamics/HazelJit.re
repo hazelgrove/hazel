@@ -98,6 +98,17 @@ const project = (t, lab) => {
    issues a fresh ticket for an installation. Publish only on commit. */
 const graphics = Object.freeze(Object.create(null));
 const callbacks = new WeakMap();
+// Convert the adapter's data to the JIT representation of records,
+// variants and lists. No host objects cross the boundary.
+function encode(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
+  if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
+    return {h:encode(value.h), t:encode(value.t)};
+  }
+  const keys = Object.keys(value);
+  return tup(keys.map(k => encode(value[k])), keys.map(key));
+}
 function runJS(cmd, publish) {
   const stack = [];
   for (;;) {
@@ -121,7 +132,7 @@ function runJS(cmd, publish) {
           const {fuel, deadline, depth} = R;
           try {
             R.limit(50000000, 50);
-            return runJS(f(input), null);
+            return runJS(f(encode(input)), null);
           } finally {
             Object.assign(R, {fuel, deadline, depth});
           }

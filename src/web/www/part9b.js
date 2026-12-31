@@ -9,21 +9,6 @@ globalThis.hazelInstallSurface = (ticket, respond) => {
   if (receive) queueMicrotask(() => receive(respond));
 };
 
-// Convert the adapter's data to the JIT representation of records,
-// variants and lists. No host objects cross the boundary.
-function encode(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
-  if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
-    return {h:encode(value.h), t:encode(value.t)};
-  }
-  const keys = Object.keys(value);
-  const tuple = keys.map(k => encode(value[k]));
-  keys.forEach((key,i) => { tuple[key] = tuple[i]; });
-  Object.defineProperty(tuple, "$l", {value:keys});
-  return tuple;
-}
-
 // The module and its Three.js dependencies load only for a mounted tree.
 class HazelTree extends HTMLElement {
   static observedAttributes = ["data-rpm", "data-home", "data-fullscreen", "data-focus", "data-up", "data-down", "data-trace"];
@@ -40,7 +25,7 @@ class HazelTree extends HTMLElement {
     const ticket = this.#ticket = crypto.randomUUID();
     waiting.set(ticket, respond => {
       if (ticket !== this.#ticket || !this.isConnected) return;
-      const request = (c, v) => respond({c, v:encode(v)}).v;
+      const request = (c, v) => respond({c, v}).v;
       // Installation runs in a microtask after connectedCallback has returned.
       try {
         if (!this.#scene) {
