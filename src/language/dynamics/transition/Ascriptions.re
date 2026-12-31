@@ -232,13 +232,14 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BuiltinFun(_)
   | LabelLit(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | DeferredAp(_) => Some([])
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([])
-  | Ap(_, { term: Constructor(name, _), _ }, d) =>
-    String.is_prefix(name, ~prefix="$") ? None : Some([d])
+  /* As in Transition, one that takes no argument cannot be applied. */
+  | Ap(_, { term: Constructor(name, _), _ } as ctor, d) =>
+    String.is_prefix(name, ~prefix="$") || is_nullary(ctor)
+      ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
   /* A function may have its own type with it, as a constructor and a partial
      application have. Any other cast has failed. */
@@ -304,7 +305,6 @@ and is_function = (d: DHExp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -367,8 +367,12 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
-  /* any other form */
+  /* A label that is a hole is still to be filled in. */
+  | Tuple(es)
+  | DeferredAp(_, es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+    false
+  /* parts_of_value names every form, and gives None for each that is no
+     value yet. */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
@@ -950,11 +954,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    | (ProofObject(e1), ProofOf(e2))
-        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
-      Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
-      )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
@@ -1061,7 +1060,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Test(_), _)
     | (HintedTest(_), _)
     | (Cons(_), _)
-    | (ProofObject(_), _)
     | (Constructor(_), _)
     | (Module(_), _)
     | (ModuleExp(_), _) => None

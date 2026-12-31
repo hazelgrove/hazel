@@ -125,6 +125,7 @@ The intermediate state between deletion and insertion can have holes.
 | Editor move and edit | Count move, delete 0 and insert 1 separately, with statics and syntax already prepared. Refresh both between keystrokes outside the count. After the move or replacement, measure statics and syntax on the changed zipper. |
 | Editor evaluation | Before the edit, evaluate and save the cache. After the edit, evaluate with that cache and the edited program's ids. Both use the worker's yielding evaluator. |
 | `rich` completion | Complete a partial module member after statics. The cold program also exercises polymorphism and exhaustive matching. |
+| `type-name` | Type the first two letters of a name, alone, after `1 + ` and after `true && `: the insertion, statics and the suggestions for each letter. |
 | Paste | Paste a list or tuple of 64 or 256 items into an empty editor, then make the term. |
 | `eval-bench` | Evaluate `bench/eval-bench.hz` normally and with incremental recording enabled. Parsing and statics are outside these two counts. |
 
@@ -313,6 +314,12 @@ grow like `n`: the families hold finished programs only.
 
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
+The fit compares successive increases. A final increase of at most 1% counts
+as flat. If only the preceding increase is flat, dividing by it magnifies small
+changes in map lookup depth. With five sizes available, the check then fits
+every other size (two quadruplings), keeping the exponent of the last
+doubling alone as a lower bound. Where the counts also fall from one size to
+the next by as much as they rose before, only the last doubling counts.
 A stage fails when `k` exceeds its expected exponent by more than
 `tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
 redo statics and the syntax cache for the whole program. A stage far past

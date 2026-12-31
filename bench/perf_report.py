@@ -27,6 +27,8 @@ import time
 # See docs/performance.md for the calibration.
 BLOCK_PCT = 1
 COUNTER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scaling", "count_work.js")
+# These filters select disjoint benchmark families in hazel_bench.re.
+FAMILIES = ("let100", "let500", "rich", "type-name", "paste/list", "paste/tuple")
 WORK_PCT = 1.0
 WORK_MIN_STEPS = 20
 # Per harness invocation. A full work-count run takes seconds, an
