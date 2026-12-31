@@ -589,20 +589,33 @@ let named_as_written = (e: Exp.t): Exp.t => {
 };
 
 /* A cast of a value to any of the types gives what it gives with no shortcut.
-   What types the constructors carry is not compared. */
+   What types the constructors carry is not compared, nor where a `?` in the type
+   of a failed cast came from. */
 let casts_as_each_part = ((types, src): (string, string)): bool => {
   let value = src =>
     Test_Evaluator_Prelude.evaluate(
       snd(StandaloneProgram.statics_and_elab(AtOnce.exp(types ++ src))),
     );
   let without_types =
-    TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) =>
-      switch (e.term) {
-      | Constructor(name, _) =>
-        IdTagged.FreshGrammar.Exp.constructor(name, None)
-      /* Nothing else is a constructor. */
-      | _ => continue(e)
-      }
+    TermBase.Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Constructor(name, _) =>
+            IdTagged.FreshGrammar.Exp.constructor(name, None)
+          /* Nothing else is a constructor. */
+          | _ => continue(e)
+          },
+      ~f_typ=
+        (continue, ty: Typ.t) =>
+          switch (ty.term) {
+          | Unknown(_) => {
+              ...ty,
+              term: Unknown(Internal),
+            }
+          /* No other type says where it came from. */
+          | _ => continue(ty)
+          },
     );
   let v = value(src);
   List.for_all(
