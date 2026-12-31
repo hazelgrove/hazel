@@ -698,7 +698,7 @@ ninja-keys {
   justify-content: center;
   gap: 16px;
 }
-.tree-study .tree-focus { display: none; }
+.tree-study .tree-install, .tree-study .tree-focus { display: none; }
 .tree-study .tree-levels { border-left: 1px solid var(--tree-line); }
 .tree-study .tree-levels button:not(:first-child) { min-width: 28px; }
 .tree-study .tree-path {

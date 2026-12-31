@@ -63,7 +63,7 @@ function anchors(items, links, other) {
   return result;
 }
 
-function motion(canvas) {
+function motion(canvas, ask) {
   let previous, frame;
   const center = {x:0, y:0, size:0, opacity:0};
   return next => {
@@ -102,11 +102,12 @@ function motion(canvas) {
     for (const item of next.items) {
       motions.push({item, start:from.get(item.object.id) ?? center, end:item});
     }
+    const duration = Math.max(1, Math.min(5000, ask("Appearance").duration));
     let startTime;
     function draw(now) {
       if (!canvas.isConnected) return;
       startTime ??= now;
-      const u = animate ? Math.max(0, Math.min(1, (now - startTime) / 360)) : 1;
+      const u = animate ? Math.max(0, Math.min(1, (now - startTime) / duration)) : 1;
       const t = u*u*(3-2*u);
       const mix = (a, b) => a + t * (b - a);
       for (const {item, start, end} of motions) {
@@ -139,7 +140,7 @@ function motion(canvas) {
   };
 }
 
-export function diagram(root, select, preview) {
+export function diagram(root, select, preview, ask) {
   const panel = document.createElement("section");
   panel.innerHTML = `<style>
     section {position:absolute;inset:0 0 0 50%;border-left:1px solid var(--tree-line);
@@ -156,7 +157,7 @@ export function diagram(root, select, preview) {
     <footer>↑ ↓ move one step · Add ← or → to choose a side</footer>`;
   root.append(panel);
   const canvas = panel.querySelector("svg");
-  const transition = motion(canvas);
+  const transition = motion(canvas, ask);
   return (focus, up, down) => {
     const { items, links } = layout(focus, up, down);
     panel.querySelector("b").textContent = focus.kind;
@@ -242,7 +243,7 @@ export function diagram(root, select, preview) {
 
 // Defer a single vertical arrow until keyup so either half of a chord
 // can arrive first. A chord never also emits a straight step on release.
-export function navigation(root, select) {
+export function navigation(root, select, ask) {
   const host = root.host;
   const panel = host.parentElement;
   const area = root.querySelector("section");
@@ -256,9 +257,8 @@ export function navigation(root, select) {
     const side = vertical === "ArrowUp" ? "up" : "down";
     const neighbors = area.querySelectorAll('[data-neighbor="' + side + '"]');
     if (neighbors.length) {
-      const i = horizontal === "ArrowLeft" ? 0 :
-        horizontal === "ArrowRight" ? neighbors.length - 1 : Math.floor((neighbors.length - 1) / 2);
-      select(neighbors[i].dataset.id);
+      const i = ask("Navigate", {left: horizontal === "ArrowLeft", right: horizontal === "ArrowRight", count: neighbors.length});
+      if (neighbors[i]) select(neighbors[i].dataset.id);
     }
     moved = true;
   };

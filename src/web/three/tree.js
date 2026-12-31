@@ -36,13 +36,15 @@ export function mount(root) {
     field.value = id;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
-  const showDiagram = diagram(root, select, preview);
-  const stopNavigation = navigation(root, select);
+  let request;
+  const ask = (name, input) => request(name, input);
+  const showDiagram = diagram(root, select, preview, ask);
+  const stopNavigation = navigation(root, select, ask);
   const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ...coords);
   onPick(canvas, targetAt, select);
-  const ink = new MeshBasicMaterial({ color: 0x0055ff, depthTest: false, depthWrite: false, side: DoubleSide });
-  const trail = new MeshBasicMaterial({ color: 0x70989c, depthTest: false, depthWrite: false, side: DoubleSide });
-  const purple = new MeshBasicMaterial({ color: 0xb329ff, depthTest: false, depthWrite: false, side: DoubleSide });
+  const ink = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
+  const trail = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
+  const purple = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
   const markers = [], previews = [];
   let selected, levels, drawing, hovered, pointer;
   function clearMarkers(list = markers) {
@@ -193,6 +195,14 @@ export function mount(root) {
   });
   observer.observe(root.host);
   return {
+    configure(callback) {
+      request = callback;
+      const palette = request("Appearance");
+      ink.color.set(palette.cursor);
+      trail.color.set(palette.path);
+      purple.color.set(palette.hover);
+      levels = undefined;
+    },
     update(rpm, reset, source, focus, up, down, trace) {
       redraw(source);
       focusOn(focus, up, down);

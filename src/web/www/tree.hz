@@ -27,7 +27,7 @@ test speed(3) == 3 end;
 # 2. A click sends an action. step computes the next state. #
 # home and fs count reset and fullscreen requests. focus names the selected object. #
 type TreeAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + ToggleFullscreen
-  + Focus(String) + MoreUp + LessUp + MoreDown + LessDown + TogglePath in
+  + Focus(String) + MoreUp + LessUp + MoreDown + LessDown + TogglePath + Install(String) in
 type State = (moving = Bool, rpm = Int, home = Int, fs = Int, focus = String, up = Int, down = Int, trace = Bool) in
 let initial : State = (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true) in
 let extent = fun n : Int -> if n < 1 then 1 else if n > 4 then 4 else n in
@@ -41,6 +41,7 @@ let step = fun (m : State, a : TreeAction) ->
     (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs,
      focus = d.focus, up = extent(d.up), down = extent(d.down), trace = m.trace) in
   case a
+  | Install(_) => m
   | StartOrbit => camera(moving = true, rpm = m.rpm, home = m.home, fs = m.fs)
   | PauseOrbit => camera(moving = false, rpm = m.rpm, home = m.home, fs = m.fs)
   | Slower => camera(moving = m.moving, rpm = speed(m.rpm - 1), home = m.home, fs = m.fs)
@@ -131,6 +132,22 @@ module Tree = {
       ++ " 36 24 160 120 70" ++ whorl(0)
 } in
 
+# The graphics host calls this function on mount and on each interaction. #
+type SurfaceEvent = + Appearance + Navigate((left = Bool, right = Bool, count = Int)) in
+type AppearanceSettings = (duration = Int, cursor = String, path = String, hover = String) in
+type SurfaceReply = + Palette(AppearanceSettings) + Index(Int) in
+module Graphics = {
+  let choose = fun (left = left, right = right, count = count) ->
+    if left then 0 else if right then count - 1 else (count - 1) / 2;
+  let respond = fun event : SurfaceEvent ->
+    let answer : SurfaceReply = case event
+      | Appearance => Palette(duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
+      | Navigate(keys) => Index(choose(keys))
+    end in (pure(answer) : JS(SurfaceReply));
+  let install = fun (ticket : String, ref : ForeignRef) ->
+    bind(host("Graphics"), fun surface ->
+      bind(call(surface, "install", (ticket, callback(respond))), fun _ -> pure(ref)))
+} in
 let ^tree = {
   type Model = ForeignRef;
   type Action = TreeAction;
@@ -138,7 +155,10 @@ let ^tree = {
   # 7. Keep the control state behind a stable reference. The view reads it on each update. #
   let init = foreign_new(initial);
   let update = fun ref : Model -> fun a : Action ->
-    foreign_modify(ref, fun m : State -> (step(m, a) : State));
+    case a
+    | Install(ticket) => Graphics.install(ticket, ref)
+    | _ => foreign_modify(ref, fun m : State -> (step(m, a) : State))
+    end;
   let view = fun ref : Model ->
     Bind((foreign_get(ref), fun m : State ->
     # Start here. build draws the trunk and calls whorl, which calls fork. #
@@ -154,6 +174,7 @@ let ^tree = {
         Data("fullscreen", string_of_int(m.fs)),
         Data("home", string_of_int(m.home))
       ], []),
+      Input([Class("tree-install"), OnInput(fun ticket : String -> Install(ticket))]),
       Input([Class("tree-focus"), OnInput(fun id : String -> Focus(id))]),
       Button([Class("tree-path"), OnClick(TogglePath)], [Text(if m.trace then "Hide path" else "Show path")]),
       Button([Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),

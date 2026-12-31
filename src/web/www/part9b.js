@@ -1,10 +1,44 @@
 let revealTree = new URLSearchParams(location.search).get("scene") === "tree";
 
+// Only the element that asked for a callback can claim it. Requests
+// expire on disconnect and cannot be replayed by another instance.
+const waiting = new Map();
+globalThis.hazelInstallSurface = (ticket, respond) => {
+  const receive = waiting.get(ticket);
+  waiting.delete(ticket);
+  if (receive) queueMicrotask(() => receive(respond));
+};
+
 // The module and its Three.js dependencies load only for a mounted tree.
 class HazelTree extends HTMLElement {
   static observedAttributes = ["data-rpm", "data-home", "data-scene", "data-fullscreen", "data-focus", "data-up", "data-down", "data-trace"];
   #scene;
   #generation = 0;
+  #ticket;
+  #mount;
+  #install = () => {
+    if (!this.isConnected || !this.#mount) return;
+    const field = this.#panel.querySelector(".tree-install");
+    if (!field) return;
+    waiting.delete(this.#ticket);
+    const ticket = this.#ticket = crypto.randomUUID();
+    waiting.set(ticket, respond => {
+      if (ticket !== this.#ticket || !this.isConnected) return;
+      const request = (c, v) => {
+        if (v && Object.getPrototypeOf(v) === Object.prototype) {
+          const tuple = Object.assign(Object.values(v), v);
+          Object.defineProperty(tuple, "$l", {value:Object.keys(v)});
+          v = tuple;
+        }
+        return respond({c, v}).v;
+      };
+      if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
+      this.#scene.configure(request);
+      this.attributeChangedCallback();
+    });
+    field.value = ticket;
+    field.dispatchEvent(new Event("input", {bubbles:true}));
+  };
   #panel;
   #fullscreenClick = false;
 
@@ -39,7 +73,8 @@ class HazelTree extends HTMLElement {
     try {
       const { mount } = await import(/* @vite-ignore */ new URL("tree.js", document.baseURI).href);
       if (generation !== this.#generation) return;
-      this.#scene = mount(this.shadowRoot);
+      this.#mount = mount;
+      this.#install();
       if (revealTree) {
         revealTree = false;
         requestAnimationFrame(() => this.scrollIntoView({ block: "center" }));
@@ -57,6 +92,10 @@ class HazelTree extends HTMLElement {
       this.#toggleFullscreen();
       return;
     }
+    if (name === "data-scene" && this.#mount) {
+      queueMicrotask(this.#install);
+      return;
+    }
     if (!this.#scene) return;
     const rpm = Number(this.dataset.rpm);
     this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.scene, this.dataset.focus, Number(this.dataset.up), Number(this.dataset.down), this.dataset.trace !== "off");
@@ -66,6 +105,8 @@ class HazelTree extends HTMLElement {
     this.#panel?.removeEventListener("click", this.#onClick, true);
     this.#panel = undefined;
     this.#fullscreenClick = false;
+    waiting.delete(this.#ticket);
+    this.#ticket = this.#mount = undefined;
     ++this.#generation;
     this.#scene?.dispose();
     this.#scene = undefined;

@@ -891,7 +891,16 @@ let prepare_update =
             [|to_js(action)|],
           );
         let pending = Stdlib.Hashtbl.create(4);
-        let answer = run_commands(~writes=Some(pending), cmd);
+        let staged =
+          List.mem(
+            ["%Bind", "%Call", "%Host"],
+            command_tag(cmd),
+            ~equal=String.equal,
+          );
+        let answer =
+          staged
+            ? Js.Unsafe.meth_call(Lazy.force(runtime), "stageJS", [|cmd|])
+            : run_commands(~writes=Some(pending), cmd);
         let ty = Stdlib.Hashtbl.find_opt(v.types.aliases, "Model");
         let result =
           patch(v.types, ty, model, diff(before, get(answer, "v")));
@@ -907,10 +916,14 @@ let prepare_update =
           );
         (
           result,
-          () =>
+          () => {
+            if (staged) {
+              ignore(Js.Unsafe.meth_call(answer, "commit", [||]));
+            };
             List.iter(converted, ~f=((id, value)) =>
               ForeignStore.set(id, value)
-            ),
+            );
+          },
         );
       }
     ) {

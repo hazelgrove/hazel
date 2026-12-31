@@ -94,7 +94,53 @@ const project = (t, lab) => {
   if (!Array.isArray(t) || !labels(t).includes(lab)) indet("a projection by " + lab);
   return t[lab];
 };
+/* A host binding is a capability, never a lookup on window. A surface
+   issues a fresh ticket for an installation. Publish only on commit. */
+const graphics = Object.freeze(Object.create(null));
+const callbacks = new WeakMap();
+function runJS(cmd, publish) {
+  const stack = [];
+  for (;;) {
+    if (--R.fuel < 0 || performance.now() > R.deadline) R.out();
+    let value;
+    switch (cmd.c) {
+      case "%Pure": value = cmd.v; break;
+      case "%Bind": stack.push(cmd.v[1]); cmd = cmd.v[0]; continue;
+      case "%Host":
+        if (cmd.v !== "Graphics") invalid("unknown graphics host");
+        value = graphics;
+        break;
+      case "%Call": {
+        const [receiver, method, args] = cmd.v;
+        if (!publish || receiver !== graphics || method !== "install") invalid("unsupported graphics operation");
+        const [ticket, handle] = args;
+        const f = callbacks.get(handle);
+        if (typeof ticket !== "string" || !f || typeof globalThis.hazelInstallSurface !== "function")
+          invalid("unavailable graphics surface");
+        publish.push(() => globalThis.hazelInstallSurface(ticket, input => {
+          const {fuel, deadline, depth} = R;
+          try {
+            R.limit(50000000, 50);
+            return runJS(f(input), null);
+          } finally {
+            Object.assign(R, {fuel, deadline, depth});
+          }
+        }));
+        value = [];
+        break;
+      }
+      default: invalid("unsupported host command");
+    }
+    if (!stack.length) return value;
+    cmd = stack.pop()(value);
+  }
+}
 const R = {
+  stageJS(cmd) {
+    const pending = [];
+    const v = runJS(cmd, pending);
+    return {v, commit() { for (const publish of pending.splice(0)) publish(); }};
+  },
   append(a, b) { if (a === null) return b; const xs = []; for (let p = a; p !== null; p = p.t) xs.push(p.h);
     let r = b; for (let i = xs.length - 1; i >= 0; i--) r = {h: xs[i], t: r}; return r; },
   tup,
@@ -170,6 +216,15 @@ const R = {
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },
   fn(f, k, e) { f.$k = k; f.$e = e; return f; },
   b: {
+    bind: v => ({c: "%Bind", v}),
+    host: v => ({c: "%Host", v}),
+    call: v => ({c: "%Call", v}),
+    callback: f => {
+      if (typeof f !== "function") invalid("expected callback");
+      const handle = Object.create(null);
+      callbacks.set(handle, f);
+      return handle;
+    },
     pure: v => ({ c: "%Pure", v }),
     /* (^ticket(722)) %splice_value((model, id)): the value inside the model's SpliceRef((id, v)), found as the
        interpreter's BuiltinsADT.splice_value finds it, first in a walk from the root, left to right */
@@ -295,6 +350,10 @@ return R;
      leave a definition that uses another builtin to the interpreter (builtin, below) */
   let builtins = [
     "pure",
+    "bind",
+    "host",
+    "call",
+    "callback",
     "%splice_value",
     "string_of_int",
     "string_of_sint",

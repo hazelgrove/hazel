@@ -9,9 +9,9 @@
     const editor = new URL("./", location.href);
     editor.searchParams.set("name", "Tree");
     editor.searchParams.set("scene", "tree");
-    // URLSearchParams handles the URL encoding. Escape literal percent
-    // signs for the additional decode performed by Scratch.
-    editor.searchParams.set("share", (await response.text()).replaceAll("%", "%25"));
+    // The source stays in the browser, outside HTTP request headers.
+    editor.searchParams.set("share", "");
+    editor.hash = "source=" + encodeURIComponent(await response.text());
     location.replace(editor);
   } catch (error) {
     document.querySelector("p").textContent = "Could not open tree.hz. " + error.message;
