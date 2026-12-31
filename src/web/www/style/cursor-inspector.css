@@ -163,10 +163,6 @@
   text-transform: uppercase;
 }
 
-#cursor-inspector .divider {
-  color: var(--text-muted);
-}
-
 #cursor-inspector.error .divider {
   color: var(--text-error-strong) !important;
 }
