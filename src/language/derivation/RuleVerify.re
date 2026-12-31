@@ -480,7 +480,31 @@ let go_test = (map: map, test: test): option(failure) => {
     | NotLt(a, b) => Bigint.(go(a) >= go(b))
     | NotEq(a, b) => !Bigint.equal(go(a), go(b))
     | EqExp(a, b) => Drv.Exp.eq(go(a), go(b), ~skip_hole=false)
-    | EqCtx(a, b) => Drv.Exp.eq_ctx(go(a), go(b))
+    | EqCtx(a, b) =>
+      let (actual, expected) = (go(a), go(b));
+      if (Drv.Exp.eq_ctx(actual, expected)) {
+        true;
+      } else {
+        /* The displayed context can be incomplete even when the rule
+           determines the entire extension. Keep its location for grading. */
+        switch (a.term) {
+        | UnboxCtx({ term: LookUpExp(s), _ })
+            when
+              !
+                List.exists(expected, ~f=p =>
+                  DrvTerm.Any.contains_hole(Exp(p))
+                )
+              && fillable_ctx(actual, expected) =>
+          let (spec, _) as found = lookup(s);
+          raise(
+            Failure(
+              NotEqual(found, (spec, Exp(Drv.Exp.fresh(Ctx(expected))))),
+            ),
+          );
+        /* Only a named context has a student entry to point to. */
+        | _ => false
+        };
+      };
     | EqTyp(a, b) => Drv.Typ.eq(go(a), go(b), ~skip_hole=false)
     | Mem(a, b) => Drv.Exp.mem_ctx(go(a), go(b))
     | Subset(a, b) => Drv.Exp.subset_ctx(go(a), go(b))

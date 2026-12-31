@@ -393,6 +393,17 @@ let context_law =
 /* A context with a hole is partly correct if some way to fill the hole makes
    it the right one, wherever the hole is. */
 let test_contexts_with_holes = () => {
+  let step = name =>
+    RuleVerify.verify(
+      RuleSpec.of_spec(T_Fun),
+      (
+        jdmt("|- (fun x -> x) : (Num -> Num)"),
+        [parse_jdmt(~holes=true, "[" ++ name ++ " : ] |- x : Num")],
+      ),
+    )
+    |> grade;
+  check(bool, "fill the type of x", true, step("x") == `Partial);
+  check(bool, "a type cannot rename y", true, step("y") == `Wrong);
   let v = (x): Drv.Exp.t => Drv.Exp.fresh(Var(x));
   let hole = (): Drv.Exp.t => Drv.Exp.fresh(Hole(EmptyHole));
   let (a, b) = (v("A"), v("B"));
