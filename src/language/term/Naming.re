@@ -365,8 +365,10 @@ let alias_body = (~id, ~name, ty) =>
    gone. The binder itself still identifies that declaration. The normal
    checks for scope and equality below apply to this name too. */
 let recursive_name = (ctx, ty) =>
-  switch (Typ.term_of(ty)) {
-  | Rec(binder, _) =>
+  /* As in Typ.names_of, Disagree means there is no single name.
+     Preserve any names the checker supplied before trying the binder. */
+  switch (IdTagged.names(ty), Typ.term_of(ty)) {
+  | (Names([]), Rec(binder, _)) =>
     Option.bind(TPat.tyvar_of_utpat(binder), ~f=name =>
       switch (Ctx.lookup_tvar_entry(ctx, name)) {
       | Some({ kind: Singleton(_), id, _ })
