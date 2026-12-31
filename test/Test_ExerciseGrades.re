@@ -21,7 +21,7 @@ let blank = () =>
     ~num_wrong_impls=1,
   );
 
-let evaluate = (_, { term, _ }: CodeExercise.TermItem.t) => {
+let evaluate = (~limit, _, { term, _ }: CodeExercise.TermItem.t) => {
   let statics =
     Haz3lcore.CachedStatics.init_from_term(
       ~settings,
@@ -30,20 +30,21 @@ let evaluate = (_, { term, _ }: CodeExercise.TermItem.t) => {
     );
   switch (
     Evaluator.evaluate_and_limit(
-      ~step_limit=1000,
+      ~step_limit=limit,
       ~env=Builtins.env_init,
       statics.elaborated,
     )
   ) {
-  | StepLimitExceeded => fail("a Boolean test ran out of steps")
+  | StepLimitExceeded => fail("exercise ran out of steps")
   | LimitedCompleted((_, state)) =>
     Some(TestResults.mk_results(EvaluatorState.get_tests(state)))
   };
 };
 
-let grade_editors = eds => {
+let grade_editors = (~limit=1000, eds) => {
   let stitched_tests =
-    CodeExercise.stitch_term(eds) |> CodeExercise.map_stitched(evaluate);
+    CodeExercise.stitch_term(eds)
+    |> CodeExercise.map_stitched(evaluate(~limit));
   GradingReport.mk(eds, ~stitched_tests);
 };
 
@@ -99,6 +100,60 @@ let hints_label_tests = () => {
   );
   check(int, "one exercise row", 1, List.length(code.hinted_results));
   check(int, "one tutorial row", 1, List.length(lesson.hinted_results));
+};
+
+/* Changing points and the visible rows preserves any hints without a row. */
+let keep_hints = () => {
+  let spec = blank();
+  let eds = CodeExercise.eds_of_spec(spec, ~settings);
+  let eds = {
+    ...eds,
+    hidden_tests: {
+      ...eds.hidden_tests,
+      hints: ["one", "two"],
+    },
+  };
+  let update = rows =>
+    CodeExercise.update_impl_grd_rep({ eds: eds }, 8, rows).eds.hidden_tests.
+      hints;
+  check(list(string), "no results", ["one", "two"], update([]));
+  check(
+    list(string),
+    "one visible row",
+    ["edited", "two"],
+    update(["edited"]),
+  );
+};
+
+/* The shipped reference answer passes every written hidden test and syntax rule. */
+let reference = (spec: CodeExercise.spec) => {
+  let eds =
+    CodeExercise.eds_of_spec(
+      {
+        ...spec,
+        your_impl: spec.correct_impl,
+      },
+      ~settings,
+    );
+  let report = grade_editors(~limit=1000000, eds);
+  let expected =
+    SlideChecks.sites(
+      Haz3lcore.MakeTerm.from_zip_for_sem(spec.hidden_tests.tests, ~root=Exp).
+        term,
+    );
+  check(bool, "has hidden tests", true, !List.is_empty(expected));
+  check(
+    int,
+    "all hidden tests pass",
+    List.length(expected),
+    ImplGradingReport.num_passed(report.impl_grading_report),
+  );
+  check(
+    points,
+    "full implementation credit",
+    1.,
+    implementation_credit(report),
+  );
 };
 
 /* A passing test in the implementation cannot earn credit for a failing hidden test. */
@@ -297,6 +352,7 @@ let totals = (law, expected, report) => {
   expect(law ++ " maximum", 10., maximum);
 };
 
+/* Each panel follows its answer key and their sum survives a student export. */
 let rubric = s => {
   count_shapes(s);
   let spec = exercise(s);
@@ -414,10 +470,19 @@ let tests = (
       `Quick,
       self_test,
     ),
+    test_case("edit points with missing rows", `Quick, keep_hints),
     test_case("hints label tests", `Quick, hints_label_tests),
     test_case("no tests give a finite grade", `Quick, empty),
     test_case("only instructors see hidden problem sources", `Quick, visible),
   ]
+  @ List.filter_map(
+      Specs.specs,
+      ~f=
+        fun
+        | Code(s) =>
+          Some(test_case(s.title ++ " reference", `Slow, () => reference(s)))
+        | _ => None,
+    )
   @ QuickAndSlow.law(
       ~quick=5,
       ~count=100,
