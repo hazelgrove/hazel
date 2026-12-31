@@ -100,6 +100,29 @@ let no_static_errors = (name, src) =>
 let tests = (
   "Statics.Filter",
   [
+    test_case("an erroneous condition keeps just its own error", `Quick, () =>
+      List.iter(
+        ["1 2", "unknown", "1 + true"],
+        ~f=condition => {
+          let marks = src =>
+            parse_exp(src) |> statics |> errors |> List.concat_map(~f=snd);
+          let before = marks(condition);
+          let after = marks("debug " ++ condition ++ " in 3");
+          check(
+            bool,
+            condition ++ " has an error",
+            false,
+            List.is_empty(before),
+          );
+          check(
+            bool,
+            condition,
+            true,
+            List.equal(equal_mark, before, after),
+          );
+        },
+      )
+    ),
     info_map_preserves_ids("hide", "debug hide(1) in 2"),
     info_map_preserves_ids("eval", "debug eval(1) in 2"),
     info_map_preserves_ids("step", "debug step(1) in 2"),

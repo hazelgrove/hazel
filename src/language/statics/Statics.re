@@ -3761,121 +3761,77 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([e.probe_targets, hint.probe_targets]),
         m,
       );
-    | Filter(Unresolved(fexp), body) =>
-      /* Recognize the parsed Ap form `act(pat)` as a resolved filter; lift
-         it into Filter(Filter({...})). Anything else stays Unresolved
-         (marking non-hole conditions with InvalidFilter) and we still
-         descend into body. */
-      switch (fexp.term) {
-      | Ap(Forward, { term: FilterAction(act), annotation: act_ann }, _) =>
-        let (fexp_info, fexp_elab, m) =
-          go(~ana=syn, fexp, m, ~is_in_filter=true);
-        let cond_elab =
-          switch (fexp_elab.term) {
-          | Ap(Forward, _, pat_elab) => pat_elab
-          | _ =>
-            /* Unreachable: Ap(Forward, FilterAction _, pat) elaborated under
-               ~ana=syn always keeps its Ap(Forward, _, pat_elab) shape. */
-            failwith(
-              "Statics: expected elaborated filter Ap to retain Ap shape",
-            )
-          };
-        let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
-        add(
-          ~elab_term=
-            Filter(
-              Filter({
-                act,
-                pat: cond_elab,
-                ids: act_ann,
-              }),
-              body_elab,
-            )
-            |> rewrap,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
-          ~probe_targets=
-            SubexpProbeTargets.union_all([
-              fexp_info.probe_targets,
-              body.probe_targets,
-            ]),
-          m,
-        );
-      | _ =>
-        let (fexp_info, fexp_elab, m) =
-          go(~ana=syn, fexp, m, ~is_in_filter=true);
-        let m =
-          switch (fexp.term) {
-          | EmptyHole => m
-          | _ =>
-            add_info(
-              IdTagged.ids(fexp_info.user_term),
-              Info.InfoExp({
-                ...fexp_info,
-                marks: fexp_info.marks @ [InvalidFilter],
-              }),
-              m,
-            )
-          };
-        let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
-        add(
-          ~elab_term=Filter(Unresolved(fexp_elab), body_elab) |> rewrap,
-          ~elab_syn_ty=body.elab_syn_ty,
-          ~syn_ty=body.syn_ty,
-          ~disputed=_ => body.disputed,
-          ~known=body.known,
-          ~marks=[],
-          ~co_ctx=CoCtx.union([fexp_info.co_ctx, body.co_ctx]),
-          ~probe_targets=
-            SubexpProbeTargets.union_all([
-              fexp_info.probe_targets,
-              body.probe_targets,
-            ]),
-          m,
-        );
-      }
-    | Filter(Filter({ pat: cond, act, ids: filter_ids }), body) =>
-      let (cond, cond_elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
-      let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
-      add(
-        ~elab_term=
-          Filter(
+    | Filter(kind, body) =>
+      let (kind, refs, probes, m): (TermBase.stepper_filter_kind_t, _, _, _) =
+        switch (kind) {
+        | Residue(_) => (kind, CoCtx.empty, SubexpProbeTargets.empty, m)
+        | Filter(f) =>
+          let (info, pat, m) = go(~ana=syn, f.pat, m, ~is_in_filter=true);
+          (
             Filter({
-              act,
-              pat: cond_elab,
-              ids: filter_ids,
+              ...f,
+              pat,
             }),
-            body_elab,
-          )
-          |> rewrap,
-        ~elab_syn_ty=body.elab_syn_ty,
-        ~syn_ty=body.syn_ty,
-        ~disputed=_ => body.disputed,
-        ~known=body.known,
-        ~marks=[],
-        ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            cond.probe_targets,
-            body.probe_targets,
-          ]),
-        m,
-      );
-    | Filter(Residue(act, i), body) =>
+            info.co_ctx,
+            info.probe_targets,
+            m,
+          );
+        | Unresolved(cond) =>
+          let (info, elab, m) = go(~ana=syn, cond, m, ~is_in_filter=true);
+          let (kind, m): (TermBase.stepper_filter_kind_t, _) =
+            switch (cond.term, elab.term) {
+            | (
+                Ap(Forward, { term: FilterAction(act), annotation: ids }, _),
+                Ap(Forward, _, pat),
+              ) => (
+                Filter({
+                  act,
+                  ids,
+                  pat,
+                }),
+                m,
+              )
+            | (EmptyHole, _) => (Unresolved(elab), m)
+            /* Every other condition needs an action unless statics has
+               already marked it or one of its parts, including bad tokens
+               and multi-holes. */
+            | _ =>
+              let marked = ref(false);
+              Exp.each_tag(
+                ({ ids, _ }) =>
+                  if (List.exists(ids, ~f=id =>
+                        Option.exists(Map.lookup(id, m), ~f=Info.is_error)
+                      )) {
+                    marked := true;
+                  },
+                cond,
+              );
+              let m =
+                marked^
+                  ? m
+                  : add_info(
+                      Exp.info_ids(cond),
+                      Info.InfoExp({
+                        ...info,
+                        marks: [InvalidFilter],
+                      }),
+                      m,
+                    );
+              (Unresolved(elab), m);
+            };
+          (kind, info.co_ctx, info.probe_targets, m);
+        };
       let (body, body_elab, m) = go(~result, ~guide, ~ana, body, m);
       add(
-        ~elab_term=Filter(Residue(act, i), body_elab) |> rewrap,
+        ~elab_term=Filter(kind, body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
         ~disputed=_ => body.disputed,
         ~known=body.known,
         ~marks=[],
-        ~co_ctx=CoCtx.union([body.co_ctx]),
-        ~probe_targets=body.probe_targets,
+        ~co_ctx=CoCtx.union([refs, body.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([probes, body.probe_targets]),
         m,
       );
     | Seq(e1, e2) =>
