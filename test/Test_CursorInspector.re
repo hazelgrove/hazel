@@ -327,7 +327,7 @@ let editor_statics =
   );
 
 /* The inspector's bar with the caret at the ¦ in [code]. */
-let fold_bar =
+let bar_at =
     (
       ~projector_error: option(string)=?,
       ~zipper=Test_TabDispatch.padding_zipper,
@@ -383,7 +383,7 @@ let is_error = (bar: H.t): bool =>
   );
 
 let check_fold = (~projector_error=?, ~zipper=?, code, expected) => {
-  let bar = fold_bar(~projector_error?, ~zipper?, code);
+  let bar = bar_at(~projector_error?, ~zipper?, code);
   check(bool, "marked as an error", true, is_error(bar));
   check(
     list(string),
@@ -948,7 +948,7 @@ let tests = (
         bool,
         "not marked as an error",
         false,
-        is_error(fold_bar({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
+        is_error(bar_at({|let a = ¦^^fold((1 + 1, 2 + 2)) in a|})),
       )
     ),
     test_case(
