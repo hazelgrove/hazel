@@ -484,15 +484,16 @@ module Transition = (EV: EV_MODE) => {
     /* A malformed quotation is also source. Check once, since walking
        each parenthesized subtree would revisit nested sums repeatedly. */
     let malformed = Drv.Any.contains_hole(drv);
-    /* Strip grouping only around a term. A hole needs its own annotation
-       (including the operator), as well as every pair of enclosing parens. */
+    /* Stripping a group also replaces its child's annotation, losing even
+       a sibling's spelling in 1/x+(01). Keep the whole malformed source.
+       An unresolved abbreviation can also become a hole during this walk:
+       keep that hole and each enclosing pair of parentheses. */
     let keep_grouping = (d: Drv.Any.t) =>
       switch (d) {
-      | Exp({ term: BinOp(_), _ }) => malformed
       | Exp({ term: Parens(_), _ })
       | Typ({ term: Parens(_), _ })
       | Pat({ term: Parens(_), _ }) => true
-      | _ => Drv.Any.is_hole(d)
+      | _ => malformed || Drv.Any.is_hole(d)
       };
     let rec go_exp = exp => {
       let (term, rewrap) = Drv.Exp.unwrap(exp);

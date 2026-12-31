@@ -244,7 +244,7 @@ module OfForms = {
       ]);
     let* words = list_size(int_range(2, 3), operand_word(sort));
     let* nested = bool;
-    let* addend = oneof_list(["2", "01"]);
+    let* addend = oneof_list(["2", "01", "(2)", "(01)"]);
     let+ context =
       oneof_list([
         ("(", ")*3"),
@@ -416,6 +416,9 @@ let quotation_examples =
       (true, "of_alfa_exp 01/x end"),
       (true, "of_alfa_exp (1/x+2)*3 end"),
       (true, "of_alfa_exp (1/x+01)*3 end"),
+      (true, "of_alfa_exp 1/x+(01) end"),
+      (true, "of_alfa_typ (Num,Bool) -> (1) end"),
+      (true, "of_alfa_exp (-(1/x))+2 end"),
       (true, "of_alfa_exp ((1/x+2))*3 end"),
       (true, "of_alfa_exp (1/x+2)+3 end"),
       (true, "of_alfa_exp -(1/x+2) end"),
