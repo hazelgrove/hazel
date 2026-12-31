@@ -6594,8 +6594,10 @@ and match_within = (~ctx, ~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Erased(_) | Hole(_))
-        | None => e1
+        | Some(Internal | Erased(_) | Hole(_)) => e1
+        /* A closed entry can line up with a label hole. Keep it unlabeled
+           while filling synthesis requests inside its type. */
+        | None => closed_if(true, Unlabeled(match_synswitch(ty1, ty2)))
         }
       | (Labeled(_, { term: Label(_), _ }, _), Unlabeled(_)) => e1
       };

@@ -719,12 +719,16 @@ let sibling_program = {
   open QCheck.Gen;
   let* layers = list_size(int_range(0, 4), int_range(0, 2));
   let* inner = bool;
-  let+ shape = int_range(0, 3);
+  let+ shape = int_range(0, 4);
   let pair =
     switch (shape) {
     | 0 => ("(? : T)", "(a : String, b)")
     | 1 => ("(y=1, x=true)", "(x=a : String, y=b)")
     | 2 => ("(true, 1)", "(a : String, ?=b)")
+    | 3 =>
+      inner
+        ? ("(true, ?=[1])", "(a : String, [b])")
+        : ("(true, ?=(1, 2))", "(a : String, (b, c))")
     | _ =>
       inner
         ? ("(true, [1])", "(a : String, [b])")
@@ -843,6 +847,25 @@ let tests = (
             ["b", "t"],
             List.sort(mismatches, ~compare=String.compare),
           )
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a value label hole leaves the nested binding at Int",
+      `Quick,
+      () => {
+        let marks =
+          Test_Statics_Modules.marks_at(
+            "let t=(true,?=(1,2)) in let (a:String,(b,c))=t in b&&true",
+            fun
+            | InfoExp({ user_term: { term: Var("b"), _ }, _ }) => true
+            | _ => false,
+          );
+        Alcotest.check(
+          Alcotest.bool,
+          "b is Int against Bool",
+          true,
+          List.exists(marks, ~f=Test_Statics_Modules.is_atom_vs(Bool, Int)),
         );
       },
     ),
