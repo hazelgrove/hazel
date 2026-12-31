@@ -4,17 +4,11 @@ open Test_Statics_Prelude;
 
 /* The names called unused, each by [key], as often as it is said. */
 let unused_by = (key, s: Statics.Map.t) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc)
-    /* A term with several ids has its info at each. */
-    =>
-      Id.equal(id, Info.id_of(info))
-        ? List.map(
-            Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
-            key(id, name)
-          )
-          @ acc
-        : acc
-    );
+  List.concat_map(Test_CursorInspector.infos_in(s), ~f=info =>
+    List.map(Info.warnings_of(info), ~f=(Warning.Pat(UnusedVar(name))) =>
+      key(Info.id_of(info), name)
+    )
+  );
 let unused_warnings = s =>
   unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
 
@@ -380,20 +374,21 @@ type binding_case = {
   expected_unused: list(string),
 };
 
-/* Each form that binds a name, with a name that is used or not, or that a hole
-   could still use. The last two bind nothing. */
+/* For each form vary the spelling, the use and the presence of a hole.
+   A theorem name never binds a variable. */
 let binding_cases: list(binding_case) = {
   let ( let* ) = (options, f) => List.concat_map(options, ~f);
   let* var = ["x", "_x"];
   let* used = [true, false];
   let* has_hole = [true, false];
-  let body =
+  let body_for = var =>
     switch (used, has_hole) {
     | (true, true) => Printf.sprintf("(%s, ?)", var)
     | (true, false) => var
     | (false, true) => "(1, ?)"
     | (false, false) => "1"
     };
+  let body = body_for(var);
   let is_warned = !used && !has_hole;
   let unused = is_warned && !String.is_prefix(var, ~prefix="_") ? [var] : [];
   let binds = src => {
@@ -422,37 +417,42 @@ let binding_cases: list(binding_case) = {
         Printf.sprintf(
           "case 1 | %s(p) => %s | _ => 0 end",
           var,
-          has_hole ? "?" : used ? "p" : "0",
+          body_for("p"),
         ),
       expected_unused: is_warned ? ["p"] : [],
     },
     {
       /* The name of a theorem need not be used. */
-
       src: Printf.sprintf("theorem %s = true in %s", var, body),
       expected_unused: [],
     },
     {
-      src: Printf.sprintf("theorem %s(p) = true in 0", var),
+      src: Printf.sprintf("theorem %s(p) = true in %s", var, body_for("p")),
       expected_unused: [],
     },
   ];
 };
 
 let bindings_are_warned_of =
-  test_case(
-    "a binding that is not used is called unused once, and nothing else is",
-    `Quick,
-    () =>
-    List.iter(binding_cases, ~f=({ src, expected_unused }) =>
-      check(
-        list(string),
-        src,
-        expected_unused,
-        unused_warnings(statics(AtOnce.exp(src))),
-      )
-    )
-  );
+  List.chunks_of(binding_cases, ~length=24)
+  |> List.mapi(~f=(i, cases) =>
+       test_case(
+         Printf.sprintf(
+           "only unused bindings are warned about, once each (%d)",
+           i + 1,
+         ),
+         `Quick,
+         () =>
+         List.iter(cases, ~f=({ src, expected_unused }) =>
+           check(
+             list(string),
+             src,
+             expected_unused,
+             unused_warnings(statics(AtOnce.exp(src))),
+           )
+         )
+       )
+     );
 
 let tests = (
   "Unused Variable Warnings",
@@ -910,7 +910,7 @@ let tests = (
       {|let y = 1 in select_labels((x=2), ?)|},
       [],
     ),
-    bindings_are_warned_of,
+    ...bindings_are_warned_of,
   ]
   @ [Mentions.shadowed]
   @ Mentions.law,
