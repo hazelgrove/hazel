@@ -81,5 +81,92 @@ let tests = (
         check(Alcotest.bool, "the value itself", true, phys_equal(value, v));
       },
     ),
+    test_case(
+      "WindowState drops default zero offsets and bounds non-zero entries",
+      `Quick,
+      () => {
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+        for (_ in 1 to 100) {
+          let id = Id.mk();
+          ignore(
+            Haz3lcore.ProbeProj.WindowState.reform(~window=Single, id, 1, 0),
+          );
+        };
+        check(
+          int,
+          "zero offsets take no entries",
+          0,
+          Haz3lcore.ProbeProj.WindowState.size(),
+        );
+        let id = Id.mk();
+        open Haz3lcore.ProbeProj.WindowState;
+        set_offset(id, 3);
+        check(int, "custom offset", 3, get_offset(id));
+        set_offset(id, 0);
+        check(int, "reset releases the entry", 0, size());
+        set_offset(id, 3);
+        for (i in 1 to 512) {
+          set_offset(Id.mk(), i);
+        };
+        check(int, "non-zero offsets", 512, size());
+        check(int, "evicted offset", 0, get_offset(id));
+        Haz3lcore.ProbeProj.Settings.reset_mode();
+      },
+    ),
+    test_case(
+      "SampleLength stays bounded across many distinct sample ids",
+      `Quick,
+      () => {
+        Haz3lcore.ProbeProj.SampleLength.reset();
+        for (i in 1 to 1500) {
+          Haz3lcore.ProbeProj.SampleLength.set(i, 40);
+        };
+        check(
+          int,
+          "lengths bounded to 1024",
+          1024,
+          Haz3lcore.ProbeProj.SampleLength.size(),
+        );
+        check(
+          option(int),
+          "most recent entry retained",
+          Some(40),
+          Haz3lcore.ProbeProj.SampleLength.find_opt(1500),
+        );
+        check(
+          option(int),
+          "oldest entry evicted",
+          None,
+          Haz3lcore.ProbeProj.SampleLength.find_opt(1),
+        );
+        Haz3lcore.ProbeProj.SampleLength.reset();
+      },
+    ),
+    test_case(
+      "SteadyValues stays bounded across many distinct probe ids",
+      `Quick,
+      () => {
+        for (i in 1 to 700) {
+          let id = Id.mk();
+          let sample =
+            Sample.mk(
+              ~step_start=0,
+              ~step_end=1,
+              id,
+              IdTagged.FreshGrammar.Exp.int(i),
+              Environment.empty,
+              [],
+              Sample.empty_capture_spec,
+            );
+          ignore(Haz3lcore.ProbeProj.SteadyValues.of_samples(id, [sample]));
+        };
+        check(
+          int,
+          "steady values bounded to 512",
+          512,
+          Haz3lcore.ProbeProj.SteadyValues.size(),
+        );
+      },
+    ),
   ],
 );

@@ -18,3 +18,18 @@ let by_size:
     'a
   ) =>
   'b;
+
+/* Bounded LRU table for module-level UI/probe state that would otherwise
+   grow without bound across a long session. A zero bound disables storage. */
+module Lru: {
+  type t('k, 'v);
+  let create:
+    (~bound: int, (module Core.Hashtbl.Hashable.Key with type t = 'k)) =>
+    t('k, 'v);
+  let find: (t('k, 'v), 'k) => option('v);
+  let mem: (t('k, 'v), 'k) => bool;
+  let set: (t('k, 'v), ~key: 'k, ~data: 'v) => unit;
+  let remove: (t('k, 'v), 'k) => unit;
+  let clear: t('k, 'v) => unit;
+  let length: t('k, 'v) => int;
+};

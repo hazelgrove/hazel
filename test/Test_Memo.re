@@ -110,6 +110,129 @@ let fuzz_bounded_memo =
     && bounded_memo_matches_lru(~hash=_ => 0, ~bound, keys)
   );
 
+/* A read or write makes this the newest entry, with room for bound - 1 others. */
+let remember = (bound, recent, key, value) =>
+  List.take(
+    [(key, value), ...List.Assoc.remove(recent, ~equal=Int.equal, key)],
+    bound,
+  );
+
+/* Reads return the last written value still in the bounded list. */
+let lru_matches_list = ((bound, steps)) => {
+  module Lru = Util.BoundedMemo.Lru;
+  let table = Lru.create(~bound, (module Int));
+  let rec run = (recent, steps) => {
+    let next = (model, rest) =>
+      Lru.length(table) == List.length(model)
+      && List.for_all(model, ~f=((key, _)) => Lru.mem(table, key))
+      && run(model, rest);
+    switch (steps) {
+    | [] => true
+    | [`Set(k), ...rest] =>
+      let value = List.length(rest);
+      Lru.set(table, ~key=k, ~data=value);
+      next(remember(bound, recent, k, value), rest);
+    | [`Find(k), ...rest] =>
+      let expected = List.Assoc.find(recent, ~equal=Int.equal, k);
+      Option.equal(Int.equal, expected, Lru.find(table, k))
+      && next(
+           Option.value_map(
+             expected,
+             ~default=recent,
+             ~f=remember(bound, recent, k),
+           ),
+           rest,
+         );
+    | [`Remove(k), ...rest] =>
+      Lru.remove(table, k);
+      next(List.Assoc.remove(recent, ~equal=Int.equal, k), rest);
+    | [`Clear, ...rest] =>
+      Lru.clear(table);
+      next([], rest);
+    };
+  };
+  run([], steps);
+};
+
+let lru_cases = {
+  open QCheck;
+  let key = Gen.int_range(0, 9);
+  let step =
+    make(
+      ~print=
+        fun
+        | `Set(k) => Printf.sprintf("Set(%d)", k)
+        | `Find(k) => Printf.sprintf("Find(%d)", k)
+        | `Remove(k) => Printf.sprintf("Remove(%d)", k)
+        | `Clear => "Clear",
+      Gen.oneof_weighted([
+        (10, Gen.map(k => `Set(k), key)),
+        (6, Gen.map(k => `Find(k), key)),
+        (4, Gen.map(k => `Remove(k), key)),
+        (1, Gen.return(`Clear)),
+      ]),
+    );
+  pair(int_range(0, 6), list_size(Gen.int_range(1, 40), step));
+};
+
+let fuzz_bounded_lru =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "BoundedMemo.Lru matches a list in order of last use",
+    lru_cases,
+    lru_matches_list,
+  );
+
+/* Large entries survive small inputs. Touching the oldest at capacity
+   makes the second oldest the next to go. */
+let check_large_entries = (~bound, ~small_count, ~small, ~large, run) => {
+  let kept = key => {
+    let saved = run(key);
+    () => phys_equal(saved, run(key));
+  };
+  let first = kept(large());
+  check(bool, "cached on repeat", true, first());
+  for (_ in 1 to small_count) {
+    ignore(run(small()));
+  };
+  let tiny = kept(small());
+  let second = kept(large());
+  for (_ in 1 to bound - 2) {
+    ignore(run(large()));
+  };
+  check(bool, "survives until the limit", true, first());
+  ignore(run(large()));
+  check(bool, "evicted at the limit", false, second());
+  check(bool, "small entry survives", true, tiny());
+  tiny;
+};
+
+let large_entries = (name, ~terms, ~bound, run) =>
+  test_case(
+    name ++ " keeps large entries separately",
+    `Quick,
+    () => {
+      let fresh = text => {
+        let seg = AtOnce.zipper(text) |> Zipper.unselect_and_zip;
+        () => fst(Segment.IDs.replace(seg));
+      };
+      let large =
+        fresh(
+          String.concat(~sep=" + ", List.init(terms, ~f=string_of_int)),
+        );
+      let _tiny =
+        check_large_entries(
+          ~bound,
+          ~small_count=bound + 1,
+          ~small=fresh("1"),
+          ~large,
+          run,
+        );
+      ();
+    },
+  );
+
 let bounded_memo_by_size_test = () => {
   let calls = ref(0);
   let memo =
@@ -531,6 +654,19 @@ let tests = (
       `Quick,
       bounded_memo_reentrant_and_nan_test,
     ),
+    large_entries(
+      "CanonicalCompletion.for_editor",
+      ~terms=252,
+      ~bound=8,
+      CanonicalCompletion.for_editor,
+    ),
+    large_entries("Measured.of_segment", ~terms=127, ~bound=8, seg =>
+      Measured.of_segment(seg, Id.Map.empty, Id.Map.empty)
+    ),
+    large_entries("MakeTerm.for_projection", ~terms=52, ~bound=16, seg =>
+      Option.value_exn(MakeTerm.for_projection(seg))
+    ),
   ]
-  @ fuzz_bounded_memo,
+  @ fuzz_bounded_memo
+  @ fuzz_bounded_lru,
 );

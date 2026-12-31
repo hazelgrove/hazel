@@ -3023,5 +3023,12 @@ let for_editor = (seg: Segment.t): completion_result => {
 
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
-let for_editor = BoundedMemo.general(~bound=16, for_editor);
+   segment so one edit-state completes once, keeping small editors
+   warm without pinning many copies of a large whole-program segment. */
+let for_editor =
+  BoundedMemo.by_size(
+    ~small=64,
+    ~large=8,
+    ~is_large=(seg, _) => Segment.has_more_pieces(~than=1000, seg),
+    for_editor,
+  );
