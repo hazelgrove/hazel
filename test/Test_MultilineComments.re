@@ -923,5 +923,6 @@ let tests = (
       "fast and typing parsers agree on multiline comment",
       "let x = # a\n\n  b # 1 in x",
     ),
-  ] @ quoted_positions,
+  ]
+  @ quoted_positions,
 );

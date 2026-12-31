@@ -33,18 +33,31 @@ let equal_terms =
       exp
   );
 
+/* Conversion supplies the terms we print. If it maps >=. to >., no
+   such print can ask the parser about >=. Draw spellings directly too. */
+let operator_texts =
+  List.map(Operators.all_of_op_bin, ~f=FormId.bin_op_to_string)
+  |> Token.sort_uniq
+  |> List.map(~f=op => "x " ++ op ++ " y");
+
 let arb_fuzzed = {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
+    let printed =
+      map(
+        QCheck_Util.show_core_exp,
+        QCheck_Util.arb_exp(~minimal_idents=false, 7).gen,
+      );
+    let* text =
+      oneof_weighted([(4, printed), (1, oneof_list(operator_texts))]);
     let+ choices = array_size(int_bound(24), int_bound(5));
-    (QCheck_Util.show_core_exp(core_exp), choices);
+    (text, choices);
   };
   make(~print=((txt, _)) => txt, gen);
 };
 
-/* The grammar reads a printed program, with any blanks and comments between its
+/* The grammar reads a print or an operator expression, with gaps between its
    tokens, as the program that the editor makes of it. It may not give up:
    programs are saved as they are printed. */
 let parses_the_printed_program = text => {
@@ -57,14 +70,21 @@ let parses_the_printed_program = text => {
   };
 };
 
+let operators = QuickAndSlow.aim(~minimum=150, "simple binary expressions");
+
 let tests = (
   "MenhirFuzz",
   QuickAndSlow.law(
     ~quick=10,
-    ~count=1000,
-    "Menhir reads a printed program as the editor does",
+    ~count=1250,
+    ~aims=[operators],
+    "Menhir reads prints and binary expressions as the editor does",
     arb_fuzzed,
-    ((text, choices)) =>
-    parses_the_printed_program(QCheck_Util.fuzz_whitespace(choices, text))
+    ((text, choices)) => {
+      if (List.mem(operator_texts, text, ~equal=String.equal)) {
+        QuickAndSlow.reach(operators);
+      };
+      parses_the_printed_program(QCheck_Util.fuzz_whitespace(choices, text));
+    },
   ),
 );
