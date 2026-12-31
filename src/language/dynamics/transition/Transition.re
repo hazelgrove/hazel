@@ -1963,8 +1963,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | ModuleDiscardExp
   | RemoveTypeAlias
   | RemoveUse
-  | InvalidStep
-  | VarLookup => false
+  | InvalidStep => false
+  | VarLookup => !settings.show_lookup_steps
   | AscriptionAp
   | Ascription => !settings.show_ascriptions || !settings.show_ascription_steps
   | FixUnwrap(_) => !settings.show_fixpoints

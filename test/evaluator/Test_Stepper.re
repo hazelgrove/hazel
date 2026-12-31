@@ -1186,6 +1186,50 @@ fac(3)|};
       },
     ),
     test_case(
+      "stop respects the variable lookup setting",
+      `Quick,
+      () => {
+        let env = Environment.of_list([("x", parse_exp("3"))]);
+        let term =
+          IdTagged.FreshGrammar.Exp.(
+            filter(~act=(Step, One), ~pat=wildcard(AnyExp), var("x"))
+          );
+        List.iter(
+          [false, true],
+          ~f=show_lookup_steps => {
+            let settings = {
+              ...CoreSettings.on,
+              evaluation: {
+                ...CoreSettings.on.evaluation,
+                show_lookup_steps,
+              },
+            };
+            let visible =
+              switch (EvaluatorStep.get_status(~settings, term, env)) {
+              | AutoStep(step) => (false, step)
+              | AvailableSteps([step]) => (true, step)
+              | AvailableSteps(_) => fail("expected exactly one lookup")
+              };
+            check(
+              bool,
+              "the step is the lookup",
+              true,
+              Poly.equal(
+                EvaluatorStep.get_step_kind(snd(visible)),
+                Transition.VarLookup,
+              ),
+            );
+            check(
+              bool,
+              "lookup visibility",
+              show_lookup_steps,
+              fst(visible),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "No user filter: settings still hide FixUnwrap (no regression)",
       `Quick,
       () => {

@@ -12,6 +12,9 @@ module EvalObj = {
     /* A part that the evaluator would evaluate first still has steps. The
        user may choose such a step, but it is not taken automatically. */
     is_early: bool,
+    /* Collected while the context is built. A candidate without a filter
+       or residue above it needs only the visibility settings. */
+    filtered: bool,
   };
 
   let mk = (~is_early, ctx, env, d_loc, knd, at) => {
@@ -21,11 +24,25 @@ module EvalObj = {
     knd,
     at,
     is_early,
+    filtered: false,
   };
 
   let wrap = (f: EvalCtx.t => EvalCtx.t, obj: t) => {
-    ...obj,
-    ctx: obj.ctx |> f,
+    let ctx = f(obj.ctx);
+    let filtered =
+      obj.filtered
+      || (
+        switch (ctx) {
+        | Term({ term: Filter(_), _ }) => true
+        /* No other frame introduces a filter or residue. */
+        | _ => false
+        }
+      );
+    {
+      ...obj,
+      ctx,
+      filtered,
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -53,12 +70,6 @@ module State = {
   };
 };
 
-/* Filter patterns retain the environment of their definition when the
-   candidate path later crosses a closure with a different environment. */
-module ScopedFilters = {
-  type t = list((TermBase.filter, Environment.t(Exp.t)));
-};
-
 /* Equal levels keep the action already selected. */
 let bump = ((act, level), (candidate, candidate_level)) =>
   candidate_level > level ? (candidate, candidate_level) : (act, level);
@@ -67,9 +78,9 @@ let bump = ((act, level), (candidate, candidate_level)) =>
    but scanning continues to find the persistent match whose own action
    must be recorded. At most one residue is added at this position. */
 let lookup =
-    (env, flt: ScopedFilters.t, exp, s: State.t)
+    (env, flt: FilterEnvironment.t, exp, s: State.t)
     : (State.t, option((FilterAction.action, int))) => {
-  let rec scan = (flt: ScopedFilters.t, level, s: State.t) =>
+  let rec scan = (flt: FilterEnvironment.t, level, s: State.t) =>
     switch (flt) {
     | [] => (s, None)
     | _ when level <= s.ins_lvl => (s, None)
@@ -151,17 +162,8 @@ let is_complete_filter_kind: step_kind => bool =
   | ModuleBind(_)
   | ModuleDiscardExp => false;
 
-let matches =
-    (
-      ~complete_filter=false,
-      env: Environment.t(Exp.t),
-      flt: FilterEnvironment.t,
-      ctx: EvalCtx.t,
-      exp: DHExp.t,
-      act: FilterAction.action,
-      idx: int,
-    )
-    : (FilterAction.action, int, EvalCtx.t) => {
+let matches = (env, x: EvalObj.t) => {
+  let complete_filter = is_complete_filter_kind(x.knd);
   let rec walk =
           (env, flt, ctx: EvalCtx.t, exp: DHExp.t, s: State.t)
           : (State.t, EvalCtx.t) => {
@@ -169,6 +171,7 @@ let matches =
       switch (ctx) {
       | Term({ term: Filter(_), _ }) => (s, None)
       | Mark when complete_filter => (s, None)
+      | _ when List.is_empty(flt) => (s, None)
       | _ => lookup(env, flt, EvalCtx.compose(ctx, exp), s)
       };
     let map = ((s, ctx), f) => (s, f(ctx));
@@ -389,32 +392,24 @@ let matches =
     (result, rctx);
   };
   let initial: State.t = {
-    act,
-    act_lvl: idx,
+    act: Step,
+    act_lvl: 0,
     ins_lvl: 0,
   };
-  let scoped_filters = List.map(~f=f => (f, env), flt);
-  let (result, ctx) = walk(env, scoped_filters, ctx, exp, initial);
-  (result.act, result.act_lvl, ctx);
+  let (result, ctx) = walk(env, [], x.ctx, x.d_loc, initial);
+  (
+    result.act,
+    {
+      ...x,
+      ctx,
+    },
+  );
 };
 
 let should_hide_eval_obj =
     (~settings: CoreSettings.t, ~env, x: EvalObj.t)
     : (FilterAction.action, EvalObj.t) => {
-  let (act, _idx, ctx) =
-    matches(
-      ~complete_filter=is_complete_filter_kind(x.knd),
-      env,
-      [],
-      x.ctx,
-      x.d_loc,
-      Step,
-      0,
-    );
-  let x = {
-    ...x,
-    ctx,
-  };
+  let (act, x) = x.filtered ? matches(env, x) : (FilterAction.Step, x);
   switch (act) {
   | Eval => (Eval, x)
   | Step
