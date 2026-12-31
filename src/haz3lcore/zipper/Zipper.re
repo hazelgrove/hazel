@@ -144,12 +144,32 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
     };
-  {
-    ...z,
-    relatives,
-  }
-  |> regrout(~grout_id?, Direction.toggle(d))
-  |> keep_inside;
+  let d = Direction.toggle(d);
+  let z =
+    regrout(
+      ~grout_id?,
+      d,
+      {
+        ...z,
+        relatives,
+      },
+    );
+  /* At "type T = Int" followed by a line break, the first letter
+     typed can still be a type until regrouting puts a missing
+     operator before it. Only now can remolding see the start of
+     the next item. Removing the line break leaves the same hole
+     but makes the two sides one item again. */
+  let z =
+    switch (Ancestors.sort(root, z.relatives.ancestors)) {
+    | Mod
+    | Sig =>
+      let (l, r) = z.relatives.siblings;
+      List.exists(l, ~f=Segment.item_hole)
+      || List.exists(r, ~f=Segment.item_hole)
+        ? remold_regrout(d, z, ~root) : z;
+    | _ => z
+    };
+  keep_inside(z);
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
@@ -392,17 +412,9 @@ let destroy_selection = (z: t): t =>
    buffer is copied as content: see Editor.Model.refresh_ids. */
 let refresh_ids = (z: t): t => {
   let (seg, fresh) = Segment.IDs.replace(zip(z));
-  let manuals =
-    List.filter_map(z.refractors.manuals, ~f=((id, entry)) =>
-      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
-    );
   {
     ...unzip(~direction=Left, seg),
-    refractors:
-      Refractor.for_serialization({
-        ...z.refractors,
-        manuals,
-      }),
+    refractors: Refractor.for_copy(fresh, z.refractors),
   };
 };
 

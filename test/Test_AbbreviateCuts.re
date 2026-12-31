@@ -147,12 +147,18 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
 let comparable = (text: string): string => {
   let replace = (pattern, by) =>
     Str.global_replace(Str.regexp(pattern), by);
-  text
+  /* Before removing spaces, so the dot in `1 .x` cannot become a
+     decimal point. A dot can also follow a digit in a name, as in `t1.x`. */
+  EditingPrelude.tokens_at(text)
+  |> List.map(~f=((_, token)) =>
+       Token.is_float(token)
+         ? String.filter(token, ~f=c => !Char.equal(c, '.')) : token
+     )
+  |> String.concat
   |> String.filter(~f=c => !String.mem(" `", c))
   |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…")
-  |> replace({|\([0-9][0-9.]*\)\(…\)?e-[0-9]+|}, "…\\1…")
-  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
-  |> String.filter(~f=c => !Char.equal(c, '.'));
+  |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
+  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…");
 };
 
 /* The first [n] characters, and the mark. Whole if they are all of them. */
@@ -167,7 +173,7 @@ let string_cut_to = (n: int, text: string): string => {
 
 /* Put the right text for each mark and you have the text of the whole value. */
 let is_a_cut_of = (~shown: string, whole: string): bool => {
-  let whole = comparable(whole);
+  let (shown, whole) = (comparable(shown), comparable(whole));
   let rec in_order = (~from, parts) =>
     switch (parts) {
     | [] => false
@@ -181,11 +187,9 @@ let is_a_cut_of = (~shown: string, whole: string): bool => {
       | None => false
       }
     };
-  switch (
-    Str.split_delim(Str.regexp({|…\(\+[0-9]+\)?|}), comparable(shown))
-  ) {
+  switch (Str.split_delim(Str.regexp({|…\(\+[0-9]+\)?|}), shown)) {
   | []
-  | [_] => String.equal(comparable(shown), whole)
+  | [_] => String.equal(shown, whole)
   | [first, ...rest] =>
     String.is_prefix(whole, ~prefix=first)
     && in_order(~from=String.length(first), rest)
@@ -418,28 +422,19 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
   && Poly.equal(token_sorts(inline), token_sorts(block));
 };
 
-/* No two pieces are the same shard of one tile. (The editor crashes on them, in
-   Segment.reassemble.) */
-let no_shard_twice = (seg: Segment.t): bool =>
-  !
-    List.contains_dup(
-      ~compare=Poly.compare,
-      List.concat_map(
-        seg,
-        ~f=
-          fun
-          | Tile(t) => List.map(t.shards, ~f=shard => (t.id, shard))
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => [],
-      ),
-    );
+/* Use the editor's rule for split tiles and folds, including hidden pieces. */
+let distinct_ids = seg => {
+  let distinct = ref(true);
+  EditSequence.iter_duplicate_ids(seg, ~f=(_, _) => distinct := false);
+  distinct^;
+};
 
-/* Only a repeated piece gets a new id. */
-let repeats_no_shard = (seg: Segment.t): bool => {
+/* Printing leaves distinct pieces alone and separates repeated ones. */
+let separates_repeated_pieces = (seg: Segment.t): bool => {
   let printed = ExpToSegment.uniquify_repeated_pieces(seg);
-  no_shard_twice(printed)
-  && (!no_shard_twice(seg) || Poly.equal(printed, seg));
+  distinct_ids(printed)
+  && List.length(printed) == List.length(seg)
+  && (!distinct_ids(seg) || Poly.equal(printed, seg));
 };
 
 /* ===== The values ===== */
@@ -550,7 +545,7 @@ let gen_text =
     )
   );
 
-/* Pieces of three case expressions, some split, some there twice. */
+/* Mix split cases with repeated copies of a hole and a folded function. */
 let gen_pieces = {
   let ids = List.init(3, ~f=_ => Util.Id.mk());
   let whole =
@@ -574,9 +569,18 @@ let gen_pieces = {
       children: List.length(shards) == 2 ? [[]] : [],
     });
   };
+  let fold = lazy(List.hd_exn(exp_to_seg(parse("fun x -> ?"))));
+  let hole = Piece.Grout(Grout.mk(Convex));
   let piece =
     QCheck.Gen.(
-      map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]]))
+      oneof_weighted([
+        (
+          6,
+          map2(tile, int_range(0, 2), oneof_list([[0], [1], [0, 1]])),
+        ),
+        (2, map(_ => Lazy.force(fold), return())),
+        (1, return(hole)),
+      ])
     );
   QCheck.Gen.(list_size(int_range(0, 8), piece));
 };
@@ -873,9 +877,9 @@ let laws =
   @ QuickAndSlow.law(
       ~quick=100,
       ~count=1000,
-      "no shard of a tile is printed twice",
+      "printed pieces have distinct ids, including inside folds",
       QCheck.make(~print=Segment.show, gen_pieces),
-      repeats_no_shard,
+      separates_repeated_pieces,
     );
 
 /* ===== Examples ===== */
@@ -933,4 +937,24 @@ let room_test =
     },
   );
 
-let tests = ("AbbreviateCuts", laws @ [names_test, room_test]);
+let projection_test =
+  Alcotest.test_case("a cut needs a mark to lose a projection dot", `Quick, () =>
+    List.iter(
+      [
+        ("tabc", "t.abc"),
+        ("t1abc", "t1.abc"),
+        ("t.abcd", "t.abc.d"),
+        ("1abc", "1 .abc"),
+        ("1.23abc", "1.23.abc"),
+        ("a + b", "a +. b"),
+        ({|"123"|}, {|"1.23"|}),
+      ],
+      ~f=((shown, whole)) =>
+      Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))
+    )
+  );
+
+let tests = (
+  "AbbreviateCuts",
+  laws @ [names_test, room_test, projection_test],
+);

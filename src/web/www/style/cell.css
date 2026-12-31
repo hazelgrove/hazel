@@ -144,6 +144,17 @@
   overflow-y: clip;
 }
 
+/* A drawer spans both editor paddings. Line numbers replace the
+ * left padding. Follow the width after this layout's display
+ * reservations, even when the code is shorter than the scroll box. */
+.cell > .code-scroll > .code-editor > .code-container {
+  flex-grow: 1;
+}
+.cell > .code-scroll > .code-editor > .code-container > .refractors {
+  container-type: inline-size;
+  --code-box-stripe-width: calc(100cqw + var(--editor-gutter) + 1em);
+}
+
 .cell-item {
   display: flex;
   flex-direction: column;
@@ -416,6 +427,11 @@
 
 .cell-caption strong {
   text-transform: uppercase;
+}
+
+.cell-error {
+  color: var(--ci-status-error-text);
+  font-size: 0.8em;
 }
 
 .cell.unlocked {

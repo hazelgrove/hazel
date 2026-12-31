@@ -331,124 +331,117 @@ let reload_law =
     },
   );
 
-/* Elaboration can change the term that a projector stands on: beside `-.` an Int
-   literal is read as a Float. What is printed must be drawable, whatever each
-   kind of projector finds. */
+/* Ask for the same three parts of a projector as the editor. */
+let draw = (p: Piece.projector) => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let info = info(p);
+  ignore((P.placeholder(p.model, info), P.error(p.model, info)));
+  ignore(
+    P.view({
+      model: p.model,
+      info,
+      local: _ => Ui_effect.Ignore,
+      parent: _ => Ui_effect.Ignore,
+      view_seg: ProjectorStubs.view_seg,
+      view_typ: ProjectorStubs.view_typ,
+      status: {
+        kind: p.kind,
+        sort: Exp,
+        editor_active: true,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: CoreSettings.on,
+    }),
+  );
+};
+
+/* A projector that survives printing must draw on the printed term. */
+let draws_on = (kind, model, term: Exp.t) => {
+  let printed =
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+      Exp.fresh(
+        Projector(
+          {
+            kind,
+            model,
+          },
+          term,
+        ),
+      ),
+    );
+  switch (printed) {
+  | [Projector(p)] =>
+    check(string, "saved model", model, p.model);
+    check(
+      string,
+      "projector kind",
+      ProjectorCore.Kind.name(kind),
+      ProjectorCore.Kind.name(p.kind),
+    );
+    draw(p);
+    true;
+  | [] => fail("lost the projected term")
+  | _ => false
+  };
+};
+
 let on_any_term =
   test_case(
     "a projector is printed only on a term that it can draw",
     `Quick,
     () => {
+      let texts = [
+        "3",
+        "3.",
+        "true",
+        "\"a\"",
+        "x",
+        "(1, 2)",
+        "(Hearts, Two)",
+        "[]",
+        "[(a=1), (a=2)]",
+        "Rgb(1, 2, 3)",
+        "Unbound",
+        "^slider(3)",
+      ];
       let terms =
-        List.map(
-          [
-            "3",
-            "3.",
-            "true",
-            "\"a\"",
-            "x",
-            "(1, 2)",
-            "(Hearts, Two)",
-            "[]",
-            "[(a=1), (a=2)]",
-            "Rgb(1, 2, 3)",
-            "Unbound",
-            "^slider(3)",
-          ],
-          ~f=text =>
+        List.map(texts, ~f=text =>
           (text, Option.value_exn(Parser.to_term(text, ~root=Exp)))
         );
-      let print = (kind, model, term: Exp.t) =>
-        ExpToSegment.exp_to_segment(
-          ~settings=ExpToSegment.Settings.editable(~inline=true),
-          Projector(
-            {
-              kind,
-              model,
-            },
-            term,
-          )
-          |> Exp.fresh,
-        );
-      let drawn = (seg: Segment.t) =>
-        switch (seg) {
-        | [Projector(p)] =>
-          let (module P) = ProjectorInit.to_module(p.kind);
-          ignore((
-            P.placeholder(p.model, info(p)),
-            P.error(p.model, info(p)),
-          ));
-          ignore(
-            P.view({
-              model: p.model,
-              info: info(p),
-              local: _ => Ui_effect.Ignore,
-              parent: _ => Ui_effect.Ignore,
-              view_seg:
-                (
-                  ~background as _=?,
-                  ~classes as _=?,
-                  ~text_only as _=?,
-                  ~bare as _=?,
-                  _,
-                  _,
-                ) => Virtual_dom.Vdom.Node.none,
-              view_typ:
-                (
-                  ~against as _=?,
-                  ~ctx as _,
-                  ~together as _=?,
-                  ~of_constructor as _=?,
-                  _,
-                ) => Virtual_dom.Vdom.Node.none,
-              status: {
-                kind: p.kind,
-                sort: Exp,
-                editor_active: true,
-                indication: None,
-                selected: false,
-                error: false,
-                warning: false,
-              },
-              core_settings: CoreSettings.on,
-            }),
-          );
-          true;
-        | _ => false
-        };
-      let table = [
-        (ProjectorCore.Kind.Fold, 12),
-        (Slider, 1),
-        (SliderF, 1),
-        (Checkbox, 1),
-        (TextArea, 1),
-        (Card, 2), /* one card, and an empty hand */
-        (Keybinding, 1),
-        (Color, 1),
-        (Livelit, 1),
-        /* These two draw something on any term. */
-        (Csv, 12),
-        (Table, 12),
+      let accepted = [
+        (ProjectorCore.Kind.Fold, texts),
+        (Slider, ["3"]),
+        (SliderF, ["3."]),
+        (Checkbox, ["true"]),
+        (TextArea, ["\"a\""]),
+        (Card, ["(Hearts, Two)", "[]"]),
+        (Keybinding, ["Unbound"]),
+        (Color, ["Rgb(1, 2, 3)"]),
+        (Livelit, ["^slider(3)"]),
+        (Csv, texts),
+        (Table, texts),
       ];
       List.iter(
-        table,
+        accepted,
         ~f=((kind, expected)) => {
           let (module P) = ProjectorInit.to_module(kind);
           let model =
-            List.find_map(terms, ~f=((_, term)) => P.init(Exp(term)));
-          switch (model) {
-          | None =>
-            fail(ProjectorCore.Kind.name(kind) ++ " takes none of the terms")
-          | Some(model) =>
-            check(
-              int,
-              ProjectorCore.Kind.name(kind),
-              expected,
-              List.count(terms, ~f=((_, term)) =>
-                drawn(print(kind, model, term))
-              ),
-            )
-          };
+            List.find_map_exn(terms, ~f=((_, term)) => P.init(Exp(term)));
+          let actual =
+            List.filter_map(terms, ~f=((text, term)) =>
+              draws_on(kind, model, term) ? Some(text) : None
+            );
+          check(
+            list(string),
+            ProjectorCore.Kind.name(kind),
+            expected,
+            actual,
+          );
         },
       );
     },

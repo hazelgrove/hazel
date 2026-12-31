@@ -497,12 +497,15 @@ let joins_dot = p =>
 
 /* The minus of a number: the two print as `-5`. Before another sign the
    space stays, since two adjacent minuses form a single operator. */
-let is_sign_of = (minus: Piece.t, number: Piece.t): bool =>
-  switch (minus, number) {
-  | (
-      Tile({ form: Form.Compound(UnaryMinus), _ }),
-      Tile({ form: Form.Tok(n), _ }),
-    ) =>
+let is_unary_minus = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Compound(UnaryMinus), _ }) => true
+  | _ => false
+  };
+
+let is_unsigned_number = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Tok(n), _ }) =>
     !Token.begins_with_potential_operator(n)
     && (Token.is_int(n) || Token.is_float(n))
   | _ => false
@@ -602,7 +605,7 @@ let is_trailing_hole = (p: Piece.t): bool =>
 
 /* A "block form" is a compound expression whose layout naturally spans
    multiple lines: compound prefixes (let/fun/if/...) and compound operand
-   forms ending in "end" (case/end, test/end, proof_of/end, ...). We use
+   forms ending in "end" (case/end, test/end, ...). We use
    this to decide when to force a HardBreak before an expression so that
    block-like expressions always land on their own line. */
 let is_block_form = (p: Piece.t): bool =>
@@ -728,11 +731,19 @@ let split_at_items = (s: doc_context, child: Segment.t): list(Segment.t) => {
         is_comment(p) && Id.Map.mem(s.trailing, Piece.id(p));
       let (after, comments) =
         List.split_while(List.rev(gap), ~f=p => !is_trailing(p));
-      go(
-        [List.rev(line) @ [hole, ...List.rev(comments)], ...lines],
-        after,
-        next,
-      );
+      /* The hole can follow the comment as well as precede it. A
+         standalone comment before the hole belongs on its own line,
+         outside the previous item's right-hand side. Keep the hole
+         and all comments in their original order. */
+      let finish = line =>
+        List.rev_append(line, [hole, ...List.rev(comments)]);
+      let (before, item) = List.split_while(line, ~f=Piece.is_secondary);
+      let (own, beside) = List.split_while(before, ~f=p => !is_trailing(p));
+      let lines =
+        List.exists(own, ~f=is_comment)
+          ? [finish(own), List.rev(beside @ item), ...lines]
+          : [finish(line), ...lines];
+      go(lines, after, next);
     | [p, ...rest] => go(lines, [p, ...line], rest)
     };
   go([], [], child);
@@ -1184,8 +1195,8 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end": proof_of/end, proof_object/end.
-     Same treatment as case/end (Space after keyword, Break before end). */
+  /* Other operand forms ending in "end". Same treatment as case/end
+     (Space after keyword, Break before end). */
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>
@@ -1324,7 +1335,13 @@ and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
 and seg_loop =
-    (s: doc_context, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
+    (
+      ~check_semi=true,
+      s: doc_context,
+      acc_rev: list(doc),
+      pieces: list(Piece.t),
+    )
+    : doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1346,7 +1363,7 @@ and seg_loop =
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
+  | _ when check_semi && Option.is_some(split_at_semi_multi(pieces)) =>
     let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
     seg_finish(
       acc_rev,
@@ -1423,12 +1440,13 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Keep a projection on one line. */
+  /* Keep a projection on one line, while formatting compound left operands
+     such as tuples and modules via segment_to_doc. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
     let sep = joins_dot(p) ? Space : Empty;
     seg_loop(
       s,
-      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      [cats([segment_to_doc(s, [p]), sep, piece_doc(op)]), ...acc_rev],
       rest,
     );
 
@@ -1462,7 +1480,8 @@ and seg_loop =
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
   /* The sign hugs the digits in a number. */
-  | [minus, number, ...rest] when is_sign_of(minus, number) =>
+  | [minus, number, ...rest]
+      when is_unary_minus(minus) && is_unsigned_number(number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1496,11 +1515,10 @@ and seg_loop =
     switch (rest_after) {
     | [] => seg_finish(acc_rev, p_doc)
     | _ when is_comment(p) =>
-      /* a standalone comment owns its line */
-      seg_finish(
-        acc_rev,
-        cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
-      )
+      /* A comment cannot be an unfinished opener. Removing it cannot
+         expose a semicolon that the split above did not already see. */
+      let tail = seg_loop(~check_semi=false, s, [], rest_after);
+      seg_finish(acc_rev, cats([p_doc, HardBreak, Group(tail)]));
     | [next, ..._] when Piece.is_case_rule(next) =>
       seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
@@ -1652,31 +1670,38 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
     | ONewline => None
     };
   let is_space = out => out == OSpace;
+  let primary = out =>
+    switch (out) {
+    | OPiece(p) => !Piece.is_secondary(p)
+    | OSpace
+    | ONewline => false
+    };
   let beside_comments = outputs =>
-    List.find(outputs, ~f=out =>
-      switch (out) {
-      | OPiece(p) => !Piece.is_secondary(p)
-      | OSpace
-      | ONewline => false
-      }
-    )
-    |> Option.bind(~f=hole);
-  let rec go = (acc, outputs) =>
+    List.find(outputs, ~f=primary) |> Option.bind(~f=hole);
+  /* All breaks in a run of comments and whitespace have the same
+     primary neighbours. Look them up only at the first break. */
+  let rec go = (acc, blocked, outputs) =>
     switch (outputs) {
     | [ONewline, ...rest] =>
       let (indent, next) = List.split_while(rest, ~f=is_space);
-      let starts_no_item =
-        beside_comments(acc) == Some(false)
-        || beside_comments(next) == Some(false)
-        /* The hole for a `;` stays on the line of the item before it. */
-        || Option.is_some(Option.bind(List.hd(next), ~f=hole));
-      starts_no_item
-        ? go([OSpace, ...List.drop_while(acc, ~f=is_space)], next)
-        : go(List.rev_append(indent, [ONewline, ...acc]), next);
-    | [out, ...rest] => go([out, ...acc], rest)
+      let blocked =
+        switch (blocked) {
+        | Some(b) => b
+        | None =>
+          beside_comments(acc) == Some(false)
+          || beside_comments(next) == Some(false)
+        };
+      /* The hole for a `;` stays on the line of the item before it. */
+      let acc =
+        blocked || Option.is_some(Option.bind(List.hd(next), ~f=hole))
+          ? [OSpace, ...List.drop_while(acc, ~f=is_space)]
+          : List.rev_append(indent, [ONewline, ...acc]);
+      go(acc, Some(blocked), next);
+    | [out, ...rest] =>
+      go([out, ...acc], primary(out) ? None : blocked, rest)
     | [] => List.rev(acc)
     };
-  go([], outputs);
+  Id.Map.is_empty(s.starts_item) ? outputs : go([], None, outputs);
 };
 
 /* === Main formatting === */
@@ -1686,16 +1711,15 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
    next Format measure less than this one and break lines elsewhere. */
 let hug_signs: Segment.t => Segment.t =
   Segment.map_deep(seg =>
-    List.fold_right(
-      seg,
-      ~init=[],
-      ~f=(p, after) => {
-        let next = List.drop_while(after, ~f=Piece.is_whitespace);
-        switch (next) {
-        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+    List.fold_right(seg, ~init=[], ~f=(p, after) =>
+      if (is_unary_minus(p)) {
+        switch (List.drop_while(after, ~f=Piece.is_whitespace)) {
+        | [n, ..._] as next when is_unsigned_number(n) => [p, ...next]
         | _ => [p, ...after]
         };
-      },
+      } else {
+        [p, ...after];
+      }
     )
   );
 

@@ -21,27 +21,6 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   | Csv => (module Cook(CSVProjector.M))
   };
 
-let takes = (kind: ProjectorCore.Kind.t, any: Language.Any.t): bool =>
-  switch (kind) {
-  /* This looks at the elaborated term as it draws, and can show an error. */
-  | Table
-  /* This shows the file that it loaded into the empty list it was put on. */
-  | Csv => true
-  | Fold
-  | Statics
-  | Probe
-  | Slider
-  | SliderF
-  | Checkbox
-  | TextArea
-  | Livelit
-  | Card
-  | Keybinding
-  | Color =>
-    let (module P) = to_module(kind);
-    Option.is_some(P.init(any));
-  };
-
 let init =
     (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
     : option(syntax) => {

@@ -71,12 +71,26 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
-  ZipperBase.map_segments(
-    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
-    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
-    z,
-  );
+    : Zipper.t => {
+  /* Visit owners before their released delimiters, as Zipper.refresh_ids
+     does. Then replay the renaming in place to keep the caret and selection.
+     A program already in one segment needs only the replay pass. */
+  let replace = seg => fst(Segment.IDs.replace(~make, ~renaming, seg));
+  switch (z.relatives.ancestors, z.selection.content, z.relatives.siblings) {
+  | ([], [], ([], _) | (_, [])) => ()
+  | _ => ignore(replace(Zipper.zip(z)))
+  };
+  let copy =
+    ZipperBase.map_segments(
+      ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+      replace,
+      z,
+    );
+  {
+    ...copy,
+    refractors: Refractors.for_copy(renaming^, z.refractors),
+  };
+};
 
 /* --- The pipeline --- */
 

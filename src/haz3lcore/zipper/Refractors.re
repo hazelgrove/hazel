@@ -115,6 +115,15 @@ let for_serialization = (refractors: t): t => {
   manuals: refractors.manuals,
 };
 
+/* Only manual probes on copied pieces survive a change of ids. */
+let for_copy = (fresh, refractors: t): t => {
+  ...init,
+  manuals:
+    List.filter_map(refractors.manuals, ~f=((id, entry)) =>
+      Id.Map.find(fresh, id) |> Option.map(~f=id => (id, entry))
+    ),
+};
+
 /* Refractors store a simplified `entry` type in Zipper.Refractor.Map
  * (just kind + model), avoiding redundant id/syntax in serialization.
  * When the full Base.projector is needed for rendering, use `to_projector`. */
