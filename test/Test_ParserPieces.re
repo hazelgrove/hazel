@@ -787,7 +787,13 @@ let manual_membership = () => {
   let b = Id.mk();
   let one = Zipper.add_manual(a, Probe, Zipper.init());
   let both = Zipper.add_manual(b, Probe, one);
-  let replaced = Zipper.add_manual(a, Statics, both);
+  Alcotest.check(
+    Alcotest.bool,
+    "insertion shares the old list",
+    true,
+    phys_equal(List.tl_exn(both.refractors.manuals), one.refractors.manuals),
+  );
+  let replaced = Zipper.add_manual(~model="new", a, Statics, both);
   let removed = Zipper.update_manuals(List.tl_exn, replaced);
   List.iter([removed, replaced, both, one], ~f=(z: Zipper.t) =>
     List.iter([a, b], ~f=id =>
@@ -799,15 +805,21 @@ let manual_membership = () => {
       )
     )
   );
+  module Manuals = Refractors.RefractorList;
   Alcotest.check(
-    Alcotest.bool,
-    "replacement keeps one entry per id",
-    true,
-    List.equal(
-      Id.equal,
-      [a, b],
-      List.map(replaced.refractors.manuals, ~f=fst),
-    ),
+    Alcotest.testable(Manuals.pp, Manuals.equal),
+    "replacement keeps only the new entry and the other manuals",
+    [
+      (
+        a,
+        {
+          kind: Statics,
+          model: "new",
+        },
+      ),
+      List.hd_exn(both.refractors.manuals),
+    ],
+    replaced.refractors.manuals,
   );
 };
 
