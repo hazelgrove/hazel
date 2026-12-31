@@ -123,10 +123,9 @@ let strip_wrappers: t => t;
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-/* TupleEntry.close_type_if and map_types: an entry that takes no label still
-   takes none, whatever its type becomes. */
+/* TupleEntry.close_type_if and type_is_closed: an entry that takes no label
+   still takes none, whatever its type becomes. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
-let map_entries: (t => t, list(TupleEntry.t(t))) => list(TupleEntry.t(t));
 let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes

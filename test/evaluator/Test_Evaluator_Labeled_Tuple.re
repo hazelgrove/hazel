@@ -984,6 +984,20 @@ in fn("hello")|},
         {|select_labels((a=1,b=2,c=3), `a`, `b`)|},
       )
     ),
+    test_case(
+      "labeled tuple multi-label selection drops repeated labels",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "(3, a=1, 3)",
+          {|select_labels((a=1,b=2,c=3), `c`, `a`, `c`)|},
+        );
+        parse_and_evaluate_test(
+          "(1, 1)",
+          {|select_labels((a=1,b=2), `a`, `a`)|},
+        );
+      },
+    ),
     test_case("labeled tuple multi-label projection", `Quick, () =>
       parse_and_evaluate_test(
         "(3, 1, 3)",
