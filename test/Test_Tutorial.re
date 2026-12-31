@@ -57,10 +57,10 @@ let solution_cases =
   |> List.filter(~f=((_, (_, source))) =>
        TutorialText.has_solution(source)
      )
-  |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
+  |> List.map(~f=((lesson: TutorialText.lesson, (file, _))) =>
        test_case(
          lesson.title ++ " @solution passes its tests",
-         `Quick,
+         String.equal(file, "task-growth-plotter.hzt") ? `Slow : `Quick,
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =
@@ -93,8 +93,38 @@ let starter_errors =
   | "task-crop-plotter.hzt" => 4
   | _ => 0;
 
-/* Reading lessons pass at entry. A task needs work, and a debugging task
-   must point at a single failure, as the instructions say. */
+/* Only the reading lessons omit both an answer and the test section. */
+let reading =
+  fun
+  | "intro.hzt"
+  | "tasks-ahead.hzt"
+  | "adding-and-removing-probes.hzt"
+  | "auto-probe.hzt"
+  | "stepping-into-calls.hzt"
+  | "print-statements.hzt"
+  | "bonus-sample-colors.hzt" => true
+  | _ => false;
+
+/* Count passes and failures separately. The rest must be indeterminate. */
+let at_entry = (file, total) =>
+  switch (file) {
+  | "06-probes.hzt" => (1, 0)
+  | "12-if-expressions.hzt" => (1, 2) /* identity only clamps the middle value */
+  | "27-gradebook-overall-grade.hzt"
+  | "28-gradebook-tidy-term.hzt" => (0, 1) /* unchanged column names */
+  | "task-crop-plotter.hzt" => (1, 0) /* the old row operation */
+  | "environment-explorer.hzt"
+  | "aligning-samples.hzt"
+  | "pinning-calls.hzt"
+  | "task-dew-ledger.hzt"
+  | "task-watering-timer.hzt"
+  | "task-planting-bug.hzt"
+  | "task-harvest-streak.hzt"
+  | "task-growth-plotter.hzt" => (total - 1, 1)
+  | _ => reading(file) ? (1, 0) : (0, 0)
+  };
+
+/* Every lesson must open in the state its task describes. */
 let starter_case = ((lesson: TutorialText.lesson, (file, source))) =>
   test_case(
     lesson.title,
@@ -107,30 +137,38 @@ let starter_case = ((lesson: TutorialText.lesson, (file, source))) =>
           spec,
           spec.your_impl,
         );
-      let task =
-        TutorialText.has_solution(source)
-        && !String.equal(file, "06-probes.hzt");
       check(
         bool,
-        "a task starts unsolved",
-        task,
-        results.passing < results.total,
+        "selected for solution checks",
+        !reading(file),
+        TutorialText.has_solution(source),
       );
-      switch (file) {
-      | "pinning-calls.hzt"
-      | "task-dew-ledger.hzt"
-      | "task-watering-timer.hzt"
-      | "task-planting-bug.hzt"
-      | "task-harvest-streak.hzt"
-      | "task-growth-plotter.hzt" =>
-        check(
-          pair(int, int),
-          "one failing example",
-          (1, 0),
-          (results.failing, results.unfinished),
-        )
-      | _ => ()
-      };
+      check(
+        bool,
+        "solution",
+        !reading(file),
+        Option.is_some(spec.solution),
+      );
+      check(
+        bool,
+        "test section",
+        !reading(file),
+        List.mem(String.split_lines(source), "@test", ~equal=String.equal),
+      );
+      check(bool, "has tests", true, results.total > 0);
+      let (passed, failed) = at_entry(file, results.total);
+      check(
+        pair(int, int),
+        "passing and failing examples",
+        (passed, failed),
+        (results.passing, results.failing),
+      );
+      check(
+        bool,
+        "starts solved",
+        reading(file) || String.equal(file, "06-probes.hzt"),
+        results.passing == results.total,
+      );
     },
   );
 
