@@ -357,9 +357,8 @@ def score(tag, mutant, code, log, hits, elapsed):
                               log.read_text(errors="replace"), re.M)
             if fatal:
                 return "startup", fatal[1][:300], elapsed
-        # SuiteRunner reserves 1 for a test failure, which needs a fail row.
-        # A signal or another abnormal exit can leave a partial case log.
-        if code not in (0, 1):
+        # Node can also exit 1 without SuiteRunner recording a failed case.
+        if code != 0:
             return "aborted", code, elapsed
     if code != 0 or not rows or any(row[0] not in ("ok", "skip") for row in rows):
         raise RuntimeError(f"{tag}: invalid run, exit {code}\n" +

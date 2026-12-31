@@ -115,8 +115,6 @@ rename to src/New.re
             self.assertEqual(status(1, "fail\t7\n"), "noticed")
             for prefix in ("Fatal error: exception", "Uncaught exception:"):
                 self.assertEqual(status(2, output=prefix + " Exit\n"), "startup")
-            with self.assertRaisesRegex(RuntimeError, "invalid run"):
-                status(1, "ok\t7\tm\n")
 
     # An abort belongs to the edit only when its activation was recorded.
     def test_aborted_edit(self):
@@ -125,8 +123,8 @@ rename to src/New.re
             log = Path(folder) / "edit.log"
             log.write_text("Fatal error: exception Exit\n")
             active = hits.with_suffix(".hits.active")
-            for code, rows in [(134, ""), (-6, ""), (2, "ok\t7\tm\n")]:
-                with self.subTest(code=code):
+            for code, rows in [(1, ""), (1, "ok\t7\tm\n"), (134, ""), (-6, ""), (2, "ok\t7\tm\n")]:
+                with self.subTest(code=code, rows=rows):
                     hits.write_text(rows)
                     active.write_text("other")
                     with self.assertRaisesRegex(RuntimeError, "never activated"):
