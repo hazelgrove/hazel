@@ -162,3 +162,10 @@ view binds `foreign_get` before drawing. These are the foreign-data
 commands of the livelit API. JS computations remain confined to init
 and update. To check which code compiled, inspect `globalThis.hazelJit` in
 the browser console. The smoke test checks both compiled views and updates.
+
+## Refreshing the PR screenshots
+
+With the local preview running, use `node scripts/tree-screenshots.cjs`.
+It captures fullscreen at the trunk base and at N32 in dark mode. Inspect
+both PNGs in `docs/images/` and commit them alongside visible changes.
+The PR embeds the two paths on the Part 9-B branch and links to the demo.
