@@ -134,8 +134,8 @@ module Utils = {
   };
 
   /* Compare the same lossless text as tool snapshots, keeping only its
-     digest in the saved chat. Diagnostics, folding and caret moves don't
-     change the program. */
+     digest in the saved chat. Saved fold and probe triggers count.
+     The assistant’s view, diagnostics and caret position do not. */
   let digest = text => Stdlib.Digest.(to_hex(string(text)));
   let tool_digest = text => digest(StringUtil.strip_final_newline(text));
   let user_edited = (chat: Model.t, current) =>
@@ -152,7 +152,8 @@ module Utils = {
     let after = tool_digest(after);
     (chat: Model.t) =>
       switch (chat.program) {
-      | Unseen | UserEdited => chat
+      | Unseen
+      | UserEdited => chat
       | Known(_) => {
           ...chat,
           program: user_edited(chat, before) ? UserEdited : Known(after),

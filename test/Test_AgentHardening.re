@@ -10,23 +10,36 @@ let cell = code =>
 /* Capture the serialized request at the browser boundary. */
 let capture = send => {
   open Js_of_ocaml;
-  let xhr = Js.Unsafe.eval_string({|(class {
+  let xhr =
+    Js.Unsafe.eval_string(
+      {|(class {
     open() {} setRequestHeader() {} abort() {}
     send(body) { this.constructor.record(body); }
-  })|});
+  })|},
+    );
   let requests = ref([]);
-  Js.Unsafe.set(xhr, "record", Js.wrap_callback(body =>
-    requests := [Js.to_string(body), ...requests^]
-  ));
-  FakePage.with_props(FakePage.window, [("XMLHttpRequest", xhr)], () => {
-    let limit = AgentSend.max_eval_wait_attempts^;
-    AgentSend.max_eval_wait_attempts := 0;
-    let result = Fun.protect(send, ~finally=() => AgentSend.max_eval_wait_attempts := limit);
-    switch (requests^) {
-    | [body] => (result, body)
-    | _ => fail("expected one outgoing assistant request")
-    };
-  });
+  Js.Unsafe.set(
+    xhr,
+    "record",
+    Js.wrap_callback(body => requests := [Js.to_string(body), ...requests^]),
+  );
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let limit = AgentSend.max_eval_wait_attempts^;
+      AgentSend.max_eval_wait_attempts := 0;
+      let result =
+        Fun.protect(send, ~finally=() =>
+          AgentSend.max_eval_wait_attempts := limit
+        );
+      switch (requests^) {
+      | [body] => (result, body)
+      /* Any other request count breaks the one-dispatch contract. */
+      | _ => fail("expected one outgoing assistant request")
+      };
+    },
+  );
 };
 
 let configured: Settings.t = {
@@ -34,32 +47,70 @@ let configured: Settings.t = {
   agent_globals: {
     ...Settings.Model.init.agent_globals,
     api_key: Some("test"),
-    active_llm: Some({
-      id: "test",
-      name: "test",
-      pricing: {prompt: "0", completion: "0"},
-      context_length: None,
-      supports_reasoning: false,
-    }),
+    active_llm:
+      Some({
+        id: "test",
+        name: "test",
+        pricing: {
+          prompt: "0",
+          completion: "0",
+        },
+        context_length: None,
+        supports_reasoning: false,
+      }),
   },
 };
 
-[@deriving show({with_path:false})]
-type send = Send | Retry | EmptyRetry;
+[@deriving show({ with_path: false })]
+type send =
+  | Send
+  | Retry
+  | EmptyRetry;
 
 let dispatch = (kind, agent: Agent.Model.t, cell) => {
   let id = agent.chat_system.current;
-  let ((agent, _), body) = capture(() =>
-    switch (kind) {
-    | Send =>
-      AgentSend.handle_dispatch_send(id, {...agent, pending_dispatch_send: Some(id)}, cell, configured, _ => ())
-    | Retry => AgentSend.do_retry_api_send(id, 0, agent, cell, configured, _ => ())
-    | EmptyRetry => AgentSend.retry_empty_response(id, 0, agent, cell, configured, _ => ())
-    }
-  );
+  let previous = agent.main_llm_seq;
+  let ((agent, _), body) =
+    capture(() =>
+      switch (kind) {
+      | Send =>
+        AgentSend.handle_dispatch_send(
+          id,
+          {
+            ...agent,
+            pending_dispatch_send: Some(id),
+          },
+          cell,
+          configured,
+          _ =>
+          ()
+        )
+      | Retry =>
+        AgentSend.do_retry_api_send(id, 0, agent, cell, configured, _ => ())
+      | EmptyRetry =>
+        AgentSend.retry_empty_response(id, 0, agent, cell, configured, _ => ())
+      }
+    );
+  check(int, "one request sequence step", previous + 1, agent.main_llm_seq);
   /* Retire the fake request before the next step. */
-  ignore(AgentSend.stop_agentic_loop({...agent, awaiting_response: Some(id)}, cell, _ => ()));
-  ({...agent, awaiting_response: None}, body);
+  ignore(
+    AgentSend.stop_agentic_loop(
+      {
+        ...agent,
+        awaiting_response: Some(id),
+      },
+      cell,
+      _ =>
+      ()
+    ),
+  );
+  (
+    {
+      ...agent,
+      awaiting_response: None,
+    },
+    body,
+  );
 };
 
 let occurrences = (text, pattern) =>
@@ -68,8 +119,18 @@ let occurrences = (text, pattern) =>
 /* Each dispatch carries one context, with a single notice iff this
    chat has seen a previous revision and the user changed it. */
 let notice_once = (label, expected, request) => {
-  check(int, label ++ " context count", 1, occurrences(request, "\\n<context>\\n"));
-  check(int, label, expected, occurrences(request, "The user edited the program."));
+  check(
+    int,
+    label ++ " context count",
+    1,
+    occurrences(request, "\\n<context>\\n"),
+  );
+  check(
+    int,
+    label,
+    expected,
+    occurrences(request, "The user edited the program."),
+  );
 };
 
 let snapshot = (label, notices, agent, cell) => {
@@ -77,7 +138,6 @@ let snapshot = (label, notices, agent, cell) => {
   notice_once(label, notices, request);
   agent;
 };
-
 
 let assistant_insert = (agent: Agent.Model.t, cell_editor) => {
   let chat_id = agent.chat_system.current;
@@ -94,7 +154,14 @@ let assistant_insert = (agent: Agent.Model.t, cell_editor) => {
       ~chat_id,
     );
   switch (msg.role) {
-  | ToolResult({ success: true, after_text: Some(_), _ }) => ()
+  | ToolResult({
+      success: true,
+      before_text: Some(_),
+      after_text: Some(_),
+      _,
+    }) =>
+    ()
+  /* Only a successful tool result with both snapshots exercises attribution. */
   | _ => fail("insert failed: " ++ msg.content)
   };
   (AgentUtils.append_message(~chat_id, msg, agent), update.model);
@@ -123,13 +190,31 @@ let user_edits_once = () => {
 };
 
 module Dispatch = {
-  [@deriving show({with_path:false})]
-  type step = Switch | Edit | Insert | Request(send);
+  [@deriving show({ with_path: false })]
+  type step =
+    | Switch
+    | Edit
+    | Insert
+    | Request(send);
 
   let steps = {
-    open QCheck.Gen;
-    QCheck.make(~print=QCheck.Print.list(show_step), ~shrink=QCheck.Shrink.list,
-      list_size(int_bound(10), oneof_list([Switch, Edit, Insert, Request(Send), Request(Retry), Request(EmptyRetry)])));
+    QCheck.Gen.(
+      QCheck.make(
+        ~print=QCheck.Print.list(show_step),
+        ~shrink=QCheck.Shrink.list,
+        list_size(
+          int_bound(10),
+          oneof_list([
+            Switch,
+            Edit,
+            Insert,
+            Request(Send),
+            Request(Retry),
+            Request(EmptyRetry),
+          ]),
+        ),
+      )
+    );
   };
 
   /* Each edit uses fresh source, so a counter records all user changes.
@@ -137,8 +222,12 @@ module Dispatch = {
   let holds = steps => {
     let agent = Agent.Utils.init();
     let a = agent.chat_system.current;
-    let chats = ChatSystem.Utils.new_chat(~system_prompt=agent.prompting.system_prompt,
-      ~dev_notes=agent.prompting.dev_notes, agent.chat_system);
+    let chats =
+      ChatSystem.Utils.new_chat(
+        ~system_prompt=agent.prompting.system_prompt,
+        ~dev_notes=agent.prompting.dev_notes,
+        agent.chat_system,
+      );
     let b = chats.current;
     let last_a = ref(None);
     let last_b = ref(None);
@@ -146,8 +235,16 @@ module Dispatch = {
       let at_a = Id.equal(agent.chat_system.current, a);
       switch (step) {
       | Switch =>
-        let chat_system = ChatSystem.Utils.switch_chat(at_a ? b : a, agent.chat_system);
-        ({...agent, chat_system}, editor, revision);
+        let chat_system =
+          ChatSystem.Utils.switch_chat(at_a ? b : a, agent.chat_system);
+        (
+          {
+            ...agent,
+            chat_system,
+          },
+          editor,
+          revision,
+        );
       | Edit => (agent, cell(Int.to_string(revision + 1)), revision + 1)
       | Insert =>
         let (agent, editor) = assistant_insert(agent, editor);
@@ -161,26 +258,71 @@ module Dispatch = {
         (agent, editor, revision);
       };
     };
-    ignore(List.fold(steps, ~init=({...agent, chat_system: chats}, cell("1"), 1), ~f=take));
+    ignore(
+      List.fold(
+        steps,
+        ~init=(
+          {
+            ...agent,
+            chat_system: chats,
+          },
+          cell("1"),
+          1,
+        ),
+        ~f=take,
+      ),
+    );
     true;
   };
 
-  let tests = QuickAndSlow.law(~quick=2, ~count=40, "each dispatch reports user changes once", steps, holds);
+  let tests =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "each dispatch reports user changes once",
+      steps,
+      holds,
+    );
 };
-
 
 let tests = (
   "AgentHardening",
   [
     test_case("other chats observe assistant writes", `Quick, () => {
-      open Dispatch;
-      ignore(holds([Request(Send), Switch, Request(Send), Insert, Switch, Request(Send),
-        Edit, Switch, Insert, Request(Send), Switch, Request(Send), Request(Send)]));
+      Dispatch.(
+        ignore(
+          holds([
+            Request(Send),
+            Switch,
+            Request(Send),
+            Insert,
+            Switch,
+            Request(Send),
+            Edit,
+            Switch,
+            Insert,
+            Request(Send),
+            Switch,
+            Request(Send),
+            Request(Send),
+          ]),
+        )
+      )
     }),
     test_case("both retry paths observe fresh edits", `Quick, () => {
-      open Dispatch;
-      ignore(holds([Request(Send), Edit, Request(EmptyRetry), Request(EmptyRetry),
-        Edit, Request(Retry), Request(Retry)]));
+      Dispatch.(
+        ignore(
+          holds([
+            Request(Send),
+            Edit,
+            Request(EmptyRetry),
+            Request(EmptyRetry),
+            Edit,
+            Request(Retry),
+            Request(Retry),
+          ]),
+        )
+      )
     }),
     test_case("report user edits once per context", `Quick, user_edits_once),
     test_case(
@@ -594,5 +736,6 @@ let tests = (
         );
       },
     ),
-  ] @ Dispatch.tests,
+  ]
+  @ Dispatch.tests,
 );

@@ -47,7 +47,7 @@ module Utils: {
     (~fork_id: Haz3lcore.Id.t, ~new_child_id: Haz3lcore.Id.t, Model.t) =>
     Model.t;
   let digest: string => string;
-  let after_tool: (~before: string, ~after: string) => Model.t => Model.t;
+  let after_tool: (~before: string, ~after: string, Model.t) => Model.t;
   let update_context:
     (
       ~program: string,
