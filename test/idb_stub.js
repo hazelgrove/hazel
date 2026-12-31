@@ -14,14 +14,6 @@ globalThis.location ??= {
 if (typeof document === "undefined") {
   globalThis.addEventListener ??= () => {};
   globalThis.HTMLElement ??= class HTMLElement {};
-  // js_of_ocaml captures Worker when loaded. LiveDrawers runs the real
-  // evaluator itself, then delivers its answer at a chosen page change.
-  globalThis.Worker ??= class Worker {
-    postMessage() {
-      if (!globalThis.replayWorker) throw new Error("unexpected worker request");
-    }
-    terminate() {}
-  };
   // js_of_ocaml also captures this constructor when loaded. FakePage
   // supplies the targets that change size in each layout pass.
   globalThis.ResizeObserver ??= class ResizeObserver {
@@ -55,6 +47,9 @@ if (typeof document === "undefined") {
     activeElement: null,
   };
 }
+// js_of_ocaml captures this one too. It never answers: a test reads what was
+// asked from WorkerClient.latest_request.
+globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

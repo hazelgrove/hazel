@@ -4,7 +4,8 @@ module ViewCache: {
   let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
-  let log_frame: unit => unit;
+  /* The page is drawn again: views that the last frame did not draw go. */
+  let new_frame: unit => unit;
 };
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;

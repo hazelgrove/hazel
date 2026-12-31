@@ -41,6 +41,7 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
         ~width=?,
@@ -49,9 +50,11 @@ module Model = {
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
+      )
+      |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };

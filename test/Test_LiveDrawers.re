@@ -227,16 +227,11 @@ module Drawn = {
     act(~mode?, Probe(ShowSteps(span)), ce);
   /* The drawer and editable syntax space braces differently. The lexer
      keeps the spelling and order of every token, including string contents. */
-  let tokens = text => {
-    let buffer = Lexing.from_string(text);
-    MenhirParser.Lexer.reset_delims();
-    let rec read = acc =>
-      switch (MenhirParser.Lexer.token(buffer)) {
-      | MenhirParser.Parser.EOF => List.rev(acc)
-      | _ => read([Lexing.lexeme(buffer), ...acc])
-      };
-    read([]);
-  };
+  let tokens = text =>
+    switch (FastParse.lex_with_gaps(text)) {
+    | Some({ toks, _ }) => List.map(toks, ~f=(t: FastParse.tok) => t.text)
+    | None => Alcotest.fail("cannot lex the drawer value " ++ text)
+    };
 
   let value_tokens = v =>
     tokens(
@@ -917,7 +912,6 @@ module Replay = {
   };
 
   let with_worker = f => {
-    open FakePage;
     let scheduled = ref([]);
     let schedule_action = a => scheduled := [a, ...scheduled^];
     let take = () => {
@@ -961,11 +955,9 @@ module Replay = {
       take();
     };
     let complete = () => List.hd_exn(receive(false));
-    with_props(window, [("replayWorker", Js.Unsafe.inject(Js._true))], () =>
-      Exn.protect(
-        ~f=() => f(calc, complete, receive),
-        ~finally=WorkerClient.cancel,
-      )
+    Exn.protect(
+      ~f=() => f(calc, complete, receive),
+      ~finally=WorkerClient.cancel,
     );
   };
 
