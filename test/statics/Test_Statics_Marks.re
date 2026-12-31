@@ -327,11 +327,17 @@ let token_case = {
       Typ.fresh(Sig(Open(before @ [G.Sig.invalid("x"), ...after]))),
     );
   };
+  /* Among all forms a theorem comes up about once in 500 draws. */
+  let theorem =
+    Exp.fresh(
+      Theorem(Hyp.fresh(Var("x")), G.Exp.bool(true), G.Exp.int(0)),
+    );
   let+ (token, e) =
     oneof_weighted([
       (6, pair(token, items)),
       (3, pair(token, full)),
       (2, pair(token, signature)),
+      (1, pair(token, return(theorem))),
       /* A module item can be an expression, so use a token invalid there too. */
       (1, return(("^o^", G.Exp.module_([G.Mod.invalid("x")])))),
     ]);
@@ -349,6 +355,7 @@ let invalid = (any: Any.t) =>
   | Mod({ term: Invalid(token), _ }) => Some(("mod", token))
   | Sig({ term: Invalid(token), _ }) => Some(("sig", token))
   | Label({ term: Invalid(token), _ }) => Some(("label", token))
+  | Hyp({ term: Invalid(token), _ }) => Some(("theorem name", token))
   /* MakeTerm reads rules as expressions. Derivations use DrvInfo. */
   | Drv(_)
   | Exp(_)
@@ -431,6 +438,7 @@ let token_marks = {
         "mod",
         "sig",
         "label",
+        "theorem name",
       ],
     );
   QuickAndSlow.law(
