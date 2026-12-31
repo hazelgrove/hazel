@@ -2059,6 +2059,11 @@ module Number = {
       expected,
       form_text(e_doc),
     );
+    Alcotest.(check(bool))(
+      number ++ " exp explanation names " ++ number,
+      true,
+      String.is_substring(e_doc.explanation, ~substring="`" ++ number ++ "`"),
+    );
     let p_doc = pat_doc(number);
     check_heading(number ++ " pat heading", Pat, p_doc);
     Alcotest.(check(string))(

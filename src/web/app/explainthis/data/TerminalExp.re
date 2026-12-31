@@ -41,7 +41,7 @@ let int_exp = (n: string): form => {
   syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
-  explanation: "A number literal.",
+  explanation: sprintf("`%s` is a number literal.", n),
   examples: [],
 };
 let int_exps = (i: string): group => singleton(int_exp(i));
@@ -51,7 +51,7 @@ let sint_exp = (n: string): form => {
   syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
-  explanation: "A system integer literal.",
+  explanation: sprintf("`%s` is a system integer literal.", n),
   examples: [],
 };
 let sint_exps = (i: string): group => singleton(sint_exp(i));
@@ -61,7 +61,7 @@ let nat_exp = (n: string): form => {
   syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
-  explanation: "A natural number literal.",
+  explanation: sprintf("`%s` is a natural number literal.", n),
   examples: [],
 };
 let nat_exps = (i: string): group => singleton(nat_exp(i));
@@ -71,7 +71,7 @@ let float_exp = (f: string): form => {
   syntactic_form: [number(Exp, f)],
   colorings: [],
   expandable_id: None,
-  explanation: "A floating-point literal.",
+  explanation: sprintf("`%s` is a floating-point literal.", f),
   examples: [],
 };
 let float_exps = (f: string): group => singleton(float_exp(f));
