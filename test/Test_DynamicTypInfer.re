@@ -63,6 +63,7 @@ let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
    a term dump. */
 let typ_to_string = (ty: Typ.t): string =>
   TypToSegment.typ_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=
       ProjectorInfo.seg_settings(
         ~inline=true,
@@ -165,6 +166,9 @@ let user_type_tests = [
     {|type T = Leaf(Int) + Node(T, T)
 in let f = fun x -> ^^probe(Leaf(x))
 in f(1)|},
+    /* Defensive parenthesization brackets the sum body of a rec: it shares
+       low precedence with the `->` trailing delimiter (see the settings notes
+       in Test_ExpToSegment). Non-recursive sums above stay unparenthesized. */
     Some("rec T -> (+ Leaf(Int) + Node(T, T))"),
   ),
   dynamic_typ_test(
@@ -194,12 +198,12 @@ in [f(true), f(false)]|},
   dynamic_typ_test(
     "Polymorphic nullary constructor None specializes dynamic type",
     {|let x : Option(Int) = ^^probe(None) in x|},
-    Some("+ None + Some(Int)"),
+    Some("Option(Int)"),
   ),
   dynamic_typ_test(
     "Polymorphic payload constructor Some specializes dynamic type",
     {|let x : Option(Int) = ^^probe(Some)(1) in x|},
-    Some("Int -> (+ None + Some(Int))"),
+    Some("Int -> Option(Int)"),
   ),
 ];
 

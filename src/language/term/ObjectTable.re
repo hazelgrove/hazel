@@ -9,17 +9,22 @@ let on_js =
   | Other(_) => false
   };
 
-type t('k, 'a) = option(Js.Unsafe.any);
+type t('k, 'a) = Lazy.t(option(Js.Unsafe.any));
 
 let create = (): t('k, 'a) =>
-  on_js
-    ? Some(
-        Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]),
-      )
-    : None;
+  lazy(
+    on_js
+      ? Some(
+          Js.Unsafe.new_obj(
+            Js.Unsafe.get(Js.Unsafe.global, "WeakMap"),
+            [||],
+          ),
+        )
+      : None
+  );
 
 let find = (table: t('k, 'a), key: 'k): option('a) =>
-  switch (table) {
+  switch (Lazy.force(table)) {
   | None => None
   | Some(table) =>
     let found: Js.Optdef.t('a) =
@@ -28,7 +33,7 @@ let find = (table: t('k, 'a), key: 'k): option('a) =>
   };
 
 let set = (table: t('k, 'a), key: 'k, a: 'a): unit =>
-  switch (table) {
+  switch (Lazy.force(table)) {
   | None => ()
   | Some(table) =>
     ignore(

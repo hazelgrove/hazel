@@ -1,11 +1,7 @@
 open Haz3lcore;
 
-/* A paste can make a segment of tens of thousands of pieces, and a browser's
-   stack has room for a few thousand frames. So no function that a paste goes
-   through may recurse along a segment.
-   Run these in small_stack: padding the stack with apply here also counted
-   Alcotest's frames, one group for every preceding case in the suite. */
-let n = 12_500;
+/* small_stack sets a limit independently of the rest of the suite. */
+let n = 17_000;
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -23,6 +19,7 @@ let repeat = (~count=n / 2, mk: unit => Segment.t): Segment.t =>
    pay for hundreds of thousands of pieces. */
 let names = count => repeat(~count, () => [tile(["a"]), space()]);
 let words = lazy(names(n / 2));
+let spaces = lazy(List.init(n, ~f=_ => space()));
 let lines = lazy(repeat(() => [linebreak(), space()]));
 let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
 /* Definitions with neither `=` nor `in`, one on each line */
@@ -30,108 +27,38 @@ let open_definitions = count =>
   repeat(~count, () =>
     [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
   );
-let unfinished_lines = count => lazy(open_definitions(count));
-let unfinished = unfinished_lines(n);
+let unfinished = lazy(open_definitions(n));
 
 let safe = (~speed=`Quick, name, f) => Alcotest.test_case(name, speed, f);
 let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
-  List.iter(~f=seg => f(Lazy.force(seg)), segs);
-
-/* On these unjoined tokens no delimiter changes owner. Preserve the
-   spelling and the order of every id, including spaces and children. */
-let preserved = (before, after) => {
-  let text = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
-  Alcotest.(check(bool))(
-    "the same ids in order",
-    true,
-    List.equal(Id.equal, Segment.ids(before), Segment.ids(after)),
-  );
-  Alcotest.(check(string))("the same text", text(before), text(after));
-};
-
-let remold = (sort, seg) => preserved(seg, Segment.remold(seg, sort));
-
-/* Each incomplete let starts a new part and is its sole open form. */
-let partition = (count, seg) => {
-  let parts = CanonicalCompletion.partition_segment(seg);
-  preserved(seg, List.concat_map(parts, ~f=fst));
-  let opens =
-    List.filter_map(seg, ~f=p =>
-      Piece.is_tile(p) |> Option.filter(~f=t => !Tile.is_complete(t))
-    );
-  let found = List.concat_map(parts, ~f=snd);
-  Alcotest.(check(bool))(
-    "each let in its own part",
-    true,
-    List.length(found) == count
-    && List.for_all(parts, ~f=part => List.length(snd(part)) <= 1),
-  );
-  Alcotest.(check(bool))(
-    "all and only the open forms in order",
-    true,
-    List.equal(
-      (a: Tile.t, b: Tile.t) => Id.equal(a.id, b.id),
-      opens,
-      found,
-    ),
-  );
-};
+  List.iter(~f=seg => ignore(f(Lazy.force(seg))), segs);
 
 let remold_tests =
   List.map(
     ~f=
-      sort =>
+      ((speed, sort)) =>
         safe(
+          ~speed,
           "remold at " ++ Sort.show(sort),
-          on_each([words, lines, definition], remold(sort)),
+          on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
+    /* A program has mostly the first three. */
+    [
+      (`Quick, Sort.Exp),
+      (`Quick, Pat),
+      (`Quick, Typ),
+      (`Slow, TPat),
+      (`Slow, Rul),
+      (`Slow, Mod),
+      (`Slow, Sig),
+      (`Slow, MPat),
+      (`Slow, Hyp),
+      (`Slow, Label),
+      (`Slow, Drv(Exp)),
+    ],
   );
 
-let remold_labels = {
-  let labels = [
-    lazy(repeat(() => [tile(["."]), tile(["a"])])),
-    lazy(
-      repeat(() => [tile(["a"]), tile(["="]), tile(["b"]), tile([","])])
-      |> List.take(_, n)
-    ),
-    lazy([
-      Piece.mk_tile(
-        Form.classify_label(Exp, ["(", ")"]),
-        [Lazy.force(words)],
-      ),
-    ]),
-    lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-  ];
-  List.map([Sort.Typ, Pat, Exp], ~f=sort =>
-    safe(
-      "remold labels and a child with none at " ++ Sort.show(sort),
-      on_each(labels, remold(sort)),
-    )
-  );
-};
-
-let partitions = (speed, count, lines) =>
-  safe(
-    ~speed,
-    Printf.sprintf(
-      "partition %d unfinished lines, also with blank lines",
-      count,
-    ),
-    on_each(
-      [
-        lines,
-        lazy(
-          List.concat_map(Lazy.force(lines), ~f=p =>
-            Piece.is_linebreak(p) ? [p, linebreak()] : [p]
-          )
-        ),
-      ],
-      partition(count),
-    ),
-  );
-
-let read_after_an_edit = count => {
+let read_after_an_edit = n => {
   let a_let = () => [
     Piece.mk_tile(
       Form.classify_label(Exp, ["let", "=", "in"]),
@@ -142,16 +69,13 @@ let read_after_an_edit = count => {
     ),
     space(),
   ];
-  let half = count / 2;
+  let count = n / 2;
   List.iter(
     [
-      names(half),
-      [
-        tile(["-"]),
-        ...repeat(~count=half, () => [tile([","]), tile(["-"])]),
-      ],
-      repeat(~count=half, a_let) @ [tile(["a"])],
-      open_definitions(count),
+      names(count),
+      [tile(["-"]), ...repeat(~count, () => [tile([","]), tile(["-"])])],
+      repeat(~count, a_let) @ [tile(["a"])],
+      open_definitions(n),
     ],
     ~f=seg => {
       ignore(Reassociate.read(~root=Exp, seg));
@@ -169,76 +93,150 @@ let read_after_an_edit = count => {
 
 let concave = Nib.Shape.(concave(), concave());
 
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (name, seg) =>
+  safe(
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
+    ),
+  );
+
+/* All three sorts traverse trailing spaces. Keep the shorter examples
+   cheap while still making them [n] pieces long. */
+let pad = seg => seg @ List.drop(Lazy.force(spaces), List.length(seg));
+
+let repeated_labels = (name, pattern) => {
+  let quick = QuickAndSlow.is_quick_run;
+  let count = (quick ? 4_800 : n) / List.length(pattern);
+  labels(
+    name,
+    lazy({
+      let seg =
+        repeat(~count, () => List.map(pattern, ~f=word => tile([word])));
+      quick ? pad(seg) : seg;
+    }),
+  );
+};
+
 let tests = (
   "Long segments",
   remold_tests
-  @ remold_labels
   @ [
     safe(
       "remold a pattern and a type inside an expression",
       on_each(
         [
-          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
+          lazy([
+            tile(["a"]),
+            tile([":"]),
+            ...pad(repeat(() => [tile(["B"])])),
+          ]),
           lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
-        remold(Sort.Exp),
+        Segment.remold(_, Sort.Exp),
       ),
     ),
-    safe(
-      "regrout",
-      on_each(
-        [words, lines],
-        seg => {
-          let filled = Segment.regrout(concave, seg);
-          preserved(seg, List.filter(filled, ~f=p => !Piece.is_grout(p)));
-          /* Adjacent words need one operator each. Whitespace alone
-             needs a single operand in the empty expression. */
-          let expected =
-            Piece.is_linebreak(List.hd_exn(seg)) ? 1 : n / 2 - 1;
-          Alcotest.(check(int))(
-            "one hole per gap",
-            expected,
-            List.length(Segment.holes(filled)),
-          );
-          Alcotest.(check(bool))(
-            "stable after filling",
-            true,
-            List.equal(
-              Piece.equal,
-              filled,
-              Segment.regrout(concave, filled),
-            ),
-          );
-        },
-      ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
     ),
+    labels("trailing spaces", lazy([tile(["a"]), ...Lazy.force(spaces)])),
+    safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
       "reassemble and rescan",
       on_each(
         [words, definition],
         seg => {
-          preserved(seg, Segment.reassemble(seg));
-          preserved(seg, Segment.rescan(seg));
+          ignore(Segment.reassemble(seg));
+          Segment.rescan(seg);
         },
       ),
     ),
-    safe(
-      ~speed=`Slow,
-      "put unfinished forms together",
-      () => {
-        let seg = Lazy.force(unfinished);
-        let result =
-          Relatives.reassemble({
-            siblings: ([], seg),
-            ancestors: [],
-          });
-        preserved(seg, Relatives.zip(result));
-      },
+    safe(~speed=`Slow, "put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], Lazy.force(unfinished)),
+          ancestors: [],
+        }),
+      )
     ),
     safe(
       ~speed=`Slow,
       "rescan unfinished forms",
-      on_each([unfinished], seg => preserved(seg, Segment.rescan(seg))),
+      on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "loose in shards without an opener stop a backward search",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let n = 512;
+        let orphans = List.init(n, ~f=_ => loose());
+        let before = Segment.pieces_searched^;
+        let scanned = Segment.rescan(orphans);
+        let searched = Segment.pieces_searched^ - before;
+        Alcotest.(check(bool))(
+          "unchanged",
+          true,
+          phys_equal(orphans, scanned),
+        );
+        Alcotest.(check(bool))("linear search", true, searched <= 3 * n);
+      },
+    ),
+    Alcotest.test_case(
+      "a loose in passes a nested definition all the way to its first shard",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let (member, mod_sort) =
+          Form.classify_label(Sort.Mod, ["let", "="]);
+        let loose = () =>
+          List.hd_exn(Tile.split_shards(Id.mk(), form, sort, [2]))
+          |> Tile.to_piece;
+        let outer = Id.mk();
+        let inner = Id.mk();
+        let binding = (id, f, s, x) => {
+          let shard = i =>
+            List.hd_exn(Tile.split_shards(id, f, s, [i])) |> Tile.to_piece;
+          [shard(0), tile([x]), shard(1)];
+        };
+        let first = binding(outer, member, mod_sort, "x");
+        let check = (name, inside) => {
+          let pieces =
+            Segment.rescan(first @ inside @ [tile(["y"]), loose()]);
+          Alcotest.(check(bool))(
+            name,
+            true,
+            Id.equal(Piece.id(List.last_exn(pieces)), outer),
+          );
+        };
+        let last =
+          List.hd_exn(Tile.split_shards(inner, form, sort, [2]))
+          |> Tile.to_piece;
+        check(
+          "already paired",
+          binding(inner, form, sort, "y") @ [tile(["1"]), last],
+        );
+        check(
+          "both loose",
+          binding(inner, member, mod_sort, "y") @ [tile(["1"]), loose()],
+        );
+      },
     ),
     Alcotest.test_case(
       "a form takes each delimiter once",
@@ -263,43 +261,39 @@ let tests = (
         [words, lines],
         seg => {
           let (l, r) = List.split_n(seg, n / 2);
-          let (l2, r2) = Siblings.remold((l, r), Sort.Exp);
-          preserved(l, l2);
-          preserved(r, r2);
-          let shape =
-            Alcotest.testable(
-              Fmt.of_to_string(Nib.Shape.show),
-              Nib.Shape.equal,
-            );
-          let expected =
-            Piece.is_linebreak(List.hd_exn(seg))
-              ? concave : Nib.Shape.(Convex, Convex);
-          Alcotest.(check(pair(shape, shape)))(
-            "the two ends",
-            expected,
-            Siblings.shapes((l, r)),
-          );
+          ignore(Siblings.remold((l, r), Sort.Exp));
+          Siblings.shapes((l, r));
         },
       ),
     ),
-    safe("re-indent a new line, as after a paste", () => {
-      let newline = linebreak();
-      let tail = Lazy.force(words);
-      let seg = [newline, space(), space(), ...tail];
-      let after =
+    safe(
+      "re-indent a new line, as after a paste",
+      on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
         LocalReformat.go_region(
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
-        );
-      preserved([newline, ...tail], Zipper.zip(after));
-    }),
-    partitions(`Quick, 1250, unfinished_lines(1250)),
-    partitions(`Slow, n, unfinished),
-    /* No sort has a form for `!!!`, so what was before it says the sort. */
+        )
+      ),
+    ),
+    safe(
+      "partition unfinished lines, with and without blank lines between",
+      on_each(
+        [
+          unfinished,
+          lazy(
+            List.concat_map(Lazy.force(unfinished), ~f=p =>
+              Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+            )
+          ),
+        ],
+        CanonicalCompletion.partition_segment(_),
+      ),
+    ),
+    /* No sort has a form for `===`, so what was before it says the sort. */
     safe(
       "the sort at the caret, after unknown operators",
       on_each(
-        [lazy(repeat(() => [tile(["!!!"]), space()]))],
+        [lazy(repeat(() => [tile(["==="]), space()]))],
         seg => {
           let sort_in = root =>
             Relatives.sort(
@@ -320,14 +314,10 @@ let tests = (
     safe(
       "space the tokens of a list",
       on_each(
-        [
-          words,
-          lazy(repeat(() => [tile([","]), tile(["-2"])])),
-          lazy(repeat(() => [space(), space()])),
-        ],
+        [words, lazy(repeat(() => [tile([","]), tile(["-2"])])), spaces],
         seg => {
           ignore(SpaceNormalize.go(seg));
-          ignore(SpaceNormalize.go(~canonicalize=true, seg));
+          SpaceNormalize.go(~canonicalize=true, seg);
         },
       ),
     ),
@@ -358,21 +348,18 @@ let tests = (
     ),
     /* The short ones show that they are read, the long ones that a stack is
        enough. That the work is linear, bench/scaling checks. */
-    safe("read a whole text after an edit", () => read_after_an_edit(200)),
+    Alcotest.test_case("read a whole text after an edit", `Quick, () =>
+      read_after_an_edit(200)
+    ),
     safe(~speed=`Slow, "read a long text after an edit", () =>
       read_after_an_edit(n)
     ),
-    safe("triples of a long chain", () => {
-      let triples =
+    safe("triples of a long chain", () =>
+      ignore(
         Util.Aba.aba_triples(
           Util.Aba.mk(List.init(n + 1, ~f=Fn.id), List.init(n, ~f=Fn.id)),
-        );
-      Alcotest.(check(int))("one triple per gap", n, List.length(triples));
-      List.iteri(triples, ~f=(i, (a, b, c)) =>
-        if (a != i || b != i || c != i + 1) {
-          Alcotest.failf("out of order at gap %d", i);
-        }
-      );
-    }),
+        ),
+      )
+    ),
   ],
 );

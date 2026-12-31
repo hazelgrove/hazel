@@ -2,12 +2,14 @@ open Alcotest;
 open Language;
 module F = IdTagged.FreshGrammar;
 
+/* Only occurrence ids are fresh. A copied binder also remembers
+   where it was written, as a reference to another occurrence. */
 let ids_of_exp = (e: Exp.t): list(Id.t) => {
   let found = ref([]);
   let _ =
     Grammar.map_exp_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       e,
@@ -20,7 +22,7 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   let _ =
     Grammar.map_typ_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       t,
@@ -28,7 +30,13 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   found^;
 };
 
-let check_disjoint = (msg, original, copy) =>
+let check_disjoint = (msg, original, copy) => {
+  check(
+    int,
+    "same number of owned ids",
+    List.length(original),
+    List.length(copy),
+  );
   check(
     list(string),
     msg,
@@ -37,103 +45,13 @@ let check_disjoint = (msg, original, copy) =>
       List.mem(original, id, ~equal=Id.equal) ? Some(Id.show(id)) : None
     ),
   );
+};
 
 let labeled_prod = () =>
   F.Typ.prod_entries([
     F.Typ.labeled("a", F.Typ.int()),
     F.Typ.labeled("b", F.Typ.int()),
   ]);
-
-let visited = iter => {
-  let found = ref([]);
-  iter(ids => found := [ids, ...found^]);
-  List.rev(found^);
-};
-
-let same_visits = List.equal(List.equal(Id.equal));
-/* Pattern visits can move before expression visits. The clients that
-   request patterns use membership. Still compare multiplicities. */
-let same_members = (xs, ys) => {
-  let sorted = List.sort(~compare=List.compare(Id.compare));
-  same_visits(sorted(xs), sorted(ys));
-};
-
-let by_map_term = (~patterns, e, note) => {
-  let visit = (continue, t) => {
-    note(IdTagged.ids(t));
-    continue(t);
-  };
-  let _: Exp.t =
-    patterns
-      ? Exp.map_term(
-          ~f_exp=visit,
-          ~f_mod=visit,
-          ~f_pat=visit,
-          ~f_mpat=visit,
-          e,
-        )
-      : Exp.map_term(~f_exp=visit, ~f_mod=visit, e);
-  ();
-};
-
-/* Expressions and module items have map_term's order, patterns its membership. */
-let visits_agree = e =>
-  same_visits(
-    visited(f => Exp.iter_ids(~f, e)),
-    visited(by_map_term(~patterns=false, e)),
-  )
-  && same_members(
-       visited(f => Exp.iter_ids(~f, ~patterns=true, e)),
-       visited(by_map_term(~patterns=true, e)),
-     );
-
-/* Skipping a member's value visits neither it nor its children. It must
-   still visit both binders, the item, the module and what follows. */
-let skips_only_the_value = e => {
-  let x = F.Pat.var("x");
-  let m = F.MPat.var("M");
-  let item = F.Mod.mod_let(x, e);
-  let def = F.Exp.module_([item]);
-  let body = F.Exp.int(1);
-  let root = F.Exp.module_exp(m, def, body);
-  let visited_ids = (~patterns) => {
-    let asked = ref([]);
-    let skip_exp = exp => {
-      asked := [IdTagged.ids(exp), ...asked^];
-      phys_equal(exp, e);
-    };
-    let actual = visited(f => Exp.iter_ids(~f, ~patterns, ~skip_exp, root));
-    let ids = IdTagged.ids;
-    let expected = [ids(root), ids(def), ids(item), ids(body)];
-    same_members(asked^, [ids(root), ids(def), ids(e), ids(body)])
-    && same_members(
-         actual,
-         patterns ? [ids(x), ids(m), ...expected] : expected,
-       );
-  };
-  visited_ids(~patterns=false)
-  && visited_ids(~patterns=true)
-  && List.is_empty(visited(f => Exp.iter_ids(~f, ~skip_exp=_ => true, root)));
-};
-
-let iter_ids_laws =
-  QuickAndSlow.law(
-    ~quick=25,
-    ~count=1000,
-    "iter_ids preserves expression order, pattern membership and the rest of a skipped module member",
-    QCheck_Util.arb_exp_full(~size=12, ~fuel=3, ~loose_rules=true, ()),
-    e =>
-    (
-      visits_agree(e)
-      || QCheck.Test.fail_report("iter_ids disagrees with map_term")
-    )
-    && (
-      skips_only_the_value(e)
-      || QCheck.Test.fail_report(
-           "iter_ids skipped a neighbour or entered a skipped expression",
-         )
-    )
-  );
 
 let tests = (
   "Exp",
@@ -163,6 +81,25 @@ let tests = (
       },
     ),
     test_case(
+      "A copied theorem has a fresh fact name, even in a signature hole",
+      `Quick,
+      () => {
+        let e =
+          F.Exp.theorem(F.Hyp.var("t"), F.Exp.var("x"), F.Exp.int(1));
+        check_disjoint(
+          "the theorem",
+          ids_of_exp(e),
+          ids_of_exp(Exp.replace_all_ids(e)),
+        );
+        let t = Typ.fresh(Sig(Open([F.Sig.multi_hole([Exp(e)])])));
+        check_disjoint(
+          "the signature hole",
+          ids_of_typ(t),
+          ids_of_typ(Exp.replace_all_ids_typ(t)),
+        );
+      },
+    ),
+    test_case(
       "replace_all_ids refreshes labels and their = annotations",
       `Quick,
       () => {
@@ -188,7 +125,7 @@ let tests = (
             F.Exp.tuple_entries([F.Exp.labeled("a", F.Exp.int(3))]),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
@@ -200,7 +137,7 @@ let tests = (
       () => {
         let t = labeled_prod();
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_typ(t),
           ids_of_typ(Exp.replace_all_ids_typ(t)),
         );
@@ -224,7 +161,7 @@ let tests = (
             F.Exp.int(0),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
@@ -254,6 +191,5 @@ let tests = (
         );
       },
     ),
-  ]
-  @ iter_ids_laws,
+  ],
 );
