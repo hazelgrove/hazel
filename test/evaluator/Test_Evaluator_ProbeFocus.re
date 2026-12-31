@@ -1,6 +1,5 @@
 open Alcotest;
 open Language;
-open Test_Evaluator_Prelude;
 
 /* Sample focus upkeep against real evaluations. A program is loaded under
  * a multi probe on its root (autoprobe's All mode) and evaluated once. */
@@ -43,15 +42,25 @@ let ephemeral_on_row =
   };
 
 /* ~unprobed_rows: lines whose probe is suppressed before evaluating. */
-let load = (~unprobed_rows: list(int)=[], code: string): editor => {
+let load =
+    (~probe_all=false, ~unprobed_rows: list(int)=[], code: string): editor => {
   let z =
     switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
     | Some(z) => z
     | None => fail("Failed to parse: " ++ code)
     };
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  let (info_map, elaborated) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let settings = {
+    ...CoreSettings.on,
+    probe_all,
+  };
+  let statics =
+    Haz3lcore.CachedStatics.init_from_term(
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  let Haz3lcore.CachedStatics.{ info_map, elaborated, _ } = statics;
   let syntax =
     Haz3lcore.CachedSyntax.mk(
       z,
@@ -87,9 +96,11 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       fail("a suppressed probe returned on recalculation");
     }
   );
+  let Haz3lcore.CachedStatics.{ targets, _ } =
+    Haz3lcore.CachedStatics.with_targets(~settings, z, statics);
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, info_map)),
+      ~eval_info=EvalInfo.of_info_map(~probe_all, ~targets, info_map),
       ~env=Builtins.env_init,
       elaborated,
     );
@@ -462,13 +473,148 @@ let arb_probed = {
 
 let only_value_probes_select_law =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=24,
     ~count=400,
     ~aims=[later],
     "only value probes choose the selected call",
     arb_probed,
     probed => {
       only_value_probes_select(snd(loaded(probed.code)), probed);
+      true;
+    },
+  );
+
+/* Keep a call site fixed while its caller, argument and captured value vary.
+   Equal arguments still have different callers. */
+let call_program = ((k, args)) =>
+  sprintf(
+    "let k = %d in\nlet f(x) =\nx + k in\nlet g(y) =\nf(y) in\n%s",
+    k,
+    List.map(args, ~f=sprintf("g(%d)")) |> String.concat(~sep=";\n"),
+  );
+
+let nested_calls = {
+  open QCheck.Gen;
+  let gen =
+    pair(int_range(1, 9), list_size(int_range(2, 5), int_bound(4)));
+  QCheck.make(~print=call_program, gen);
+};
+
+let samples_on = (ed, row) => samples_of(ed, probe_on_row(ed, row));
+let value = Test_Evaluator_Probes.format_sample_value;
+let captured = (v: CallStack.elided_value) =>
+  switch (v) {
+  | Val(e) => value(e)
+  | Opaque => fail("an integer was opaque")
+  };
+
+/* In source order the parameter gets each argument, and both the body
+   and the call give its sum with the captured k. */
+let call_values = (ed, k, args) => {
+  let row_values = row =>
+    List.map(samples_on(ed, row), ~f=(s: Sample.t) => value(s.value));
+  let sums = List.map(args, ~f=x => Int.to_string(x + k));
+  let inputs = List.map(args, ~f=Int.to_string);
+  check(list(string), "parameter", inputs, row_values(1));
+  check(list(string), "body", sums, row_values(2));
+  check(list(string), "call", sums, row_values(4));
+  check(
+    list(option(string)),
+    "arguments",
+    List.map(inputs, ~f=s => Some(s)),
+    List.map(samples_on(ed, 4), ~f=(s: Sample.t) =>
+      Option.map(s.args, ~f=captured)
+    ),
+  );
+};
+
+/* The menu on x + k has exactly its two bindings for this invocation. */
+let body_bindings = (ed, k, args) => {
+  let bindings = (s: Sample.t) =>
+    List.map(s.env, ~f=(e: Sample.Env.entry) =>
+      (e.binding.name, captured(e.value))
+    )
+    |> List.sort(~compare=Poly.compare);
+  check(
+    list(list(pair(string, string))),
+    "body bindings",
+    List.map(args, ~f=x =>
+      [("k", Int.to_string(k)), ("x", Int.to_string(x))]
+    ),
+    List.map(samples_on(ed, 2), ~f=bindings),
+  );
+};
+
+let step_into = (ed, call: Sample.t) => {
+  open Haz3lcore;
+  let frame =
+    switch (call.frame) {
+    | Some(frame) => frame
+    | None => fail("Step Into: the call has no frame")
+    };
+  let scheduled = FocusEffect.scheduled^;
+  Exn.protect(
+    ~f=
+      () =>
+        ProbePerform.go(
+          ~statics={
+            ...CachedStatics.empty,
+            info_map: ed.info_map,
+          },
+          ~syntax=ed.syntax,
+          StepInto(call.call_stack, frame),
+          ed.z,
+        ),
+    ~finally=() => FocusEffect.scheduled := scheduled,
+  );
+};
+
+/* The ith f(y) is inside the ith written g call, even for equal arguments. */
+let step_into_body = (ed, k, args) =>
+  List.iteri(
+    args,
+    ~f=(i, x) => {
+      let call = List.nth_exn(samples_on(ed, 4), i);
+      let z = step_into(ed, call);
+      let focus = z.refractors.sample_focus;
+      let path = [probe_on_row(ed, 4), probe_on_row(ed, 5 + i)];
+      let on_path = stack =>
+        List.equal(Id.equal, path, CallStack.ids_of_stack(stack));
+      check(
+        bool,
+        "Step Into pins the chosen invocation",
+        true,
+        Option.exists(focus.pinned_stack, ~f=on_path),
+      );
+      check(
+        bool,
+        "Step Into enters it",
+        true,
+        on_path(Sample.Focus.effective_stack(focus)),
+      );
+      shows(ed, z, 1, Int.to_string(x));
+      shows(ed, z, 2, Int.to_string(x + k));
+    },
+  );
+
+let repeated =
+  QuickAndSlow.aim(~minimum=15, "programs with repeated arguments");
+
+let nested_call_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    ~aims=[repeated],
+    "each call shows its argument, result and bindings through Step Into",
+    nested_calls,
+    ((k, args) as input) => {
+      if (List.contains_dup(args, ~compare=Int.compare)) {
+        QuickAndSlow.reach(repeated);
+      };
+      let ed = load(~probe_all=true, call_program(input));
+      call_values(ed, k, args);
+      body_bindings(ed, k, args);
+      step_into_body(ed, k, args);
       true;
     },
   );
@@ -541,5 +687,6 @@ let tests = (
       )
     ),
   ]
-  @ only_value_probes_select_law,
+  @ only_value_probes_select_law
+  @ nested_call_law,
 );
