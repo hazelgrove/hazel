@@ -795,6 +795,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         )
       ) {
       | Exp(e) => e
+      /* map_program rewrites children and ids within the supplied Exp tag. */
       | _ => assert(false)
       },
     ty =>
