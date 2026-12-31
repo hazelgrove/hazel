@@ -379,22 +379,13 @@ let keys = {
   );
 };
 
-/* All the file buttons use one format, including the source downloads. */
-let one_format = files => {
-  let (_, file) =
-    List.Assoc.find_exn(files, "Log Control", ~equal=String.equal);
-  let json = Yojson.Safe.from_string(file);
-  let v = Yojson.Safe.Util.(member("format", json) |> to_int);
-  let stamp = sprintf("Hazel export format %d", v);
-  List.iter(files, ~f=((kind, (name, data))) =>
+/* Every JSON download uses the same envelope. */
+let json_downloads = files =>
+  List.iter(files, ~f=((_, (name, data))) =>
     if (String.is_suffix(name, ~suffix=".json")) {
       ignore(ExportFormat.read(Fn.id, data));
-    } else if (!String.equal(name, "entries")
-               && !String.is_substring(data, ~substring=stamp)) {
-      QCheck.Test.fail_reportf("one_format: %s", kind);
     }
   );
-};
 
 let sender_file = imported =>
   in_browser(() => {
@@ -425,7 +416,7 @@ let private_keys = ((local, imported)) => {
     let model = apply(ask_for_key(model), insert("1"));
     let files = files_and_logs(model, file);
     no_key_in_exports(~local, ~imported, files);
-    one_format(files);
+    json_downloads(files);
     let saved = ask_browser("kv");
     check(int, "local key only once", 1, occurrences(local, saved));
     check(int, "no imported key saved", 0, occurrences(imported, saved));
@@ -468,6 +459,29 @@ let slide_round_trip = (model, file) => {
       || !Poly.equal(cell(model), cell(restored))) {
     QCheck.Test.fail_report("slide_round_trip");
   };
+};
+
+/* Export for Init writes the editor text verbatim, even after embedding it as a slide. */
+let source_round_trip = (model: Logged.Model.t) => {
+  let (_, source) = export_action(model, Globals(ExportForInit));
+  let text =
+    Haz3lcore.PersistentZipper.to_string(Test_Undo.zipper(model.current));
+  check(string, "source_round_trip: editor text", text ++ "\n", source);
+  ScratchMode.Persist.save_meta(
+    "doc",
+    {
+      current: 0,
+      names: ["Example"],
+    },
+  );
+  TestStore.save_code_slide("doc", "Example", source);
+  let docs = apply(model, Editors(SwitchMode(Documentation)));
+  check(
+    pair(string, string),
+    "source_round_trip: embedded slide",
+    ("Example.hz", source),
+    export_action(docs, Globals(ExportForInit)),
+  );
 };
 
 /* A refusal reports once and leaves the page, both stacks, log and store untouched. */
@@ -695,6 +709,7 @@ let files_round_trip = n =>
     nested_replay(undone, all, file);
     empty_chat_round_trip(all.scratch);
     exercise_round_trip(exercise, file);
+    source_round_trip(model);
     true;
   });
 

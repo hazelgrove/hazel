@@ -1,6 +1,6 @@
 open Util;
 
-/* Bump this once for an incompatible change to any downloadable data. */
+/* Bump this for an incompatible change to a JSON export. */
 let version = 1;
 
 let message = "This file was exported by a different version of Hazel and can't be imported.";
@@ -34,16 +34,9 @@ let read = (decode, file) =>
   | _ => raise(Refused)
   };
 
-/* Instructor downloads must compile as source. Put the same number in
-   a comment, outside the program the source loader reads. */
-let download_source = (~filename, ~contents) => {
-  let stamp = sprintf("Hazel export format %d", version);
-  let header =
-    String.is_suffix(filename, ~suffix=".hz")
-      ? "# " ++ stamp ++ " #\n" : "(* " ++ stamp ++ " *)\n";
+let download_source = (~filename, ~contents) =>
   JsUtil.download_string_file(
     ~filename,
     ~content_type="text/plain",
-    ~contents=header ++ contents,
+    ~contents,
   );
-};
