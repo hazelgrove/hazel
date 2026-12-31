@@ -118,7 +118,8 @@ let of_source: list(source) => list(t);
 
 /* Parens and Projector are transparent: code that inspects the head or
    shape of a type without normalizing it must look through them. */
-let strip_wrappers: t => t;
+/* A view can stop at a projector that hides the type it encloses. */
+let strip_wrappers: (~through: ProjectorKind.t => bool=?, t) => t;
 
 /* What a product entry says about its label (TupleEntry.claim) */
 let label_claim: TupleEntry.t(t) => TupleEntry.claim;

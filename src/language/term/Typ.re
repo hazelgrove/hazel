@@ -429,10 +429,11 @@ let meet_type_provenance =
   | (SynSwitch, SynSwitch) => SynSwitch
   };
 
-let rec strip_wrappers = (ty: t): t =>
+let rec strip_wrappers = (~through=_ => true, ty: t): t =>
   switch (term_of(ty)) {
+  | Projector({ kind, _ }, _) when !through(kind) => ty
   | Parens(ty)
-  | Projector(_, ty) => strip_wrappers(ty)
+  | Projector(_, ty) => strip_wrappers(~through, ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)

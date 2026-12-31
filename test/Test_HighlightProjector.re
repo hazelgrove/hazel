@@ -95,6 +95,12 @@ let shown = List.map(~f=term => (term, true));
 let tests = (
   "HighlightProjector",
   [
+    case(
+      "parentheses around a folded type",
+      ~caret_on=tile("("),
+      "0 : (^^fold([Int]))",
+      [],
+    ),
     case("fold", "let x = ^^fold(1 + 2) in x", hidden(["1", "2"])),
     case(
       "nested fold",

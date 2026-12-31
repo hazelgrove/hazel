@@ -1677,15 +1677,12 @@ let decide =
       /* Already stripped. */
       NoDoc
     };
-  | Some(
-      InfoTyp({
-        user_term: { term: Projector({ kind: Fold, _ }, _), _ },
-        _,
-      }),
-    ) =>
-    Prose("This fold hides a type. Remove the fold to see and edit it.")
   | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
-    let typ = Typ.strip_wrappers(term);
+    let typ =
+      Typ.strip_wrappers(
+        ~through=kind => !ProjectorKind.equal(kind, Fold),
+        term,
+      );
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
@@ -1833,9 +1830,10 @@ let decide =
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>
       Prose("A product type with the entries of another product type added")
-    /* bypassed above */
-    | Parens(_)
-    | Projector(_) => NoDoc
+    /* Only a fold stops the walk through wrappers. */
+    | Projector(_) =>
+      Prose("This fold hides a type. Remove the fold to see and edit it.")
+    | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
     | DrvQuoteTy(Jdmt) =>
       Prose(
