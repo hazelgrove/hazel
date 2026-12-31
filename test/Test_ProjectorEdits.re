@@ -49,13 +49,20 @@ let edit_card = (~idx, z, update) => {
     | (Hand(hand), Some(i)) =>
       ignore(List.nth_exn(hand, i));
       (sort, Hand(List.mapi(hand, ~f=(j, c) => i == j ? card : c)));
-    | _ => fail("pick must address an existing card")
+    | (Card(_), Some(_))
+    | (Hand(_), None) => fail("pick must address an existing card")
     };
   let sent = ref([]);
   let parent = action => {
     switch (action) {
     | ProjectorBase.SetSyntax(seg) => sent := [seg, ...sent^]
-    | _ => fail("expected a card edit")
+    | SampleFocus(_)
+    | Probe(_)
+    | Remove
+    | Escape(_)
+    | EscapeToLineEnd(_)
+    | JoinTextLines(_)
+    | FocusById(_) => fail("expected a card edit")
     };
     Ui_effect.Ignore;
   };

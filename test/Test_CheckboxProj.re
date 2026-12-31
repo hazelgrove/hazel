@@ -170,7 +170,13 @@ let click_is_cancelled = b => {
               Bool.to_string(!b),
               Printer.of_segment(seg),
             )
-          | _ => fail("expected a checkbox edit")
+          | SampleFocus(_)
+          | Probe(_)
+          | Remove
+          | Escape(_)
+          | EscapeToLineEnd(_)
+          | JoinTextLines(_)
+          | FocusById(_) => fail("expected a checkbox edit")
           };
           incr(sent);
           Ui_effect.Ignore;
