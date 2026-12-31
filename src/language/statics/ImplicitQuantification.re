@@ -1399,6 +1399,7 @@ and strip_typ_f = (~keep, _continue, ty: Typ.t): Typ.t =>
 let strip_any = (~keep=_ => false, a: Any.t): Any.t =>
   Any.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a);
 
+[@for_tests]
 let strip_exp = (e: Exp.t): Exp.t =>
   strip_any(Exp(e)) |> Any.is_exp |> Option.value_exn;
 

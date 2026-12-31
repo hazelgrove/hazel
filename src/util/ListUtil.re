@@ -88,6 +88,7 @@ let rec split =
   };
 };
 
+[@for_tests]
 let combine_opt = (xs, ys) =>
   switch (List.zip(xs, ys)) {
   | Ok(xys) => Some(xys)

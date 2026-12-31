@@ -737,6 +737,7 @@ let read_in_pieces =
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
+[@for_tests]
 let to_pieces = (~min_segment_size=?, str, ~root) =>
   read_in_pieces(~min_segment_size?, str, ~root)
   |> Result.ok

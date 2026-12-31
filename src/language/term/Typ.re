@@ -89,6 +89,7 @@ let all_ids_temp = {
     );
 };
 
+[@for_tests]
 let replace_temp = {
   let f
       :

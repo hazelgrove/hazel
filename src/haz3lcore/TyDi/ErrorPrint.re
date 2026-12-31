@@ -138,6 +138,7 @@ module Print = {
   };
 
   let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
+  [@for_tests]
   let typ = typ_in(Ctx.empty);
 };
 

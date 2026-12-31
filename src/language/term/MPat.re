@@ -49,6 +49,7 @@ let rec name = (mp: t): option(Var.t) =>
   };
 
 /* The id of the name itself, without its annotation. */
+[@for_tests]
 let rec name_id = (mp: t): option(Id.t) =>
   switch (mp.term) {
   | Var(_) => Some(rep_id(mp))
@@ -72,6 +73,7 @@ let rec has_hole = (mp: t): bool =>
   | Invalid(_) => false
   };
 
+[@for_tests]
 let temp: term => t = term => {
   term,
   annotation: IdTagged.IdTag.temp(),
