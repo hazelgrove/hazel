@@ -53,3 +53,8 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* One full analysis without consulting or populating the program memo. */
+let whole:
+  (~ana: Typ.t=?, ~probe_ids: Util.Id.Map.t(unit)=?, Ctx.t, Exp.t) =>
+  (Map.t, Exp.t);

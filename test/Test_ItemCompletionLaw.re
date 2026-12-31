@@ -98,7 +98,7 @@ let at_sort = (~sort, source) => {
 
 /* MakeTerm takes an expression. A module root gets just the braces
    around its completed pieces, with the same masks as the whole pass. */
-let completed_term = (~root, z) => {
+let completed_read = (~root, z) => {
   let r = complete_items(~sort=root, MakeTerm.semantic_source(z));
   let masks = masks_of_records(r.shard_records);
   let seg =
@@ -113,8 +113,9 @@ let completed_term = (~root, z) => {
         }),
       ]
       : r.completed_seg;
-  MakeTerm.go_impl(~masks, seg).term;
+  MakeTerm.go_impl(~masks, seg);
 };
+let completed_term = (~root, z) => completed_read(~root, z).term;
 
 /* The root and every record used by statics or the view agree,
    including the ids and positions of children. */

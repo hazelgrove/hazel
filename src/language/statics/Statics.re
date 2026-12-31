@@ -10056,3 +10056,6 @@ let mk =
           };
       }
     : (Id.Map.empty, Exp.fresh(Tuple([])));
+
+let whole = (~ana=syn, ~probe_ids=Id.Map.empty, ctx, exp) =>
+  mk_uncached((ana, ctx, exp, probe_ids));
