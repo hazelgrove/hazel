@@ -461,56 +461,32 @@ let stop_agentic_loop =
       schedule_action: Action.t => unit,
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
-  let (m, e) =
-    switch (model.awaiting_response, model.compaction_in_progress) {
-    | (Some(awaiting_chat_id), _) =>
-      /* Append cancel immediately so it stays above e.g. a flushed
-         queued user message (late HTTP still uses pending_ignore_*). */
-      let cancelled =
-        Message.Utils.mk_response_cancelled_message(
-          ~content="Agent response cancelled.",
-        );
-      (
-        cancel_main_request(
-          Utils.append_message(~chat_id=awaiting_chat_id, cancelled, model),
-        ),
-        editor |> Updated.return,
-      );
-    | (None, Some(compaction_chat_id)) =>
-      let cancelled =
-        Message.Utils.mk_response_cancelled_message(
-          ~content="Compaction cancelled.",
-        );
-      (
-        cancel_compaction(
-          Utils.append_message(~chat_id=compaction_chat_id, cancelled, model),
-        ),
-        editor |> Updated.return,
-      );
-    | (None, None) =>
-      switch (model.pending_dispatch_send) {
-      | Some(pending_chat_id) =>
-        /* Stop landed in the phase-1 → phase-2 gap: drop the pending
-           dispatch so DispatchSend no-ops. */
-        let cancelled =
-          Message.Utils.mk_response_cancelled_message(
-            ~content="Agent response cancelled.",
-          );
-        (
-          {
-            ...
-              Utils.append_message(
-                ~chat_id=pending_chat_id,
-                cancelled,
-                model,
-              ),
-            pending_dispatch_send: None,
-          },
-          editor |> Updated.return,
-        );
-      | None => (model, editor |> Updated.return)
+  /* A tool turn can still own the main request while its next dispatch
+     waits for evaluation. Stop cancels both phases of the same turn. */
+  let pending = model.pending_dispatch_send;
+  let model =
+    Option.is_some(pending)
+      ? {
+        ...model,
+        pending_dispatch_send: None,
       }
+      : model;
+  let cancel = (chat_id, content) =>
+    Utils.append_message(
+      ~chat_id,
+      Message.Utils.mk_response_cancelled_message(~content),
+      model,
+    );
+  let m =
+    switch (model.awaiting_response, model.compaction_in_progress, pending) {
+    | (Some(id), _, _) =>
+      cancel_main_request(cancel(id, "Agent response cancelled."))
+    | (None, Some(id), _) =>
+      cancel_compaction(cancel(id, "Compaction cancelled."))
+    | (None, None, Some(id)) => cancel(id, "Agent response cancelled.")
+    | (None, None, None) => model
     };
+  let e = editor |> Updated.return;
   schedule_flush_pending_if_idle_for_chat(
     m,
     m.chat_system.current,

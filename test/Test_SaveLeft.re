@@ -151,6 +151,7 @@ let leaving_saves =
           Test_ConfigurationMode.config_model(),
         ),
       )
+    /* Other cases neither start in settings nor open a settings slide. */
     | _ => ()
     };
     let m = run_all(open_in(mode), enter);
@@ -1262,7 +1263,8 @@ module ConversationLaw = {
         when
           String.equal(title(agent), expected)
           && phys_equal(conversation(away), conversation(after)) => after
-    | _ => QCheck.Test.fail_report("reply_follows_asker")
+    | Code(_)
+    | Drv(_) => QCheck.Test.fail_report("reply_follows_asker")
     };
   };
 

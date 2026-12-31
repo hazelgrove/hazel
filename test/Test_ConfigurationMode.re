@@ -280,6 +280,7 @@ let value_read_back_matches_the_event = () => {
 /* Routing is independent of the large built-in settings programs. */
 let config_model = (): CM.Model.t => {
   current: 0,
+  dormant_agents: [],
   configs:
     List.map(CM.Model.all_of_config_type, ~f=ct =>
       (
@@ -442,6 +443,7 @@ let agent_update = (action: Web.Agent.Update.Action.t, model: CM.Model.t) =>
   | Available(target) =>
     switch (target.action(action)) {
     | Configuration(a) => update(a, model)
+    /* Only Configuration can deliver the panel action to this settings slide. */
     | _ => fail("wrong mode")
     }
   | Excluded(_) => fail("missing panel")
@@ -532,8 +534,8 @@ let background_edit = () => {
   );
 };
 
-let background_result = () => {
-  let m = ref(config_model());
+let background_worker = (model, ct, segment) => {
+  let m = ref(model);
   let current = CM.Model.get_current_slide(m^) |> snd;
   let rec send = a => {
     m :=
@@ -549,19 +551,44 @@ let background_result = () => {
       ).
         model;
   };
+  send(AgentAction(ct, LoadSegmentIntoEditor(segment)));
+  Test_ScratchAgent.finish_worker();
+  check(
+    bool,
+    "visible slide unchanged",
+    true,
+    phys_equal(current, CM.Model.get_current_slide(m^) |> snd),
+  );
+  m^;
+};
+
+let hidden_colors = () => {
+  Test_HazelDB.fake_storage();
+  Util.JsUtil.set_local_storage("HAZEL_THEME", "");
+  let model =
+    background_worker(
+      update(SwitchConfig(1), config_model()),
+      ColorScheme,
+      pieces_of(ColorScheme),
+    );
+  let cached =
+    Util.JsUtil.get_local_storage("HAZEL_THEME")
+    |> Option.bind(~f=CM.decode_theme);
+  check(
+    option(string),
+    "hidden theme applied",
+    Some(CM.theme_key(CM.Model.persist(model))),
+    Option.map(cached, ~f=fst),
+  );
+};
+
+let background_result = () => {
   let segment =
     Parser.to_zipper(~root=Exp, "test true end")
     |> Option.value_exn
     |> Zipper.zip;
-  send(AgentAction(Shortcuts, LoadSegmentIntoEditor(segment)));
-  Test_ScratchAgent.finish_worker();
-  check(
-    bool,
-    "Colors unchanged",
-    true,
-    phys_equal(current, CM.Model.get_current_slide(m^) |> snd),
-  );
-  let ed = CM.Model.get_slide(Shortcuts, m^).editor;
+  let model = background_worker(config_model(), Shortcuts, segment);
+  let ed = CM.Model.get_slide(Shortcuts, model).editor;
   check(
     bool,
     "result reached Shortcuts",
@@ -642,6 +669,47 @@ let agent_reply_follows_its_slide = () => {
   );
 };
 
+let editor_update = (a, m) => {
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  Web.Editors.Update.update(
+    ~globals,
+    ~schedule_global=_ => (),
+    ~schedule_action=_ => (),
+    a,
+    m,
+  ).
+    model;
+};
+
+let reply_after_mode_change = () => {
+  let scratch = Web.Editors.Model.Scratch(Test_ScratchAgent.scratch_model());
+  let config = Web.Editors.Model.Config(config_model());
+  let deliver = (from, destination) =>
+    switch (Web.AgentView.availability(from)) {
+    | Available(target) =>
+      let chat = target.agent.chat_system.current;
+      let action = target.action(HandleChatNamingResponse("late", chat));
+      check(
+        bool,
+        "departed mode leaves destination alone",
+        true,
+        phys_equal(destination, editor_update(action, destination)),
+      );
+    | Excluded(_) => fail("missing assistant")
+    };
+  deliver(scratch, config);
+  deliver(config, scratch);
+};
+
+let show_config = (ct, from) => {
+  let shown = editor_update(ShowConfig(ct), from);
+  switch (shown) {
+  | Config(m) => m
+  /* ShowConfig must leave the requested settings slide visible in every mode. */
+  | _ => fail("expected Configuration")
+  };
+};
+
 /* Conversations persist on their own keys (config:<slide>:agent) and come
    back on load; the StoreConfig blob, rewritten on every autosave, carries
    no conversation. */
@@ -656,7 +724,27 @@ let agent_persists_apart_from_config = () => {
     );
   CM.AgentStore.save(~autosave=false, named);
   CM.StoreConfig.save(CM.Model.persist(named));
-  let reloaded = config_model() |> CM.AgentStore.load;
+  let inactive =
+    show_config(Shortcuts, Scratch(Test_ScratchAgent.scratch_model()));
+  check(int, "opened Shortcuts directly", 1, inactive.current);
+  check(
+    bool,
+    "unopened chat not loaded",
+    false,
+    String.equal(
+      title,
+      chat_title(CM.Model.get_slide(asker, inactive).agent),
+    ),
+  );
+  CM.AgentStore.save(~autosave=false, inactive);
+  let reloaded = update(SwitchConfig(0), inactive);
+  let via_menu = show_config(asker, Config(inactive));
+  check(
+    string,
+    "opening via ShowConfig also loads the chat",
+    title,
+    chat_title(CM.Model.get_slide(asker, via_menu).agent),
+  );
   check(
     string,
     "the conversation comes back on its slide",
@@ -680,6 +768,8 @@ let tests = [
   (
     "ConfigurationMode.agent",
     [
+      test_case("reply after mode change", `Quick, reply_after_mode_change),
+      test_case("hidden Colors repaints", `Slow, hidden_colors),
       test_case("title after undo", `Quick, undo_title),
       test_case("worker result follows its slide", `Quick, background_result),
       test_case("background edit is checked", `Quick, background_edit),

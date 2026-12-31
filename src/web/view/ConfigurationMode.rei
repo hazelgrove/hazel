@@ -9,6 +9,7 @@ module Model: {
   type t = {
     current: int,
     configs: list((config_type, slide)),
+    dormant_agents: list(config_type),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
@@ -32,6 +33,7 @@ module Model: {
 module AgentStore: {
   let save: (~autosave: bool, Model.t) => unit;
   let load: Model.t => Model.t;
+  let activate: Model.t => Model.t;
 };
 module StoreConfig: {
   type t = Model.persistent;

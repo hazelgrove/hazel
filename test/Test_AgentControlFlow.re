@@ -801,6 +801,36 @@ let test_eval_gate_settled_dispatches = () => {
   );
 };
 
+let stop_after_tool = () => {
+  let busy = with_busy_main(~seq=1, Agent.Utils.init());
+  let id = busy.chat_system.current;
+  let scheduled = ref([]);
+  let waiting =
+    AgentSend.defer_follow_up_llm(busy, id, a =>
+      scheduled := [a, ...scheduled^]
+    );
+  check(
+    bool,
+    "dispatch scheduled",
+    true,
+    waiting.pending_dispatch_send == Some(id) && scheduled^ != [],
+  );
+  let stopped = run_update(StopAgenticLoop, waiting, scheduled);
+  check(
+    bool,
+    "no follow-up pending",
+    true,
+    Option.is_none(stopped.pending_dispatch_send),
+  );
+  let after = drain_scheduled(stopped, scheduled, ~max_rounds=8);
+  check(
+    int,
+    "no new request",
+    0,
+    count_substring("API key is required", linear_contents(after, id)),
+  );
+};
+
 let stream_settings = {
   let settings = Settings.Model.init;
   let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
@@ -880,6 +910,7 @@ let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("stop after a tool edit", `Quick, stop_after_tool),
       test_case("separate streams", `Quick, stream_owners(~compact=false)),
       test_case(
         "separate compactions",

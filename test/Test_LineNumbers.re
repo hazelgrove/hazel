@@ -146,6 +146,7 @@ let configuration = () => {
       ~selected=None,
       {
         current: 0,
+        dormant_agents: [],
         configs,
       },
     );

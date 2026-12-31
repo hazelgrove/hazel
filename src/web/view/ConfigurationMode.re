@@ -23,6 +23,7 @@ module Model = {
   type t = {
     current: int,
     configs: list((config_type, slide)),
+    dormant_agents: list(config_type),
   };
 
   let mk_slide = AgentSlide.create;
@@ -184,6 +185,7 @@ module Model = {
       );
     };
     {
+      dormant_agents: [],
       current:
         List.findi(all_of_config_type, ~f=(_, config_type) =>
           String.equal(
@@ -244,40 +246,55 @@ module StoreConfig =
 module AgentStore = {
   let prefix = "config";
 
-  /* Every slide, not just the current one: a reply can land on a slide
-     you switched away from (see [Update.AgentAction]). The change gate
-     makes an untouched slide's save free. */
+  let dormant = (model: Model.t, ct) =>
+    List.mem(model.dormant_agents, ct, ~equal=Poly.equal);
+
+  /* Save every opened slide, including background replies. An unopened
+     slide still has a placeholder that must never overwrite its chat. */
   let save = (~autosave, model: Model.t): unit =>
-    List.iter(model.configs, ~f=((config_type, { agent, _ }: Model.slide)) =>
-      AgentPersist.save_if_changed(
-        ~autosave,
-        prefix,
-        Model.persistence_key(config_type),
-        agent,
-      )
+    List.iter(model.configs, ~f=((ct, { agent, _ }: Model.slide)) =>
+      if (!dormant(model, ct)) {
+        AgentPersist.save_if_changed(
+          ~autosave,
+          prefix,
+          Model.persistence_key(ct),
+          agent,
+        );
+      }
     );
 
-  let load = (model: Model.t): Model.t => {
-    ...model,
-    configs:
-      List.map(
-        ~f=
-          ((config_type, slide: Model.slide)) =>
-            (
-              config_type,
-              switch (
-                AgentPersist.load(prefix, Model.persistence_key(config_type))
-              ) {
-              | Some(agent) => {
-                  ...slide,
-                  agent: Agent.Persistent.unpersist(agent),
-                }
-              | None => slide
-              },
-            ),
-        model.configs,
-      ),
+  let activate = (model: Model.t) => {
+    let (ct, slide) = Model.get_current_slide(model);
+    if (!dormant(model, ct)) {
+      model;
+    } else {
+      let model = {
+        ...model,
+        dormant_agents:
+          List.filter(model.dormant_agents, ~f=other =>
+            !Poly.equal(ct, other)
+          ),
+      };
+      switch (AgentPersist.load(prefix, Model.persistence_key(ct))) {
+      | Some(agent) =>
+        Model.put_slide(
+          ct,
+          {
+            ...slide,
+            agent: Agent.Persistent.unpersist(agent),
+          },
+          model,
+        )
+      | None => model
+      };
+    };
   };
+
+  let load = (model: Model.t) =>
+    activate({
+      ...model,
+      dormant_agents: List.map(model.configs, ~f=fst),
+    });
 };
 
 /* ── The color theme, applied at startup ───────────────────────────────
@@ -498,7 +515,13 @@ module Update = {
       switch (action) {
       | UpdateResult(ResultOk({ result, _ })) =>
         perform_side_effect(~schedule_global, model, ct, result)
-      | _ => ()
+      | UpdateResult(ResultFail(_) | ResultPending(_))
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | StartStreamingEval
+      | MergeStreamingEval(_)
+      | TheoremsAction(_) => ()
       };
       let* slide =
         AgentSlide.result(
@@ -522,6 +545,8 @@ module Update = {
         );
       Model.put_current_editor(editor, model);
     | SlideResult(ct, a) => update_result(ct, a)
+    | AgentAction(ct, _) when AgentStore.dormant(model, ct) =>
+      return_quiet(model)
     | AgentAction(ct, a) =>
       let* slide =
         AgentSlide.update(
@@ -534,10 +559,11 @@ module Update = {
         );
       Model.put_slide(ct, slide, model);
     | SwitchConfig(i) =>
-      Updated.return({
+      AgentStore.activate({
         ...model,
         current: i,
       })
+      |> Updated.return
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);

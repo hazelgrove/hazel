@@ -171,10 +171,12 @@ module Store = {
     );
   };
 
-  let load_config = (~settings) =>
+  let config_editors = (~settings) =>
     ConfigurationMode.StoreConfig.load()
-    |> ConfigurationMode.Model.unpersist(~settings)
-    |> ConfigurationMode.AgentStore.load;
+    |> ConfigurationMode.Model.unpersist(~settings);
+
+  let load_config = (~settings) =>
+    config_editors(~settings) |> ConfigurationMode.AgentStore.load;
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
@@ -397,16 +399,19 @@ module Update = {
       )
       |> return;
     | (ShowConfig(config_type), Config(m)) =>
-      let next = ConfigurationMode.Model.switch_config(config_type, m);
+      let next =
+        ConfigurationMode.Model.switch_config(config_type, m)
+        |> ConfigurationMode.AgentStore.activate;
       if (next.current != m.current) {
         WorkerClient.cancel();
       };
       Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
-      let config = Store.load_config(~settings=globals.settings.core);
+      let config = Store.config_editors(~settings=globals.settings.core);
       Model.Config(
-        ConfigurationMode.Model.switch_config(config_type, config),
+        ConfigurationMode.Model.switch_config(config_type, config)
+        |> ConfigurationMode.AgentStore.load,
       )
       |> return;
     };
