@@ -394,6 +394,37 @@ let resolve =
   | Structural(_) => (a, z)
   };
 
+/* Use the same token position as Relatives.settle. At a token's end,
+   anchor to its start and offset too: the suffix can extend it (even
+   complete an empty pair). Trigger expansion can shorten the suffix. */
+let return_to_paste = (before: Zipper.t, after: Zipper.t) => {
+  let index = Relatives.tokens_before(before.relatives);
+  let (index, offset) =
+    switch (before.caret) {
+    | Inner(i) => (index, i + 1)
+    | Outer =>
+      switch (Zipper.neighbor_token(Left, before)) {
+      | Some(token) => (index - 1, Token.length(token))
+      | None => (index, 0)
+      }
+    };
+  let siblings = Segment.split_tokens(index, Zipper.zip(after));
+  let relatives =
+    Relatives.reassemble({
+      siblings,
+      ancestors: [],
+    });
+  Zipper.move_over(
+    Right,
+    offset,
+    {
+      ...after,
+      caret: Outer,
+      relatives,
+    },
+  );
+};
+
 /* Typing a closing quote steps past the rest of its literal. If the paste
    can close it, read that rest after the clipboard, then put the caret
    back between them. */
@@ -408,19 +439,12 @@ let paste_text = (clipboard, z: Zipper.t, ~root) => {
       let (_, closing) = Token.delims(token);
       let* zipper_init =
         Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
-      let* pasted = Parser.to_zipper(~root, ~zipper_init, clipboard ++ after);
-      /* An unmatched quote can leave the caret inside a new literal.
-         move_over counts from the token boundary. */
-      let inside =
-        switch (pasted.caret) {
-        | Outer => 0
-        | Inner(n) => n + 1
-        };
-      Zipper.move_over(
-        Left,
-        Token.length(after) - inside,
-        Zipper.Caret.set(Outer, pasted),
-      );
+      let* pasted = Parser.to_zipper(~root, ~zipper_init, clipboard);
+      /* The parser checks the last key to distinguish consecutive quotes. */
+      let last = List.last_exn(Token.to_list(clipboard));
+      let* finished =
+        Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
+      return_to_paste(pasted, finished);
     | _ => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
     }
   );

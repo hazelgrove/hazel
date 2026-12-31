@@ -611,6 +611,7 @@ let is_blank = c =>
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
+      ~last="",
       ~loading=false,
       ~name,
       ~within_budget=() => true,
@@ -663,7 +664,7 @@ let read =
         };
       }
     };
-  go(~last="", [], [], 0, z, keys_of(str));
+  go(~last, [], [], 0, z, keys_of(str));
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if
@@ -701,6 +702,7 @@ let to_zipper =
       ~loading=false,
       ~was: option(Zipper.t)=?,
       ~zipper_init=Zipper.init(),
+      ~last=?,
       str: string,
     )
     : option(Zipper.t) => {
@@ -708,7 +710,15 @@ let to_zipper =
     Option.value_map(was, ~default=zipper_init, ~f=was =>
       Settle.step(~was, zipper_init, ~root)
     );
-  read(~loading, ~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  read(
+    ~last?,
+    ~loading,
+    ~name="to_zipper",
+    ~min_segment_size=1,
+    ~root,
+    z,
+    str,
+  )
   |> Result.ok
   |> Option.map(~f=restore);
 };
