@@ -153,12 +153,24 @@ let zipper_of_code = code =>
 let transition: transitionary_spec => spec = p =>
   map(p, zipper_of_code, zipper_of_code);
 
-let is_editable = (pos, ~instructor_mode) => {
+/* The two tutorial editors play the same roles as in a code exercise. */
+let code_pos = (pos: pos): CodeExercise.pos =>
   switch (pos) {
-  | YourImpl => true
-  | HiddenTests => instructor_mode
+  | YourImpl => YourImpl
+  | HiddenTests => HiddenTests
   };
-};
+
+let is_editable = (pos, ~instructor_mode) =>
+  CodeExercise.is_editable(code_pos(pos), ~instructor_mode);
+
+let no_editor_marker = "{{no_editor}}";
+
+let shown_in = (lesson, pos, ~instructor_mode) =>
+  CodeExercise.shown_in(code_pos(pos), ~instructor_mode)
+  && !(
+       Poly.equal(pos, YourImpl)
+       && String.is_substring(lesson.prompt, ~substring=no_editor_marker)
+     );
 
 // # Stitching
 

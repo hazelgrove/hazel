@@ -419,7 +419,73 @@ let export_tests =
       )
     );
 
+/* A jump selects and updates the editor containing the tile. */
+let jump_target = (~settings, model, editor: Haz3lcore.Editor.t) => {
+  let tile = List.hd_exn(Haz3lcore.Id.Map.keys(editor.syntax.term_data));
+  switch (TutorialMode.Selection.jump_to_tile(~settings, tile, model)) {
+  | None => None
+  | Some((Editor(pos, _), Cell(selected, _)))
+      when Poly.equal(pos, selected) =>
+    Some(Tutorial.show_pos(pos))
+  | Some(_) => fail("jump and selection disagree")
+  };
+};
+
+/* Only the editors shown on this slide may be jump destinations. */
+let jump_destinations = () => {
+  let settings = Globals.Model.init().settings;
+  let lesson =
+    TutorialText.lesson_of(
+      0,
+      ("jump.hzt", "@code\n1\n@test\ntest true end"),
+    );
+  let spec = Lazy.force(lesson.spec);
+  List.iter(
+    [false, true],
+    ~f=instructor_mode => {
+      let settings = {
+        ...settings,
+        instructor_mode,
+      };
+      let model =
+        TutorialMode.Model.of_spec(~settings, ~instructor_mode, spec);
+      let targets = prompt => {
+        let editors = {
+          ...model.editors,
+          prompt,
+        };
+        let jump =
+          jump_target(
+            ~settings,
+            {
+              ...model,
+              editors,
+            },
+          );
+        [jump(editors.your_impl), jump(editors.hidden_tests.tests)];
+      };
+      let tests = instructor_mode ? Some("HiddenTests") : None;
+      check(
+        list(option(string)),
+        "task",
+        [Some("YourImpl"), tests],
+        targets(""),
+      );
+      check(
+        list(option(string)),
+        "text",
+        [None, tests],
+        targets("{{no_editor}}"),
+      );
+    },
+  );
+};
+
 let tests = [
+  (
+    "TutorialMode.visibility",
+    [test_case("jump destinations", `Quick, jump_destinations)],
+  ),
   ("TutorialText.export", export_tests),
   ("TutorialText.laziness", store_tests),
   (

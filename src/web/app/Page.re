@@ -187,9 +187,14 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
-    | Tutorial(m) => [
-        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
-      ]
+    | Tutorial(m) =>
+      let lesson = TutorialsMode.Model.get_current(m);
+      Tutorial.shown_in(
+        lesson.editors,
+        YourImpl,
+        ~instructor_mode=model.globals.settings.instructor_mode,
+      )
+        ? [(None, [lesson.cells.user_impl.editor])] : [];
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
         ~instructor_mode=model.globals.settings.instructor_mode,
