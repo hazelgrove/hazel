@@ -712,6 +712,37 @@ let point_before_function =
     )
   );
 
+/* An unmatched closing parenthesis can leave the ascription among its
+   own parents. Inspecting the name must still present the binding. */
+let inspect_unfinished_binding =
+  Alcotest.test_case(
+    "inspect a name before an unmatched parenthesis",
+    `Quick,
+    () => {
+      let inspected = ref(None);
+      run(
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) => {
+            view_page(m);
+            let cell = Option.value_exn(scratch_cell(m));
+            let statics = CodeEditable.Model.get_statics(cell.editor);
+            inspected := Indicated.presented_ci(zipper(m), statics.info_map);
+          },
+        [
+          Edit(Paste("1)=")),
+          Edit(Move(Start)),
+          Edit(Paste("let n:Int=")),
+          click(at(5)),
+        ],
+      );
+      switch (inspected^) {
+      | Some(InfoPat({ user_term: { term: Var("n"), _ }, _ })) => ()
+      | _ => Alcotest.fail("expected to inspect the binding of n")
+      };
+    },
+  );
+
 /* The program's slider stands on 3, and the result's on the Float 3. that it is
    beside `-.`, so the result has none. */
 let slider_beside_float =
@@ -940,6 +971,7 @@ let tests = (
     slider_beside_float,
     unfinished_result,
     two_livelits,
+    inspect_unfinished_binding,
     ...law(
          ~quick=2,
          ~parts=20,
