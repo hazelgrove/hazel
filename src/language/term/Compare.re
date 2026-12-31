@@ -110,7 +110,15 @@ let says = (c: TupleEntry.claim) =>
 /* What two heads ask of their parts, None if they differ. [next]: how many
    variables were made for binders. */
 let rec parts =
-        (s, ~next: ref(int), ~of_branches, judgment, a: head, b: head)
+        (
+          s,
+          ~next: ref(int),
+          ~of_branches,
+          ~on_misfit,
+          judgment,
+          a: head,
+          b: head,
+        )
         : option(list(question)) => {
   let ask = (x, y) => Types(judgment, x, y);
   let consistent = Poly.equal(judgment, Consistent);
@@ -160,7 +168,13 @@ let rec parts =
   | (List(x), List(y)) => Some([ask(x, y)])
   | (Arrow(x1, y1), Arrow(x2, y2)) => Some([ask(x1, x2), ask(y1, y2)])
   | (Prod(xs), Prod(ys)) =>
-    entries(s, judgment, Lazy.force(xs.entries), Lazy.force(ys.entries))
+    entries(
+      s,
+      ~on_misfit,
+      judgment,
+      Lazy.force(xs.entries),
+      Lazy.force(ys.entries),
+    )
   | (Sum(xs), Sum(ys)) => constructors(judgment, xs, ys)
   | (Abs(n, x, env1), Abs(m, y, env2)) =>
     under((n, x, env1), (m, y, env2))
@@ -183,7 +197,7 @@ let rec parts =
     String.equal(x, y) ? same_path(s, ~of_branches, p, q) : None
   | (Applied(f, xs), Applied(g, ys)) =>
     switch (
-      parts(s, ~next, ~of_branches, judgment, f, g),
+      parts(s, ~next, ~of_branches, ~on_misfit, judgment, f, g),
       List.map2(xs, ys, ~f=ask),
     ) {
     | (Some(fns), Ok(args)) => Some(fns @ args)
@@ -212,7 +226,14 @@ and at_new_types = (s, ~by, n, body, env, other) => (
 )
 /* Entries are compared in place. While a program runs, two label holes are one
    only where they are written at one place. */
-and entries = (s, judgment, xs, ys) => {
+and entries = (s, ~on_misfit, judgment, xs, ys) => {
+  let on_misfit =
+    switch (judgment) {
+    | Consistent => on_misfit
+    | Keeps_meet
+    | More_precise
+    | Equal => None
+    };
   let claims = List.map(~f=claim);
   let (claims1, claims2) = (claims(xs), claims(ys));
   let questions = () =>
@@ -234,7 +255,12 @@ and entries = (s, judgment, xs, ys) => {
       },
     );
   switch (
-    TupleEntry.line_up_all(~shared_holes=s.casts, claims1, claims2),
+    TupleEntry.line_up_all(
+      ~on_misfit?,
+      ~shared_holes=s.casts,
+      claims1,
+      claims2,
+    ),
     judgment,
   ) {
   | (Misfit, _) => None
@@ -451,7 +477,7 @@ let form = (judgment, a: key, b: key): string => {
    too many: a definition that calls itself with seven parameters in two other
    orders comes up in 5,040 orders, and two such ones in millions of pairs. So it
    stops after [max_uses_again] too. A meet makes more of them (Typ.meet_of). */
-let run = (~of_branches=_ => false, s, question): answer => {
+let run = (~on_misfit=?, ~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.create((module String));
   let next = ref(0);
@@ -572,7 +598,9 @@ let run = (~of_branches=_ => false, s, question): answer => {
       if (is_a_hole(head1) || is_a_hole(head2)) {
         used := true;
       };
-      switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
+      switch (
+        parts(s, ~next, ~of_branches, ~on_misfit, judgment, head1, head2)
+      ) {
       | Some(questions) => ask(questions)
       | None when s.casts => by_place(judgment, a, b)
       | None => No
@@ -589,6 +617,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
    answer is given here. A word is told without its part. */
 let types =
     (
+      ~on_misfit=?,
       ~casts=false,
       ~of_branches=?,
       judgment,
@@ -632,6 +661,7 @@ let types =
       | `Atom(_) => of_typ(s, ty)
       };
     run(
+      ~on_misfit?,
       ~of_branches?,
       s,
       Types(judgment, of_written(a, x), of_written(b, y)),

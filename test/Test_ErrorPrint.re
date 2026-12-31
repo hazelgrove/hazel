@@ -146,6 +146,49 @@ let marked = (code: string): list(string) =>
 let error_on = (term: string, message: string): string =>
   "Error in term:\n  " ++ term ++ "\nNature of error: " ++ message;
 
+let label_case = (name, code, message) =>
+  test_case(name, `Quick, () => says(code, message));
+
+/* A name is missing precisely when it meets a closed entry in the same slot. */
+let expected_hint = entries => {
+  let has = List.mem(entries, ~equal=String.equal);
+  has("(?)") && has("a=Int") ? Some("missing label a") : None;
+};
+
+/* Every triple of open, closed, label-hole and named entries. All three
+   types have an a elsewhere. Only the first has b, where the others are open. */
+let label_in_three = () => {
+  let types = other =>
+    List.map(
+      ["?", "(?)", "?=Int", "a=Int"],
+      ~f=entry => {
+        let ty =
+          "((" ++ entry ++ ", Int), (a=Int, Int), (" ++ other ++ ", Int))";
+        (entry, Test_Statics_Prelude.parse_typ(ty));
+      },
+    );
+  let rest = types("?");
+  List.iter(
+    List.cartesian_product(
+      types("b=Int"),
+      List.cartesian_product(rest, rest),
+    ),
+    ~f=(((x, tx), ((y, ty), (z, tz)))) => {
+      let hint =
+        LabeledTupleStaticsHelpers.hidden_label_message(
+          Ctx.empty,
+          [tx, ty, tz],
+        );
+      check(
+        option(string),
+        String.concat([x, y, z], ~sep=", "),
+        expected_hint([x, y, z]),
+        Option.map(hint, ~f=ErrorPrint.string_of_parts(Ctx.empty)),
+      );
+    },
+  );
+};
+
 /* An entry that takes no label shows as `?`, so a message says where a label
    does not fit it */
 let unknown_entry_tests = (
@@ -173,44 +216,42 @@ let unknown_entry_tests = (
         ++ "unexpected label a; no labels were expected",
       )
     ),
-    test_case("types with parameters", `Quick, () =>
-      List.iter(
-        ~f=((src, message)) => check_has(src, message),
-        [
-          (
-            "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
-            ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
-            "Expecting type S(Int) but got inconsistent type R(Int); "
-            ++ "missing label l",
-          ),
-          (
-            "let x : Option(((?), Int)) = None in "
-            ++ "let y : Option((l=Int, Int)) = x in y",
-            "Expecting type Option((l=Int, Int)) but got inconsistent type "
-            ++ "Option((?, Int)); missing label l",
-          ),
-          /* A recursive family, at an argument and in its definition */
-          (
-            "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
-            ++ "let y : L((l=?, Int)) = N in [x, y]",
-            "Expecting elements to have consistent types but got types: "
-            ++ "L((?, Int)), L((l=?, Int)); missing label l",
-          ),
-          (
-            "type L(a) = + N + C((?), a, L(a)) in "
-            ++ "type K(a) = + N + C(l=?, a, K(a)) in "
-            ++ "let x : L(Int) = N in let y : K(Int) = x in y",
-            "Expecting type K(Int) but got inconsistent type L(Int); "
-            ++ "missing label l",
-          ),
-          (
-            "let f : poly a -> ((?), a) -> a = ? in "
-            ++ "let g : poly b -> (l=Int, b) -> b = f in g",
-            "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
-            ++ "type poly a -> (?, a) -> a; missing label l",
-          ),
-        ],
-      )
+    label_case(
+      "a label in an applied alias",
+      "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
+      ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
+      "Expecting type S(Int) but got inconsistent type R(Int); "
+      ++ "missing label l",
+    ),
+    label_case(
+      "a label in an Option argument",
+      "let x : Option(((?), Int)) = None in "
+      ++ "let y : Option((l=Int, Int)) = x in y",
+      "Expecting type Option((l=Int, Int)) but got inconsistent type "
+      ++ "Option((?, Int)); missing label l",
+    ),
+    /* A recursive family, at an argument and in its definition */
+    label_case(
+      "a label in a recursive argument",
+      "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
+      ++ "let y : L((l=?, Int)) = N in [x, y]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "L((?, Int)), L((l=?, Int)); missing label l",
+    ),
+    label_case(
+      "a label in a recursive definition",
+      "type L(a) = + N + C((?), a, L(a)) in "
+      ++ "type K(a) = + N + C(l=?, a, K(a)) in "
+      ++ "let x : L(Int) = N in let y : K(Int) = x in y",
+      "Expecting type K(Int) but got inconsistent type L(Int); "
+      ++ "missing label l",
+    ),
+    label_case(
+      "a label under a polymorphic binder",
+      "let f : poly a -> ((?), a) -> a = ? in "
+      ++ "let g : poly b -> (l=Int, b) -> b = f in g",
+      "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
+      ++ "type poly a -> (?, a) -> a; missing label l",
     ),
     test_case(
       "a mismatch of the types themselves says nothing more", `Quick, () =>
@@ -225,6 +266,164 @@ let unknown_entry_tests = (
         ],
         marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
       )
+    ),
+    label_case(
+      "a hidden conflict takes precedence over an apparent missing name",
+      "let x:(a=Int,?)=? in let y:((?),b=Int)=x in y",
+      "Unexpected label a; no label was expected there",
+    ),
+    label_case(
+      "the first entry's nested name precedes the next entry's name",
+      "let x:(((?),Int),(?))=? in let y:((a=Int,Int),b=Int)=x in y",
+      "Expecting type ((a=Int, Int), b=Int) but got inconsistent type ((?, Int), ?); missing labels a, b",
+    ),
+    label_case(
+      "a later list element still sees the other closed slot",
+      "let x:((?),(?))=? in let y:(a=Int,?)=? in let z:(?,b=Int)=? in [x,y,z]",
+      "Expecting elements to have consistent types but got types: (?, ?), (a=Int, ?), (?, b=Int); missing labels a, b",
+    ),
+    label_case(
+      "only the label at fault is named",
+      "let x : (((?), Int), (a=Int, Int), (b=Int, Int)) = ? in "
+      ++ "let y : ((a=Int, Int), (a=Int, Int), (?, Int)) = x in y",
+      "Expecting type ((a=Int, Int), (a=Int, Int), (?, Int)) but got "
+      ++ "inconsistent type ((?, Int), (a=Int, Int), (b=Int, Int)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault inside a list",
+      "let x : [(((?), Int), (a=Int, Int), (b=Int, Int))] = ? in "
+      ++ "let y : [((a=Int, Int), (a=Int, Int), (?, Int))] = x in y",
+      "Expecting type [((a=Int, Int), (a=Int, Int), (?, Int))] but got "
+      ++ "inconsistent type [((?, Int), (a=Int, Int), (b=Int, Int))]; "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault inside a function's argument",
+      "let f : (b=Int, Int) -> (a=Int, Int) = ? in "
+      ++ "let g : ((?), Int) -> (a=Int, Int) = f in g",
+      "Expecting type (?, Int) -> (a=Int, Int) but got "
+      ++ "inconsistent type (b=Int, Int) -> (a=Int, Int); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a recursive type ends",
+      "type T = (((?), Int), T) in "
+      ++ "let x : T = ? in let y : ((a=Int, Int), T) = x in y",
+      "Expecting type ((a=Int, Int), T) but got inconsistent type T; missing label a",
+    ),
+    label_case(
+      "fault inside a polymorphic type",
+      "let f : poly T -> (b=T, a=T) = ? in "
+      ++ "let g : poly T -> ((?), a=T) = f in g",
+      "Expecting type poly T -> (?, a=T) but got "
+      ++ "inconsistent type poly T -> (b=T, a=T); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a sum type",
+      "let x : + ? + Z + A((b=Int, a=Int)) = ? in "
+      ++ "let y : + ? + Z + A(((?), a=Int)) + B(Int) = x in y",
+      "Expecting type + ? + Z + A((?, a=Int)) + B(Int) but got "
+      ++ "inconsistent type + ? + Z + A((b=Int, a=Int)); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside two recursive types",
+      "type T = (((?), a=Int), T) in "
+      ++ "type U = ((b=Int, a=Int), U) in "
+      ++ "let x : ((?, a=Int), U) = ? in let y : T = x in y",
+      "Expecting type T but got inconsistent type ((?, a=Int), U); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside an expected recursive type",
+      "type T = (((?), a=Int), T) in "
+      ++ "let x : ((b=Int, a=Int), ?) = ? in let y : T = x in y",
+      "Expecting type T but got inconsistent type ((b=Int, a=Int), ?); "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside an actual recursive type",
+      "type T = ((b=Int, a=Int), T) in "
+      ++ "let x : T = ? in let y : (((?), a=Int), ?) = x in y",
+      "Expecting type ((?, a=Int), ?) but got inconsistent type T; "
+      ++ "unexpected label b; no label was expected there",
+    ),
+    label_case(
+      "fault inside a recursive type that repeats",
+      "type T = ((a=Int, Int), (b=Int, Int), T) in "
+      ++ "let x : ((a=Int, Int), (?, Int), (((?), Int), (?, Int), ?)) = ? in "
+      ++ "let y : T = x in y",
+      "Expecting type T but got inconsistent type "
+      ++ "((a=Int, Int), (?, Int), ((?, Int), (?, Int), ?)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "fault between later elements of a list",
+      "let x : ((?, Int), (?, Int)) = ? in "
+      ++ "let y : (((?), Int), (b=Int, Int)) = ? in "
+      ++ "let z : ((a=Int, Int), (?, Int)) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Int), (?, Int)), ((?, Int), (b=Int, Int)), ((a=Int, Int), (?, Int)); "
+      ++ "missing label a",
+    ),
+    label_case(
+      "label at fault also present elsewhere",
+      "let x : (((?), Int), (a=Int, Int), ((?), Int)) = ? in "
+      ++ "let y : ((a=Int, Int), ((?), Int), (b=Int, Int)) = x in y",
+      "Expecting type ((a=Int, Int), (?, Int), (b=Int, Int)) but got "
+      ++ "inconsistent type ((?, Int), (a=Int, Int), (?, Int)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "label at fault also present elsewhere in a list",
+      "let x : (((?), Int), (a=Int, Int), ((?), Int)) = ? in "
+      ++ "let y : ((a=Int, Int), ((?), Int), (b=Int, Int)) = ? in [x, y]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Int), (a=Int, Int), (?, Int)), ((a=Int, Int), (?, Int), (b=Int, Int)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "a list has another fault after the first",
+      "let x : (((?), Bool), (?, Bool)) = ? in "
+      ++ "let y : ((a=Int, Bool), ((?), Bool)) = ? in "
+      ++ "let z : ((?, Bool), (b=Int, Bool)) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "((?, Bool), (?, Bool)), ((a=Int, Bool), (?, Bool)), ((?, Bool), (b=Int, Bool)); "
+      ++ "missing labels a, b",
+    ),
+    label_case(
+      "a label hole gives an unlabeled entry a type",
+      "let x : ((?), Bool) = ? in let y : (?=Int, Bool) = ? in "
+      ++ "let z : (a=Int, Bool) = ? in [x, y, z]",
+      "Expecting elements to have consistent types but got types: "
+      ++ "(?, Bool), (?=Int, Bool), (a=Int, Bool); missing label a",
+    ),
+    label_case(
+      "a projection leaves the other fields out",
+      "type T = (x=((?), T..x), y=((?), Int)) in "
+      ++ "type U = (x=(tag=Int, U..x), y=(spare=Int, Int)) in "
+      ++ "let p : T..x = ? in let q : U..x = p in q",
+      "Expecting type U..x but got inconsistent type T..x; missing label tag",
+    ),
+    label_case(
+      "a projection from tuples of different widths",
+      "type T = (x=((?), T..x)) in type U = (x=(tag=Int, U..x), y=Int) in "
+      ++ "let p : T..x = ? in let q : U..x = p in q",
+      "Expecting type U..x but got inconsistent type T..x; missing label tag",
+    ),
+    label_case(
+      "constructor order stays as written",
+      "let x : + Z(((?), Bool)) + A(((?), Bool)) = ? in "
+      ++ "let y : + Z((z=Int, Bool)) + A((a=Int, Bool)) = x in y",
+      "Expecting type + Z((z=Int, Bool)) + A((a=Int, Bool)) but got "
+      ++ "inconsistent type + Z((?, Bool)) + A((?, Bool)); missing labels z, a",
+    ),
+    test_case(
+      "the label in three elements, in every order",
+      `Quick,
+      label_in_three,
     ),
   ],
 );
