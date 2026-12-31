@@ -761,7 +761,22 @@ let (replace_all_ids, replace_all_ids_typ) = {
          copy of a ModType cannot be any other kind of item. */
       | _ => assert(false)
       };
-    | _ => f(continue, item)
+    | ModType(
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Param(_) | Tuple(_) |
+            Parens(_),
+          _,
+        },
+        _,
+      )
+    | ModLet(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModRenamed(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => f(continue, item)
     };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
