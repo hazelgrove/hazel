@@ -1269,52 +1269,68 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
   | _ => false
   };
 
-/* A push joins just the two adjacent casts. A lift or seal changes the
-   value itself and needs its own step. Only an evaluated operand can be
-   cast recursively, since its probes have already fired. */
-type mode =
-  | Push
-  | Single
-  | Recursive;
+/* A cast to [t] on [e], where [e] is a cast already and the two are one. One that
+   may be stuck on a label hole stays stuck: as_one_cast sees to that. The inner
+   cast keeps its id, which a probe may be on, and no cast below it is touched,
+   for the same reason. A guard on a module says what a hole may still change, so
+   a cast on it takes a step of its own, once the guard is a value. */
+let join = (e: DHExp.t, t: Typ.t): option(DHExp.t) =>
+  switch (DHExp.term_of(e), Typ.term_of(head_of(t))) {
+  | (Asc(_), _) when Option.is_some(guarded(e)) => None
+  | (Asc(_), Unknown(_)) => Some(e)
+  /* What goes through a signature with a hole item forgets members there, and
+     the two together would not say so: the inner one runs first. Repeating
+     precisely the same view waits on the same filling. */
+  | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
+    Option.some_if(same_cast(t', t), e)
+  // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+  | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
+  | (Asc(e', t'), _) =>
+    let+ one = as_one_cast(~first=t', ~last=t);
+    IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', one) |> DHExp.fresh);
+  /* Only a cast joins one. */
+  | _ => None
+  };
 
-let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
+/* A cast to [t] pushed into the part [d] of a value or an expression, which may
+   never be evaluated. As add_cast_exp for the body of a function, but that also
+   drops casts further in, and with them what a probe on one would show. */
+let push_cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+  switch (join(d, t)) {
+  | Some(d) => d
+  | None => Asc(d, t) |> DHExp.fresh
+  };
+
+let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
+  let recur = (d: DHExp.t): DHExp.t =>
+    if (recursive) {
+      transition(~recursive, d) |> Option.value(~default=d);
+    } else {
+      d;
+    };
+  /* A part of a value under its part of the cast, as [cast] does it. */
+  let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
+    if (!recursive) {
+      push_cast(d, t);
+    } else if (has_type(d, t)) {
+      d;
+    } else {
+      recur(Asc(d, t) |> DHExp.fresh);
+    };
   switch (DHExp.term_of(d)) {
   /* A fixpoint can carry the marker for synthesis on its body.
      It requests no cast, even if substitution has already exposed a
      module. Only a real unknown can make the module forget members. */
   | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
-    let (pushing, recursive) =
-      switch (mode) {
-      | Push => (true, false)
-      | Single => (false, false)
-      | Recursive => (false, true)
-      };
-    let recur = d =>
-      recursive ? step(Recursive, d) |> Option.value(~default=d) : d;
-    let ascribe = (part: DHExp.t, ty) => {
-      let cast = Asc(part, ty) |> DHExp.fresh;
-      switch (part.term) {
-      | Asc(_) => step(Push, cast) |> Option.value(~default=cast)
-      /* With no cast to join, the pushed cast stays on the part. */
-      | _ => cast
-      };
-    };
-    let cast_part = (part, ty) =>
-      !recursive
-        ? ascribe(part, ty)
-        : has_type(part, ty) ? part : recur(Asc(part, ty) |> DHExp.fresh);
     let t_head = head_of(t);
     switch (DHExp.term_of(e), Typ.term_of(t_head)) {
     /* The tuple is new, and the value keeps its id as the entry's. */
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
-      pushing
-        ? None
-        : Some(
-            Tuple([TupleEntry.labeled(name, cast_part(e, ty))])
-            |> DHExp.fresh,
-          )
+      Some(
+        Tuple([TupleEntry.labeled(name, cast_part(e, ty))]) |> DHExp.fresh,
+      )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known, assumed) = guarded(e);
       let forget = () => {
@@ -1330,33 +1346,19 @@ let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
       switch (Typ.term_of(t_head)) {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_head) => forget()
-      | Sig(_) when pushing => None
       | Sig(s) =>
         seal(~cast=cast_part, ~known=Some(known), ~assumed, e, items, s)
-      | Parens(t) => step(mode, Asc(e, t) |> DHExp.fresh)
+      | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
       };
-    /* What goes through a signature with a hole item forgets members there, and
-       the two together would not say so: the inner one runs first. */
-    | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
-      switch (Typ.term_of(t_head)) {
-      | Unknown(_) => Some(e)
-      /* Repeating precisely the same view waits on the same filling. */
-      | _ when same_cast(t', t) => Some(e)
-      /* Any other type says something of what the inner one gives. */
-      | _ => None
-      }
-    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
-    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     /* It stays in the cast to `{ ? }`, by which it is known that it went through
        `?`. */
     | (Module(items), Unknown(_)) when Mod.has_hole_item(items) =>
       Some(Asc(e, Typ.any_module) |> DHExp.fresh)
     /* What else is cast to `?` stays as it is. */
     | (_, Unknown(_)) => Some(e)
-    /* Two casts are one where they can be (as_one_cast). The inner one may be
-       stuck on a label hole, and the outer one must not undo that. Else the first has to be taken
+    /* Two casts are one where they can be (join). Else the first has to be taken
        first. Unless ~recursive, that is for the evaluator to do, which
        evaluates the operand of a cast that is stuck here. A cast that has
        failed there has no elements left to cast, so it is one with the next
@@ -1366,38 +1368,38 @@ let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
        hole can become a list, so it keeps such casts too, but no three to one
        type. */
     | (Asc(e', t'), _) =>
-      let merged = one =>
-        Some(
-          recur(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              Asc(e', one) |> DHExp.fresh,
-            ),
-          ),
-        );
-      switch (as_one_cast(~first=t', ~last=t)) {
-      | Some(one) => merged(one)
-      | None when !recursive => None
+      switch (join(e, t)) {
+      | Some(joined) => Some(phys_equal(joined, e) ? e : recur(joined))
+      /* The hole in the inner signature has to be filled first. */
+      | None when !recursive || Typ.has_hole_item(t') => None
       | None =>
-        switch (step(mode, e)) {
+        switch (transition(~recursive, e)) {
         | Some(e) => Some(recur(Asc(e, t) |> DHExp.fresh))
         | None when !has_failed(e) => cast_on(t, e) |> Option.map(~f=recur)
         | None =>
           switch (meet_for_good(t, t')) {
-          | Some(met) => merged(met)
+          | Some(met) =>
+            Some(
+              recur(
+                IdTagged.fast_copy(
+                  DHExp.rep_id(e),
+                  Asc(e', met) |> DHExp.fresh,
+                ),
+              ),
+            )
           | None => back_to(t, e')
           }
         }
-      };
+      }
     | (_, Parens(t)) =>
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e
          that already has the type comes back as itself. */
-      step(mode, Asc(e, t) |> DHExp.fresh)
+      transition(~recursive, Asc(e, t) |> DHExp.fresh)
     /* At the type as written too: unrolled, the function would be put into a
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>
-      step(mode, Asc(d, t) |> DHExp.fresh)
+      transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d' =>
            phys_equal(d', d) ? e : Closure(ce, d') |> DHExp.fresh
          )
@@ -1521,7 +1523,7 @@ let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           Match(
             scrut,
-            List.map(~f=((p, body)) => (p, ascribe(body, t)), rules),
+            List.map(~f=((p, body)) => (p, push_cast(body, t)), rules),
           )
           |> DHExp.fresh,
         ),
@@ -1657,28 +1659,28 @@ let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Let(p, e1, ascribe(e2, t)) |> DHExp.fresh,
+          Let(p, e1, push_cast(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Seq(e1, ascribe(e2, t)) |> DHExp.fresh,
+          Seq(e1, push_cast(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Parens(ascribe(pe, t)) |> DHExp.fresh,
+          Parens(push_cast(pe, t)) |> DHExp.fresh,
         ),
       )
     | (Projector(data, pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Projector(data, ascribe(pe, t)) |> DHExp.fresh,
+          Projector(data, push_cast(pe, t)) |> DHExp.fresh,
         ),
       )
     // We _could_ do this, but it would be a bit weird
@@ -1724,11 +1726,8 @@ let rec step = (mode, d: DHExp.t): option(DHExp.t) => {
   };
 };
 
-let transition = (~recursive=false, d) =>
-  step(recursive ? Recursive : Single, d);
-
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (step(Recursive, d)) {
+  switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
   };

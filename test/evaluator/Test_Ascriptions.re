@@ -830,11 +830,45 @@ let keeps_separate_checks = () => {
   separate(Typ.list(Typ.int()), Typ.list(Typ.unknown(Internal)));
 };
 
+/* A push takes no cast away on which a probe can be: each of `x : Int : ?` runs
+   once, also where the cast from outside says what the inner one does. */
+let keeps_samples = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let program = AtOnce.exp("(let x = 1 in x : Int : ?) : Int");
+  let (info_map, elab) = statics_with_probes(probes, program);
+  let eval_info = eval_info_with_probes(probes, program, info_map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  let samples = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    let here =
+      Id.Map.find(state.probes, Exp.rep_id(e))
+      |> Option.value_map(~default=0, ~f=List.length);
+    samples := [(QCheck_Util.show_core_exp(e), here), ...samples^];
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, program): Exp.t);
+  check(
+    list(pair(string, int)),
+    "samples",
+    List.map(samples^, ~f=((e, _)) => (e, 1)),
+    samples^,
+  );
+};
+
 /* The reference is a separate step at the pair itself. Only a join
-   retains the operand under a single cast. Lifts and seals change it. */
+   retains the operand under a single cast. Lifts and seals change it.
+   A module's first cast may be a guard, which only a step of its own
+   takes off. */
 let has_joinable_pair =
   Programs.has(
     fun
+    | Asc({ term: Asc({ term: Module(_), _ }, _), _ }, _)
+    | Asc({ term: Asc({ term: Closure(_, { term: Module(_), _ }), _ }, _), _ }, _) =>
+      false
     | Asc({ term: Asc(body, _), _ } as inner, _) as pair =>
       switch (Ascriptions.transition(Exp.temp(pair))) {
       | Some(result) when phys_equal(result, inner) => true
@@ -953,6 +987,11 @@ let tests = (
       "A push keeps checks that need to run separately",
       `Quick,
       keeps_separate_checks,
+    ),
+    test_case(
+      "A push keeps the sample of each cast it goes over",
+      `Quick,
+      keeps_samples,
     ),
     test_case(
       "a value that already has the type is given back, not copied",
