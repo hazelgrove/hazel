@@ -10131,8 +10131,8 @@ let by_key =
         Stdlib.Hashtbl.(
           hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
         ),
-    ~small=64,
-    ~large=16,
+    ~small=128,
+    ~large=8,
     ~is_large=
       (_, result) => {
         let m =
