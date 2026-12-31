@@ -21,11 +21,17 @@ let is_message = text =>
          String.is_substring(text, ~substring)
        );
 
-/* What a term has inside that is only parentheses, or a projector */
+/* What a term has inside that is only parentheses, a projector, or the header of a
+   function around its name, `f(x)` */
 let wrapped = (info: Info.t): option(Id.t) =>
   switch (info) {
   | InfoExp({ user_term: { term: Parens(e) | Projector(_, e), _ }, _ }) =>
     Some(Exp.rep_id(e))
+  | InfoPat({
+      cls: Pat(ApFunc),
+      user_term: { term: Ap(p, _) | TypeParams(p, _) | Asc(p, _), _ },
+      _,
+    })
   | InfoPat({ user_term: { term: Parens(p) | Projector(_, p), _ }, _ }) =>
     Some(Pat.rep_id(p))
   | InfoTyp({ user_term: { term: Parens(t) | Projector(_, t), _ }, _ }) =>
@@ -64,7 +70,7 @@ let is_explained_at_the_cursor = (_, info) =>
   |> String.concat(~sep=" ")
   |> is_message;
 
-/* Parentheses and projectors do not say again what is wrong inside. But two broken
+/* What is only around a term does not say again what is wrong inside. But two broken
    terms are two errors: in `? : { (2 3) }`, `(2 3)` is no item of a signature, and
    `2 3` is no term. */
 let is_said_once = ({ map, _ }, info) => {
@@ -362,23 +368,6 @@ let kinds_are_complete =
     "each kind of error has a program here",
     `Quick,
     () => {
-      List.iter(
-        kinds,
-        ~f=((kind, program)) => {
-          let found =
-            Test_CursorInspector.infos_in(of_text(program).map)
-            |> List.concat_map(~f=Info.marks_of)
-            |> List.map(~f=Mark.Variants.to_name);
-          if (!List.mem(found, kind, ~equal=String.equal)) {
-            Alcotest.failf(
-              "%s has no %s, but %s",
-              program,
-              kind,
-              String.concat(~sep=", ", found),
-            );
-          };
-        },
-      );
       let sorted = List.dedup_and_sort(~compare=String.compare);
       Alcotest.(check(list(string)))(
         "all kinds",
@@ -387,6 +376,42 @@ let kinds_are_complete =
       );
     },
   );
+
+/* The program has an error of the kind that it is there for, and the law holds of
+   it, also where nothing is known of the type that is expected. */
+let has_its_kind = ((kind, program)) => {
+  let checked = of_text(program);
+  let found =
+    Test_CursorInspector.infos_in(checked.map)
+    |> List.concat_map(~f=Info.marks_of)
+    |> List.map(~f=Mark.Variants.to_name);
+  if (!List.mem(found, kind, ~equal=String.equal)) {
+    Alcotest.failf(
+      "%s has no %s, but %s",
+      program,
+      kind,
+      String.concat(~sep=", ", found),
+    );
+  };
+  List.iter(
+    [checked, of_text(Printf.sprintf("(%s) : ?", program))], ~f=checked =>
+    ignore(messages_have_a_place_and_a_text(checked))
+  );
+};
+/* In parts, as each is to be quick. */
+let each_kind =
+  List.chunks_of(kinds, ~length=15)
+  |> List.mapi(~f=(i, kinds) =>
+       Alcotest.test_case(
+         Printf.sprintf(
+           "each kind of error has a place and a message, %d",
+           i + 1,
+         ),
+         `Quick,
+         () =>
+         List.iter(kinds, ~f=has_its_kind)
+       )
+     );
 
 /* An exception is there as long as its fault. */
 let faults_are_there =
@@ -425,9 +450,9 @@ let law = (~quick, ~count, name, programs, check) =>
 
 let laws =
   law(
-    ~quick=25,
+    ~quick=10,
     ~count=1000,
-    "every kind of error",
+    "every kind of error, in a context",
     QCheck.make(
       ~print=Fn.id,
       QCheck.Gen.(
@@ -465,5 +490,5 @@ let laws =
 
 let tests = (
   "Statics.Messages",
-  [kinds_are_complete, faults_are_there, ...laws],
+  [kinds_are_complete, faults_are_there] @ each_kind @ laws,
 );
