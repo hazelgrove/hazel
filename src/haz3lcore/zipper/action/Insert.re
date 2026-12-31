@@ -559,6 +559,8 @@ let merge = (z: t, ~root): option(t) => {
       | (Some(Tile(lt)), Some(Tile(rt)))
           when lt.id == rt.id && Tile.arity(lt) == 2 =>
         Some(lt.id)
+      /* Only a complete two-shard tile supplies a shared id that
+         cannot still occur elsewhere after merging. */
       | _ => None
       };
     /* We remove the left manually, and then replace the right */
