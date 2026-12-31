@@ -932,12 +932,13 @@ module View = {
         ~globals,
         ~signal_jump=
           id =>
-            inject(
-              Editor(
-                YourTestsTesting,
-                MainEditor(Perform(Move(Goal(TileId(id))))),
-              ),
-            ),
+            switch (
+              Selection.jump_to_tile(~settings=globals.settings, id, model)
+            ) {
+            | Some((move, target)) =>
+              Ui_effect.Many([inject(move), signal(MakeActive(target))])
+            | None => Ui_effect.Ignore
+            },
         ~inject_set_editing_impl_grd_rep=
           inject(Instructor(EditingImplGrdRep)),
         ~inject_update_impl_grd_rep=
