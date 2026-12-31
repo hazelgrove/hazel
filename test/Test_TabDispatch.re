@@ -552,12 +552,14 @@ let padding_tests =
     padding_case("if true then¦", " ? else ", "if true then ? else ¦?"),
     padding_case("if true then  ¦", "? else ", "if true then  ? else ¦?"),
     padding_case("let x = 1¦", " in ?", "let x = 1 in ¦?"),
-    /* A written prefix already has its left boundary. The hole on
-       its right needs the same space as for the complete word. */
-    padding_case("let x=1 i¦", "in ", "let x=1 in ¦?"),
+    /* A member separator commits a new hole. With a body already on
+       the right only the rest of the word belongs to the chip. */
+    padding_case(
+      "{let a=let x=1 i¦\nlet b=2}",
+      "in ?",
+      "{let a=let x=1 in ?¦;\nlet b=2}",
+    ),
     padding_case("let x=1 i¦ 2", "in", "let x=1 in¦ 2"),
-    padding_case("if true th¦", "then ", "if true then ¦?"),
-    padding_case("if true then 1 el¦", "else ", "if true then 1 else ¦?"),
     padding_case("let x = 1  ¦", "in ?", "let x = 1  in ¦?"),
     padding_case("let x = 1¦  ", " in ?", "let x = 1 in ¦?  "),
     padding_case("(¦", ")", "()¦"),

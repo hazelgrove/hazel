@@ -336,9 +336,13 @@ let padding =
       }
     | None => word ? " " : ""
     };
-  /* A prefix already has its left boundary. Completing the word still
-     needs its right boundary before the user can fill the next hole. */
-  (Option.is_some(d.typed_len) ? "" : before ++ hole, after);
+  /* Finishing a prefix types just the suffix. When the chip also
+     supplies a new hole, keep the space between it and the word. */
+  switch (d.typed_len, d.trailing_hole) {
+  | (None, _) => (before ++ hole, after)
+  | (Some(_), None) => ("", "")
+  | (Some(_), Some(_)) => ("", after)
+  };
 };
 
 let next_delimiters = (~seg=?, z) =>
