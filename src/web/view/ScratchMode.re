@@ -524,20 +524,25 @@ module Persist = {
 
 let integrate_share =
     (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
-  let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
-  switch (JsUtil.QueryParams.get_param("share")) {
+  let source =
+    switch (JsUtil.QueryParams.get_param("share")) {
+    | None => ScratchSample.current()
+    | Some(data) =>
+      /* Long slides can exceed the request-line limit. With an empty share
+         parameter, accept the encoded source in the browser-only fragment. */
+      let text =
+        String.is_empty(data)
+          ? JsUtil.Fragment.get_current()
+            |> Option.bind(~f=String.chop_prefix(~prefix="source="))
+            |> Option.value(~default=data)
+          : StringUtil.decompress(data);
+      Some(("Unknown Share", text));
+    };
+  switch (source) {
   | None => model
-  | Some(data) =>
-    /* Long slides can exceed the request-line limit. With an empty share
-       parameter, accept the encoded source in the browser-only fragment. */
-    let shared_text =
-      String.is_empty(data)
-        ? JsUtil.Fragment.get_current()
-          |> Option.bind(~f=String.chop_prefix(~prefix="source="))
-          |> Option.value(~default=data)
-        : StringUtil.decompress(data);
+  | Some((fallback, shared_text)) =>
+    let share_name =
+      JsUtil.QueryParams.get_param("name") |> Option.value(~default=fallback);
     /* zipper: "" = the intentional text path (share links carry only
        text); a non-empty sentinel would take the sexp arm and print the
        stale-serialization warning on every share-link load */
@@ -620,12 +625,16 @@ module Update = {
     | Drv(_) => [("name", None), ("share", None)]
     };
 
-  let encode_scratch_slide = (model: Model.t): unit =>
+  let encode_scratch_slide = (model: Model.t): unit => {
+    if (Option.is_some(JsUtil.QueryParams.get_param("sample"))) {
+      JsUtil.QueryParams.set_param("sample", None);
+    };
     List.nth_exn(model.scratchpads, model.current)
     |> share_params
     |> List.iter(~f=((name, value)) =>
          JsUtil.QueryParams.set_param(name, value)
        );
+  };
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,

@@ -403,6 +403,8 @@ module HTML = {
       ("Style", Some(list(prod([string(), string()])))),
       /* data-{name}={value} */
       ("Data", Some(prod([string(), string()]))),
+      ("SurfaceScope", Some(bool())),
+      ("OnSurface", Some(prod([string(), unknown(Internal)]))),
       /* A mounted driver receives a snapshot; its messages carry text. */
       (
         "Surface",

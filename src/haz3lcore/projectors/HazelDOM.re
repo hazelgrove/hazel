@@ -307,6 +307,8 @@ type attr =
   /* (name, present) */
   | NamedFlag
   | Surface
+  | SurfaceScope
+  | OnSurface
   /* the argument is the handler */
   | Handler((t, DHExp.t) => Attr.t);
 
@@ -352,6 +354,8 @@ let attrs: list((string, attr)) = [
   ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
   /* No payload: the handler IS the msg. */
   ("Surface", Surface),
+  ("SurfaceScope", SurfaceScope),
+  ("OnSurface", OnSurface),
   ("OnClick", Handler((dom, h) => Attr.on_click(_ => dispatch(dom, h)))),
   (
     "OnDoubleClick",
@@ -414,7 +418,7 @@ let attr_names: list(string) = List.map(~f=fst, attrs);
 let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
-let read_attr = (~compiled, dom: t, d: DHExp.t): option(Attr.t) => {
+let read_attr = (~compiled, ~scope, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
@@ -442,6 +446,18 @@ let read_attr = (~compiled, dom: t, d: DHExp.t): option(Attr.t) => {
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
+  | SurfaceScope =>
+    let+ enabled = unbox(Atom(Bool), arg);
+    enabled ? HazelEvents.boundary(scope) : Attr.empty;
+  | OnSurface =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [kind, route] =>
+      let* kind = str(kind);
+      let+ route = Result.ok(HazelJitValue.surface_snapshot(route));
+      HazelEvents.attr(scope, kind, route);
+    | _ => None
+    };
   | Surface =>
     let* parts = unbox(Tuple(4), arg);
     switch (parts) {
@@ -453,6 +469,7 @@ let read_attr = (~compiled, dom: t, d: DHExp.t): option(Attr.t) => {
       | None => Attr.create("data-surface-error", "compiled view required")
       | Some(view) =>
         HazelSurface.attr({
+          scope,
           driver,
           protocol,
           view,
@@ -472,8 +489,8 @@ let read_attr = (~compiled, dom: t, d: DHExp.t): option(Attr.t) => {
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (~compiled, dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(~compiled, dom, d)) {
+let render_attr = (~compiled, ~scope, dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(~compiled, ~scope, dom, d)) {
   | Some(attr) => attr
   | None =>
     prerr_endline(
@@ -603,15 +620,32 @@ let error_node = (~reason="Expected a value of type HTML", ()): Node.t =>
 
 /* ~parent is the namespace d's parent makes its children in. */
 let rec read_elem =
-        (dom: t, ~compiled, ~editors, ~parent: namespace, d: DHExp.t)
+        (dom: t, ~compiled, ~editors, ~scope, ~parent: namespace, d: DHExp.t)
         : option(Node.t) => {
+  let scope = ref(scope);
   let attrs_of = d =>
-    Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
-      List.map(attrs, ~f=render_attr(~compiled, dom))
+    Option.map(
+      unbox(ListLit, d),
+      ~f=((attrs, _)) => {
+        /* Scope covers every attribute on this element regardless of order. */
+        let starts_scope = attr =>
+          switch (constructor_of(attr)) {
+          | Some(("SurfaceScope", Some(flag))) =>
+            Option.value(unbox(Atom(Bool), flag), ~default=false)
+          | _ => false
+          };
+        if (Option.is_some(compiled) && List.exists(attrs, ~f=starts_scope)) {
+          scope := HazelEvents.create();
+        };
+        List.map(attrs, ~f=render_attr(~compiled, ~scope=scope^, dom));
+      },
     );
   let kids_of = (~parent, d) =>
     Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
-      List.map(kids, ~f=render_in(dom, ~compiled, ~editors, ~parent))
+      List.map(
+        kids,
+        ~f=render_in(dom, ~compiled, ~editors, ~scope=scope^, ~parent),
+      )
     );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
@@ -624,8 +658,8 @@ let rec read_elem =
     switch (parts) {
     | [a, k] =>
       /* A named element is an HTML one, so its children are HTML. */
-      let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=Html, k);
+      let* a = attrs_of(a);
+      let+ k = kids_of(~parent=Html, k);
       mk(a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
@@ -646,8 +680,8 @@ let rec read_elem =
     | [tag, a, k] =>
       let* tag = str(tag);
       let ns = namespace_of(~parent, tag);
-      let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
+      let* a = attrs_of(a);
+      let+ k = kids_of(~parent=kids_namespace(ns, tag), k);
       switch (ns) {
       | Html => Node.create(tag, ~attrs=a, k)
       | Svg => Node.create_svg(tag, ~attrs=a, k)
@@ -687,8 +721,9 @@ let rec read_elem =
   };
 }
 and render_in =
-    (dom: t, ~compiled, ~editors, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~compiled, ~editors, ~parent, d)) {
+    (dom: t, ~compiled, ~editors, ~scope, ~parent: namespace, d: DHExp.t)
+    : Node.t =>
+  switch (read_elem(dom, ~compiled, ~editors, ~scope, ~parent, d)) {
   | Some(node) => node
   | None => error_node()
   };
@@ -699,6 +734,7 @@ let render = (~compiled=?, dom: t, d: DHExp.t): Node.t =>
     dom,
     ~compiled,
     ~editors=Hash_set.create((module String)),
+    ~scope=HazelEvents.create(),
     ~parent=Html,
     d,
   );
@@ -708,6 +744,7 @@ let read = (dom: t, d: DHExp.t): option(Node.t) =>
     dom,
     ~compiled=None,
     ~editors=Hash_set.create((module String)),
+    ~scope=HazelEvents.create(),
     ~parent=Html,
     d,
   );

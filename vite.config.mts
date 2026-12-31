@@ -40,13 +40,13 @@ export default defineConfig({
       targets: [
         buildOutput("worker.js"),
         buildOutput("bundled.js"),
-        buildOutput("tree.js"),
+        buildOutput("three.js"),
         buildOutput("hazel.js"),
       ],
     }),
     watchExternalPlugin("./_build/default/src/web/www/worker.js"),
     watchExternalPlugin("./_build/default/src/web/www/bundled.js"),
-    watchExternalPlugin("./_build/default/src/web/www/tree.js"),
+    watchExternalPlugin("./_build/default/src/web/www/three.js"),
     watchExternalPlugin("./_build/default/src/web/www/hazel.js"),
   ],
 });

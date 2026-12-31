@@ -4,6 +4,7 @@ module Js = Js_of_ocaml.Js;
 
 module Input = {
   type t = {
+    scope: HazelEvents.scope,
     driver: string,
     protocol: int,
     view: HazelJitValue.view,
@@ -20,6 +21,7 @@ module State = {
     mutable input: Input.t,
     mutable mounted: bool,
     mutable loading: bool,
+    mutable stop_frames: option(unit => unit),
     mutable instance: option(Js.Unsafe.any),
     mutable generation: int,
     mutable owner: int,
@@ -32,7 +34,10 @@ let text = s => Js.Unsafe.inject(Js.string(s));
 let report = exn => prerr_endline("Hazel surface: " ++ Exn.to_string(exn));
 
 let dispose = (state: State.t) => {
+  state.input.scope.active = None;
   state.loading = false;
+  Option.iter(state.stop_frames, ~f=stop => stop());
+  state.stop_frames = None;
   state.owner = state.owner + 1;
   state.generation = state.generation + 1;
   Option.iter(
@@ -57,6 +62,17 @@ let mount = (state: State.t, element, factory) => {
         state.input.emit(Js.to_string(Js.Unsafe.coerce(value)));
       }
     );
+  let watch_frames =
+    Js.wrap_callback((node, draw) => {
+      if (!state.mounted
+          || owner != state.owner
+          || Option.is_some(state.stop_frames)) {
+        invalid_arg("inactive or duplicate surface frame subscription");
+      };
+      let (device, stop) = HazelFrames.watch(node, draw);
+      state.stop_frames = Some(stop);
+      device;
+    });
   let instance =
     Js.Unsafe.fun_call(
       factory,
@@ -64,6 +80,7 @@ let mount = (state: State.t, element, factory) => {
         Js.Unsafe.inject(element),
         Js.Unsafe.inject(emit),
         Js.Unsafe.inject(Js.wrap_callback(HazelSvg.bind)),
+        Js.Unsafe.inject(watch_frames),
       |],
     );
   state.instance = Some(instance);
@@ -90,7 +107,13 @@ let configure = (state: State.t, instance) => {
   Js.Unsafe.set(deliver, "bindings", bindings);
   switch (HazelJitValue.surface(state.input.view, Js.Unsafe.inject(deliver))) {
   | Error(why) => failwith(why)
-  | Ok(respond) => ignore(method_(instance, "configure", [|respond|]))
+  | Ok(respond) =>
+    ignore(method_(instance, "configure", [|respond|]));
+    state.input.scope.active =
+      Some({
+        instance,
+        respond,
+      });
   };
 };
 
@@ -183,6 +206,7 @@ module Hook =
         input,
         mounted: false,
         loading: false,
+        stop_frames: None,
         instance: None,
         generation: 0,
         owner: 0,
@@ -202,6 +226,10 @@ module Hook =
           state: State.t,
           element,
         ) => {
+      if (!phys_equal(old.scope, next.scope)) {
+        next.scope.active = old.scope.active;
+        old.scope.active = None;
+      };
       state.input = next;
       if (state.mounted) {
         if (!String.equal(old.driver, next.driver)

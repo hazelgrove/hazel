@@ -161,3 +161,144 @@ test("callback data uses the compiler's escaping for reserved tuple labels", () 
   assert.equal(send(row),row);
   assert.throws(() => send({method:()=>1}), /callback data/);
 });
+test("construct and get stage only granted resources and subobjects", () => {
+  const events = [];
+  class Shelf {
+    constructor(name) {
+      events.push("new " + name);
+      this.items = {put: item => events.push(item.count)};
+    }
+  }
+  class Book {}
+  const bindings = {
+    Shelf:{factory:{ctor:Shelf, args:[x => typeof x === "string"], limit:1, grant:{
+      reads:{items:{methods:{put:["book"]}}}
+    }}},
+    Book:{factory:{ctor:Book, args:[], limit:1, grant:{kind:"book", fields:{count:Number.isInteger}}}},
+    Dummy:{target:{}}
+  };
+  const {install,host,construct,bind,field,get,set,call,pure} = fixture(new Map([["library",bindings]]));
+  const send = install(cmd => cmd, "library");
+  const make = (name,args) => bind([host(name), ctor => construct([ctor,args])]);
+  const shelf = f => bind([make("Shelf","books"), h => bind([get(field([h,"items"])), f])]);
+  const put = (items,book) => call([items,"put",book]);
+  const book = make("Book",[]);
+  const build = shelf(items => bind([book, b =>
+    bind([set([field([b,"count"]),3]), () => put(items,b)])]));
+  send(build);
+  assert.deepEqual(events, ["new books",3]);
+  const expired = send(book);
+  const oldItems = send(shelf(pure));
+  events.length = 0;
+  for (const invalid of [
+    make("Dummy",[]), make("Shelf",3), make("Book",["unexpected"]),
+    bind([book, () => book]),
+    bind([book, b => get(field([b,"constructor"]))]),
+    bind([book, b => put(oldItems,b)]),
+    bind([book, b => set([field([b,"count"]),Infinity])]),
+    shelf(items => put(items, expired)),
+    shelf(items => put(items, {kind:"book",count:2})),
+    shelf(items => put(items,items)),
+    bind([build, () => host("window")])
+  ]) assert.throws(() => send(invalid), /graphics|host/);
+  assert.deepEqual(events, []);
+});
+
+test("continuations require a driver grant and a tagged follow-up event", () => {
+  const devices = new Map([["ordinary",{}],["phased",{continuations:true}]]);
+  const {install,pure,runtime} = fixture(devices);
+  const reply = {c:"Continue",v:{c:"Step"}};
+  assert.equal(install(() => pure(reply), "ordinary")(0), reply);
+  const tuple = runtime.tup(["Continue",1], ["c","v"]);
+  assert.equal(install(() => pure(tuple), "phased")(0), tuple);
+  const invalid = install(() => pure({c:"Continue",v:tuple}),"phased");
+  assert.throws(() => invalid(0), /expected surface event/);
+});
+
+test("each committed phase can observe the preceding phase's effects and slots", () => {
+  const log = [];
+  const devices = new Map([["audio",{
+    continuations:true,
+    Queue:{target:{append:s=>log.push(s)}, methods:{append:[s=>typeof s === "string"]}}
+  }]]);
+  const {install,pure,bind,call,host} = fixture(devices);
+  const local = (op,args) => bind([host("Graphics"),h=>call([h,op,args])]);
+  const respond = install(event => {
+    if (event.c === "Read") {
+      assert.deepEqual(log,["song"]);
+      return local("readSlot",["track",0]);
+    }
+    if (event.c === "Play") return bind([host("Queue"), h =>
+      bind([call([h,"append",event.v]), () => pure({c:"Continue",v:{c:"Read"}})])]);
+    return bind([local("writeSlot",["track",7]), () => pure({c:"Continue",v:{c:"Play",v:"song"}})]);
+  },"audio");
+  assert.equal(respond({c:"Start"}),7);
+});
+
+test("continuations expire capabilities, stop on disposal and reject unbounded loops", () => {
+  const devices = new Map([["audio",{
+    continuations:true,
+    Queue:{target:{close:()=>devices.delete("audio")}, methods:{close:[]}}
+  }]]);
+  const {install,pure,bind,host,call} = fixture(devices);
+  const again = e => pure({c:"Continue",v:e});
+  const stale = install(e => e.c === "Start"
+    ? bind([host("Queue"),h=>again({c:"Use",v:h})])
+    : call([e.v,"close",[]]), "audio");
+  assert.throws(() => stale({c:"Start"}), /unsupported/);
+  let count = 0;
+  const loop = install(e => {
+    count++;
+    return again(e);
+  },"audio");
+  assert.throws(() => loop({c:"Cycle"}), /continuation limit/);
+  assert.equal(count,3);
+  const dispose = install(e => {
+    assert.equal(e.c,"Close");
+    return bind([host("Queue"), h => bind([call([h,"close",[]]), () => again({c:"Late"})])]);
+  },"audio");
+  assert.equal(dispose({c:"Close"}),undefined);
+});
+
+test("a continuation budget depends only on the initial event and expires after the chain", () => {
+  const devices = new Map([["bounded",{continuations:{Start:4,Step:1}}]]);
+  const {install,pure} = fixture(devices);
+  const reply = n => ({c:"Continue",v:{c:"Step",v:n}});
+  const run = install(e => pure(e.v ? reply(e.v-1) : "complete"),"bounded");
+  assert.equal(run({c:"Start",v:4}),"complete");
+  assert.throws(() => run({c:"Start",v:5}),/continuation limit/);
+  assert.throws(() => run({c:"Step",v:2}),/continuation limit/);
+  assert.deepEqual(run({c:"toString",v:3}),reply(2));
+});
+
+test("an opted-in build can retry a small timed-out phase without publishing it twice", () => {
+  const log = [];
+  const device = {continuations:{Build:1,Other:1}, retryEvent:"Build",
+    Log:{target:{record:n=>log.push(n)}, methods:{record:[Number.isInteger]}}};
+  const {install,runtime,bind,pure,host,call} = fixture(new Map([["surface",device]]));
+  const op = (name,args) => bind([host("Graphics"), h => call([h,name,args])]);
+  let runs = 0, starts = 0;
+  const run = install(e => {
+    if (e.c === "Build") {
+      starts++;
+      return pure({c:"Continue",v:{c:"Append"}});
+    }
+    return bind([op("readSlot",["n",0]), n =>
+      bind([op("writeSlot",["n",n+1]), () =>
+        bind([host("Log"), h => bind([call([h,"record",n]), () => {
+          if (++runs === 1) runtime.out();
+          return pure(n);
+        }])])])]);
+  },"surface");
+  assert.equal(run({c:"Build"}),0);
+  assert.equal(starts,1);
+  assert.equal(runs,2);
+  assert.deepEqual(log,[0]);
+  for (const [tag,fuel,attempts] of [["Build",50000000,2],["Other",50000000,1],
+                                    ["Build",-1,1],["Build",1000,1]]) {
+    let calls = 0;
+    const fail = install(() => { calls++; runtime.fuel = fuel; runtime.out(); },"surface");
+    assert.throws(() => fail({c:tag}),/step limit/);
+    assert.equal(calls,attempts);
+  }
+});

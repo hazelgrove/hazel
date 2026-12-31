@@ -99,13 +99,13 @@ type Centerline = + Stem((first = Int, last = Int)) + Curve(Twig) in
 type Ending = + Bare + Blade((length = Int, hue = Int)) in
 type Stroke = (parent = String, edge = String, node = Joint, path = Centerline,
   profile = Profile, ending = Ending) in
-type Vertex = (point = Point, red = Float, green = Float, blue = Float) in
+type Vertex = (x = Float, y = Float, z = Float, red = Float, green = Float, blue = Float) in
 type Face = (owner = String, a = Int, b = Int, c_index = Int) in
 type SurfaceMesh = (vertices = [Vertex], faces = [Face]) in
 type TargetGeometry = + LeafMesh(SurfaceMesh) + BranchLine + NodePoint in
 type Position = + At(Point) + Along([Point]) in
 module Tree = {
-  let protocol = 9;
+  let protocol = 1;
   # Graph records keep physical height separate from signed branch depth.
     Each entry links back to its predecessor, except the base. #
   type Entry = (id = String, depth = Int, kind = String, glyph = GlyphKind,
@@ -118,8 +118,7 @@ module Tree = {
   type Display = (alpha = Bool, antialias = Bool, density = Float);
   # WebGL chooses the context when the canvas first mounts. #
   let display : Display = (alpha = true, antialias = true, density = 2.);
-  type Scene = (display = Display, protocol = Int, origin = Entry, work = Work, camera = CameraPose,
-    ring = [Point]);
+  type Scene = (display = Display, origin = Entry, work = Work, camera = CameraPose);
   type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
     pitch = Int, length = Int, is_root = Bool);
   type Child = (id = Int, tips = Int, side = Int);
@@ -215,7 +214,7 @@ module Tree = {
     let origin = base(first_edge(strokes), root_edges(0)) in
     let work : Work = (turn = 0, strokes = strokes, seed = seed,
       pending = count(origin.up) + count(origin.down), offset = 0) in
-    ((display = display, protocol = protocol, origin = origin, work = work, ring = boundary(0),
+    ((display = display, origin = origin, work = work,
       camera = (x = 6., y = 2.7, z = 16.2, target = 1.05)) : Scene)
 } in
 # 7. A parametric surface is a grid of vertices. A closed row wraps around a tube. #
@@ -250,7 +249,7 @@ module Pigment = {
   let brush = fun paint : Paint ->
     let tint : Linear = linear(paint) in
     fun (point : Point, shade : Float) ->
-      ((point = point, red = tint.red *. shade, green = tint.green *. shade,
+      ((x = point.x, y = point.y, z = point.z, red = tint.red *. shade, green = tint.green *. shade,
         blue = tint.blue *. shade) : Vertex)
 } in
 test abs_float(Pigment.linear(RGB(128)).blue -. 0.2158605) <. 0.000001 end;
@@ -310,7 +309,7 @@ test Triangles.attach(owner = "tip", offset = 10)(vertices = [],
     faces = [(owner = "", a = 0, b = 2, c_index = 1)]).faces
   == [(owner = "tip", a = 10, b = 12, c_index = 11)] end;
 type MeshRequest = (stroke = Stroke, origin = Point, seed = Int, offset = Int) in
-type MeshReply = (draws = [SurfaceMesh], next = [Tree.Work]) in
+type MeshReply = (offset = Int, next = [Tree.Work]) in
 module Vec = {
   let up : Point = (x = 0., y = 1., z = 0.);
   let east : Point = (x = 1., y = 0., z = 0.);
@@ -521,12 +520,28 @@ module Geometry = {
         end
       end
     end;
+  # Each tuple names the input fields in buffer order. Swapping two
+    indices reverses triangle winding. Markers and the ground ring read
+    only the columns they need from this same layout. #
+  type Layout = (positions = (x = String, y = String, z = String),
+    colors = (red = String, green = String, blue = String),
+    indices = (first = String, second = String, third = String), targets = String);
+  let layout : Layout = (positions = (x = "x", y = "y", z = "z"),
+    colors = (red = "red", green = "green", blue = "blue"),
+    indices = (first = "a", second = "b", third = "c_index"), targets = "owner");
+  # Upload each part separately. Its indices cannot cross into a previous part. #
+  let upload = fun draws : [SurfaceMesh] ->
+    bind(host("Upload"), fun sink ->
+      let send : [SurfaceMesh] -> JS(()) = fun xs -> case xs
+        | [] => pure(())
+        | part :: rest => bind(call(sink, "append", (layout, part.vertices, part.faces)), fun _ -> send(rest))
+      end in send(draws));
   # Each callback draws one stroke. At the end of a turn, grow the next
     whorl. Carry the seed, open ends and vertex offset across turns. #
   let advance = fun work : Work ->
     bind(host("Graphics"), fun surface ->
       let invalid = fun () -> bind(call(surface, "check", false), fun _ ->
-        pure(((draws = [], next = []) : MeshReply))) in
+        pure(((offset = 0, next = []) : MeshReply))) in
       case work.strokes
       | [] => invalid(())
       | s :: rest =>
@@ -548,12 +563,13 @@ module Geometry = {
                 let turn = if last then work.turn + 1 else work.turn in
                 let strokes = if last then Tree.whorl(turn) else rest in
                 [(turn = turn, strokes = strokes, seed = piece.seed, pending = pending, offset = piece.offset)] in
-              let result : MeshReply = (draws = piece.draws, next = next) in
+              let result : MeshReply = (offset = piece.offset, next = next) in
               let joint = keyed(piece.joint) in
               let additions = [keyed(piece.branch), joint] in
               bind(call(surface, "check", attached(origin, piece)), fun _ ->
                 bind(call(surface, "indexAdd", ("graph", additions)), fun _ ->
-                  bind(call(surface, "indexAdd", ("nodes", [joint])), fun _ -> pure(result))))
+                  bind(call(surface, "indexAdd", ("nodes", [joint])), fun _ ->
+                    bind(upload(piece.draws), fun _ -> pure(result)))))
           end
           end)
       end)
@@ -631,7 +647,7 @@ module Svg = {
     + Width(Float) + Height(Float) + Rotate(Int) + Fill(String) + Stroke(String)
     + StrokeWidth(Float) + Dash(String) + Anchor(String) + FontSize(Float) + Weight(Int)
     + Left(Int) + Right(Int) + ClassName(String) + Role(String) + TabIndex(Int)
-    + Label(String) + Pressed(Bool) + Identity(String) + Pick(String)
+    + Label(String) + Pressed(Bool) + Identity(String) + Pick(String) + ValueTag(String)
     + Place((x = Float, y = Float, scale = Float)) + PathData(Cubic) + Fade(Float);
   type Element = + Shape((tag = Tag, attrs = [Attribute], children = [Element])) + Words(String);
   type Update = (id = String, value = [Attr]);
@@ -664,7 +680,7 @@ module Svg = {
       | ClassName(c) => attribute("class", c) | Role(r) => attribute("role", r)
       | TabIndex(i) => attribute("tabindex", string_of_int(i)) | Label(s) => attribute("aria-label", s)
       | Pressed(b) => attribute("aria-pressed", boolean(b)) | Identity(id) => Data("id", id)
-      | Pick(id) => Data("pick", id)
+      | Pick(id) => Data("pick", id) | ValueTag(id) => Data("value", id)
       | Place(p) => attribute("transform", "translate(" ++ number(p.x) ++ "," ++ number(p.y) ++
           ") scale(" ++ number(p.scale) ++ ")")
       | PathData(c) => attribute("d", "M" ++ point(c.start) ++ " C" ++ point(c.first) ++
@@ -722,7 +738,7 @@ module Svg = {
   let button = fun b : ButtonSpec ->
     let tooltip : Element = Shape(tag = Title, attrs = [], children = [Words(b.title)]) in
     (Shape(tag = Group, attrs = [Role("button"), TabIndex(0 - 1), Label(b.title), Pressed(b.selected),
-      Identity(b.id)], children = tooltip :: b.marks) : Element);
+      Identity(b.id), ValueTag(b.id)], children = tooltip :: b.marks) : Element);
   type Guide = (left = Int, right = Int, color = String, dash = Int, gap = Int);
   let guide = fun g : Guide ->
     shape(Line, [Left(g.left), Right(g.right), Stroke(g.color),
@@ -733,7 +749,7 @@ module Svg = {
   let connector = fun e : Edge ->
     ((child = e.child, stroke = shape(Path, [Fill("none"), Stroke(e.color)]),
       hit = shape(Path, [Fill("none"), Stroke("transparent"), StrokeWidth(float_of_int(e.hit_width)),
-        Pick(e.target)])) : Connector)
+        Pick(e.target), ValueTag(e.target)])) : Connector)
 } in
 
 # Choose a shape and fit ID and depth to the space between neighboring nodes. #
@@ -821,7 +837,7 @@ type MarkerShape = + LeafSurface + Tube + Ball in
 type HighlightRole = + Hover + Cursor + Trail in
 module Highlight = {
   type Ring = (center = Point, along = Point, across = Point, radius = Float, sides = Int);
-  type Form = (shape = MarkerShape, buffer = SurfaceMesh, center = Point, scale = Float);
+  type Form = (shape = MarkerShape, buffer = SurfaceMesh);
   type Marker = (form = Form, order = Int);
   let zero : Point = (x = 0., y = 0., z = 0.);
   # A circular row serves both a line's cross section and a sphere's latitude. #
@@ -830,7 +846,8 @@ module Highlight = {
       let a = float_of_int(i) *. 2. *. pi /. float_of_int(r.sides) in
       let u = Vec.scale(r.along, r.radius *. cos(a)) in
       let v = Vec.scale(r.across, r.radius *. sin(a)) in
-      (point = Vec.add(r.center, Vec.add(u, v)), red = 1., green = 1., blue = 1.) :: loop(i + 1)
+      let p = Vec.add(r.center, Vec.add(u, v)) in
+      (x = p.x, y = p.y, z = p.z, red = 1., green = 1., blue = 1.) :: loop(i + 1)
     in loop(0);
   # Build one unit sphere per path, only when a highlight is requested. #
   let sphere = fun _ : () ->
@@ -856,14 +873,23 @@ module Highlight = {
       end in
     let start = case points | [] => zero | p :: _ => p end in
     Triangles.build(wrap = true, rows = rows(points)(start)(Vec.east));
+  # All three shapes use world coordinates. Reuse the ball's faces
+    and unit directions, positioning each vertex without new trigonometry. #
+  let place_ball = fun ball : SurfaceMesh -> fun (center : Point, radius : Float) ->
+    let place : [Vertex] -> [Vertex] = fun vs -> case vs
+      | [] => []
+      | v :: rest =>
+        (x = center.x +. radius *. v.x, y = center.y +. radius *. v.y,
+          z = center.z +. radius *. v.z, red = v.red, green = v.green, blue = v.blue) :: place(rest)
+    end in ((vertices = place(ball.vertices), faces = ball.faces) : SurfaceMesh);
   let form = fun ball : SurfaceMesh -> fun target : Tree.Entry -> fun first : Bool -> case target.geometry
-    | LeafMesh(buffer) => (shape = LeafSurface, buffer = buffer, center = zero, scale = 1.)
+    | LeafMesh(buffer) => (shape = LeafSurface, buffer = buffer)
     | BranchLine =>
       let points = case target.position | Along(ps) => ps | At(_) => [] end in
-      (shape = Tube, buffer = tube(points)(if first then 0.066 else 0.038), center = zero, scale = 1.)
+      (shape = Tube, buffer = tube(points)(if first then 0.066 else 0.038))
     | NodePoint =>
       let center = case target.position | At(p) => p | Along(_) => zero end in
-      (shape = Ball, buffer = ball, center = center, scale = if first then 0.135 else 0.078)
+      (shape = Ball, buffer = place_ball(ball)(center, if first then 0.135 else 0.078))
   end;
   type PathRequest = (preview = Bool, path = [Tree.Entry]);
   let trace = fun request : PathRequest ->
@@ -882,8 +908,44 @@ module Highlight = {
     | [] => (cursor = [], trail = [])
     | first :: rest => (cursor = [first], trail = rest)
   end;
+  let name = fun role : HighlightRole -> case role
+    | Cursor => "cursor"
+    | Trail => "trail"
+    | Hover => "hover"
+  end;
+  # A marker borrows the material of its layer. Repainting the layer
+    releases the previous geometry without touching the tree or the camera. #
+  type Material = Obj(());
+  type Group = (visible = Bool, material = Material);
+  type Overlay = (renderOrder = Int);
+  let group = fun role : HighlightRole -> (host("Group." ++ name(role)) : JS(Obj(Group)));
+  let attribute = fun columns : Obj(()) -> fun (label : String, kind : String, size : Int) ->
+    bind(get(field(columns, label)), fun values ->
+      bind(host(kind), fun ctor -> (construct(ctor, (values, size)) : JS(Obj(())))));
+  let place = fun layer : Obj(Group) -> fun columns : Obj(()) -> fun order : Int ->
+    bind(host("Three.LocalGeometry"), fun factory ->
+    bind(construct(factory, ()), fun geometry : Obj(()) ->
+    bind(attribute(columns)("positions", "Three.LocalPosition", 3), fun positions ->
+    bind(attribute(columns)("indices", "Three.LocalIndex", 1), fun indices ->
+    bind(call(geometry, "setAttribute", ("position", positions)), fun _ ->
+    bind(call(geometry, "setIndex", indices), fun _ ->
+    bind(get(field(layer, "material")), fun material : Material ->
+    bind(host("Three.LocalMesh"), fun ctor ->
+    bind(construct(ctor, (geometry, material)), fun mesh : Obj(Overlay) ->
+    bind(set(field(mesh, "renderOrder"), order), fun _ ->
+      call(layer, "add", mesh)))))))))));
   let paint = fun role : HighlightRole -> fun markers : [Marker] ->
-    bind(host("Graphics"), fun h -> call(h, "paint", (role, markers)));
+    bind(group(role), fun layer ->
+      bind(host("Markers"), fun batches ->
+        let draw : [Marker] -> JS(()) = fun xs -> case xs
+          | [] => pure(())
+          | m :: rest =>
+            let mesh = m.form.buffer in
+            bind(call(batches, "pack", (Geometry.layout, mesh.vertices, mesh.faces)), fun columns : Obj(()) ->
+              bind(place(layer)(columns)(m.order), fun _ -> draw(rest)))
+        end in bind(call(layer, "clear", ()), fun _ -> draw(markers))));
+  let visible = fun role : HighlightRole -> fun enabled : Bool ->
+    bind(group(role), fun layer -> set(field(layer, "visible"), enabled));
   let selection = fun path : [Marker] ->
     let layers = separate(path) in
     bind(paint(Cursor)(layers.cursor), fun _ -> paint(Trail)(layers.trail))
@@ -894,12 +956,16 @@ test
     order = 15) in
   Highlight.separate([dot]) == (cursor = [dot], trail = [])
 end;
-test Highlight.form(vertices = [], faces = [])(Tree.base([], []))(false).scale ==. 0.078 end;
+test
+  let north : Vertex = (x = 0., y = 1., z = 0., red = 1., green = 1., blue = 1.) in
+  let ball = Highlight.form(vertices = [north], faces = [])(Tree.base([], []))(false) in
+  case ball.buffer.vertices | top :: _ => top.y ==. 0.078 | [] => false end
+end;
 test length@<Vertex>(Highlight.tube([Vec.up, Vec.east])(0.038).vertices) == 16 end;
 
+type LightSource = + Directional((color = String, power = Float, position = Point))
+  + Hemisphere((sky = String, earth = String, power = Float)) in
 module Lighting = {
-  type Light = + Directional((color = String, power = Float, position = Point))
-    + Hemisphere((sky = String, earth = String, power = Float));
   type Brush = (color = String, depth_test = Bool, depth_write = Bool);
   type Layer = (role = HighlightRole, brush = Brush);
   type SurfaceStyle = (vertex_colors = Bool, roughness = Float);
@@ -907,7 +973,7 @@ module Lighting = {
   # A highlight stays visible through the crown and leaves the depth buffer untouched. #
   let overlay = fun color : String ->
     ((color = color, depth_test = false, depth_write = false) : Brush);
-  type Studio = (surface = SurfaceStyle, outline = Outline, layers = [Layer], lights = [Light],
+  type Studio = (surface = SurfaceStyle, outline = Outline, layers = [Layer], lights = [LightSource],
     closest = Float, farthest = Float, near = Float, far = Float,
     vertical = Float, horizontal = Float, tolerance = Float);
   let studio : Studio = (
@@ -921,6 +987,107 @@ module Lighting = {
       (role = Hover, brush = overlay("#b329ff"))],
     closest = 2., farthest = 36.,
     near = 0.1, far = 90., vertical = 0.31, horizontal = 0.23, tolerance = 5.)
+} in
+
+# The browser lends these constructors and checked data columns only
+  while we assemble the scene. A handle points to one native object. #
+module Three = {
+  type Handle = Obj(());
+  type Standard = (vertexColors = Bool, roughness = Float, side = Int);
+  type Ink = (color = Handle, side = Int, depthTest = Bool, depthWrite = Bool);
+  type LineStyle = (color = Handle, opacity = Float, transparent = Bool);
+  type Layer = (name = String, material = Obj(Ink));
+  let double_side = 2;
+  # Execute the steps in order. An empty list changes nothing. #
+  let sequence : [JS(())] -> JS(()) = fun actions -> case actions
+    | [] => pure(())
+    | step :: rest => bind(step, fun _ -> sequence(rest))
+  end;
+  let fresh : poly a -> String -> JS(Obj(a)) =
+    typfun a -> fun kind : String ->
+      bind(host(kind), fun ctor -> construct(ctor, ()));
+  let add = fun scene : Handle -> fun node : Handle ->
+    (call(scene, "add", node) : JS(()));
+  let tint = fun cell : Cell(Handle) -> fun hex : String ->
+    bind(get(cell), fun color -> (call(color, "set", hex) : JS(())));
+  # One attribute per entire column. Each position and color has three
+    components. The index column contains one integer per corner. #
+  let attribute = fun columns : Handle -> fun geometry : Handle -> fun (name : String, column : String) ->
+    bind(get(field(columns, column)), fun values ->
+      bind(host("Three.BufferAttribute"), fun ctor ->
+        bind(construct(ctor, (values, 3)), fun data : Handle ->
+          call(geometry, "setAttribute", (name, data)))));
+  let indices = fun columns : Handle -> fun geometry : Handle ->
+    bind(get(field(columns, "indices")), fun values ->
+      bind(host("Three.IndexAttribute"), fun ctor ->
+        bind(construct(ctor, (values, 1)), fun data : Handle ->
+          call(geometry, "setIndex", data))));
+  let picking = fun columns : Handle -> fun geometry : Handle ->
+    bind(get(field(geometry, "userData")), fun data : Handle ->
+      bind(get(field(columns, "targets")), fun ids -> set(field(data, "targets"), ids)));
+  let body = fun scene : Handle -> fun style : Lighting.SurfaceStyle ->
+    bind(host("Upload"), fun sink ->
+      bind(call(sink, "finish", ()), fun columns : Handle ->
+        bind(fresh@<()>("Three.BufferGeometry"), fun geometry ->
+          bind(fresh@<Standard>("Three.MeshStandardMaterial"), fun material ->
+            sequence([
+              attribute(columns)(geometry)("position", "positions"),
+              attribute(columns)(geometry)("color", "colors"),
+              indices(columns)(geometry), picking(columns)(geometry),
+              call(geometry, "computeVertexNormals", ()),
+              set(field(material, "vertexColors"), style.vertex_colors),
+              set(field(material, "roughness"), style.roughness),
+              set(field(material, "side"), double_side),
+              bind(host("Three.Mesh"), fun ctor ->
+                bind(construct(ctor, (geometry, material)), add(scene)))
+            ])))));
+  let path = fun geometry : Handle ->
+    bind(host("Outline"), fun sink ->
+      bind(call(sink, "pack", (Geometry.layout, Tree.boundary(0))), fun columns : Handle ->
+        bind(get(field(columns, "positions")), fun values ->
+          bind(host("Three.PathAttribute"), fun ctor ->
+            bind(construct(ctor, (values, 3)), fun data : Handle ->
+              call(geometry, "setAttribute", ("position", data)))))));
+  let boundary = fun scene : Handle -> fun style : Lighting.Outline ->
+    bind(fresh@<()>("Three.PathGeometry"), fun geometry ->
+      bind(fresh@<LineStyle>("Three.LineBasicMaterial"), fun material ->
+        sequence([
+          path(geometry),
+          tint(field(material, "color"))(style.color),
+          set(field(material, "transparent"), style.transparent),
+          set(field(material, "opacity"), style.opacity),
+          bind(host("Three.LineLoop"), fun ctor ->
+            bind(construct(ctor, (geometry, material)), add(scene)))
+        ])));
+  let layer = fun scene : Handle -> fun spec : Lighting.Layer ->
+    let brush = spec.brush in
+    bind(fresh@<Ink>("Three.MeshBasicMaterial"), fun material ->
+      bind(fresh@<Layer>("Three.Group"), fun group -> sequence([
+        tint(field(material, "color"))(brush.color),
+        set(field(material, "depthTest"), brush.depth_test),
+        set(field(material, "depthWrite"), brush.depth_write),
+        set(field(material, "side"), double_side),
+        set(field(group, "name"), Highlight.name(spec.role)),
+        set(field(group, "material"), material),
+        call(scene, "add", group)
+      ])));
+  let light = fun scene : Handle -> fun source : LightSource -> case source
+    | Directional(d) =>
+      bind(host("Three.DirectionalLight"), fun ctor ->
+        bind(construct(ctor, (d.color, d.power)), fun lamp : Handle ->
+          bind(get(field(lamp, "position")), fun p : Obj(Point) ->
+            bind(call(p, "set", (d.position.x, d.position.y, d.position.z)), fun _ -> add(scene)(lamp)))))
+    | Hemisphere(h) =>
+      bind(host("Three.HemisphereLight"), fun ctor ->
+        bind(construct(ctor, (h.sky, h.earth, h.power)), add(scene)))
+  end;
+  let build = fun plan : Lighting.Studio ->
+    bind(fresh@<()>("Three.Scene"), fun scene -> sequence([
+      body(scene)(plan.surface), boundary(scene)(plan.outline),
+      sequence(Svg.map@<Lighting.Layer>@<JS(())>(layer(scene))(plan.layers)),
+      sequence(Svg.map@<LightSource>@<JS(())>(light(scene))(plan.lights)),
+      bind(host("Display"), fun display -> call(display, "show", scene))
+    ]))
 } in
 
 # Accept a chord in either order. A lone vertical arrow moves on release. #
@@ -1211,7 +1378,7 @@ module Network = {
 # Orbit and picking use screen pixels. Sample the object on press, so that
   orbiting between press and release cannot change the chosen object. #
 type HoverAction = + Preview + Dismiss + Preserve in
-type Binding(a) = + Listen(a) + IgnoreEvent in
+type Phase = + Press + MovePointer + Release + Cancel + Leave in
 module Pointer = {
   # OrbitControls uses speed multipliers. Focus on press lets arrow keys
     navigate the tree immediately after you drag the camera. #
@@ -1253,6 +1420,15 @@ module Pointer = {
   # The camera supplies four rows of a world-to-clip matrix. Divide by w
     for perspective. Screen y increases downwards in CSS pixels. #
   type Pixel = (x = Float, y = Float);
+  type Viewport = (contact = Contact, left = Float, top = Float, width = Float, height = Float);
+  type Aim = (cursor = Pixel, ndc = Pixel);
+  # Pointer coordinates start at the browser window. The ray starts in
+    normalized device coordinates, with (0, 0) at the center and y up. #
+  let aim = fun view : Viewport ->
+    let x = view.contact.x -. view.left in let y = view.contact.y -. view.top in
+    let nx = if view.width >. 0. then x *. 2. /. view.width -. 1. else 0. in
+    let ny = if view.height >. 0. then 1. -. y *. 2. /. view.height else 0. in
+    ((cursor = (x = x, y = y), ndc = (x = nx, y = ny)) : Aim);
   type Row = (x = Float, y = Float, z = Float, w = Float);
   type Matrix = (x = Row, y = Row, z = Row, w = Row);
   type Ray = (hit = String, cursor = Pixel, width = Float, height = Float, matrix = Matrix);
@@ -1294,11 +1470,6 @@ module Pointer = {
         # Without a unique endpoint on each side, keep the hit on the branch. #
         | _ => v.id
       end;
-  type Phase = + Press + MovePointer + Release + Cancel + Leave;
-  type Listeners = (pointerdown = Binding(Phase), pointermove = Binding(Phase), pointerup = Binding(Phase),
-    pointercancel = Binding(Phase), pointerleave = Binding(Phase));
-  let listeners : Listeners = (pointerdown = Listen(Press), pointermove = Listen(MovePointer),
-    pointerup = Listen(Release), pointercancel = Listen(Cancel), pointerleave = Listen(Leave));
   type Session = + Free + Armed((contact = Contact, target = String));
   type Modifiers = (ctrl = Bool, shift = Bool, alt = Bool, meta = Bool);
   let modified = fun m : Modifiers -> m.ctrl || m.shift || m.alt || m.meta;
@@ -1337,6 +1508,9 @@ module Pointer = {
   let activates = fun key : String -> key == "Enter" || key == " "
 } in
 let _ = (
+  test Pointer.aim(contact = (pointer = 1, x = 85.5, y = 45.25),
+    left = 10.5, top = 20.25, width = 100., height = 100.) ==
+    (cursor = (x = 75., y = 25.), ndc = (x = 0.5, y = 0.5)) end;
   test Pointer.activates(" ") end;
   test Pointer.activates("ArrowUp") == false end;
   test Pointer.on_branch(span = 10., upper_distance = 3., lower_distance = 7.,
@@ -1393,10 +1567,13 @@ module Interaction = {
       bind(path, fun marks -> bind(write@<String>(hover)(id), fun _ ->
         Highlight.paint(Hover)(marks))));
   let clear_preview = fun _ : () -> preview("");
+  # One explicit request continues the shared clock. Browser changes
+    during a frame never start a second loop. #
+  let request_frame = fun _ : () ->
+    bind(host("Graphics"), fun h -> call(h, "requestDraw", ()));
   let track = fun p : Pointer.Contact -> fun action : HoverAction -> case action
     | Preserve => pure(())
-    | Preview => bind(write@<[Pointer.Contact]>(contact)([p]), fun _ ->
-      bind(host("Graphics"), fun h -> call(h, "requestDraw", ())))
+    | Preview => bind(write@<[Pointer.Contact]>(contact)([p]), fun _ -> request_frame(()))
     | Dismiss => bind(write@<[Pointer.Contact]>(contact)([]), fun _ -> clear_preview(()))
   end;
   let gesture = fun e : Pointer.Input ->
@@ -1418,19 +1595,22 @@ module Interaction = {
     after a key passes through that capture step. #
   type Trigger = + PressKey + ReleaseKey + WindowBlur + PanelExit + SurfacePress
     + Click + KeyDown + PointerOver + PointerLeave;
-  # Listen assigns a message to a browser event. IgnoreEvent skips it.
-    The panel receives keys first. The diagram gets keys that pass through. #
-  type PanelKeys = (keydown = Binding(Trigger), keyup = Binding(Trigger), blur = Binding(Trigger),
-    focusout = Binding(Trigger), pointerdown = Binding(Trigger));
-  type DiagramKeys = (click = Binding(Trigger), keydown = Binding(Trigger), pointerover = Binding(Trigger),
-    pointerleave = Binding(Trigger));
-  type Subscriptions = (panel = PanelKeys, diagram = DiagramKeys, canvas = Pointer.Listeners);
-  let subscriptions : Subscriptions = (
-    panel = (keydown = Listen(PressKey), keyup = Listen(ReleaseKey), blur = Listen(WindowBlur),
-      focusout = Listen(PanelExit), pointerdown = if Pointer.controls.focus_on_press then Listen(SurfacePress) else IgnoreEvent),
-    diagram = (click = Listen(Click), keydown = Listen(KeyDown), pointerover = Listen(PointerOver),
-      pointerleave = Listen(PointerLeave)),
-    canvas = Pointer.listeners);
+  # A listener carries a typed action. The browser contributes only the
+    event data. A sampled press also captures the ray before the first drag. #
+  type Route = + Navigate(Trigger) + Gesture(Phase) + Isolate + FullScreen;
+  let on = fun (name : String, action : Route) -> (OnSurface(name, action) : Attr);
+  let panel : [Attr] = [SurfaceScope(true),
+    on("window-keydown", Navigate(PressKey)), on("window-keyup", Navigate(ReleaseKey)),
+    on("window-blur", Navigate(WindowBlur)), on("focusout", Navigate(PanelExit))];
+  let surface : [Attr] = if Pointer.controls.focus_on_press then
+    [on("capture-pointerdown", Navigate(SurfacePress))] else [];
+  let diagram : [Attr] = [on("click", Navigate(Click)), on("keydown", Navigate(KeyDown)),
+    on("pointerover", Navigate(PointerOver)), on("pointerleave", Navigate(PointerLeave))];
+  let canvas : [Attr] = [on("sample", Gesture(Press)), on("pointermove", Gesture(MovePointer)),
+    on("pointerup", Gesture(Release)), on("pointercancel", Gesture(Cancel)),
+    on("pointerleave", Gesture(Leave)), on("mousedown", Isolate),
+    on("wheel", Isolate), on("contextmenu", Isolate)];
+  let fullscreen = on("fullscreen", FullScreen);
   type Navigation = (kind = Trigger, id = String,
     key = String, repeated = Bool, modifiers = Pointer.Modifiers, device = String, inside = Bool);
   type Dispatch = (cancel = Bool, immediate = Bool, focus = Bool);
@@ -1455,12 +1635,32 @@ module Interaction = {
       | PointerOver => if e.device == "touch" then pure(pass) else run(preview(e.id))
       | PointerLeave => run(clear_preview(()))
     end;
-  type Event = + Navigate(Navigation) + Gesture(Pointer.Input) + Pick(Pointer.Ray);
-  let handle = fun event : Event -> case event
-    | Navigate(e) => navigate(e)
-    | Gesture(e) => run(gesture(e))
-    | Pick(ray) => run(bind(resolve(ray), preview))
-  end
+  type Event = (action = Route, value = String,
+    key = String, repeated = Bool, inside = Bool, contact = Pointer.Contact,
+    primary = Bool, button = Int, buttons = Int, device = String, samples = [Pointer.Ray],
+    modifiers = Pointer.Modifiers);
+  # Event is available only during the callback. An arrow we use stays
+    in the panel. Shortcuts the tree ignores still reach the editor. #
+  let handle = fun e : Event ->
+    let effect = fun method : String ->
+      bind(host("Event"), fun event -> (call(event, method, ()) : JS(()))) in
+    let stop = effect("stopPropagation") in
+    let apply = fun reply : Dispatch -> Three.sequence([
+      if reply.focus then effect("focus") else pure(()),
+      if reply.cancel then effect("preventDefault") else pure(()),
+      if reply.immediate then effect("stopImmediatePropagation") else
+        if reply.cancel then stop else pure(())]) in
+    case e.action
+      | Navigate(kind) => bind(navigate(kind = kind, id = e.value, key = e.key,
+          repeated = e.repeated, inside = e.inside, device = e.device, modifiers = e.modifiers), apply)
+      | Gesture(kind) =>
+        let update = gesture(kind = kind, contact = e.contact, rays = e.samples, primary = e.primary,
+          button = e.button, buttons = e.buttons, device = e.device, modifiers = e.modifiers) in
+        if kind == Press then Three.sequence([stop, update]) else update
+      | Isolate => stop
+      | FullScreen => effect("toggleFullscreen")
+    end;
+  let pick = fun ray : Pointer.Ray -> run(bind(resolve(ray), preview))
 } in
 module Sketch = {
   type Snapshot = (tree = [Fan(String)], find = String -> [Animation.Drawing]);
@@ -1500,8 +1700,16 @@ module Sketch = {
     tree = [], latest = [], marks = [], retiring = [], timeline = (enter = [], leave = [], animate = false), previous = [], elapsed = 0.));
   let read = fun _ : () -> Interaction.read@<Playback>(playback);
   let save = Interaction.write@<Playback>(playback);
-  type Request = (after = Network.DrawingPlan, reduced = Bool);
   type Clock = (now = Float, reduced = Bool);
+  type Request = (after = Network.DrawingPlan, clock = Clock);
+  type Start = (tree = [Fan(String)], enter = [Animation.Track], clock = Clock);
+  type Opening = (tree = [Fan(String)], enter = [Animation.Track], sample = Animation.Sample);
+  type Label = (textContent = String);
+  let text = fun target : JS(Obj(Label)) -> fun value : String ->
+    bind(target, fun label -> set(field(label, "textContent"), value));
+  let captions = fun plan : Network.DrawingPlan ->
+    bind(text(host("Outlet.Heading"))(plan.heading), fun _ ->
+      text(host("Outlet.Caption"))(plan.spec.caption));
   type Entry(a) = (id = String, value = a);
   # Render a complete inert SVG with stable sibling keys. A retiring icon
     keeps its geometry and loses its interactive attributes. #
@@ -1530,7 +1738,7 @@ module Sketch = {
     bind(host("Graphics"), fun h ->
     bind(call(h, "newIndex", ("motion", sample.updates)), fun _ ->
     bind(call(h, "indexFind", "motion"), fun lookup : (String -> [[Attr]]) ->
-    bind(host("Diagram"), fun viewport ->
+    bind(host("Outlet.Diagram"), fun viewport ->
       call(viewport, "render", picture(state)(sample.again)(lookup))))));
   let align = fun r : Request ->
     bind(read(()), fun old ->
@@ -1544,10 +1752,13 @@ module Sketch = {
         bind(call(h, "indexFind", "poses"), fun find : (String -> [Animation.Drawing]) ->
         bind(call(h, "indexFind", "icons"), fun lookup : (String -> [Network.Icon]) ->
           let scene = prepare(before = (tree = old.tree, find = find), after = r.after,
-            reduced = r.reduced, number = js_string, lookup = lookup) in
+            reduced = r.clock.reduced, number = js_string, lookup = lookup) in
           bind(save(tree = r.after.tree, latest = [], timeline = scene.timeline, previous = [], elapsed = 0.,
             marks = scene.marks, retiring = old.marks),
-            fun _ -> pure(scene))))))));
+            fun _ -> bind(captions(r.after), fun _ ->
+              pure(((tree = r.after.tree, enter = scene.enter, clock = r.clock) : Start))))))))));
+  let moving = fun _ : () -> bind(read(()), fun state ->
+    pure(state.timeline.animate && state.elapsed <. Animation.duration_ms));
   let animate = fun clock : Clock ->
     bind(read(()), fun current ->
       # A slow layout can occupy an entire transition. Give the next frame
@@ -1562,7 +1773,9 @@ module Sketch = {
       bind(save(tree = current.tree, latest = sample.enter, timeline = current.timeline,
         marks = current.marks, retiring = if sample.again then current.retiring else [],
         previous = [clock.now], elapsed = elapsed), fun _ ->
-        bind(paint(current)(sample), fun _ -> pure(sample))))
+        bind(paint(current)(sample), fun _ ->
+          let more = if sample.again then Interaction.request_frame(()) else pure(()) in
+          bind(more, fun _ -> pure(sample)))))
 } in
 module Viewer = {
   type Size = (width = Float, height = Float);
@@ -1579,11 +1792,7 @@ module Viewer = {
     minDistance = Float, maxDistance = Float, autoRotateSpeed = Float, autoRotate = Bool);
   let projection : JS(Obj(Projection)) = host("Camera");
   let controls : JS(Obj(OrbitSettings)) = host("Orbit");
-  # Execute the steps in order. An empty list changes nothing. #
-  let sequence : [JS(())] -> JS(()) = fun actions -> case actions
-    | [] => pure(())
-    | step :: rest => bind(step, fun _ -> sequence(rest))
-  end;
+  let sequence = Three.sequence;
   let resize = fun size : Size ->
     let view = lens(size) in let studio = Lighting.studio in
     bind(projection, fun camera -> sequence([
@@ -1600,20 +1809,46 @@ module Viewer = {
       set(field(orbit, "zoomSpeed"), c.zoom),
       set(field(orbit, "panSpeed"), c.pan),
       set(field(orbit, "minDistance"), studio.closest),
-      set(field(orbit, "maxDistance"), studio.farthest)
+      set(field(orbit, "maxDistance"), studio.farthest),
+      Three.build(studio)
     ]));
-  type Clock = (elapsed_ms = Float, spinning = Bool);
-  type Tick = (seconds = Float, again = Bool, pointer = [Pointer.Contact]);
-  let tick = fun c : Clock ->
-    float_min(0.5, c.elapsed_ms /. 1000.);
-  let frame = fun c : Clock ->
-    bind(Interaction.pointer(()), fun pointer ->
-      pure(((seconds = tick(c), again = c.spinning, pointer = pointer) : Tick)));
   # A surface receives a typed snapshot of its controls. Redraw only the layers that changed. #
   type Snapshot = (rpm = Int, home = Int, focus = String, up = Int, down = Int, trace = Bool);
   type Orbit = (enabled = Bool, speed = Int);
   type CameraChange = (before = [Tree.CameraPose], after = Tree.CameraPose);
   let previous : Interaction.Slot([Snapshot]) = (name = "snapshot", initial = []);
+  # A visible canvas and its SVG share one clock. Check the dimensions
+    before moving the camera. Stop requesting frames while both views rest. #
+  type Refresh = (snapshot = Snapshot, now = Float, reduced = Bool);
+  type Clock = (now = Float, elapsed_ms = Float, width = Float, height = Float, reduced = Bool);
+  type Tick = (seconds = Float, resize = Bool, pointer = [Pointer.Contact], samples = [Animation.Sample]);
+  type Step = (tick = Tick, clock = Sketch.Clock);
+  let viewport : Interaction.Slot([Size]) = (name = "viewport", initial = []);
+  let tick = fun elapsed_ms : Float -> float_min(0.5, elapsed_ms /. 1000.);
+  # Draw once per clock tick. Resize only when the canvas bounds change.
+    Sample hover after updating the camera so the ray matches this frame. #
+  let present = fun t : Tick ->
+    bind(host("Viewport"), fun screen ->
+      let resize = if t.resize then call(screen, "fit", ()) else pure(()) in
+      let sample = case t.pointer
+        | [] => pure(())
+        | contact :: _ => call(screen, "sample", (contact.pointer, contact.x, contact.y))
+      end in
+      sequence([resize, call(screen, "advance", t.seconds), sample, call(screen, "render", ())]));
+  let frame = fun c : Clock ->
+    let size : Size = (width = c.width, height = c.height) in
+    bind(Interaction.read@<[Size]>(viewport), fun old ->
+      let changed = case old | [] => true | last :: _ => last != size end in
+      let adjust = if changed then bind(resize(size), fun _ ->
+        Interaction.write@<[Size]>(viewport)([size])) else pure(()) in
+      bind(adjust, fun _ ->
+      bind(Interaction.read@<[Snapshot]>(previous), fun snapshots ->
+        let spinning = case snapshots | [] => false | m :: _ => m.rpm > 0 end in
+        let more = if spinning then Interaction.request_frame(()) else pure(()) in
+        bind(more, fun _ ->
+        bind(Interaction.pointer(()), fun pointer ->
+          pure(((seconds = tick(c.elapsed_ms), resize = changed,
+            pointer = pointer, samples = []) : Tick)))))));
   # These effects belong to the current mounted surface. #
   let reset = bind(controls, fun orbit -> call(orbit, "reset", ()));
   let spin = fun speed : Orbit -> bind(controls, fun orbit -> sequence([
@@ -1647,8 +1882,7 @@ module Viewer = {
       let speed = changed(fun last -> last.rpm != m.rpm) in
       let reset_view = if home then reset else pure(()) in
       let orbit = if speed then spin(enabled = m.rpm > 0, speed = m.rpm) else pure(()) in
-      let path = if trace then bind(host("Graphics"), fun h ->
-        call(h, "visibility", ((Trail : HighlightRole), m.trace))) else pure(()) in
+      let path = if trace then Highlight.visible(Trail)(m.trace) else pure(()) in
       let diagram = if redraw then bind(Interaction.graph(()), fun lookup : Network.Lookup ->
         let id = lookup(m.focus).id in
         let paint = if selection then
@@ -1661,38 +1895,63 @@ module Viewer = {
       bind(reset_view, fun _ -> bind(orbit, fun _ -> bind(path, fun _ ->
         bind(Interaction.write@<[Snapshot]>(previous)([m]), fun _ -> diagram)))))
 } in
-test Viewer.tick(elapsed_ms = 5000., spinning = true) == 0.5 end;
+test Viewer.tick(5000.) == 0.5 end;
 
 # The graphics host calls this function on mount and on each interaction. #
 module Graphics = {
-  type AppearancePlan = (studio = Lighting.Studio, subscriptions = Interaction.Subscriptions);
+  # Continue one stroke at a time. Only the home pose crosses a live edit.
+    The graph and upload buffers belong to this installation alone. #
+  type Job = (work = Tree.Work, camera = Viewer.CameraChange);
   type SurfaceEvent =
-    + Resize(Viewer.Size) + Tick(Viewer.Clock) + Sync(Viewer.Snapshot) + Fullscreen(Bool)
-    + Input(Interaction.Event) + Build + Tessellate(Geometry.Work) + Appearance
-    + Camera(Viewer.CameraChange) + Align(Sketch.Request) + Animate(Sketch.Clock);
+    + Viewport(Pointer.Viewport)
+    + Tick(Viewer.Clock) + Sync(Viewer.Refresh)
+    + Input(Interaction.Event) + Sample(Pointer.Ray)
+    + Build([Tree.CameraPose]) + Tessellate(Job) + Appearance(Viewer.CameraChange)
+    + Camera(Viewer.CameraChange) + Align(Sketch.Request) + Animate(Sketch.Start)
+    + Paint(Viewer.Step);
   type SurfaceReply =
-    + Done + Expand(Bool) + Timing(Viewer.Tick) + Maps([Network.DrawingPlan]) + Handled(Interaction.Dispatch)
-    + Drawing(Tree.Scene) + Mesh(MeshReply) + Palette(AppearancePlan)
-    + Tracks(Sketch.Sequence) + Poses(Animation.Sample);
+    + Aimed(Pointer.Aim)
+    + Done + Timing(Viewer.Tick) + Continue(SurfaceEvent) + Handled(Interaction.Dispatch)
+    + Loaded([Tree.CameraPose])
+    + Poses(Sketch.Opening);
   let respond = fun event : SurfaceEvent ->
     let reply = fun answer : SurfaceReply -> (pure(answer) : JS(SurfaceReply)) in
     case event
-      | Resize(s) => bind(Viewer.resize(s), fun _ -> reply(Done))
-      | Tick(c) => bind(Viewer.frame(c), fun t -> reply(Timing(t)))
-      # Escape can exit fullscreen without a click. Ask the browser for the current state. #
-      | Fullscreen(active) => reply(Expand(active == false))
-      | Sync(snapshot) => bind(Viewer.update(snapshot), fun plans -> reply(Maps(plans)))
-      | Input(e) => bind(Interaction.handle(e), fun used -> reply(Handled(used)))
-      # Build starts the graph. Each subsequent request advances one stroke. #
-      | Build => bind(Geometry.start(()), fun scene -> reply(Drawing(scene)))
-      | Tessellate(work) => bind(Geometry.advance(work), fun mesh -> reply(Mesh(mesh)))
-      | Camera(change) => bind(Viewer.camera(change), fun _ -> reply(Done))
-      | Appearance =>
-        let studio = Lighting.studio in
-        bind(Viewer.configure(studio), fun _ ->
-          reply(Palette(studio = studio, subscriptions = Interaction.subscriptions)))
-      | Align(change) => bind(Sketch.align(change), fun scene -> reply(Tracks(scene)))
-      | Animate(f) => bind(Sketch.animate(f), fun sample -> reply(Poses(sample)))
+      # The two panels share a clock. A paused diagram skips SVG layout and paint. #
+      | Tick(c) => bind(Viewer.frame(c), fun t ->
+        bind(Viewer.present(t), fun _ -> bind(Sketch.moving(()), fun moving ->
+          if moving then reply(Continue(Paint(tick = t, clock = (now = c.now, reduced = c.reduced))))
+          else reply(Timing(t)))))
+      | Paint(step) => bind(Sketch.animate(step.clock), fun sample ->
+        let t = step.tick in
+        reply(Timing(seconds = t.seconds, resize = t.resize, pointer = t.pointer, samples = [sample])))
+      # Rebuild the diagram only for a changed focus or extent. Each Continue
+        starts a fresh graphics callback after committing the preceding phase. #
+      | Sync(s) => bind(Viewer.update(s.snapshot), fun plans -> case plans
+        | [] => reply(Done)
+        | plan :: _ => reply(Continue(Align(after = plan, clock = (now = s.now, reduced = s.reduced))))
+      end)
+      | Align(change) => bind(Sketch.align(change), fun start -> reply(Continue(Animate(start))))
+      | Animate(start) => bind(Sketch.animate(start.clock), fun sample ->
+        reply(Poses(tree = start.tree, enter = start.enter, sample = sample)))
+      | Viewport(view) => reply(Aimed(Pointer.aim(view)))
+      | Sample(ray) => bind(Interaction.pick(ray), fun used -> reply(Handled(used)))
+      | Input(e) => bind(Interaction.handle(e), fun _ -> reply(Done))
+      | Build(before) => bind(Geometry.start(()), fun scene ->
+        let d = scene.display in
+        let camera : Viewer.CameraChange = (before = before, after = scene.camera) in
+        bind(host("Display"), fun display ->
+          bind(call(display, "configure", (d.alpha, d.antialias, d.density)), fun _ ->
+            reply(Continue(Tessellate(work = scene.work, camera = camera))))))
+      | Tessellate(job) => bind(Geometry.advance(job.work), fun mesh -> case mesh.next
+        | [] => reply(Continue(Appearance(job.camera)))
+        | [work] => reply(Continue(Tessellate(work = work, camera = job.camera)))
+        | _ => bind(host("Graphics"), fun h ->
+          bind(call(h, "check", false), fun _ -> reply(Done)))
+      end)
+      | Appearance(camera) => bind(Viewer.configure(Lighting.studio), fun _ ->
+        reply(Continue(Camera(camera))))
+      | Camera(change) => bind(Viewer.camera(change), fun _ -> reply(Loaded([change.after])))
     end
 } in
 let ^tree = {
@@ -1711,12 +1970,13 @@ let ^tree = {
       let count = string_of_int(leaf_count) ++ " leaves · " ++ string_of_int(root_count) ++ " root tips" in
       let camera = "Click to select. Drag to orbit, scroll to zoom, right-drag to pan." in
       let keys = "Tree cursor. Up or down to move, add left or right to choose a side." in
-      [Node("canvas", [Title(camera), Create("aria-label", camera)], []),
+      [Node("canvas", Interaction.canvas @ [Title(camera), Create("aria-label", camera)], []),
        Span([Class("tree-caption")], [Text(count)]),
        Span([Class("tree-hint")], [Text("Click to pick · Drag to orbit")]),
-       Section([Create("tabindex", "0"), Create("aria-label", keys)], [
-         Header([], [Node("b", [], []), Span([], [])]),
-         Node("svg", [Create("viewBox", FocusMap.view_box), Create("aria-label", "Tree navigation")], []),
+       Section([Data("receive-focus", "true"), Create("tabindex", "0"), Create("aria-label", keys)], [
+         Header([], [Node("b", [Data("outlet", "Heading")], []), Span([Data("outlet", "Caption")], [])]),
+         Node("svg", [Data("outlet", "Diagram")] @ Interaction.diagram @
+           [Create("viewBox", FocusMap.view_box), Create("aria-label", "Tree navigation")], []),
          Footer([], [Text("↑ ↓ move one step · Add ← or → to choose a side")])
        ]),
        Aside([Create("hidden", "hidden")], [
@@ -1728,15 +1988,15 @@ let ^tree = {
     let snapshot : Viewer.Snapshot =
       (rpm = if m.moving then m.rpm else 0, home = m.home, focus = m.focus,
        up = m.up, down = m.down, trace = m.trace) in
-    Pure(Div([Class("tree-study"), Width("102ch"), Height("24lh")], [
-      Node("hazel-tree", [
-        Surface("Tree", Tree.protocol, snapshot, fun id : String -> Focus(id)),
+    Pure(Div(Interaction.panel @ [Class("tree-study"), Width("102ch"), Height("24lh")], [
+      Node("hazel-tree", Interaction.surface @ [
+        Surface("Three", Tree.protocol, snapshot, fun id : String -> Focus(id)),
         Data("surface", string_of_int(Tree.protocol)),
         Data("focus", m.focus),
         Data("rpm", string_of_int(snapshot.rpm))
       ], panels),
       Button([Class("tree-path"), OnClick(TogglePath)], [Text(if m.trace then "Hide path" else "Show path")]),
-      Button([Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),
+      Button([Interaction.fullscreen, Class("tree-fs"), Title("Toggle full screen"), OnClick(ToggleFullscreen)], [Text("FS")]),
       Div([Class("tree-controls")], [
         Button([OnClick(if m.moving then PauseOrbit else StartOrbit)], [Text(if m.moving then "Pause orbit" else "Start orbit")]),
         Button([OnClick(Slower), Disabled(m.rpm <= Limits.rpm.low)], [Text("Slower")]),

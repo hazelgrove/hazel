@@ -631,6 +631,18 @@ ninja-keys {
     --tree-purple: #f4acff;
   }
 }
+.sample-progress {
+  position: fixed;
+  bottom: 2rem;
+  left: 1rem;
+  z-index: 5000;
+  padding: .75rem 1rem;
+  background: Canvas;
+  color: CanvasText;
+  border: 1px solid;
+  border-radius: 8px;
+  font: 16px system-ui;
+}
 .tree-study {
   position: relative;
   width: min(100%, 936px);
@@ -655,6 +667,26 @@ ninja-keys {
   background: radial-gradient(ellipse at 48% 42%, var(--tree-paper) 14%, var(--tree-sky));
 }
 .tree-study hazel-tree:not([data-ready]) > :not(aside) { visibility: hidden; }
+/* Pre-surface bookmarks have no driver and cannot signal a failed mount. */
+hazel-tree:not([data-surface]) {
+  display: block;
+  position: relative;
+  min-height: 5rem;
+}
+hazel-tree:not([data-surface]) > * { display: none; }
+hazel-tree:not([data-ready], [data-surface-error])::before {
+  content: "Loading the 3D view…";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--tree-muted);
+  font: 14px system-ui;
+}
+hazel-tree:not([data-surface], [data-ready], [data-surface-error])::before {
+  content: "This slide needs an older viewer. Open part9b.html for the current Tree slide.";
+  padding: 16px;
+}
 .tree-study hazel-tree > aside { position: absolute; top: 45%; left: 16px; color: var(--tree-muted); }
 .tree-study hazel-tree > canvas { width: 50%; height: 100%; display: block; cursor: grab; }
 .tree-study .tree-caption, .tree-study .tree-hint {

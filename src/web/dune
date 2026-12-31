@@ -10,6 +10,15 @@
 
 (copy_files ../../hazel-programs/config/*.hz)
 
+; A sample link can only load a .hz file shipped alongside the editor.
+
+(rule
+ (targets scratch-samples.txt)
+ (deps
+  (glob_files www/*.hz))
+ (action
+  (write-file %{targets} "%{deps}")))
+
 (library
  (name workerServer)
  (flags
@@ -82,6 +91,7 @@
    bonsai.ppx_bonsai))
  (preprocessor_deps
   (glob_files_rec *.hz)
+  (file scratch-samples.txt)
   (file www/style/theme-generated.css)))
 
 (executable

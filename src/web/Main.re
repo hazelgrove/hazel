@@ -414,6 +414,10 @@ let start = default_model => {
 };
 
 CoverageExport.install();
+Haz3lcore.ThreeLoader.install(
+  ~on_mount=ScratchSample.dismiss,
+  Haz3lcore.ThreeSurface.mount,
+);
 
 /* Booted through JsUtil.when_browser_ready (below), so only once the
    browser check in index.html allows it. */
@@ -456,4 +460,4 @@ let boot = (): unit =>
     });
   };
 
-JsUtil.when_browser_ready(boot);
+JsUtil.when_browser_ready(() => ScratchSample.load_then(boot));

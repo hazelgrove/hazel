@@ -1,18 +1,23 @@
 # Part 9-B · 2D/3D livelits
 
-See [Moving a JavaScript livelit into Hazel](js-to-hazel.md) for the porting guide.
+[Open the current Tree preview](https://build.hazel.org/livelits-part9-b-hazel/part9b.html)
+or [open Tree in local Scratch](http://127.0.0.1:8920/?sample=tree&name=Tree&scene=tree)
+with the [preview server](#switching-experiments) running in a WebGL 2
+browser. The specimen starts with 137 leaves and 822 root tips. The ring
+marks the ground plane. Rotate the tree to inspect the roots from below.
 
-Open [the conversion branch locally](http://127.0.0.1:8920/part9b.html)
-in a WebGL 2 browser. Click **FS** to enter or exit full screen. Escape also exits. Drag to orbit, right-drag to pan and scroll to zoom.
-The 3D backdrop, diagram and controls follow the dark mode and high contrast
-settings on Hazel’s Colors slide. The two settings can be used together.
-Pause orbit keeps manual controls active. Slower and Faster select 1–8 rpm,
-including while paused. Reset camera restores the starting view.
+Click **FS** to enter or exit full screen. Escape also exits. Drag to orbit,
+right-drag to pan and scroll to zoom. **Pause orbit** keeps manual controls
+active. **Slower** and **Faster** select 1–8 rpm, including while paused.
+**Reset camera** restores the starting view. Try dark mode and high contrast
+on Hazel’s Colors slide. Both panels and the controls follow those settings.
 
-Bookmark the launcher above. Reloading a Scratch tab reuses the Hazel
-source embedded in its URL. After a renderer update an older slide may
-show **Incompatible Tree slide**. Use the link in the panel to load the
-current source in a new tab and keep the previous tab for your edits.
+Bookmark the sample link to reopen the branch’s current source.
+`part9b.html` redirects to the same sample. Keep your edited Scratch tab
+open when you load the sample in a new tab.
+
+See [Moving a JavaScript livelit into Hazel](js-to-hazel.md) for the
+conversion guide and examples of the same behavior before and after the port.
 
 ## Navigating the tree
 
@@ -37,11 +42,19 @@ The result below the slide reads the current state with `foreign_query`.
 The record inside the source `ForeignRef` supplies only the initial values.
 Changing RPM, cursor or path visibility updates the result without editing that record.
 
-Click in the tree panel to use the arrow keys. Up and Down each move
-one step, alternating nodes and branches. Add Left or Right to take
-the outermost neighbor on that side. Either key can go down first.
-Use the mouse to choose any intermediate branch in a wide fan.
-Click back in the editor to resume normal cursor movement.
+Click inside the tree to give it keyboard focus. A step alternates
+between node and branch. Press either key first for a diagonal move.
+
+| Direction | Middle neighbor | Leftmost | Rightmost |
+| --- | --- | --- | --- |
+| Up | ↑ | ↑ + ← | ↑ + → |
+| Down | ↓ | ↓ + ← | ↓ + → |
+
+A single vertical arrow moves on release, giving you time to add the
+horizontal arrow. A held vertical key can repeat. A missing neighbor
+leaves the cursor in place. Click to choose an intermediate branch in
+a wide fan. Space or Enter activates a focused symbol. Click back in
+the editor to resume normal cursor movement.
 
 The Up and Down controls independently show one to four branch levels, initially two.
 With a branch selected, count from its two endpoints. Moving toward the
@@ -78,18 +91,17 @@ dune build src
 npx vite --host 127.0.0.1 --port 8920 --strictPort
 ```
 
-Open http://127.0.0.1:8920/part9b.html. Reload that launcher to pick up
-edits to `src/web/www/tree.hz`. Rebuild `dune build src` after changing
-the renderer. Run `node --test src/web/three/*.test.mjs` to check geometry and callback installation.
+[Open the Tree sample](http://127.0.0.1:8920/?sample=tree&name=Tree&scene=tree).
+The sample loader fetches [tree.hz](../src/web/www/tree.hz). Reopen the
+sample URL after editing that file on disk. For a live experiment, edit
+the Hazel text in Scratch. Changes to the compiled editor or its trusted
+bindings require another `dune build src`.
 
-The launcher passes the source to Scratch in the URL fragment so a large slide stays out of the HTTP request. The Hazel
-model is a single `ForeignRef`. Its store entry holds the orbit switch,
-speed, reset and fullscreen counters, cursor ID, path visibility and two depth limits. A control changes
-the entry and returns the same ref. The projector refreshes locally,
-leaving the source and its undo history alone. The view emits a `hazel-tree` element.
-Only mounting this element imports the bundled Three.js renderer. Camera
-position belongs to the mounted view and is local to that browser session.
-The dimensions on the outer Div use the same block sizing as the games.
+The model is a single `ForeignRef`. Its store entry holds the orbit
+switch, speed, reset and fullscreen counters, cursor ID, path visibility
+and two depth limits. A control changes the entry and returns the same
+ref, keeping the source and undo history intact. The live camera belongs
+to the mounted view.
 
 With Playwright and Chromium installed, run `node scripts/tree-smoke.cjs http://127.0.0.1:8920/`
 against the local server, or pass a deployed branch URL with a trailing slash.
@@ -111,21 +123,31 @@ within the host limit of 512 vertices.
 
 ## Following the code in Scratch
 
-Start at `Graphics.respond`. Its `Build` case runs `Geometry.start`,
-which calls `Tree.build` and seeds two indexes with the trunk base.
-Follow `whorl` and `fork` to see how the tip budget becomes a list of
-strokes. Each stroke names its parent, branch and final node. Only the
-first of twelve groups is created at startup. When a group runs out,
-`Geometry.advance` builds the next, keeping each callback short.
+Start at the `Build` case in `Graphics.respond`. Follow one branch from
+the generator to the screen.
 
-Each `Tessellate` event asks `Geometry.advance` for one stroke. It
-looks up the parent and calls `Geometry.mesh`. `Paths` computes the
-centerline, `Bark` sweeps rings along it and `Leaves` builds the blade.
-`Pigment.brush` colors each vertex. `Triangles.place` gives each face a
-picking ID and a position in the shared buffer. The graph index gains a
-branch and a joint. The nodes index gains just the joint. The browser
-uploads the mesh to Three.js. A change to the initial pose moves the
-camera. Other geometry edits preserve the camera.
+1. `Geometry.start` calls `Tree.build` and seeds two indexes with the
+   trunk base. `Tree.whorl` and `Tree.fork` divide a tip budget into
+   strokes. Each stroke names its parent, branch and final node.
+2. `Build` configures the display through the JS monad and returns
+   `Continue(Tessellate(…))`. Each `Tessellate` event asks
+   `Geometry.advance` for one stroke. When a group runs out, it grows the
+   next of twelve groups. The callback carries the remaining work forward.
+3. `Geometry.mesh` draws the stroke. `Paths` computes its centerline,
+   `Bark` sweeps rings along it and `Leaves` builds the blade.
+   `Pigment.brush` colors each vertex. `Triangles.place` assigns each face
+   its picking ID. The graph index gains a branch and a joint. The nodes
+   index gains just the joint.
+4. `Geometry.layout` names the position, color, triangle index and owner
+   fields in buffer order. `Geometry.upload` appends each part. A face
+   may refer only to vertices of its own part. The trusted binding checks
+   the column types, lengths and indices.
+5. The last stroke continues to `Appearance`. Follow `Viewer.configure`
+   to `Three.build`. `Three.body` finishes the upload and attaches the
+   columns to a buffer geometry. `Three.boundary` adds the ring and
+   `Three.light` places the lights. `Camera` compares the new home pose
+   with the previous one. Changing that pose moves the camera. Other
+   geometry edits preserve the current viewpoint.
 
 To change the control ranges, edit `Limits.rpm` or `Limits.levels`.
 The browser reads the values the slide supplies. If an edit narrows a
@@ -150,17 +172,18 @@ symbols and wires, including moves that interrupt a previous animation.
 saves each frame's poses. `Sketch.align` uses those positions as the start
 of the next move.
 
-To change what each input does, find `Interaction.subscriptions`. Set
-`pointerover` in the diagram to `IgnoreEvent` and try hovering in each
-panel. Only 3D hover should preview the path. Restore
-`Listen(PointerOver)` to bring diagram hover back. `Pointer.listeners`
-maps the separate 3D gestures.
+Try removing the `pointerover` listener in `Interaction.diagram`. Hover
+over each panel. The 3D view still previews a path. Restore the listener
+to bring diagram hover back. `Interaction.canvas` maps the 3D gestures.
 
-Follow a keyboard move from `Interaction.navigate` to `Keys.press` and
-`Network.jump`. The first decides when to consume a key. The second
-combines arrows into chords. The third chooses the neighboring ID.
+For a keyboard move, follow `Interaction.navigate` through
+`Interaction.arrow` to `Network.jump`. It asks `Keys.press` for direction
+and bias, then `Keys.choose` for the index among the ordered neighbors.
+Try the [arrow exercise](js-to-hazel.md#arrow-chords).
 
-For a 3D click, `Pointer.update` distinguishes a click from a drag.
+For a 3D click, `Pointer.aim` converts the press to canvas pixels and
+normalized device coordinates. The Three.js raycaster finds the surface
+under the pointer. `Pointer.update` distinguishes a click from a drag.
 `Interaction.resolve` routes a surface hit to `Pointer.hit`. For a
 branch, `Pointer.project` converts its endpoints to pixels so the click
 can select a nearby joint. A miss takes the slower path through
@@ -172,15 +195,26 @@ the preview independently. Try changing the three brushes in
 `Lighting.studio`. `Lighting.overlay` controls whether other geometry
 can hide a marker. The examples marked `test` exercise these choices in Hazel.
 
-The `Surface` attribute in `^tree.view` connects the named browser driver to
-`^tree.surface`, the compiled `Graphics.respond` function. Hazel sends a
-`Viewer.Snapshot` directly to the driver. A pick returns a string through
-the attribute's `Focus` handler. An edit replaces the compiled function.
-A speed
-change updates the existing element without regenerating the tree.
-Temporary state such as a held arrow, pointer contact or active zoom
-lives in a typed slot on that surface. `Viewer.update` compares control
-snapshots to decide which layers need work.
+### Following a live update
+
+The `Surface` attribute in `^tree.view` connects the Three driver
+(protocol 1) to `^tree.surface`, the compiled `Graphics.respond` function.
+Hazel sends a `Viewer.Snapshot` when controls change. A pick sends an ID
+back through `Focus`. Editing the definition installs a fresh callback.
+
+Try **Faster**, then select a different branch. Both changes enter
+`Sync`. `Viewer.update` compares the old and new snapshots. A speed
+change calls `Viewer.spin` and skips diagram planning. A new selection
+updates the highlighted layers and continues to `Align` and `Animate`.
+Both panels share one clock. During motion, `Tick` continues to `Paint`
+for the diagram. Held arrows, pointer contacts and intermediate poses
+stay local to the installed callback.
+
+At the bottom, compare `specimen` and `current`. The example names its
+reference `part9b-tree`. Copies with that name share state in the same
+store. A newly inserted instance uses `foreign_new`. Its update runs
+`step` through `foreign_modify`, the view reads with `foreign_get`, and
+`Live.read` uses `foreign_query` to keep the final value current.
 
 ### Editing the camera
 
@@ -192,34 +226,50 @@ home pose. `Viewer.spin` sets the automatic orbit speed. Try changing
 `rotate = 1.` in `Pointer.controls` to `0.5` to slow manual dragging
 while keeping the same RPM.
 
-## What still lives in JavaScript
+## Where Hazel meets the browser
 
-The browser supplies the objects behind the
-[device bindings](js-to-hazel.md#which-operations-can-the-js-monad-run).
-A handle lasts for one callback. The JIT checks each requested write
-and method call against the mounted viewer’s permissions. The browser
-receives the ordered batch after the callback succeeds.
+The editable Tree program lives in [tree.hz](../src/web/www/tree.hz).
+It uses the JS monad to request operations on objects supplied by the
+mounted surface. The same trusted bindings are available to other Hazel
+slides using this driver. There is no separate Tree JavaScript program.
 
-- `part9b.js` loads the Tree driver on demand. The editor's `HazelSurface`
-  hook checks that the requesting element still owns the surface when
-  the import completes. The driver requires a trusted click for fullscreen.
-- `plant.mjs` validates indexed buffers and uploads them to Three.js.
-- `tree.js` owns the renderer, device bindings, materials and shared
-  frame loop for both panels.
-- `pick.mjs` attaches the listeners requested by Hazel to supported
-  targets. It scopes keyboard events to this panel, applies focus and
-  cancellation decisions, and supplies ray intersections and the camera matrix.
-- `Sketch.picture` constructs an HTML value for each frame. The editor’s
-  `HazelSvg` module applies the virtual DOM patch to an empty viewport.
-  Only inert SVG tags and attributes are accepted.
+| Module | Responsibility |
+| --- | --- |
+| `ThreeLoader.re` | Load Three.js for a mounted surface. |
+| `ThreeSurface.re` | Own the renderer, camera, orbit controls and scene lifetime. |
+| `ThreeBindings.re` | Grant specific constructors, fields and methods and validate their inputs. |
+| `ThreeRay.re` | Intersect the scene and supply projection data. |
+| `HazelSurface.re`, `HazelFrames.re`, `HazelEvents.re` | Manage callback ownership, visible animation frames and scoped input. |
+| `HazelSvg.re` | Apply a keyed virtual DOM patch for the inert SVG produced by `Sketch.picture`. |
 
-New instances allocate with `foreign_new`. The sample explicitly names
-its ref `part9b-tree`. Copies using that same ID share the controls in
-the same store. `foreign_modify` applies the pure `step` function. The
-view binds `foreign_get` before drawing. These are the foreign-data
-commands of the livelit API. The installed callback also runs JS monad operations
-within the scope of its mounted surface. To check which code compiled, inspect `globalThis.hazelJit` in
-the browser console. The smoke test checks both compiled views and updates.
+Each [device handle](js-to-hazel.md#which-operations-can-the-js-monad-run)
+lasts one callback. The JIT validates a phase before delivering its queued
+effects. A continuation reacquires its handles in the next phase.
+
+### What counts as editable
+
+Run `node scripts/tree-source.mjs` at the repository root. It compares
+nonblank, noncomment lines in `tree.hz` with demo JavaScript in the
+launcher and browser and renderer adapters. A 100% result means there
+is no JavaScript left in that demo count. Read the separate totals for
+the native Three bindings and static JS re-exports too. The editor,
+JIT, shared browser drivers, CSS and Three.js itself still run outside
+the slide. Inspect any new driver for Tree decisions before relying on
+the number.
+
+### Checking a shared link
+
+Open `part9b.html` in a fresh Firefox window with default settings.
+The short link selects the bundled sample with `?sample=tree`. A long
+`#source=` link with `share=` carries a snapshot and can reopen code
+written for an earlier driver. Keep that tab for any edits and open
+the short link separately to test the current deployment.
+
+Check the first load with a cold cache. Wait for both the 3D canvas
+and the labeled SVG diagram, then click **Faster** and verify the live
+result. Reload once. Also test with WebGL 2 unavailable. The page
+should explain the missing capability and offer a recovery link.
+An HTTP success or a visible editor alone cannot verify either panel.
 
 ## Refreshing the PR screenshots
 

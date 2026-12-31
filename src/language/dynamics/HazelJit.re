@@ -116,30 +116,73 @@ function fromHost(data) {
 function surfaceEffect(method, args) {
   if (method === "select" && typeof args === "string") return {method, id:args};
   if (method === "requestDraw" && Array.isArray(args) && !args.length) return {method};
-  if (method === "visibility" && Array.isArray(args) && args.length === 2 && typeof args[1] === "boolean")
-    return {method, role:args[0], visible:args[1]};
-  if (method === "paint" && Array.isArray(args) && args.length === 2)
-    return {method, overlay:args[0], markers:args[1]};
   invalid("unsupported graphics operation");
 }
 /* A surface keeps its own local values across calls. An invocation can
    read its own writes. Undo individual entries on failure instead of
    cloning a potentially large index for every pointer or frame event. */
 const snapshots = new WeakMap();
+// A trusted table fixes each output width, storage and predicate or reference.
+// The program chooses source labels and component order, never a field on
+// a native object. References are relative to this append's row range.
+const streams = new WeakMap();
+function writeRows(schema, data, args, undo) {
+  if (!Array.isArray(args) || args.length !== schema.length + 1) invalid("wrong table count");
+  const layout = args[0];
+  const spans = [];
+  schema.forEach(({limit, batch=limit, min=1, relative, columns},i) => {
+    const offset = data.sizes[i];
+    const room = relative ? spans[relative.table].count * relative.factor : limit;
+    const cap = Math.min(batch, limit-offset, room);
+    const fields = Object.entries(columns).map(([name,{width,accept,ref}]) => {
+      const source = layout?.[name];
+      const keys = width === 1 ? [source] : source;
+      if (!Array.isArray(keys) || keys.length !== width) invalid("wrong bulk column width");
+      const labels = [];
+      for (let n = 0; n < width; n++) {
+        const label = keys[n];
+        if (typeof label !== "string" || !label.length || label.length > 128) invalid("invalid bulk label");
+        labels.push(key(label));
+      }
+      const dst = data.values[name] ??= [];
+      const before = dst.length;
+      undo.push(() => { dst.length = before; });
+      return {dst,keys:labels,accept,span:spans[ref]};
+    });
+    let count = 0;
+    for (let p = args[i+1]; p !== null; p = p.t) {
+      if (!p?.h || ++count > cap) invalid("invalid bulk row count");
+      if (--R.fuel < 0 || (!(count % 1024) && performance.now() > R.deadline)) R.out();
+      for (const {dst,keys,accept,span} of fields) for (const key of keys) {
+        const v = Object.hasOwn(p.h,key) ? p.h[key] : undefined;
+        if (span ? !(Number.isInteger(v) && v >= span.first && v < span.end)
+            : typeof accept === "number" ? !Number.isFinite(v) || Math.abs(v) > accept
+            : accept?.textLimit ? typeof v !== "string" || !v.length || v.length > accept.textLimit
+            : !accept(v))
+          invalid("invalid bulk field");
+        dst.push(v);
+      }
+    }
+    if (count < min) invalid("missing bulk rows");
+    spans.push({first:offset, end:offset+count, count});
+    undo.push(() => { data.sizes[i] = offset; });
+    data.sizes[i] += count;
+  });
+}
 function transaction(slots, indexes, effects, bindings) {
   /* A host lends only named methods and writable fields. A handle contains
      no object or property access and expires when its callback returns. */
   const resources = new WeakMap(), edits = new Map();
   const own = (o, k) => typeof k === "string" && o && Object.hasOwn(o, k) ? o[k] : undefined;
-  const host = k => {
-    const resource = own(bindings, k);
+  const lend = resource => {
     if (!resource) invalid("unknown graphics host");
     const handle = Object.freeze(Object.create(null));
     resources.set(handle, resource);
     return handle;
   };
+  const host = k => lend(own(bindings, k));
   const stage = action => {
-    if (effects.length >= 256) invalid("graphics effect capacity exceeded");
+    if (effects.length >= (bindings?.effectLimit === 2048 ? 2048 : 256)) invalid("graphics effect capacity exceeded");
     effects.push(action);
     return [];
   };
@@ -147,24 +190,94 @@ function transaction(slots, indexes, effects, bindings) {
     for (const [resource, changes] of edits)
       if (resource.valid && !resource.valid(changes)) invalid("invalid host settings");
   };
-  const set = (cell, value) => {
+  // A validator accepts data. A kind accepts a capability issued in
+  // this transaction. Resolve the latter only after its construction.
+  const check = (rule, value) => {
+    if (typeof rule === "string") {
+      const grant = resources.get(value);
+      if (grant?.kind === rule) return () => grant.target;
+    } else if (typeof rule === "function" && rule(value)) return () => value;
+    invalid("unsupported graphics argument");
+  };
+  const argsFor = (rules, args) => {
+    const vs = Array.isArray(args) ? args : [args];
+    if (!rules || rules.length !== vs.length) invalid("unsupported graphics operation");
+    const inputs = rules.map((rule,i) => check(rule,vs[i]));
+    return () => inputs.map(resolve => resolve());
+  };
+  const counts = new Map();
+  const charge = (grant,limit,label) => {
+    if (limit === undefined) return;
+    const n = (counts.get(grant) ?? 0) + 1;
+    if (n > limit) invalid(label + " capacity exceeded");
+    counts.set(grant,n);
+  };
+  const construct = (handle, args) => {
+    const spec = resources.get(handle)?.factory;
+    if (!spec) invalid("unsupported graphics constructor");
+    charge(spec,spec.limit,"graphics constructor");
+    const values = argsFor(spec.args,args);
+    const instance = {...spec.grant};
+    stage(() => { instance.target = Reflect.construct(spec.ctor, values()); });
+    return lend(instance);
+  };
+  const access = cell => {
     if (!cells.has(cell)) invalid("unsupported host cell");
     const [handle,k] = cells.get(cell);
     const resource = resources.get(handle);
-    const check = own(resource?.fields, k);
-    if (!check || !check(value)) invalid("invalid host field");
+    if (!resource) invalid("unsupported host field");
+    return [resource,k];
+  };
+  const get = cell => {
+    const [resource,k] = access(cell);
+    const grant = own(resource.reads,k);
+    if (!grant) invalid("unsupported host field");
+    // Only grant a named subobject, never the native value or its prototype.
+    return lend({...grant, get target() { return resource.target[k]; }});
+  };
+  const set = (cell, value) => {
+    const [resource,k] = access(cell);
+    const resolve = check(own(resource.fields,k),value);
     if (!edits.has(resource)) edits.set(resource, Object.create(null));
     edits.get(resource)[k] = value;
-    return stage(() => { resource.target[k] = value; });
+    return stage(() => { resource.target[k] = resolve(); });
+  };
+  // A single-use pack is local. Only an explicit stream grant permits
+  // accumulation across callbacks. Seal once to publish opaque columns.
+  const bulk = (grant, op, args) => {
+    const {schema,stream,kind,limit} = grant;
+    const data = streams.get(grant) ?? {sizes:schema.map(()=>0), values:Object.create(null)};
+    if (data.sealed) invalid("closed bulk stream");
+    charge(grant,limit,"bulk operation");
+    if (stream && op === "finish") {
+      if (!data.sizes[0] || !Array.isArray(args) || args.length) invalid("incomplete bulk stream");
+      data.sealed = true;
+      undo.push(() => { data.sealed = false; });
+    } else {
+      if (op !== (stream ? "append" : "pack")) invalid("unknown bulk operation");
+      writeRows(schema, data, args, undo);
+      if (stream) {
+        streams.set(grant,data);
+        return [];
+      }
+    }
+    const target = Object.create(null), reads = Object.create(null);
+    for (const {columns} of schema) for (const [key,{kind,format}] of Object.entries(columns)) {
+      // Native allocation belongs to the same validated commit as the
+      // constructors that use it. No user callback can see a raw array.
+      stage(() => { target[key] = format ? new format(data.values[key]) : data.values[key]; });
+      reads[key] = {kind};
+    }
+    return lend({kind, target, reads});
   };
   const call = (handle,k,args) => {
     const resource = resources.get(handle);
-    const checks = own(resource?.methods, k);
-    const vs = Array.isArray(args) ? args : [args];
-    if (!checks || checks.length !== vs.length || !checks.every((check,i) => check(vs[i])))
-      invalid("unsupported graphics operation");
+    if (resource?.columns) return bulk(resource.columns,k,args);
+    const rules = own(resource?.methods,k);
+    const values = argsFor(rules,args);
+    charge(rules,own(resource.limits,k),"graphics method");
     validate();
-    return stage(() => resource.target[k](...vs));
+    return stage(() => resource.target[k](...values()));
   };
   const undo = [];
   let active = true;
@@ -234,7 +347,7 @@ function transaction(slots, indexes, effects, bindings) {
         return stage(surfaceEffect(method, args));
     }
   }
-  return {invoke, host, set, call, validate, close(commit) {
+  return {invoke, host, construct, get, set, call, validate, close(commit) {
     active = false;
     if (!commit) while (undo.length) undo.pop()();
     undo.length = 0;
@@ -252,6 +365,14 @@ function runJS(cmd, scope) {
         if (cmd.v === "Graphics") value = graphics;
         else if (scope) value = scope.host(cmd.v);
         else invalid("unknown graphics host");
+        break;
+      case "%Construct":
+        if (!scope) invalid("unsupported graphics constructor");
+        value = scope.construct(cmd.v[0],cmd.v[1]);
+        break;
+      case "%Get":
+        if (!scope) invalid("unsupported host cell");
+        value = scope.get(cmd.v);
         break;
       case "%Set":
         if (!scope) invalid("unsupported host cell");
@@ -279,23 +400,64 @@ const R = {
     if (typeof f !== "function" || typeof deliver !== "function" || typeof deliver.bindings !== "function")
       invalid("unavailable graphics surface");
     const slots = new Map(), indexes = new Map();
+    /* A driver may grant follow-ups by initial event. Freeze that budget
+       for the whole chain. Each phase owns one transaction and reacquires
+       its devices, so disposal or replacement stops the chain. */
     return input => {
-      const effects = [];
-      const devices = deliver.bindings();
-      if (devices === null) return;
-      const tx = transaction(slots, indexes, effects, devices);
-      let commit = false;
-      const {fuel, deadline, depth} = R;
-      try {
-        R.limit(50000000, 50);
-        const answer = runJS(f(fromHost(input)), tx);
-        tx.validate();
-        commit = true;
-        return answer;
-      } finally {
-        tx.close(commit);
-        Object.assign(R, {fuel, deadline, depth});
-        if (commit && effects.length) deliver(effects);
+      let remaining, deadline, retries, retrying = false;
+      for (let phase = 0; ;) {
+        const devices = deliver.bindings();
+        if (devices === null) return;
+        if (!phase && !retrying) {
+          const limits = devices?.continuations;
+          const tag = input?.c;
+          const count = limits === true ? 2 :
+            limits && typeof tag === "string" && Object.hasOwn(limits,tag) ? limits[tag] : 0;
+          remaining = Number.isSafeInteger(count) && count > 0 ? Math.min(count,6000) : 0;
+          deadline = performance.now() + 10000;
+          retries = remaining && typeof tag === "string" && devices?.retryEvent === tag ? 3 : 0;
+        } else if (performance.now() >= deadline) R.out();
+        const effects = [];
+        const tx = transaction(slots, indexes, effects, devices);
+        let commit = false, next;
+        const {fuel, deadline:outerDeadline, depth} = R;
+        try {
+          R.limit(50000000, 50);
+          R.deadline = Math.min(R.deadline, deadline);
+          // A continuation is already a compiled value, never host data.
+          let answer;
+          try {
+            answer = runJS(f(phase ? input : fromHost(input)), tx);
+          } catch (err) {
+            // A cold compilation or GC pause can exhaust the clock on a
+            // small phase. Only a replayable chain can retry uncommitted
+            // work. The finally block rolls back before the next attempt.
+            if (!retrying && retries && err?.$limit && R.fuel > 49900000 &&
+                performance.now() < deadline) {
+              retries--;
+              retrying = true;
+              continue;
+            }
+            throw err;
+          }
+          if ((phase || remaining) && !Array.isArray(answer) && answer?.c === "Continue") {
+            if (!remaining) invalid("surface continuation limit");
+            remaining--;
+            next = answer.v;
+            if (Array.isArray(next) || typeof next?.c !== "string") invalid("expected surface event");
+          }
+          tx.validate();
+          devices?.observePhase?.(input, answer);
+          commit = true;
+          if (!next) return answer;
+        } finally {
+          tx.close(commit);
+          Object.assign(R, {fuel, deadline:outerDeadline, depth});
+          if (commit && effects.length) deliver(effects);
+        }
+        input = next;
+        retrying = false;
+        phase++;
       }
     };
   },
@@ -377,6 +539,8 @@ const R = {
     bind: v => ({c: "%Bind", v}),
     host: v => ({c: "%Host", v}),
     call: v => ({c: "%Call", v}),
+    construct: v => ({c: "%Construct", v}),
+    get: v => ({c: "%Get", v}),
     field: ([receiver,k]) => {
       const cell = Object.freeze(Object.create(null));
       cells.set(cell, [receiver,k]);
@@ -519,6 +683,8 @@ return R;
     "bind",
     "host",
     "call",
+    "construct",
+    "get",
     "callback",
     "field",
     "set",

@@ -1,19 +1,5 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Part 9-B · Tree</title>
-<p>Opening Tree in Hazel Scratch…</p>
-<script type="module">
-  try {
-    const response = await fetch("./tree.hz", {cache:"no-store"});
-    if (!response.ok) throw Error(response.statusText);
-    const editor = new URL("./", location.href);
-    editor.searchParams.set("name", "Tree");
-    editor.searchParams.set("scene", "tree");
-    // The source stays in the browser, outside HTTP request headers.
-    editor.searchParams.set("share", "");
-    editor.hash = "source=" + encodeURIComponent(await response.text());
-    location.replace(editor);
-  } catch (error) {
-    document.querySelector("p").textContent = "Could not open tree.hz. " + error.message;
-  }
-</script>
+<meta http-equiv="refresh" content="0; url=./?sample=tree&amp;name=Tree&amp;scene=tree">
+<p><a href="./?sample=tree&amp;name=Tree&amp;scene=tree">Open Tree in Hazel Scratch</a></p>

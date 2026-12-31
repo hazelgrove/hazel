@@ -169,7 +169,7 @@ module Store = {
       Option.is_some(JsUtil.QueryParams.get_param("name"))
       && Option.is_some(JsUtil.QueryParams.get_param("share"));
 
-    if (has_share_params) {
+    if (has_share_params || Option.is_some(ScratchSample.current())) {
       Model.Scratch(load_scratch(~settings));
     } else {
       let mode = StoreMode.load();

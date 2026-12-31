@@ -14,16 +14,25 @@
    --bundle
    --outfile=bundled.js)))
 
-; Load Three.js only when a scene mounts, including in branch previews.
+; A single lazy library bundle keeps OrbitControls on the same Three.js
+; instance as the renderer. Only re-export the constructors the driver uses.
 
 (rule
- (targets tree.js)
- (deps ../three/tree.js ../three/plant.mjs ../three/pick.mjs)
+ (target three-exports.mjs)
+ (action
+  (write-file
+   %{target}
+   "export {BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Group, HemisphereLight, LineBasicMaterial, LineLoop, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer} from 'three';\nexport {OrbitControls} from 'three/addons/controls/OrbitControls.js';\n")))
+
+(rule
+ (target three.js)
+ (deps three-exports.mjs)
  (action
   (run
    %{project_root}/node_modules/esbuild/bin/esbuild
-   ../three/tree.js
+   three-exports.mjs
    --bundle
-   --format=esm
+   --format=iife
+   --global-name=HazelThree
    --minify
-   --outfile=tree.js)))
+   --outfile=three.js)))
