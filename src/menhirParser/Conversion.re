@@ -667,15 +667,23 @@ module rec Exp: {
     /* The error mark a name can carry: `x. <<y ? `DivideByZero`>>` still names
        `y`. Under one, any other form is ill-sorted and stays whole. */
     | DynamicErrorHole(inner, _) =>
-      let label = label_of_menhir_ast(inner);
-      switch (label.term) {
-      | Label(_)
-      | EmptyHole => label
-      | ExplicitNonlabel
-      | Invalid(_)
-      | MultiHole(_) =>
-        IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
-      };
+      /* Inspect just the wrappers. Converting an ill-sorted field here
+         and again in its hole doubles the work at every nested dot. */
+      let rec marked = (e: AST.exp, indicated) =>
+        switch (e) {
+        | TupleExp([e])
+        | DynamicErrorHole(e, _) => marked(e, indicated)
+        | IndicationExp(e) => marked(e, true)
+        | Var(_)
+        | Label(_)
+        | Constructor(_, None)
+        | EmptyHole => {
+            ...label_of_menhir_ast(e),
+            annotation: indicated,
+          }
+        | _ => IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
+        };
+      marked(inner, false);
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)

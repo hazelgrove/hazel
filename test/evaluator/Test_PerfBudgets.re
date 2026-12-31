@@ -1549,6 +1549,30 @@ let module_cache_test = () => {
   );
 };
 
+/* Doubling the number of error-marked projections should at most
+   triple the work of converting them, including the ill-sorted labels. */
+let nested_projection_test = () => {
+  open MenhirParser;
+  let rec nested = (n): AST.exp =>
+    n == 0
+      ? Var("y")
+      : Dot(Var("x"), DynamicErrorHole(nested(n - 1), "DivideByZero"));
+  let calls = depth => {
+    let ast = nested(depth);
+    function_calls(() => ignore(Conversion.Exp.of_menhir_ast(ast)));
+  };
+  let small = calls(4);
+  let large = calls(8);
+  let counts =
+    Printf.sprintf(
+      "error-marked projections: 4 levels %d calls, 8 levels %d calls",
+      small,
+      large,
+    );
+  Printf.printf("PERF %s\n", counts);
+  check(bool, counts ++ ", at most triple", true, large <= 3 * small);
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1663,6 +1687,11 @@ let tests = (
       "FreshGrammar: one node per constructor, any annotation",
       `Quick,
       fresh_grammar_test,
+    ),
+    test_case(
+      "Nested error-marked projections",
+      `Quick,
+      nested_projection_test,
     ),
   ]
   @ [test_case("Load a file once", `Quick, loading_test)]
