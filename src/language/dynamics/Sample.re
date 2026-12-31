@@ -436,6 +436,7 @@ module Focus = {
     switch (head.term) {
     | Var(name) => Some(name)
     | Dot(_, label) => Label.name(label)
+    /* This filter selects just variable and member references for binding lookup. */
     | _ => None
     };
 
