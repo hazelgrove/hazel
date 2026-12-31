@@ -285,7 +285,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         fail("an unevaluated probe selected a call");
       };
       m;
-    | (_, samples) =>
+    | (Probe, samples) =>
       let sample = List.nth_exn(samples, k);
       switch (focus_of(m).anchor) {
       /* Among autoprobe's probes, Focus alone may take one around this. */
@@ -306,6 +306,9 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       };
       clicked_sample(sample, focus_of(m));
       m;
+    /* This fixture builds only type and value probes. Anything else
+       means the setup no longer describes the click being tested. */
+    | _ => fail("unexpected projector in probe click")
     };
   };
   let take = (m: Editor.Model.t, step) => {
