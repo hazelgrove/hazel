@@ -254,21 +254,12 @@ let offer = () =>
   both("module M = {1} in 0", (body, z) => {
     List.iter(
       [
-        Action.Destruct(Local(Left, ByChar)),
-        Destruct(Local(Right, ByChar)),
-        Cut,
+        (Action.Destruct(Local(Left, ByChar)), Action.Start),
+        (Destruct(Local(Right, ByChar)), End),
+        (Cut, Start),
       ],
-      ~f=a => {
-        let at =
-          key(
-            z,
-            Move(
-              switch (a) {
-              | Destruct(Local(Right, _)) => End
-              | _ => Start
-              },
-            ),
-          );
+      ~f=((a, edge)) => {
+        let at = key(z, Move(edge));
         let offered = key(at, Buffer(Set(LLM("7"))));
         check(
           bool,
