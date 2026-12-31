@@ -1846,29 +1846,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | (F(Compound(Theorem)), [Hyp(name), Exp(thm)]) =>
           Theorem(name, thm, r)
         | (F(Compound(Filter)), [Exp(filter)]) =>
-          switch (filter.term) {
-          | Ap(Forward, { term: Var(name), annotation }, pat) =>
-            switch (FilterAction.t_of_string(name)) {
-            | Some(act) =>
-              Filter(
-                Unresolved({
-                  ...filter,
-                  term:
-                    Ap(
-                      Forward,
-                      {
-                        term: FilterAction(act),
-                        annotation,
-                      },
-                      pat,
-                    ),
-                }),
-                r,
-              )
-            | None => Filter(Unresolved(filter), r)
-            }
-          | _ => Filter(Unresolved(filter), r)
-          }
+          Filter(Unresolved(Grammar.filter_condition(filter)), r)
         | (F(Compound(Use)), [Typ(ty)]) => Use(ty, r)
         | (F(Compound(TypeAlias)), [TPat(tpat), Typ(def)]) =>
           TyAlias(tpat, def, r)

@@ -313,7 +313,10 @@ module rec Exp: {
     /* Grammar stores the name caret-less (MakeTerm parity) */
     | LivelitName(l) =>
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
-    | FilterAction(a) => filter_action(a)
+    /* The generator and of_core can supply an action directly. Read its
+       spelling as the parser does. Grammar.filter_condition promotes the
+       head only after we know this is a direct call, not e.g. hide(_). */
+    | FilterAction(a) => var(Language.FilterAction.string_of_t(a))
     | Wildcard(a) => wildcard(a)
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
@@ -528,27 +531,10 @@ module rec Exp: {
         of_menhir_ast(e2),
       )
     | Filter(cond, body) =>
-      let dcond = of_menhir_ast(cond);
-      let dbody = of_menhir_ast(body);
-      switch (dcond.term) {
-      | Ap(Forward, { term: Var(name), annotation }, pat) =>
-        switch (Language.FilterAction.t_of_string(name)) {
-        | Some(act) =>
-          filter_unresolved(
-            ap(
-              Forward,
-              {
-                term: FilterAction(act),
-                annotation,
-              },
-              pat,
-            ),
-            dbody,
-          )
-        | None => filter_unresolved(dcond, dbody)
-        }
-      | _ => filter_unresolved(dcond, dbody)
-      };
+      filter_unresolved(
+        Language.Grammar.filter_condition(of_menhir_ast(cond)),
+        of_menhir_ast(body),
+      )
     | TypAp(e, ty) => typ_ap(of_menhir_ast(e), Typ.of_menhir_ast(ty))
     | UnOp(op, e) =>
       un_op(Operators.op_un_of_menhir_ast(op), of_menhir_ast(e))

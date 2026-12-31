@@ -288,6 +288,7 @@ and filter('a) = {
   act: FilterAction.t,
   ids: 'a,
 };
+let filter_condition: exp_t('a) => exp_t('a);
 let map_known: (typ_t('a) => typ_t('b), known('a)) => known('b);
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);

@@ -865,7 +865,7 @@ let tests = (
               "theorem x = 1 in y : A",
               "type t = A in y : A",
               "use A in y : A",
-              "eval x in y : A",
+              "debug eval(x) in y : A",
               "module M = 1 in y : A",
               "if x then 1 else y : A",
               "1 + y : A",
@@ -1256,43 +1256,47 @@ let tests = (
           fold_fn_bodies: `Fold,
           hide_fixpoints: true,
         };
-        let exp =
-          Exp.(
-            fix_f(
-              Pat.var("fac"),
-              fn(Pat.var("n"), var("n"), None, Some("fac+")),
-              None,
-            )
-          );
-        let expected_model =
-          FoldProj.sexp_of_t({
-            text: "<fac>",
-            expanded: false,
-            always_render: true,
-          })
-          |> Sexplib.Sexp.to_string;
-        let seg =
-          ExpToSegment.exp_to_segment(
-            ~settings,
-            ~ctx=Builtins.ctx_init(None),
-            exp,
-          );
-        switch (seg) {
-        | [Projector({ kind: Fold, model, _ })] =>
-          check(string, "fold label", expected_model, model)
-        | _ => Alcotest.fail("expected folded FixF projector")
+        let check_label = (name, expected) => {
+          let exp =
+            Exp.(
+              fix_f(
+                Pat.var("fac"),
+                fn(Pat.var("n"), var("n"), None, Some(name)),
+                None,
+              )
+            );
+          let expected_model =
+            FoldProj.sexp_of_t({
+              text: expected,
+              expanded: false,
+              always_render: true,
+            })
+            |> Sexplib.Sexp.to_string;
+          let seg =
+            ExpToSegment.exp_to_segment(
+              ~settings,
+              ~ctx=Builtins.ctx_init(None),
+              exp,
+            );
+          switch (seg) {
+          | [Projector({ kind: Fold, model, _ })] =>
+            check(string, "fold label", expected_model, model)
+          | _ => Alcotest.fail("expected folded FixF projector")
+          };
+          let seg =
+            ExpToSegment.exp_to_segment(
+              ~settings,
+              ~ctx=Builtins.ctx_init(None),
+              Exp.parens(exp),
+            );
+          switch (seg) {
+          | [Projector({ kind: Fold, model, _ })] =>
+            check(string, "parenthesized fold label", expected_model, model)
+          | _ => Alcotest.fail("expected folded Parens(FixF) projector")
+          };
         };
-        let seg =
-          ExpToSegment.exp_to_segment(
-            ~settings,
-            ~ctx=Builtins.ctx_init(None),
-            Exp.parens(exp),
-          );
-        switch (seg) {
-        | [Projector({ kind: Fold, model, _ })] =>
-          check(string, "parenthesized fold label", expected_model, model)
-        | _ => Alcotest.fail("expected folded Parens(FixF) projector")
-        };
+        check_label("fac+", "<fac>");
+        check_label("fac+@<Int>", "<fac@<Int>>");
       },
     ),
     test_case(
@@ -1379,7 +1383,7 @@ let tests = (
                 ),
               ),
             ),
-        ["fix", "typfun", "hide", "eval", "pause", "debug", "use"],
+        ["fix", "typfun", "debug", "use"],
       )
     ),
     test_case("Labels in types with single quotes", `Quick, () => {
@@ -2024,7 +2028,7 @@ let tests = (
           );
         let serialized = print_seg(segment);
 
-        check(string, "Pause", serialized, {|debug stop(1) in 2|});
+        check(string, "Stop", serialized, {|debug stop(1) in 2|});
       },
     ),
     test_case(

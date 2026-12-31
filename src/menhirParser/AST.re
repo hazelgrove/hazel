@@ -421,6 +421,26 @@ let gen_ppx_binders = {
     (1, map(tp => ParenTPat(tp), binders)),
   ]);
 };
+/* Both the derived and the size-bounded generator mix ordinary action
+   calls with incomplete conditions. */
+let gen_condition = (~action, ~wildcard, exp) =>
+  QCheck.Gen.(
+    oneof_weighted([
+      (
+        4,
+        map2(
+          action,
+          oneof_list(Language.FilterAction.all),
+          oneof_weighted([
+            (1, map(wildcard, oneof_list(Language.Wildcard.all))),
+            (2, exp),
+          ]),
+        ),
+      ),
+      (1, exp),
+    ])
+  );
+
 /* And below, this for each payload. */
 let not_generated: 'a. QCheck.Gen.t('a) = _ =>
   failwith("AST.not_generated: drew a constructor at [@weight 0]");
@@ -623,27 +643,10 @@ and exp =
   | [@weight 0] BinHole([@gen not_generated] exp, [@gen not_generated] exp) /* concave grout: an operator hole (the `⧖` marker) */
   | Filter(
       [@gen
-        QCheck.Gen.(
-          oneof_weighted([
-            (
-              4,
-              map2(
-                (act, pat) => ApExp(FilterAction(act), pat),
-                oneof_list(Language.FilterAction.all),
-                oneof_weighted([
-                  (
-                    1,
-                    map(
-                      sel => Wildcard(sel),
-                      oneof_list(Language.Wildcard.all),
-                    ),
-                  ),
-                  (2, gen_exp_sized(n / 2)),
-                ]),
-              ),
-            ),
-            (1, gen_exp_sized(n / 2)),
-          ])
+        gen_condition(
+          ~action=(act, pat) => ApExp(FilterAction(act), pat),
+          ~wildcard=sel => Wildcard(sel),
+          gen_exp_sized(n / 2),
         )
       ] exp,
       exp,
@@ -1276,34 +1279,12 @@ let rec gen_exp_sized =
             FixF(p, e);
           },
           {
-            /* Real programs write `debug act(pat) in body`: the condition is
-               a filter action applied to a pattern, which is what the parser
-               produces and statics resolves. Generate that canonical form
-               most of the time — with filter selectors ($e / $v) showing up
-               in pattern position — and keep a small share of arbitrary
-               conditions to cover the Unresolved fallback. */
             let* e1 =
-              oneof_weighted([
-                (
-                  4,
-                  {
-                    let* act = oneof_list(Language.FilterAction.all);
-                    let+ pat =
-                      oneof_weighted([
-                        (
-                          1,
-                          oneof_list([
-                            Wildcard(Language.Wildcard.AnyExp),
-                            Wildcard(Language.Wildcard.AnyValue),
-                          ]),
-                        ),
-                        (2, self((n - 1) / 2)),
-                      ]);
-                    ApExp(FilterAction(act), pat);
-                  },
-                ),
-                (1, self((n - 1) / 2)),
-              ]);
+              gen_condition(
+                ~action=(act, pat) => ApExp(FilterAction(act), pat),
+                ~wildcard=sel => Wildcard(sel),
+                self((n - 1) / 2),
+              );
             let+ e2 = self((n - 1) / 2);
             Filter(e1, e2);
           },

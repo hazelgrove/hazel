@@ -139,11 +139,11 @@ let beginning =
       (
         6,
         oneof_list([
-          "pause $e in ",
-          "hide $v + $v in ",
-          "debug $e in ",
-          "eval $v in ",
-          "pause (fun x -> $e) in ",
+          "debug stop($e) in ",
+          "debug hide($v + $v) in ",
+          "debug step($e) in ",
+          "debug eval($v) in ",
+          "debug stop(fun x -> $e) in ",
           "theorem thm = 1 == 1 in ",
           "theorem thm = forall n -> n == n in ",
           "let deferred = undefined in ",

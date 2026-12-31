@@ -336,6 +336,30 @@ and filter('a) = {
   ids: 'a,
 };
 
+/* An action name is special only at the head of a direct call in the
+   condition of debug. Keep both the application's and the head's tags. */
+let filter_condition = (cond: exp_t('a)): exp_t('a) =>
+  switch (cond.term) {
+  | Ap(Forward, { term: Var(name), annotation }, pat) =>
+    switch (FilterAction.t_of_string(name)) {
+    | Some(act) => {
+        ...cond,
+        term:
+          Ap(
+            Forward,
+            {
+              term: FilterAction(act),
+              annotation,
+            },
+            pat,
+          ),
+      }
+    | None => cond
+    }
+  /* All other shapes stay ordinary expressions for statics to check. */
+  | _ => cond
+  };
+
 let rec map_known: 'a 'b. (typ_t('a) => typ_t('b), known('a)) => known('b) =
         (f, { at, parts }) => {
   at: Option.map(~f, at),

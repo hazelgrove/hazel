@@ -1463,14 +1463,16 @@ module MenhirElaborationTests = {
   let test_menhir = () =>
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);
 
-  let filter_str = "debug eval(1) in 0";
-  let filter_uexp: Exp.t =
-    Exp.filter_unresolved(
-      Exp.ap(Forward, Exp.filter_action((Eval, All)), Exp.int(1)),
-      Exp.int(0),
-    );
+  /* The printed action application only becomes a resolved filter
+     during elaboration, so compare after that step on the Menhir side. */
   let filter_menhir = () =>
-    alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
+    alco_check(
+      "Filter test (menhir)",
+      Exp.filter(~act=(Eval, All), ~pat=Exp.int(1), Exp.int(0)),
+      Test_Menhir.menhir_read("debug eval(1) in 0")
+      |> Option.value_exn
+      |> dhexp_of_uexp,
+    );
 
   let undefined_str = "
 undefined

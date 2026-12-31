@@ -1457,7 +1457,7 @@ let rec parenthesize =
   | Filter(Unresolved(exp), x) =>
     Filter(
       Unresolved(parenthesize(exp) |> paren_at(Precedence.min)),
-      parenthesize(x) |> paren_at(Precedence.let_),
+      parenthesize(x) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Filter(Filter({ pat, act, ids }), x) =>
@@ -1467,7 +1467,7 @@ let rec parenthesize =
         act,
         ids,
       }),
-      parenthesize(x),
+      parenthesize(x) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Filter(Residue(_), x) => x |> parenthesize(~already_paren)
@@ -4091,42 +4091,27 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   switch (exp |> Exp.term_of) {
   /* Runtime-only wrappers; parenthesize should already have removed these.
      Strip rather than fail so printing can't abort. */
-  | DynamicErrorHole(e, _)
-  | Filter(Residue(_), e) => go(e)
-  | Filter(Unresolved(filt_exp), e) =>
-    let id = exp |> Exp.rep_id;
-    let* p = go(filt_exp);
-    let+ e = go(e);
-    wrap(
-      exp,
-      settings.show_filters
-        ? {
-          [mk_form(Form.Filter, id, [p])] @ e;
-        }
-        : e,
-    );
-  | Filter(Filter({ pat, act, ids }), e) =>
-    let id = exp |> Exp.rep_id;
-    let filter =
-      Ap(
-        Forward,
-        {
-          term: FilterAction(act),
-          annotation: ids,
-        },
-        pat,
+  | DynamicErrorHole(e, _) => go(e)
+  | Filter(kind, body) =>
+    let render = condition => {
+      let* p = go(condition);
+      let+ e = go(body);
+      wrap(
+        exp,
+        settings.show_filters
+          ? [mk_form(Form.Filter, Exp.rep_id(exp), [p])] @ e : e,
+      );
+    };
+    switch (kind) {
+    | Unresolved(cond) => render(cond)
+    | Filter({ pat, act, ids }) =>
+      render(
+        IdTagged.FreshGrammar.Exp.(
+          ap(Forward, filter_action(~ann=ids, act), pat)
+        ),
       )
-      |> Exp.fresh;
-    let* p = go(filter);
-    let+ e = go(e);
-    wrap(
-      exp,
-      settings.show_filters
-        ? {
-          [mk_form(Form.Filter, id, [p])] @ e;
-        }
-        : e,
-    );
+    | Residue(_) => go(body)
+    };
   // Forms which should be removed by substitute_closures
   | Closure(_, e) =>
     let+ e = go(e);
@@ -4303,12 +4288,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name = Exp.get_fn_name(inner_exp) |> Option.value(~default="fun");
-    let name =
-      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
-        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
-      } else {
-        name;
-      };
+    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
     let name = "<" ++ name ++ ">";
     let fix_form = wrap(inner_exp, [mk_form(Fix, id, [p])] @ e);
     wrap(
@@ -4425,12 +4405,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="fun");
-    let name =
-      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
-        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
-      } else {
-        name;
-      };
+    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
     let name = "<" ++ name ++ ">";
     wrap(
       exp,
