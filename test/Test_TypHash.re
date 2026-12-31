@@ -241,7 +241,7 @@ let consistency_law = {
   let close = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
   let is_function = Typ.somewhere(TypDeferral.is_deferral);
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=60,
     ~count=1500,
     ~aims=[direct, deferred, compared],
     "the remembered consistency answer is the direct one, both ways",

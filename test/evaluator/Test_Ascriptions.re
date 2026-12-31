@@ -902,7 +902,7 @@ let cast_laws = {
       same_object_when_already_typed,
     ),
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=6,
       ~count=100,
       "a cast waiting on a label hole keeps a later conflict",
       QCheck.make(

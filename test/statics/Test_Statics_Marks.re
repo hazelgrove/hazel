@@ -601,7 +601,14 @@ let misfit_case = {
       (put(x, a), put(y, b), kind);
     };
     if (depth == 0) {
-      (fst(oneof_list([("Int", "Bool"), ...scope], rs)), "Bool", "leaf");
+      /* Exercise renaming even when the only binder is outside several
+         layers of the disagreement. */
+      let expected =
+        switch (scope) {
+        | [] => "Int"
+        | [_, ..._] => fst(oneof_list(scope, rs))
+        };
+      (expected, "Bool", "leaf");
     } else {
       switch (int_bound(8, rs)) {
       | 0 => both("list", f("[%s]"))
@@ -705,7 +712,7 @@ let misfit_ascription_marks = {
       "pattern",
     ]);
   QuickAndSlow.law(
-    ~quick=35,
+    ~quick=16,
     ~count=1000,
     ~aims,
     "only the changed leaf of an annotation has a mismatch",

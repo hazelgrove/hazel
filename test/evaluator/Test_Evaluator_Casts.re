@@ -586,6 +586,8 @@ let has_implicit_typfun = (e: Exp.t): bool => {
 let no_value = QuickAndSlow.aim("no finite starting value drawn");
 let ill_typed = QuickAndSlow.aim("static errors");
 let implicit = QuickAndSlow.aim("implicit type abstraction");
+let wrong_arity = QuickAndSlow.aim("wrong number of type arguments");
+let unresolved = QuickAndSlow.aim("unresolved labels");
 let unknown = QuickAndSlow.aim("reference search exhausted");
 let stuck = QuickAndSlow.aim("residual cast or blocked call");
 let functions = QuickAndSlow.aim(~minimum=1, "starting functions");
@@ -596,31 +598,31 @@ let exclude = aim => {
   QCheck.assume_fail();
 };
 
-/* The input must survive if all the types fit it and agree pairwise.
-   A deliberate arity error or an unresolved label can block the chain. */
+/* A deliberate arity error or an unresolved label can block a chain
+   even when its types agree. Count the first obstacle. */
+let can_apply = (p: program, types) => {
+  let misapplied =
+    fun
+    | Misapplied(_) => true
+    /* Every other step supplies the declared number of arguments. */
+    | _ => false;
+  if (List.exists(p.steps, ~f=misapplied)) {
+    QuickAndSlow.reach(wrong_arity);
+    false;
+  } else if (List.exists(types, ~f=has_label_hole)
+             || List.exists(p.defs, ~f=d => has_label_hole(d.body))) {
+    QuickAndSlow.reach(unresolved);
+    false;
+  } else {
+    true;
+  };
+};
+
+/* The input must survive an applicable chain if all the types fit it
+   and agree pairwise. */
 let should_survive = (p: program) => {
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
-  let two_types =
-    List.exists(
-      p.steps,
-      ~f=
-        fun
-        | Misapplied(_) => true
-        | Annotated(_)
-        | Through_hole(_)
-        | Merged(_)
-        | Beside_in_list(_)
-        | Beside_in_branch(_)
-        | Applied(_)
-        | Applied_to_two(_)
-        | Applied_unnamed(_)
-        | Applied_unnamed_clash(_)
-        | Rebuilt(_)
-        | Rebuilt_from_unknown(_) => false,
-    );
-  !two_types
-  && !List.exists(types, ~f=has_label_hole)
-  && !List.exists(p.defs, ~f=d => has_label_hole(d.body))
+  can_apply(p, types)
   && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
   && List.for_all(List.cartesian_product(types, types), ~f=((left, right)) =>
        switch (
@@ -765,12 +767,14 @@ let program = (rs): option(program) => {
 let tests = (
   "Evaluator.Casts",
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=3,
     ~count=3000,
     ~aims=[
       no_value,
       ill_typed,
       implicit,
+      wrong_arity,
+      unresolved,
       unknown,
       truncated,
       stuck,

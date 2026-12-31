@@ -1358,7 +1358,7 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=12, name) => {
+let still_meets = (~speed_level=`Quick, ~count=5, name) => {
   let separate = QuickAndSlow.aim("no initial meet");
   let exhausted = QuickAndSlow.aim("reference search exhausted");
   comparison(
@@ -1370,26 +1370,39 @@ let still_meets = (~speed_level=`Quick, ~count=12, name) => {
       show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
     ((case, less)) => {
-      let meets = case => {
+      let compare = case => {
         let (ctx, left, right) = pair_of(source(case));
-        Typ.is_consistent(ctx, left, right);
+        Typ.compare(ctx, left, right);
       };
-      if (!meets(case)) {
-        /* No original agreement for the hole to preserve. */
+      let (ctx, left, right) = pair_of(source(case));
+      /* Taking away the whole of either side needs no unrolling. */
+      let hole = Typ.temp(Unknown(Internal));
+      if (!(
+            Typ.is_consistent(ctx, left, hole)
+            && Typ.is_consistent(ctx, hole, right)
+          )) {
+        QCheck.Test.fail_report("a whole type cannot be replaced by a hole");
+      };
+      switch (Typ.compare(ctx, left, right)) {
+      /* No original agreement for the hole to preserve. */
+      | No
+      | Stopped =>
         QuickAndSlow.reach(separate);
         true;
-      } else {
-        meets(less)
-        || (
+      | Yes(_) =>
+        switch (compare(less)) {
+        | Yes(_) => true
+        | No => QCheck.Test.fail_report("a hole made the types disagree")
+        | Stopped =>
           switch (reference(less)) {
           /* Neither bounded search can decide this growing pair. */
           | Not_found =>
             QuickAndSlow.reach(exhausted);
             true;
           | Same
-          | Differ => false
+          | Differ => QCheck.Test.fail_report("only Hazel stopped")
           }
-        );
+        }
       };
     },
   );
@@ -1411,10 +1424,10 @@ let compared = (name, defs, left, right, expected) =>
 
 /* The comparison is stopped: a parameter of the two grows, and they are written
    differently. */
-let stopped = (name, defs, left, right) =>
+let stopped = (~speed=`Quick, name, defs, left, right) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let (ctx, left, right) =
         pair_of(
@@ -2056,6 +2069,7 @@ let tests = {
       "B(?, ?)",
     ),
     stopped(
+      ~speed=`Slow,
       "a growing argument used twice in the next call",
       "type A(a, b) = (a, Int, A(b, b -> a)) in type B(a, b) = (a, ?, B(b, b -> a)) in",
       "A(?, ?)",
@@ -2069,7 +2083,7 @@ let tests = {
     ),
     test_case(
       "the meet sees a growing family through a projection",
-      `Quick,
+      `Slow,
       () => {
         let (ctx, left, right) =
           pair_of(

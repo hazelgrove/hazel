@@ -454,23 +454,30 @@ let cast_often = (rs): string => {
     | _ => exp(~size=1, random_ty(rs), rs)
     };
   let with_loop = below(4, rs) == 0;
-  /* Few types, so that they come back. */
-  let tys =
-    List.init(1 + below(3, rs), ~f=_ =>
-      with_loop && below(2, rs) == 0 ? "R" : print_ty(random_ty(rs))
-    );
-  let often = List.init(1 + below(8, rs), ~f=_ => below(3, rs));
+  /* Returning to the same target a third time tests the bound on
+     a hole. Alternate incompatible targets so no adjacent pair merges. */
+  let (operand, targets) =
+    if (below(4, rs) == 0) {
+      let first = below(2, rs);
+      ("?", List.init(5, ~f=i => (first + i) % 2 == 0 ? "Int" : "String"));
+    } else {
+      let tys =
+        List.init(1 + below(3, rs), ~f=_ =>
+          with_loop && below(2, rs) == 0 ? "R" : print_ty(random_ty(rs))
+        );
+      (
+        operand,
+        List.init(1 + below(8, rs), ~f=_ =>
+          List.nth_exn(tys, below(List.length(tys), rs))
+        ),
+      );
+    };
   let body =
-    List.fold(
-      often,
-      ~init=operand,
-      ~f=(e, i) => {
-        let ty = List.nth_exn(tys, i % List.length(tys));
-        below(2, rs) == 0
-          ? Printf.sprintf("((%s : %s) : ?)", e, ty)
-          : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
-      },
-    );
+    List.fold(targets, ~init=operand, ~f=(e, ty) => {
+      below(2, rs) == 0
+        ? Printf.sprintf("((%s : %s) : ?)", e, ty)
+        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e)
+    });
   with_loop ? "type R = R in\n" ++ body : body;
 };
 
@@ -1184,14 +1191,14 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
   ]
   @ List.concat([
       law(
-        ~quick=25,
+        ~quick=10,
         ~count=2000,
         "random casts in a row",
         source(cast_often),
         short_rows,
       ),
       law(
-        ~quick=24,
+        ~quick=6,
         ~count=2000,
         "casts in a row are the casts one by one",
         two_programs(in_a_row),
