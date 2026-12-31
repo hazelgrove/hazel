@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 tmp = Path(os.environ['TMPDIR'])
-web = Path('_build/default/test').absolute()
+web = Path(os.getenv('DUNE_BUILD_DIR','_build')).absolute()/'default/test'
 bins = {'js':web/'haz3ltest.bc.js', 'wasm':web/'haz3ltest.bc.wasm.js',
         'native':tmp/'native/_build/default/test/cut.exe'}
 args = argparse.ArgumentParser()
@@ -74,7 +74,7 @@ def shard(engine,d,i):
     path = d/str(i)
     env = dict(os.environ, QCHECK_SEED=os.getenv('QCHECK_SEED','42'),
                HAZEL_TEST_SHARD=f'{i}/{a.shards}', HAZEL_JUNIT_PATH=str(path)+'.xml',
-               NODE_COMPILE_CACHE=str(Path('_build/node-compile-cache').absolute()))
+               NODE_COMPILE_CACHE=str(web.parents[1]/'node-compile-cache'))
     if a.shards>1:
         env['HAZEL_LAW_REPORT'] = str(path)+'.laws'
     if engine=='native':

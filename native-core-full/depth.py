@@ -12,7 +12,7 @@ def probe(data):
     args = ['node','--require',str(Path('test/idb_stub.js').absolute())]
     if stack:
         args += [f'--stack-size={stack}']
-    args += [f'_build/default/native-core-full/stack_probe.bc.{backend}',kind,str(n)]
+    args += [Path(os.getenv('DUNE_BUILD_DIR','_build'))/f'default/native-core-full/stack_probe.bc.{backend}',kind,str(n)]
     log = out/('-'.join(map(str,data))+'.log')
     with log.open('wb') as f:
         rc = subprocess.run(args,stdout=f,stderr=subprocess.STDOUT).returncode

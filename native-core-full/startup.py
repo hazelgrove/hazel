@@ -2,10 +2,10 @@
 import json,os,subprocess,time,sys
 from pathlib import Path
 
-web = Path('_build/default/test').absolute()
+web = Path(os.getenv('DUNE_BUILD_DIR','_build')).absolute()/'default/test'
 out = Path(os.environ['TMPDIR'])/sys.argv[1]
 out.mkdir()
-os.environ['NODE_COMPILE_CACHE'] = str(Path('_build/node-compile-cache').absolute())
+os.environ['NODE_COMPILE_CACHE'] = str(web.parents[1]/'node-compile-cache')
 base = ['node','--stack-size=8192','--require',web/'idb_stub.js']
 targets = {'js': web/'haz3ltest.bc.js', 'wasm': web/'haz3ltest.bc.wasm.js',
            'native': out.parent/'native/_build/default/test/cut.exe'}
