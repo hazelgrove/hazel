@@ -84,6 +84,11 @@ let case = (~defs=?, ~binders=ints, ~eq=?, name, expected, rewrites) =>
     )
   );
 
+let drop_zero_after_quote = quotation => {
+  let operand = "(let d = " ++ quotation ++ " end in 1)";
+  (operand ++ " + 0", operand);
+};
+
 let calculate = (~exp, ~ctx, step) =>
   StepperBase.Stepper.calculate(
     ~settings=Calc.OldValue(CoreSettings.on),
@@ -734,6 +739,7 @@ let tests = (
       Valid,
       ~defs="let f = fun x : Int -> 10 / x in let p = (1, a=2) in",
       [
+        drop_zero_after_quote("of_alfa_typ Num"),
         ("f(a) + f(a)", "2 * f(a)"),
         ("a / b + 1", "1 + a / b"),
         ("(if a == 0 then 1 else 2) * 3", "3 * (if a == 0 then 1 else 2)"),
@@ -804,6 +810,9 @@ let tests = (
         ("a + 0", "?"),
         ("a + f(?)", "f(?) + a"),
         ("f((a : ?)) + 1", "1 + f((a : ?))"),
+        drop_zero_after_quote("of_jdmt ?"),
+        drop_zero_after_quote("of_alfa_exp _"),
+        drop_zero_after_quote("of_jdmt matched_arrow ? with 1"),
       ],
     ),
     case(

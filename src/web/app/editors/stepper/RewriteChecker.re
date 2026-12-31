@@ -34,7 +34,11 @@ let is_hole = (info: Info.t) =>
   | Mod(EmptyHole | Invalid | MultiHole)
   | Sig(EmptyHole | Invalid | MultiHole)
   | Label(EmptyHole | Invalid | MultiHole)
-  | Hyp(EmptyHole | Invalid | MultiHole) => true
+  | Hyp(EmptyHole | Invalid | MultiHole)
+  /* Quoted expressions and types also have explicit holes, written
+     _ and ? respectively, distinct from the editor's empty slots. */
+  | Drv(Exp(Hole(_) | ExpHole) | Typ(Hole(_) | TypHole))
+  | Drv(Pat(Hole(_)) | TPat(Hole(_))) => true
   | Exp(DynamicErrorHole | Deferral | Undefined | Atom(_))
   | Exp(DrvQuote | ListLit | Constructor | Fun | TypFun)
   | Exp(LabelLit | TupleExtension | Tuple | Dot)
@@ -59,7 +63,16 @@ let is_hole = (info: Info.t) =>
   | Label(Label | ExplicitNonlabel)
   | Hyp(Var)
   | Rul(_)
-  | Drv(_)
+  | Drv(Exp(Var | Quote | Parens | Tuple | Val | Eval | Entail | Consistent))
+  | Drv(Exp(MatchedArrow | MatchedProd | MatchedSum | Ctx | Cons | Concat))
+  | Drv(Exp(Type | HasType | Syn | Ana | And | Or | Impl | Truth | Falsity))
+  | Drv(Exp(NumLit | Neg | BinOp(_) | True | False | If | Let | Fix | Fun))
+  | Drv(Exp(Ap | Pair | Triv | PrjL | PrjR))
+  | Drv(Exp(InjL | InjR | Case | Roll | Unroll))
+  | Drv(Pat(Quote | Var | Cast | InjL | InjR | Ap | Pair | Parens))
+  | Drv(Typ(Quote | Var | Parens | Num | Bool | Unit))
+  | Drv(Typ(Arrow | Prod | Sum | Rec))
+  | Drv(TPat(Quote | Var))
   | Secondary(_) => false
   };
 
