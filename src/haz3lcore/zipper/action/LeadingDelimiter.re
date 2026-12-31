@@ -123,7 +123,8 @@ let corrected = (z: Zipper.t, (id, index)) => {
   switch (Zipper.generalized_neighbor(side, z)) {
   | Some(Tile(t)) =>
     Id.equal(id, t.id) && List.mem(t.shards, index, ~equal=Int.equal)
-  | _ => false
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 };
 
