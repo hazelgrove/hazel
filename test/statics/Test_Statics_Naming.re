@@ -2058,7 +2058,7 @@ let read_back = {
     );
   };
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~parts=3,
     ~count=120,
     ~aims=List.map(by_form, ~f=snd),

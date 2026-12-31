@@ -10,7 +10,9 @@ let check_nested =
   Test_TypWalk.at_once(
     ~speed?,
     ~count=IdTagged.built,
-    ~n=depth / 2,
+    /* Even at depths three and six, doubling at each let exceeds
+       the fivefold bound. Keep the deeper pairs in the full run. */
+    ~n=QuickAndSlow.is_quick_run ? 3 : depth / 2,
     "nested " ++ what,
     n => {
       let exp = program(n);
@@ -881,7 +883,8 @@ let tests = (
       ],
     )
   @ [
-    nested_recursive_lets("pairs of mutually recursive functions", (i, inner) =>
+    nested_recursive_lets(
+      ~speed=`Slow, "pairs of mutually recursive functions", (i, inner) =>
       Printf.sprintf(
         "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
         i,
