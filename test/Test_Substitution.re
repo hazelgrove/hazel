@@ -902,6 +902,9 @@ module Scoping = {
     | _ => false
     };
 
+  /* The properties read the nodes that `scoped` finds, each with the names
+     bound there: `before` in the input, `after` in the result. */
+
   /* Property: substituting `target ↦ marker(inserted)` replaces every free
      occurrence of `target` with a marker (so no non-binder like a pattern
      head can swallow it by renaming it away). */
@@ -909,15 +912,14 @@ module Scoping = {
       (
         target: string,
         inserted: string,
-        e: Language.Exp.t,
+        ~before,
+        ~after,
         result: Language.Exp.t,
       )
       : unit => {
-    let expected = List.count(scoped([], e), ~f=is_free(target));
+    let expected = List.count(before, ~f=is_free(target));
     let actual =
-      List.count(scoped([], result), ~f=((_, node)) =>
-        is_marker(inserted, node)
-      );
+      List.count(after, ~f=((_, node)) => is_marker(inserted, node));
     if (actual != expected) {
       QCheck.Test.fail_reportf(
         "[replaces_every_free_target] expected %d inserted `%s` markers for `%s`, got %d in: %s",
@@ -932,23 +934,21 @@ module Scoping = {
 
   /* Property: substituting `target ↦ marker(inserted)` leaves no free
      occurrence of `target` anywhere in the term. */
-  let leaves_no_free_target = (target: string, result: Language.Exp.t): unit => {
-    let nodes = scoped([], result);
-    if (List.exists(nodes, ~f=is_free(target))) {
+  let leaves_no_free_target =
+      (target: string, ~after, result: Language.Exp.t): unit =>
+    if (List.exists(after, ~f=is_free(target))) {
       QCheck.Test.fail_reportf(
         "[leaves_no_free_target] a free `%s` is left in: %s",
         target,
         QCheck_Util.show_core_exp(result),
       );
     };
-  };
 
   /* Property: substituting `target ↦ marker(inserted)` never puts the
      inserted marker under a binder of `inserted`. */
   let never_captures_inserted_name =
-      (inserted: string, result: Language.Exp.t): unit => {
-    let nodes = scoped([], result);
-    if (List.exists(nodes, ~f=((bound, e)) =>
+      (inserted: string, ~after, result: Language.Exp.t): unit =>
+    if (List.exists(after, ~f=((bound, e)) =>
           is_marker(inserted, e) && is_bound(inserted, bound)
         )) {
       QCheck.Test.fail_reportf(
@@ -957,14 +957,13 @@ module Scoping = {
         QCheck_Util.show_core_exp(result),
       );
     };
-  };
 
-  /* The names that each definition in `e` also binds in itself when it is
-     read back, with the definition. */
-  let recursive_definitions = e => {
+  /* The names that each definition among `nodes` also binds in itself when it
+     is read back, with the definition. */
+  let recursive_definitions = nodes => {
     let of_binding = (p, def) =>
       reads_as_recursive(p, def) ? [(binders(p), def)] : [];
-    List.concat_map(scoped([], e), ~f=((_, e: Language.Exp.t)) =>
+    List.concat_map(nodes, ~f=((_, e: Language.Exp.t)) =>
       switch (e.term) {
       | Let(p, def, _) =>
         let (p, def) = SugaredLet.desugar(p, def);
@@ -998,7 +997,8 @@ module Scoping = {
       (
         target: string,
         inserted: string,
-        e: Language.Exp.t,
+        ~before,
+        ~after,
         result: Language.Exp.t,
       )
       : unit => {
@@ -1009,8 +1009,8 @@ module Scoping = {
       | Some((i, _)) => Either.First(i)
       | None => Second(x)
       };
-    let uses = (~skip, e) =>
-      List.filter_map(scoped([], e), ~f=((bound, e: Language.Exp.t) as at) =>
+    let uses = (~skip, nodes) =>
+      List.filter_map(nodes, ~f=((bound, e: Language.Exp.t) as at) =>
         switch (e.term) {
         | Var(x) when !skip(at) => Some(binder_of(bound, x))
         /* Only variables have a binder. */
@@ -1018,20 +1018,20 @@ module Scoping = {
         }
       );
     let markers =
-      List.filter_map(scoped([], result), ~f=((_, e: Language.Exp.t)) =>
+      List.filter_map(after, ~f=((_, e: Language.Exp.t)) =>
         switch (e.term) {
         | Ap(_, head, _) when is_marker(inserted, e) => Some(head)
         /* Only this application is a marker. */
         | _ => None
         }
       );
-    let before = uses(~skip=is_free(target), e);
-    let after =
-      uses(
-        ~skip=((_, e)) => List.mem(markers, e, ~equal=phys_equal),
-        result,
-      );
-    if (!List.equal(Poly.equal, before, after)) {
+    let is_head = ((_, e)) => List.mem(markers, e, ~equal=phys_equal);
+    if (!
+          List.equal(
+            Poly.equal,
+            uses(~skip=is_free(target), before),
+            uses(~skip=is_head, after),
+          )) {
       QCheck.Test.fail_reportf(
         "[keeps_every_binding] a variable has another binder in: %s",
         QCheck_Util.show_core_exp(result),
@@ -1042,8 +1042,8 @@ module Scoping = {
   /* Property: no definition that reads back as recursive holds an inserted
      marker that carries the name it defines. */
   let never_captures_on_read_back =
-      (inserted: string, result: Language.Exp.t): unit =>
-    if (List.exists(recursive_definitions(result), ~f=((names, def)) =>
+      (inserted: string, ~after, result: Language.Exp.t): unit =>
+    if (List.exists(recursive_definitions(after), ~f=((names, def)) =>
           is_bound(inserted, names)
           && List.exists(scoped([], def), ~f=((_, e)) =>
                is_marker(inserted, e)
@@ -1182,15 +1182,19 @@ module Scoping = {
      Every case then tests a real substitution, including closed programs. */
   let check_case = (~recursive=?, needed, target, inserted, e) => {
     let before = scoped([], e);
-    let e =
-      List.exists(before, ~f=is_free(target))
-        ? e : Exp.tuple([e, Exp.var(target)]);
+    let (e, before) =
+      if (List.exists(before, ~f=is_free(target))) {
+        (e, before);
+      } else {
+        let e = Exp.tuple([e, Exp.var(target)]);
+        (e, scoped([], e));
+      };
     if (List.exists(before, ~f=((bound, _) as at) =>
           is_free(target, at) && is_bound(inserted, bound)
         )) {
       QuickAndSlow.reach(needed);
     };
-    if (List.exists(recursive_definitions(e), ~f=((names, def)) =>
+    if (List.exists(recursive_definitions(before), ~f=((names, def)) =>
           is_bound(inserted, names)
           && List.exists(scoped([], def), ~f=is_free(target))
         )) {
@@ -1201,11 +1205,12 @@ module Scoping = {
         Environment.of_list([(target, marker(inserted))]),
         e,
       );
-    replaces_every_free_target(target, inserted, e, result);
-    leaves_no_free_target(target, result);
-    never_captures_inserted_name(inserted, result);
-    keeps_every_binding(target, inserted, e, result);
-    never_captures_on_read_back(inserted, result);
+    let after = scoped([], result);
+    replaces_every_free_target(target, inserted, ~before, ~after, result);
+    leaves_no_free_target(target, ~after, result);
+    never_captures_inserted_name(inserted, ~after, result);
+    keeps_every_binding(target, inserted, ~before, ~after, result);
+    never_captures_on_read_back(inserted, ~after, result);
     true;
   };
 
