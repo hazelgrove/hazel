@@ -324,7 +324,7 @@ module Geometry = {
     let stem_samples = 1 + 18 + 25 * 18 in
     let next = case s.path
       | Stem(range) => if range.first == 0 then Random.skip(seed = input.seed, count = stem_samples) else input.seed
-      | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(seed = bark.seed, count = 3) end
+      | Curve(_) => case cap | [] => bark.seed | _ :: _ => Random.skip(seed = bark.seed, count = 3) end
     end in
     ((link = connection(s), points = line.points, surface = (paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
       cap = cap, seed = next) : MeshReply)
