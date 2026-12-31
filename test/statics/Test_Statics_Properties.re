@@ -55,76 +55,92 @@ let check_no_violations =
     )
   );
 
-let elab_type_of =
-    (info_map: Statics.Map.t, exp: Language.Exp.t): option(Typ.t) =>
+let elab_type_of = (info_map, exp) =>
   switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
   | Some({ ana, elab_syn_ty, ctx, _ }) =>
-    Some(
-      Typ.match_synswitch(ana, elab_syn_ty)
-      |> Typ.normalize(ctx)
-      |> Typ.all_ids_temp,
+    Typ.match_synswitch(ana, elab_syn_ty)
+    |> Typ.normalize(ctx)
+    |> Typ.all_ids_temp
+  | None =>
+    Alcotest.fail(
+      "missing root information for the program or its elaboration",
     )
-  | None => None
   };
 
-/* Property: running statics on the elaborated expression yields a type
-   consistent with that of the original expression. It is often another, as one
-   of the two says `?` for a part that the other knows. For example,
-   `let f = fun x -> f in f` gives `? -> ?` and `?`.
+/* Only an editable empty hole can still acquire a label. Rechecking
+   (?, 1) may close that slot, giving ((?), 1), never the reverse. */
+let close_open_entries = t =>
+  Typ.map_term(
+    ~f_typ=
+      TypWalk.once((cont, ty) =>
+        switch (ty.term) {
+        | Prod(entries) =>
+          cont({
+            ...ty,
+            term:
+              Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
+          })
+        /* Only product entries can be open; every other type form is unchanged. */
+        | _ => cont(ty)
+        }
+      ),
+    t,
+  );
 
-   With `exactly` they are to be the same. Gives whether there were two types to
-   compare. */
+let same_type = (~on_closed_hole, ctx, before, after) =>
+  if (Typ.equal_up_to_aliases(ctx, before, after)) {
+    true;
+  } else if (Typ.is_more_precise(ctx, after, before)
+             && Typ.equal_up_to_aliases(
+                  ctx,
+                  close_open_entries(before),
+                  close_open_entries(after),
+                )) {
+    on_closed_hole();
+    true;
+  } else {
+    false;
+  };
+
+/* Rechecking the elaboration, with its numeric kinds already chosen,
+   must give the original type. Fixed examples can forbid even slot closure. */
 let check_elaboration_preserves_type =
-    (~exactly=false, exp: Language.Exp.t): bool => {
-  /* An elaboration is read as evaluation reads it, with no kind of number
-     around it: that would decide the kind of each operator anew, and the
-     operand of `use Float in - ?` does not say Float. */
-  let mk = kind => Statics.mk(CoreSettings.on, Builtins.ctx_init(kind));
-  let (m_user, elab) = mk(Some(Int), exp);
-  switch (elab_type_of(m_user, exp)) {
-  | None => false
-  | Some(user_ty) =>
-    let (m_elab, _) = mk(None, elab);
-    switch (elab_type_of(m_elab, elab)) {
-    | None => false
-    | Some(elab_ty) =>
-      let holds =
-        exactly
-          ? Typ.equal_up_to_aliases(Ctx.empty, user_ty, elab_ty)
-          : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
-      if (!holds) {
-        Alcotest.failf(
-          "the program has the type %s, its elaboration %s",
-          QCheck_Util.show_core_typ(user_ty),
-          QCheck_Util.show_core_typ(elab_ty),
-        );
-      };
-      true;
-    };
-  };
+    (~exactly=false, ~on_closed_hole=() => (), ~on_elab=_ => (), exp): bool => {
+  let (m_user, elab) = StandaloneProgram.statics_and_elab(exp);
+  on_elab(elab);
+  let (m_elab, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+  let before = elab_type_of(m_user, exp);
+  let after = elab_type_of(m_elab, elab);
+  let holds =
+    exactly
+      ? Typ.equal_up_to_aliases(Ctx.empty, before, after)
+      : same_type(~on_closed_hole, Ctx.empty, before, after);
+  holds
+  || Alcotest.failf(
+       "Elaboration preserves type: the program has type %s, its elaboration %s",
+       QCheck_Util.show_core_typ(before),
+       QCheck_Util.show_core_typ(after),
+     );
 };
 
-let elaboration_law = (~quick, ~count, name, programs) => {
-  let left_out = QuickAndSlow.aim("compared with a quantifier left out");
+let elaboration_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
+  let inserted = QuickAndSlow.aim("with a quantifier inserted");
+  let closed = QuickAndSlow.aim("with an open tuple hole closed");
+  let on_elab = elab =>
+    if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+      QuickAndSlow.reach(inserted);
+    };
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[left_out],
+    ~slow_cases?,
+    ~aims=[inserted, closed],
     "Elaboration preserves type: " ++ name,
     programs,
-    exp => {
-      check_elaboration_preserves_type(exp)
-        ? {
-          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-            QuickAndSlow.reach(left_out);
-          };
-        }
-        : Alcotest.fail(
-            "missing root information for the program or its elaboration",
-          );
-      true;
-    },
+    check_elaboration_preserves_type(~on_elab, ~on_closed_hole=() =>
+      QuickAndSlow.reach(closed)
+    ),
   );
 };
 
@@ -140,13 +156,16 @@ let elaboration_laws =
     }),
   )
   @ elaboration_law(
-      ~quick=30,
-      ~count=1000,
+      ~quick=20,
+      ~count=2000,
+      ~slow_cases=QCheck_Util.arb_exp_full(),
       "any expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+      QCheck_Util.arb_exp_full(~fuel=2, ()),
     );
 
-/* Strip the outer `poly` layers an implicit `typfun` added around a term
+/* The info records the wrapper's type but stores only its body in
+   elab_term. For example, () : (poly x -> x).
+   Strip the outer `poly` layers an implicit `typfun` added around a term
    (`Statics.uexp_to_info_map`): their binders are the type variables `ctx`
    introduces over `typ_ctx`. */
 let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
@@ -170,25 +189,6 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
     strip(ty);
   };
 
-/* Property: checking any sub-expression's elaboration on its own in its
-   context produces the type recorded for it in the whole program.
-
-   What is compared:
-   - `elab_term` is re-checked in `ctx` with `use_mode = None`, because
-     literals, operators, and unlabeled tuple entries in an elaborated term
-     already have their kinds and label status decided.
-   - Types are normalized in their contexts and compared up to aliases and
-     equi-recursive unfolding (`Typ.equal_up_to_aliases`).
-
-   What is left out and why:
-   - An open unlabeled `?` tuple entry recorded before elaboration (`(?, 1)`)
-     may become closed (`((?), 1)`) when its elaboration is re-checked, never
-     the reverse: only an editable empty hole before elaboration can still
-     acquire a label.
-   - Outer `poly` layers added by an implicit `typfun` around a term that
-     does not write one (`() : (poly x -> x)`): statics records the `poly`
-     wrapper's type on the term while keeping the body as `elab_term`, with
-     the wrapper's binders added to `ctx` over `typ_ctx`. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -203,24 +203,22 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
     QCheck_Util.show_core_typ(fresh_ty),
   );
 
-let close_open_entries =
-  Typ.map_term(~f_typ=(cont, ty) =>
-    switch (ty.term) {
-    | Prod(entries) =>
-      cont({
-        ...ty,
-        term: Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
-      })
-    /* Only product entries can be open; every other type form is unchanged. */
-    | _ => cont(ty)
-    }
-  );
+/* Synthesize the elaborated part alone, in its lexical context with
+   no expected type or numeric mode to decide its operators again. */
+let fresh_type = (ctx, elab_term) => {
+  let (m, _) =
+    Statics.mk(CoreSettings.on, Ctx.set_use_mode(ctx, None), elab_term);
+  switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m)) {
+  | None =>
+    Alcotest.fail("missing root info for a sub-expression's elaboration")
+  | Some({ elab_syn_ty, ctx, _ }) =>
+    Typ.normalize(ctx, elab_syn_ty) |> Typ.all_ids_temp
+  };
+};
 
-/* Every sub-expression of `exp` whose recorded `elab_syn_ty` differs from a
-   fresh synthesis of its `elab_term`. */
+/* Every part must synthesize the type recorded for it in the whole program. */
 let differing_subs =
     (
-      ~on_compare=() => (),
       ~on_closed_hole=() => (),
       ~on_implicit_poly=() => (),
       info_map: Statics.Map.t,
@@ -228,88 +226,47 @@ let differing_subs =
     )
     : list(syn_disagreement) => {
   let results = ref([]);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (cont, sub) => {
-          switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
-          | None => ()
-          | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
-            let recorded_ty =
-              without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
-            if (!phys_equal(recorded_ty, elab_syn_ty)) {
-              on_implicit_poly();
-            };
-            let parent_norm = Typ.normalize(ctx, recorded_ty);
-            let (m_elab, _) =
-              Statics.mk(
-                CoreSettings.on,
-                Ctx.set_use_mode(ctx, None),
-                elab_term,
-              );
-            switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
-            | None =>
-              Alcotest.fail(
-                "missing root info when re-checking sub-expression elaboration",
-              )
-            | Some({ elab_syn_ty: fresh_syn, ctx: elab_ctx, _ }) =>
-              on_compare();
-              let fresh_norm = Typ.normalize(elab_ctx, fresh_syn);
-              let parent_ty = Typ.all_ids_temp(parent_norm);
-              let fresh_ty = Typ.all_ids_temp(fresh_norm);
-              let agrees =
-                if (Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
-                  true;
-                } else if (Typ.is_more_precise(ctx, fresh_ty, parent_ty)
-                           && Typ.equal_up_to_aliases(
-                                ctx,
-                                close_open_entries(parent_ty),
-                                close_open_entries(fresh_ty),
-                              )) {
-                  on_closed_hole();
-                  true;
-                } else {
-                  false;
-                };
-              if (!agrees) {
-                let disagreement = {
-                  sub,
-                  parent_ty,
-                  fresh_ty,
-                };
-                results := [disagreement, ...results^];
-              };
-            };
-          };
-          cont(sub);
-        },
-      exp,
-    );
+  let check = (cont, sub) => {
+    switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
+    | None =>
+      Alcotest.failf(
+        "missing sub-expression info for %s",
+        QCheck_Util.show_core_exp(sub),
+      )
+    | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
+      let recorded = without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
+      if (!phys_equal(recorded, elab_syn_ty)) {
+        on_implicit_poly();
+      };
+      let parent_ty = Typ.normalize(ctx, recorded) |> Typ.all_ids_temp;
+      let fresh_ty = fresh_type(ctx, elab_term);
+      if (!same_type(~on_closed_hole, ctx, parent_ty, fresh_ty)) {
+        results :=
+          [
+            {
+              sub,
+              parent_ty,
+              fresh_ty,
+            },
+            ...results^,
+          ];
+      };
+    };
+    cont(sub);
+  };
+  ignore(Exp.map_term(~f_exp=check, exp));
   results^;
 };
 
 let check_subexp_synthesis_agrees =
-    (
-      ~on_compare=?,
-      ~on_closed_hole=?,
-      ~on_implicit_poly=?,
-      exp: Language.Exp.t,
-    )
-    : unit => {
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+    (~on_closed_hole=?, ~on_implicit_poly=?, exp: Language.Exp.t): unit => {
+  let info_map = statics_unchecked(exp);
   Alcotest.(
     check(
       list(string),
       "Sub-expression synthesis agrees with a fresh run",
       [],
-      differing_subs(
-        ~on_compare?,
-        ~on_closed_hole?,
-        ~on_implicit_poly?,
-        info_map,
-        exp,
-      )
+      differing_subs(~on_closed_hole?, ~on_implicit_poly?, info_map, exp)
       |> List.map(~f=show_syn_disagreement),
     )
   );
@@ -339,35 +296,26 @@ let has_module = (exp: Language.Exp.t): bool => {
 };
 
 let subexp_synthesis_laws = {
-  let compared = QuickAndSlow.aim(~minimum=1500, "compared");
   let modules =
     QuickAndSlow.aim(~minimum=1, "compared a program with modules");
-  /* About 19 of 3000 programs have one. */
   let closed_hole =
     QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
   let implicit_poly = QuickAndSlow.aim("with an implicit poly");
-  QuickAndSlow.law(
-    ~quick=50,
+  all_syntax(
+    ~quick=15,
     ~count=3000,
-    ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~aims=[compared, modules, closed_hole, implicit_poly],
+    ~aims=[modules, closed_hole, implicit_poly],
     "Sub-expression synthesis agrees with a fresh run",
-    QCheck_Util.arb_exp_full(~fuel=2, ()),
     exp => {
-      let did_compare = ref(false);
       let did_closed_hole = ref(false);
       let did_poly = ref(false);
       check_subexp_synthesis_agrees(
-        ~on_compare=() => did_compare := true,
         ~on_closed_hole=() => did_closed_hole := true,
         ~on_implicit_poly=() => did_poly := true,
         exp,
       );
-      if (did_compare^) {
-        QuickAndSlow.reach(compared);
-        if (has_module(exp)) {
-          QuickAndSlow.reach(modules);
-        };
+      if (has_module(exp)) {
+        QuickAndSlow.reach(modules);
       };
       if (did_closed_hole^) {
         QuickAndSlow.reach(closed_hole);
@@ -388,12 +336,21 @@ let elaboration_names_no_alias = exp => {
   | [] => true
   | names =>
     QCheck.Test.fail_reportf(
-      "free type names %s in %s",
+      "free type names %s after elaborating %s to %s",
       String.concat(~sep=", ", names),
+      QCheck_Util.show_core_exp(exp),
       QCheck_Util.show_core_exp(elab),
     )
   };
 };
+
+let alias = (name, body) =>
+  IdTagged.FreshGrammar.(Exp.ty_alias(TPat.var(name), Typ.int(), body));
+
+/* A random name rarely refers to a declaration. Check each draw both
+   as it stands and with an ascription that uses a local alias. */
+let with_alias = exp =>
+  alias("T", Exp.fresh(Asc(exp, IdTagged.FreshGrammar.Typ.var("T"))));
 
 /* Each program under two type aliases of the names it uses, another expression
    as a theorem statement, checked against a type from outside. */
@@ -406,14 +363,6 @@ let qcheck_types_resolved = (~name, ~count) =>
       QCheck_Util.arb_exp(~minimal_idents=true, 10),
     ),
     ((exp, prop)) => {
-      let alias = (name, body) =>
-        Exp.fresh(
-          TyAlias(
-            IdTagged.FreshGrammar.TPat.var(name),
-            IdTagged.FreshGrammar.Typ.int(),
-            body,
-          ),
-        );
       let program =
         alias(
           "x",
@@ -481,14 +430,13 @@ let module_interface_preservation =
     )
   });
 
-let multihole_type_exclusion =
-  Alcotest.test_case(
-    "subexpression property excludes multihole wrapper types", `Quick, () => {
-    List.iter(["(). (())", "[? . (())]"], ~f=code =>
+let multihole_recheck =
+  Alcotest.test_case("Recheck expressions in broken fields too", `Quick, () => {
+    List.iter(["y.(74)", "(). (())", "[? . (())]"], ~f=code =>
       check_no_violations(
         ~violations=differing_subs,
         ~show=show_syn_disagreement,
-        ~msg="multihole wrapper type is outside the property",
+        ~msg=code,
         parse_exp(code),
       )
     )
@@ -790,7 +738,7 @@ let qcheck_undeclared_constructors_are_marked =
 /* The elaboration of `exp`, checked again, has just the type recorded. */
 let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
   Alcotest.(check(bool))(
-    "there are two types to compare",
+    "the elaboration has the recorded type",
     true,
     check_elaboration_preserves_type(~exactly=true, exp),
   );
@@ -825,7 +773,7 @@ let tests = (
       ),
     ),
     module_interface_preservation,
-    multihole_type_exclusion,
+    multihole_recheck,
     analytic_expectation_regressions,
     recursive_member_recheck,
     recursive_equality_checks,
@@ -864,6 +812,9 @@ let tests = (
         [
           "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
           "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : ? -> ? = fun x -> f(x) + 1 in f",
+          "let f : Int -> ? = fun x -> f(x) in f",
+          "let f = fun x -> f(x) + 1 in f",
           /* 2892/F14, F15 */
           "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
           "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
@@ -928,7 +879,32 @@ f|},
         );
       },
     ),
-    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Erasing a type alias does not expose another placeholder", `Quick, () =>
+      List.iter(
+        ["_(_, (type t = Int in _))", "_(_, (type ? = () in _))"],
+        ~f=src => {
+          let exp = parse_exp(src);
+          check_elaboration_has_type(exp);
+          check_subexp_synthesis_agrees(exp);
+        },
+      )
+    ),
+    member_types(
+      `Quick,
+      "A checked module synthesizes its own type even with a field mismatch",
+      [
+        "{ let x = 48 } : (x=Bool)",
+        "{ let x = 48 } : (x=?)",
+        "{ let y = 48 } : ?",
+        "{ let y = 1 } + 1",
+        "{ let y = 48 } : (x=Bool, z=Int)",
+        "{ let (x, y) = (1, 2) } : (x=Bool, y=Bool)",
+      ],
+    ),
+    Alcotest.test_case("A module member keeps its type", `Quick, () =>
+      check_elaboration_has_type(parse_exp("{ module y = (y=1) }"))
+    ),
     Alcotest.test_case(
       "Elaboration preserves type: a label written twice", `Quick, () =>
       Alcotest.(check(bool))(
@@ -978,13 +954,9 @@ f|},
       "An already-elaborated numeric negation keeps its kind when re-checked",
       `Quick,
       () => {
-        List.iter(
-          ["use Float in - B", "use SInt in - B", "use Nat in - 82"], ~f=src =>
-          check_elaboration_has_type(parse_exp(src))
-        );
+        check_elaboration_has_type(parse_exp("use Nat in - 82"));
         List.iter(
           [
-            "(- B) : Float",
             "(- (3 : Int)) : Float",
             "() <= - 0.000002",
             "use Float in (1 : Int)",
@@ -992,6 +964,16 @@ f|},
           ~f=src =>
           check_subexp_synthesis_agrees(parse_exp(src))
         );
+      },
+    ),
+    Alcotest.test_case(
+      "Numeric negation of an unbound constructor keeps its kind",
+      `Slow,
+      () => {
+        List.iter(["use Float in - B", "use SInt in - B"], ~f=src =>
+          check_elaboration_has_type(parse_exp(src))
+        );
+        check_subexp_synthesis_agrees(parse_exp("(- B) : Float"));
       },
     ),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
@@ -1004,6 +986,14 @@ f|},
         {|type S = {type T; let v:T} in
 let f : {let n:Int} -> S = fun _ -> {type T=Bool;let v=true} in
 let p = (module A = {let n=1} in {let f=f;let k=f(A).v}) in p.k+1|},
+        {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
+        {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3 } } in m|},
+      ],
+    ),
+    member_types(
+      `Slow,
+      "A member keeps its type through a call that returns a module",
+      [
         {|type C = { type T; let v : T; let read : T -> Int } in
 let mk(x : Float) : C = { type T = Int; let v = 1; let read(n) = n } in
 use Float in let t : mk(1).T = mk(1.0).v in mk(1.0).read(t)|},
@@ -1011,8 +1001,6 @@ use Float in let t : mk(1).T = mk(1.0).v in mk(1.0).read(t)|},
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
-        {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
-        {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3 } } in m|},
       ],
     ),
     member_types(
@@ -1095,10 +1083,9 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
       statics_finishes,
     )
   @ all_syntax(
-      ~quick=30,
-      ~count=2000,
-      "An elaborated term carries no user alias",
-      elaboration_names_no_alias,
+      ~quick=15, ~count=2000, "An elaborated term carries no user alias", exp =>
+      elaboration_names_no_alias(exp)
+      && elaboration_names_no_alias(with_alias(exp))
     )
   @ Programs.hidden_law(
       ~quick=2,
@@ -1115,7 +1102,7 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
   @ subexp_synthesis_laws
   @ path_types_resolved
   @ Programs.hidden_law(
-      ~quick=3,
+      ~quick=1,
       ~count=120,
       "Sub-expression synthesis agrees under abstract declarations",
       src => {
