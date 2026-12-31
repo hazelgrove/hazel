@@ -18,6 +18,7 @@ let printed = (m: EvalResult.Model.t) =>
       value,
       Haz3lcore.Printer.of_zipper(~holes="?", ed.editor.state.zipper),
     )
+  /* Only a calculated value and its editor can witness what was printed. */
   | _ => failwith("no displayed value")
   };
 
@@ -110,6 +111,7 @@ let check_cell =
         when Poly.equal(expected, actual) =>
       ()
     | (_, ResultPending(_)) => fail("still running")
+    /* Any other pair fails the law until we compare its observations too. */
     | _ => fail("different outcomes on a fresh page")
     };
   };

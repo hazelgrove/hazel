@@ -92,9 +92,13 @@ let examples =
           | Exercises(m) =>
             switch (ExercisesMode.Model.get_current(m)) {
             | Code(m) => List.length(m.cells.hidden_bugs) - 1
-            | _ => fail("expected code exercise")
+            | Derivation(_)
+            | Theorem(_) => fail("expected code exercise")
             }
-          | _ => fail("expected exercise")
+          | Scratch(_)
+          | Documentation(_)
+          | Config(_)
+          | Tutorial(_) => fail("expected exercise")
           };
         if (List.is_empty(waiting)) {
           fail("no acknowledgement queued before deletion");
@@ -242,14 +246,15 @@ let origin = page => {
       List.nth_exn(m.scratchpads, m.current).name,
     )
   | Exercises(m) => ExerciseAt(m.current)
-  | _ => Other
+  | Tutorial(_)
+  | Config(_) => Other
   };
 };
 
 let nth = (xs, n, f) =>
   switch (xs) {
   | [] => ()
-  | _ => f(List.nth_exn(xs, Int.rem(n, List.length(xs))))
+  | [_, ..._] => f(List.nth_exn(xs, Int.rem(n, List.length(xs))))
   };
 let remove = (x, xs) => List.filter(xs, ~f=y => !phys_equal(x, y));
 let lookup = (xs, key) => List.Assoc.find(xs, key, ~equal=String.equal);
@@ -268,6 +273,7 @@ let check_view = page => {
       switch (c.result.display) {
       | Evaluation(Calculated(Some((_, display)))) =>
         Edit.check_ids(display.editor.state.zipper)
+      /* Only an actual result editor supplies a zipper to check. */
       | _ => ()
       };
     },
@@ -296,6 +302,7 @@ let drag = (page, n) => {
         Project(SetSyntax(0, Livelit, Option.value_exn(sent^))),
       ),
     );
+  /* A drag needs exactly one livelit as its unambiguous target. */
   | _ => None
   };
 };
@@ -393,6 +400,7 @@ let running_can_finish = (page, live) => {
             Option.is_some(c.editor.statics.catch_up)
             && CodeWithStatics.StaticsDebounce.pending() =>
         ()
+      /* No other state exhibits a request, queued final or timer. */
       | _ => failwith("cell " ++ key ++ " is Running with no way to finish")
       };
     }
@@ -481,6 +489,7 @@ let schedule = (page: page, timeout, source) => {
       !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
     | (ExerciseAt(n), Exercises(m)) when n == m.current =>
       Option.is_none(lookup(cells(page), key))
+    /* Only the original collection can witness deletion. */
     | _ => false
     };
   };
@@ -534,6 +543,7 @@ let schedule = (page: page, timeout, source) => {
                     injected := [(r, err), ...injected^]
                   | (Ack | Partial, ResultPending(Evaluating))
                   | (Final, ResultOk(_) | ResultFail(_)) => ()
+                  /* New reply phases must fail until their postcondition is checked. */
                   | _ =>
                     failwith("wrong phase after " ++ show_reply(msg.reply))
                   };
@@ -691,10 +701,15 @@ let schedule = (page: page, timeout, source) => {
         switch (e) {
         | Code(_) when Int.rem(n, 2) == 1 =>
           MakeActive(Exercises(Code(Cell(YourTestsTesting, MainEditor))))
-        | _ => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
+        | Code(_)
+        | Theorem(_)
+        | Derivation(_) => Test_SaveLeft.answer(Test_SaveLeft.kind_of(e))
         };
       apply(selection);
-    | _ => ()
+    | Scratch(_)
+    | Documentation(_)
+    | Config(_)
+    | Tutorial(_) => ()
     };
   let change = add =>
     switch (history(page).current.editors) {
@@ -708,12 +723,14 @@ let schedule = (page: page, timeout, source) => {
             DeleteBuggyImplementation(List.length(c.cells.hidden_bugs) - 1),
           );
         }
-      | _ => ()
+      | Derivation(_)
+      | Theorem(_) => ()
       }
     | Scratch(_)
     | Documentation(_) =>
       apply(Editors(Scratch(add ? AddSlide : DeleteSlide)))
-    | _ => ()
+    | Config(_)
+    | Tutorial(_) => ()
     };
   let counted_undo = ref(false);
   let run =
@@ -759,7 +776,8 @@ let schedule = (page: page, timeout, source) => {
           ),
         );
         focus(n);
-      | _ => ()
+      | Config(_)
+      | Tutorial(_) => ()
       }
     | Add => change(true)
     | Delete => change(false)
