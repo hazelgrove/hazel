@@ -324,9 +324,9 @@ let agreement_tests = [
     ],
   ),
   check(
-    "A module in a labeled tuple has no path, so its members stand alone",
+    "A module in a labeled tuple has a path, as one in a module has",
     "let p = (a={ type T = Int; let x : T = 1 }) in p.a.x",
-    [("p.a.x", "Int")],
+    [("p.a.x", "p.a.T")],
     ~whole="Int",
   ),
   check(
