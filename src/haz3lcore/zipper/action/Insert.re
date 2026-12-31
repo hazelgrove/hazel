@@ -567,6 +567,7 @@ let merge = (z: t, ~root): option(t) => {
       replace_shard(~id?, Right, Token.append(l, r), z, ~root)
       |> Option.value_exn;
     Some(Caret.set(Inner(Token.length(l) - 1), z));
+  /* A merge requires both tokens and every seam condition above. */
   | _ => None
   };
 };
