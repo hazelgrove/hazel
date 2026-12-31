@@ -3236,6 +3236,42 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
     )
   );
 
+/* 2782/F146: the nested patterns used to take exponential work. Allow
+   cubic growth (about six times the nodes from 11 to 22), linear for
+   the flat chain. */
+let pattern_work = (~n, ~growth, name, pattern) =>
+  Test_TypWalk.at_once(
+    ~count=IdTagged.built,
+    ~n,
+    ~growth,
+    name,
+    depth => {
+      open IdTagged.FreshGrammar;
+      let exp =
+        Exp.(
+          fn(
+            Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
+            match(
+              var("x"),
+              [(pattern(depth), int(0)), (Pat.wild(), int(1))],
+            ),
+            None,
+            None,
+          )
+        );
+      let (map, _) = statics(exp);
+      check(bool, "no errors", false, has_errors(map));
+    },
+  );
+
+let nest_pattern = (f, depth) =>
+  List.fold(
+    List.range(0, depth),
+    ~init=IdTagged.FreshGrammar.Pat.int(1),
+    ~f=(acc, _) =>
+    f(acc)
+  );
+
 let tests = (
   "LabelSoundness",
   List.concat([
@@ -4467,58 +4503,25 @@ let tests = (
         }
       )
     ),
-    /* 2782/F146: 16 lists in each other took ten seconds */
-    test_case(
-      "Nested list patterns and long cons chains at ? check quickly",
-      `Quick,
-      () => {
-        open IdTagged.FreshGrammar;
-        let nested_list =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.list_lit([acc])
-          );
-        let nested_cons =
-          List.fold(
-            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
-            Pat.cons(acc, Pat.list_lit([]))
-          );
-        let long_cons =
-          List.fold(
-            List.init(300, ~f=i => i + 1),
-            ~init=Pat.list_lit([]),
-            ~f=(acc, i) =>
-            Pat.cons(Pat.int(i), acc)
-          );
-        List.iter(
-          [nested_list, nested_cons, long_cons],
-          ~f=pat => {
-            let exp =
-              Exp.(
-                fn(
-                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
-                  match(
-                    var("x"),
-                    [(pat, int(0)), (Pat.wild(), int(1))],
-                  ),
-                  None,
-                  None,
-                )
-              );
-            let t0 = Stdlib.Sys.time();
-            let (map, _) = statics(exp);
-            let elapsed = (Stdlib.Sys.time() -. t0) *. 1000.;
-            check(bool, "no errors", false, has_errors(map));
-            check(
-              bool,
-              Printf.sprintf("checked in %.0f ms (< 5000 ms)", elapsed),
-              true,
-              Float.(elapsed < 5000.),
-            );
-          },
-        );
-      },
+    pattern_work(
+      ~n=11,
+      ~growth=8,
+      "Nested list patterns at ?",
+      nest_pattern(p => IdTagged.FreshGrammar.Pat.list_lit([p])),
     ),
+    pattern_work(
+      ~n=11,
+      ~growth=8,
+      "Nested cons heads at ?",
+      nest_pattern(p => IdTagged.FreshGrammar.Pat.(cons(p, list_lit([])))),
+    ),
+    pattern_work(~n=150, ~growth=3, "Long cons chains at ?", n => {
+      IdTagged.FreshGrammar.(
+        List.fold(List.range(1, n + 1), ~init=Pat.list_lit([]), ~f=(acc, i) =>
+          Pat.cons(Pat.int(i), acc)
+        )
+      )
+    }),
     /* 2782/F143: these did not end */
     test_case(
       "A stuck if or case as argument is not cast without end", `Quick, () =>
