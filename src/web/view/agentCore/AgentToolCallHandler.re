@@ -79,7 +79,7 @@ let apply_overlay_action =
         ~init=(z, [], 0, []),
         paths,
       );
-    if (!List.is_empty(paths) && n_changed == 0) {
+    if (n_changed == 0) {
       let unresolved_sfx =
         switch (unresolved) {
         | [] => ""
