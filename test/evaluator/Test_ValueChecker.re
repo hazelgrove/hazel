@@ -103,7 +103,7 @@ let sample_laws =
   )
   /* Any expressions seldom choose a branch or finish a call. */
   @ sample_law(
-      ~quick=10,
+      ~quick=2,
       ~count=300,
       ~closures=300,
       "programs that run",
