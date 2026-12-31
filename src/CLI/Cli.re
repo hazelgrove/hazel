@@ -232,11 +232,7 @@ let format_test_result =
     let status_str =
       switch (status) {
       | Pass => "PASS"
-      | Fail
-          when
-            List.exists(reports, ~f=(r: TestMap.instance_report) =>
-              r.status == Timeout
-            ) => "FAIL / TIMEOUT"
+      | Fail when TestMap.has_timeout(reports) => "FAIL / TIMEOUT"
       | Fail => "FAIL"
       | Timeout => "TIMEOUT"
       | Indet => "INDET"

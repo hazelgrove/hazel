@@ -10,8 +10,15 @@ type instance_report = {
 
 let get_status: instance_report => TestStatus.t = report => report.status;
 
-let joint_status: list(instance_report) => TestStatus.t = reports =>
-  TestStatus.join_all(List.map(~f=get_status, reports));
+let joint_status: list(instance_report) => TestStatus.t =
+  fun
+  | [] => Indet /* A grading site that the student's run never reached. */
+  | reports => TestStatus.join_all(List.map(~f=get_status, reports));
+
+let has_timeout = reports =>
+  List.exists(reports, ~f=(r: instance_report) =>
+    Poly.equal(r.status, Timeout)
+  );
 
 let get_hint: instance_report => option(string) = report => report.hint;
 

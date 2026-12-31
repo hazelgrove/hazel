@@ -150,6 +150,7 @@ module ImplGradingReport: {
   };
   let mk:
     (
+      ~hidden_sites: unit => list(Util.Id.t),
       ~hints: list(CodeExercise.hint),
       ~test_results: option(Language.TestResults.t)
     ) =>

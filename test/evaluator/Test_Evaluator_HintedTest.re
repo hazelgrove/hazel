@@ -4,14 +4,16 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
-let elaborate = (code: string): Exp.t =>
+let elaborate_term = term =>
   snd(
     Statics.mk(
       CoreSettings.on,
       Builtins.ctx_init(Some(Operators.default_mode)),
-      parse_exp(code),
+      term,
     ),
   );
+
+let elaborate = code => elaborate_term(parse_exp(code));
 
 /* Elaborated by statics first, as a program is before it runs. */
 let hints = (code: string): list(option(string)) => {
@@ -28,12 +30,16 @@ let hint_case = (name, code, expected) =>
     check(list(option(string)), code, expected, hints(code))
   );
 
-/* The call can follow a completed test inside its own body. */
+/* A nested test can come before or after the one call to f. */
 let test_series = {
   let draw = st => {
     let n = QCheck.Gen.int_range(2, 6, st);
     let at = QCheck.Gen.int_bound(n - 1, st);
-    let nested = QCheck.Gen.bool(st);
+    let (nested, skipped) =
+      QCheck.Gen.oneof_list(
+        [(true, false), (true, true), (false, false)],
+        st,
+      );
     let tests =
       List.init(
         n,
@@ -41,26 +47,33 @@ let test_series = {
           let condition =
             if (i != at) {
               QCheck.Gen.oneof_list(["true", "false", "?"], st);
-            } else if (nested) {
+            } else if (!nested) {
+              "f(1) == 1";
+            } else {
               let inner =
                 Programs.gen_test(
                   QCheck.Gen.oneof_list(["true", "false"], st),
                   st,
                 );
-              "let _ = " ++ inner ++ " in f(1) == 1";
-            } else {
-              "f(1) == 1";
+              !skipped
+                ? "let _ = " ++ inner ++ " in f(1) == 1"
+                : "let _ = f(1) in let _ = " ++ inner ++ " in true";
             };
           Programs.gen_test(condition, st);
         },
       );
-    (nested ? at + 1 : at, String.concat(~sep="; ", tests));
+    ((nested ? at + 1 : at, skipped), String.concat(~sep="; ", tests));
   };
   QCheck.make(~print=snd, draw);
 };
 
-let reports = (definition, series) => {
-  let term = elaborate("let f = fun x -> " ++ definition ++ " in " ++ series);
+let reports = (definition, tests) => {
+  let term =
+    Web.EditorUtil.append_exp(
+      parse_exp("let f = fun x -> " ++ definition ++ " in ()"),
+      tests,
+    )
+    |> elaborate_term;
   switch (
     Evaluator.evaluate_and_limit(
       ~step_limit=4000,
@@ -73,10 +86,20 @@ let reports = (definition, series) => {
   };
 };
 
-/* Making just one test loop changes only its status. */
-let isolated_timeout = ((at, series)) => {
-  let before = reports("x", series);
-  let after = reports("f(x)", series);
+let grade = (before: TestResults.t, after, hints) =>
+  Web.CodeGrading.ImplGradingReport.mk(
+    ~hidden_sites=() => List.map(before.test_map, ~f=fst),
+    ~hints,
+    ~test_results=Some(after),
+  );
+
+/* A timeout preserves the hint slots, including an unexecuted inner test. */
+let isolated_timeout = (((at, skipped), series)) => {
+  let tests = parse_exp(series);
+  let before = reports("x", tests);
+  let after = reports("f(x)", tests);
+  let hints = List.init(before.total, ~f=Int.to_string);
+  let report = grade(before, after, hints);
   check(
     string,
     "the call passed",
@@ -85,16 +108,51 @@ let isolated_timeout = ((at, series)) => {
   );
   let expected =
     List.mapi(before.statuses, ~f=(i, s) =>
-      i == at ? "Timeout" : TestStatus.to_string(s)
+      i == at
+        ? "Timeout"
+        : skipped && i == at - 1 ? "Indet" : TestStatus.to_string(s)
     );
   check(
+    list(pair(string, string)),
+    "status for each exercise hint",
+    List.zip_exn(expected, hints),
+    List.map(report.hinted_results, ~f=((s, h)) =>
+      (TestStatus.to_string(s), h)
+    ),
+  );
+  let executed = xs => List.filteri(xs, ~f=(i, _) => !skipped || i != at - 1);
+  check(
     list(string),
-    "statuses in order",
-    expected,
+    "statuses of executed tests",
+    executed(expected),
     List.map(after.statuses, ~f=TestStatus.to_string),
   );
-  check(list(option(string)), "hints in order", before.hints, after.hints);
+  check(
+    list(option(string)),
+    "literal hints of executed tests",
+    executed(before.hints),
+    after.hints,
+  );
   true;
+};
+
+/* A failure at the same site can mask the timeout in the site counts. */
+let mixed_calls = () => {
+  let tests =
+    parse_exp(
+      "let _ = map([0,1], fun n -> test if n == 0 then false else let _ = f(n) in let _ = test true end in true end) in test true end",
+    );
+  let before = reports("x", tests);
+  let after = reports("f(x)", tests);
+  let report = grade(before, after, ["inner", "outer", "later"]);
+  check(
+    list(string),
+    "skipped before a failing site",
+    ["Indet", "Fail", "Pass"],
+    List.map(report.hinted_results, ~f=((status, _)) =>
+      TestStatus.to_string(status)
+    ),
+  );
 };
 
 /* Every invocation gets an allowance, including calls inside a function. */
@@ -102,7 +160,9 @@ let repeated_test = () => {
   let results =
     reports(
       "if x == 0 then f(x) else x",
-      "let _ = map([0,1,0], fun n -> test f(n) == n end) in test true end",
+      parse_exp(
+        "let _ = map([0,1,0], fun n -> test f(n) == n end) in test true end",
+      ),
     );
   let statuses =
     List.map(results.test_map, ~f=((_, instances)) =>
@@ -203,6 +263,7 @@ let tests = (
   [
     test_case("expired work is rolled back", `Quick, rollback),
     test_case("a long terminating test", `Quick, countdown),
+    test_case("timeout and failure at one site", `Quick, mixed_calls),
     test_case("per invocation", `Quick, repeated_test),
     test_case("scope boundary", `Quick, scope_boundary),
     test_case("the whole program stays bounded", `Quick, total_limit),
@@ -234,7 +295,7 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=8,
       ~count=64,
-      "only the looping test changes status",
+      "a timeout preserves exercise hint positions",
       test_series,
       isolated_timeout,
     ),

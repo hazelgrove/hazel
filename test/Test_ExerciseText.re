@@ -65,9 +65,48 @@ let model_submission = (s: CodeExercise.spec): CodeExercise.spec => {
   },
 };
 
-/* Ordinary passes on either side of a timeout still earn their points. */
-let partial_credit = () => {
-  let source = {|@title
+/* Each hint still has a row, and its link points to that test. */
+let check_hint_rows = (report, ids) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let jumps = ref([]);
+  let rows =
+    CodeGrading.ImplGradingReport.individual_reports(
+      ~signal_jump=
+        id => {
+          jumps := [id, ...jumps^];
+          Ui_effect.Ignore;
+        },
+      ~report,
+      ~editing_impl_grd_rep=false,
+      ~globals=Globals.Model.init(),
+      ~select_textbox=Ui_effect.Ignore,
+    )
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".test-report");
+  check(
+    list(string),
+    "visible hints",
+    ["inner", "outer", "later"],
+    List.concat_map(rows, ~f=H.select(~selector=".test-hint"))
+    |> List.map(~f=H.inner_text),
+  );
+  List.iter(rows, ~f=row => H.User_actions.click_on(row));
+  check(
+    bool,
+    "each hint links to its own site",
+    true,
+    List.equal(Id.equal, ids, List.rev(jumps^)),
+  );
+};
+
+/* A timeout can happen before or after a nested test. */
+let partial_credit = (~early, ()) => {
+  let body =
+    early
+      ? "let _ = f(1) in let _ = test false end in true"
+      : "let _ = test true end in f(1) == 1";
+  let source =
+    {|@title
 Partial
 @flags
 id=3335e34d-d211-4332-91e2-815e9e183885
@@ -86,7 +125,9 @@ let f = fun x -> f(x) in ¿
 @bug wrong
 let f = fun x -> 1 in ¿
 @test
-test let _ = test true end in f(1) == 1 end; test true end
+test |}
+    ++ body
+    ++ {| end; test true end
 @hints
 inner
 outer
@@ -98,20 +139,33 @@ later
     | Theorem(_)
     | Derivation(_) => fail("expected a code exercise")
     };
-  let report =
-    CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec)
-    |> GradeExercise.grade_code;
+  let eds = CodeExercise.eds_of_spec(~settings=CoreSettings.on, spec);
+  let report = GradeExercise.grade_code(eds);
   let (points, max) = CodeGrading.GradingReport.overall_score(report);
   check(float(0.), "available points", 3., max);
   check(
     list(pair(string, string)),
     "completed tests keep their hints",
-    [("Pass", "inner"), ("Timeout", "outer"), ("Pass", "later")],
+    [
+      (early ? "Indet" : "Pass", "inner"),
+      ("Timeout", "outer"),
+      ("Pass", "later"),
+    ],
     List.map(report.impl_grading_report.hinted_results, ~f=((status, hint)) =>
       (TestStatus.to_string(status), hint)
     ),
   );
-  check(float(0.), "earned points", 2., points);
+  check(float(0.), "earned points", early ? 1. : 2., points);
+  let reference =
+    GradeExercise.grade_code({
+      ...eds,
+      your_impl: eds.correct_impl,
+    });
+  let expected = Option.value_exn(reference.impl_grading_report.test_results);
+  check_hint_rows(
+    report.impl_grading_report,
+    List.map(expected.test_map, ~f=fst),
+  );
   check(
     list(string),
     "only the completed failure exposes a mutant",
@@ -1228,7 +1282,16 @@ let tests = [
   (
     "ExerciseText.grading",
     [
-      test_case("points around a timeout", `Slow, partial_credit),
+      test_case(
+        "points around a timeout",
+        `Slow,
+        partial_credit(~early=false),
+      ),
+      test_case(
+        "timeout before an inner test",
+        `Slow,
+        partial_credit(~early=true),
+      ),
       ...grading_tests,
     ],
   ),

@@ -4,7 +4,11 @@ type instance_report = {
   status: TestStatus.t,
   hint: option(string),
 };
+/* A site with no calls in a grading report is indeterminate. */
 let joint_status: list(instance_report) => TestStatus.t;
+
+/* A failed site can also contain a timeout. */
+let has_timeout: list(instance_report) => bool;
 
 /* A test, and what each evaluation of it gave, in order. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

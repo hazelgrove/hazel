@@ -13,8 +13,7 @@ type t = {
   timed_out: int,
 };
 
-let mk_results = (~descriptions=[], tests: TestMap.t): t => {
-  let test_map = TestMap.to_list(tests);
+let of_reports = (~descriptions, test_map): t => {
   let statuses =
     List.map(test_map, ~f=((_, reports)) => TestMap.joint_status(reports));
   let count = status => List.count(statuses, ~f=Poly.equal(status));
@@ -30,6 +29,9 @@ let mk_results = (~descriptions=[], tests: TestMap.t): t => {
     timed_out: count(Timeout),
   };
 };
+
+let mk_results = (~descriptions=[], tests: TestMap.t): t =>
+  of_reports(~descriptions, TestMap.to_list(tests));
 
 let result_summary_str =
     (~n, ~p, ~q, ~n_str, ~ns_str, ~p_str, ~q_str, ~r_str): string => {

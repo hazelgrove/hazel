@@ -836,7 +836,49 @@ module ImplGradingReport = {
     hinted_results: list((TestStatus.t, hint)),
   };
 
-  let mk = (~hints: list(hint), ~test_results: option(TestResults.t)): t => {
+  /* Hints follow the hidden tests on the reference solution. A timeout
+     can skip a site, so take only the order from that run. Keep any
+     additional sites that actually ran, and never copy a reference call. */
+  let align_sites = (sites, results: TestResults.t) => {
+    let actual = Id.Map.of_list(results.test_map);
+    if (List.for_all(sites, ~f=Id.Map.mem(actual))) {
+      results;
+    } else {
+      let expected = Id.Set.of_list(sites);
+      let ordered =
+        List.map(sites, ~f=id =>
+          (id, Option.value(Id.Map.find(actual, id), ~default=[]))
+        );
+      let extra =
+        List.filter(results.test_map, ~f=((id, _)) =>
+          !Id.Set.mem(expected, id)
+        );
+      TestResults.of_reports(
+        ~descriptions=results.descriptions,
+        ordered @ extra,
+      );
+    };
+  };
+
+  let mk =
+      (
+        ~hidden_sites,
+        ~hints: list(hint),
+        ~test_results: option(TestResults.t),
+      )
+      : t => {
+    let test_results =
+      switch (test_results) {
+      | Some(results)
+          when
+            !List.is_empty(hints)
+            && List.exists(results.test_map, ~f=((_, calls)) =>
+                 TestMap.has_timeout(calls)
+               ) =>
+        Some(align_sites(hidden_sites(), results))
+      | Some(_)
+      | None => test_results
+      };
     let hinted_results =
       switch (test_results) {
       | Some(test_results) =>
@@ -1186,6 +1228,16 @@ module GradingReport = {
       SyntaxReport.mk(~your_impl=eds.your_impl, ~tests=eds.syntax_tests),
     impl_grading_report:
       ImplGradingReport.mk(
+        ~hidden_sites=
+          () =>
+            switch (stitched_tests.instructor) {
+            | None => []
+            | Some(reference) =>
+              List.filter_map(reference.test_map, ~f=((id, _)) =>
+                Id.Map.mem(eds.hidden_tests.tests.syntax.terms, id)
+                  ? Some(id) : None
+              )
+            },
         ~hints=eds.hidden_tests.hints,
         ~test_results=stitched_tests.hidden_tests,
       ),
