@@ -630,40 +630,38 @@ let hidden_arity = () => {
    in the evaluator and after every step. */
 let partial_equations = () => {
   List.iter(
-    [
-      Printf.sprintf("(%s, %s)"),
-      Printf.sprintf("[%s -> %s]"),
-      Printf.sprintf("(a=%s, label=%s)"),
-      Printf.sprintf("poly a -> (%s, %s)"),
-      Printf.sprintf("{ let a:%s; let b:%s }"),
-      Printf.sprintf("+ A(%s) + B(%s)"),
-      Printf.sprintf("+ Entry(%s, %s) + Next(V)"),
-    ],
-    ~f=shape => {
-      let view = shape("T", "?");
-      let own = shape("Int", "String");
-      let ask = (fits, ty) =>
-        check_view(
-          fits,
-          Printf.sprintf(
-            "type S1={type T;type V=%s;let x:Int} in type S2={type T;type V=%s;let x:Int} in module A:S1={type T=Int;type V=%s;let x=1} in let d:?=A in let b:S2=d in b.x",
-            view,
-            shape("T", ty),
-            own,
-          ),
-        );
-      ask(true, "String");
-      ask(false, "Bool");
-    },
-  );
+    /* The programs below have a tuple. */
+
+      [Printf.sprintf("+ Entry(%s, %s) + Next(V)")]
+      @ QuickAndSlow.in_full_run([
+          Printf.sprintf("(%s, %s)"),
+          Printf.sprintf("[%s -> %s]"),
+          Printf.sprintf("(a=%s, label=%s)"),
+          Printf.sprintf("poly a -> (%s, %s)"),
+          Printf.sprintf("{ let a:%s; let b:%s }"),
+          Printf.sprintf("+ A(%s) + B(%s)"),
+        ]),
+      ~f=shape => {
+        let view = shape("T", "?");
+        let own = shape("Int", "String");
+        let ask = (fits, ty) =>
+          check_view(
+            fits,
+            Printf.sprintf(
+              "type S1={type T;type V=%s;let x:Int} in type S2={type T;type V=%s;let x:Int} in module A:S1={type T=Int;type V=%s;let x=1} in let d:?=A in let b:S2=d in b.x",
+              view,
+              shape("T", ty),
+              own,
+            ),
+          );
+        ask(true, "String");
+        ask(false, "Bool");
+      },
+    );
   List.iter(
     [
       {|module M : { type T; type U = (T, ?); let x : Int } = { type T = Int; type U = (T, Int); let x = 1 } in
 ((M : ?) : { type T = ?; type U = (?, Bool); let x : Int }).x|},
-      {|type S1 = { module I:{type T}; type V = (I.T, ?); let x : Int } in
-type S2 = { module I:{type T}; type V = (I.T, Bool); let x : Int } in
-module A : S1 = { module I = {type T=Int}; type V = (Int, String); let x = 1 } in
-let d : ? = A in let b : S2 = d in b.x|},
       {|type S1 = { type T(a); type V = (T(Int), ?); let x : Int } in
 type S2 = { type T(a); type V = (T(Int), Bool); let x : Int } in
 module A : S1 = { type T(a) = a; type V = (Int, String); let x = 1 } in
@@ -672,11 +670,17 @@ let d : ? = A in let b : S2 = d in b.x|},
 type S2 = { type T; type V(a) = (T, Bool); let x : Int } in
 module A : S1 = { type T = Int; type V(b) = (Int, b); let x = 1 } in
 let d : ? = A in let b : S2 = d in b.x|},
-      {|type S1 = { type T; type V = {let w:T;let x:?}; let x : Int } in
+    ]
+    @ QuickAndSlow.in_full_run([
+        {|type S1 = { module I:{type T}; type V = (I.T, ?); let x : Int } in
+type S2 = { module I:{type T}; type V = (I.T, Bool); let x : Int } in
+module A : S1 = { module I = {type T=Int}; type V = (Int, String); let x = 1 } in
+let d : ? = A in let b : S2 = d in b.x|},
+        {|type S1 = { type T; type V = {let w:T;let x:?}; let x : Int } in
 type S2 = { type T; type V = {let x:Bool;let w:T}; let x : Int } in
 module A : S1 = { type T = Int; type V = {let x:String;let w:Int}; let x = 1 } in
 let d : ? = A in let b : S2 = d in b.x|},
-    ],
+      ]),
     ~f=check_view(false),
   );
 };

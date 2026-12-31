@@ -747,12 +747,14 @@ let test_manifest_holes =
         ++ "; let x:Int }).x";
       List.iter(
         [
-          "{ ? }",
           "{ let a:Int; ? }",
-          "[{ ? }]",
-          "{ let ?:Int }",
           "{ type ? = Int }",
-          "{ module ?:{ let n:Int } }",
+          ...QuickAndSlow.in_full_run([
+               "{ ? }",
+               "[{ ? }]",
+               "{ let ?:Int }",
+               "{ module ?:{ let n:Int } }",
+             ]),
         ],
         ~f=ty => {
           let a = "type A=" ++ ty ++ " in ";
@@ -773,7 +775,8 @@ let test_manifest_holes =
         },
       );
       List.iter(
-        ["?", "let ?:a", "type ? = a", "module ?:{ let x:a }"],
+        ["?", "let ?:a"]
+        @ QuickAndSlow.in_full_run(["type ? = a", "module ?:{ let x:a }"]),
         ~f=item => {
           let sig_ = ty =>
             "{ "
@@ -807,10 +810,12 @@ let test_manifest_holes =
       let waits = "({ type T = { ? }; let x = 1 }:{ type T = { ? }; let x:Int }).x";
       List.iter(
         [
-          "type S=abs a -> {?} in ",
           "type F(a)={?} in type S(b)=F([b]) in ",
-          "type F(a,b)={?} in type S(c)=F(Int,c) in ",
-          "module M={type F(a)={?}} in type S(b)=M.F(b) in ",
+          ...QuickAndSlow.in_full_run([
+               "type S=abs a -> {?} in ",
+               "type F(a,b)={?} in type S(c)=F(Int,c) in ",
+               "module M={type F(a)={?}} in type S(b)=M.F(b) in ",
+             ]),
         ],
         ~f=scope => {
           check_results(
@@ -843,246 +848,258 @@ let test_manifest_holes =
 
 /* A module cast through `?` to a signature that it does not have is stuck, as a
    labeled tuple is at a type of other labels. */
-let test_casts_through_unknown =
-  test_case(
-    "A module cast through ? waits where it does not fit its signature",
-    `Quick,
-    () =>
-    List.iter(
-      [
-        /* As this does. */
-        ("(x=1):(x=Int, y=Int)", {|(((x = 1) : ?) : (x = Int, y = Int))|}),
-        (
-          "{ let x = 1 }:{ let x:Int; let y:Int }",
-          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int })|},
-        ),
-        (
-          "({ let x = 1 }:{ let x:Int; let y:Int }).y",
-          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int }).y|},
-        ),
-        (
-          "{ type T = Int; let x = 1 }:{ type T = Bool; let x:Int }",
-          {|(({ type T = Int; let x = 1 } : ?) : { type T = Bool; let x : Int })|},
-        ),
-        (
-          "{ let x = 1 }:{ type T = Int; let x:Int }",
-          {|(({ let x = 1 } : ?) : { type T = Int; let x : Int })|},
-        ),
-        /* What fits goes through. */
-        (
-          "{ type T = Int; let x = 1 }",
-          {|(({ type T = Int; let x = 1 } : ?) : { type T = Int; let x : Int })|},
-        ),
-        (
-          "{ let y = true; let x = 1 }",
-          {|(({ let x = 1; let z = 3; let y = true } : ?) : { let y : Bool; let x : Int })|},
-        ),
-        /* Its own definition and the signature's together: a cast says less of a
-           value and makes it forget nothing. */
-        (
-          "{ type T = Int; let x = 1 }",
-          {|({ type T = Int; let x = 1 } : { type T = ?; let x : Int })|},
-        ),
-        (
-          "{ type T = Int }:{ type T = Bool }",
-          {|let m : { type T = ? } = { type T = Int } in ((m : ?) : { type T = Bool })|},
-        ),
-        (
-          "{ type T = (Int, Bool) }",
-          {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
-        ),
-        (
-          "{ type T = ?; type V = (T, String); let x = 1 }",
-          {|type S1 = { type T; type V = (T, ?); let x : Int } in
-type S2 = { type T; type V = (T, Bool); let x : Int } in
-module A : S1 = { type T = Int; type V = (Int, String); let x = 1 } in A|},
-        ),
-        /* Another label, or another member, could be what the hole is. */
-        (
-          "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
-          {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
-        ),
-        (
-          "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
-          {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
-        ),
-        /* A sibling blocks applications and extensions until the signature is read. */
-        (
-          "true:(abs a -> (x=a))(Int)..x",
-          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
-        ),
-        (
-          "true:(abs a -> { type T = a })(Int)..T",
-          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int)..T}).y|},
-        ),
-        (
-          "true:((x=Int) ... ())..x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ())..x}).y|},
-        ),
-        (
-          "true:(() ... (x=Int))..x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T)..x}).y|},
-        ),
-        (
-          "1",
-          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
-        ),
-        (
-          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int)..T; let y:Int }).y",
-          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int)..T;let y:Int}).y|},
-        ),
-        (
-          "(true:(abs a -> (x=a))(Int)..x, 1)",
-          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int)..x, Int)}).y|},
-        ),
-        /* Each member already has the declared type where it is bound. */
-        (
-          "\"hi\":Int + 1",
-          {|let xs : [{ let a : Int }] = [{ let a = ("hi" : ?) }] in case xs | [m] => m.a + 1 | _ => 0 end|},
-        ),
-        (
-          "\"hi\":Int ++ \"!\"",
-          {|let m : { let a : Int; let b : String } = { let a = ("hi" : ?); let b = (a : ?) ++ "!" } in m.b|},
-        ),
-        (
-          "\"hi\":Int + 1",
-          {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
-        ),
-        (
-          "\"hi\":Int ++ \"!\"",
-          {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
-        ),
-        (
-          "\"hi\":Int ++ \"!\"",
-          {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
-        ),
-        (
-          "\"hi!\"",
-          {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
-        ),
-        /* The signature also casts a value taken from a constructor. */
-        (
-          "\"hi\":Int + 1",
-          {|type T = + A(?) in module M:{let x:Int; let y:Int}={let A(x) = A(("hi":?)); let y=x+1} in M.y|},
-        ),
-        (
-          "\"hi\":Int + 1",
-          {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
-        ),
-        /* A recursive member has the same unfolding through a deferred slot. */
-        (
-          "[(1, true, [])]",
-          {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
-        ),
-        /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
-        ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
-        (
-          "1",
-          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in (m:{let x:Int}).x|},
-        ),
-        (
-          "1",
-          {|let m:{let x:Int;let y:Int}={let x=1;module ?={}} in let n:{let x:Int}=m in n.x|},
-        ),
-        (
-          "(a=1)",
-          {|let m:{let x:?;let y:Int}={let x=1;let ?=0} in (m:{let x:(a=Int)}).x|},
-        ),
-        (
-          "({ let x = 1; let ? = 0 }:{ let x:Int; let y:Int }:{ ? }:{ let x:Int }).x",
-          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in ((m:?):{let x:Int}).x|},
-        ),
-        (
-          "({ type T = Bool; let x = 1; let ? = 0 }:{ let x:Int; type T = Int }:{ let x:Int }).x",
-          {|let m:{let x:Int;type T=Int}={type T=Bool;let x=1;let ?=0} in (m:{let x:Int}).x|},
-        ),
-        (
-          "1",
-          {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
-        ),
-        (
-          "({ let ? = 0; let x = 1 }:{ let x:Int }).x",
-          {|let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x|},
-        ),
-        (
-          "1",
-          {|let m : { let x : Int;let z:Int } = { let x = 1; let ? = 0; let z = 3 } in m.x|},
-        ),
-        (
-          "({ let x = 1; let ? = 0; let x = 2 }:{ let x:Int }).x",
-          {|let m : { let x : Int } = { let x = 1; let ? = 0; let x = 2 } in m.x|},
-        ),
-        (
-          "{ let x = 1; let ? = 0 }:{ let x:Int }",
-          {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m|},
-        ),
-        ("1", {|let m:{let x:Int}={let x=1; let (y,?)=(3,2)} in m.x|}),
-        (
-          "({ let x = 1; let ? = 0 }:{ ? }:{ let x:Int }).x",
-          {|let m:{let x:Int}=({let x=1;let ?=0}:?) in m.x|},
-        ),
-        ("(a=1)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
-        (
-          "6",
-          {|let z=4 in let m:{let x:Int -> Int}={let x=fun w -> w+z; let ?=0} in m.x(2)|},
-        ),
-        (
-          "({ type T = Bool; let x = 1; let ? = 0 }:{ type T = Int; let x:Int }).x",
-          {|let m:{type T=Int;let x:Int}={type T=Bool;let x=1; let ?=0} in m.x|},
-        ),
-        (
-          "1",
-          {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
-        ),
-        /* Ascribing the pattern crosses the same unknown as ascribing the input. */
-        (
-          "({ let x = 1; ? }:{ ? }).x",
-          {|case ({let x=1;?},0) | ((m,_): ?) => m.x end|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }).x",
-          {|case ({let x=1;?},0) | ((m,_): (?,Int)) => m.x end|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }).x",
-          {|case { let a={let x=1;?} } | (m:{let a:?}) => m.a.x end|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }).x:Int",
-          {|case [{let x=1;?}] | ((m :: _) : ?) => m.x | _ => 0 end|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }).x:Int",
-          {|case (fun (m:?) -> m.x) | (h:{let x:Int;?} -> Int) => h({let x=1;?}) end|},
-        ),
-        ("2", {|case ({let x=1;let x=2},0) | ((m,_) : ?) => m.x end|}),
-        ("1", {|case ({?;let x=1},0) | ((m,_) : ?) => m.x end|}),
-        /* The outer parameter already has the argument's cast. Its parts can cross another unknown. */
-        (
-          "({ let x = 1; ? }:{ ? }).x",
-          {|(fun ((m:?) : {let x:Int;?}) -> m.x)({let x=1;?})|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }).x",
-          {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
-        ),
-        /* A guard can leave the field's module waiting even though
-           its enclosing singleton has a known shape. */
-        ("1", {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|}),
-        (
-          "1",
-          {|(({ ?; let x = 1 } : {let x:Int; ?}) : (a = { let x : Int })).a.x|},
-        ),
-        (
-          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
-          {|(({ let x = 1; ? } : ?) : (a = { let x : Int })).a.x|},
-        ),
-        /* A member keeps its cast, as an entry does. */
-        ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
-      ],
-      ~f=((expected, program)) =>
+let casts_through_unknown = (name, examples) =>
+  test_case(name, `Quick, () =>
+    List.iter(examples, ~f=((expected, program)) =>
       check_results(~expected, program)
     )
+  );
+let test_casts_through_unknown =
+  casts_through_unknown(
+    "A module cast through ? waits where it does not fit its signature",
+    [
+      /* As this does. */
+      ("(x=1):(x=Int, y=Int)", {|(((x = 1) : ?) : (x = Int, y = Int))|}),
+      (
+        "{ let x = 1 }:{ let x:Int; let y:Int }",
+        {|(({ let x = 1 } : ?) : { let x : Int; let y : Int })|},
+      ),
+      (
+        "({ let x = 1 }:{ let x:Int; let y:Int }).y",
+        {|(({ let x = 1 } : ?) : { let x : Int; let y : Int }).y|},
+      ),
+      (
+        "{ type T = Int; let x = 1 }:{ type T = Bool; let x:Int }",
+        {|(({ type T = Int; let x = 1 } : ?) : { type T = Bool; let x : Int })|},
+      ),
+      (
+        "{ let x = 1 }:{ type T = Int; let x:Int }",
+        {|(({ let x = 1 } : ?) : { type T = Int; let x : Int })|},
+      ),
+      /* What fits goes through. */
+      (
+        "{ type T = Int; let x = 1 }",
+        {|(({ type T = Int; let x = 1 } : ?) : { type T = Int; let x : Int })|},
+      ),
+      (
+        "{ let y = true; let x = 1 }",
+        {|(({ let x = 1; let z = 3; let y = true } : ?) : { let y : Bool; let x : Int })|},
+      ),
+      /* Its own definition and the signature's together: a cast says less of a
+         value and makes it forget nothing. */
+      (
+        "{ type T = Int; let x = 1 }",
+        {|({ type T = Int; let x = 1 } : { type T = ?; let x : Int })|},
+      ),
+      (
+        "{ type T = Int }:{ type T = Bool }",
+        {|let m : { type T = ? } = { type T = Int } in ((m : ?) : { type T = Bool })|},
+      ),
+      (
+        "{ type T = (Int, Bool) }",
+        {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
+      ),
+      (
+        "{ type T = ?; type V = (T, String); let x = 1 }",
+        {|type S1 = { type T; type V = (T, ?); let x : Int } in
+type S2 = { type T; type V = (T, Bool); let x : Int } in
+module A : S1 = { type T = Int; type V = (Int, String); let x = 1 } in A|},
+      ),
+      /* Another label, or another member, could be what the hole is. */
+      (
+        "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
+        {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
+      ),
+      (
+        "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
+        {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
+      ),
+      /* A sibling blocks applications and extensions until the signature is read. */
+      (
+        "true:(abs a -> (x=a))(Int)..x",
+        {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
+      ),
+      (
+        "true:(abs a -> { type T = a })(Int)..T",
+        {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int)..T}).y|},
+      ),
+      (
+        "true:((x=Int) ... ())..x",
+        {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ())..x}).y|},
+      ),
+      (
+        "true:(() ... (x=Int))..x",
+        {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T)..x}).y|},
+      ),
+      (
+        "1",
+        {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
+      ),
+      (
+        "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int)..T; let y:Int }).y",
+        {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int)..T;let y:Int}).y|},
+      ),
+      (
+        "(true:(abs a -> (x=a))(Int)..x, 1)",
+        {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int)..x, Int)}).y|},
+      ),
+    ],
+  );
+let test_members_cast_through_unknown =
+  casts_through_unknown(
+    "A member cast through ? has the type its signature declares",
+    [
+      /* Each member already has the declared type where it is bound. */
+      (
+        "\"hi\":Int + 1",
+        {|let xs : [{ let a : Int }] = [{ let a = ("hi" : ?) }] in case xs | [m] => m.a + 1 | _ => 0 end|},
+      ),
+      (
+        "\"hi\":Int ++ \"!\"",
+        {|let m : { let a : Int; let b : String } = { let a = ("hi" : ?); let b = (a : ?) ++ "!" } in m.b|},
+      ),
+      (
+        "\"hi\":Int + 1",
+        {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
+      ),
+      (
+        "\"hi\":Int ++ \"!\"",
+        {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
+      ),
+      (
+        "\"hi\":Int ++ \"!\"",
+        {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
+      ),
+      (
+        "\"hi!\"",
+        {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
+      ),
+      /* The signature also casts a value taken from a constructor. */
+      (
+        "\"hi\":Int + 1",
+        {|type T = + A(?) in module M:{let x:Int; let y:Int}={let A(x) = A(("hi":?)); let y=x+1} in M.y|},
+      ),
+      (
+        "\"hi\":Int + 1",
+        {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
+      ),
+      /* A recursive member has the same unfolding through a deferred slot. */
+      (
+        "[(1, true, [])]",
+        {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
+      ),
+      /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
+      ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
+      (
+        "1",
+        {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in (m:{let x:Int}).x|},
+      ),
+      (
+        "1",
+        {|let m:{let x:Int;let y:Int}={let x=1;module ?={}} in let n:{let x:Int}=m in n.x|},
+      ),
+      (
+        "(a=1)",
+        {|let m:{let x:?;let y:Int}={let x=1;let ?=0} in (m:{let x:(a=Int)}).x|},
+      ),
+      (
+        "({ let x = 1; let ? = 0 }:{ let x:Int; let y:Int }:{ ? }:{ let x:Int }).x",
+        {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in ((m:?):{let x:Int}).x|},
+      ),
+      (
+        "({ type T = Bool; let x = 1; let ? = 0 }:{ let x:Int; type T = Int }:{ let x:Int }).x",
+        {|let m:{let x:Int;type T=Int}={type T=Bool;let x=1;let ?=0} in (m:{let x:Int}).x|},
+      ),
+      (
+        "1",
+        {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
+      ),
+      (
+        "({ let ? = 0; let x = 1 }:{ let x:Int }).x",
+        {|let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x|},
+      ),
+      (
+        "1",
+        {|let m : { let x : Int;let z:Int } = { let x = 1; let ? = 0; let z = 3 } in m.x|},
+      ),
+      (
+        "({ let x = 1; let ? = 0; let x = 2 }:{ let x:Int }).x",
+        {|let m : { let x : Int } = { let x = 1; let ? = 0; let x = 2 } in m.x|},
+      ),
+      (
+        "{ let x = 1; let ? = 0 }:{ let x:Int }",
+        {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m|},
+      ),
+      ("1", {|let m:{let x:Int}={let x=1; let (y,?)=(3,2)} in m.x|}),
+      (
+        "({ let x = 1; let ? = 0 }:{ ? }:{ let x:Int }).x",
+        {|let m:{let x:Int}=({let x=1;let ?=0}:?) in m.x|},
+      ),
+      ("(a=1)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
+      (
+        "6",
+        {|let z=4 in let m:{let x:Int -> Int}={let x=fun w -> w+z; let ?=0} in m.x(2)|},
+      ),
+      (
+        "({ type T = Bool; let x = 1; let ? = 0 }:{ type T = Int; let x:Int }).x",
+        {|let m:{type T=Int;let x:Int}={type T=Bool;let x=1; let ?=0} in m.x|},
+      ),
+      (
+        "1",
+        {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
+      ),
+    ],
+  );
+let test_ascribed_through_unknown =
+  casts_through_unknown(
+    "A module matched or passed through ? keeps its casts",
+    [
+      /* Ascribing the pattern crosses the same unknown as ascribing the input. */
+      (
+        "({ let x = 1; ? }:{ ? }).x",
+        {|case ({let x=1;?},0) | ((m,_): ?) => m.x end|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }).x",
+        {|case ({let x=1;?},0) | ((m,_): (?,Int)) => m.x end|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }).x",
+        {|case { let a={let x=1;?} } | (m:{let a:?}) => m.a.x end|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }).x:Int",
+        {|case [{let x=1;?}] | ((m :: _) : ?) => m.x | _ => 0 end|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }).x:Int",
+        {|case (fun (m:?) -> m.x) | (h:{let x:Int;?} -> Int) => h({let x=1;?}) end|},
+      ),
+      ("2", {|case ({let x=1;let x=2},0) | ((m,_) : ?) => m.x end|}),
+      ("1", {|case ({?;let x=1},0) | ((m,_) : ?) => m.x end|}),
+      /* The outer parameter already has the argument's cast. Its parts can cross another unknown. */
+      (
+        "({ let x = 1; ? }:{ ? }).x",
+        {|(fun ((m:?) : {let x:Int;?}) -> m.x)({let x=1;?})|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }).x",
+        {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
+      ),
+      /* A guard can leave the field's module waiting even though
+         its enclosing singleton has a known shape. */
+      ("1", {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|}),
+      (
+        "1",
+        {|(({ ?; let x = 1 } : {let x:Int; ?}) : (a = { let x : Int })).a.x|},
+      ),
+      (
+        "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+        {|(({ let x = 1; ? } : ?) : (a = { let x : Int })).a.x|},
+      ),
+      /* A member keeps its cast, as an entry does. */
+      ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
+    ],
   );
 
 let test_signature_name_holes =
@@ -1327,27 +1344,28 @@ let test_hole_items_through_unknown =
 
 /* An unknown part can be introduced by checking a program or by the
    cast that follows it. The module in that part must wait either way. */
+let keeps_its_guard = (~x, ~casts="", program) => {
+  check_results(
+    ~expected=
+      "({ let x = " ++ x ++ "; ? }:{ ? }" ++ casts ++ ":{ let x:Int }).x",
+    program,
+  );
+  let next = Int.to_string(Int.of_string(x) + 1);
+  check_results(
+    ~expected=next,
+    String.substr_replace_all(
+      program,
+      ~pattern="let x = " ++ x ++ "; ?",
+      ~with_="let x = " ++ x ++ "; let x = " ++ next,
+    ),
+  );
+};
 let test_nested_modules_through_unknown =
   test_case(
     "A module in the unknown part of a type keeps its guard",
     `Quick,
     () => {
-      let waits = (~x, ~casts="", program) => {
-        check_results(
-          ~expected=
-            "({ let x = " ++ x ++ "; ? }:{ ? }" ++ casts ++ ":{ let x:Int }).x",
-          program,
-        );
-        let next = Int.to_string(Int.of_string(x) + 1);
-        check_results(
-          ~expected=next,
-          String.substr_replace_all(
-            program,
-            ~pattern="let x = " ++ x ++ "; ?",
-            ~with_="let x = " ++ x ++ "; let x = " ++ next,
-          ),
-        );
-      };
+      let waits = keeps_its_guard;
       waits(
         ~x="2",
         ~casts=":{ let x:Int; ? }",
@@ -1374,6 +1392,14 @@ let test_nested_modules_through_unknown =
         ~x="1",
         {|let t : (a = Int, b = { module Inner : { let x : Int; ? } }) = (a = 1, b = { module Inner = { let x = 1; ? } }) in let u : (b = ?, a = Int) = t in (u.b.Inner : { let x : Int }).x|},
       );
+    },
+  );
+let test_nested_modules_in_entries =
+  test_case(
+    "A module in the unknown part of a parameter, or beside a member, keeps its guard",
+    `Quick,
+    () => {
+      let waits = keeps_its_guard;
       waits(
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
@@ -2281,5 +2307,10 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
-  @ retained_module_interfaces,
+  @ retained_module_interfaces
+  @ [
+    test_members_cast_through_unknown,
+    test_nested_modules_in_entries,
+    test_ascribed_through_unknown,
+  ],
 );

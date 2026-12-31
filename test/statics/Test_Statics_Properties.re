@@ -233,6 +233,7 @@ let close_open_entries =
    fresh synthesis of its `elab_term`. */
 let differing_subs =
     (
+      ~only=_ => true,
       ~on_compare=() => (),
       ~on_closed_hole=() => (),
       ~on_implicit_poly=() => (),
@@ -241,12 +242,16 @@ let differing_subs =
     )
     : list(syn_disagreement) => {
   let results = ref([]);
+  let seen = ref(0);
   let _ =
     Exp.map_term(
       ~f_exp=
         (cont, sub) => {
+          let i = seen^;
+          incr(seen);
           switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
           | None => ()
+          | Some(_) when !only(i) => ()
           | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
             let recorded_ty =
               without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
@@ -301,8 +306,10 @@ let differing_subs =
   results^;
 };
 
+/* Of the sub-expressions, by their number, those for which [only] holds. */
 let check_subexp_synthesis_agrees =
     (
+      ~only=?,
       ~on_compare=?,
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
@@ -317,6 +324,7 @@ let check_subexp_synthesis_agrees =
       "Sub-expression synthesis agrees with a fresh run",
       [],
       differing_subs(
+        ~only?,
         ~on_compare?,
         ~on_closed_hole?,
         ~on_implicit_poly?,
@@ -1226,11 +1234,17 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
   @ subexp_synthesis_laws
   @ path_types_resolved
   @ Programs.hidden_law(
-      ~quick=3,
+      ~quick=2,
+      ~parts=8,
       ~count=120,
       "Sub-expression synthesis agrees under abstract declarations",
       src => {
-        check_subexp_synthesis_agrees(Programs.parse(src));
+        /* Each is checked as a program of its own. A quick run takes every third. */
+        let from = String.hash(src) % 3;
+        check_subexp_synthesis_agrees(
+          ~only=i => !QuickAndSlow.is_quick_run || i % 3 == from,
+          Programs.parse(src),
+        );
         true;
       },
     )
