@@ -283,9 +283,29 @@ let configuration_round_trips = () => {
     edited_slides(edited),
   );
   CM.StoreConfig.save(edited);
+  let key = CM.Model.persistence_key;
+  let chat = Agent.Persistent.persist(Agent.Utils.init());
+  AgentPersist.save("config", key(ColorScheme), chat);
   let all = export();
   HazelDB.kv_clear();
+  AgentPersist.save("config", key(Shortcuts), chat);
   import(all);
+  let restored = ct =>
+    AgentPersist.load("config", key(ct))
+    |> Option.value_exn
+    |> Agent.Persistent.unpersist;
+  let same_chat = ct =>
+    Haz3lcore.Id.equal(
+      restored(ct).chat_system.current,
+      chat.chat_system.current,
+    );
+  check(bool, "Colors conversation restored", true, same_chat(ColorScheme));
+  check(
+    bool,
+    "destination Shortcuts conversation replaced",
+    false,
+    same_chat(Shortcuts),
+  );
   check(
     string,
     "configuration survives export + import",

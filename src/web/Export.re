@@ -43,7 +43,7 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
       ~default_names=doc_names,
       ~default_current=doc_current,
     );
-  let configuration = ConfigurationMode.StoreConfig.export();
+  let configuration = ConfigurationMode.AgentStore.export_all();
   let tutorial =
     TutorialsMode.Store.export(~settings=core_settings, ~instructor_mode);
   let exercise =
@@ -92,7 +92,7 @@ let import_all =
     ScratchMode.Persist.import_all("doc", all.documentation);
   };
   if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
+    ConfigurationMode.AgentStore.import_all(all.configuration);
   };
   ExercisesMode.Store.import(
     ~settings,

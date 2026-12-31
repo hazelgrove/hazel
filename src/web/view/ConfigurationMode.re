@@ -295,6 +295,47 @@ module AgentStore = {
       ...model,
       dormant_agents: List.map(model.configs, ~f=fst),
     });
+
+  /* Export reads both keys, including a chat that has not been opened.
+     Import replaces both so no conversation from the destination survives. */
+  [@deriving sexp]
+  type archive = (
+    Model.persistent,
+    list((Model.config_type, Agent.Persistent.t)),
+  );
+
+  let export_all = () => {
+    let chats =
+      List.filter_map(Model.all_of_config_type, ~f=ct =>
+        AgentPersist.load(prefix, Model.persistence_key(ct))
+        |> Option.map(~f=agent => (ct, agent))
+      );
+    (StoreConfig.load(), chats) |> sexp_of_archive |> Sexplib.Sexp.to_string;
+  };
+
+  let import_all = data => {
+    let archive =
+      try(Some(data |> Sexplib.Sexp.of_string |> archive_of_sexp)) {
+      | _ => None
+      };
+    Option.iter(
+      archive,
+      ~f=((programs, chats)) => {
+        StoreConfig.save(programs);
+        List.iter(
+          Model.all_of_config_type,
+          ~f=ct => {
+            let agent =
+              List.Assoc.find(chats, ct, ~equal=Poly.equal)
+              |> Option.value_or_thunk(~default=() =>
+                   Agent.Persistent.persist(Agent.Utils.init())
+                 );
+            AgentPersist.save(prefix, Model.persistence_key(ct), agent);
+          },
+        );
+      },
+    );
+  };
 };
 
 /* ── The color theme, applied at startup ───────────────────────────────
