@@ -18,6 +18,9 @@ module Model = {
     context_inspector: bool,
     instructor_mode: bool,
     benchmark: bool,
+    /* A livelit's view and update run as JS compiled from its Hazel
+       (hazel-jit); off, on the interpreter */
+    compiled_views: bool,
     show_log_panel: bool,
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
@@ -76,6 +79,7 @@ module Model = {
     context_inspector: false,
     instructor_mode: false,
     benchmark: false,
+    compiled_views: true,
     show_log_panel: false,
     show_debug_panel: false,
     explainThis: {
@@ -195,6 +199,7 @@ module Update = {
     | Assist
     | Elaborate
     | Benchmark
+    | CompiledViews
     | ContextInspector
     | InstructorMode
     | ShowLogPanel
@@ -551,6 +556,12 @@ module Update = {
           ...settings,
           benchmark: !settings.benchmark,
         }
+      | CompiledViews =>
+        Language.HazelJitValue.enabled := !settings.compiled_views;
+        {
+          ...settings,
+          compiled_views: !settings.compiled_views,
+        };
       | Captions => {
           ...settings,
           captions: !settings.captions,

@@ -316,6 +316,12 @@ let developer = (~globals: Globals.t): section => {
         "Display performance benchmarks",
       ),
       toggle(
+        "Compiled livelits",
+        globals.settings.compiled_views,
+        Settings.Update.CompiledViews,
+        "Run livelits' views and updates as compiled JS; off, the interpreter",
+      ),
+      toggle(
         "Elaboration",
         globals.settings.core.elaborate,
         Elaborate,

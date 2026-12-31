@@ -141,6 +141,8 @@ module Model = {
 
   let load = () => {
     let settings = Settings.Store.load();
+    /* the setting as saved: LivelitProj reads hazel-jit's switch */
+    Language.HazelJitValue.enabled := settings.compiled_views;
     init(~settings, ());
   };
 

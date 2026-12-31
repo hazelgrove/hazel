@@ -234,6 +234,118 @@ module M: Projector = {
     };
   };
 
+  /* (^ticket(694), ^ticket(714), ^ticket(715); from #2817) hazel-jit: with
+     Compiled views on (HazelJitValue.enabled), a livelit's definition, with
+     the lets it depends on (UserLivelitEval.closed_definition), is compiled
+     to JS once, and its view and update run as that JS. Anything it does
+     not compile, or a run that fails, falls back to the interpreter as
+     before, and the console says why, once. */
+  let jit_warned: Stdlib.Hashtbl.t(string, unit) = Stdlib.Hashtbl.create(16);
+  let jit_warn = (why: string): unit =>
+    if (!Stdlib.Hashtbl.mem(jit_warned, why)) {
+      Stdlib.Hashtbl.add(jit_warned, why, ());
+      Js_of_ocaml.Console.console##warn(
+        Js_of_ocaml.Js.string("hazel-jit: " ++ why),
+      );
+    };
+  /* The definition, closed, when hazel-jit is on */
+  let jit_closed = (info: info, ~binder: Id.t, def: Exp.t): option(Exp.t) =>
+    if (! HazelJitValue.enabled^) {
+      None;
+    } else {
+      switch (
+        UserLivelitEval.closed_definition(
+          ~statics_at=info.statics_at,
+          ~binder,
+          def,
+        )
+      ) {
+      | Ok(closed) => Some(closed)
+      | Error(why) =>
+        jit_warn("a livelit runs on the interpreter: " ++ why);
+        None;
+      };
+    };
+  /* The compiled view's command on a model, carried back as Hazel and
+     walked to its HTML */
+  let compiled_view_html =
+      (closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
+    switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
+    | Error(why) =>
+      jit_warn("a livelit's view runs on the interpreter: " ++ why);
+      HazelJitValue.count(~why, "view on the interpreter");
+      None;
+    | Ok(v) =>
+      switch (
+        HazelJitValue.with_budget(() => HazelJitValue.call_view_why(v, model))
+      ) {
+      /* this model could not go into JS: the next may, so the definition
+         stays compiled */
+      | Error(Model(why)) =>
+        HazelJitValue.count(~why, "view on the interpreter");
+        None;
+      | Error(Call(why)) =>
+        HazelJitValue.give_up(closed, why);
+        jit_warn("a livelit's view runs on the interpreter: " ++ why);
+        HazelJitValue.count(~why, "view on the interpreter");
+        None;
+      | Ok(js) =>
+        switch (HazelJitValue.answer_of(v, js)) {
+        | Ok(cmd) =>
+          HazelJitValue.count("view compiled");
+          Some(
+            UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
+          );
+        | Error(why) =>
+          HazelJitValue.give_up(closed, why);
+          jit_warn("a livelit's view runs on the interpreter: " ++ why);
+          None;
+        }
+      }
+    };
+  /* The last compiled view per use, by the use's id: the closed definition
+     and the model it was given, and what it answered. A redraw asks for a
+     use's drawing twice, for its box's size and for the box, and the
+     compiled view runs once, as the interpreter's does (UserLivelitEval.view):
+     the answer is reused while both read the same (Exp.fast_equal). At most
+     64 uses are kept; one past that empties the table. */
+  let compiled_viewed:
+    Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, option(result(Exp.t, string)))) =
+    Stdlib.Hashtbl.create(8);
+  let compiled_view_once =
+      (~use: Id.t, closed: Exp.t, model: Exp.t)
+      : option(result(Exp.t, string)) =>
+    switch (Stdlib.Hashtbl.find_opt(compiled_viewed, use)) {
+    | Some((c, m, html))
+        when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
+    | Some(_)
+    | None =>
+      let html = compiled_view_html(closed, model);
+      UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
+      html;
+    };
+  /* The compiled update on a model and an action, when it answers
+     Pure(new model): the new model, with no effects */
+  let compiled_update =
+      (closed: Exp.t, model: Exp.t, action: Exp.t): option(Exp.t) =>
+    switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
+    | Error(_) => None
+    | Ok(v) =>
+      switch (
+        HazelJitValue.with_budget(() =>
+          HazelJitValue.call_update(v, model, action)
+        )
+      ) {
+      | Ok(m) =>
+        HazelJitValue.count("update compiled");
+        Some(m);
+      | Error(why) =>
+        jit_warn("an update runs on the interpreter: " ++ why);
+        HazelJitValue.count(~why, "update on the interpreter");
+        None;
+      }
+    };
+
   /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
      the model as the statics elaborated it (as its expansion is given it),
      and the HTML view answers for that model with its splices' values
@@ -281,10 +393,18 @@ module M: Projector = {
             ~binder,
             def,
           ),
-          ~f=value =>
-          Result.map(view(value, viewed), ~f=html =>
-            (value, model_elab, html)
-          )
+          ~f=value => {
+            let compiled =
+              Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
+                compiled_view_once(~use=info.id, closed, viewed)
+              );
+            let html =
+              switch (compiled) {
+              | Some(Ok(_) as html) => html
+              | _ => view(value, viewed)
+              };
+            Result.map(html, ~f=html => (value, model_elab, html));
+          },
         );
       /* Only an application carries the argument of expand. Refuse
          any other form instead of guessing which term is the model. */
@@ -537,13 +657,20 @@ module M: Projector = {
                     or sets written into the use (SpliceStore). */
                  let existing =
                    UserLivelit.model_splice_ids(~ctx, ~model_t, model);
-                 let inject = action =>
+                 let inject = action => {
+                   let base = SpliceStore.blank_refs(model_elab);
+                   let compiled =
+                     Option.bind(def, ~f=def =>
+                       Option.bind(jit_closed(info, ~binder, def), ~f=closed =>
+                         compiled_update(closed, base, action)
+                       )
+                     );
                    switch (
-                     UserLivelitEval.update_effects(
-                       value,
-                       SpliceStore.blank_refs(model_elab),
-                       action,
-                     )
+                     switch (compiled) {
+                     | Some(new_model) => Ok((new_model, []))
+                     | None =>
+                       UserLivelitEval.update_effects(value, base, action)
+                     }
                    ) {
                    /* A use with no splices before or after is written as a
                       built-in's is. */
@@ -572,6 +699,7 @@ module M: Projector = {
                      };
                    | Error(err) => refuse(err)
                    };
+                 };
                  (
                    "defined-livelit",
                    HazelDOM.render(

@@ -1313,6 +1313,1066 @@ let splice_store_tests = {
   ];
 };
 
+/* hazel-jit's compile (HazelJit.try_compile): what the interpreter leaves
+   undefined, or computes as the compiled code can't, compiles to a stop,
+   so a compiled run that reaches it falls back to the interpreter. */
+let jit_tests = {
+  let compiled = (e: Exp.t): string =>
+    switch (HazelJit.try_compile(~env=Builtins.env_init, e)) {
+    | Ok(src) => src
+    | Error(why) => fail("not compiled: " ++ why)
+    };
+  let has = (e: Exp.t, s: string): bool =>
+    String.is_substring(compiled(e), ~substring=s);
+  let nat = n => Exp.fresh(Atom(Nat(Bigint.of_int(n))));
+  let an_int = n => Exp.fresh(Atom(Int(Bigint.of_int(n))));
+  let sint = n => Exp.fresh(Atom(SInt(n)));
+  let nat_minus: Operators.op_bin = Nat(Minus);
+  let int_minus: Operators.op_bin = Int(Minus);
+  let sint_plus: Operators.op_bin = SInt(Plus);
+  let require_ok = result =>
+    switch (result) {
+    | Ok(x) => x
+    | Error(why) => fail(why)
+    };
+  let try_compile_definition = (program, name) => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, name)) {
+    | Some({ impl: Defined(Some(def)), id, _ }) =>
+      UserLivelitEval.closed_definition(
+        ~statics_at=info.statics_at,
+        ~binder=id,
+        def,
+      )
+      |> require_ok
+      |> HazelJitValue.view_of_def(~env=Builtins.env_init)
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("expected a defined livelit")
+    };
+  };
+  let compile_definition = (program, name) =>
+    require_ok(try_compile_definition(program, name));
+  let compiled_view_command = (compiled, model) =>
+    switch (HazelJitValue.call_view_why(compiled, model)) {
+    | Ok(js) => require_ok(HazelJitValue.answer_of(compiled, js))
+    | Error(Model(why) | Call(why)) => fail(why)
+    };
+  let compare_step = (value, v, testable, label, (expected, actual), a) => {
+    let action = an_int(a);
+    let next =
+      fst(
+        require_ok(UserLivelitEval.update_effects(value, expected, action)),
+      );
+    let decoded = require_ok(HazelJitValue.call_update(v, actual, action));
+    check(testable, label, next, decoded);
+    (next, decoded);
+  };
+  let check_trace = (~encode, src, name, actions) => {
+    let value = defined_value(src, name);
+    let compiled = compile_definition(src, name);
+    let (initial, effects) =
+      require_ok(UserLivelitEval.init_effects(value));
+    check(int, "pure init", 0, List.length(effects));
+    let rec trace = (expected, actual, actions) => {
+      let drawing =
+        require_ok(UserLivelitEval.view(~use=Id.mk(), value, expected));
+      let command = compiled_view_command(compiled, actual);
+      check(
+        Test_Evaluator_Prelude.testable_exp(
+          ~ignore_constructor_types=true,
+          (),
+        ),
+        "view",
+        drawing,
+        require_ok(UserLivelitEval.view_of_command(command)),
+      );
+      switch (actions) {
+      | [] => true
+      | [a, ...rest] =>
+        let action = encode(a);
+        let (next, effects) =
+          require_ok(
+            UserLivelitEval.update_effects(value, expected, action),
+          );
+        check(int, "pure update", 0, List.length(effects));
+        let decoded =
+          require_ok(HazelJitValue.call_update(compiled, actual, action));
+        check(Test_Evaluator_Prelude.dhexp_typ, "model", next, decoded);
+        trace(next, decoded, rest);
+      };
+    };
+    trace(initial, initial, actions);
+  };
+  let boundary = (ty, before, after) => {
+    let decoded = HazelJitValue.For_tests.round_trip(ty, after);
+    check(Test_Evaluator_Prelude.dhexp_typ, "round trip", after, decoded);
+    check(
+      Test_Evaluator_Prelude.dhexp_typ,
+      "patch agrees with full decoding",
+      decoded,
+      HazelJitValue.For_tests.patched(ty, before, after),
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=200,
+    "typed JS round trips and list patches agree with full decoding",
+    QCheck.(pair(list_small(int_small), int_small)),
+    ((xs, n)) => {
+      let elt = Typ.fresh(Atom(Int));
+      let ty = Typ.fresh(List(elt));
+      let values = l =>
+        IdTagged.FreshGrammar.Exp.list_lit(~ty=elt, List.map(l, ~f=an_int));
+      let original = values(xs);
+      let inserted = values([n, ...xs]);
+      boundary(ty, original, inserted);
+      boundary(ty, inserted, original);
+      boundary(ty, inserted, values(xs @ [n]));
+      boundary(ty, inserted, values([n + 1, ...xs]));
+      true;
+    },
+  )
+  /* Run both routes in every case. An unrelated refusal must not conceal
+     a regression in a supported program, or pass for the expected refusal. */
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=40,
+      "a Boolean helper agrees with Hazel or refuses the unsupported builtin",
+      QCheck.(triple(bool, int_bound(50), int_bound(2))),
+      ((truth, n, wrapper)) => {
+        let exercise = unsupported => {
+          let text =
+            unsupported
+              ? "string_of_float(1.5)"
+              : "string_of_int(" ++ Int.to_string(n) ++ ")";
+          let comparison = text ++ (truth ? " == " ++ text : {| == "never"|});
+          let expression =
+            wrapper == 0
+              ? comparison
+              : wrapper == 1
+                  ? "(" ++ comparison ++ " : Bool)"
+                  : "(let b = " ++ comparison ++ " in b)";
+          let src =
+            Printf.sprintf(
+              {|let ^flagtest = {
+            type Model = Int; type Action = Int; type Expansion = Int;
+            let flag = %s;
+            let init = Pure(0);
+            let update = fun m -> fun a -> Pure(m + a);
+            let view = fun m -> Pure(Text(if flag then "yes" else "no"));
+            let expand = fun m -> m
+          } in ^^livelit(^flagtest(0))|},
+              expression,
+            );
+          let value = defined_value(src, "flagtest");
+          let expected =
+            require_ok(
+              UserLivelitEval.view(~use=Id.mk(), value, an_int(n)),
+            );
+          let observe =
+            Test_Evaluator_Prelude.testable_exp(
+              ~ignore_constructor_types=true,
+              (),
+            );
+          switch (try_compile_definition(src, "flagtest")) {
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              unsupported
+              && String.is_substring(why, ~substring="string_of_float"),
+            )
+          | Ok(v) =>
+            let command = compiled_view_command(v, an_int(n));
+            check(
+              observe,
+              src,
+              expected,
+              require_ok(UserLivelitEval.view_of_command(command)),
+            );
+          };
+        };
+        exercise(false);
+        exercise(true);
+        true;
+      },
+    )
+  /* Compare each decoded answer with the interpreter's Hazel value.
+     Direct calls make an unexpected fallback fail the law. Each engine
+     consumes its own last model, including a whole-valued Float field. */
+  @ QuickAndSlow.law(
+      ~quick=8,
+      ~count=80,
+      "compiled views and consecutive updates agree with Hazel",
+      QCheck.(quad(bool, int_bound(100), int_bound(100), int_bound(100))),
+      ((subtract, start, first, second)) => {
+        let op = subtract ? "-" : "+";
+        let src =
+          def(
+            ~name="stepper",
+            ~model="(Int, Float)",
+            ~init=Printf.sprintf("Pure((%d, 1.0))", start),
+            ~update=
+              "fun m -> fun a -> case m | (n, x) => Pure((n "
+              ++ op
+              ++ " a, x +. 0.5)) end",
+            ~view=
+              {|fun m -> case m | (n, x) => Pure(Text(if x == 2.0 then "whole" ++ string_of_int(n) else string_of_int(n))) end|},
+            ~expand="fun m -> case m | (n, x) => n end",
+            "^^livelit(^stepper(0, 1.0))",
+          );
+        check_trace(~encode=an_int, src, "stepper", [first, second]);
+      },
+    )
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=50,
+      "compiled list models agree with Hazel through empty and nonempty states",
+      QCheck.(pair(int_bound(99), list_small(pair(bool, int_bound(99))))),
+      ((first, edits)) => {
+        let src =
+          def(
+            ~name="stack",
+            ~model="[Int]",
+            ~init="Pure([])",
+            ~update=
+              "fun m -> fun a -> if a == 0 then (case m | _ :: tail => Pure(tail) | [] => Pure(m) end) else Pure(a :: m)",
+            ~view=
+              {|fun m -> case m | n :: _ => Pure(Text(string_of_int(n))) | [] => Pure(Text("empty")) end|},
+            ~expand="fun m -> 0",
+            "^^livelit(^stack([]))",
+          );
+        /* Zero pops. Exercise an empty pop and a return to empty even
+           when the generated suffix shrinks away. */
+        let actions =
+          List.map(List.take(edits, 10), ~f=((push, n)) =>
+            push ? n + 1 : 0
+          );
+        check_trace(
+          ~encode=an_int,
+          src,
+          "stack",
+          [0, first + 1, 0, ...actions],
+        );
+      },
+    )
+  @ QuickAndSlow.law(
+      ~quick=6,
+      ~count=60,
+      "compiled tuple actions agree with Hazel across undo, redo and branching edits",
+      QCheck.(
+        pair(int_bound(99), list_small(triple(bool, bool, int_bound(99))))
+      ),
+      ((n, edits)) => {
+        let src = {|let ^history = {
+          type Model = ([Int], Int, [Int]); type Action = (Bool, Int); type Expansion = Int;
+          let init = Pure(([], 0, []));
+          let update = fun m -> fun a -> case m | (past, now, future) =>
+            case a
+            | (true, x) => Pure((now :: past, x, []))
+            | (false, 0) => case past
+              | [] => Pure(m)
+              | x :: xs => Pure((xs, x, now :: future))
+              end
+            | (false, _) => case future
+              | [] => Pure(m)
+              | x :: xs => Pure((now :: past, x, xs))
+              end
+            end
+          end;
+          let view = fun m -> case m | (_, now, _) => Pure(Text(string_of_int(now))) end;
+          let expand = fun m -> case m | (_, now, _) => now end
+        } in ^^livelit(^history([], 0, []))|};
+        let encode = ((write, x)) =>
+          IdTagged.FreshGrammar.Exp.tuple([
+            IdTagged.FreshGrammar.Exp.bool(write),
+            an_int(x),
+          ]);
+        let undo = (false, 0);
+        let redo = (false, 1);
+        let suffix =
+          List.map(List.take(edits, 8), ~f=((write, back, x)) =>
+            write ? (true, x) : back ? undo : redo
+          );
+        /* Keep both stacks populated at once, then discard a redo on edit. */
+        check_trace(
+          ~encode,
+          src,
+          "history",
+          [
+            undo,
+            (true, n),
+            (true, n + 1),
+            undo,
+            redo,
+            undo,
+            (true, n + 2),
+            redo,
+            ...suffix,
+          ],
+        );
+      },
+    )
+  @ [
+    test_case(
+      "compiled closures keep distinct captures across updates and shadowing",
+      `Quick,
+      () => {
+        let src =
+          "let shift = fun k -> fun n -> n + k in "
+          ++ "let move = shift(3) in let display = shift(7) in "
+          ++ def(
+               ~name="offset",
+               ~update="fun m -> fun k -> Pure(move(m) - k)",
+               ~view={|fun m -> Pure(Text(string_of_int(display(m))))|},
+               "let shift = 0 in ^^livelit(^offset(0))",
+             );
+        ignore(check_trace(~encode=an_int, src, "offset", [3, 10, 0, 1]));
+      },
+    ),
+    /* Encoding the two lists independently cannot exercise diff's
+       shared-tail branches. Let compiled Hazel keep the tail itself. */
+    test_case(
+      "compiled prepend and removal reuse the original elements",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="stack",
+            ~model="[Int]",
+            ~init="Pure([1, 2])",
+            ~update=
+              "fun m -> fun a -> if a == 0 then (case m | _ :: tail => Pure(tail) | [] => Pure(m) end) else Pure(a :: m)",
+            ~view={|fun m -> Pure(Text("stack"))|},
+            ~expand="fun m -> 0",
+            "^^livelit(^stack([1, 2]))",
+          );
+        let value = defined_value(src, "stack");
+        let v = compile_definition(src, "stack");
+        let initial = fst(require_ok(UserLivelitEval.init_effects(value)));
+        let step =
+          compare_step(
+            value,
+            v,
+            Test_Evaluator_Prelude.dhexp_typ,
+            "list model",
+          );
+        let after_push = step((initial, initial), 7);
+        let (_, popped) = step(after_push, 0);
+        switch (
+          Exp.term_of(initial),
+          Exp.term_of(snd(after_push)),
+          Exp.term_of(popped),
+        ) {
+        | (
+            ListLit(([first, _], _)),
+            ListLit(([_, kept, _], _)),
+            ListLit(([back, _], _)),
+          ) =>
+          check(
+            bool,
+            "insert keeps the head of the tail",
+            true,
+            phys_equal(first, kept),
+          );
+          check(
+            bool,
+            "remove keeps the head of the tail",
+            true,
+            phys_equal(first, back),
+          );
+        /* The operations above require exactly these three lengths. */
+        | _ => fail("expected two, three and two list elements")
+        };
+      },
+    ),
+    test_case(
+      "JIT profiling counts nodes only when requested",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let global = Js.Unsafe.global;
+        let flag = "hazelJitMeasureNodes";
+        let previous: Js.Unsafe.any = Js.Unsafe.get(global, flag);
+        let profile: Js.Unsafe.any = Js.Unsafe.get(global, "hazelJit");
+        let check_profile = (name, enabled) => {
+          Js.Unsafe.set(global, flag, Js.bool(enabled));
+          let src =
+            def(
+              ~name,
+              ~update="fun m -> fun a -> Pure(m + a)",
+              /* Distinct bodies prevent a hit in the definition cache. */
+              ~view={|fun m -> Pure(Text("|} ++ name ++ {|"))|},
+              "^^livelit(^" ++ name ++ "(4))",
+            );
+          ignore(compile_definition(src, name));
+          let compiles: Js.Unsafe.any =
+            Js.Unsafe.get(Js.Unsafe.get(global, "hazelJit"), "compiles");
+          let n: int = Js.Unsafe.get(compiles, "length");
+          check(int, "recorded compilation", enabled ? 2 : 1, n);
+          let count: Js.Unsafe.any =
+            Js.Unsafe.get(Js.Unsafe.get(compiles, n - 1), "nodes");
+          if (enabled) {
+            let nodes: int =
+              Js.Unsafe.get(Js.Unsafe.get(compiles, n - 1), "nodes");
+            check(bool, "counted nodes", true, nodes > 0);
+          } else {
+            check(
+              bool,
+              "skipped traversal",
+              true,
+              Js.Unsafe.strict_equals(count, Js.Unsafe.inject(Js.null)),
+            );
+          };
+        };
+        Exn.protect(
+          ~finally=
+            () => {
+              Js.Unsafe.set(global, flag, previous);
+              Js.Unsafe.set(global, "hazelJit", profile);
+            },
+          ~f=
+            () => {
+              Js.Unsafe.set(global, "hazelJit", Js.null);
+              check_profile("quietprofile", false);
+              check_profile("verboseprofile", true);
+            },
+        );
+      },
+    ),
+    test_case(
+      "a stuck update cannot produce a compiled answer",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="divide",
+            ~update="fun m -> fun a -> Pure(m / a)",
+            ~view={|fun m -> Pure(Text("divide"))|},
+            "^^livelit(^divide(4))",
+          );
+        let value = defined_value(src, "divide");
+        let v = compile_definition(src, "divide");
+        let run = a => (
+          UserLivelitEval.update_effects(value, an_int(4), an_int(a)),
+          HazelJitValue.call_update(v, an_int(4), an_int(a)),
+        );
+        let (normal, compiled) = run(2);
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "supported division",
+          fst(require_ok(normal)),
+          require_ok(compiled),
+        );
+        let (stuck, compiled) = run(0);
+        check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "division leaves a dynamic error hole",
+          IdTagged.FreshGrammar.Exp.(
+            dynamic_error_hole(
+              bin_op(Int(Divide), int(4), int(0)),
+              DivideByZero,
+            )
+          ),
+          fst(require_ok(stuck)),
+        );
+        switch (compiled) {
+        | Error(_) => ()
+        | Ok(_) => fail("compiled division by zero returned a model")
+        };
+      },
+    ),
+    test_case(
+      "variant changes preserve distinct instantiations of the same constructor",
+      `Quick,
+      () => {
+        let exercise = (model, initial, updated) => {
+          let src =
+            Printf.sprintf(
+              {|let ^choice = {
+            type Choice(a) = + Empty + Full(a);
+            type Model = %s; type Action = Int; type Expansion = Int;
+            let init = Pure(%s);
+            let update = fun m -> fun a -> Pure(%s);
+            let view = fun m -> Pure(Text("choice"));
+            let expand = fun m -> 0
+          } in ^^livelit(^choice(%s))|},
+              model,
+              initial,
+              updated,
+              initial,
+            );
+          let value = defined_value(src, "choice");
+          let v = compile_definition(src, "choice");
+          let initial =
+            fst(require_ok(UserLivelitEval.init_effects(value)));
+          let step =
+            compare_step(
+              value,
+              v,
+              Test_Evaluator_Prelude.testable_exp(
+                ~ignore_constructor_types=true,
+                (),
+              ),
+              "variant payload",
+            );
+          ignore(step(step((initial, initial), 1), 2));
+        };
+        exercise("Choice(Float)", "Empty", "Full(float_of_int(a))");
+        exercise(
+          "(Choice(Int), Choice(Float))",
+          "(Empty, Empty)",
+          "(Full(a), Full(float_of_int(a)))",
+        );
+      },
+    ),
+    test_case(
+      "untyped whole Float button actions require fallback",
+      `Quick,
+      () => {
+        let src = {|let ^button = {
+        type Model = Int; type Action = Float; type Expansion = Int;
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(int_of_float(a));
+        let view = fun m -> Pure(Button([OnClick(2.0)], [Text("go")]));
+        let expand = fun m -> m
+      } in ^^livelit(^button(0))|};
+        let value = defined_value(src, "button");
+        ignore(
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, an_int(0))),
+        );
+        let v = compile_definition(src, "button");
+        switch (HazelJitValue.call_view_why(v, an_int(0))) {
+        | Error(Model(why) | Call(why)) => fail(why)
+        | Ok(js) =>
+          switch (HazelJitValue.answer_of(v, js)) {
+          | Ok(_) => fail("untyped button action decoded")
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              String.is_substring(why, ~substring="no numeric type"),
+            )
+          }
+        };
+        let old = HazelJitValue.enabled^;
+        Exn.protect(
+          ~finally=() => HazelJitValue.enabled := old,
+          ~f=
+            () => {
+              HazelJitValue.enabled := true;
+              check(
+                list(string),
+                "Float action writeback",
+                ["^button(2)"],
+                click(src),
+              );
+              check(
+                list(string),
+                "Int action writeback",
+                ["^ctr(4)"],
+                click(counter("^^livelit(^ctr(3))")),
+              );
+            },
+        );
+      },
+    ),
+    test_case(
+      "whole numbers with unresolved payload types agree or refuse",
+      `Quick,
+      () => {
+        let exercise = declarations => {
+          let src =
+            Printf.sprintf(
+              {|let ^floats = {
+          %s
+          type Action = Int; type Expansion = Int;
+          let init = Pure([]);
+          let update = fun m -> fun a -> Pure([float_of_int(a)]);
+          let view = fun m -> Pure(Text("floats"));
+          let expand = fun m -> 0
+        } in ^^livelit(^floats([]))|},
+              declarations,
+            );
+          let value = defined_value(src, "floats");
+          let initial =
+            fst(require_ok(UserLivelitEval.init_effects(value)));
+          let expected =
+            fst(
+              require_ok(
+                UserLivelitEval.update_effects(value, initial, an_int(2)),
+              ),
+            );
+          let v = compile_definition(src, "floats");
+          switch (HazelJitValue.call_update(v, initial, an_int(2))) {
+          | Ok(decoded) =>
+            check(
+              Test_Evaluator_Prelude.dhexp_typ,
+              declarations,
+              expected,
+              decoded,
+            )
+          | Error(why) =>
+            check(
+              bool,
+              why,
+              true,
+              String.is_substring(why, ~substring="no numeric type"),
+            )
+          };
+        };
+        exercise(
+          "type T0 = Float; type T1 = T0; type T2 = T1; type T3 = T2; type T4 = T3; type T5 = T4; type T6 = T5; type T7 = T6; type T8 = T7; type Model = [T8];",
+        );
+        exercise("module H = { type T = Float }; type Model = [H.T];");
+      },
+    ),
+    test_case(
+      "a nested Model cannot change the decoded type of an update", `Quick, () => {
+      List.iter(
+        [
+          "type Model = Int; module Inner = { type Model = Float };",
+          "module Inner = { type Model = Float }; type Model = Int;",
+          "type T = Int; type Model = T; module Inner = { type T = Float };",
+        ],
+        ~f=members => {
+          let src =
+            Printf.sprintf(
+              {|let ^outer = {
+        %s
+        type Action = Int; type Expansion = Int;
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(string_of_int(m)));
+        let expand = fun m -> m
+      } in ^^livelit(^outer(0))|},
+              members,
+            );
+          let value = defined_value(src, "outer");
+          let expected =
+            fst(
+              require_ok(
+                UserLivelitEval.update_effects(value, an_int(0), an_int(1)),
+              ),
+            );
+          let v = compile_definition(src, "outer");
+          check(
+            Test_Evaluator_Prelude.dhexp_typ,
+            "outer Model",
+            expected,
+            require_ok(HazelJitValue.call_update(v, an_int(0), an_int(1))),
+          );
+        },
+      )
+    }),
+    test_case(
+      "unsupported Boolean helpers cannot turn false into a truthy function",
+      `Quick,
+      () => {
+        let src = {|let ^flagtest = {
+        type Model = Int; type Action = Int; type Expansion = Int;
+        let flag = string_of_float(1.5) == "never";
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(if flag then "wrong" else "correct"));
+        let expand = fun m -> m
+      } in ^^livelit(^flagtest(0))|};
+        let value = defined_value(src, "flagtest");
+        let expected =
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, an_int(0)));
+        switch (try_compile_definition(src, "flagtest")) {
+        | Error(why) =>
+          check(
+            bool,
+            why,
+            true,
+            String.is_substring(why, ~substring="string_of_float"),
+          )
+        | Ok(v) =>
+          let command = compiled_view_command(v, an_int(0));
+          check(
+            Test_Evaluator_Prelude.testable_exp(
+              ~ignore_constructor_types=true,
+              (),
+            ),
+            "same branch",
+            expected,
+            require_ok(UserLivelitEval.view_of_command(command)),
+          );
+        };
+      },
+    ),
+    test_case(
+      "an unused unsupported function leaves the view compilable",
+      `Quick,
+      () => {
+        let src = {|let ^helpertest = {
+        type Model = Int; type Action = Int; type Expansion = Int;
+        let print = fun f -> string_of_float(f);
+        let init = Pure(0);
+        let update = fun m -> fun a -> Pure(m + a);
+        let view = fun m -> Pure(Text(string_of_int(m)));
+        let expand = fun m -> m
+      } in ^^livelit(^helpertest(0))|};
+        let v = compile_definition(src, "helpertest");
+        ignore(compiled_view_command(v, an_int(0)));
+      },
+    ),
+    test_case(
+      "printing a Float takes the interpreter path",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="printfloat",
+            ~view={|fun m -> Pure(Text(string_of_float(1.5)))|},
+            "^^livelit(^printfloat(0))",
+          );
+        let value = defined_value(src, "printfloat");
+        ignore(
+          require_ok(UserLivelitEval.view(~use=Id.mk(), value, an_int(0))),
+        );
+        switch (try_compile_definition(src, "printfloat")) {
+        | Error(why) =>
+          check(
+            bool,
+            why,
+            true,
+            String.is_substring(why, ~substring="string_of_float"),
+          )
+        | Ok(_) =>
+          fail("Float printing now compiles; check agreement instead")
+        };
+      },
+    ),
+    test_case(
+      "numeric boundary cases retain their Hazel types",
+      `Quick,
+      () => {
+        let float = x => Exp.fresh(Atom(Float(x)));
+        List.iter(
+          [
+            0.0,
+            (-0.0),
+            1.0,
+            1.5,
+            Float.nan,
+            Float.infinity,
+            Float.neg_infinity,
+          ],
+          ~f=x =>
+          boundary(Typ.fresh(Atom(Float)), float(0.0), float(x))
+        );
+        List.iter(
+          [
+            "9007199254740991",
+            "9007199254740992",
+            "9007199254740993",
+            "-9007199254740993",
+          ],
+          ~f=s =>
+          boundary(
+            Typ.fresh(Atom(Int)),
+            an_int(0),
+            Exp.fresh(Atom(Int(Bigint.of_string(s)))),
+          )
+        );
+      },
+    ),
+    test_case(
+      "compiled text counter constructs Pure and updates without fallback",
+      `Quick,
+      () => {
+        let v =
+          compile_definition(
+            def(
+              ~name="ctr",
+              ~view={|fun m -> Pure(Text(string_of_int(m)))|},
+              "^^livelit(^ctr(3))",
+            ),
+            "ctr",
+          );
+        let m = an_int(3);
+        HazelJitValue.with_budget(() => {
+          ignore(compiled_view_command(v, m));
+          let updated =
+            require_ok(HazelJitValue.call_update(v, m, an_int(1)));
+          switch (Exp.term_of(updated)) {
+          | Atom(Int(n)) =>
+            check(string, "updated", "4", Bigint.to_string(n))
+          /* Only an Int atom is the specified counter result. */
+          | _ => fail("expected Int")
+          };
+        });
+      },
+    ),
+    test_case(
+      "compiled update preserves signed zero",
+      `Quick,
+      () => {
+        let program = {|let ^zero = {
+        type Model = Float; type Action = Float; type Expansion = Float;
+        let init = Pure(0.0);
+        let update = fun m -> fun a -> Pure(a);
+        let view = fun m -> Pure(Text("zero"));
+        let expand = fun m -> m
+      } in ^^livelit(^zero(0.0))|};
+        let v = compile_definition(program, "zero");
+        let zero = f => Exp.fresh(Atom(Float(f)));
+        let updated =
+          HazelJitValue.with_budget(() =>
+            require_ok(HazelJitValue.call_update(v, zero(0.0), zero(-0.0)))
+          );
+        switch (Exp.term_of(updated)) {
+        | Atom(Float(f)) =>
+          check(
+            bool,
+            "negative reciprocal",
+            true,
+            Float.equal(1.0 /. f, Float.neg_infinity),
+          )
+        /* A non-Float cannot preserve the sign of zero. */
+        | _ => fail("expected Float")
+        };
+      },
+    ),
+    test_case(
+      "compiler and runtime expose the same builtins",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let keys = functions => {
+          let actual =
+            Js.Unsafe.eval_string(
+              "Object.entries(("
+              ++ HazelJit.Runtime.source
+              ++ ").b).filter(([k,v]) => (typeof v === 'function') === "
+              ++ Bool.to_string(functions)
+              ++ ").map(([k])=>k).sort().join(',')",
+            );
+          Js.to_string(actual);
+        };
+        let names = xs =>
+          List.sort(xs, ~compare=String.compare) |> String.concat(~sep=",");
+        check(
+          string,
+          "functions",
+          names(HazelJit.Runtime.builtins),
+          keys(true),
+        );
+        check(
+          string,
+          "constants",
+          names(HazelJit.Runtime.constants),
+          keys(false),
+        );
+      },
+    ),
+    test_case(
+      "runtime and compiler agree on reserved label keys",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let round_trip =
+          Js.Unsafe.eval_string(
+            {|(r => label => {
+          const tuple = r.b.from_lvs({h: {label, value: 7}, t: null});
+          return [tuple.$l[0], r.b.to_lvs(tuple).h.label];
+        })(|}
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        List.iter(
+          ["name", "1", "0", "length", "__proto__", "$l", "$length", "$"],
+          ~f=label => {
+            let answer =
+              Js.Unsafe.fun_call(
+                round_trip,
+                [|Js.Unsafe.inject(Js.string(label))|],
+              );
+            let key = Js.to_string(Js.Unsafe.get(answer, 0));
+            check(string, "encoded", HazelJit.label_key(label), key);
+            check(
+              string,
+              "decoded",
+              HazelJit.label_of_key(key),
+              Js.to_string(Js.Unsafe.get(answer, 1)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "numeric labels keep tuple positions and integer zero converts to positive zero",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let run =
+          Js.Unsafe.eval_string(
+            {|(r => {
+        const t = r.b.from_lvs({h:{label:"1", value:7}, t:{h:{label:"b", value:8}, t:null}});
+        const l = r.b.to_lvs(t);
+        return t[0] === 7 && t[1] === 8 && l.h.label === "1" && l.h.value === 7 && l.t.h.value === 8
+          && 1 / r.b.float_of_int(-1 * 0) === Infinity;
+      })(|}
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        check(bool, "array indices and zero", true, Js.to_bool(run));
+      },
+    ),
+    test_case(
+      "a captured whole Float requests interpretation",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="capture",
+            ~model="Float",
+            ~init="Pure(2.0)",
+            ~update="fun m -> fun a -> Pure(m)",
+            ~expand="fun m -> int_of_float(m)",
+            ~view=
+              {|fun m -> Pure(Input([OnInput(fun s -> int_of_float(m))]))|},
+            "^^livelit(^capture(2.0))",
+          );
+        let v = compile_definition(src, "capture");
+        let m = Exp.fresh(Atom(Float(2.0)));
+        switch (
+          HazelJitValue.with_budget(() => HazelJitValue.call_view_why(v, m))
+        ) {
+        | Error(Model(why) | Call(why)) => fail(why)
+        | Ok(js) =>
+          switch (HazelJitValue.answer_of(v, js)) {
+          | Error(why) =>
+            check(
+              bool,
+              "ambiguous capture",
+              true,
+              String.is_substring(why, ~substring="captured whole number"),
+            )
+          | Ok(_) => fail("handler silently accepted an untyped number")
+          }
+        };
+      },
+    ),
+    test_case(
+      "float identity, IEEE comparisons and integer zeros",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        module F = IdTagged.FreshGrammar;
+        let evaluate = term =>
+          Js.Unsafe.eval_string(
+            "(function($R) {"
+            ++ compiled(term)
+            ++ "})("
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        let compare = (op, x, y) =>
+          Js.to_bool(
+            evaluate(
+              Exp.fresh(BinOp(op, F.Exp.float(x), F.Exp.float(y))),
+            ),
+          );
+        let matches = (x, y) => {
+          let fn =
+            evaluate(
+              F.Exp.fn(F.Pat.float(x), F.Exp.bool(true), None, None),
+            );
+          let accepts =
+            Js.Unsafe.eval_string(
+              "(f => n => {try {return f(n)} catch (e) {if (!String(e).includes('no pattern matched')) throw e; return false}})",
+            );
+          let test = Js.Unsafe.fun_call(accepts, [|Js.Unsafe.inject(fn)|]);
+          Js.to_bool(
+            Js.Unsafe.fun_call(
+              test,
+              [|Js.Unsafe.inject(Js.number_of_float(y))|],
+            ),
+          );
+        };
+        List.iter(
+          [
+            (Float.nan, Float.nan, false),
+            (0.0, (-0.0), true),
+            ((-0.0), (-0.0), true),
+            (1.5, 1.5, true),
+          ],
+          ~f=((x, y, ieee)) => {
+            let same = Atom.equal(Float(x), Float(y));
+            check(bool, "polymorphic", same, compare(Poly(Equals), x, y));
+            check(bool, "pattern", same, matches(x, y));
+            check(bool, "IEEE", ieee, compare(Float(Equals), x, y));
+          },
+        );
+        check(
+          bool,
+          "nested floats and canonical integer zero",
+          true,
+          Js.to_bool(
+            Js.Unsafe.eval_string(
+              {|(r => !r.eq([0], [-0]) && r.eq([NaN], [NaN])
+          && [r.imul(-1,0), r.idiv(1,-2), r.b.int_mod([-4,2]), r.b.int_of_float(-0.5)].every(n=>Object.is(n,0)))(|}
+              ++ HazelJit.Runtime.source
+              ++ ")",
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "to_lvs pairs replace a labeled field on extension",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let result =
+          Js.Unsafe.eval_string(
+            {|(r => {
+  const pair = r.b.to_lvs(r.tup([1, 2], ["a", "b"])).h;
+  const updated = r.ext(pair, r.tup([3], ["value"]));
+  return updated.length === 2 && updated[0] === "a" && updated[1] === 3
+    && updated.label === "a" && updated.value === 3;
+})(|}
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        check(bool, "value replaced in place", true, Js.to_bool(result));
+      },
+    ),
+    test_case("Nat subtraction stops the run", `Quick, () =>
+      check(
+        bool,
+        "an indet",
+        true,
+        has(Exp.fresh(BinOp(nat_minus, nat(1), nat(3))), "$R.indet("),
+      )
+    ),
+    test_case("Int subtraction is compiled", `Quick, () =>
+      check(
+        bool,
+        "isub",
+        true,
+        has(
+          Exp.fresh(BinOp(int_minus, an_int(1), an_int(3))),
+          "$R.isub(",
+        ),
+      )
+    ),
+    test_case("SInt arithmetic stops the run", `Quick, () =>
+      check(
+        bool,
+        "a reach",
+        true,
+        has(Exp.fresh(BinOp(sint_plus, sint(1), sint(3))), "$R.reach("),
+      )
+    ),
+  ];
+};
+
 /* A refusal is an action on the box. Redraw the same use after the click
    to check both the editor messages and what the student sees. */
 let write_tests = {
@@ -1514,11 +2574,54 @@ let event_laws = {
             ~init=initial,
             ~f=(use, input) => {
               let src = source(true, "^^livelit(" ++ use ++ ")");
-              switch (
-                fire(src, "input", node =>
-                  H.User_actions.input_text(node, ~text=Int.to_string(input))
-                )
-              ) {
+              module Js = Js_of_ocaml.Js;
+              let count = member =>
+                Js.float_of_number(
+                  Js.Unsafe.eval_string(
+                    "globalThis.hazelJit?.counts['"
+                    ++ member
+                    ++ " compiled'] || 0",
+                  ),
+                );
+              let run = enabled => {
+                let old = HazelJitValue.enabled^;
+                Exn.protect(
+                  ~finally=() => HazelJitValue.enabled := old,
+                  ~f=
+                    () => {
+                      HazelJitValue.enabled := enabled;
+                      fire(src, "input", node =>
+                        H.User_actions.input_text(
+                          node,
+                          ~text=Int.to_string(input),
+                        )
+                      );
+                    },
+                );
+              };
+              let interpreted = run(false);
+              let views = count("view");
+              let before = count("update");
+              let compiled = run(true);
+              check(
+                bool,
+                "compiled view ran",
+                true,
+                Float.(count("view") > views),
+              );
+              check(
+                bool,
+                "compiled update ran",
+                true,
+                Float.(count("update") > before),
+              );
+              check(
+                list(string),
+                "same handler writeback",
+                interpreted,
+                compiled,
+              );
+              switch (compiled) {
               | [written] =>
                 check(
                   string,
@@ -1551,5 +2654,6 @@ let tests = (
   @ cache_tests
   @ effect_tests
   @ splice_ref_type_tests
-  @ splice_store_tests,
+  @ splice_store_tests
+  @ jit_tests,
 );
