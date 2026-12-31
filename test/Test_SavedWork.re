@@ -928,7 +928,7 @@ let conflicting_names = () => {
   save("scratch", 0, [("keep", "1")]);
   let before = HazelDB.cache^;
   List.iter(
-    [["A", "A"], ["_meta"], ["A", "A:agent"]],
+    [["A", "A"], ["_meta"], ["A", "A:agent"], ["keep:agent"]],
     ~f=names => {
       let slides =
         List.map(names, ~f=name =>
@@ -946,6 +946,13 @@ let conflicting_names = () => {
           scratch,
         })
       );
+      reported("doc", () =>
+        import({
+          ...file,
+          documentation: scratch,
+        })
+      );
+      reported("scratch", () => P.import_all("scratch", scratch));
       check(
         bool,
         "no partial writes",

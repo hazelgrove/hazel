@@ -94,7 +94,7 @@ let read = (~contents, ~label=?, key, of_sexp) => {
 };
 
 /* The slide index refers to the saved order, which may differ from the
-   order shown. Let the caller supply its first slide if none is selected. */
+   order shown. Only an empty list needs a caller-supplied default. */
 let selected = (key, index, items) =>
   switch (List.nth(items, index)) {
   | Some(item) => Some((index, item))
@@ -105,7 +105,7 @@ let selected = (key, index, items) =>
       ++ Int.to_string(index)
       ++ ". Opening the first slide.",
     );
-    None;
+    List.hd(items) |> Option.map(~f=first => (0, first));
   };
 
 /* A file can span several stores. Prepare each write first, including

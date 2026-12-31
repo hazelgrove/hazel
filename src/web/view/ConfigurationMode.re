@@ -139,15 +139,14 @@ module Model = {
 
   let checked = ((_, slides) as saved: persistent) =>
     switch (selection(saved)) {
-    | Some(_) => saved
-    | None => List.is_empty(slides) ? default() : (0, slides)
+    | Some((index, _)) => (index, slides)
+    | None => default()
     };
 
-  let unpersist = (~settings, saved: persistent): t => {
-    let (index, slides) = checked(saved);
+  let unpersist = (~settings, (_, slides) as saved: persistent): t => {
     let current =
-      List.nth(slides, index)
-      |> Option.bind(~f=((name, _)) => type_of_persistence_key(name));
+      selection(saved)
+      |> Option.bind(~f=((_, (name, _))) => type_of_persistence_key(name));
     let configs =
       List.map(
         all_of_config_type,

@@ -122,8 +122,10 @@ module Persist = {
   let meta_key = (prefix: string): string => prefix ++ ":_meta";
   let slide_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name;
+  let agent_suffix = ":agent";
   let agent_key = (prefix: string, name: string): string =>
-    prefix ++ ":" ++ name ++ ":agent";
+    slide_key(prefix, name) ++ agent_suffix;
+  let is_slide_name = name => !String.is_suffix(name, ~suffix=agent_suffix);
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
@@ -142,7 +144,7 @@ module Persist = {
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
     let used = deck_keys(prefix, names);
-    !String.is_suffix(name, ~suffix=":agent")
+    is_slide_name(name)
     && !
          List.exists(
            slide_keys(prefix, name),
@@ -196,7 +198,7 @@ module Persist = {
            String.chop_prefix(key, ~prefix=slide_key(prefix, ""))
            |> Option.map(~f=name =>
                 Option.value(
-                  String.chop_suffix(name, ~suffix=":agent"),
+                  String.chop_suffix(name, ~suffix=agent_suffix),
                   ~default=name,
                 )
               )
@@ -486,6 +488,10 @@ module Persist = {
         let (current, slides) = Model.persistent_of_sexp(sexp);
         let names = List.map(slides, ~f=(s: Scratchpad.persistent) => s.name);
         check_names(prefix, names);
+        /* Even a lone imported name can overwrite a stored chat. */
+        if (!List.for_all(names, ~f=is_slide_name)) {
+          failwith("Reserved chat key");
+        };
         () => {
           save_meta(
             prefix,
