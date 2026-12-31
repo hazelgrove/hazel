@@ -955,7 +955,11 @@ let release_to_anchor = (z: t) => {
         },
         rest.content,
       )
-    | _ => (Selection.mk(~mode=sel.mode, ~focus=sel.focus, []), sel.content)
+    | None
+    | Some(_) => (
+        Selection.mk(~mode=sel.mode, ~focus=sel.focus, []),
+        sel.content,
+      )
     };
   let relatives =
     List.is_empty(released)
