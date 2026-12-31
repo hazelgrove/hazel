@@ -304,7 +304,7 @@ let with_caret_at =
     let* (id, _) =
       List.find_opt(
         ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        Measured.tile_positions(measured),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };
@@ -980,6 +980,65 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* A definition per line, either inside one module or in an in-chain.
+   The digit leaves the program finished. The next two keys open a
+   call and edit its argument while the closing parenthesis is missing. */
+let completion_program = (shape, n) =>
+  switch (shape) {
+  | "chain" => Families.module_chain(n - 1)
+  | "members" =>
+    "module M = {\n"
+    ++ String.concat(
+         ";\n",
+         List.init(n - 2, i =>
+           Printf.sprintf("  let x%d = %s", i, Families.lit(i))
+         ),
+       )
+    ++ "\n} in M.x0"
+  | _ => failwith("expected chain or members")
+  };
+
+/* Measure one real editor update, its preview, the semantic parse
+   and the syntax refresh, with no type checking or evaluation. */
+let completion_key = (shape, n, model, key) => {
+  let settings = EditorWork.settings;
+  let st = CachedStatics.empty;
+  skip_uncounted();
+  let (model, action) =
+    count(() => update(~settings, Insert(key), st, model));
+  let z = model.state.zipper;
+  let (preview, chips) =
+    count(() => CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
+  let (_, read) = count(() => MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  let (model, syntax) =
+    count(() => calculate(~settings, ~is_edited=true, st, model));
+  Printf.printf(
+    "%s %d %s %.0f %.0f %.0f %.0f %d\n%!",
+    shape,
+    n,
+    key,
+    action,
+    chips,
+    read,
+    syntax,
+    List.length(preview.shard_records),
+  );
+  model;
+};
+
+let completion_counts = (shape, n) => {
+  let text = completion_program(shape, n);
+  let z = EditorWork.zipper_of(text);
+  let syntax = CachedSyntax.init(z);
+  let point = point_after(~sub=Families.middle_lit(n), text);
+  let z = with_caret_at(point, syntax.measured, z);
+  let model = Editor.Model.mk(~root=Exp, z);
+  ignore(CanonicalCompletion.for_editor(MakeTerm.semantic_source(z)));
+  ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+  print_endline("shape lines key action preview semantic syntax records");
+  ignore(List.fold_left(completion_key(shape, n), model, ["1", "(", "2"]));
+};
+
 /* Isolate export collection and assigning each pattern its expected
    type. A module now has a signature and no intermediate tuple of lets. */
 let export_work = (~signed, n) => {
@@ -1031,6 +1090,16 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--coverage", n] =>
     Printf.printf("%s %.0f\n", n, coverage_work(int_of_string(n)))
+  | [("--typing" | "--actions") as mode, shape, n] =>
+    let (target, program) =
+      EditorWork.drawing_program(
+        ~brackets=String.equal(mode, "--actions"),
+        shape,
+        int_of_string(n),
+      );
+    print_endline(target);
+    print_string(program);
+  | ["--completion", shape, n] => completion_counts(shape, int_of_string(n))
   | ["--list"] =>
     self_test();
     check_constant("Comparing unequal context sizes", unequal_context_work);
@@ -1078,7 +1147,7 @@ let () =
   | []
   | [_, _, ..._] =>
     prerr_endline(
-      "usage: scaling.bc.js --list | --coverage N | [--verbose] FAMILY",
+      "usage: scaling.bc.js --list | --coverage N | --completion SHAPE LINES | (--typing | --actions) SHAPE LINES | [--verbose] FAMILY",
     );
     exit(2);
   };

@@ -62,15 +62,16 @@ let in_exercise =
   | Theorem(e) => theorem(e)
   };
 
-let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (model: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  ).
-    model;
+  );
+
+let apply = (model, action) => update(model, action).model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));

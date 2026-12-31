@@ -27,6 +27,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+/* A complete definition ending in in, or a written semicolon. */
+let ends_item: Piece.t => bool;
 /* A declaration already at signature sort starts an item, even after
    a missing separator on the same line. */
 let starts_declaration: Piece.t => bool;
@@ -42,24 +44,16 @@ let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
-  type t = Util.Aba.t(list(Secondary.t), Grout.t);
-  let empty: Util.Aba.t(list('a), 'b);
-  let rev:
-    Util.Aba.t(list(Secondary.t), Grout.t) =>
-    Util.Aba.t(list(Secondary.t), Grout.t);
-  let cons_w:
-    (Secondary.t, (list(list(Secondary.t)), list('a))) =>
-    Util.Aba.t(list(Secondary.t), 'a);
-  let cons_g:
-    (Grout.t, (list(list('a)), list(Grout.t))) =>
-    Util.Aba.t(list('a), Grout.t);
+  type t;
+  let grouts: t => list(Grout.t);
   let ws: t => seg;
   let strip_grout: t => t;
-  let merge: t => t;
   let add_grout: (~id: Util.Id.t=?, Nib.Shape.t, t) => t;
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* Includes a new wrapper of the very same whitespace or grout. */
+let shared_piece: (Piece.t, Piece.t) => bool;
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
 /* ~deep=false when each child has already been regrouted. */
@@ -136,6 +130,7 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let without_owed_spaces_here: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
@@ -188,6 +183,10 @@ module SecondaryCollection: {
   };
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Collect just this level, leaving the children to their reader. */
+  let one_level:
+    (~previous: levels, ~levels: levels, t, secondary_map) =>
+    (level, secondary_map);
   /* Adds every segment it reads to [levels]. */
   let collect: (~levels: levels, t) => secondary_map;
 };
