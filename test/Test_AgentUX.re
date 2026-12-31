@@ -1879,6 +1879,32 @@ let chat_system_tests = {
   ];
 };
 
+/* The sidebar tab identifies the same coding agent as a chat reply. */
+let filbert_tab = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let page =
+    Test_Undo.mk_model()
+    |> History.Update.calculate(
+         ~schedule_action=_ => (),
+         ~is_edited=false,
+         ~dynamics=false,
+       )
+    |> Test_EditSequence.page_node
+    |> H.unsafe_convert_exn;
+  let tab = H.select_first_exn(page, ~selector=".assistant-button .tab");
+  let icon = H.select_first_exn(tab, ~selector="svg");
+  let expected = Icons.filbert |> H.unsafe_convert_exn |> H.to_string_html;
+  check_bool(
+    "chat icon",
+    true,
+    String.equal(expected, H.to_string_html(icon)),
+  );
+  let label = H.to_string_html(tab);
+  List.iter(["Filbert", "coding agent"], ~f=substring =>
+    check_bool(substring, true, String.is_substring(label, ~substring))
+  );
+};
+
 let tests = (
   "Agent UX",
   slash_command_tests
@@ -1898,5 +1924,6 @@ let tests = (
   @ api_error_format_tests
   @ stream_accumulator_tests
   @ http_failure_tests
-  @ streaming_markdown_tests,
+  @ streaming_markdown_tests
+  @ [test_case("sidebar identifies Filbert", `Quick, filbert_tab)],
 );
