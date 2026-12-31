@@ -672,6 +672,7 @@ let missing_pattern = src => {
     List.map(drawn, ~f=id =>
       switch (Id.Map.find_exn(info_map, id)) {
       | InfoPat(_) as info => ErrorPrint.term_string_of(info)
+      /* No other sort can be the pattern the user should edit. */
       | _ => "not a pattern"
       }
     );
