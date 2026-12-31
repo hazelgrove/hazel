@@ -2041,7 +2041,7 @@ let get_color_map =
 type info = {
   cursor: option(Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Id.t),
+  indicated: option(Piece.t),
   deduction: info_deduction,
 };
 
@@ -2060,7 +2060,16 @@ let view =
       ~inject,
       ~docs=explainThisModel,
       ~info=info_cursor,
-      decide(~docs=explainThisModel, ~indicated=info.indicated, info_cursor),
+      switch (info_cursor, info.indicated) {
+      | (None, Some(_)) =>
+        Prose("No type information is available for this piece.")
+      | _ =>
+        decide(
+          ~docs=explainThisModel,
+          ~indicated=Option.map(info.indicated, ~f=Piece.id),
+          info_cursor,
+        )
+      },
     );
   let (syn_form_Drv, (explanation_Drv, _), _) =
     view_deduction(
@@ -2108,7 +2117,7 @@ let view =
         ~section_clss="syntactic-form",
         ~title=
           switch (info_cursor) {
-          | None => "Whitespace or Comment"
+          | None => Cursor.syntax_label(info.indicated)
           | Some(info) => Info.cls_label(info)
           },
         syn_form @ explanation,

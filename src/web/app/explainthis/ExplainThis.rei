@@ -76,7 +76,7 @@ let get_color_map:
 type info = {
   cursor: option(Language.Statics.Info.t),
   /* The indicated tile, which picks a labeled entry out of its tuple */
-  indicated: option(Util.Id.t),
+  indicated: option(Haz3lcore.Piece.t),
   deduction: info_deduction,
 };
 let view:

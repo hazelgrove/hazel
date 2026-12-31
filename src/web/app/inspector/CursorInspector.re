@@ -2040,7 +2040,7 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     };
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
-  | None => err_view("Whitespace or Comment")
+  | None => err_view(Cursor.syntax_label(cursor.indicated_piece))
   | Some(ci) =>
     /* Show projector error instead of normal status,
      * unless there's a statics error (which takes priority) */
