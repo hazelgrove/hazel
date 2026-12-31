@@ -2241,12 +2241,11 @@ let get_current = (~settings, info: info) => {
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
     let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
+    /* A single rich view replaces the chips only when at most one
+       sample is visible. Use the same window as DrawerHeight. */
+    select_samples(~settings, ~id=info.id, ~ap_id, di)
+    |> List.hd
+    |> Option.map(~f=(s: Sample.t) => s.value);
   | _ => None
   };
 };
