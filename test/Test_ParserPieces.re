@@ -109,12 +109,13 @@ type reading = {
   child_of: option((string, int)),
 };
 
-/* The prefix of ink can take the in of the enclosing let. */
-let member_calls = lines => {
+/* Each name starts with the in of the enclosing let. */
+let member_names = ["ink", "in'", "inβ"];
+let member_calls = (name, lines) => {
   text:
     "let m = {\n"
     ++ String.concat(
-         List.map(lines, ~f=e => "let x = f(ink, " ++ e ++ ");\n"),
+         List.map(lines, ~f=e => "let x = f(" ++ name ++ ", " ++ e ++ ");\n"),
        )
     ++ "} in m",
   root: Sort.Exp,
@@ -137,7 +138,6 @@ let surroundings: list(list(string) => reading) = {
   let after = (opening, body) => read(lines => opening ++ body(lines));
   [
     read(lets),
-    member_calls,
     read(lines => "module M = {\n" ++ members(lines) ++ "\n} in M.x"),
     read(lines => "let f = fun x -> (\n" ++ lets(lines) ++ ") in f(1)"),
     read(lines =>
@@ -168,6 +168,7 @@ let surroundings: list(list(string) => reading) = {
     read(~child_of=("module M = { } in M.x", 2), members),
     read(~child_of=("let x in 1", 1), lines => " x, y = " ++ lets(lines)),
   ]
+  @ List.map(member_names, ~f=member_calls)
   @ List.map(EditorWork.open_forms, ~f=((_, opening)) =>
       after(opening, bindings)
     );
@@ -422,6 +423,7 @@ let arb_tokens_with = (~often) => {
     ">",
     "rec",
     "of_alfa_exp",
+    "ink^^probe(a)",
     "?",
     "|",
     "(",
@@ -845,7 +847,7 @@ let after_a_cut =
       "{ let a = b = c = 1 in x; 2 in",
       "{ let a = 1 + 2 + 3 in x }",
       "{let=,)= in",
-      "let m = { let x = f(ink, inside); let y = int_of_float(x) } in m",
+      "let m = { let x = f(ink, inside, in', inβ); let y = int_of_float(x) } in m",
       "{ let y = a, x) = 1 in 2}",
     ],
     ~f=text =>
@@ -967,6 +969,23 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    Alcotest.test_case("in as a prefix at every root", `Quick, () =>
+      List.iter(Sort.all, ~f=root =>
+        Alcotest.(check(bool))(
+          Sort.show(root),
+          true,
+          reads_as_typed("let x = ink ", ~root),
+        )
+      )
+    ),
+    same("a combining mark before a name", "\204\129a "),
+    Alcotest.test_case("a file trigger touching a name", `Quick, () =>
+      Alcotest.(check(bool))(
+        "same probe and argument",
+        true,
+        reads_as_typed(~loading=true, "ink^^probe(a)", ~root=Exp),
+      )
+    ),
     same(
       "a module whose print binds a free name before the braces",
       ~root=Mod,
@@ -1379,13 +1398,15 @@ let tests = (
   @ place_law
   @ lines_law
   @ growth_law
-  @ [
-    Alcotest.test_case("in inside a call in each module member", `Quick, () =>
-      each_line_costs_the_same(~n=6, n =>
-        member_calls(List.init(n, ~f=_ => "1"))
+  @ List.map(member_names, ~f=name =>
+      Alcotest.test_case(name ++ " in a call in each module member", `Quick, () =>
+        each_line_costs_the_same(~n=6, n =>
+          member_calls(name, List.init(n, ~f=_ => "1"))
+        )
+        |> Result.iter_error(~f=Alcotest.fail)
       )
-      |> Result.iter_error(~f=Alcotest.fail)
-    ),
+    )
+  @ [
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
         {

@@ -71,6 +71,8 @@ let is_keyword: string => bool;
    `abs`, `rec`) when [sort] is a type sort. */
 let is_keyword_for_sort: (Sort.t, string) => bool;
 let is_wordish: t => bool;
+/* A key that can begin a token and continue a variable name. */
+let is_name_continuation: t => bool;
 let is_symbolic: t => bool;
 let operator_chars: string;
 let is_potential_operand: string => bool;

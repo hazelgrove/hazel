@@ -127,7 +127,7 @@ let next_keys = (~batch_at_end=false, z: Zipper.t, cs: list(string)) => {
                Option.exists(
                  Zipper.neighbor_token(Left, z),
                  ~f=Token.is_potential_operand,
-               ) => Token.is_wordish
+               ) => Token.is_name_continuation
     /* Before existing code, a prefix of a pasted name must not claim a
        delimiter to its right (`forall2` before `->`). Where a character
        can join the right token, insertion must still place the caret
@@ -650,7 +650,12 @@ let read =
       str,
     ) => {
   /* The bounded reader checks its budget after each key of a word. */
-  let batch_at_end = Option.is_none(within_budget);
+  /* At Any and Label, reopening a let after typing the in of ink
+     leaves ink with sort Any. Inserting ink directly gives it Exp. */
+  let batch_at_end =
+    Option.is_none(within_budget)
+    && !Sort.equal(root, Any)
+    && !Sort.equal(root, Label);
   let within_budget = Option.value(within_budget, ~default=() => true);
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
@@ -725,7 +730,7 @@ let restore = ((settled, z: Zipper.t)) =>
     };
   };
 
-/* Insert characters one-by-one into a zipper. Used for paste and
+/* Read text into a zipper. Used for paste and
    other operations that start from an existing zipper state. `was` is the
    settled code before, if some of it is gone from `zipper_init`. */
 let to_zipper =

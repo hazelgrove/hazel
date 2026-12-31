@@ -435,6 +435,9 @@ let name_start_class =
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
+let is_name_continuation =
+  unicode_match(unicode_regexp("^" ++ begins_token ++ var_rest_class ++ "+$"));
+
 let lowercase_start = "(?![" ++ uppercase_chars ++ "])" ++ name_start_class;
 let uppercase_start = "[" ++ uppercase_chars ++ "]";
 
