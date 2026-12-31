@@ -6901,9 +6901,11 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
 
    Keying on (id, shard) repeats — not bare id repeats — means a logical
    tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. */
+   touched; only true duplicates are freshened. A hole is one piece, so it
+   shares its id with no tile and no other hole. */
 let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  /* Most tiles are complete. Hash the id just once for all their shards. */
+  /* Most tiles are complete. Hash the id just once for all their shards.
+     A hole has none. */
   let seen = Hashtbl.create((module Id.Key));
   let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
   and go_piece = (p: Piece.t): Piece.t =>
@@ -6914,7 +6916,11 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
         | `Ok => t.id
         | `Duplicate =>
           let previous = Hashtbl.find_exn(seen, t.id);
-          if (List.exists(t.shards, ~f=List.mem(previous, ~equal=Int.equal))) {
+          if (List.is_empty(previous)
+              || List.exists(
+                   t.shards,
+                   ~f=List.mem(previous, ~equal=Int.equal),
+                 )) {
             let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
             Hashtbl.set(seen, ~key=id, ~data=t.shards);
             id;
@@ -6937,7 +6943,15 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
         ...pr,
         syntax: go_piece(pr.syntax),
       })
-    | Grout(_)
+    | Grout(g) =>
+      switch (Hashtbl.add(seen, ~key=g.id, ~data=[])) {
+      | `Ok => p
+      | `Duplicate =>
+        Grout({
+          ...g,
+          id: Id.mk(),
+        })
+      }
     | Secondary(_) => p
     };
   go_seg(seg);

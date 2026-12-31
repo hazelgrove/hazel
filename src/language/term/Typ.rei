@@ -442,6 +442,8 @@ let hides_members: (~by_a_hole: bool=?, Ctx.t, t) => bool;
 /* Whether the labels around a value of this type come to an end: they do not in
    `type R = (x=R)`. */
 let labels_end: (Ctx.t, t) => bool;
+/* Whether it is the type of a function, or can be, also below `poly`s. */
+let is_function: (Ctx.t, t) => bool;
 /* Whether it leads to a definition that calls itself at more and more, as
    `type P(a) = (a, [P((a, a))])` does, so that there is no end of types in it. */
 let grows: (Ctx.t, t) => bool;
@@ -817,14 +819,13 @@ type alias_def =
 
 let recursive_def: (TPat.t, t) => alias_def;
 
-/* Whether two types are consistent, or the comparison was stopped (Compare).
+/* Whether two types are consistent, or the comparison was stopped (Compare), or
+   the making of their meet was, which there is no use without ([meet]).
    With [labels_known] it is not yes while it is not known whether the labels of
    two tuples fit, as a label hole could be filled so that they do not: a hole
    that is written at one place of both is one hole (TupleEntry.line_up_all,
    `shared_holes`), and a hole of a signature fits only a copy of that one. */
-let compare:
-  (~labels_known: bool=?, ~of_branches: TyVar.t => bool=?, Ctx.t, t, t) =>
-  Compare.answer;
+let compare: (~labels_known: bool=?, Ctx.t, t, t) => Compare.answer;
 
 /* Which things the branches of an `if` or a `case` hide, what two are joined to
    among them, and what one of the first and one of the second are joined to (the
@@ -883,6 +884,9 @@ let meet_all: (~joining: joining=?, ~empty: t, Ctx.t, list(t)) => option(t);
 
 /* Whether all of them meet. */
 let all_consistent: (Ctx.t, list(t)) => bool;
+/* If they do not, whether that is because a comparison or a meet was stopped
+   ([compare]), and not because two of them differ. */
+let is_meet_stopped: (Ctx.t, list(t)) => bool;
 let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As
@@ -915,8 +919,6 @@ let somewhere: (~in_names: bool=?, t => bool, t) => bool;
    nothing that the program says: none, a function (of an application), or what
    takes types (of a type application). */
 let is_syn_plus: t => bool;
-
-let is_arrow_like: t => bool;
 
 let pretty_print_tvar: TPat.t => string;
 
