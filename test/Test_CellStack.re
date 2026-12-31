@@ -1014,13 +1014,7 @@ let required_edit = (source, whole, here, (anchor, focus, op)) => {
   let here = drag(here);
   let whole = drag(whole);
   same_editor("start of edit", source, whole, here);
-  let a: Action.t =
-    switch (op) {
-    | 0 => Insert("8")
-    | 1 => Paste("56")
-    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
-    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
-    };
+  let a: Action.t = EditorPrograms.number_edit(focus, op);
   let expected = key(whole, a);
   let actual = key(here, a);
   same_editor(Action.show(a), source, expected, actual);
@@ -1086,7 +1080,7 @@ let direct =
         bool,
         int_bound(8),
         int_bound(8),
-        triple(int_bound(4), int_bound(4), int_bound(3)),
+        EditorPrograms.number_selection,
       )
     ),
     targeted,

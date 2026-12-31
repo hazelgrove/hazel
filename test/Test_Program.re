@@ -214,13 +214,7 @@ let other_cell = ((members, above, below, (anchor, focus, op))) => {
       ),
     );
   let control = at_value(row, anchor, focus, original);
-  let action: Action.t =
-    switch (op) {
-    | 0 => Insert("8")
-    | 1 => Paste("56")
-    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
-    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
-    };
+  let action: Action.t = EditorPrograms.number_edit(focus, op);
   let observe = observed(Id.Set.of_list(Segment.IDs.all(source)));
   let edit = perform(~root, action);
   let expected = edit(control);
@@ -245,7 +239,7 @@ let elsewhere =
         bool,
         int_bound(8),
         int_bound(8),
-        triple(int_bound(4), int_bound(4), int_bound(3)),
+        EditorPrograms.number_selection,
       )
     ),
     other_cell,

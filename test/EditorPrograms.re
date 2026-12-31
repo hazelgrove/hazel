@@ -80,3 +80,15 @@ let start = (seg, left) =>
     z => Option.value(Move.by_token(Left, z), ~default=z),
     Move.to_end(Zipper.unzip(seg)),
   );
+
+/* Both endpoints are offsets into 1234. At either end delete inward
+   so the edit always changes the value. */
+let number_selection =
+  QCheck.(triple(int_bound(4), int_bound(4), int_bound(3)));
+let number_edit = (focus, op): Action.t =>
+  switch (op) {
+  | 0 => Insert("8")
+  | 1 => Paste("56")
+  | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+  | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+  };

@@ -521,7 +521,7 @@ let direct = {
       triple(
         quad(bool, bool, bool, bool),
         pair(bool, bool),
-        triple(int_bound(4), int_bound(4), int_bound(3)),
+        EditorPrograms.number_selection,
       )
     ),
     check,
