@@ -32,8 +32,41 @@ type t = {
   alt: held,
 };
 
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type modifier =
+  | Meta
+  | Ctrl
+  | Shift
+  | Alt;
+
+let uncased = (name: string): string =>
+  String.length(name) == 1 ? String.lowercase(name) : name;
+
+let mods = (key: t): list(modifier) => {
+  let held = (h: held, m: modifier) =>
+    switch (h) {
+    | Down => [m]
+    | Up => []
+    };
+  let platform =
+    switch (key.sys, key.ctrl) {
+    | (Mac, ctrl) => held(key.meta, Meta) @ held(ctrl, Ctrl)
+    | (PC, Down) => [Meta]
+    | (PC, Up) => held(key.meta, Meta)
+    };
+  platform @ held(key.alt, Alt) @ held(key.shift, Shift);
+};
+
+let chord = (key: t): option((list(modifier), string)) =>
+  switch (key) {
+  | { key: U(_), _ }
+  | { sys: PC, meta: Down, _ } => None
+  | { key: D(name), _ } => Some((mods(key), uncased(name)))
+  };
+
+/* A browser that fills in a form can send a keydown that has no key. */
 let get_key = evt =>
-  Js.to_string(Js.Optdef.get(evt##.key, () => failwith("JsUtil.get_key")));
+  Js.to_string(Js.Optdef.get(evt##.key, () => Js.string("Unidentified")));
 
 let ctrl_held = evt => Js.to_bool(evt##.ctrlKey);
 let shift_held = evt => Js.to_bool(evt##.shiftKey);
