@@ -712,6 +712,22 @@ let with_pending_dispatch = (agent: Agent.Model.t): Agent.Model.t => {
   pending_dispatch_send: Some(agent.chat_system.current),
 };
 
+let test_stop_after_tool = () => {
+  let a = with_busy_main(~seq=42, Agent.Utils.init());
+  let scheduled = ref([]);
+  let waiting =
+    AgentSend.defer_follow_up_llm(a, a.chat_system.current, action =>
+      scheduled := [action]
+    );
+  let stopped = run_update(StopAgenticLoop, waiting, scheduled);
+  check(
+    bool,
+    "follow-up cancelled",
+    true,
+    Option.is_none(stopped.pending_dispatch_send),
+  );
+};
+
 /* A dispatch arriving while evaluation is pending re-defers and keeps the
    pending flag, so probe values/test results are present at send time. */
 let test_eval_gate_waits_while_pending = () => {
@@ -880,6 +896,7 @@ let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("stop after tool", `Quick, test_stop_after_tool),
       test_case("separate streams", `Quick, stream_owners(~compact=false)),
       test_case(
         "separate compactions",

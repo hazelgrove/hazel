@@ -436,6 +436,8 @@ let cancel_main_request = (model: Model.t): Model.t => {
   Utils.clear_pending_assistant_stream({
     ...model,
     awaiting_response: None,
+    /* A completed tool call can already have scheduled the next turn. */
+    pending_dispatch_send: None,
     last_empty_retry_attempt: None,
     last_active_task_nudge_attempt: None,
     pending_ignore_main_reply_seq: Some(model.main_llm_seq),
