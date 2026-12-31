@@ -325,7 +325,10 @@ let rec supplies = (~from_lvs=false, v: Exp.t, t) =>
            switch (TupleEntry.label_status(t)) {
            | Named("label") when from_lvs =>
              string_field(~allow_hole=true, TupleEntry.value(e))
-           | _ => supplies(TupleEntry.value(e), TupleEntry.value(t))
+           | Named(_)
+           | NoLabel
+           | UnknownLabel =>
+             supplies(TupleEntry.value(e), TupleEntry.value(t))
            }
          )
        )
