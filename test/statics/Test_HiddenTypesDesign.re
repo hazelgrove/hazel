@@ -600,6 +600,23 @@ f(B)|},
         "module M : { let x : Int } = { let x = 1; let y = 2 } in\nM.y",
         Errors(["y: Module has no member y; its members are x"]),
       ),
+      /* x is called by the view of p, and p, which is x, ends with it. */
+      row(
+        "a thing whose type is a hole, seen by a signature where its names end",
+        "module M = { type y = ?; let p : { type E = Int; let q : E } = (let x : y = ? in x) } in 1",
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "the same where the names are not bound",
+        "module M = { type y = free; let p : { type E = Int; let q : E } = (let x : y = free in x) } in 1",
+        Errors([
+          "free: Type variable free is not bound",
+          "free: Variable free is not bound",
+        ]),
+      ),
       row(
         "a hole hides nothing",
         "module M : { type T = ?; let x : T } = { type T = Int; let x = 1 } in\nM.x + 1",

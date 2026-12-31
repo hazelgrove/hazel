@@ -5709,8 +5709,17 @@ let leave_scope =
         switch (ended_value(x)) {
         | Some({ id, known: { at: Some(_), _ }, _ }) =>
           go(
+            /* It can be called by a view of x, as `(x : S)`. That ends with x, and
+               would lead back here. */
             Hashtbl.find_or_add(first_names, id, ~default=() =>
-              canonical_path(inner, ty)
+              map_names(
+                ~paths=true,
+                ~keep=
+                  (name, _) =>
+                    !List.mem(free_vars(name), x, ~equal=TyVar.equal),
+                ~f=Fn.id,
+                canonical_path(inner, ty),
+              )
             ),
           )
         | Some(entry) => keep(x) ? ty : by_hidden_name(entry)
