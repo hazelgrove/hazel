@@ -533,9 +533,9 @@ let monotile_id = (piece: option(Piece.t)) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t, ~root): t =>
+let normalize_selection = (z: t, ~replacement, ~root) =>
   if (!has_char_selection(z)) {
-    z;
+    (z, None);
   } else {
     let (left_offset, content, right_offset) = selected_pieces(z);
 
@@ -609,8 +609,18 @@ let normalize_char_selection = (z: t, ~root): t =>
       typed_piece(~id, tok, z, ~root);
     };
 
+    /* A following mark can attach to the left fragment. Keep the original
+       literal under the caret until its replacement is ready to be read. */
+    let parts =
+      switch (content) {
+      | [p] when !String.is_empty(replacement) && Option.is_some(delims(p)) =>
+        Some((left_str, right_str))
+      | _ => None
+      };
     let (left, right, caret): (Segment.t, Segment.t, caret) =
-      if (is_single_piece) {
+      if (Option.is_some(parts)) {
+        ([], content, Inner(Token.length(left_str) - 1));
+      } else if (is_single_piece) {
         /* Single-piece: combine remainders into one token to avoid
          * creating two adjacent pieces that would need grout between them.
          * Caret is set to Inner at the seam position so callers (like
@@ -664,7 +674,7 @@ let normalize_char_selection = (z: t, ~root): t =>
              );
         (left, right, Outer);
       };
-    {
+    let z = {
       ...z,
       caret,
       selection: Selection.empty,
@@ -674,16 +684,25 @@ let normalize_char_selection = (z: t, ~root): t =>
         |> Relatives.prepend(Right, right)
         |> Relatives.reassemble,
     };
+    (z, parts);
   };
 
-/* Typing or pasting over a selection: keep the unselected characters of a
- * char-level selection, then delete the selected pieces. Shared by Insert
- * and Perform's Paste so the two stay in step. */
-let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z, ~root)
-  |> destroy_selection
-  /* The next token reads the sort of the new seam. */
-  |> remold(~root);
+let normalize_char_selection = (z, ~root) =>
+  fst(normalize_selection(z, ~replacement="", ~root));
+
+/* For a partial literal replacement the two sides must be read with the
+   incoming text between them. Other selections leave an ordinary caret. */
+let normalize_and_destroy_selection = (z: t, ~replacement, ~root) => {
+  let (z, parts) = normalize_selection(z, ~replacement, ~root);
+  let z =
+    Selection.is_empty(z.selection)
+      ? z
+      : destroy_selection({
+          ...z,
+          caret: Outer,
+        });
+  (remold(z, ~root), parts);
+};
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;

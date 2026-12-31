@@ -407,6 +407,93 @@ let wrap_law =
     wraps_inside,
   );
 
+let replacements = {
+  open QCheck.Gen;
+  let* delim = oneof_list(["#", "\""]);
+  let* body = oneof_list(["ab\t́c", "ẍb\t́c", "\ẗb\t́c"]);
+  let source = delim ++ body ++ delim;
+  let n = Token.length(source);
+  let* l = int_range(0, n - 1);
+  let* r = int_range(l + 1, l == 0 ? n - 1 : n);
+  let* (l, r) = oneof_list([(0, 4), (2, 4), (l, r)]);
+  let* backwards = bool;
+  let* paste = bool;
+  let key = oneof_array(Test_RoundtripFuzz.chars);
+  /* A clipboard that exposes the suffix as code can reformat it.
+     paste_in_order below checks that case against the parser. */
+  let gen =
+    map(c => Char.equal(c, delim.[0]) ? 'x' : c, char_range(' ', '~'));
+  let clip = string_size(~gen, int_range(1, 6));
+  let+ input =
+    paste
+      ? oneof([return("x"), return(delim ++ "x" ++ delim), clip])
+      : oneof([return(delim), return("("), key]);
+  (source, l, r, backwards, paste, input);
+};
+
+/* Unselected text stays on its original side of the typed or pasted text. */
+let keeps_both_sides = ((source, l, r, backwards, paste, input)) => {
+  let at = Test_EditSequence.at;
+  let span = backwards ? (at(r), at(l)) : (at(l), at(r));
+  let edit = paste ? Action.Paste(input) : Insert(input);
+  let z =
+    Test_Editing.perform(
+      Test_Editing.parse_text(source),
+      [Select(PointToPoint(span))],
+    );
+  let before = fst(Token.split_nth(source, l));
+  let after = snd(Token.split_nth(source, r));
+  let got = text(Test_Editing.perform(z, [edit]));
+  let rest = String.drop_prefix(got, String.length(before));
+  let middle = String.drop_suffix(rest, String.length(after));
+  Zipper.has_char_selection(z)
+  && String.equal(text(z), source)
+  && String.is_prefix(got, ~prefix=before)
+  && String.is_suffix(got, ~suffix=after)
+  && String.is_substring(middle, ~substring=input)
+  || QCheck.Test.fail_reportf(
+       "keeps_both_sides: %S [%d,%d] backwards=%b %s gave %S",
+       source,
+       l,
+       r,
+       backwards,
+       Action.show(edit),
+       got,
+     );
+};
+
+let replacement_examples =
+  Alcotest.test_case(
+    "A following accent stays after a bracket, paste or quote split",
+    `Quick,
+    () => {
+      let comment = "#ab\t́c#";
+      let string = "\"ab\t́c\"";
+      List.iter(
+        [
+          (comment, 0, 4, false, false, "("),
+          (comment, 2, 4, false, true, "x"),
+          (string, 2, 4, false, false, "\""),
+        ],
+        ~f=example =>
+        Alcotest.(check(bool))(
+          "keeps_both_sides",
+          true,
+          keeps_both_sides(example),
+        )
+      );
+    },
+  );
+
+let replacement_law =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=120,
+    "keeps_both_sides",
+    QCheck.make(replacements),
+    keeps_both_sides,
+  );
+
 let paste_suffix = (clip, n, trigger) =>
   switch (clip) {
   | {|"(|} => ")\""
@@ -522,7 +609,8 @@ let tests = (
     sum_probe,
     paste_before_probe,
     paste_opens_probe,
-    ...probe_law @ wrap_law @ paste_law @ law,
+    replacement_examples,
+    ...probe_law @ replacement_law @ wrap_law @ paste_law @ law,
   ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>

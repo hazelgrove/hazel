@@ -337,7 +337,7 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
 /* The action that `a` stands for where the caret is, and what it acts on */
 let resolve =
     (~settings: Language.CoreSettings.t, ~root, a: Action.t, z: Zipper.t)
-    : (Action.t, Zipper.t) =>
+    : (Action.t, Zipper.t, option((string, string))) =>
   switch (a) {
   | Format(Preferred) => (
       switch (settings.format_shortcut) {
@@ -347,12 +347,14 @@ let resolve =
       | Breaks => Format(Pretty)
       },
       z,
+      None,
     )
   /* a held shift during ordinary corrections must not dedent:
      fall through to plain backspace */
   | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) => (
       Destruct(Local(Left, ByChar)),
       z,
+      None,
     )
   /* What the assistant suggests is text for the place of the caret, as text
      pasted there: it can go on with a word, or be a form's next delimiter. */
@@ -361,19 +363,25 @@ let resolve =
         Printer.of_segment(~holes="", ~concave_holes="", z.selection.content),
       ),
       Buffer.buffer_clear(z),
+      None,
     )
   | Paste(clipboard) =>
     let clipboard = StringUtil.unix_linebreaks(clipboard);
     /* Snapshot the kept characters only once. The comment indenter
        identifies pasted pieces by the ids absent from that snapshot. */
-    let z =
+    let (z, parts) =
       Zipper.has_char_selection(z)
       && !(
            String.contains(clipboard, '\n')
            && Zipper.within_string_or_label(z)
          )
-        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
-    (Paste(clipboard), z);
+        ? Zipper.normalize_and_destroy_selection(
+            z,
+            ~replacement=clipboard,
+            ~root,
+          )
+        : (z, None);
+    (Paste(clipboard), z, parts);
   | Reparse
   | Buffer(_)
   | Copy
@@ -391,20 +399,23 @@ let resolve =
   | Format(_)
   | AdjustIndent(_)
   | ToggleLineComment
-  | Structural(_) => (a, z)
+  | Structural(_) => (a, z, None)
   };
 
 /* Typing a closing quote steps past the rest of its literal. If the paste
    can close it, read that rest after the clipboard, then put the caret
    back between them. */
-let paste_text = (clipboard, z: Zipper.t, ~root) => {
+let paste_text = (clipboard, z: Zipper.t, parts, ~root) => {
   OptUtil.Syntax.(
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(i), Some(token))
         when
           Token.is_string_or_comment(token)
           && String.contains(clipboard, token.[0]) =>
-      let (before, after) = Token.split_nth(token, i + 1);
+      let (before, after) =
+        Option.value_or_thunk(parts, ~default=() =>
+          Token.split_nth(token, i + 1)
+        );
       let (_, closing) = Token.delims(token);
       let* zipper_init =
         Insert.replace_shard_inplace(Right, before ++ closing, z, ~root);
@@ -414,7 +425,12 @@ let paste_text = (clipboard, z: Zipper.t, ~root) => {
       let* finished =
         Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
       CaretPreserving.return_to_paste(pasted, finished);
-    | _ => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+    | _ =>
+      switch (parts) {
+      | Some(parts) =>
+        Insert.insert_inside(~auto_indent=false, z, clipboard, parts, ~root)
+      | None => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+      }
     }
   );
 };
@@ -422,6 +438,7 @@ let paste_text = (clipboard, z: Zipper.t, ~root) => {
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~parts,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -476,12 +493,17 @@ let act =
                around it, which pasted text replaces. Read the first key
                before joining the two sides. Otherwise replacing the space in
                `hint a` starts by turning the keyword into `hinta`. */
-            : paste_text(
-                clipboard,
+            : {
+              let (z, parts) =
                 Selection.is_empty(z.selection)
-                  ? z : Zipper.normalize_and_destroy_selection(z, ~root),
-                ~root,
-              )
+                  ? (z, parts)
+                  : Zipper.normalize_and_destroy_selection(
+                      z,
+                      ~replacement=clipboard,
+                      ~root,
+                    );
+              paste_text(clipboard, z, parts, ~root);
+            }
         )
         |> return(CantPaste);
       };
@@ -1024,9 +1046,10 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
+  let (a, z, parts) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
   act(
+    ~parts,
     ~settings,
     ~statics,
     ~syntax,
