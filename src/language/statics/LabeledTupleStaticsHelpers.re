@@ -967,7 +967,11 @@ let match_entries =
   let malformed = (entry: TupleEntry.t('e)) =>
     switch (entry) {
     | Labeled(_, { term: Invalid(_) | MultiHole(_), _ }, _) => true
-    | Labeled(_, { term: Label(_) | Many(_) | ExplicitNonlabel | EmptyHole, _ }, _)
+    | Labeled(
+        _,
+        { term: Label(_) | Many(_) | ExplicitNonlabel | EmptyHole, _ },
+        _,
+      )
     | Unlabeled(_) => false
     };
   let sole_value_type =

@@ -343,11 +343,27 @@ let tests = [
         "(a=1).⟦()⟧",
         "Expected at least one label.",
       ),
-      marked("select one member of a module", "let m={let a=1; let b=2} in m⟦.(a,b)⟧", "Select one module member at a time."),
+      marked(
+        "select one member of a module",
+        "let m={let a=1; let b=2} in m⟦.(a,b)⟧",
+        "Select one module member at a time.",
+      ),
       marked("an underscore among fields", "(a=1).(a,⟦_⟧)", "Invalid label"),
-      marked("a label cannot be deferred", "omit_labels((a=1), ⟦_⟧)", "Invalid label"),
-      marked("only the row can be deferred", "project_labels(_, ⟦_⟧, a)", "Invalid label"),
-      marked("a pivot cannot be deferred", "group_by_label([], ⟦_⟧)", "Invalid label"),
+      marked(
+        "a label cannot be deferred",
+        "omit_labels((a=1), ⟦_⟧)",
+        "Invalid label",
+      ),
+      marked(
+        "only the row can be deferred",
+        "project_labels(_, ⟦_⟧, a)",
+        "Invalid label",
+      ),
+      marked(
+        "a pivot cannot be deferred",
+        "group_by_label([], ⟦_⟧)",
+        "Invalid label",
+      ),
       marked(
         "a label project_labels does not find",
         "project_labels((a=1, b=2), ⟦c⟧)",

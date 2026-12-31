@@ -357,14 +357,18 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) =>
-      let many = (ls): Language.Grammar.label_t(bool) => {term: Many(List.map(ls, ~f=label_of_menhir_ast)), annotation: false};
-      let label = switch (e2) {
-      | TupleExp([]) => many([])
-      | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
-      | ParenExp(l) => many([l])
-      | _ => label_of_menhir_ast(e2)
+      let many = (ls): Language.Grammar.label_t(bool) => {
+        term: Many(List.map(ls, ~f=label_of_menhir_ast)),
+        annotation: false,
       };
-      dot(of_menhir_ast(e1), label)
+      let label =
+        switch (e2) {
+        | TupleExp([]) => many([])
+        | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
+        | ParenExp(l) => many([l])
+        | _ => label_of_menhir_ast(e2)
+        };
+      dot(of_menhir_ast(e1), label);
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
@@ -396,7 +400,8 @@ module rec Exp: {
          application partial, and each such `_` is an InAp deferral. An error
          mark around it doesn't print. */
       let f = of_menhir_ast(e1);
-      let arg = Language.LabelArguments.label_arguments(f, of_menhir_ast(args));
+      let arg =
+        Language.LabelArguments.label_arguments(f, of_menhir_ast(args));
       let deferral_annotation = (e: IndicatedG.exp) => {
         let bare = unmarked(e);
         switch (bare.term) {

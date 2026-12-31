@@ -740,8 +740,14 @@ and gen_intro = (scope, t, fuel, st): string => {
     let labels = List.map(fields, ~f=fst);
     if (percent(25, st)) {
       Printf.sprintf("({ let a : %s = %s }.a)", show(t), tuple);
-    } else if (List.for_all(labels, ~f=Language.Token.is_label_name) && percent(30, st)) {
-      Printf.sprintf("((%s : %s).(%s))", tuple, show(t), String.concat(~sep=", ", labels));
+    } else if (List.for_all(labels, ~f=Language.Token.is_label_name)
+               && percent(30, st)) {
+      Printf.sprintf(
+        "((%s : %s).(%s))",
+        tuple,
+        show(t),
+        String.concat(~sep=", ", labels),
+      );
     } else {
       tuple;
     };

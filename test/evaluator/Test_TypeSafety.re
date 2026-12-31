@@ -2649,10 +2649,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), b) : (a=Int)"),
     holds_of(~speed=`Quick, "project_labels(`b`, a)"),
-    holds_of(
-      ~speed=`Quick,
-      "let m : ? = {let a=1} in project_labels(m, a)",
-    ),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in project_labels(m, a)"),
     holds_of(~speed=`Quick, "let m : ? = {let a=1} in m.(a)"),
     holds_of("omit_labels(((a=1,?=true):?),b)"),
     holds_of("omit_labels((a=1,?=true),a)"),

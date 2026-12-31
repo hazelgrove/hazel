@@ -20,7 +20,11 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
-let is_many = (l: t) => switch(l.term) { | Many(_) => true | _ => false };
+let is_many = (l: t) =>
+  switch (l.term) {
+  | Many(_) => true
+  | _ => false
+  };
 /* The label's name, if it is a well-formed one */
 let name = (l: t): option(string) =>
   switch (l.term) {

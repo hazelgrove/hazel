@@ -365,7 +365,7 @@ module Law = {
             | Invalid(_)
             | Label(_)
             | Many(_) => ()
-  | ExplicitNonlabel => ()
+            | ExplicitNonlabel => ()
             };
             continue(l);
           },

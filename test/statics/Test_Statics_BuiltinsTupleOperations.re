@@ -710,8 +710,14 @@ module GroupByLabel = {
       )
     }),
     test_case("Extra pivot positions still reject _", `Quick, () =>
-      check(Alcotest.int, "arity and both underscores", 3,
-        List.length(messages(statics(parse_exp("group_by_label(_, _, _)")))))
+      check(
+        Alcotest.int,
+        "arity and both underscores",
+        3,
+        List.length(
+          messages(statics(parse_exp("group_by_label(_, _, _)"))),
+        ),
+      )
     ),
   ];
 };
@@ -1123,8 +1129,7 @@ module PositionalArguments = {
     "Unexpected label " ++ l ++ "; no labels were expected";
 
   let tests =
-    List.concat_map(
-      ["project_labels", "omit_labels"], ~f=name =>
+    List.concat_map(["project_labels", "omit_labels"], ~f=name =>
       [
         test_case(name ++ " reports a named argument's label", `Quick, () =>
           List.iter(
@@ -1139,8 +1144,7 @@ module PositionalArguments = {
           )
         ),
         test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
-          List.iter(
-            ["(a=1, b=2), a", "_=(a=1, b=2), _=a", "_, a"], ~f=args =>
+          List.iter(["(a=1, b=2), a", "_=(a=1, b=2), _=a", "_, a"], ~f=args =>
             reports(name ++ "(" ++ args ++ ")", [])
           )
         ),
@@ -1292,12 +1296,7 @@ module PositionalArguments = {
         `Quick,
         () =>
         List.iter(
-          [
-            "project_labels",
-            "omit_labels",
-            "group_by_label",
-          ],
-          ~f=name =>
+          ["project_labels", "omit_labels", "group_by_label"], ~f=name =>
           List.iter(["?", "_"], ~f=data =>
             reports(
               Printf.sprintf("%s(tup=%s, tup=a)", name, data),
@@ -1308,8 +1307,7 @@ module PositionalArguments = {
       ),
       test_case("An unknown argument label is not reported", `Quick, () =>
         List.iter(
-          ["project_labels(?=(a=1), a)", "project_labels(?=_, a)"],
-          ~f=program =>
+          ["project_labels(?=(a=1), a)", "project_labels(?=_, a)"], ~f=program =>
           reports(program, [])
         )
       ),
@@ -1448,8 +1446,10 @@ module MalformedLabels = {
               );
             },
           );
-          List.iter([full("_"), partial("_"), full("_") ++ "(1)"], ~f=program =>
-            check(Alcotest.bool, program, true, is_stuck(program)));
+          List.iter(
+            [full("_"), partial("_"), full("_") ++ "(1)"], ~f=program =>
+            check(Alcotest.bool, program, true, is_stuck(program))
+          );
         },
       )
     );

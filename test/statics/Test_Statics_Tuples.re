@@ -458,10 +458,7 @@ module LetPatternLabels = {
       "group_by_label(_, k)(1)",
       ["Expecting type [?] but got inconsistent type Int"],
     ),
-    no_marks(
-      "And may be any list",
-      {|group_by_label(_, k)([(k="a", b=1)])|},
-    ),
+    no_marks("And may be any list", {|group_by_label(_, k)([(k="a", b=1)])|}),
     no_marks(
       "But a single argument left is a value of any type",
       "omit_all_labels(_, 0)((a=1, b=2))",

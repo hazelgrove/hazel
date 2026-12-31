@@ -4410,9 +4410,13 @@ let label_sort_tests = {
     typed(~token="a", ~expected=[Label], "omit_labels(t,a,b)"),
     typed(~token="a", ~expected=[Label], "project_labels(t,b,a)"),
     typed(~token="a", ~expected=[Label], "group_by_label(t,a)"),
-    typed(~token="_", ~expected=[Exp,Label], "omit_labels(_,_)"),
+    typed(~token="_", ~expected=[Exp, Label], "omit_labels(_,_)"),
     test_case("Changing a call head releases its label positions", `Quick, () =>
-      check_sorts(~token="a", ~expected=[Exp], mk("omit_labels¦(t,a)") @ [Destruct(Local(Left, ByChar))])
+      check_sorts(
+        ~token="a",
+        ~expected=[Exp],
+        mk("omit_labels¦(t,a)") @ [Destruct(Local(Left, ByChar))],
+      )
     ),
     typed(~token="`a b`", ~expected=[Label], "(`a b`=1)"),
     typed(~token="_", ~expected=[Label], "(_=1)"),

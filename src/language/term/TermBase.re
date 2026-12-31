@@ -2115,7 +2115,8 @@ and Label: {
         | EmptyHole
         | Label(_)
         | ExplicitNonlabel => term
-        | Many(ls) => Many(List.map(ls, ~f=child => f_label(rec_call, child)))
+        | Many(ls) =>
+          Many(List.map(ls, ~f=child => f_label(rec_call, child)))
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         },
     };

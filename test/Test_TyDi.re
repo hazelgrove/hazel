@@ -150,6 +150,22 @@ let shadowed_alias_tests = {
 let dot_label_tests = (
   "TyDi.DotLabel",
   [
+    test_case(
+      "Completions after the opening parenthesis",
+      `Quick,
+      () => {
+        let (z, ci) = typed_with_ci("(length=1,width=2).(¦");
+        let names =
+          TyDi.suggest(Option.value_exn(ci), z)
+          |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
+        check(list(string), "available labels", ["length", "width"], names);
+      },
+    ),
+    tydi_accept_test(
+      ~name="Quoted field in a projection",
+      ~code="(`two words`=1,x=2).(x,tw¦)",
+      ~expect=Some("(`two words`=1,x=2).(x,`two words`¦)"),
+    ),
     tydi_test(
       ~name="First field in a projection",
       ~code="(x=1, length=5).(le¦,x)",

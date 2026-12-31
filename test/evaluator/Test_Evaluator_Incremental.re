@@ -5049,9 +5049,7 @@ let tests = (
     test_case(
       "Edit under multi-projection updates the result",
       `Quick,
-      check_builtin_edit(
-        {|let a = 1 in let t = (x=a, y=2) in t.(x)|},
-      ),
+      check_builtin_edit({|let a = 1 in let t = (x=a, y=2) in t.(x)|}),
     ),
     test_case(
       "Edit under omit_labels updates the result",
@@ -5075,9 +5073,7 @@ let tests = (
     test_case(
       "Edit under group_by_label updates the result",
       `Quick,
-      check_builtin_edit(
-        {|let a = 1 in group_by_label([(k="g", v=a)], k)|},
-      ),
+      check_builtin_edit({|let a = 1 in group_by_label([(k="g", v=a)], k)|}),
     ),
     test_case(
       "Probe added under multi-projection gets a sample",

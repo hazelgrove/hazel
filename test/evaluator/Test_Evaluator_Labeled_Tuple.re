@@ -979,10 +979,7 @@ in fn("hello")|},
       },
     ),
     test_case("labeled tuple multi-label selection", `Quick, () =>
-      parse_and_evaluate_test(
-        "(a=1, b=2)",
-        {|(a=1,b=2,c=3).(a, b)|},
-      )
+      parse_and_evaluate_test("(a=1, b=2)", {|(a=1,b=2,c=3).(a, b)|})
     ),
     test_case("labeled tuple multi-label projection", `Quick, () =>
       parse_and_evaluate_test(
@@ -991,10 +988,7 @@ in fn("hello")|},
       )
     ),
     test_case("Omit labels", `Quick, () =>
-      parse_and_evaluate_test(
-        "(c=3)",
-        {|omit_labels((a=1,b=2,c=3), a, b)|},
-      )
+      parse_and_evaluate_test("(c=3)", {|omit_labels((a=1,b=2,c=3), a, b)|})
     ),
     test_case("Omit all labels", `Quick, () =>
       parse_and_evaluate_test(

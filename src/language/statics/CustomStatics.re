@@ -113,13 +113,19 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
 /* Preserve the argument's context while giving the name the same sort,
    completion and marks as after a dot. */
 let analyze_label_to_info_map =
-    (module S: ExpressionStatics, ~ctx, ~expected_labels=?, arg: Exp.t, m: Map.t) => {
+    (
+      module S: ExpressionStatics,
+      ~ctx,
+      ~expected_labels=?,
+      arg: Exp.t,
+      m: Map.t,
+    ) => {
   let (info, m) = argument_info((module S), ~ctx, m, arg);
   switch (LabelArguments.argument_label(arg)) {
   | Some(label) =>
     let labels = Option.value(expected_labels, ~default=[]);
     let m = S.argument_label(~ancestors=info.ancestors, ~labels, label, m);
-    (Label.name(label), m)
+    (Label.name(label), m);
   | None => (None, append_mark_exp(m, arg, [BadLabel(Exp(arg))]))
   };
 };
@@ -144,7 +150,13 @@ let labels_to_info_map =
     ~init=([], m),
     ~f=((labels: list(option(string)), m: Map.t), label) => {
       let (lab_name, m) =
-        analyze_label_to_info_map((module S), ~ctx, ~expected_labels?, label, m);
+        analyze_label_to_info_map(
+          (module S),
+          ~ctx,
+          ~expected_labels?,
+          label,
+          m,
+        );
       /* If expected_labels provided and this label isn't in the set,
          mark it InvalidLabel and suppress the label name */
       let (lab_name, m) =
@@ -300,7 +312,7 @@ let invalid_args_fallback =
       arg,
     ) => {
   let (arg_info, _, m) = S.uexp_to_info_map(~ctx, ~ana=syn, arg, m);
-  let (_,m) = labels_to_info_map((module S), ~ctx, labels, m);
+  let (_, m) = labels_to_info_map((module S), ~ctx, labels, m);
   add_builtin_ap(
     (module S),
     ~annotation,
@@ -323,7 +335,11 @@ let mark_argument_labels =
       set_marks_label(m, l, [InvalidLabel(name, [])])
     | Labeled(
         _,
-        { term: Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
+        {
+          term:
+            Many(_) | ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_),
+          _,
+        },
         _,
       )
     | Unlabeled(_) => m
@@ -372,7 +388,6 @@ let handle_tuple_operation =
       let expected_labels = Option.bind(labeled_tup_info, ~f=extract_labels);
       let (labels, m) =
         labels_to_info_map((module S), ~ctx, ~expected_labels?, labs, m);
-
 
       let args_typ =
         type_of_arguments(
@@ -507,7 +522,13 @@ let group_by_label_statics =
 
       let expected_labels = Option.bind(row_info, ~f=extract_labels);
       let (label, m) =
-        analyze_label_to_info_map((module S), ~ctx, ~expected_labels?, pivot_label, m);
+        analyze_label_to_info_map(
+          (module S),
+          ~ctx,
+          ~expected_labels?,
+          pivot_label,
+          m,
+        );
       let m =
         switch (label, expected_labels) {
         | (Some(name), Some(expected))
@@ -566,7 +587,11 @@ let group_by_label_statics =
         ~annotation,
         ~ctx,
         ~fn_info,
-        ~labels=List.drop(Option.value_map(entries, ~default=[], ~f=positional_arguments), 1),
+        ~labels=
+          List.drop(
+            Option.value_map(entries, ~default=[], ~f=positional_arguments),
+            1,
+          ),
         ~error=BuiltinError(Exactly2Arguments),
         m,
         arg,
@@ -754,12 +779,9 @@ let custom_statics_deferred_ap =
         m,
       )
     | (GroupByLabel, [] | [_] | [_, _, _, ..._]) =>
-      let (_,m) = labels_to_info_map((module S), ~ctx, List.drop(args,1), m);
-      (
-        unknown,
-        [Mark.BuiltinError(Exactly2Arguments)],
-        m,
-      )
+      let (_, m) =
+        labels_to_info_map((module S), ~ctx, List.drop(args, 1), m);
+      (unknown, [Mark.BuiltinError(Exactly2Arguments)], m);
 
     | (ToLvs | OmitAllLabels, _) => (
         Arrow(partial.left, unknown) |> Typ.temp,

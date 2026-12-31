@@ -1395,48 +1395,83 @@ module Transition = (EV: EV_MODE) => {
           /* A final receiver has already sampled its probes. Each chosen
              value is final too, even when another field is stuck. */
           let field = name =>
-            switch (List.filter_map(ds, ~f=entry =>
-              Option.equal(String.equal, TupleEntry.known_label_name(entry), Some(name))
-              ? Some(TupleEntry.value(entry)) : None)) {
+            switch (
+              List.filter_map(ds, ~f=entry =>
+                Option.equal(
+                  String.equal,
+                  TupleEntry.known_label_name(entry),
+                  Some(name),
+                )
+                  ? Some(TupleEntry.value(entry)) : None
+              )
+            ) {
             | [v] => Some(v)
             | _ => None
             };
-          let result = switch (l.term) {
-          | Label(name) => field(name)
-          | Many(ls) =>
-            let get = (label: Label.t) =>
-              switch (Label.name(label)) {
-              | Some(name) => Option.value_or_thunk(field(name), ~default=() =>
-                  generated(Dot(d1', label)))
-              | None => generated(EmptyHole)
-              };
-            Some(LabelOperations.value(List.map(ls, ~f=label =>
-              LabelOperations.selected(label, get(label)))));
-          | _ => None
-          };
+          let result =
+            switch (l.term) {
+            | Label(name) => field(name)
+            | Many(ls) =>
+              let get = (label: Label.t) =>
+                switch (Label.name(label)) {
+                | Some(name) =>
+                  Option.value_or_thunk(field(name), ~default=() =>
+                    generated(Dot(d1', label))
+                  )
+                | None => generated(EmptyHole)
+                };
+              Some(
+                LabelOperations.value(
+                  List.map(ls, ~f=label =>
+                    LabelOperations.selected(label, get(label))
+                  ),
+                ),
+              );
+            | _ => None
+            };
           switch (result) {
-          | Some(expr) => Step({expr, side_effects: [], kind: Dot, is_value: true, at: None})
+          | Some(expr) =>
+            Step({
+              expr,
+              side_effects: [],
+              kind: Dot,
+              is_value: true,
+              at: None,
+            })
           | None => Indet
           };
         | Matches(Elements(ds, row)) =>
           let copy_label = () => {
-            let copy = l => IdTagged.fast_copy(Id.Map.is_empty(targets) ? Id.invalid : Id.mk(), l);
+            let copy = l =>
+              IdTagged.fast_copy(
+                Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+                l,
+              );
             switch (l.term) {
             | Many(_) => Label.map_term(~f_label=(go, l) => copy(go(l)), l)
             | _ => copy(l)
-            }
+            };
           };
-          let mapped = List.map(~f=d => generated(Dot(d, copy_label())), ds);
+          let mapped =
+            List.map(~f=d => generated(Dot(d, copy_label())), ds);
           let entries = Typ.tuple_type(MatchedTyp.head(Ctx.empty, row));
           let field = name =>
             switch (entries, name) {
-            | (Entries(es), Some(name)) => Typ.project_type(es, name) |> Option.value(~default=Typ.temp(Unknown(Internal)))
+            | (Entries(es), Some(name)) =>
+              Typ.project_type(es, name)
+              |> Option.value(~default=Typ.temp(Unknown(Internal)))
             | _ => Typ.temp(Unknown(Internal))
             };
-          let ty = switch (l.term) {
-          | Many(ls) => LabelOperations.(type_(List.map(ls, ~f=l => selected(l, field(Label.name(l))))))
-          | _ => field(Label.name(l))
-          };
+          let ty =
+            switch (l.term) {
+            | Many(ls) =>
+              LabelOperations.(
+                type_(
+                  List.map(ls, ~f=l => selected(l, field(Label.name(l)))),
+                )
+              )
+            | _ => field(Label.name(l))
+            };
           let ls = generated(ListLit((mapped, ty)));
           Step({
             expr: ls,
@@ -1449,7 +1484,8 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
-      | (Many(_), Some(_)) | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
+      | (Many(_), Some(_))
+      | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) => Indet
       };
     | Tuple(ds) =>
       let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);

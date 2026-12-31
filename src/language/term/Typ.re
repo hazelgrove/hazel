@@ -552,7 +552,11 @@ let match_tup_optional_label =
     (entry: TupleEntry.t(t)): option((option(LabeledTuple.label), t)) =>
   switch (entry) {
   | Labeled(_, { term: Label(name), _ }, t) => Some((Some(name), t))
-  | Labeled(_, { term: Many(_) | EmptyHole | Invalid(_) | MultiHole(_), _ }, t) =>
+  | Labeled(
+      _,
+      { term: Many(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
+      t,
+    ) =>
     Some((None, t))
   | Labeled(_, { term: ExplicitNonlabel, _ }, _) => None
   | Unlabeled(t) => Option.map(entry_unknown(t), ~f=_ => (None, t))
@@ -3632,7 +3636,8 @@ let equal_with_annotations = Equality.syntactic_with_annotations.typ;
 /* Looking up all the labels of one product, even missing ones, should
    take one pass. VALID for the lifetime of the immutable list. */
 let lookup_entry:
-  (list(TupleEntry.t(t)), string) => (option((int, TupleEntry.t(t))), bool) = {
+  (list(TupleEntry.t(t)), string) =>
+  (option((int, TupleEntry.t(t))), bool) = {
   let products = ObjectTable.create();
   let index = entries => {
     let by_name = Hashtbl.create((module String));
@@ -3651,7 +3656,8 @@ let lookup_entry:
     switch (entries) {
     | [] => (None, false)
     | [entry] => (
-        LabeledTuple.find_label(TupleEntry.get_label, entries, label) |> Option.map(~f=e => (0, e)),
+        LabeledTuple.find_label(TupleEntry.get_label, entries, label)
+        |> Option.map(~f=e => (0, e)),
         is_open_entry(entry),
       )
     | [_, _, ..._] =>
@@ -3661,7 +3667,8 @@ let lookup_entry:
     };
 };
 
-let project_entry = (entries, label) => Option.map(fst(lookup_entry(entries, label)), ~f=snd);
+let project_entry = (entries, label) =>
+  Option.map(fst(lookup_entry(entries, label)), ~f=snd);
 
 /* One product is the head of each type that names it. VALID as above. */
 let without_repeated_labels = {
@@ -3683,7 +3690,8 @@ let project_field = (tys, label) =>
   | (None, false) => None
   };
 
-let project_type = (tys, label) => Option.map(project_field(tys, label), ~f=snd);
+let project_type = (tys, label) =>
+  Option.map(project_field(tys, label), ~f=snd);
 
 /* Drop `_=` on products of 2+ entries, keeping `?` closed as `(?)`. */
 let drop_explicit_nonlabel = (entries: list(TupleEntry.t(t))) =>
@@ -6619,7 +6627,10 @@ and match_within = (~filled, t1, t2) => {
           Unlabeled(ty1),
           Labeled(
             eq,
-            { term: Many(_) | Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ } as l2,
+            {
+              term: Many(_) | Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            } as l2,
             ty2,
           ),
         ) =>
@@ -6631,7 +6642,10 @@ and match_within = (~filled, t1, t2) => {
       | (
           Labeled(
             _,
-            { term: Many(_) | Label(_) | Invalid(_) | EmptyHole | MultiHole(_), _ },
+            {
+              term: Many(_) | Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            },
             _,
           ),
           Unlabeled(_),
@@ -7047,7 +7061,10 @@ and print_head = (ty: t): string =>
 and print_written_label = (l: Label.t): string =>
   switch (l.term) {
   | Label(name) => name
-  | Many(ls) => "(" ++ String.concat(~sep=", ", List.map(ls, ~f=print_written_label)) ++ ")"
+  | Many(ls) =>
+    "("
+    ++ String.concat(~sep=", ", List.map(ls, ~f=print_written_label))
+    ++ ")"
   | ExplicitNonlabel => "_"
   | Invalid(s) => s
   | EmptyHole

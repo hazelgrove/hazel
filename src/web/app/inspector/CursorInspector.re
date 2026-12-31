@@ -421,7 +421,8 @@ let core_mark_err_view =
     | BadTrivAp(_)
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
-    | ProjectionError(_) | LabelNotFound(_)
+    | ProjectionError(_)
+    | LabelNotFound(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
@@ -887,7 +888,8 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -969,7 +971,8 @@ let exp_mark_err_view =
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
-          ProjectionError(_) | LabelNotFound(_) |
+          ProjectionError(_) |
+          LabelNotFound(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
@@ -1394,7 +1397,8 @@ let mod_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ProjectionError(_) | LabelNotFound(_) |
+      ProjectionError(_) |
+      LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1563,7 +1567,8 @@ let tpat_view =
       | BadTrivAp(_)
       | DotOperatorRequiresTuple
       | TupleExtensionRequiresTuples
-      | ProjectionError(_) | LabelNotFound(_)
+      | ProjectionError(_)
+      | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
       | IsLivelitName(_)
@@ -1613,7 +1618,10 @@ let tpat_view =
 };
 
 let label_info_view =
-    (~globals, { user_term, cls, ctx, marks, dot_labels, _ } as info: Info.label) => {
+    (
+      ~globals,
+      { user_term, cls, ctx, marks, dot_labels, _ } as info: Info.label,
+    ) => {
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
   let listed = (~as_part, sort, name, of_) =>
     parts_view(
@@ -1702,11 +1710,12 @@ let label_info_view =
      have this mark on their own infos, which own its tiles. */
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
   | Some(BuiltinError(_)) =>
-    div_err([text(Haz3lcore.ErrorPrint.string_of_marks(InfoLabel(info), marks))])
+    div_err([
+      text(Haz3lcore.ErrorPrint.string_of_marks(InfoLabel(info), marks)),
+    ])
   /* Not marks statics puts on a label. */
   | Some(
-      Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
-      InvalidUseMode(_) |
+      Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) | InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
@@ -1797,7 +1806,8 @@ let sig_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ProjectionError(_) | LabelNotFound(_) |
+      ProjectionError(_) |
+      LabelNotFound(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1861,7 +1871,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
   /* Not marks statics puts on a module's name. */
   | Some(
-      InvalidLabel(_) | ProjectionError(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
+      InvalidLabel(_) | ProjectionError(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
       Free(_) |
       IsBadPartialAp(_) |
       InexhaustiveMatch(_) |

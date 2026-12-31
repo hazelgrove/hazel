@@ -241,7 +241,8 @@ let syntax_mark: t => option(syntax_mark) =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

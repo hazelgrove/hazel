@@ -98,7 +98,7 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
     }
   | List(ty) =>
     switch (Exp.strip_wrappers(v).term) {
-    | ListLit((rows, _)) => List.for_all(rows, ~f=r => has_type(r,ty))
+    | ListLit((rows, _)) => List.for_all(rows, ~f=r => has_type(r, ty))
     | _ => false
     }
   | Prod(tys) =>
@@ -208,11 +208,13 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
   | ListLit((xs, _)) =>
     let compare = (xs, ys) =>
       List.map2_exn(xs, ys, ~f=same_value(~holes))
-      |> Option.all |> Option.map(~f=List.for_all(~f=Fn.id));
+      |> Option.all
+      |> Option.map(~f=List.for_all(~f=Fn.id));
     switch (Exp.strip_wrappers(v').term) {
-    | ListLit((ys, _)) when List.length(xs) == List.length(ys) => compare(xs, ys)
+    | ListLit((ys, _)) when List.length(xs) == List.length(ys) =>
+      compare(xs, ys)
     | _ => compare(xs, xs) |> Option.map(~f=_ => false)
-    }
+    };
   | Tuple(es) when holes || !List.exists(es, ~f=TupleEntry.label_unknown) =>
     let es' =
       switch (Exp.strip_wrappers(v').term) {
@@ -1554,7 +1556,10 @@ let label_operation_of = (~grouped: bool): Gen.t(label_operation) => {
         ? [("case group_by_label([x], k).v | [y] => y | _ => ? end", es)]
         : [
           ("project_labels(x" ++ args ++ ")", unlabeled(asked)),
-          ("x.(" ++ String.lstrip(args, ~drop=c => Char.equal(c, ',')) ++ ")", asked),
+          (
+            "x.(" ++ String.lstrip(args, ~drop=c => Char.equal(c, ',')) ++ ")",
+            asked,
+          ),
           ("omit_labels(x" ++ args ++ ")", left),
           ("omit_all_labels(x)", unlabeled(es)),
         ],
@@ -3256,8 +3261,13 @@ module Projection = {
     let* n = Gen.int_range(2, 3);
     let* order = Gen.shuffle_list(List.take(["a", "b", "c"], n));
     let* values = entries_of(Gen.return(n));
-    let row = List.mapi(values, ~f=(i, (_, v)) =>
-      (List.nth_exn(order, i) ++ "=", String.equal(v, "true") ? v : Int.to_string(i)));
+    let row =
+      List.mapi(values, ~f=(i, (_, v)) =>
+        (
+          List.nth_exn(order, i) ++ "=",
+          String.equal(v, "true") ? v : Int.to_string(i),
+        )
+      );
     let* names = Gen.shuffle_list(order);
     let* size = Gen.int_range(1, n);
     let* missing = Gen.bool;
@@ -3266,61 +3276,89 @@ module Projection = {
     Gen.return((row, names));
   };
 
-  let select = (t, names) => t ++ ".(" ++ String.concat(~sep=",", names) ++ ")";
+  let select = (t, names) =>
+    t ++ ".(" ++ String.concat(~sep=",", names) ++ ")";
   let individual = (t, names) =>
     written(List.map(names, ~f=name => (name ++ "=", t ++ "." ++ name)));
 
   let observe = program => {
     let exp = parse_exp(program);
     let (map, elab) = statics(exp);
-    let marks = List.concat_map(errors(map), ~f=snd) |> List.map(~f=Mark.show) |> List.sort(~compare=String.compare);
-    (Option.value_exn(synthesized_type(~normalize=true, map, exp)), marks, evaluate(elab))
+    let marks =
+      List.concat_map(errors(map), ~f=snd)
+      |> List.map(~f=Mark.show)
+      |> List.sort(~compare=String.compare);
+    (
+      Option.value_exn(synthesized_type(~normalize=true, map, exp)),
+      marks,
+      evaluate(elab),
+    );
   };
 
   /* Compare all errors and the result even when a requested name is missing. */
   let agree = (left, right) => {
     let (t, errors, value) = observe(left);
     let (t', errors', value') = observe(right);
-    Typ.equal(t,t') && List.equal(String.equal, errors, errors') && Exp.fast_equal(value, value')
-    || QCheck.Test.fail_reportf("%s : %s gives %s [%s]\n%s : %s gives %s [%s]",
-         left, Typ.pretty_print(t), show(value), String.concat(errors),
-         right, Typ.pretty_print(t'), show(value'), String.concat(errors'))
+    Typ.equal(t, t')
+    && List.equal(String.equal, errors, errors')
+    && Exp.fast_equal(value, value')
+    || QCheck.Test.fail_reportf(
+         "%s : %s gives %s [%s]\n%s : %s gives %s [%s]",
+         left,
+         Typ.pretty_print(t),
+         show(value),
+         String.concat(errors),
+         right,
+         Typ.pretty_print(t'),
+         show(value'),
+         String.concat(errors'),
+       );
   };
 
   /* Selecting fields agrees with making one labeled entry per projection. */
   let tuple = ((row, names)) => {
     let bind = "let t=" ++ written(row) ++ " in ";
-    agree(bind ++ select("t", names), bind ++ individual("t", names))
+    agree(bind ++ select("t", names), bind ++ individual("t", names));
   };
 
   /* Selecting columns acts on each row, preserving the order of both. */
   let table = ((row, names)) => {
-    let other = List.map(row, ~f=((label, v)) =>
-      (label, String.equal(v, "true") ? "false" : "7"));
+    let other =
+      List.map(row, ~f=((label, v)) =>
+        (label, String.equal(v, "true") ? "false" : "7")
+      );
     /* Write a missing name once on both sides for the same diagnostics.
        On successful requests distinguish two rows, including their order. */
-    let rows = List.mem(names, "missing", ~equal=String.equal) ? ["r"] : ["r","s"];
-    let bind = "let r=" ++ written(row) ++ " in let s=" ++ written(other) ++ " in ";
+    let rows =
+      List.mem(names, "missing", ~equal=String.equal) ? ["r"] : ["r", "s"];
+    let bind =
+      "let r=" ++ written(row) ++ " in let s=" ++ written(other) ++ " in ";
     let list = rows => "[" ++ String.concat(~sep=",", rows) ++ "]";
-    agree(bind ++ select(list(rows), names),
-          bind ++ list(List.map(rows, ~f=r => individual(r, names))))
+    agree(
+      bind ++ select(list(rows), names),
+      bind ++ list(List.map(rows, ~f=r => individual(r, names))),
+    );
   };
 
   /* Omitting a field keeps exactly the remaining entries in source order. */
   let omit = ((row, _)) => {
-    let names = List.map(row, ~f=((l,_)) => String.chop_suffix_exn(l, ~suffix="="));
+    let names =
+      List.map(row, ~f=((l, _)) => String.chop_suffix_exn(l, ~suffix="="));
     let bind = "let t=" ++ written(row) ++ " in ";
-    agree(bind ++ "omit_labels(t," ++ List.hd_exn(names) ++ ")",
-          bind ++ select("t", List.tl_exn(names)))
+    agree(
+      bind ++ "omit_labels(t," ++ List.hd_exn(names) ++ ")",
+      bind ++ select("t", List.tl_exn(names)),
+    );
   };
 
   /* A hole in one position cannot change the type or value of its neighbor. */
   let filling = ((row, _)) => {
-    let names = List.map(row, ~f=((l,_)) => String.chop_suffix_exn(l, ~suffix="="));
+    let names =
+      List.map(row, ~f=((l, _)) => String.chop_suffix_exn(l, ~suffix="="));
     let keep = List.hd_exn(names);
     let bind = "let t=" ++ written(row) ++ " in ";
     let use = label => bind ++ select("t", [label, keep]) ++ "." ++ keep;
-    agree(use("?"), use(List.nth_exn(names, 1)))
+    agree(use("?"), use(List.nth_exn(names, 1)));
   };
 
   /* Filling the receiver at a partial call gives the same result as a full call. */
@@ -3329,19 +3367,42 @@ module Projection = {
       let call = receiver => fn ++ "(" ++ receiver ++ "," ++ name ++ ")";
       let bind = "let t=" ++ data ++ " in ";
       let (_, errors, full) = observe(bind ++ call("t"));
-      let (_, deferred_errors, applied) = observe(bind ++ call("_") ++ "(t)");
-      let returned = switch (Exp.strip_wrappers(full).term) {
-      | Tuple(_) | Atom(_) => true
-      | _ => false
-      };
-      returned && List.is_empty(errors) && List.is_empty(deferred_errors) && Exp.fast_equal(full, applied) ||
-        QCheck.Test.fail_reportf("%s gives %s, deferred gives %s", call(data), show(full), show(applied))
+      let (_, deferred_errors, applied) =
+        observe(bind ++ call("_") ++ "(t)");
+      let returned =
+        switch (Exp.strip_wrappers(full).term) {
+        | Tuple(_)
+        | Atom(_) => true
+        | _ => false
+        };
+      returned
+      && List.is_empty(errors)
+      && List.is_empty(deferred_errors)
+      && Exp.fast_equal(full, applied)
+      || QCheck.Test.fail_reportf(
+           "%s gives %s, deferred gives %s",
+           call(data),
+           show(full),
+           show(applied),
+         );
     };
-    let fields = String.concat(~sep=",", List.take(List.map(row, ~f=((l,_)) =>
-      String.chop_suffix_exn(l, ~suffix="=")), List.length(names)));
+    let fields =
+      String.concat(
+        ~sep=",",
+        List.take(
+          List.map(row, ~f=((l, _)) =>
+            String.chop_suffix_exn(l, ~suffix="=")
+          ),
+          List.length(names),
+        ),
+      );
     run("project_labels", written(row), fields)
     && run("omit_labels", written(row), fields)
-    && run("group_by_label", "[(key=\"p\",row=" ++ written(row) ++ ")]", "key")
+    && run(
+         "group_by_label",
+         "[(key=\"p\",row=" ++ written(row) ++ ")]",
+         "key",
+       );
   };
 
   let sources = ((_, names)) => [
@@ -3353,31 +3414,61 @@ module Projection = {
 
   /* Each parser reads the printer's output as the original program. */
   let round_trip = draw =>
-    List.for_all(sources(draw), ~f=text => {
-      let original = parse_exp(text);
-      let printed = QCheck_Util.show_core_exp(original);
-      let reads = parse => Option.exists(parse(printed), ~f=Test_MenhirFuzz.equal_terms(original));
-      reads(Test_MenhirFuzz.make_term_parse) && reads(Test_MenhirFuzz.menhir_parse)
-      || QCheck.Test.fail_reportf("round trip of %s through %s", text, printed)
-    });
+    List.for_all(
+      sources(draw),
+      ~f=text => {
+        let original = parse_exp(text);
+        let printed = QCheck_Util.show_core_exp(original);
+        let reads = parse =>
+          Option.exists(
+            parse(printed),
+            ~f=Test_MenhirFuzz.equal_terms(original),
+          );
+        reads(Test_MenhirFuzz.make_term_parse)
+        && reads(Test_MenhirFuzz.menhir_parse)
+        || QCheck.Test.fail_reportf(
+             "round trip of %s through %s",
+             text,
+             printed,
+           );
+      },
+    );
 
   /* Inserting each character gives the term read from the whole file. */
   let typing = draw =>
     List.for_all(sources(draw), ~f=text =>
-      Test_TypingOrder.(reads_as_in_a_file(enter(Typed, Haz3lcore.Zipper.init()), text)));
+      Test_TypingOrder.(
+        reads_as_in_a_file(enter(Typed, Haz3lcore.Zipper.init()), text)
+      )
+    );
 
   let law = (~quick=5, name, property) =>
-    QuickAndSlow.law(~quick, ~count=100, name,
-      QCheck.make(~print=((row,names)) => select(written(row), names), inputs), property);
+    QuickAndSlow.law(
+      ~quick,
+      ~count=100,
+      name,
+      QCheck.make(
+        ~print=((row, names)) => select(written(row), names),
+        inputs,
+      ),
+      property,
+    );
 
   let tests =
     law("A projection agrees with its individual fields", tuple)
     @ law("Column selection agrees with selecting fields in each row", table)
     @ law("Omission selects the remaining fields in order", omit)
-    @ law("Filling a missing label leaves other projections unchanged", filling)
+    @ law(
+        "Filling a missing label leaves other projections unchanged",
+        filling,
+      )
     @ law(~quick=3, "Deferring the receiver gives the same value", deferral)
     @ law(~quick=3, "Both parsers read the printed labels", round_trip)
-    @ law(~quick=3, "Typing labels key by key agrees with reading the whole file", typing);
+    @ law(
+        ~quick=3,
+        "Typing labels key by key agrees with reading the whole file",
+        typing,
+      );
 };
 
 let tests = (

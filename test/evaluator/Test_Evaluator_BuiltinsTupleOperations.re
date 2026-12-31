@@ -427,8 +427,7 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         )
       )
     ),
-    test_case(
-      "A stray _ in a tuple is a hole", `Quick, () =>
+    test_case("A stray _ in a tuple is a hole", `Quick, () =>
       parse_and_evaluate_test("(a=?)", "omit_labels((a=_, b=2), b)")
     ),
     test_case(
@@ -446,17 +445,36 @@ let f = omit_labels(_, b) in f((a=g(2), b=1))|};
         );
       },
     ),
-    test_case("A projection keeps names in request order", `Quick, () => {
-      parse_and_evaluate_test("(b=2, a=1)", "(a=1,b=2,c=3).(b,a)");
-      parse_and_evaluate_test("(a=1)", "(a=1,b=2).(a)");
-      parse_and_evaluate_test("(`two words`=1)", "(`two words`=1,b=2).(`two words`)");
-      parse_and_evaluate_test("(b=2)", "omit_labels((`two words`=1,b=2), `two words`)");
-      parse_and_evaluate_test("2", "(a=1,b=2).(missing,b).b");
-      parse_and_evaluate_test("1", "let f = fun x -> (u=x) in f((a=1,b=2)).u.(b,a).a");
-      parse_and_evaluate_test("[(b=2, a=1), (b=4, a=3)]", "[(a=1,b=2),(a=3,b=4)].(b,a)");
-      parse_and_evaluate_test("(a=1, b=2)", "((1,2):(a=Int,b=Int)).(a,b)");
-      parse_and_evaluate_test("[(b=2)]", "map([(a=1,b=2)], omit_labels(_, a))")
-    }),
+    test_case(
+      "A projection keeps names in request order",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("(b=2, a=1)", "(a=1,b=2,c=3).(b,a)");
+        parse_and_evaluate_test("(a=1)", "(a=1,b=2).(a)");
+        parse_and_evaluate_test(
+          "(`two words`=1)",
+          "(`two words`=1,b=2).(`two words`)",
+        );
+        parse_and_evaluate_test(
+          "(b=2)",
+          "omit_labels((`two words`=1,b=2), `two words`)",
+        );
+        parse_and_evaluate_test("2", "(a=1,b=2).(missing,b).b");
+        parse_and_evaluate_test(
+          "1",
+          "let f = fun x -> (u=x) in f((a=1,b=2)).u.(b,a).a",
+        );
+        parse_and_evaluate_test(
+          "[(b=2, a=1), (b=4, a=3)]",
+          "[(a=1,b=2),(a=3,b=4)].(b,a)",
+        );
+        parse_and_evaluate_test("(a=1, b=2)", "((1,2):(a=Int,b=Int)).(a,b)");
+        parse_and_evaluate_test(
+          "[(b=2)]",
+          "map([(a=1,b=2)], omit_labels(_, a))",
+        );
+      },
+    ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
   ]
   @ DeclaredTypes.tests,

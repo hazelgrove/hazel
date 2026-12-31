@@ -100,14 +100,27 @@ let atom_cls_of_typ = (ty: Typ.t): option(Atom.cls) =>
 /* Apply a list of transforms to a base expression, producing the
  * result in order, piping into calls and projecting columns directly. */
 let apply_transforms = (base: Exp.t, transforms: list(transform)): Exp.t => {
-  open IdTagged.FreshGrammar;
-  List.fold_left(transforms, ~init=strip_parens(base), ~f=(acc, transform) =>
-    switch (transform) {
-    | Rowwise(row_fn) => Exp.(ap(Reverse, deferred_ap(var("map"), [deferral(InAp), row_fn]), acc))
-    | Listwise(fn) => Exp.ap(Reverse, fn, acc)
-    | Columns(names) =>
-      Exp.dot(acc, IdTagged.fresh(Grammar.Many(List.map(names, ~f=name => Label.label(name)))))
-    }
+  IdTagged.FreshGrammar.(
+    List.fold_left(transforms, ~init=strip_parens(base), ~f=(acc, transform) =>
+      switch (transform) {
+      | Rowwise(row_fn) =>
+        Exp.(
+          ap(
+            Reverse,
+            deferred_ap(var("map"), [deferral(InAp), row_fn]),
+            acc,
+          )
+        )
+      | Listwise(fn) => Exp.ap(Reverse, fn, acc)
+      | Columns(names) =>
+        Exp.dot(
+          acc,
+          IdTagged.fresh(
+            Grammar.Many(List.map(names, ~f=name => Label.label(name))),
+          ),
+        )
+      }
+    )
   );
 };
 

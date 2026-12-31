@@ -589,7 +589,8 @@ let project_entry:
 
 /* The type of a product's field, or None if it has no such field. It is
    unknown while an open entry (is_open_entry) may be that field. */
-let project_field: (list(TupleEntry.t(t)), string) => option((option(int), t));
+let project_field:
+  (list(TupleEntry.t(t)), string) => option((option(int), t));
 let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
 let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));

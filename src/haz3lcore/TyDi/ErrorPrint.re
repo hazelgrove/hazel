@@ -587,7 +587,8 @@ let core_mark_string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -869,7 +870,8 @@ let typ_mark_string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -921,7 +923,8 @@ let sig_mark_string: Mark.t => string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -988,7 +991,8 @@ let tpat_mark_string: Mark.t => string =
   | BadTrivAp(_)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | ProjectionError(_) | LabelNotFound(_)
+  | ProjectionError(_)
+  | LabelNotFound(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

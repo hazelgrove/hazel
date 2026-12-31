@@ -1079,7 +1079,11 @@ let rec refined_by_binder =
       }
     | Labeled(
         _,
-        { term: Invalid(_) | EmptyHole | MultiHole(_) | Many(_) | ExplicitNonlabel, _ },
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Many(_) | ExplicitNonlabel,
+          _,
+        },
         _,
       )
     | Unlabeled(_) => false
@@ -2210,7 +2214,9 @@ type leaves_out =
   | If_written_out(Sig.holes);
 
 module type ExpressionStatics = {
-  let argument_label: (~ancestors: Info.ancestors, ~labels: list(string), Label.t, Map.t) => Map.t;
+  let argument_label:
+    (~ancestors: Info.ancestors, ~labels: list(string), Label.t, Map.t) =>
+    Map.t;
   let uexp_to_info_map:
     (
       ~ctx: Ctx.t,

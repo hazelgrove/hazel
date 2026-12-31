@@ -1461,7 +1461,8 @@ let equality_with =
       true
     | (Label(s1), Label(s2)) => String.equal(s1, s2)
     | (Label(_), _) => false
-    | (Many(xs), Many(ys)) => List.equal(label(alphas_exp, alphas_typ), xs, ys)
+    | (Many(xs), Many(ys)) =>
+      List.equal(label(alphas_exp, alphas_typ), xs, ys)
     | (Many(_), _) => false
     | (ExplicitNonlabel, ExplicitNonlabel) => true
     | (ExplicitNonlabel, _) => false

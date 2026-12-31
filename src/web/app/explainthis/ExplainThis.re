@@ -1174,7 +1174,12 @@ let decide =
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(left, lab) when Label.is_many(lab) =>
-        get_message(DotExp.fields(~lab_id=Label.rep_id(lab), ~tup_id=Exp.rep_id(left)))
+        get_message(
+          DotExp.fields(
+            ~lab_id=Label.rep_id(lab),
+            ~tup_id=Exp.rep_id(left),
+          ),
+        )
       | Dot(left, lab) =>
         Cls.equal(cls, Exp(ModuleProjection))
           ? get_message(

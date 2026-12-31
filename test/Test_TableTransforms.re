@@ -476,11 +476,7 @@ let type_utility_tests = {
             ("c", T.string()),
           ]);
         switch (TableTransforms.move_column(Some(ty), "b", true)) {
-        | Some(t) =>
-          assert_transforms(
-            [t],
-            {|table.(b, a, c)|},
-          )
+        | Some(t) => assert_transforms([t], {|table.(b, a, c)|})
         | None => fail("Expected Some transform for move")
         };
       },

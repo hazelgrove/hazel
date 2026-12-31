@@ -1903,8 +1903,18 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Compound(Ap)), [Exp(arg)]) =>
         let record = (label: Label.t) => {
           map := TermMap.set_all(Label.ids(label), Label(label), map^);
-          term_data := Id.Map.change(term_data^, Label.rep_id(label), ~f=Option.map(~f=(data: TermData.data) =>
-            {...data, sort: Label}));
+          term_data :=
+            Id.Map.change(
+              term_data^,
+              Label.rep_id(label),
+              ~f=
+                Option.map(~f=(data: TermData.data) =>
+                  {
+                    ...data,
+                    sort: Label,
+                  }
+                ),
+            );
         };
         let parsed = LabelArguments.label_arguments(~record, l, arg);
         if (!phys_equal(parsed, arg)) {
@@ -2728,11 +2738,23 @@ and label = (root: Sort.t, unsorted) =>
   | None =>
     let term = label_term(root, unsorted);
     let lexeme = take_lexeme();
-    let ids = switch (unsorted) {
-    | Op(([(_, (F(Compound(Parens)), [Label({term: Many(_), annotation})]))], [])) =>
-       ids(unsorted) @ annotation.ids
-    | _ => ids(unsorted)
-    };
+    let ids =
+      switch (unsorted) {
+      | Op((
+          [
+            (
+              _,
+              (
+                F(Compound(Parens)),
+                [Label({ term: Many(_), annotation })],
+              ),
+            ),
+          ],
+          [],
+        )) =>
+        ids(unsorted) @ annotation.ids
+      | _ => ids(unsorted)
+      };
     return(l => Label(l), ~lexeme, ids, term);
   }
 /* Something other than a single token in label position, such as `x + y`
@@ -2765,7 +2787,9 @@ and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
   switch (unsorted) {
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_, (F(f), []))], []) when Sort.equal(root, Label) && is_empty_tuple_form(f) => Many([])
+    | ([(_, (F(f), []))], [])
+        when Sort.equal(root, Label) && is_empty_tuple_form(f) =>
+      Many([])
     | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
       switch (body.term) {
       | Many(ls) => Many(ls)
