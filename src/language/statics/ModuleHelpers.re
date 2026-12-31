@@ -2,10 +2,29 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* A labeled tuple projection can also name an argument. */
+/* A labeled tuple projection can also name an argument. List-column
+   projections share TupleProjection, so accept only tuple or unknown
+   receivers. */
 let is_module_dot = (m, id) =>
   switch (StaticsBase.Map.lookup_exp(id, m)) {
-  | Some({ cls: Exp(ModuleProjection | TupleProjection), _ }) => true
+  | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | Some({
+      cls: Exp(TupleProjection),
+      ctx,
+      user_term: { term: Dot(e1, _), _ },
+      _,
+    }) =>
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e1), m)) {
+    | Some({ elab_syn_ty, _ }) =>
+      switch (MatchedTyp.head(ctx, elab_syn_ty).term) {
+      | Prod(_)
+      | Unknown(_) => true
+      /* Statics only assigns TupleProjection for Prod, List, or Unknown receivers. */
+      | _ => false
+      }
+    | None => false
+    }
+  /* Other expressions or missing info are not module or tuple dots. */
   | _ => false
   };
 

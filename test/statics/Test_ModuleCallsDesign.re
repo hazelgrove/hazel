@@ -1119,11 +1119,13 @@ let call_paths = {
             "1+1",
             "(A,1+1)",
             "(A:{type T})",
+            "xs.a",
+            "ys.a",
           ],
           ~f=arg => {
             let source =
               setup
-              ++ "let r=(key=A,n=1) in let x:f@<Int>("
+              ++ "let r=(key=A,n=1) in let xs:[(a=Arg)]=[(a=A)] in let ys:[?]=[] in let x:f@<Int>("
               ++ arg
               ++ ").T=? in 0";
             let m =
