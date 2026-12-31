@@ -111,6 +111,11 @@ let focus_page = () =>
   | None => ()
   };
 
+/* Native copy and cut in fields can supersede a pending editor write.
+   Capture them before the field stops propagation. The fallback also
+   fires copy, but reports its result synchronously with no retry left. */
+let latest_copy = ref(0);
+
 /* Page text selection vs. presses, in the capture phase (projectors stop
    pointerdown propagation):
    - A press in an editable code editor hands selection over to the editor,
@@ -122,7 +127,7 @@ let focus_page = () =>
 let install_text_selection_guards = (): unit =>
   Js.Unsafe.fun_call(
     Js.Unsafe.pure_js_expr(
-      {|(function(){
+      {|(function(supersede){
         var sig = function(s){
           return s.rangeCount ? [s.anchorNode, s.anchorOffset, s.focusNode, s.focusOffset] : [];
         };
@@ -144,7 +149,9 @@ let install_text_selection_guards = (): unit =>
           e.preventDefault();
           e.stopPropagation();
         }, true);
+        document.addEventListener('cut', supersede, true);
         document.addEventListener('copy', function(e){
+          supersede();
           var text = String(window.getSelection());
           if (!e.clipboardData || text.indexOf('\u200b') < 0) return;
           e.clipboardData.setData('text/plain', text.replace(/\u200b/g, ''));
@@ -152,7 +159,7 @@ let install_text_selection_guards = (): unit =>
         }, true);
       })|},
     ),
-    [||],
+    [|Js.Unsafe.inject(Js.wrap_callback(_ => incr(latest_copy)))|],
   );
 
 /* The caret is CSS-gated on `.code-editor:focus`, so the .code-editor element
@@ -221,17 +228,15 @@ let show_copy_toast = {
 
 /* Without the async Clipboard API (insecure contexts), copy through a
    throwaway textarea and hand focus back. */
-let copy_text: string => unit = {
+let copy_text = (str: string): unit => {
   /* A delayed rejection may retry only while this is still the latest
      request, including copies from another part of the page. */
-  let latest = ref(0);
-  str => {
-    incr(latest);
-    let request = latest^;
-    let current = () => Js.bool(request == latest^);
-    Js.Unsafe.fun_call(
-      Js.Unsafe.pure_js_expr(
-        {|(function(s, copied, current){
+  incr(latest_copy);
+  let request = latest_copy^;
+  let current = () => Js.bool(request == latest_copy^);
+  Js.Unsafe.fun_call(
+    Js.Unsafe.pure_js_expr(
+      {|(function(s, copied, current){
           function fallback() {
             if (!current()) return;
             var prev = document.activeElement;
@@ -256,14 +261,13 @@ let copy_text: string => unit = {
           } catch (e) {}
           fallback();
         })|},
-      ),
-      [|
-        Js.Unsafe.inject(Js.string(str)),
-        Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
-        Js.Unsafe.inject(Js.wrap_callback(current)),
-      |],
-    );
-  };
+    ),
+    [|
+      Js.Unsafe.inject(Js.string(str)),
+      Js.Unsafe.inject(Js.wrap_callback(show_copy_toast)),
+      Js.Unsafe.inject(Js.wrap_callback(current)),
+    |],
+  );
 };
 
 /* Clipboard access as Effects. Both directions go through the async

@@ -158,7 +158,7 @@ async function fallbackCopy(page) {
 }
 
 // A delayed rejection must not retry an older copy over a newer one.
-async function lateCopy(page) {
+async function pendingCopy(page) {
   await scratch(page, "1+2", "2");
   await page.keyboard.press("Control+a");
   await frames(page);
@@ -169,6 +169,10 @@ async function lateCopy(page) {
   });
   await page.keyboard.press("Control+c");
   await page.evaluate(() => { delete navigator.clipboard.writeText; });
+}
+
+async function lateCopy(page) {
+  await pendingCopy(page);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Shift+ArrowLeft");
   await frames(page);
@@ -180,6 +184,29 @@ async function lateCopy(page) {
   await frames(page);
   assert.equal(await clipboard(), "2", "late rejection preserves the newer copy");
   await page.waitForFunction(() => !document.querySelector("#copy-toast").textContent);
+}
+
+const toggleSettings = page =>
+  page.locator('.nut-menu [title="Settings"]').first().dispatchEvent("mousedown", {button: 0});
+
+// The filter uses native clipboard events and stops their propagation.
+async function nativeCopy(page) {
+  for (const key of ["Control+c", "Control+x"]) {
+    await pendingCopy(page);
+    await toggleSettings(page);
+    const filter = page.locator(".settings-filter");
+    await filter.fill("font");
+    await filter.selectText();
+    await page.keyboard.press(key);
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    assert.equal(await clipboard(), "font");
+    assert.equal(await page.evaluate(() => window.rejectCopy()), "1+2");
+    await frames(page);
+    assert.equal(await clipboard(), "font", key + " supersedes the editor copy");
+    assert.equal(await page.locator("#copy-toast").textContent(), "");
+    await toggleSettings(page);
+    await frames(page);
+  }
 }
 
 // A second successful write gets the full two seconds. Neither a pending
@@ -362,12 +389,11 @@ async function firstFit({page, scrolls}, numbered = false) {
   await page.setViewportSize({width: 620, height: 500});
   await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
   if (numbered) {
-    const gear = page.locator('.nut-menu [title="Settings"]').first();
-    await gear.dispatchEvent("mousedown", {button: 0});
+    await toggleSettings(page);
     await page.locator(".settings-filter").fill("Line numbers");
     await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
     await page.locator(".code-editor:not(.with-gutter) > .line-numbers").first().waitFor();
-    await gear.dispatchEvent("mousedown", {button: 0});
+    await toggleSettings(page);
     await settle(page);
   }
   await scratch(page, cards, "Rank");
@@ -710,6 +736,7 @@ async function run(url, check) {
       await emptyCopy(h.page);
       await fallbackCopy(h.page);
       await lateCopy(h.page);
+      await nativeCopy(h.page);
       // Last, since it takes control of this page's clock and clipboard.
       await copyNotice(h.page);
     }
