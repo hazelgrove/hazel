@@ -325,13 +325,44 @@ let count_shapes = s => {
   };
 };
 
+/* A student export omits changes to the instructor's hidden test and points. */
+let student_export = (~spec, eds: CodeExercise.eds) => {
+  let changed = {
+    ...eds,
+    point_distribution: {
+      ...eds.point_distribution,
+      impl_grading: 99,
+    },
+    hidden_tests: {
+      ...eds.hidden_tests,
+      tests:
+        Haz3lcore.Editor.Model.mk(
+          AtOnce.zipper("test false end"),
+          ~root=Exp,
+        ),
+    },
+  };
+  let saved =
+    CodeExercise.persist({ eds: changed }, ~spec)
+    |> CodeExercise.students_part(~spec);
+  if (List.exists(saved.editors, ~f=((pos, _)) =>
+        switch (pos) {
+        | YourImpl
+        | YourTestsValidation
+        | YourTestsTesting => false
+        | _ => true
+        }
+      )) {
+    QCheck.Test.fail_report("student export includes an instructor editor");
+  };
+  saved;
+};
+
 /* Saving cannot change the rubric or introduce extra tests on reload. */
 let reloaded = (work: CodeExercise.spec) => {
   let spec = CodeExercise.map(work, _ => Haz3lcore.Zipper.init(), Fn.id);
   let eds = CodeExercise.eds_of_spec(work, ~settings);
-  let saved =
-    CodeExercise.persist({ eds: eds }, ~spec)
-    |> CodeExercise.students_part(~spec);
+  let saved = student_export(~spec, eds);
   let restored = CodeExerciseMode.Model.unpersist(spec, saved).editors;
   let text = (e: Haz3lcore.Editor.t) =>
     Haz3lcore.MarkerParse.to_text(e.state.zipper);
@@ -352,17 +383,21 @@ let totals = (law, expected, report) => {
   expect(law ++ " maximum", 10., maximum);
 };
 
-/* Each panel follows its answer key and their sum survives a student export. */
-let rubric = s => {
-  count_shapes(s);
-  let spec = exercise(s);
-  let report = grade(spec);
+/* Each panel must match the answer key, even when errors would cancel. */
+let panels = (law, s, report) => {
   let expected =
     validation(s, report)
     +. mutation(s, report)
     +. implementation(s, report);
-  totals("sum of points", expected, report);
-  totals("score after student export", expected, reloaded(spec));
+  totals(law, expected, report);
+};
+
+/* Each panel follows its answer key before and after a student export. */
+let rubric = s => {
+  count_shapes(s);
+  let spec = exercise(s);
+  panels("sum of points", s, grade(spec));
+  panels("score after student export", s, reloaded(spec));
   true;
 };
 
