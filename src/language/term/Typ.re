@@ -5942,12 +5942,18 @@ let is_own_head = (ty: t): bool =>
   | Sig(_) => false
   };
 
+/* For [meet_of]. Two orders of three parameters take 1 of these, of four 6, and of
+   five 266. */
+let max_orders = 50;
+
 /* A pair whose meet is being made: its question, the names in it, and how many
    of these were bound on the way to it. What came back to it calls it [name]. */
 type making = {
   question: string,
   names: list(Definition.needed),
   bound: list(TyVar.t),
+  /* What the two are uses of, whatever the arguments. */
+  definitions: option(string),
   name: TyVar.t,
   mutable came_back: bool,
 };
@@ -6028,13 +6034,20 @@ let join_paths = (~part, ~joining, ctx, p, q) => {
    that comes back is a new recursive type, named where it was asked first.
 
    Two consistent types lead to finitely many questions (Compare.run), and this
-   asks the same ones, so it ends.
+   asks the same ones, so it would end. But a question that comes back is one type
+   only for what is below where it was asked first, so it is made again beside that,
+   and a definition that calls itself with its parameters in other orders leads to
+   more types than there is room for. So None after [max_orders] uses of two
+   definitions inside a use of the same two at other arguments.
 
    With [keep_members], [a] is a definition in a signature and [b] what a module
    has for it: each `?` of the first is filled from the second, and a type that
    the signature hides stays hidden. */
 let meet_of =
-    (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t): t => {
+    (~labels_known, ~keep_members, ~joining=?, ctx: Ctx.t, a: t, b: t)
+    : option(t) => {
+  exception Too_many_orders;
+  let orders = ref(0);
   /* The meets that speak of none that was being made around them, by their questions,
      each with the two types. Two that are written alike, by the same names, have the
      same one wherever they are. */
@@ -6143,6 +6156,40 @@ let meet_of =
     /* No common application. The heads have to meet by parts. */
     | _ => None
     }
+  /* The two definitions of which these are uses, without the arguments, and None if
+     there are none. */
+  and definitions = (ctx, a, b) => {
+    let rec without_arguments = (~labels=[], ~applied=false, ty) =>
+      switch (term_of(ty)) {
+      | TypParamAp(f, _) => without_arguments(~labels, ~applied=true, f)
+      | ProdProjection(ty, label) =>
+        without_arguments(
+          ~labels=[
+            Option.value(Label.name(label), ~default="?"),
+            ...labels,
+          ],
+          ~applied,
+          ty,
+        )
+      | Parens(ty)
+      | Projector(_, ty) => without_arguments(~labels, ~applied, ty)
+      | _ => (ty, labels, applied)
+      };
+    let (f, labels1, applied1) = without_arguments(a);
+    let (g, labels2, applied2) = without_arguments(b);
+    applied1 || applied2
+      ? Some(
+          String.concat(
+            ~sep="|",
+            [
+              fst(Compare.question(~casts=labels_known, ctx, f, g)),
+              String.concat(~sep=".", labels1),
+              String.concat(~sep=".", labels2),
+            ],
+          ),
+        )
+      : None;
+  }
   and by_question = (~making, ~bound, ctx, a, b) => {
     let (question, names) = Compare.question(~casts=labels_known, ctx, a, b);
     let name: Definition.needed => option(TyVar.t) =
@@ -6185,6 +6232,16 @@ let meet_of =
       at_names(Var(it.name) |> temp, it, names);
     | (None, Some(ty)) => ty
     | (None, None) =>
+      let definitions = definitions(ctx, a, b);
+      if (Option.is_some(definitions)
+          && List.exists(making, ~f=it =>
+               Option.equal(String.equal, it.definitions, definitions)
+             )) {
+        incr(orders);
+        if (orders^ > max_orders) {
+          raise(Too_many_orders);
+        };
+      };
       let own_name =
         List.find_map([a, b], ~f=ty =>
           switch (term_of(fst(head_and_args(ty)))) {
@@ -6198,6 +6255,7 @@ let meet_of =
         question,
         names,
         bound,
+        definitions,
         name: TyVar.fresh(~taken=is_bound(ctx), own_name),
         came_back: false,
       };
@@ -6367,34 +6425,39 @@ let meet_of =
     Sig(Closed(ClosedSig.of_items(List.filter_opt(items) @ only2 @ holes)))
     |> temp;
   };
-  meet(~making=[], ~bound=[], ctx, a, b);
+  switch (meet(~making=[], ~bound=[], ctx, a, b)) {
+  | ty => Some(ty)
+  | exception Too_many_orders => None
+  };
 };
 
-let compare = (~labels_known=false, ~of_branches=?, ctx, a, b) =>
-  Compare.types(~casts=labels_known, ~of_branches?, Consistent, ctx, a, b);
-
-let meet =
-    (~labels_known=false, ~joining=?, ctx: Ctx.t, a: t, b: t): option(t) =>
+/* Whether two types are consistent, and their meet if they are. One without the
+   other is of no use, so where the meet is stopped the answer is too. */
+let compare_and_meet =
+    (~labels_known=false, ~joining=?, ctx: Ctx.t, a: t, b: t) => {
+  let of_branches =
+    Option.map(joining, ~f=({ of_branches, _ }) => of_branches);
   switch (
-    compare(
-      ~labels_known,
-      ~of_branches=?
-        Option.map(joining, ~f=({ of_branches, _ }) => of_branches),
-      ctx,
-      a,
-      b,
-    )
+    Compare.types(~casts=labels_known, ~of_branches?, Consistent, ctx, a, b)
   ) {
-  | Yes(_) =>
-    Some(meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b))
-  | No
-  | Stopped => None
+  | Yes(_) as yes =>
+    switch (meet_of(~labels_known, ~keep_members=false, ~joining?, ctx, a, b)) {
+    | Some(_) as met => (yes, met)
+    | None => (Compare.Stopped, None)
+    }
+  | (No | Stopped) as answer => (answer, None)
   };
+};
+let compare = (~labels_known=?, ctx, a, b) =>
+  fst(compare_and_meet(~labels_known?, ctx, a, b));
+let meet = (~labels_known=?, ~joining=?, ctx, a, b) =>
+  snd(compare_and_meet(~labels_known?, ~joining?, ctx, a, b));
 
-/* [checked] is such a meet, with `?` for what the signature hides. So this asks
-   no more than that one did, and it ends as well. */
+/* [checked] is such a meet, with `?` for what the signature hides. Where there are
+   too many orders, the holes of [declared] stay. */
 let refine_member = (ctx, declared, checked) =>
-  meet_of(~labels_known=true, ~keep_members=true, ctx, declared, checked);
+  meet_of(~labels_known=true, ~keep_members=true, ctx, declared, checked)
+  |> Option.value(~default=declared);
 
 /* Two types that are written alike need no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
@@ -6558,6 +6621,20 @@ let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
     Option.bind(met, ~f=meet(ctx, ty))
   )
   |> Option.is_some;
+
+let is_meet_stopped = (ctx: Ctx.t, tys: list(t)): bool =>
+  List.fold_until(
+    tys,
+    ~init=temp(Unknown(Internal)),
+    ~finish=_ => false,
+    ~f=
+      (met, ty) =>
+        switch (compare_and_meet(ctx, ty, met)) {
+        | (_, Some(met)) => Continue(met)
+        | (Stopped, None) => Stop(true)
+        | (Yes(_) | No, None) => Stop(false)
+        },
+  );
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   switch (compare(ctx, ty1, ty2)) {
