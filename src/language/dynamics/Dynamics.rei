@@ -19,5 +19,6 @@ module Map: {
 type t = {
   probe_map: Sample.Map.t,
   test_results: TestResults.t,
+  runtime_errors: Util.Id.Map.t(InvalidOperationError.t),
   theorems: list((Util.Id.t, string, Environment.t(Exp.t), Exp.t)),
 };

@@ -94,6 +94,18 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  /* With evaluation off, those kept are of a program that may be edited since. */
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) => {
+    let is_on =
+      Calc.get_saved_opt(model.cached_settings)
+      |> Option.exists(~f=(settings: CoreSettings.t) => settings.dynamics);
+    switch (Calc.get_saved(None, model.dynamics)) {
+    | Some({ runtime_errors, _ }) when is_on => runtime_errors
+    | Some(_)
+    | None => Id.Map.empty
+    };
+  };
+
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {
     | Some(dynamics_map) => Dynamics.Map.mk(dynamics_map)
@@ -399,6 +411,7 @@ module Update = {
         probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
+        runtime_errors: state |> EvaluatorState.get_errors,
         theorems: state |> EvaluatorState.get_theorems,
       };
     let dynamics =

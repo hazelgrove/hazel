@@ -1986,14 +1986,6 @@ let colour_tests = [
       let invalid = IdTagged.fresh(Invalid("1bcdefghij"): Exp.term);
       check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
       check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
-      let error =
-        IdTagged.fresh(
-          DynamicErrorHole(
-            IdTagged.FreshGrammar.Exp.int(1),
-            InvalidOperationError.DivideByZero,
-          ): Language.Exp.term,
-        );
-      check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
   ),
 ];

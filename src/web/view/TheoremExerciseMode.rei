@@ -33,7 +33,7 @@ module Model: {
   let spec_of_t: t => TheoremExercise.spec;
   let export_module: t => string;
   let get_problem_editors:
-    t => list((option(string), list(CodeEditable.Model.t)));
+    t => list((option(string), list(CellEditor.Model.t)));
   /* That the lemmas change what the goal means (Redefinitions.message) */
   let redefinitions: t => option(list(Redefinitions.part));
 };

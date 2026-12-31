@@ -122,6 +122,7 @@ let errors_of = (src: string): list(error) => {
           sources: [
             {
               statics,
+              runtime_errors: Id.Map.empty,
               syntax: editor.syntax,
             },
           ],
@@ -164,7 +165,8 @@ let errors_of = (src: string): list(error) => {
     List.concat_map(group.problems_by_category, ~f=((category, problems)) =>
       switch (category) {
       | Syntax
-      | Static =>
+      | Static
+      | Runtime =>
         List.map(problems, ~f=located =>
           {
             line: line_of(located.problem.id),

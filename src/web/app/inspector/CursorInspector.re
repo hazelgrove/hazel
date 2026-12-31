@@ -334,6 +334,7 @@ let core_mark_err_view =
     };
   (
     switch (m) {
+    | DynamicError(err) => [text(InvalidOperationError.err_msg(err))]
     | BadToken(token) =>
       switch (Haz3lcore.Token.bad_token_cls(token)) {
       | BadInt => [text("Integer is too large or too small")]
@@ -878,6 +879,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
      label's own node. */
   | InvalidLabel(_)
   | DuplicateLabel(_)
+  | DynamicError(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -963,7 +965,8 @@ let exp_mark_err_view =
       | Some(NoMeet(Id | List, tys)) =>
         Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
       | Some(
-          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+          InexhaustiveMatch(_) |
           InvalidUseMode(_) |
           BadTrivAp(_) |
           DotOperatorRequiresTuple |
@@ -1208,7 +1211,8 @@ let exp_mark_err_view =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
+  | CompareFun(_)
+  | DynamicError(_) => common_from_core()
   | ExpectationMismatch(_) =>
     switch (suggestion) {
     | Some(parts) =>
@@ -1440,6 +1444,7 @@ let mod_view =
       ExpectedConstructor |
       IsMulti |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Type error")])
@@ -1553,6 +1558,7 @@ let tpat_view =
         ])
       | DuplicateVar(name, _) =>
         div_err([text("Duplicate type variable"), code(name)])
+      | DynamicError(_)
       | BuiltinError(_)
       | Free(_)
       | IsBadPartialAp(_)
@@ -1699,7 +1705,8 @@ let label_info_view =
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
   /* Not marks statics puts on a label. */
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      DynamicError(_) | BuiltinError(_) | Free(_) | IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
       InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
@@ -1835,6 +1842,7 @@ let sig_view =
       ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Signature error")])
@@ -1906,6 +1914,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ExpectedConstructor |
       ExpectedStringLiteral |
       DuplicateLabel(_) |
+      DynamicError(_) |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid module name")])

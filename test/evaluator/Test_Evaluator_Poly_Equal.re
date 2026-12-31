@@ -41,10 +41,11 @@ let tests = (
       },
     ),
     test_case(
-      "Labels that differ inside a constructor keep equality indeterminate",
+      "Values with labels that differ inside a constructor cannot be compared",
       `Quick,
       () =>
       parse_and_evaluate_test(
+        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
         "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
@@ -275,7 +276,11 @@ let tests = (
             msg,
             true,
             switch (DHExp.term_of(parse_and_evaluate(s))) {
-            | BinOp(Poly(Equals), _, _) => true
+            | DynamicErrorHole(
+                { term: BinOp(Poly(Equals), _, _), _ },
+                Incomparable,
+              ) =>
+              true
             /* Anything else means `==` was decided (a Bool) or the term
                evaluated to some other form, neither of which is stuck. */
             | _ => false

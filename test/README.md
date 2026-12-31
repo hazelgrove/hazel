@@ -45,7 +45,8 @@ The specialized generators keep inputs or relationships that these laws need.
 
 Every step preserves the program's type. When evaluation stops, the result
 must be a value or have a reason to stop. In a complete program the only
-such reason is an undefined operation, as in `1 / 0`.
+such reason is an undefined operation, as in `1 / 0`, or a proposition,
+which is not computed.
 
 Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
 The laws check the elaboration, the stepper, the evaluator's result and its
@@ -75,8 +76,11 @@ casts hidden. A failed cast on a folded function marks the fold. The
 result uses the type of the value itself, since checking against the
 demand again can supply missing labels or an implicit type abstraction.
 The judge checks where the result editor can draw each required mark
-using the default settings. A visible hole or an undefined operation
-such as `1 / 0` needs no extra type error.
+using the default settings. A visible hole needs no extra type error.
+
+An undefined operation such as `1 / 0` must become an error hole with the
+error that its operands explain, and the result must show that very error at
+the operation, also in the body of a function.
 
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.

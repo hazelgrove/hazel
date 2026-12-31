@@ -608,6 +608,19 @@ body.sample-resizing * {
   color: var(--frame-2) !important;
 } */
 
+/* An operation without a result, colored as an error whatever the place of its
+   sample is among the others. If the whole sample failed, so are the
+   parentheses that the printer adds. */
+.live-offside .sample .value.failed .token,
+.projector .code .runtime-error > .token {
+  color: var(--text-error-strong) !important;
+  text-shadow: none;
+}
+.live-offside .sample .value.failed,
+.live-offside .sample .value.failed .code {
+  background-color: var(--error-hole-fill) !important;
+}
+
 /* A bare `…` also has this class. A sample's own color overrides this one, so
    it shows only in a table, whose cells are on a light ground. */
 .live-offside .value .token.explicit-hole {

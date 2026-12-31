@@ -30,7 +30,13 @@ module type RichProbe = {
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~value: value,
-      ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,
+      ~view_seg:
+        (
+          ~classes: Language.Id.t => list(string),
+          Language.Sort.t,
+          Segment.t
+        ) =>
+        Virtual_dom.Vdom.Node.t,
       ~model: model,
       ~local: action => Ui_effect.t(unit),
       ~parent: ProjectorBase.external_action => Ui_effect.t(unit),
@@ -60,7 +66,13 @@ type packed_renderer = {
       ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
-      ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,
+      ~view_seg:
+        (
+          ~classes: Language.Id.t => list(string),
+          Language.Sort.t,
+          Segment.t
+        ) =>
+        Virtual_dom.Vdom.Node.t,
       ~local: packed_action => Ui_effect.t(unit),
       ~parent: ProjectorBase.external_action => Ui_effect.t(unit),
       ~sort: Language.Sort.t,

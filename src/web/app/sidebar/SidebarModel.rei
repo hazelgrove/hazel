@@ -12,7 +12,7 @@ module Settings: {
   [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
-      | Syntax | Hole | Static | Warning | Projector;
+      | Syntax | Hole | Static | Runtime | Warning | Projector;
   let category_cls: problem_category => string;
   let category_label: problem_category => string;
   let category_short_label: problem_category => string;
