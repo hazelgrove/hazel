@@ -1,11 +1,13 @@
-# Type holes in 60 small programs
+# Type holes in 60 small programs and 40 replacement checks
 
-**Read [04](programs/04.hz) and [05](programs/05.hz) together.** Replacing
-a polymorphic definition with one expression hole forces two incompatible
-instances to share a type. See [the rules and the qualified fifth law](rules.md).
+**[61](programs/61.hz) becomes [12](programs/12.hz) by one deletion.**
+The original program uses one definition at both `Int` and `String`.
+Treating their bare generalization as an error breaks the fifth law.
+The [fallback](rules.md) leaves different demands without a suggestion
+or error at a whole definition. A written `?` inside a type stays shared.
 
-**#3804 matches 16 of 57 decided rows** on types, elaboration, error
-locations and evaluation. **9** match all columns, including the display
+**#3804 matches 18 of the original 57 decided rows** on types, elaboration, error
+locations and evaluation. **11** match all columns, including the display
 requirements. All 57 give the expected result at runtime, counting a
 returned function as a function. The three open questions are unscored.
 
@@ -13,7 +15,7 @@ returned function as a function. The three open questions are unscored.
 
 Each number links to the complete program. The middle columns use the
 [December 31 rules](rules.md). The last column records a test on
-`d92d6d5a5c` using the CLI parser, diagnostic formatter and evaluator,
+#3804 (`d92d6d5a5c`) using the CLI parser, diagnostic formatter and evaluator,
 with `Statics.mk`'s types and elaboration printed too. **✓** agrees
 apart from UI, **×** gives the differences. Unless specified, there is
 no error. The Run column applies to both versions for every decided row.
@@ -55,16 +57,17 @@ fallback parser read both signatures and the member selections.
 | [02](programs/02.hz) `case None \| Some(x) => (x ++ "a", x + 1) \| None => ("", 0) end` | `None !` | `None` | `Int / String` | — | `("", 0)` | PF | × `None@<String>`, error on `x` at `+` |
 | [03](programs/03.hz) `case None@<?> \| Some(x) => (x + 1, x ++ "a") \| None => (0, "") end` | `u !` | `u` | `Int / String` | — | `(0, "")` | PF | × `None@<?>`, no error |
 
-## When inserting a hole changes sharing
+## Whole definition or written type argument
 
-In 04 the constructor already has a polymorphic type. This case does
-not have to wait for #3733. In 05 the expression hole belongs to the
-outer function. In 06 the type argument is written once at the definition.
+In 04 the constructor is already polymorphic. In 05 the let gives
+each use an instance of one missing definition. The demands differ,
+so there is no gray type. In 06 there is exactly one written type
+argument for both uses. Changing the order changes none of these answers.
 
 | Program | Unknowns | Error | Choices | Gray | Run | Rule | #3804 |
 |---|---|---|---|---|---|---|---|
 | [04](programs/04.hz) `fun () -> let n = None in ((n : Option(Int)), (n : Option(Bool)))` | `n : ∀a.Option(a), n₁ = Int, n₂ = Bool` | — | — | `Int, Bool` | `fn` | BG | ✓ `n@<Int>`, `n@<Bool>` |
-| [05](programs/05.hz) `fun () -> let n = ? in ((n : Option(Int)), (n : Option(Bool)))` | `e !` | `e` | `Option(Bool) / Option(Int)` | — | `fn` | BF | × `n : ?`, no error |
+| [05](programs/05.hz) `fun () -> let n = ? in ((n : Option(Int)), (n : Option(Bool)))` | `e = ?` | — | — | — | `fn` | BG | ✓ `n : ?`, no error |
 | [06](programs/06.hz) `fun () -> let n = None@<?> in ((n : Option(Int)), (n : Option(Bool)))` | `u !` | `u` | `Bool / Int` | — | `fn` | BF | × `n : Option(?)`, no error |
 
 ## Annotations and expression holes
@@ -76,7 +79,7 @@ outer function. In 06 the type argument is written once at the definition.
 | [09](programs/09.hz) `let x : ? = 2 in x + 1` | `t = Int` | — | — | `Int` | `3` | S | × `x : ?` |
 | [10](programs/10.hz) `let x : Int = 2 in x + 1` | — | — | — | — | `3` | C | ✓ `x : Int` |
 | [11](programs/11.hz) `let x : ? = ? in (x + 1, x ++ "a")` | `t = ?, e = ?` | — | — | — | `(? + 1, ? ++ "a")` | BO | ✓ both `?` |
-| [12](programs/12.hz) `fun () -> let x = ? in (x + 1, x ++ "a")` | `e !` | `e` | `Int / String` | — | `fn` | BF | × `x : ?`, no error |
+| [12](programs/12.hz) `fun () -> let x = ? in (x + 1, x ++ "a")` | `e = ?` | — | — | — | `fn` | BG | ✓ `x : ?`, no error |
 | [13](programs/13.hz) `fun (x : ?) -> (x + 1, x ++ "a", if x then 1 else 0, x + 2)` | `t !` | `t` | `Bool / Int / String` | — | `fn` | F | × `x : ?`, no error |
 | [14](programs/14.hz) `fun (x : ?) -> (if x then 1 else 0, x ++ "a", x + 2, x + 1)` | `t !` | `t` | `Bool / Int / String` | — | `fn` | F | × `x : ?`, no error |
 | [15](programs/15.hz) `fun (f : ?) -> f(1)` | `t = Int -> ?` | — | — | `Int -> ?` | `fn` | PS | × `f : ?` |
@@ -119,9 +122,9 @@ outer function. In 06 the type argument is written once at the definition.
 
 | Program | Unknowns | Error | Choices | Gray | Run | Rule | #3804 |
 |---|---|---|---|---|---|---|---|
-| [40](programs/40.hz) `fun (w : Int) -> let border = ? in w - border` | `e = Int` | — | — | `Int` | `fn` | BS | × `border : ?` |
-| [41](programs/41.hz) `let border = ? in 10 - border` | `e = ?` | — | — | — | `10 - ?` | BO | ✓ `border : ?` |
-| [42](programs/42.hz) `fun () -> let x = ? in fun (y : Int) -> y + x` | `e = Int` | — | — | `Int` | `fn` | BS | × `x : ?` |
+| [40](programs/40.hz) `fun (w : Int) -> let border = ? in w - border` | `e = Int` | — | — | `Int` | `fn` | BGS | × `border : ?` |
+| [41](programs/41.hz) `let border = ? in 10 - border` | `e = ?` | — | — | — | `10 - ?` | BGO | ✓ `border : ?` |
+| [42](programs/42.hz) `fun () -> let x = ? in fun (y : Int) -> y + x` | `e = Int` | — | — | `Int` | `fn` | BGS | × `x : ?` |
 | [43](programs/43.hz) `fun () -> let g = fun () -> ? in g() + 1` | `e = ?` | — | — | — | `fn` | BO | ✓ `g : () -> ?` |
 | [44](programs/44.hz) `let f = fun (x : ?) -> x + 1 in f(2)` | `t = Int` | — | — | `Int` | `3` | BS | × `f : ? -> Int` |
 | [45](programs/45.hz) `let f = fun (x : ?) -> x + 1 in if true then 0 else f(true)` | `t = Int` | `true in f(true)` | — | `Int` | `0` | BS | × `f : ? -> Int`, no error |
@@ -147,7 +150,7 @@ the type of `x`, and `etc` keeps it from being generalized.
 |---|---|---|---|---|---|---|---|
 | [51](programs/51.hz) `module M = {let id : a -> a = fun x -> x} in M.id(1)` | `M.id = Int` | — | — | `Int` | `1` | S | ✓ `M.id@<Int>` |
 | [52](programs/52.hz) `module M = {let x : ? = 2} in M.x + 1` | `t = Int` | — | — | `Int` | `3` | BS | × `M.x : ?` |
-| [53](programs/53.hz) `module M = {let x = ?} in (M.x + 1,M.x ++ "a")` | `e = ?` | — | — | — | `(? + 1, ? ++ "a")` | BO | ✓ `M.x : ?` |
+| [53](programs/53.hz) `module M = {let x = ?} in (M.x + 1,M.x ++ "a")` | `e = ?` | — | — | — | `(? + 1, ? ++ "a")` | BGO | ✓ `M.x : ?` |
 | [54](programs/54.hz) `module X : {type T; let v : T} = {type T = Int; let v = 1} in let id : a -> a = fun x -> x in id(X.v)` | `id = X.T` | — | — | `X.T` | `1` | CS | × `id@<?>` even though `X.v : X.T` |
 | [55](programs/55.hz) `module X : {type T; let v : T} = {type T = Int; let v = 1} in if true then 0 else X.v + 1` | — | `X.v` | — | — | `0` | C | × no error |
 | [56](programs/56.hz) `let poke : ((a -> Int) -> Int) -> Int = fun _ -> 1 in poke(fun k -> (let g : b -> Int = fun y -> k(y) in 1))` | `poke ! (b escapes)` | `poke` | — | — | `1` | CF | × refused at `poke`, out of scope |
@@ -183,6 +186,33 @@ requires. This observation leaves Q open.
 * **L (59)** — Labels could require an expected type, come from any neighboring tuple, or come from neighbors with a fixed type such as `p`, and I recommend the last option when all such neighbors agree so reordering rows preserves the result.
 * **G (60)** — Generalization could ship with inference or immediately afterward in #3733, and I recommend the latter to test the switch from gradual `? -> ?` to polymorphic `a -> a` and the effect on computed definitions separately.
 
+## Replacing a definition
+
+In [61](programs/61.hz), `typfun a -> (let loop : () -> a = fun () -> loop() in loop())`
+has type `∀a.a`. Both uses in the outer function typecheck. That function
+is never called. The contradiction concerns typing, independently of
+termination. #3804 inserted `x@<Int>` and `x@<String>`. Deleting the
+right-hand side gives 12 exactly. A bare generalization can represent a
+real definition, so its shape alone cannot justify an error.
+
+### Where the proposed argument works
+
+For complete first-order demands under fixed bindings, order schemes by
+instantiation. If the old scheme is $s$, each demand $d_i$ is an instance
+of $s$. Therefore $s$ is a common generalization. By leastness the least
+general generalization $g$ is an instance of $s$ and each $d_i$ is an
+instance of $g$. This proves coverage. It gives no guarantee that $g$
+has a constructor at its root.
+
+Compare transparent types by their expansions, retaining paths to hidden
+types. In the proposal, keep matching constructors and use **one** fresh
+variable per distinct column of disagreements across uses. Thus
+`Option(Int)` and `Option(Bool)` give `Option(a)`, the two identity arrows
+give `a -> a`, and `(Int,Int)` with `(Bool,Bool)` gives `(a,a)`. Swapping
+the second components to give `(Int,Bool)` with `(Bool,Int)` gives
+`(a,b)`. These are the generalizations the proposal would show.
+Under the fallback, every one of these differing pairs stays open.
+
 ## What would have to change in #3804
 
 At `d92d6d5a5c`, [Solver.re](../src/language/statics/Solver.re#L15)
@@ -200,6 +230,8 @@ ordered menu only after collecting the whole group.
 comparisons only for open slots. Give written and expression holes stable
 origins alongside `unknown_id`, including `etc` from the context.
 Make `definition`, `scope` and their Statics callers respect **B**.
+Keep separate instances for a whole missing definition and compare their
+demands at its let. Preserve links to variables from the environment.
 Recheck a function as a unit when a later use changes. Retain checkpoints
 for speculative walks. In `next` (241–334) avoid committing an early
 answer, reducing failures to `SaidTwice` or defaulting before generalizing.

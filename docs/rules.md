@@ -1,17 +1,15 @@
 # What goes in a type hole?
 
-**Adding a hole can add an error.** Inside a function,
-`let n = None in ((n : Option(Int)), (n : Option(Bool)))` works.
-Replace `None` by `?` and both uses constrain **one** expression hole.
-Even adding `@<?>` to the definition makes the payload shared.
-[Programs 04–06](programs.md#when-inserting-a-hole-changes-sharing)
-contradict the unrestricted fifth law. A bare polymorphic definition
-and an instance with a hole have different sharing.
+**The proposed fifth law fails.** [61](programs/61.hz) binds `x` at
+`∀a.a` with no holes or errors. Its two uses demand `Int` and `String`.
+Replacing the definition with `?` gives [12](programs/12.hz). Rejecting
+a bare variable would add an error. **Use the fallback** in G.
+[05](programs/05.hz) and 12 both stay unmarked, without a suggestion.
+[06](programs/06.hz) still has a conflict on the written argument.
 
 **Moving a let can move the error.** In `let f : ? = 2 in f(1)` the error
 is on the called `f`. Inside a function, both `2` and the call constrain
-the annotation. It gets `!` with choices `Int` and `Int -> ?`. A written
-`?` no longer guarantees that incompatible uses pass.
+the annotation. It gets `!` with choices `Int` and `Int -> ?`.
 
 ## December 31 rules
 
@@ -48,7 +46,7 @@ Enter accepts the suggestion. For implicit calls show the declared type
 (e.g. `[a] -> Int`) and gray `here a = Int`. Hide inserted quantifiers.
 A fully explicit call needs no equation.
 
-**F · Conflict.** If no finite in-scope refinement fits, mark the
+**F · Conflict.** For one shared unknown, if no finite in-scope refinement fits, mark the
 originating type hole, expression hole or implicit use (identify the slot)
 with `!`. Follow parts back to their source. Elaborate that hole at `?`.
 Hovering over a partial solution previews ordinary marks. In 08,
@@ -69,12 +67,20 @@ show `here a = Option(b)` with no equation for `b`. A fresh display
 name is explanatory. Only offer insertions expressible in scope with
 the same sharing.
 
-**G · Generalization.** Generalize free open variables of every
-unannotated let, even a computation, with fresh instances per use.
-Exclude variables of the environment, written or expression holes and
-variables they keep gradual. An expression hole contributes `etc` to
-unknowns in $\Gamma$ (§4.4), preventing generalization while allowing
-solutions. The timing of #3733 is open.
+**G · Generalization.** The **let** generalizes an unannotated definition,
+even a computation. Each use instantiates that scheme. For `let x = ?`
+(including a member without a signature), could **one definition** serve
+all uses? Compare their demands within B after unfolding transparent
+types. On agreement apply S using visible names, preserving explicit
+type applications. If demands differ, stay at `?` without error, gray text
+or choices. Each use still constrains surrounding unknowns. Never
+quantify them at this let.
+
+A written type hole (`let x : ? = …`, `None@<?>`) stays shared.
+So does a hole in part of a definition. In `let p = (?,1)` the first
+field has no let of its own. Demands on it must agree within B.
+An expression hole adds `etc` to unknowns in $\Gamma$ (§4.4), allowing
+solutions but blocking their generalization. The timing of #3733 is open.
 
 ## Five laws
 
@@ -88,4 +94,10 @@ choices by origin. $D_\Gamma(f,e)$ observes the definition of $f$ with clients $
 | At the same instance, omission and a written hole agree on a solution or conflict, matching their origins. | $A_i\in\{S,F\}\implies (O,A)(E[f])\equiv (O,A)(E[f\text{@}\langle ?\rangle])$ |
 | Reordering uses without changing their demands preserves answers. | $A(\pi C)=A(C)$ |
 | Changing only callers leaves a function unchanged. | $D_\Gamma(f,e_1)=D_\Gamma(f,e_2)$ |
-| Replacing a well-typed part with a fresh hole adds no error if scope and sharing of instances are preserved. | $\mathrm{OK}(E[t])\land\mathrm{sameScopeAndSharing}(t\mapsto\square)\implies\mathrm{OK}(E[\square])$ |
+| Replacing a whole unannotated definition adds no error if the surrounding typing is preserved, and any suggestion must admit every use. | $\mathrm{OK}(P)\land\mathrm{stable}(P,P')\implies\mathrm{OK}(P')\land\forall g\in\mathrm{suggestions},\ D\subseteq\mathrm{Inst}(g)$ |
+
+Here $P'$ replaces the right-hand side by `?`, $D$ lists demands, and
+stability requires unchanged surrounding schemes, scope and shared
+constraints. The unconditional claim fails even with the fallback if
+`etc` prevents an enclosing function from generalizing before an explicit
+type application. See [the replacement checks](programs.md#replacing-a-definition).
