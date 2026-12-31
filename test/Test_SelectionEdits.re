@@ -964,6 +964,22 @@ let tests = (
         let expected = Token.string_quote("a" ++ accent ++ "b");
         paste({|"a§z¦b"|}, accent, expected);
         paste({|"a¦b"|}, accent, expected);
+        let quoted_comment = {|" ++ # " # "|};
+        paste(
+          {|"a§z¦b"|},
+          quoted_comment ++ accent,
+          {|"a|} ++ quoted_comment ++ accent ++ {|b"|},
+        );
+        paste(
+          {|"a§z¦b"|},
+          {|" ++ # " # |} ++ accent ++ {| ++ "|},
+          {|"a" ++ # " # é ++ "b"|},
+        );
+        paste(
+          "#a§z¦b#",
+          {|"#"|} ++ accent ++ {|"#|},
+          {|#a"#"|} ++ accent ++ {|"#b#|},
+        );
         paste(
           {|"a§z¦b"|},
           accent ++ Token.string_quote(accent) ++ accent,

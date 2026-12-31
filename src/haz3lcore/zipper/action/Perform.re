@@ -407,16 +407,19 @@ let resolve =
   | Structural(_) => Ordinary(a, z)
   };
 
-/* The clipboard may start inside a string. Its first quote closes
-   that string, so only what follows starts in code. */
+/* The first matching delimiter closes the current token. Only the
+   rest of the clipboard starts in code. */
 let normalize_paste = (z: Zipper.t, clipboard) =>
   switch (z.caret, Zipper.caret_token(z)) {
-  | (Inner(_), Some(token)) when Token.is_string(token) =>
-    switch (String.lsplit2(clipboard, ~on='"')) {
-    | None => clipboard
-    | Some((body, code)) =>
-      body ++ {|"|} ++ Unicode.nfc_outside_strings(code)
-    }
+  | (Inner(_), Some(token)) when Token.is_string_or_comment(token) =>
+    let body = Token.is_string(token) ? Fn.id : Unicode.normalize_nfc;
+    switch (String.lsplit2(clipboard, ~on=token.[0])) {
+    | None => body(clipboard)
+    | Some((prefix, code)) =>
+      body(prefix)
+      ++ String.prefix(token, 1)
+      ++ Unicode.nfc_outside_strings(code)
+    };
   | (Outer | Inner(_), _) => Unicode.nfc_outside_strings(clipboard)
   };
 

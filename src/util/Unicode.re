@@ -399,7 +399,18 @@ let nfc_outside_strings = (s: string): string =>
     let i = ref(0);
     let code_start = ref(0);
     while (i^ < n) {
-      if (Char.equal(String.unsafe_get(s, i^), '"')) {
+      let c = String.unsafe_get(s, i^);
+      if (Char.equal(c, '#') || Char.equal(c, '`')) {
+        /* Quotes inside a comment or label cannot start a string.
+           Leave the whole run for flush_code to normalize. */
+        incr(i);
+        while (i^ < n && !Char.equal(String.unsafe_get(s, i^), c)) {
+          incr(i);
+        };
+        if (i^ < n) {
+          incr(i);
+        };
+      } else if (Char.equal(c, '"')) {
         flush_code(code_start^, i^);
         let j = ref(i^ + 1);
         while (j^ < n
