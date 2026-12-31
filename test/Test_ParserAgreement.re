@@ -144,33 +144,34 @@ let hole_after_a_type_or_in_braces = (text: string): bool => {
   go([false], tokens_of(text));
 };
 
+/* The caller has consumed the opening parenthesis. */
+let rec after_group = (depth, tokens) =>
+  switch (tokens) {
+  | [")", ...rest] when depth == 1 => rest
+  | [")", ...rest] => after_group(depth - 1, rest)
+  | ["(", ...rest] => after_group(depth + 1, rest)
+  | [_, ...rest] => after_group(depth, rest)
+  | [] => []
+  };
+
 /* `parses_the_program`, at a `^^fold(...)` that is an entry of a sum, a label
    after a `.` or beside a `⧖`: the projector makes another term of a bare name
    there, and the grammar drops the trigger. FastParse puts it back. */
 let folded_entry_or_label = (text: string): bool => {
   /* What follows the trigger's parentheses, and those of its arguments */
-  let rec after = (depth, tokens) =>
+  let rec after = tokens =>
     switch (tokens) {
-    | [_, ..._]
-        when
-          depth == 0
-          && !
-               List.mem(
-                 ["(", "()"],
-                 List.hd_exn(tokens),
-                 ~equal=String.equal,
-               ) => tokens
-    | [")", ...rest] => after(depth - 1, rest)
-    | ["(", ...rest] => after(depth + 1, rest)
-    | [_, ...rest] => after(depth, rest)
-    | [] => []
+    | ["(", ...rest] => after(after_group(1, rest))
+    | ["()", ...rest] => after(rest)
+    | []
+    | [_, ..._] => tokens
     };
   let rec go = (before, tokens) =>
     switch (tokens) {
     | [token, ...rest] when Token.is_projector_invoke(token) =>
       List.mem([".", "+", "⧖"], before, ~equal=String.equal)
       || (
-        switch (after(0, rest)) {
+        switch (after(rest)) {
         | ["+" | "⧖", ..._] => true
         | _ => false
         }
@@ -257,13 +258,23 @@ type speed =
    Grouping parentheses do not count, but a trigger's closing edge does.
    Spaces can move outside the trigger when the editor prints a pin. */
 let probe_coverage = text => {
+  /* Only one manual pin fits on a root. When the entire operand is
+     another invocation, the inner pin wins (ZipperBase.add_manual). */
+  let same_root = tokens =>
+    switch (tokens) {
+    | [token, "(", ...rest]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      Option.equal(String.equal, List.hd(after_group(1, rest)), Some(")"))
+    | []
+    | [_, ..._] => false
+    };
   let rec go = (stack, tokens) =>
     switch (tokens) {
     | [token, "(", ...rest]
-        when Option.is_some(Triggers.refractor_of_invoke_token(token)) => [
-        token,
-        ...go([true, ...stack], rest),
-      ]
+        when Option.is_some(Triggers.refractor_of_invoke_token(token)) =>
+      same_root(rest)
+        ? go([false, ...stack], rest)
+        : [token, ...go([true, ...stack], rest)]
     | ["(", ...rest] => go([false, ...stack], rest)
     | [")", ...rest] =>
       switch (stack) {
@@ -902,6 +913,8 @@ let agree = [
       "^^probe(if true then 1 else 2) + 1",
       "^^probe( 1 + 2 ) * 3",
       "^^probe(^^probe(1+2)*3)",
+      "^^probe(^^probe(1+2)) * 3",
+      "^^statics(^^probe(1+2)) * 3",
       "^^probe(1+2)*^^probe(3+4)",
       "(^^probe(1 + 2) * 3, (1 + 2) * 3, ^^probe(fun x -> x)(1))",
     ],
