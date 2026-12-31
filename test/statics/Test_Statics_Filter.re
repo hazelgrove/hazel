@@ -128,7 +128,7 @@ let tests = (
     info_map_preserves_ids("step", "debug step(1) in 2"),
     info_map_preserves_ids("stop", "debug stop(1) in 2"),
     info_map_preserves_ids(
-      "hide with filter-selector pattern",
+      "hide with wildcard pattern",
       "debug hide($e) in 1 + 2",
     ),
     filters_resolve_to(
@@ -186,7 +186,7 @@ let tests = (
             "pattern is $e + 1",
             true,
             switch (Exp.term_of(lhs), Exp.term_of(rhs)) {
-            | (FilterSelector(Exp), Atom(Int(n))) =>
+            | (Wildcard(AnyExp), Atom(Int(n))) =>
               Bigint.equal(n, Bigint.of_int(1))
             | _ => false
             },
@@ -205,42 +205,36 @@ let tests = (
       "debug stop($e + $v) in debug hide($v * $e) in (1 + 2) * 3",
     ),
     test_case(
-      "$e outside a filter produces FilterSelectorOutsideFilter",
+      "$e outside a filter produces WildcardOutsidePattern",
       `Quick,
       () => {
         let errs = parse_exp("1 + $e") |> statics |> errors;
         check(
           bool,
-          "reports FilterSelectorOutsideFilter",
+          "reports WildcardOutsidePattern",
           true,
           List.exists(
             ~f=
               ((_, ms)) =>
-                List.exists(
-                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
-                  ms,
-                ),
+                List.exists(~f=equal_mark(Mark.WildcardOutsidePattern), ms),
             errs,
           ),
         );
       },
     ),
     test_case(
-      "$v outside a filter produces FilterSelectorOutsideFilter",
+      "$v outside a filter produces WildcardOutsidePattern",
       `Quick,
       () => {
         let errs = parse_exp("let x = $v in x") |> statics |> errors;
         check(
           bool,
-          "reports FilterSelectorOutsideFilter",
+          "reports WildcardOutsidePattern",
           true,
           List.exists(
             ~f=
               ((_, ms)) =>
-                List.exists(
-                  ~f=equal_mark(Mark.FilterSelectorOutsideFilter),
-                  ms,
-                ),
+                List.exists(~f=equal_mark(Mark.WildcardOutsidePattern), ms),
             errs,
           ),
         );

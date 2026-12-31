@@ -78,7 +78,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | FilterAction(FilterAction.t)
-  | FilterSelector(FilterSelector.t)
+  | Wildcard(Wildcard.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -571,8 +571,8 @@ module Factory:
       let filter_action:
         (~ann: DefaultAnnotation.t=?, FilterAction.t) =>
         exp_t(DefaultAnnotation.t);
-      let filter_selector:
-        (~ann: DefaultAnnotation.t=?, FilterSelector.t) =>
+      let wildcard:
+        (~ann: DefaultAnnotation.t=?, Wildcard.t) =>
         exp_t(DefaultAnnotation.t);
       let filter_unresolved:
         (
@@ -1151,7 +1151,7 @@ module UnitGrammar: {
     let hinted_test:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
     let filter_action: (~ann: unit=?, FilterAction.t) => exp_t(unit);
-    let filter_selector: (~ann: unit=?, FilterSelector.t) => exp_t(unit);
+    let wildcard: (~ann: unit=?, Wildcard.t) => exp_t(unit);
     let filter_unresolved:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
     let filter:

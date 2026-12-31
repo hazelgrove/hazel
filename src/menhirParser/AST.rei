@@ -153,7 +153,7 @@ and exp =
   | Atom(Language.Atom.t)
   | Var(string)
   | FilterAction(Language.FilterAction.t)
-  | FilterSelector(Language.FilterSelector.t)
+  | Wildcard(Language.Wildcard.t)
   | LivelitName(string)
   | Constructor(string, option(option(typ)))
   | ListExp(list(exp))

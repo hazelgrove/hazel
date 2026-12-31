@@ -760,7 +760,7 @@ and Exp: {
         | Deferral(_)
         | Var(_)
         | FilterAction(_)
-        | FilterSelector(_)
+        | Wildcard(_)
         | LivelitName(_)
         | Undefined => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))

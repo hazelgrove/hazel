@@ -125,7 +125,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | FilterAction(FilterAction.t)
-  | FilterSelector(FilterSelector.t)
+  | Wildcard(Wildcard.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -395,7 +395,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
     | FilterAction(act) => FilterAction(act)
-    | FilterSelector(sel) => FilterSelector(sel)
+    | Wildcard(sel) => Wildcard(sel)
     | Let(p, e1, e2) =>
       Let(
         map_pat_annotation(f, p),
@@ -987,8 +987,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: FilterAction(act),
       annotation: default_annotation(ann),
     };
-    let filter_selector = (~ann=?, sel): exp_t(DefaultAnnotation.t) => {
-      term: FilterSelector(sel),
+    let wildcard = (~ann=?, sel): exp_t(DefaultAnnotation.t) => {
+      term: Wildcard(sel),
       annotation: default_annotation(ann),
     };
     let livelit_name = (~ann=?, s): exp_t(DefaultAnnotation.t) => {

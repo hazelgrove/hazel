@@ -14,19 +14,18 @@ let structurally_equal: (Exp.t, Exp.t) => bool =
   }).
     exp;
 
-/* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
+/* The subterms of [e2] satisfying [matches], each before
    those inside it. A term equal to [e1] may hold others, and either can be the
    one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
-   are `e` and the
-   `e : t` that substitution into a mismatched annotation leaves around a copy
+   are `e` and the `e : t` that substitution into a mismatched annotation leaves around a copy
    of `e` (#2790).
 
    The first of them that [f] holds of, given its number too, with that number;
    if there is none, how many there are. */
-let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
+let find_occurrence = (~matches, e2: Exp.t, ~f) => {
   let index = ref(0);
   let is_meant = exp =>
-    if (structurally_equal(exp, e1)) {
+    if (matches(exp)) {
       let found = f(index^, exp);
       if (!found) {
         incr(index);
@@ -44,7 +43,9 @@ let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
 let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
   let id = Exp.rep_id(e1);
   switch (
-    find_occurrence(e1, e2, ~f=(_, exp) => Id.equal(Exp.rep_id(exp), id))
+    find_occurrence(~matches=structurally_equal(_, e1), e2, ~f=(_, exp) =>
+      Id.equal(Exp.rep_id(exp), id)
+    )
   ) {
   | Ok((idx, _)) => idx
   | Error(count) =>
@@ -56,11 +57,16 @@ let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
   };
 };
 
-let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
-  switch (find_occurrence(e1, e2, ~f=(i, _) => i == n)) {
+let nth_matching = (matches, n, e2) =>
+  switch (find_occurrence(~matches, e2, ~f=(i, _) => i == n)) {
   | Ok((_, exp)) => Some(exp)
   | Error(_) => None
   };
+
+let nth_exp = (e1, n, e2) => nth_matching(structurally_equal(_, e1), n, e2);
+
+let nth_pattern = (~env=Environment.empty, pat, n, goal) =>
+  nth_matching(MatchExp.matches_pattern(~env, pat), n, goal);
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -125,7 +131,7 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Match(_)
   | TupleExtension(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
@@ -495,7 +501,7 @@ let rec replace_exp =
         | BuiltinFun(_)
         | Asc(_, _)
         | FilterAction(_)
-        | FilterSelector(_)
+        | Wildcard(_)
         | Module(_)
         | ModuleExp(_) => continue(exp)
         };

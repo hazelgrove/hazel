@@ -225,7 +225,7 @@ let matches =
           | Parens(_)
           | Projector(_)
           | FilterAction(_)
-          | FilterSelector(_)
+          | Wildcard(_)
           | Module(_)
           | ModuleExp(_) => s.act_lvl
           };

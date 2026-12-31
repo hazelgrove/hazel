@@ -523,7 +523,7 @@ let wrap_filter =
       Filter({
         act: Language.FilterAction.(act, One),
         pat: {
-          term: FilterSelector(Exp),
+          term: Wildcard(AnyExp),
           annotation: Language.IdTagged.IdTag.fresh(),
         },
         ids: Language.IdTagged.IdTag.fresh(),

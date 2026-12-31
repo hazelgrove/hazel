@@ -133,7 +133,7 @@ let custom_statics_of_head =
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -466,7 +466,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | DeferredAp(_, args) => List.map(args, ~f=TupleEntry.value)
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -2803,11 +2803,11 @@ and uexp_to_info_map_core =
         ~co_ctx,
         m,
       );
-    | FilterSelector(sel) =>
+    | Wildcard(sel) =>
       add(
-        ~elab_term=FilterSelector(sel) |> rewrap,
+        ~elab_term=Wildcard(sel) |> rewrap,
         ~elab_syn_ty=SynTy.unknown_internal(),
-        ~marks=is_in_filter ? [] : [FilterSelectorOutsideFilter],
+        ~marks=is_in_filter ? [] : [WildcardOutsidePattern],
         ~co_ctx=CoCtx.empty,
         m,
       )

@@ -239,7 +239,7 @@ let mark_dynamic_errors = (term, info_map) => {
     /* No match is attempted inside a function, suspended term, or leaf value. */
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

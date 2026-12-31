@@ -428,7 +428,7 @@ let core_mark_err_view =
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | FilterSelectorOutsideFilter
+    | WildcardOutsidePattern
     | InvalidFilter
     | Redundant
     | ExpectedConstructor
@@ -906,7 +906,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | ExpectedSignatureName
   | ExpectedTheoremName
   | ExpectedStringLiteral
-  | FilterSelectorOutsideFilter
+  | WildcardOutsidePattern
   | InvalidFilter
   | IsMulti
   | ModuleMissingMembers(_)
@@ -1017,7 +1017,7 @@ let exp_mark_err_view =
           ExpectedConstructor |
           ExpectedTheoremName |
           ExpectedStringLiteral |
-          FilterSelectorOutsideFilter |
+          WildcardOutsidePattern |
           InvalidFilter |
           IsMulti |
           DuplicateLabel(_) |
@@ -1170,10 +1170,8 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | FilterSelectorOutsideFilter =>
-    div_err([
-      text("Filter selector ($e/$v) can only be used inside a debug filter"),
-    ])
+  | WildcardOutsidePattern =>
+    div_err([text("Use $e and $v only in a debug filter pattern or a proof selector")])
   | InvalidFilter =>
     div_err([text("Expected a filter action (eval, hide, step, or stop)")])
   | TypFreeTypeVariable(_)
@@ -1452,7 +1450,7 @@ let mod_view =
       ExpectedConstructor |
       IsMulti |
       DuplicateLabel(_) |
-      FilterSelectorOutsideFilter |
+      WildcardOutsidePattern |
       InvalidFilter |
       DuplicateVar(_),
     ) =>
@@ -1608,7 +1606,7 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedTheoremName
       | ExpectedStringLiteral
-      | FilterSelectorOutsideFilter
+      | WildcardOutsidePattern
       | InvalidFilter
       | IsMulti
       | ModuleMissingMembers(_)
@@ -1756,7 +1754,7 @@ let label_info_view =
       Redundant |
       ExpectedTheoremName |
       ExpectedStringLiteral |
-      FilterSelectorOutsideFilter |
+      WildcardOutsidePattern |
       InvalidFilter |
       DuplicateVar(_),
     ) =>
@@ -1853,7 +1851,7 @@ let sig_view =
       ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
-      FilterSelectorOutsideFilter |
+      WildcardOutsidePattern |
       InvalidFilter |
       DuplicateVar(_),
     ) =>
@@ -1925,7 +1923,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
-      FilterSelectorOutsideFilter |
+      WildcardOutsidePattern |
       InvalidFilter |
       DuplicateLabel(_) |
       DuplicateVar(_),

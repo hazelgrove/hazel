@@ -255,26 +255,26 @@ let filter_unresolved_exp = (~cond_id: Id.t, ~body_id: Id.t): group => {
   });
 };
 
-let filter_selector_exp_example = {
-  sub_id: FilterSelector(Exp),
+let wildcard_exp_example = {
+  sub_id: Wildcard(AnyExp),
   term: mk_example("debug eval($e) in\n1 + 2 + 3 + 4"),
   message: "Here $e matches any expression when applying the eval filter, starting with 1 + 2 as the next expression to be evaluated.",
 };
 
-let filter_selector_exp_exp: form = {
-  let e = exp("$e");
+let wildcard_exp_exp: form = {
+  let e = exp(Language.Wildcard.token(AnyExp));
   {
-    id: FilterSelector(Exp),
+    id: Wildcard(AnyExp),
     syntactic_form: [e],
     colorings: [],
     expandable_id: Some((Piece.id(e), [e])),
     explanation: "Matches any expression when applying filters to an expression.",
-    examples: [filter_selector_exp_example],
+    examples: [wildcard_exp_example],
   };
 };
 
-let filter_selector_val_example = {
-  sub_id: FilterSelector(Val),
+let wildcard_val_example = {
+  sub_id: Wildcard(AnyValue),
   term:
     mk_example(
       "debug eval($e) in\ndebug step($v * $v) in\n(1 + 2) * (3 + 4)",
@@ -288,27 +288,27 @@ $v * $v matches 3 * 7, but does not match (1 + 2) * (3 + 4) because both the lef
 In this case, the two $v selectors match the values 3 and 7, so the stepper stops when the expression evaluates to 3 * 7.|},
 };
 
-let filter_selector_val_exp: form = {
-  let v = exp("$v");
+let wildcard_val_exp: form = {
+  let v = exp(Language.Wildcard.token(AnyValue));
   {
-    id: FilterSelector(Val),
+    id: Wildcard(AnyValue),
     syntactic_form: [v],
     colorings: [],
     expandable_id: Some((Piece.id(v), [v])),
     explanation: "Matches any value (fully evaluated expression) when applying filters to an expression.",
-    examples: [filter_selector_val_example],
+    examples: [wildcard_val_example],
   };
 };
 
-let filter_selector_exps = (sel: Language.FilterSelector.t): group => {
+let wildcard_exps = (sel: Language.Wildcard.t): group => {
   switch (sel) {
-  | Exp => {
-      id: FilterSelector(sel),
-      forms: [filter_selector_exp_exp, filter_selector_val_exp],
+  | AnyExp => {
+      id: Wildcard(sel),
+      forms: [wildcard_exp_exp, wildcard_val_exp],
     }
-  | Val => {
-      id: FilterSelector(sel),
-      forms: [filter_selector_val_exp, filter_selector_exp_exp],
+  | AnyValue => {
+      id: Wildcard(sel),
+      forms: [wildcard_val_exp, wildcard_exp_exp],
     }
   };
 };

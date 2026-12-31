@@ -609,7 +609,7 @@ let user_filter = (act, e) =>
     Filter(
       Filter({
         act,
-        pat: Exp.fresh(FilterSelector(FilterSelector.Exp)),
+        pat: Exp.fresh(Wildcard(Wildcard.AnyExp)),
         ids: IdTagged.IdTag.fresh(),
       }),
       e,
@@ -660,7 +660,7 @@ let tests = (
             Filter(
               Filter({
                 act: (FilterAction.Eval, FilterAction.All),
-                pat: Exp.fresh(FilterSelector(FilterSelector.Exp)),
+                pat: Exp.fresh(Wildcard(Wildcard.AnyExp)),
                 ids: IdTagged.IdTag.fresh(),
               }),
               target,
@@ -913,7 +913,7 @@ let tests = (
     ),
     test_case(
       "Stepper Filters documentation slide steps to completion",
-      `Quick,
+      `Slow,
       () => {
         let source =
           List.Assoc.find_exn(

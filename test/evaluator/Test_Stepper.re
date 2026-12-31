@@ -545,7 +545,7 @@ let tests = (
       `Quick,
       () => {
         open IdTagged.FreshGrammar;
-        let wildcard = Exp.filter_selector(Val);
+        let wildcard = Exp.wildcard(AnyValue);
         let function_value = Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
         List.iter(
           ~f=
@@ -571,7 +571,7 @@ let tests = (
       `Quick,
       () => {
         open IdTagged.FreshGrammar.Exp;
-        let wildcard = filter_selector(Val);
+        let wildcard = wildcard(AnyValue);
         List.iter(
           ~f=
             expression =>
@@ -591,7 +591,7 @@ let tests = (
       () => {
         open IdTagged.FreshGrammar;
         let pattern =
-          Exp.fn(Pat.var("x"), Exp.filter_selector(Val), None, None);
+          Exp.fn(Pat.var("x"), Exp.wildcard(AnyValue), None, None);
         let expression = Exp.fn(Pat.var("y"), Exp.var("y"), None, None);
         check(
           Alcotest.bool,
@@ -621,7 +621,7 @@ let tests = (
           "fixpoint body variable rejected",
           false,
           filter_matches(
-            Exp.fix_f(Pat.var("x"), Exp.filter_selector(Val), None),
+            Exp.fix_f(Pat.var("x"), Exp.wildcard(AnyValue), None),
             Exp.fix_f(Pat.var("y"), Exp.var("y"), None),
           ),
         );
@@ -674,7 +674,7 @@ let tests = (
           Alcotest.bool,
           "deferred argument is a placeholder, not a hole",
           true,
-          filter_matches(Exp.filter_selector(Val), partial),
+          filter_matches(Exp.wildcard(AnyValue), partial),
         );
       },
     ),
@@ -698,7 +698,7 @@ let tests = (
                 "ordinary arguments must already be values",
                 false,
                 filter_matches(
-                  Exp.filter_selector(Val),
+                  Exp.wildcard(AnyValue),
                   Exp.deferred_ap(fn, [argument, Exp.deferral(InAp)]),
                 ),
               ),
@@ -730,7 +730,7 @@ let tests = (
                 Alcotest.bool,
                 "projector location does not change value matching",
                 true,
-                filter_matches(filter_selector(Val), expression),
+                filter_matches(wildcard(AnyValue), expression),
               ),
           [decorated, tuple([decorated, bool(true)])],
         );
@@ -746,7 +746,7 @@ let tests = (
                 "every tuple component must be a value",
                 false,
                 filter_matches(
-                  filter_selector(Val),
+                  wildcard(AnyValue),
                   tuple([int(3), element]),
                 ),
               ),
@@ -759,7 +759,7 @@ let tests = (
       `Quick,
       () => {
         open IdTagged.FreshGrammar;
-        let wildcard = Exp.filter_selector(Val);
+        let wildcard = Exp.wildcard(AnyValue);
         let fn = Exp.fn(Pat.var("x"), Exp.var("x"), None, None);
         let constructed =
           Exp.ap(
@@ -772,6 +772,12 @@ let tests = (
           "constructor application is a value",
           true,
           filter_matches(wildcard, constructed),
+        );
+        check(
+          Alcotest.bool,
+          "a constructor still evaluates its argument",
+          false,
+          filter_matches(wildcard, parse_exp("Some(1 + 2)")),
         );
         check(
           Alcotest.bool,
@@ -1469,7 +1475,7 @@ fac(5)|};
         let right = bin_op(Int(Plus), int(3), int(4));
         let expression =
           filter(
-            ~pat=filter_selector(Exp),
+            ~pat=wildcard(AnyExp),
             ~act=(Eval, One),
             bin_op(Int(Plus), left, right),
           );

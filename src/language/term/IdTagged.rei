@@ -329,8 +329,7 @@ module FreshGrammar: {
       Grammar.exp_t(IdTag.t);
     let filter_action:
       (~ann: IdTag.t=?, FilterAction.t) => Grammar.exp_t(IdTag.t);
-    let filter_selector:
-      (~ann: IdTag.t=?, FilterSelector.t) => Grammar.exp_t(IdTag.t);
+    let wildcard: (~ann: IdTag.t=?, Wildcard.t) => Grammar.exp_t(IdTag.t);
     let filter_unresolved:
       (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);

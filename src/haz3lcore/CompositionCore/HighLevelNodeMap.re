@@ -65,7 +65,7 @@ module Utils = {
     | Var(_)
     | Module(_)
     | FilterAction(_)
-    | FilterSelector(_) => []
+    | Wildcard(_) => []
     | ModuleExp(_, def, body) => [def, body]
     | DrvQuote(_) => []
     };

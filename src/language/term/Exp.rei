@@ -36,6 +36,7 @@ type cls =
   | Test
   | HintedTest
   | Filter
+  | Wildcard
   | Closure
   | Parens
   | Projector

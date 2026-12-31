@@ -23,7 +23,7 @@ let rec fold_cell = (~modules, ~f, ~last, e1: Exp.t) => {
   | Atom(_)
   | DrvQuote(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | ListLit(_)
   | TupleExtension(_)
   | Constructor(_)

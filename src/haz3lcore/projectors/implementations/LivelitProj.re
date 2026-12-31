@@ -30,7 +30,7 @@ module Shape = {
     | Projector(_)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

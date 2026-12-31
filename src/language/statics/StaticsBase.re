@@ -2169,7 +2169,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | TupleExtension(_)
     | Asc(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | Module(_)
     | ModuleExp(_) => d
     };

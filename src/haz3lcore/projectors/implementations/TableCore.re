@@ -271,7 +271,7 @@ let normalize_row = (e: Exp.t): Exp.t => {
     | Match(_)
     | TupleExtension(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | Module(_)
     | ModuleExp(_) => e
     };

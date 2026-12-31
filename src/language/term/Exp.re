@@ -36,6 +36,7 @@ type cls =
   | Test
   | HintedTest
   | Filter
+  | Wildcard
   | Closure
   | Parens
   | Projector
@@ -171,7 +172,7 @@ let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   | TupleExtension(_)
   | Asc(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => (e, (replacement => replacement))
   };
@@ -236,7 +237,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Module(_) => Module
   | ModuleExp(_) => ModuleExp
   | FilterAction(_) => Filter
-  | FilterSelector(_) => Filter;
+  | Wildcard(_) => Wildcard;
 
 let show_cls: cls => string =
   fun
@@ -279,6 +280,7 @@ let show_cls: cls => string =
   | Test => "Test"
   | HintedTest => "Hinted Test"
   | Filter => "Filter"
+  | Wildcard => "Expression wildcard"
   | Closure => "Closure"
   | Parens => "Parenthesized expression"
   | Cons => "Cons"
@@ -303,7 +305,7 @@ let info_ids = (e: t): list(Id.t) =>
   | DeferredAp(_, entries) => IdTagged.ids(e) @ TupleEntry.eq_ids(entries)
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -392,7 +394,7 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | BinOp(_)
   | Match(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | LivelitName(_)
   | Constructor(_)
   | Module(_)
@@ -448,7 +450,7 @@ let rec is_fun = (e: t) => {
   | Module(_)
   | ModuleExp(_)
   | FilterAction(_)
-  | FilterSelector(_) => false
+  | Wildcard(_) => false
   };
 };
 
@@ -479,7 +481,7 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | BuiltinFun(_)
   | Var(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Let(_)
   | Theorem(_)
   | Forall(_)
@@ -557,7 +559,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Module(_)
     | ModuleExp(_)
     | FilterAction(_)
-    | FilterSelector(_) => false
+    | Wildcard(_) => false
     }
   );
 
@@ -606,7 +608,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | TupleExtension(_)
   | Asc(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -702,7 +704,7 @@ let rec get_num_of_functions = (e: t) =>
     | ModuleExp(_)
     | DrvQuote(_)
     | FilterAction(_)
-    | FilterSelector(_) => None
+    | Wildcard(_) => None
     };
   };
 
@@ -834,7 +836,7 @@ let rec value_path = (e: t): list(t) => [
      | TypFun(_)
      | Invalid(_)
      | FilterAction(_)
-     | FilterSelector(_)
+     | Wildcard(_)
      | EmptyHole
      | MultiHole(_)
      | DynamicErrorHole(_)
@@ -934,7 +936,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Match(_)
   | TupleExtension(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => e
   };
@@ -1022,7 +1024,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Parens(_)
   | Projector(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => None
   };
@@ -1156,7 +1158,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     | Closure(_)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1259,7 +1261,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)

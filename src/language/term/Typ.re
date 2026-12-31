@@ -2032,7 +2032,7 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   | LivelitName(_)
   | Constructor(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => false
   };

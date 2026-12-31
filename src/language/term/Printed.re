@@ -207,7 +207,7 @@ let form = (any: Any.t): Any.t => {
       };
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | Undefined
     | DrvQuote(_)
     | Tuple(_)

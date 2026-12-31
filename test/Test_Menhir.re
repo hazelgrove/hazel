@@ -1516,24 +1516,20 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "debug stop(3) in 3",
         ),
         full_parser_test(
-          "Filter selector exp in pattern",
+          "Wildcard exp in pattern",
           filter_unresolved(
-            ap(Forward, filter_action((Eval, All)), filter_selector(Exp)),
+            ap(Forward, filter_action((Eval, All)), wildcard(AnyExp)),
             bin_op(Int(Plus), int(1), int(2)),
           ),
           "debug eval($e) in 1 + 2",
         ),
         full_parser_test(
-          "Filter selector val pattern",
+          "Wildcard val pattern",
           filter_unresolved(
             ap(
               Forward,
               filter_action((Step, One)),
-              bin_op(
-                Int(Plus),
-                filter_selector(Val),
-                filter_selector(Val),
-              ),
+              bin_op(Int(Plus), wildcard(AnyValue), wildcard(AnyValue)),
             ),
             bin_op(
               Int(Plus),
@@ -3692,11 +3688,11 @@ let shrink_and_convert_group = {
           ~f=
             act => {
               let resolved =
-                Fresh.Exp.(filter(~pat=filter_selector(Exp), ~act, int(1)))
+                Fresh.Exp.(filter(~pat=wildcard(AnyExp), ~act, int(1)))
                 |> Grammar.map_exp_annotation(_ => false);
               let expected =
                 AST.Filter(
-                  ApExp(FilterAction(act), FilterSelector(Exp)),
+                  ApExp(FilterAction(act), Wildcard(AnyExp)),
                   Atom(Int(Bigint.of_int(1))),
                 );
               Alcotest.(check(bool))(

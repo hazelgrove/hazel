@@ -538,7 +538,7 @@ let rec sides = (piece: Any.t): sides => {
     | Invalid(_)
     | DrvQuote(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | Deferral(_)
     | BuiltinFun(_)
@@ -1135,7 +1135,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* Nor do these start with anything a type could go on with. */
     | Atom(Bool(_))
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | Undefined
     | LivelitName(_)
     | DrvQuote(_)
@@ -1340,7 +1340,7 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | Invalid(_)
   | DrvQuote(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | Deferral(_)
   | BuiltinFun(_)
@@ -1441,7 +1441,7 @@ let rec parenthesize =
   | Atom(_)
   | DrvQuote(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | LivelitName(_)
   //| Constructor(_) // Not indivisible because of the type annotation!
@@ -4183,12 +4183,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
         FilterAction.string_of_t(act),
       ),
     )
-  | FilterSelector(sel) =>
-    let token =
-      switch (sel) {
-      | Exp => "$e"
-      | Val => "$v"
-      };
+  | Wildcard(sel) =>
+    let token = Wildcard.token(sel);
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, token));
   // TODO: Make sure types are correct
   | Constructor(c, _t) =>
@@ -7154,7 +7150,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Filter(Filter(_), _)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | Deferral(_)

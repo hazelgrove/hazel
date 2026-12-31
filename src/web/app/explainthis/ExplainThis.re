@@ -995,8 +995,7 @@ let decide =
         };
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | FilterAction(act) => get_message(FilterExp.filter_action_exps(act))
-      | FilterSelector(sel) =>
-        get_message(FilterExp.filter_selector_exps(sel))
+      | Wildcard(sel) => get_message(FilterExp.wildcard_exps(sel))
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))

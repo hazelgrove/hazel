@@ -3133,14 +3133,14 @@ in f(42)|},
     roundtrip_test({|Filter: stop spaced|}, {|debug stop(1)  in  2|}),
     roundtrip_test({|Filter: step|}, {|debug step(1) in 2|}),
     roundtrip_test({|Filter: step spaced|}, {|debug step(1)  in  2|}),
-    /* Filter selector ($e, $v) within filter expressions */
-    roundtrip_test({|FilterSelector: $e in eval|}, {|debug eval($e) in x|}),
+    /* Wildcard ($e, $v) within filter expressions */
+    roundtrip_test({|Wildcard: $e in eval|}, {|debug eval($e) in x|}),
     roundtrip_test(
-      {|FilterSelector: $e preserves spacing|},
+      {|Wildcard: $e preserves spacing|},
       {|debug eval( $e ) in x|},
     ),
-    roundtrip_test({|FilterSelector: $v in hide|}, {|debug hide($v) in 2|}),
-    roundtrip_test({|FilterSelector: in step|}, {|debug step($v) in 2|}),
+    roundtrip_test({|Wildcard: $v in hide|}, {|debug hide($v) in 2|}),
+    roundtrip_test({|Wildcard: in step|}, {|debug step($v) in 2|}),
     /* Drv (of_* end) forms: drv builders/printers thread secondary; without
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),

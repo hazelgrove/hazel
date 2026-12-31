@@ -314,7 +314,7 @@ module rec Exp: {
     | LivelitName(l) =>
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | FilterAction(a) => filter_action(a)
-    | FilterSelector(a) => filter_selector(a)
+    | Wildcard(a) => wildcard(a)
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     /* An application places its own (see ApExp) */
@@ -377,7 +377,7 @@ module rec Exp: {
         | DynamicErrorHole(_)
         | Tuple(_)
         | FilterAction(_)
-        | FilterSelector(_)
+        | Wildcard(_)
         | EmptyHole
         | Invalid(_)
         | MultiHole(_)
@@ -447,7 +447,7 @@ module rec Exp: {
         }
       | Tuple(_)
       | FilterAction(_)
-      | FilterSelector(_)
+      | Wildcard(_)
       | EmptyHole
       | Invalid(_)
       | MultiHole(_)
@@ -588,7 +588,7 @@ module rec Exp: {
     | Atom(_)
     | Var(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | LivelitName(_)
     | Constructor(_)
     | ListExp(_)
@@ -675,7 +675,7 @@ module rec Exp: {
         IndicatedG.Label.multi_hole([Exp(of_menhir_ast(exp))])
       };
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | ParenExp(_)
     | Constructor(_, Some(_))
     | ListExp(_)
@@ -719,7 +719,7 @@ module rec Exp: {
     | Invalid(s) => InvalidExp(s)
     | Atom(c) => Atom(c)
     | FilterAction(a) => FilterAction(a)
-    | FilterSelector(a) => FilterSelector(a)
+    | Wildcard(a) => Wildcard(a)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
     | Deferral(InAp | InApNth(_)) => Deferral

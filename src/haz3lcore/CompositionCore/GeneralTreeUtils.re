@@ -42,7 +42,7 @@ let subtree_of =
         )
       | Invalid(_)
       | FilterAction(_)
-      | FilterSelector(_)
+      | Wildcard(_)
       | EmptyHole
       | MultiHole(_)
       | DynamicErrorHole(_)

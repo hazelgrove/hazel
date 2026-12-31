@@ -80,7 +80,7 @@ type t =
   | SigDuplicateMember(Sig.member)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  | FilterSelectorOutsideFilter
+  | WildcardOutsidePattern
   | InvalidFilter
   | IsLivelitName({
       name: string,

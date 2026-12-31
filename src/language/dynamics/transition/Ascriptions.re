@@ -307,7 +307,7 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | Asc(_) => is_function(d) ? Some([]) : None
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -352,7 +352,7 @@ and is_function = (d: DHExp.t): bool =>
   /* None of these is called as it is. */
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1697,7 +1697,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (MultiHole(_), _)
     | (Var(_), _)
     | (FilterAction(_), _)
-    | (FilterSelector(_), _)
+    | (Wildcard(_), _)
     | (Ap(_), _)
     | (DeferredAp(_), _)
     | (Deferral(_), _)

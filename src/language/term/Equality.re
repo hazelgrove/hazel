@@ -141,7 +141,7 @@ type settings = {
      wrapper: `with_annotations` serves the others, by copying both terms. */
   compare_annotations: bool,
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
-  is_filter_selector_value: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
+  use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
   free_var_handler: option((Alphas.t(string), string, Exp.t) => bool), // Note[Matt]: to be used in MatchExp
   /* The following two options shouldn't really be `settings' but they're
@@ -224,7 +224,7 @@ let equality_with =
         ignore_filters,
         compare_annotations,
         ignore_unknown_provenance,
-        is_filter_selector_value,
+        use_expr_wildcards,
         ignore_fixpoints,
         free_var_handler,
         env1,
@@ -327,11 +327,10 @@ let equality_with =
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
 
     // Expression Wildcards:
-    | (FilterSelector(Val), _) when Option.is_some(is_filter_selector_value) =>
-      let check_value = Option.value_exn(is_filter_selector_value);
+    | (Wildcard(AnyValue), _) when Option.is_some(use_expr_wildcards) =>
+      let check_value = Option.value_exn(use_expr_wildcards);
       check_value(Option.value(env2, ~default=Environment.empty), e2);
-    | (FilterSelector(Exp), _) when Option.is_some(is_filter_selector_value) =>
-      true
+    | (Wildcard(AnyExp), _) when Option.is_some(use_expr_wildcards) => true
 
     /* These variable cases are quite complicated because they account for a lot of concerns.
         * 1. Alpha equivalence :  if either of the variables are bound, we need to check if they are alpha equivalent.
@@ -654,9 +653,8 @@ let equality_with =
     | (FilterAction(act1), FilterAction(act2)) =>
       FilterAction.equal(act1, act2)
     | (FilterAction(_), _) => false
-    | (FilterSelector(sel1), FilterSelector(sel2)) =>
-      FilterSelector.equal(sel1, sel2)
-    | (FilterSelector(_), _) => false
+    | (Wildcard(sel1), Wildcard(sel2)) => Wildcard.equal(sel1, sel2)
+    | (Wildcard(_), _) => false
     };
   }
   /* A type definition `type T(a, b) = t`: [T] scopes over [t] and over what
@@ -1737,7 +1735,7 @@ let syntactic_settings = {
   ignore_filters: false,
   compare_annotations: false,
   ignore_unknown_provenance: false,
-  is_filter_selector_value: None,
+  use_expr_wildcards: None,
   ignore_fixpoints: false,
   free_var_handler: None,
   env1: None,
@@ -1764,7 +1762,7 @@ let semantic_settings = {
   ignore_filters: true,
   compare_annotations: false,
   ignore_unknown_provenance: true,
-  is_filter_selector_value: None,
+  use_expr_wildcards: None,
   ignore_fixpoints: false,
   free_var_handler: None,
   env1: None,

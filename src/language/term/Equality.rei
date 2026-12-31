@@ -47,7 +47,7 @@ type settings = {
   ignore_filters: bool,
   compare_annotations: bool,
   ignore_unknown_provenance: bool,
-  is_filter_selector_value: option((Environment.t(Exp.t), Exp.t) => bool),
+  use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool),
   ignore_fixpoints: bool,
   free_var_handler: option((Alphas.t(string), string, Exp.t) => bool),
   env1: option(Environment.t(Exp.t)),

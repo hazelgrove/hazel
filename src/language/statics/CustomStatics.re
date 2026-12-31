@@ -122,7 +122,7 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Deferral(_)
   | DeferredAp(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Undefined
   | Var(_)
   | Let(_)

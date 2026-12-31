@@ -32,7 +32,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -78,7 +78,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
     }
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -239,7 +239,7 @@ let rec fun_of = (e: Exp.t): option((Pat.t, Exp.t)) =>
   | Projector(_, e) => fun_of(e)
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -296,7 +296,7 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | Asc(_, t) => [t]
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -603,7 +603,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | LivelitName(_)
     | Var(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | Theorem(_)
     | Forall(_)
     | FixF(_)
@@ -747,7 +747,7 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   | Var(_)
   | BuiltinFun(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | LivelitName(_)
   | Dot(_)
   | TypAp(_)
@@ -912,7 +912,7 @@ let example_instantiation =
     | Dot(_)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1293,7 +1293,7 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)
@@ -1352,7 +1352,7 @@ let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
     };
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)

@@ -62,7 +62,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Atom(a) => atom(acc, a)
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | Deferral(_)
   | Undefined

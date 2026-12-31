@@ -134,10 +134,9 @@ let rec match_exp =
       when FilterAction.equal(act1, act2) =>
     Some(ctx)
   | (FilterAction(_), _) => None
-  | (FilterSelector(sel1), FilterSelector(sel2))
-      when FilterSelector.equal(sel1, sel2) =>
+  | (Wildcard(sel1), Wildcard(sel2)) when Wildcard.equal(sel1, sel2) =>
     Some(ctx)
-  | (FilterSelector(_), _) => None
+  | (Wildcard(_), _) => None
   | (ListLit((xs, _)), ListLit((ys, _)))
       when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
@@ -432,3 +431,19 @@ let match_exp =
   let exp = Substitution.in_exp(exp_env, exp);
   match_exp(~info_map, alphas, exp_r_ctx, exp_r, exp);
 };
+
+/* A selector in a proof goal has no metavariable assignments. Only
+   selectors opt into wildcards, never the two sides of a proof rule. */
+let matches_pattern = (~env=Environment.empty, pat, exp) =>
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_ascriptions: true,
+    ignore_function_types: true,
+    ignore_constructor_types: true,
+    use_expr_wildcards:
+      Some((_, e) => FilterMatcher.is_filter_value(env, e)),
+  }).
+    exp(
+    pat,
+    exp,
+  );

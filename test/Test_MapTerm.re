@@ -375,7 +375,13 @@ module Coverage = {
     | Exp(LivelitAp) => ["Exp.Ap"]
     /* The same dot, classified by its receiver and its member. */
     | Exp(TupleProjection | ModuleProjection | ModuleMember) => ["Exp.Dot"]
-    | Exp(Filter) => ["Exp.Filter", "Filter.Filter", "Filter.Residue"]
+    | Exp(Filter) => [
+        "Exp.Filter",
+        "Exp.FilterAction",
+        "Filter.Filter",
+        "Filter.Unresolved",
+        "Filter.Residue",
+      ]
     | Exp(c) => ["Exp." ++ name(Exp.sexp_of_cls(c))]
     | Pat(ApCons) => ["Pat.Ap"]
     | Pat(ApFunc) => ["Pat.Ap", "Pat.TypeParams"]

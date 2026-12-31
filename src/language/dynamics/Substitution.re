@@ -280,7 +280,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | HintedTest(_)
         | Filter(_)
         | FilterAction(_)
-        | FilterSelector(_)
+        | Wildcard(_)
         | Parens(_)
         | Projector(_)
         | Cons(_)

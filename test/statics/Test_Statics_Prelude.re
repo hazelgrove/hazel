@@ -140,7 +140,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (FilterSelectorOutsideFilter, FilterSelectorOutsideFilter) => true
+  | (WildcardOutsidePattern, WildcardOutsidePattern) => true
   | (InvalidFilter, InvalidFilter) => true
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
@@ -253,7 +253,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ExpectedSignatureName |
       ExpectedTheoremName |
       ExpectedStringLiteral |
-      FilterSelectorOutsideFilter |
+      WildcardOutsidePattern |
       InvalidFilter |
       IsMulti |
       DuplicateLabel(_) |

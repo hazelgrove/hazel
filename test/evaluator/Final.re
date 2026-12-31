@@ -559,7 +559,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   /* A livelit name has no value until it has a model and expands.
      An unexpanded name cannot supply e.g. a String to a cast. */
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | LivelitName(_)
   | EmptyHole
   | MultiHole(_)

@@ -33,7 +33,7 @@ let shape_of = (exp: Exp.t): shape =>
   | TypFun(_) => Function
   | Invalid(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | EmptyHole
   | MultiHole(_)
   | DynamicErrorHole(_)

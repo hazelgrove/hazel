@@ -163,7 +163,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | Undefined
   | BuiltinFun(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Var(_) => l
   };
 };
@@ -195,7 +195,7 @@ let rec occurs = (~applied, name: string, uexp: Exp.t): bool => {
   | Var(x) => !applied && String.equal(x, name)
   | EmptyHole
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Invalid(_)
   | MultiHole(_)
   | Atom(_)
@@ -292,7 +292,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | DynamicErrorHole(_)
   | Atom(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | LabelLit(_)
   | DrvQuote(_)
   | Constructor(_)

@@ -438,7 +438,7 @@ module Transition = (EV: EV_MODE) => {
     | BuiltinFun(_)
     | Invalid(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | EmptyHole
     | MultiHole(_)
     | DynamicErrorHole(_)
@@ -1225,7 +1225,7 @@ module Transition = (EV: EV_MODE) => {
       Constructor;
     | Atom(_)
     | FilterAction(_)
-    | FilterSelector(_)
+    | Wildcard(_)
     | LivelitName(_)
     | LabelLit(_)
     | BuiltinFun(_) =>

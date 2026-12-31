@@ -559,7 +559,7 @@ and exp =
   | Var([@gen Var.gen] string)
   /* Drawn only in the condition of a filter, below. */
   | [@weight 0] FilterAction([@gen not_generated] Language.FilterAction.t)
-  | [@weight 0] FilterSelector([@gen not_generated] Language.FilterSelector.t)
+  | [@weight 0] Wildcard([@gen not_generated] Language.Wildcard.t)
   | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
   /* No type, as for `ConstructorPat`. A variable of the same name, such as a
      module, is found only this way. */
@@ -634,8 +634,8 @@ and exp =
                   (
                     1,
                     map(
-                      sel => FilterSelector(sel),
-                      oneof_list(Language.FilterSelector.all),
+                      sel => Wildcard(sel),
+                      oneof_list(Language.Wildcard.all),
                     ),
                   ),
                   (2, gen_exp_sized(n / 2)),
@@ -1293,8 +1293,8 @@ let rec gen_exp_sized =
                         (
                           1,
                           oneof_list([
-                            FilterSelector(Language.FilterSelector.Exp),
-                            FilterSelector(Language.FilterSelector.Val),
+                            Wildcard(Language.Wildcard.AnyExp),
+                            Wildcard(Language.Wildcard.AnyValue),
                           ]),
                         ),
                         (2, self((n - 1) / 2)),
@@ -1820,7 +1820,7 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             }
           )
         | FilterAction(_) => Iter.empty
-        | FilterSelector(_) => Iter.empty
+        | Wildcard(_) => Iter.empty
         | Var(x) =>
           return(TupleExp([]))
           <+> (shrink_ident(x) >|= ((x: string) => Var(x)))

@@ -214,7 +214,7 @@ let rec exp_end = function
   | ListConcat (_, e) | PipelineExp (_, e) | TupleExtension (_, e) | Seq (_, e)
   | Dot (_, e) | If (_, _, e) | Fun (_, e, _) | ForallExp (_, e) | FixF (_, e)
   | TypFun (_, e) | TupLabel (_, e) -> exp_end e
-  | ParenExp _ | Atom _ | Var _ | FilterAction _ | FilterSelector _ | LivelitName _ | Constructor (_, _)
+  | ParenExp _ | Atom _ | Var _ | FilterAction _ | Wildcard _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | CaseExp (_, _) | Label _
   | ExplicitNonlabel | ApExp (_, _) | EmptyHole | BuiltinFun _ | Undefined
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
@@ -254,7 +254,7 @@ let entries es =
 let mod_exp e =
   match e with
   | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
-  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | FilterAction _ | FilterSelector _ | LivelitName _ | Constructor (_, _)
+  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | FilterAction _ | Wildcard _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
   | Theorem (_, _, _) | Fun (_, _, _) | ForallExp (_, _)
   | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
@@ -385,10 +385,6 @@ let mod_exp e =
 %token ELSE
 
 %token SEMI_COLON
-
-(* filter selector *)
-%token FILTER_SELECTOR_EXP
-%token FILTER_SELECTOR_VAL
 
 
 (* Precedences *)
@@ -914,7 +910,11 @@ exp:
     | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
-    | v = expIdent { Var v }
+    | v = expIdent {
+        match Language.Wildcard.of_token v with
+        | Some w -> Wildcard w
+        | None -> Var v
+      }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
@@ -953,8 +953,6 @@ exp:
     | TYP_FUN; t = polyTpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
     | QUESTION { EmptyHole }
     | DEBUG; cond = exp; IN; body = exp { Filter(cond, body) } %prec LET_EXP
-    | FILTER_SELECTOR_EXP { FilterSelector(Exp) }
-    | FILTER_SELECTOR_VAL { FilterSelector(Val) }
     | TEST; e = exp; END { Test(e) }
     (* HINT_TEST: see open_hints in the lexer. *)
     | HINT; hint = exp; HINT_TEST; e = exp; END { HintedTest(e, hint) }

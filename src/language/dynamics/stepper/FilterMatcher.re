@@ -45,7 +45,7 @@ let rec is_constructor_head = (exp: Exp.t): bool =>
   | Match(_)
   | TupleExtension(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | Module(_)
   | ModuleExp(_) => false
   };
@@ -63,7 +63,7 @@ let rec is_filter_value = (env: Environment.t(Exp.t), exp: Exp.t): bool =>
   | Fun(_)
   | TypFun(_)
   | FilterAction(_)
-  | FilterSelector(_)
+  | Wildcard(_)
   | LivelitName(_)
   | LabelLit(_)
   | Constructor(_)
@@ -134,7 +134,7 @@ let matches_exp = (~denv, d, ~fenv, f) => {
       ...semantic_settings,
       ignore_fixpoints: true,
       ignore_ascriptions: true,
-      is_filter_selector_value: Some(is_filter_value),
+      use_expr_wildcards: Some(is_filter_value),
       env1: Some(fenv),
       env2: Some(denv),
     })
