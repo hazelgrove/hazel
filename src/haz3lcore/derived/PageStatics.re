@@ -1,9 +1,6 @@
 open Language;
 
-type answer('a) =
-  | NotAsked
-  | Pending(int)
-  | Current(int, 'a);
+include PageAnswer;
 
 /* A waiting reader holds neither the previous map nor its catch-up closure. */
 type checked = {

@@ -139,11 +139,12 @@ let mk_info =
           try(Some(Segment.root_id(Segment.skel(seg), seg))) {
           | _ => None
           };
-        Option.bind(inner_id, ~f=id =>
-          PageStatics.optional(PageStatics.projection(statics, id))
-        );
+        switch (inner_id) {
+        | Some(id) => PageStatics.projection(statics, id)
+        | None => NotAsked
+        };
       } else {
-        None;
+        NotAsked;
       };
     },
     utility:

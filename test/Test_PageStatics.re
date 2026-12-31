@@ -493,6 +493,63 @@ let independent = () => {
   );
 };
 
+/* While the table waits, show the written rows without an error banner. */
+let waiting_view = (projected: Code.Model.t, waiting: Code.Model.t) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let info = (page: Code.Model.t) => {
+    let p = Id.Map.data(page.editor.syntax.projectors) |> List.hd_exn;
+    ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=false,
+      p,
+      ~sample_focus=Sample.Focus.init,
+      ~statics=Q.of_cache(page.statics),
+      ~dynamics=Dynamics.Map.empty,
+    );
+  };
+  let exp =
+    Option.value_exn(
+      current(projected.statics.revision, info(projected).elaborated),
+    );
+  let view_seg: ProjectorBase.View.seg =
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        seg,
+      ) =>
+    Virtual_dom.Vdom.Node.text(Printer.of_segment(seg));
+  let view = Test_TableCore.view(~view_seg, exp, info(waiting));
+  let node = H.unsafe_convert_exn(view.inline);
+  Alcotest.(check(bool, "waiting view", false, view.error));
+  Alcotest.(
+    check(string, "only written rows", "[(1,2)]", H.inner_text(node))
+  );
+};
+
+/* A table can get its column names only from the surrounding type. */
+let waiting_table = () => {
+  let projected =
+    load("let t : [(x=Int,y=Int)] = [(1,2)]¦ in t")
+    |> key(Perform(Project(SetIndicated(Specific(Table)))))
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let clear = (stage, page: Code.Model.t) => {
+    let syntax = page.editor.syntax;
+    Alcotest.(check(int, "one table", 1, Id.Map.length(syntax.projectors)));
+    Alcotest.(check(int, stage, 0, Id.Map.length(syntax.projector_errors)));
+  };
+  clear("checked", projected);
+  let waiting = projected |> key(Perform(Move(End))) |> type_later(" ");
+  require("table pending", CachedStatics.outdated(waiting.statics));
+  clear("waiting", waiting);
+  waiting_view(projected, waiting);
+  clear(
+    "refreshed",
+    calculate(~is_edited=false, ~statics_mode=Force, waiting),
+  );
+};
+
 /* A timer may fill the offer for the last edit, never one dismissed by a move. */
 let late_offer = () => {
   let waiting = load("let m = (length=1,x=2) in m.l¦") |> type_later("e");
@@ -581,6 +638,7 @@ let tests = (
       missed_timer,
     ),
     Alcotest.test_case("Independent check", `Quick, independent),
+    Alcotest.test_case("Table awaiting column names", `Quick, waiting_table),
     ...histories,
   ],
 );

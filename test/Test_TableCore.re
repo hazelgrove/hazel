@@ -92,6 +92,26 @@ let assert_numeric_columns =
   | None => Alcotest.fail(msg ++ ": parse_table returned None")
   };
 
+let view = (~view_seg=ProjectorStubs.view_seg, exp, info) =>
+  TableProj.M.view({
+    model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
+    info,
+    local: _ => Ui_effect.Ignore,
+    parent: _ => Ui_effect.Ignore,
+    view_typ: ProjectorStubs.view_typ,
+    view_seg,
+    status: {
+      kind: Table,
+      sort: Exp,
+      editor_active: true,
+      indication: None,
+      selected: false,
+      error: false,
+      warning: false,
+    },
+    core_settings: Language.CoreSettings.on,
+  });
+
 let tests = (
   "TableCore.parse_table",
   [
@@ -347,30 +367,10 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
-          elaborated: Some(exp),
+          elaborated: Current(0, Some(exp)),
           utility: ProjectorInfo.utility_shown,
         };
-        let table =
-          TableProj.M.view({
-            model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
-            info,
-            local: _ => Ui_effect.Ignore,
-            parent: _ => Ui_effect.Ignore,
-            view_typ: ProjectorStubs.view_typ,
-            view_seg: ProjectorStubs.view_seg,
-            status: {
-              kind: Table,
-              sort: Exp,
-              editor_active: true,
-              indication: None,
-              selected: false,
-              error: false,
-              warning: false,
-            },
-            core_settings: Language.CoreSettings.on,
-          }).
-            inline
-          |> H.unsafe_convert_exn;
+        let table = view(exp, info).inline |> H.unsafe_convert_exn;
         let numeric = tag =>
           H.select(table, ~selector="tr " ++ tag)
           |> List.map(~f=H.has_class(~cls="numeric"));
@@ -396,7 +396,7 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
-          elaborated: Some(exp),
+          elaborated: Current(0, Some(exp)),
           utility: ProjectorInfo.utility_shown,
         };
         let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;

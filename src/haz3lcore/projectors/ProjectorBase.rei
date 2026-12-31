@@ -39,7 +39,7 @@ type info = {
   syntax: Base.segment,
   statics: option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
-  elaborated: option(Language.Exp.t),
+  elaborated: PageAnswer.answer(option(Language.Exp.t)),
   utility,
 };
 type error = {message: string};

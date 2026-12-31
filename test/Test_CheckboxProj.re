@@ -17,7 +17,7 @@ let info = (b: bool): ProjectorBase.info => {
   syntax: ProjectorInfo.utility_shown.exp_to_seg(~inline=true, literal(b)),
   statics: None,
   dynamics: None,
-  elaborated: None,
+  elaborated: NotAsked,
   utility: ProjectorInfo.utility_shown,
 };
 

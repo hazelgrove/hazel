@@ -99,8 +99,9 @@ type info = {
   dynamics: option(Language.Dynamics.Info.t),
   /* The elaborated sub-expression at this projector's ID.
    * Available when statics/elaboration is enabled. The elaborated
-   * form has labels inserted/rearranged by the elaborator. */
-  elaborated: option(Language.Exp.t),
+   * form has labels inserted/rearranged by the elaborator.
+   * Pending means the written syntax alone cannot yet establish an error. */
+  elaborated: PageAnswer.answer(option(Language.Exp.t)),
   /* Syntax utility functions/values for projector use,
    * provided here to resolve cyclic dependency issues */
   utility,

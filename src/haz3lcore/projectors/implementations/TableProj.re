@@ -17,12 +17,27 @@ let table_of =
   | _ => None
   };
 
-let get =
-    (info: info): option((list(LabeledTuple.label), list(list(Exp.t)))) =>
-  switch (info.elaborated) {
-  | Some(elab_exp) => table_of(Exp(elab_exp))
-  | None => Option.bind(info.syntax |> info.utility.seg_to_term, ~f=table_of)
+type display =
+  | Ready((list(LabeledTuple.label), list(list(Exp.t))))
+  | Written({error: bool});
+
+/* Written headers can be drawn immediately. A missing header may still
+   come from the surrounding type, so wait before reporting an error. */
+let get = (info: info) => {
+  let rows =
+    switch (info.elaborated) {
+    | Current(_, Some(exp)) => table_of(Exp(exp))
+    | Current(_, None)
+    | NotAsked
+    | Pending(_) =>
+      Option.bind(info.utility.seg_to_term(info.syntax), ~f=table_of)
+    };
+  switch (rows, info.elaborated) {
+  | (Some(data), _) => Ready(data)
+  | (None, Pending(_)) => Written({ error: false })
+  | (None, _) => Written({ error: true })
   };
+};
 
 let table =
     (
@@ -63,19 +78,20 @@ module M: Projector = {
   let elaborate_syntax = true;
   let placeholder = (_, info) =>
     switch (get(info)) {
-    | None =>
+    | Written({ error }) =>
       let s = info.utility.seg_to_string(info.syntax);
       let lines = String.split(s, ~on='\n');
       let n_lines = List.length(lines);
       let max_width = Unicode.Width.max_columns(lines);
-      /* +1 vertical line reserved for the inline error banner
-       * rendered above the raw syntax in the error view. */
+      /* Block counts extra lines. Only a checked error needs a banner. */
       ProjectorCore.Shape.{
-        vertical: Block(n_lines),
+        vertical: Block(error ? n_lines : n_lines - 1),
         horizontal:
-          max(max_width, Unicode.Width.columns_of_string(error_message)),
+          error
+            ? max(max_width, Unicode.Width.columns_of_string(error_message))
+            : max_width,
       };
-    | Some((header, rows)) =>
+    | Ready((header, rows)) =>
       /* Outer space reserved for the table frame itself (border + the
        * .table-inner wrapper's 5px horizontal padding, approximated). */
       let outer_padding_chars = 4;
@@ -112,29 +128,36 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, info) =>
     switch (get(info)) {
-    | Some(_) => None
-    | None => Some(ProjectorBase.{ message: error_message })
+    | Ready(_)
+    | Written({ error: false }) => None
+    | Written({ error: true }) =>
+      Some(ProjectorBase.{ message: error_message })
     };
 
   let view =
       ({ info, parent, view_seg, _ }: View.args(model, action)): View.t =>
     switch (get(info)) {
-    | None =>
+    | Written({ error }) =>
       let seg = Segment.unparenthesize(info.syntax);
       let sort = Segment.sort_of(Segment.skel(seg), seg);
-      let banner =
-        Node.div(
-          ~attrs=[Attr.classes(["table-error-banner"])],
-          [Node.text(error_message)],
+      let syntax = view_seg(sort, seg);
+      if (error) {
+        let banner =
+          Node.div(
+            ~attrs=[Attr.classes(["table-error-banner"])],
+            [Node.text(error_message)],
+          );
+        View.mk(
+          ~error=true,
+          Node.div(
+            ~attrs=[Attr.classes(["table-inner"])],
+            [banner, syntax],
+          ),
         );
-      View.mk(
-        ~error=true,
-        Node.div(
-          ~attrs=[Attr.classes(["table-inner"])],
-          [banner, view_seg(sort, seg)],
-        ),
-      );
-    | Some(data) =>
+      } else {
+        View.mk(syntax);
+      };
+    | Ready(data) =>
       View.mk(
         Node.div(
           ~attrs=[Attr.classes(["table-inner"])],

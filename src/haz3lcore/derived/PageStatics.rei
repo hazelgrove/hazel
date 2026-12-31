@@ -7,10 +7,9 @@ let local: (~elaborated: Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 /* A deferred check, distinct from a completed check with no entries. */
 let pending: t => bool;
-type answer('a) =
-  | NotAsked
-  | Pending(int)
-  | Current(int, 'a);
+include (module type of {
+  include PageAnswer;
+});
 /* Omit the detail or decline the action while waiting. */
 let optional: answer(option('a)) => option('a);
 /* Local details including context and user syntax. Parent skips hidden ancestors. */
