@@ -304,6 +304,7 @@ let completion_target = (~was, ~before, z, delimiter: Tile.t) => {
     | Some((_, Grout({ shape: Convex, id, _ })))
         when snd(Tile.nibs(t)).shape != Convex =>
       Some((Left, id))
+    /* With no following operand to fill, the jump depends only on the completed tile, regardless of what follows it. */
     | _
         when
           Tile.is_complete(t) && Tile.r_shard(t) > Tile.r_shard(delimiter) =>
