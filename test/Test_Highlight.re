@@ -34,9 +34,56 @@ let parse = (s: string): Segment.t =>
   | None => fail("Failed to parse: " ++ s)
   };
 
+/* A visible expression loses its highlight when its measurements go away. */
+let unmeasured_draws_nothing = exp => {
+  let seg = parse("1 + " ++ ReadBack.defensive_print(exp));
+  let draw = measured =>
+    Web.Highlight.rows_of_segment(
+      ~measured,
+      ~shape_map=ProjectorCore.Shape.Map.empty,
+      ~shape_init=Some(Convex),
+      seg,
+    );
+  let measured =
+    Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty);
+  (
+    !List.is_empty(draw(measured))
+    || QCheck.Test.fail_report("missing control highlight")
+  )
+  && (
+    List.is_empty(draw(Measured.empty))
+    || QCheck.Test.fail_report("unmeasured_draws_nothing")
+  );
+};
+
+let highlight_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=100,
+    "unmeasured expressions draw nothing",
+    QCheck_Util.arb_exp_full(~size=2, ~fuel=2, ()),
+    unmeasured_draws_nothing,
+  );
+
 let tests = (
   "Highlight",
   [
+    test_case("Unmeasured pieces draw no rows", `Quick, () =>
+      List.iter(["1", "^^fold(1)", " ", "1 +", "# a\nb #"], ~f=text =>
+        check(
+          int,
+          text,
+          0,
+          Web.Highlight.rows_of_segment(
+            ~measured=Measured.empty,
+            ~shape_map=ProjectorCore.Shape.Map.empty,
+            ~shape_init=Some(Convex),
+            parse(text),
+          )
+          |> List.length,
+        )
+      )
+    ),
     test_case("Indented rows start at their first token", `Quick, () =>
       check(
         list(string),
@@ -172,5 +219,43 @@ let tests = (
         rows(parse("\n  1 + 2")),
       )
     ),
-  ],
+    test_case(
+      "Inline projector uses its measured span",
+      `Quick,
+      () => {
+        let z =
+          switch (Parser.to_zipper(~root=Exp, "^^fold(1 + 2)")) {
+          | Some(z) => z
+          | None => fail("Failed to parse inline projector")
+          };
+        let syntax = CachedSyntax.init(z);
+        let row_spans =
+          Web.Highlight.rows_of_segment(
+            ~measured=syntax.measured,
+            ~shape_map=syntax.shape_map,
+            ~shape_init=Some(Convex),
+            syntax.segment,
+          )
+          |> List.map(~f=((m: Measured.measurement, _)) =>
+               (m.origin.row, m.origin.col, m.last.col)
+             );
+        let projector =
+          switch (syntax.segment) {
+          | [Projector(p)] => p
+          /* Fixture parses a single fold projector, so any other segment shape
+             or piece constructor (including any added later) must fail. */
+          | _ => fail("expected a single fold projector")
+          };
+        let m =
+          Measured.find_pr_opt(projector, syntax.measured) |> Option.value_exn;
+        check(
+          list(triple(int, int, int)),
+          "projector highlight matches measured span",
+          [(m.origin.row, m.origin.col, m.last.col)],
+          row_spans,
+        );
+      },
+    ),
+  ]
+  @ highlight_law,
 );
