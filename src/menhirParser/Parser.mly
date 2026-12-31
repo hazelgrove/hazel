@@ -43,24 +43,6 @@ let rec qualifier = function
   | IndicationPat p -> IndicationExp (qualifier p)
   | _ -> give_up ()
 
-(* A built-in type token can also spell a name. Keep the type node
-   everywhere except where the grammar asks for the spelling. *)
-let name_of_typ = function
-  | TypVar name -> Some name
-  | IntType -> Some (Language.BaseAtom.atom_token Int)
-  | SIntType -> Some (Language.BaseAtom.atom_token SInt)
-  | NatType -> Some (Language.BaseAtom.atom_token Nat)
-  | FloatType -> Some (Language.BaseAtom.atom_token Float)
-  | BoolType -> Some (Language.BaseAtom.atom_token Bool)
-  | StringType -> Some (Language.BaseAtom.atom_token String)
-  | VoidType -> Some Language.BaseAtom.void_token
-  | ParenTyp _ | SumTyp _ | UnknownType _ | TupleType _ | ArrayType _
-  | ArrowType _ | PathLiteral _ | PathInst _ | PathAsc _ | TypParamAp _
-  | TypTuple _ | BinHoleTyp _ | InvalidTyp _ | PolyType _ | TypAbsType _
-  | RecType _ | LabelType _ | ExplicitNonlabelType | TupLabelType _
-  | IndicationTyp _ | ModuleProjection _ | ProdProjection _ | ProdExtension _
-  | Sig _ -> None
-
 (* Match MakeTerm.parse_sum_term: a single name, alone or applied once. *)
 let sumterm_of_typ (t : typ) : sumterm =
   let entry head arg =
