@@ -923,6 +923,24 @@ let has_pair =
     | _ => false,
   );
 
+/* Whether a part of [exp], not one further in, is a cast. */
+let has_cast_part = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) =>
+    if (phys_equal(e, exp)) {
+      continue(e);
+    } else {
+      switch (e.term) {
+      | Asc(_) => found := true
+      /* Only a cast can be joined. */
+      | _ => ()
+      };
+      e;
+    };
+  ignore(Exp.map_term(~f_exp, exp): Exp.t);
+  found^;
+};
+
 /* One step into parts without cast chains leaves no pair that can join. */
 let joins_in_one_step = stepped =>
   !has_joinable_pair(stepped)
@@ -944,16 +962,20 @@ let skip = reason => {
   true;
 };
 
-let check_step = (~folded, ~chain, ~stuck, ~steps, elab: Exp.t) => {
+let check_step = (~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab: Exp.t) => {
   QuickAndSlow.(
     switch (elab.term) {
     /* A push joins one level. Inner levels keep their probe sites. */
     | Asc(inner, _) when has_pair(inner) => skip(chain)
-    | Asc(_) =>
+    | Asc(inner, _) =>
       switch (Ascriptions.transition(elab)) {
       | None => skip(stuck)
       | Some(stepped) =>
         reach(steps);
+        /* The other steps have nothing to join. */
+        if (has_cast_part(inner)) {
+          reach(onto_cast);
+        };
         joins_in_one_step(stepped);
       }
     /* Elaboration can absorb the cast, leaving no push to check. */
@@ -988,13 +1010,14 @@ let qcheck_pushed_casts_compose = {
   let chain = aim("parts already contain a cast chain");
   let stuck = aim("no ascription step");
   let steps = aim(~minimum=50, "steps checked");
+  let onto_cast = aim(~minimum=20, "steps where a part was a cast");
   let existing = aim("input already contains a joinable pair");
   let limit = aim("step limit reached");
   let results = aim(~minimum=100, "results checked");
   law(
     ~quick=40,
     ~count=500,
-    ~aims=[steps, folded, chain, stuck, results, existing, limit],
+    ~aims=[steps, onto_cast, folded, chain, stuck, results, existing, limit],
     "Pushing a cast leaves no new joinable pair",
     QCheck.pair(
       QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
@@ -1002,7 +1025,7 @@ let qcheck_pushed_casts_compose = {
     ),
     ((exp, ty)) => {
       let elab = elaborate(Exp.fresh(Asc(exp, ty)));
-      check_step(~folded, ~chain, ~stuck, ~steps, elab)
+      check_step(~folded, ~chain, ~stuck, ~steps, ~onto_cast, elab)
       && check_result(~existing, ~limit, ~results, elab);
     },
   );
