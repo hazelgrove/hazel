@@ -703,27 +703,29 @@ let is_alone = (place: Form.Expansion.place, t: Tile.t): bool => {
 /* Only settled code tells whether every delimiter belongs to a form
    and every pair of adjacent operands has an operator between them. */
 let is_program = (~root, seg) => {
-  let rec finished = (place, seg: Segment.t) =>
-    List.for_all(
-      seg,
-      ~f=
-        fun
-        | Piece.Tile(t) => {
-            incr(Segment.pieces_searched);
-            Tile.is_complete(t)
-            && !is_alone(place, t)
-            && List.for_alli(t.children, ~f=(i, child) =>
-                 finished(
-                   Segment.place_inside(~in_case=place.in_case, t, i),
-                   child,
-                 )
-               );
-          }
-        | Grout({ shape: Concave, _ }) => false
-        | Grout({ shape: Convex, _ })
-        | Secondary(_)
-        | Projector(_) => true,
+  let rec finished = (place, seg: Segment.t) => {
+    let pieces = lazy(Array.of_list(seg));
+    List.for_alli(seg, ~f=(i, p) =>
+      switch (p) {
+      | Piece.Tile(t) =>
+        incr(Segment.pieces_searched);
+        Tile.is_complete(t)
+        && !is_alone(place, t)
+        && List.for_alli(t.children, ~f=(i, child) =>
+             finished(
+               Segment.place_inside(~in_case=place.in_case, t, i),
+               child,
+             )
+           );
+      | Grout({ shape: Concave, _ }) =>
+        (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
+        && Segment.is_item_gap(Lazy.force(pieces), i)
+      | Grout({ shape: Convex, _ })
+      | Secondary(_)
+      | Projector(_) => true
+      }
     );
+  };
   finished(Form.Expansion.at_root(root), seg);
 };
 
@@ -1157,6 +1159,19 @@ let read_finished =
           );
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
+      /* A missing semicolon between lines ends a member just as a
+         written one does. Decide this before the next opener can take
+         the 'in' of a definition outside the module. */
+      let (place, member) =
+        Segment.after_item_gap(place, acc)
+          ? (
+            {
+              ...place,
+              local: place.parent,
+            },
+            None,
+          )
+          : (place, member);
       let taken =
         switch (waiting, member) {
         | (
