@@ -671,7 +671,10 @@ let frame = (~require_action=false, m) => {
         },
       switch (m.current.editors) {
       | Scratch(s) => s
-      | _ => fail("no scratchpad")
+      | Documentation(_)
+      | Exercises(_)
+      | Tutorial(_)
+      | Config(_) => fail("no scratchpad")
       },
     )
     |> Virtual_dom.Vdom.Node.div
