@@ -218,6 +218,8 @@ type hyp = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
+  /* A constructor offered by a module is declared inside a sum. */
+  constructor_site: option(Id.t),
   warnings: list(Warning.list_item),
   user_term: Label.t,
   cls: Cls.t,
@@ -813,6 +815,7 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
+  | InfoLabel({constructor_site: Some(_) as site, _}) => site
   | InfoDrv(_)
   | InfoExp(_)
   | InfoPat(_)

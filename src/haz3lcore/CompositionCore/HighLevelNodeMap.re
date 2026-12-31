@@ -265,6 +265,7 @@ module Namer = {
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
       | ModuleMod(mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
+      | ModImport(_) => "{import}"
       | ModExp(_) => "{expression}"
       | Invalid(name) => name
       | EmptyHole => "{empty module hole}"

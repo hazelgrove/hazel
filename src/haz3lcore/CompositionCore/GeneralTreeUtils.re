@@ -40,6 +40,7 @@ let subtree_of =
           Exp.rep_id(def),
           Exp.rep_id(body),
         )
+      | Import(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)

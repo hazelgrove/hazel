@@ -82,7 +82,7 @@ module Map = {
 
   /* Where the member `x` of `m.x` is declared: the name of that item in the
      signature of the module, which is the module's own where it has none. */
-  let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
+  let member_binding_site = (~type_use=false, m: t, info: Info.t): option(Id.t) => {
     let parent = parent_ci_of(m, Info.id_of(info));
     let parent =
       switch (parent) {
@@ -126,22 +126,27 @@ module Map = {
         Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
       ) =>
       let* e_info = lookup(Exp.rep_id(e), m);
-      let* s =
+      let* receiver =
         switch (e_info) {
-        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
-        /* A module is an expression. */
+        | InfoExp(receiver) => Some(receiver)
         | _ => None
         };
+      let* s = Typ.head_sig(ctx, receiver.elab_syn_ty);
       let items = Sig.items(s);
       let* id =
-        switch (Sig.value_name_id(items, name)) {
-        | None => type_name_id(items, name)
-        | Some(_) as value => value
+        if (type_use) {
+          type_name_id(items, name);
+        } else {
+          switch (Sig.value_name_id(items, name)) {
+          | Some(_) as value => value
+          | None => type_name_id(items, name)
+          };
         };
       Id.equal(id, Id.invalid) ? None : Some(id);
     /* Only a member's name in an expression is one. */
     | _ => None
     };
+  };
 
   /* Follow the same step for go-to-definition as for reduction. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
@@ -206,7 +211,14 @@ module Map = {
       /* A use of an imported binding points to its label. Follow
          the label to the original declaration, as for M.x. */
       switch (lookup(id, m)) {
-      | Some(InfoLabel(_) as label) => Option.first_some(member_binding_site(m, label), b)
+      | Some(InfoLabel(_) as label) =>
+        let type_use =
+          switch (info) {
+          | InfoTyp({expects: ProjectionExpected, _}) => false
+          | InfoTyp(_) => true
+          | _ => false
+          };
+        Option.first_some(member_binding_site(~type_use, m, label), b)
       | _ => b
       }
     | None =>

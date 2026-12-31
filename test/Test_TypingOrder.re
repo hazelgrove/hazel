@@ -6068,6 +6068,20 @@ let tests = [
         },
       ),
     ]
+    @ [
+      Alcotest.test_case("Every prefix of a named import reads as typed", `Quick, () => {
+        let text = "import M.(a, b) in";
+        for (i in 1 to String.length(text)) {
+          let prefix = String.prefix(text, i);
+          let typed = Option.value_exn(typed_zipper(prefix, ~root=Exp));
+          Alcotest.(check(EditingPrelude.segment))(
+            prefix,
+            holes_first(Zipper.unselect_and_zip(~erase_buffer=true, typed)),
+            holes_first(read_whole(prefix)),
+          );
+        };
+      }),
+    ]
     @ [every_operator_after_a_type]
     @ in_any_order
     @ compact_code

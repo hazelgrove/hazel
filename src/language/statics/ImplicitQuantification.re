@@ -546,9 +546,10 @@ and names_from_let = (p, def, after) => {
   let (p, def) = SugaredLet.desugar(p, def);
   names_from_def(Pat(p), written_type(p), def, after);
 }
-and names_from_import = (source, after) =>
+and names_from_import = (source, after) => {
   let bound = Mod.import_bindings(source) |> Binding.variable_names |> List.map(~f=TyVar.of_written);
   Names.union(names_in(Exp(source)), except(after, bound))
+}
 and names_from_module = (mp, def, after) =>
   names_from_let(MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */

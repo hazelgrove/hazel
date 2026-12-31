@@ -2320,7 +2320,7 @@ and uexp_to_info_map_core =
           (inner, None);
         } else {
           let id = Label.rep_id(member.label);
-          let p: Pat.t = IdTagged.mk_internal([id], Var(member.name));
+          let p: Pat.t = IdTagged.mk_internal([id], Var(member.name): Pat.term);
           let def = ImportNames.definition(receiver, member);
           let (b, generated) = let_binding(~ctx=inner, ~ancestors, p, def, Map.empty);
           let (f, _) = let_finish(~ctx=inner, ~ancestors, ~user_pat=p,
@@ -5841,7 +5841,7 @@ and uexp_to_info_map_core =
             let m = add_item(~ctx, ~marks, ~ty=None, ~co_ctx, ~scope_co_ctx=c.co_ctx, item, m);
             let items = List.fold_right(bindings, ~init=c.items, ~f=((p, def), rest) => {
               let local: Mod.t =
-                IdTagged.derived(~salt="import-item", Pat.rep_id(p), ModLet(p, def));
+                IdTagged.derived(~salt="import-item", Pat.rep_id(p), ModLet(p, def): Mod.term);
               [Mod.local(local), ...rest];
             });
             ({...c, items, co_ctx,
@@ -9996,6 +9996,7 @@ and label_to_info_map =
     };
   let info =
     Info.InfoLabel({
+      constructor_site: None,
       warnings: [],
       user_term: l,
       cls: Option.value(cls, ~default=Cls.Label(Label.cls_of_term(l.term))),

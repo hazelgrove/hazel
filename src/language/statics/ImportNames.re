@@ -6,7 +6,7 @@ type member = {
   name: string,
   value: bool,
   type_: option(Typ.t),
-  constructor: option(Typ.t),
+  constructor: option(ConstructorStaticsHelpers.qualified),
   missing: bool,
 };
 
@@ -52,7 +52,7 @@ let read = (~ctx, receiver: Info.exp, labels) => {
           ~f=e => e.select(~self?, ~before_dot=false, name));
       let constructor =
         switch (selected) {
-        | Variant(q) => Some(q.schema)
+        | Variant(q) => Some(q)
         | _ => None
         };
       let missing = !field && !type_member && Option.is_none(constructor);
@@ -105,7 +105,7 @@ let aliases = (ctx, member: member) => {
     switch (member.type_) {
     | None => ctx
     | Some(ty) =>
-      let tp: TPat.t = IdTagged.mk_internal([id], Var(name));
+      let tp: TPat.t = IdTagged.mk_internal([id], Var(name): TPat.term);
       switch (TypeDecl.resolve(ctx, tp, ty)) {
       | None => ctx
       | Some(decl) => TypeDecl.bind_constructors(TypeDecl.bind(ctx, decl), decl)
@@ -113,7 +113,7 @@ let aliases = (ctx, member: member) => {
     };
   switch (member.constructor) {
   | None => ctx
-  | Some(typ) =>
+  | Some({schema: typ, _}) =>
     Ctx.extend(ctx, ConstructorEntry({
       name, id, typ, known: Known.nothing, custom_statics: None,
     }))
@@ -126,10 +126,12 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
   let uses = lazy(
     Id.Map.fold(m, ~init=Id.Set.empty, ~f=(~key as _, ~data, ids) =>
       switch (data) {
-      | Info.InfoTyp({user_term: {term: Var(_), _}, _})
-      | InfoPat({user_term: {term: Constructor(_), _}, _})
-      | InfoExp({user_term: {term: Constructor(_), _}, _}) =>
+      | Info.InfoTyp({user_term: {term: Var(_), _}, _}) =>
         Option.value_map(Info.get_binding_site(data), ~default=ids, ~f=Id.Set.add(ids))
+      /* The expected sum can already point at the original declaration. */
+      | InfoPat({user_term: {term: Constructor(name, _), _}, ctx, _})
+      | InfoExp({cls: Exp(Constructor), user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+        Option.value_map(Ctx.lookup_ctr(ctx, name), ~default=ids, ~f=e => Id.Set.add(ids, e.id))
       | _ => ids
       }
     )
@@ -142,7 +144,14 @@ let warnings = (members, scope_co_ctx, m: StaticsBase.Map.t) => {
         (Option.is_some(member.type_) || Option.is_some(member.constructor))
         && Id.Set.mem(Lazy.force(uses), id);
       let warnings = used ? [] : Warning.var_is_unused(scope_co_ctx, member.name);
-      Id.Map.set(m, ~key=id, ~data=Info.InfoLabel({...info, warnings}));
+      let constructor_site =
+        Option.bind(member.constructor, ~f=q =>
+          switch (MatchedTyp.ana_ctr_decl(info.ctx, member.name, q.family)) {
+          | DeclaredInAna(id) => id
+          | NotInAna => None
+          }
+        );
+      Id.Map.set(m, ~key=id, ~data=Info.InfoLabel({...info, warnings, constructor_site}));
     | _ => m
     }
   });

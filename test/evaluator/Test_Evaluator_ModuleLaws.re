@@ -1914,17 +1914,18 @@ module Imports = {
       ) |> List.dedup_and_sort(~compare=String.compare);
     let items =
       Printf.sprintf("%s; type Number = Int; let first = %d; let second = 11", d.items, n);
-    let prefix = body =>
-      among(~z="3", d, "module Q = { " ++ items ++ " } in " ++ body);
+    let module_ = {...d, items};
     let body = q =>
       tuple([q ++ "first - " ++ q ++ "second", "(1 : " ++ q ++ "Number)",
         ...List.map(leaves, ~f=path => q ++ path)]);
-    (prefix("IMPORT_BODY"), ["Number", "first", "second", ...names], body("Q."), body(""));
+    (module_, ["Number", "first", "second", ...names], body("Q."), body(""));
   };
 
   let header = names => "import Q.(" ++ String.concat(~sep=", ", names) ++ ") in ";
-  let observe = (prefix, body) => {
-    let text = String.substr_replace_first(prefix, ~pattern="IMPORT_BODY", ~with_=body);
+  let program = (d, body) =>
+    among(~z="3", d, "module Q = { " ++ d.items ++ " } in " ++ body);
+  let observe = (d, body) => {
+    let text = program(d, body);
     let exp = parse_exp(text);
     let (map, elab) = Statics.mk(CoreSettings.on, Lazy.force(builtins), exp);
     check(list(string), text, [], Haz3lcore.ErrorPrint.all(map));
@@ -1938,13 +1939,32 @@ module Imports = {
   let order = (expected, actual) => same("reversed list", expected, actual);
   /* One import for each part of a list has the same scope. */
   let split = (expected, actual) => same("split list", expected, actual);
-  let holds = ((prefix, names, qualified, body)) => {
-    let run = observe(prefix);
+  /* Asking for Bool at an imported integer still marks one type mismatch. */
+  let mismatch = (d, start, name) => {
+    let text = program(d, start ++ "(" ++ name ++ " : Bool)");
+    let (m, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), parse_exp(text));
+    switch (Statics.Map.error_ids(m)) {
+    | [id] =>
+      switch (Info.marks_of(Option.value_exn(Statics.Map.lookup(id, m)))) {
+      | [ExpectationMismatch(_)] => ()
+      | _ => fail("Expected a type mismatch in " ++ text)
+      }
+    | _ => fail("Expected one error in " ++ text)
+    };
+  };
+
+  let holds = ((d, names, qualified, body)) => {
+    let run = observe(d);
     let imported = run(header(names) ++ body);
     paths(run(qualified), imported);
     order(imported, run(header(List.rev(names)) ++ body));
     let (left, right) = List.split_n(names, 2);
-    split(imported, run(header(left) ++ header(right) ++ body));
+    let two = header(left) ++ header(right);
+    split(imported, run(two ++ body));
+    mismatch(d, "", "Q.first");
+    List.iter([header(names), header(List.rev(names)), two], ~f=start =>
+      mismatch(d, start, "first")
+    );
     true;
   };
 
@@ -1971,12 +1991,22 @@ module Imports = {
     example("module M = {let x = 3; ?} in import M.(unknown, x) in x + 1", "4"),
     example("module M = {type T = + A(Int)} in import M.(A) in case A(7) | A(x) => x end", "7"),
     marked("module M = {let x = 3} in import M.(x, bad) in x", ["bad"]),
-    marked("module M = {let x = 3} in import M.(x, x) in x", ["x"]),
+    test_case("Only the second x is a duplicate", `Quick, () => {
+      let e = parse_exp("module M = {let x = 3} in import M.(x, x) in x");
+      let (m, _) = Statics.mk(CoreSettings.on, Lazy.force(builtins), e);
+      let id = List.hd_exn(Statics.Map.error_ids(m));
+      switch (Statics.Map.parent_ci_of(m, id)) {
+      | Some(InfoLabel({user_term: {term: Many([_, second]), _}, _})) =>
+        check(bool, "second label", true, Id.equal(id, Label.rep_id(second)))
+      | _ => fail("Expected a duplicate on the list")
+      };
+      check(int, "no other errors", 1, List.length(Statics.Map.error_ids(m)));
+    }),
     marked("module M = {} in import M in 0", ["import"]),
     marked("let m = 1 in import m.(x, y) in x + y", ["m"]),
     marked("module M = {let x = 3} in module N = {import M.(x)} in N.x", ["x"]),
   ] @ QuickAndSlow.law(~quick=2, ~count=70, "Imports agree with paths, reversal and splitting",
-       QCheck.make(draw, ~print=((prefix, names, _, body)) => prefix ++ header(names) ++ body), holds);
+       QCheck.make(draw, ~print=((d, names, _, body)) => program(d, header(names) ++ body)), holds);
 };
 
 let tests = (
