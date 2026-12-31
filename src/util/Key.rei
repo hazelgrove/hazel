@@ -85,12 +85,13 @@ let mk:
     })
   ) =>
   t;
+/* Physical key name from KeyboardEvent.code (e.g. "KeyF" -> Some("f"),
+   "Space" -> Some("space")), used when Option on macOS replaces
+   KeyboardEvent.key with a composed character or "Dead". */
+let name_of_code: string => option(string);
 /* Whether a key press types a character: Option may be held on a Mac, where it
    is for typing, but not Alt elsewhere. */
 let types_character: t => bool;
-/* A key handler for a focusable element; adds tabindex(0). */
-let handler:
-  (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
 /* A key listener without tabindex, for an element that catches bubbled
    key events but should not itself take focus. */
 let listener:

@@ -53,6 +53,34 @@ let to_held: bool => held = b => b ? Down : Up;
 let get_code = evt =>
   Js.to_string(Js.Optdef.get(evt##.code, () => Js.string("")));
 
+/* Physical key name from KeyboardEvent.code when Option on macOS transforms
+ * KeyboardEvent.key into a composed character or "Dead" (e.g. Option+F reports
+ * key="ƒ" and code="KeyF"). Shared by KeybindingProj (recording) and
+ * Keyboard (matching configured Option shortcuts) so they agree. */
+let name_of_code = (code: string): option(string) =>
+  if (String.length(code) == 4 && String.is_prefix(code, ~prefix="Key")) {
+    Some(String.lowercase(String.suffix(code, 1)));
+  } else if (String.length(code) == 6
+             && String.is_prefix(code, ~prefix="Digit")) {
+    Some(String.suffix(code, 1));
+  } else {
+    switch (code) {
+    | "Minus" => Some("-")
+    | "Equal" => Some("=")
+    | "BracketLeft" => Some("[")
+    | "BracketRight" => Some("]")
+    | "Backslash" => Some("\\")
+    | "Semicolon" => Some(";")
+    | "Quote" => Some("'")
+    | "Backquote" => Some("`")
+    | "Comma" => Some(",")
+    | "Period" => Some(".")
+    | "Slash" => Some("/")
+    | "Space" => Some("space")
+    | _ => None
+    };
+  };
+
 /* Whether Ctrl and Alt are only how Windows reports AltGr. Like Shift, AltGr
  * chooses which character a key gives, and that is already in `key`. */
 let is_alt_gr = evt =>
@@ -86,17 +114,6 @@ let types_character = (key: t): bool =>
     )
   | { key: D(_) | U(_), _ } => false
   };
-
-/* Keyboard event handler for focusable components.
- * Adds tabindex(0) so the element can receive focus and key events. */
-let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
-  Virtual_dom.Vdom.(
-    Attr.many([
-      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
-      Attr.tabindex(0),
-    ])
-  );
 
 /* Keyboard event listener without tabindex.
  * For elements that catch bubbled key events (e.g. a page-level

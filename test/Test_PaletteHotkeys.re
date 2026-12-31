@@ -115,8 +115,8 @@ let pressed = pair(list(string), bool);
 let refreshes_bind_nothing_new = () => {
   let palette = mk_palette();
   let actions = [
-    (A.TidySpacing, Some("ctrl+s")),
-    (Reformat, Some("ctrl+shift+s")),
+    (A.Probe, Some("ctrl+s")),
+    (AutoProbe, Some("ctrl+shift+s")),
     (ExportForInit, None),
   ];
   for (_ in 1 to 100) {
@@ -126,14 +126,14 @@ let refreshes_bind_nothing_new = () => {
   check(
     pressed,
     "a key runs its action once, as it was given last",
-    (["Tidy Spacing 100"], true),
+    (["Probe 100"], true),
     palette.press("ctrl+s"),
   );
 };
 
 let rebinding_moves_the_key = () => {
   let palette = mk_palette();
-  let on = key => palette.refresh([(A.TidySpacing, key)]);
+  let on = key => palette.refresh([(A.Probe, key)]);
   /* Each key is bound once, however often the action goes back and forth */
   for (_ in 1 to 50) {
     on(Some("ctrl+s"));
@@ -143,7 +143,7 @@ let rebinding_moves_the_key = () => {
   check(
     pressed,
     "new key",
-    (["Tidy Spacing 100"], true),
+    (["Probe 100"], true),
     palette.press("ctrl+j"),
   );
   check(

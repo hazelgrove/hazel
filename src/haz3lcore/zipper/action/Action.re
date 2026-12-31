@@ -46,7 +46,8 @@ type select =
   | All
   | PointToPoint((Point.t, Point.t))
   | Resize(move)
-  | Smart(int)
+  /* A number of clicks, with the mouse on this side of the caret */
+  | Smart(int, Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -72,6 +73,7 @@ type chooser =
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
+  | RemoveIndicated /* Remove projector at caret */
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
@@ -129,6 +131,7 @@ module Structural = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
+  | ToggleAuto
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Id.t)
@@ -150,10 +153,12 @@ type indent_gate =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  /* re-indent, then canonicalize the spaces within lines; keeps line breaks */
-  | TidySpacing
-  /* lay the whole program out again, choosing the line breaks */
-  | Reformat;
+  | Indent
+  /* re-indent + canonicalize within-line spacing */
+  | Spacing
+  | Pretty
+  /* the cmd+S binding: resolved by CoreSettings.format_shortcut */
+  | Preferred;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
@@ -171,7 +176,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -197,10 +202,16 @@ module Failure = {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+
+  let message =
+    fun
+    | CantFormat => "Hazel couldn't format this program because it might read an unfinished part differently."
+    | err => show(err);
 
   exception Exception(t);
 };
@@ -228,13 +239,14 @@ let is_edit: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Project(p) =>
     switch (p) {
     | SetSyntax(_)
     | SetIndicated(_)
     | NewlineInString
-    | JoinTextLines(_) => true
+    | JoinTextLines(_)
+    | RemoveIndicated => true
     | SetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
      * changes via map reference equality, keeping the statics recompute
@@ -254,7 +266,7 @@ let is_historic: t => bool =
   | Copy
   | Move(_)
   | Select(_)
-  | Unselect(_) => false
+  | Unselect => false
   | Cut
   | Buffer(Accept | Clear | Set(_))
   | Paste(_)
@@ -274,7 +286,8 @@ let is_historic: t => bool =
     | SetModel(_)
     | SetIndicated(_)
     | NewlineInString
-    | JoinTextLines(_) => true
+    | JoinTextLines(_)
+    | RemoveIndicated => true
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
@@ -295,7 +308,7 @@ let should_animate: t => bool =
     | ToggleFocus
     | SetFocus(_) => true
     }
-  | Unselect(_)
+  | Unselect
   | Paste(_)
   | Cut
   | Reparse
@@ -319,6 +332,7 @@ let should_animate: t => bool =
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
+    | RemoveIndicated
     | Focus(_)
     | SampleFocus(_)
     | Escape(_) => true

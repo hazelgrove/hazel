@@ -20,6 +20,7 @@ type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe) /* Probe actions like StepInto */
+  | Remove /* Remove projector entirely */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */
@@ -32,15 +33,13 @@ type external_action =
 type utility = {
   /* Convert a segment to a term */
   seg_to_term: Base.segment => option(Any.t),
-  /* Convert a term to a segment */
-  term_to_seg: (~inline: bool, Any.t) => Base.segment,
-  /* Convert a type to a segment, reporting the ids of the tokens that
-   * [against] does not account for -- for a projector that colours the parts
-   * of a type some other type did not supply. The two come together because
-   * the ids name nodes preparing adds, and describe that one segment. */
-  typ_to_seg_with_diff_ids:
-    (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
-    (Base.segment, Id.Set.t),
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
+  /* Convert an expression to a segment that shows it. A long type in it can be
+   * cut (Typ.cut_to_show), so syntax with types in it is set by lift_syntax. */
+  exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
+  /* Convert a label to a segment, in backticks if its name needs them */
+  label_to_seg: (~inline: bool, Label.t) => Base.segment,
   seg_to_string: Base.segment => string,
   /* Lifts term->term functions to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
@@ -157,6 +156,19 @@ module View = {
     ) =>
     Node.t;
 
+  /* Name a type among those compared [together]. For a sample, colour
+     what the static type [against] does not account for. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type typ =
+    (
+      ~against: Language.Typ.t=?,
+      ~ctx: Language.Ctx.t,
+      ~together: list(Language.Typ.t)=?,
+      ~of_constructor: bool=?,
+      Language.Typ.t
+    ) =>
+    Virtual_dom.Vdom.Node.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -168,6 +180,7 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
+    view_typ: typ,
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */
@@ -221,9 +234,9 @@ module type Projector = {
    *
    * Some projectors (e.g. TableProj) require syntactic features
    * that only exist after elaboration — for example, auto-labels
-   * inserted by `LabeledTuple.rearrange` during type-directed
+   * inserted by `Typ.align_entries` during type-directed
    * elaboration. Without elaboration, a list of unlabeled tuples
-   * like `[("Alice", 12)]` has no `TupLabel` nodes, so the
+   * like `[("Alice", 12)]` has no labeled entries, so the
    * projector can't determine column headers.
    *
    * When this flag is true:
@@ -286,6 +299,7 @@ module Cook = (C: Projector) : Cooked => {
       local: a => args.local(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
+      view_typ: args.view_typ,
       status: args.status,
       core_settings: args.core_settings,
     });

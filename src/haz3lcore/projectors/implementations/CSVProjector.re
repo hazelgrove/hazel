@@ -24,7 +24,7 @@ module M: Projector = {
 
   let init = (a: Language.Any.t): option(model) => {
     switch (a) {
-    | Exp({ term: ListLit([]), _ }) => Some(NoFile) // No file selected
+    | Exp({ term: ListLit(([], _)), _ }) => Some(NoFile) // No file selected
     | _ => None
     };
   };
@@ -32,32 +32,28 @@ module M: Projector = {
     let exp: Language.Exp.term =
       switch (rows) {
       | CsvUtil.WithHeaders(rows) =>
-        ListLit(
-          List.map(
-            ~f=
-              (row: list((string, string))) =>
-                Language.IdTagged.FreshGrammar.Exp.(
-                  tuple(
-                    List.map(
-                      ~f=
-                        ((header: string, value: string)) =>
-                          tup_label(
-                            label(StringUtil.sanitize_for_label(header)),
-                            string(
-                              StringUtil.sanitize_for_string_expression(
-                                value,
-                              ),
-                            ),
-                          ),
-                      row,
-                    ),
-                  )
+        ListLit((
+          List.map(rows, ~f=(row: list((string, string))) =>
+            Language.IdTagged.FreshGrammar.(
+              Exp.tuple_entries(
+                List.map(
+                  ~f=
+                    ((header: string, value: string)) =>
+                      Exp.labeled(
+                        StringUtil.sanitize_for_label(header),
+                        Exp.string(
+                          StringUtil.sanitize_for_string_expression(value),
+                        ),
+                      ),
+                  row,
                 ),
-            rows,
+              )
+            )
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       | CsvUtil.WithoutHeaders(rows) =>
-        ListLit(
+        ListLit((
           List.map(
             ~f=
               (row: list(string)) =>
@@ -75,7 +71,8 @@ module M: Projector = {
                 ),
             rows,
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       };
 
     switch (

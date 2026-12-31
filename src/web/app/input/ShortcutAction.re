@@ -6,7 +6,7 @@
    the same name independently — which had already rotted: the config named
    "Go to Previous Hole" (actual: "Go to Previous Problem"), "Type" (actual:
    "Statics") and "Export Grading Exercise Module" (no such action), while
-   the pretty printer and the token-extension actions were unconfigurable because
+   Pretty Print and the token-extension actions were unconfigurable because
    nothing listed them.
 
    Now a call site names a VARIANT, not a string, and ContextualAction.mk is
@@ -89,8 +89,9 @@ type t =
   | Livelit
   | Introduce
   | ApplyCompletion
-  | TidySpacing
-  | Reformat
+  | ReIndent
+  | NormalizeSpacing
+  | PrettyPrint
   | AddNewCodeScratchpad
   | AddNewDerivationScratchpad
   | RenameCurrentScratchpad
@@ -127,9 +128,6 @@ type t =
 
 type action_meta = {
   label: string,
-  /* One short sentence, for an action whose label may not say enough. Shown
-     beside the label in the palette, the settings and the Shortcuts slide. */
-  description: option(string),
   section,
   mdIcon: string,
   default_binding: binding,
@@ -141,387 +139,336 @@ let meta = (a: t): action_meta =>
   switch (a) {
   | Undo => {
       label: "Undo",
-      description: None,
       section: General,
       mdIcon: "undo",
       default_binding: Bound([Meta], "z"),
     }
   | Redo => {
       label: "Redo",
-      description: None,
       section: General,
       mdIcon: "redo",
       default_binding: Bound([Meta, Shift], "z"),
     }
   | TydiAssistant => {
       label: "TyDi Assistant",
-      description: None,
       section: General,
       mdIcon: "assistant",
       default_binding: Unbound,
     }
   | GoToDefinition => {
       label: "Go to Definition",
-      description: None,
       section: Navigation,
       mdIcon: "arrow_forward",
       default_binding: Bound([], "F12"),
     }
   | GoToPreviousProblem => {
       label: "Go to Previous Problem",
-      description: None,
       section: Navigation,
       mdIcon: "arrow_upward",
       default_binding: Bound([Shift], "tab"),
     }
   | GoToNextProblem => {
       label: "Go to Next Problem",
-      description: None,
       section: Navigation,
       mdIcon: "arrow_downward",
       default_binding: Unbound,
     }
   | SelectCurrentTerm => {
       label: "Select current term",
-      description: None,
       section: Selection,
       mdIcon: "select_all",
       default_binding: Bound([Meta], "d"),
     }
   | SelectAll => {
       label: "Select All",
-      description: None,
       section: Selection,
       mdIcon: "select_all",
       default_binding: Bound([Meta], "a"),
     }
   | ToggleSelectionFocus => {
       label: "Toggle Selection Focus",
-      description: None,
       section: Selection,
       mdIcon: "flip_horizontal",
       default_binding: Unbound,
     }
   | SetSelectionFocusLeft => {
       label: "Set Selection Focus Left",
-      description: None,
       section: Selection,
       mdIcon: "border_left",
       default_binding: Bound([Meta, Alt, Shift], "left"),
     }
   | SetSelectionFocusRight => {
       label: "Set Selection Focus Right",
-      description: None,
       section: Selection,
       mdIcon: "border_right",
       default_binding: Bound([Meta, Alt, Shift], "right"),
     }
   | ExtendSelectionLeftByToken => {
       label: "Extend Selection Left by Token",
-      description: None,
       section: Selection,
       mdIcon: "chevron_left",
-      default_binding: Bound([Alt, Shift], "left"),
+      default_binding: Unbound,
     }
   | ExtendSelectionRightByToken => {
       label: "Extend Selection Right by Token",
-      description: None,
       section: Selection,
       mdIcon: "chevron_right",
-      default_binding: Bound([Alt, Shift], "right"),
+      default_binding: Unbound,
     }
   | Fold => {
       label: "Fold",
-      description: None,
       section: Projection,
       mdIcon: "camera",
       default_binding: Bound([Meta2], "f"),
     }
   | Probe => {
       label: "Probe",
-      description: None,
       section: Projection,
       mdIcon: "camera",
       default_binding: Bound([Meta], "p"),
     }
   | AutoProbe => {
       label: "Auto Probe",
-      description: None,
       section: Projection,
       mdIcon: "camera",
       default_binding: Bound([Meta2], "p"),
     }
   | Statics => {
       label: "Statics",
-      description: None,
       section: Projection,
       mdIcon: "camera",
       default_binding: Bound([Meta2], "t"),
     }
   | Livelit => {
       label: "Livelit",
-      description: None,
       section: Projection,
       mdIcon: "camera",
       default_binding: Bound([Meta2], "l"),
     }
   | Introduce => {
       label: "Introduce",
-      description: None,
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
     }
   | ApplyCompletion => {
       label: "Apply Completion",
-      description: None,
       section: Refactoring,
       mdIcon: "done_all",
       default_binding: Bound([Meta2], "m"),
     }
-  | TidySpacing => {
-      label: "Tidy Spacing",
-      description:
-        Some("Fixes indentation and spaces, and keeps your line breaks."),
+  | ReIndent => {
+      label: "Re-indent",
+      section: Formatting,
+      mdIcon: "format_indent_increase",
+      default_binding: Unbound,
+    }
+  | NormalizeSpacing => {
+      label: "Normalize Spacing",
       section: Formatting,
       mdIcon: "space_bar",
-      default_binding: Bound([Meta], "s"),
+      default_binding: Unbound,
     }
-  | Reformat => {
-      label: "Reformat",
-      description:
-        Some("Lays the whole program out again, choosing the line breaks."),
+  | PrettyPrint => {
+      label: "Pretty Print",
       section: Formatting,
       mdIcon: "format_align_left",
       default_binding: Bound([Meta, Shift], "s"),
     }
   | AddNewCodeScratchpad => {
       label: "Add New Code Scratchpad",
-      description: None,
       section: Scratchpads,
       mdIcon: "add",
       default_binding: Unbound,
     }
   | AddNewDerivationScratchpad => {
       label: "Add New Derivation Scratchpad",
-      description: None,
       section: Scratchpads,
       mdIcon: "rule",
       default_binding: Unbound,
     }
   | RenameCurrentScratchpad => {
       label: "Rename Current Scratchpad",
-      description: None,
       section: Scratchpads,
       mdIcon: "edit",
       default_binding: Unbound,
     }
   | DeleteCurrentScratchpad => {
       label: "Delete Current Scratchpad",
-      description: None,
       section: Scratchpads,
       mdIcon: "delete",
       default_binding: Unbound,
     }
   | ExportCurrentScratchpad => {
       label: "Export Current Scratchpad",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | EncodeCurrentScratchpadInUrl => {
       label: "Encode Current Scratchpad in URL",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | ExportForInit => {
       label: "Export For Init",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | ExportSubmission => {
       label: "Export Submission",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | ExportExerciseModule => {
       label: "Export Exercise Module",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | ExportTransitionaryExerciseModule => {
       label: "Export Transitionary Exercise Module",
-      description: None,
       section: Export,
       mdIcon: "download",
       default_binding: Unbound,
     }
   | RunBenchmark => {
       label: "Run Benchmark",
-      description: None,
       section: Diagnostics,
       mdIcon: "timer",
       default_binding: Bound([], "F7"),
     }
   | ReparseCurrentEditor => {
       label: "Reparse Current Editor",
-      description: None,
       section: Diagnostics,
       mdIcon: "refresh",
       default_binding: Unbound,
     }
   | ToggleStatics => {
       label: "Toggle Statics",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleCompletion => {
       label: "Toggle Completion",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleWarnings => {
       label: "Toggle Warnings",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | CompletionDisplayQuiver => {
       label: "Completion Display: Quiver",
-      description: None,
       section: Settings,
       mdIcon: "quiver",
       default_binding: Unbound,
     }
   | CompletionDisplayFlag => {
       label: "Completion Display: Flag",
-      description: None,
       section: Settings,
       mdIcon: "flag",
       default_binding: Unbound,
     }
   | CompletionDisplayNone => {
       label: "Completion Display: None",
-      description: None,
       section: Settings,
       mdIcon: "visibility_off",
       default_binding: Unbound,
     }
   | ToggleShowWhitespace => {
       label: "Toggle Show Whitespace",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleCharacterLevelMouse => {
       label: "Toggle Character-level Mouse",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | TogglePrintBenchmarks => {
       label: "Toggle Print Benchmarks",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleDebugSidebar => {
       label: "Toggle Debug Sidebar",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleDynamics => {
       label: "Toggle Dynamics",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowElaboration => {
       label: "Toggle Show Elaboration",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowFunctionBodies => {
       label: "Toggle Show Function Bodies",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowCaseClauses => {
       label: "Toggle Show Case Clauses",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowFixpoints => {
       label: "Toggle Show fixpoints",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowAscriptionSteps => {
       label: "Toggle Show Ascription Steps",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowLookupSteps => {
       label: "Toggle Show Lookup Steps",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowStepperFilters => {
       label: "Toggle Show Stepper Filters",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowHiddenSteps => {
       label: "Toggle Show Hidden Steps",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowSidebar => {
       label: "Toggle Show Sidebar",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
     }
   | ToggleShowDocsFeedback => {
       label: "Toggle Show Docs Feedback",
-      description: None,
       section: Settings,
       mdIcon: "tune",
       default_binding: Unbound,
@@ -529,7 +476,6 @@ let meta = (a: t): action_meta =>
   };
 
 let label = (a: t): string => meta(a).label;
-let description = (a: t): option(string) => meta(a).description;
 let section_of = (a: t): section => meta(a).section;
 let md_icon = (a: t): string => meta(a).mdIcon;
 let default_binding = (a: t): binding => meta(a).default_binding;
@@ -555,12 +501,49 @@ let string_of_binding = S.string_of_binding;
 let default_hotkey = (a: t): option(string) =>
   string_of_binding(default_binding(a));
 
-/* The key that runs an action: the user's from the Shortcuts slide (None if
-   the slide leaves it Unbound), else the default. */
-let hotkey =
-    (~overrides: list((string, option(string))), a: t): option(string) =>
-  List.Assoc.find(overrides, label(a), ~equal=String.equal)
-  |> Option.value(~default=default_hotkey(a));
+/* A slide can be incomplete. Give its first explicit assignment priority
+   over later rows and over defaults for missing rows. Ignore unknown names. */
+let known = List.map(all, ~f=label) |> Set.of_list((module String));
+let explicit_owner = (~overrides, key) =>
+  List.find_map(overrides, ~f=((name, binding)) =>
+    Option.exists(binding, ~f=String.Caseless.equal(key))
+    && Set.mem(known, name)
+      ? Some(name) : None
+  );
+
+let resolve = (~overrides, a) => {
+  let name = label(a);
+  let requested =
+    List.Assoc.find(overrides, name, ~equal=String.equal)
+    |> Option.value(~default=default_hotkey(a));
+  switch (requested) {
+  | None => Ok(None)
+  | Some(key) =>
+    switch (explicit_owner(~overrides, key)) {
+    | Some(owner) when !String.equal(owner, name) => Error((key, owner))
+    | _ => Ok(requested)
+    }
+  };
+};
+
+let hotkey = (~overrides, a) =>
+  Result.ok(resolve(~overrides, a)) |> Option.join;
+
+let conflicts = (~overrides) =>
+  List.filter_map(all, ~f=a =>
+    switch (resolve(~overrides, a)) {
+    | Ok(_) => None
+    | Error((key, owner)) =>
+      Some(
+        S.label_of_chord(key)
+        ++ " runs "
+        ++ owner
+        ++ ". Choose another key for "
+        ++ label(a)
+        ++ ".",
+      )
+    }
+  );
 
 /* That key as shown to the user: ⌃P on a Mac, Alt+P elsewhere. */
 let key_label = (~overrides=[], a: t): option(string) =>
@@ -575,8 +558,9 @@ let works_in_probe = (a: t): bool =>
   | AutoProbe
   | Undo
   | Redo
-  | TidySpacing
-  | Reformat
+  | ReIndent
+  | NormalizeSpacing
+  | PrettyPrint
   | AddNewCodeScratchpad
   | AddNewDerivationScratchpad
   | RenameCurrentScratchpad

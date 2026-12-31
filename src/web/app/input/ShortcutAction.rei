@@ -35,8 +35,9 @@ type t =
   | Livelit
   | Introduce
   | ApplyCompletion
-  | TidySpacing
-  | Reformat
+  | ReIndent
+  | NormalizeSpacing
+  | PrettyPrint
   | AddNewCodeScratchpad
   | AddNewDerivationScratchpad
   | RenameCurrentScratchpad
@@ -72,19 +73,19 @@ type t =
   | ToggleShowDocsFeedback;
 type action_meta = {
   label: string,
-  description: option(string),
   section,
   mdIcon: string,
   default_binding: binding,
 };
 let label: t => string;
-let description: t => option(string);
 let md_icon: t => string;
 let default_binding: t => binding;
 let in_section: section => list(t);
 let populated_sections: list(section);
 let section_string: t => option(string);
 let default_hotkey: t => option(string);
+let conflicts:
+  (~overrides: list((string, option(string)))) => list(string);
 let hotkey:
   (~overrides: list((string, option(string))), t) => option(string);
 let key_label:

@@ -31,7 +31,7 @@ type select =
   | All
   | PointToPoint((Util.Point.t, Util.Point.t))
   | Resize(move)
-  | Smart(int)
+  | Smart(int, Util.Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
@@ -50,6 +50,7 @@ type chooser =
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
+  | RemoveIndicated /* Remove projector at caret */
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
@@ -92,6 +93,7 @@ module Structural: {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
+  | ToggleAuto
   | ToggleStatics
   | StepInto(Language.CallStack.t, Language.CallStack.frame)
   | Pin(Language.CallStack.t, Util.Id.t)
@@ -106,8 +108,10 @@ type indent_gate =
   | AtBoundary;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  | TidySpacing
-  | Reformat;
+  | Indent
+  | Spacing
+  | Pretty
+  | Preferred;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
   | All
@@ -123,7 +127,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Util.Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -145,10 +149,12 @@ module Failure: {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+  let message: t => string;
   exception Exception(t);
 };
 module Result: {

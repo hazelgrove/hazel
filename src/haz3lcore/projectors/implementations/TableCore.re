@@ -16,6 +16,27 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, printed and drawn as a label in
+ * the editor is: the style sheets for code give it its font and color, and a
+ * name that needs backticks has them. */
+let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
+
+/* In code columns */
+let heading_width = (utility: utility, name: LabeledTuple.label): int =>
+  heading_seg(utility, name)
+  |> utility.seg_to_string
+  |> Unicode.Width.columns_of_string;
+
+let heading_view =
+    (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
+  Node.span(
+    ~attrs=[Attr.classes(["column-label"])],
+    [view_seg(Sort.Label, heading_seg(utility, name))],
+  );
+
 /* A column is numeric when every cell is printed as a number: a literal,
  * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can
@@ -98,38 +119,11 @@ let table_view =
     ],
   );
 
-/* What a printed value has beyond the length its abbreviation counted: the
- * parentheses around a tuple. None if that length says nothing of it, as what
- * stands for a value that can't be shown (`<function>`) isn't counted. */
-let rec uncounted = (abbreviated: Exp.t): option(int) => {
-  let all = (es: list(Exp.t)): option(int) =>
-    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
-      Option.map2(sum, uncounted(e), ~f=(+))
-    );
-  switch (abbreviated.term) {
-  | Atom(_)
-  | Label(_) => Some(0)
-  | Invalid(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
-    Some(0)
-  | Parens(e) => uncounted(e)
-  | TupLabel(label, e) => all([label, e])
-  | ListLit(es) => all(es)
-  | Tuple(es) => Option.map(all(es), ~f=(+)(2))
-  | _ => None
-  };
-};
-
-/* Printing every cell to measure it would cost as much as drawing them all, so
- * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
-  let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
-    switch (uncounted(abbreviated)) {
-    | Some(more) when counted + more <= width => width
-    | Some(_)
-    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
-    };
-  };
+  let widest = (width: int, e: Exp.t): int =>
+    width >= max_column_length
+      ? width
+      : max(width, snd(ProbeUtil.abbreviate(utility, max_column_length, e)));
   switch (rows) {
   | [] => []
   | [first, ..._] =>
@@ -205,29 +199,86 @@ let table_preview =
 
 type table_data = (list(option(string)), list(list(Exp.t)));
 
-let rec extract_entry = (e: Exp.t): option((option(string), Exp.t)) =>
-  switch (e.term) {
-  | Parens(inner) => extract_entry(inner)
-  | TupLabel({ term: Label(l), _ }, v) => Some((Some(l), v))
-  | TupLabel({ term: EmptyHole, _ }, v) => Some((None, v))
-  | _ => None
+let extract_entry =
+    (entry: TupleEntry.t(Exp.t)): option((option(string), Exp.t)) =>
+  switch (entry) {
+  | Labeled(_, { term: Label(l), _ }, v) => Some((Some(l), v))
+  | Labeled(_, { term: EmptyHole, _ }, v) => Some((None, v))
+  | Labeled(_, { term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ }, _)
+  | Unlabeled(_) => None
   };
+
+/* Close any open signatures inside a row before running Ascriptions, which
+ * reads closed signatures only. */
+let close_open_sigs = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_typ=
+      (continue, ty) =>
+        Typ.has_open_sig(ty) ? TypeDecl.close(Ctx.empty, ty) : continue(ty),
+    e,
+  );
 
 /* Peel Parens and push outer Asc wrappers into the tuple so labeled
  * entries surface in their normal shape. Revisit if elaboration changes
- * how it adds ascriptions to list rows. */
-let rec normalize_row = (e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | Parens(inner) => normalize_row(inner)
-  | Asc(_, _) =>
-    let stepped = Ascriptions.transition_multiple(e);
-    phys_equal(stepped, e) ? e : normalize_row(stepped);
-  | _ => e
-  };
+ * how it adds ascriptions to list rows. The rows are as written, and evaluation
+ * reads closed signatures only. */
+let normalize_row = (e: Exp.t): Exp.t => {
+  let rec go = (~closed, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Parens(inner) => go(~closed, inner)
+    | Asc(_, _) =>
+      let e = closed ? e : close_open_sigs(e);
+      let stepped = Ascriptions.transition_multiple(e);
+      phys_equal(stepped, e) ? e : go(~closed=true, stepped);
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => e
+    };
+  go(~closed=false, e);
+};
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=

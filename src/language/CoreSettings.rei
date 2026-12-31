@@ -17,6 +17,14 @@ module Evaluation: {
   };
   let init: t;
 };
+module FormatShortcut: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t =
+    | Nothing
+    | Indent
+    | Spaces
+    | Breaks;
+};
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: bool,
@@ -25,9 +33,13 @@ type t = {
   dynamics: bool,
   probe_all: bool,
   auto_reindent: bool,
+  format_shortcut: FormatShortcut.t,
   indentation_ux: bool,
   flip_animations: bool,
   display_warnings: bool,
+  /* Show the `poly`s, `typfun`s and `@<…>` that implicit quantification
+     inserts, dimmed; see ImplicitQuantification. */
+  show_implicit_quantifiers: bool,
   selection_chunkiness: bool,
   evaluation: Evaluation.t,
 };

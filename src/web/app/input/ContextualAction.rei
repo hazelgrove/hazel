@@ -3,7 +3,6 @@ type t = {
   update_action: option(Virtual_dom.Vdom.Effect.t(unit)),
   hotkey: option(string),
   label: string,
-  description: option(string),
   mdIcon: option(string),
   section: option(string),
 };

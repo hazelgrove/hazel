@@ -65,9 +65,10 @@ let probe = (): H.t => {
   let term = Test_MakeTerm.parse_exp("1");
   let id = Language.Exp.rep_id(term);
   let syntax =
-    List.hd_exn(ProjectorInfo.utility.term_to_seg(~inline=true, Exp(term)));
+    List.hd_exn(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, term));
   let p_info =
     ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
       ProjectorCore.mk(~id, Probe, syntax, ""),
       ~sample_focus=Language.Sample.Focus.init,
       ~statics=Test_ExplainThis.statics(term),
@@ -106,6 +107,14 @@ let probe_leaves_keys = () => {
   is("Ctrl+S", left, press(~ctrl=true, probe, "s"));
   is("Ctrl+Shift+S", left, press(~ctrl=true, ~shift=true, probe, "S"));
   is("any key the user may bind", left, press(~ctrl=true, probe, "j"));
+  is(
+    "Shift+Escape",
+    {
+      ...left,
+      prevented: true,
+    },
+    press(~shift=true, probe, "Escape"),
+  );
   is("F7", left, press(probe, "F7"));
   is("P pins", taken, press(probe, "p"));
   is("Alt+P does not", left, press(~alt=true, probe, "p"));
@@ -126,6 +135,8 @@ let editor_ignores_keys = () => {
     );
   let editor =
     Web.CodeEditable.View.view(
+      ~lines=false,
+      ~shown=false,
       ~globals=Web.Globals.Model.init(),
       ~signal=_ => Ui_effect.Ignore,
       ~edit_mode=
@@ -136,7 +147,9 @@ let editor_ignores_keys = () => {
           focus: Some(),
         }),
       ~dynamics=Language.Dynamics.Map.empty,
-      Test_FormatShortcuts.editor("1"),
+      Web.CodeEditable.Model.mk(
+        Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+      ),
     )
     |> H.unsafe_convert_exn;
   let does = (~in_probe, key) => {
@@ -199,14 +212,17 @@ let toggling_a_probe_focuses_the_editor = () => {
       true,
       switch (FocusEffect.scheduled^) {
       | Some(Editor) => true
-      | Some(Cell | Probe(_) | TextArea(_) | EditorIfMissing(_) | Stay(_))
+      | Some(
+          Cell | Probe(_) | TextArea(_) | TextAreaEdge(_) | EditorIfMissing(_) |
+          Stay(_),
+        )
       | None => false
       },
     );
     FocusEffect.scheduled := None;
     z;
   };
-  let z = toggle(Test_FormatShortcuts.parse("1"));
+  let z = toggle(Test_Editing.parse_zipper("1¦"));
   check(int, "probe added", 1, List.length(z.refractors.manuals));
   let z = toggle(z);
   check(int, "probe removed", 0, List.length(z.refractors.manuals));
@@ -226,8 +242,6 @@ let actions_in_probe = () => {
   let is = (name, expected, actual) =>
     check(Test_PaletteHotkeys.pressed, name, expected, actual);
   let { press, _ }: Test_PaletteHotkeys.palette = palette();
-  is("Tidy Spacing", ran(TidySpacing), press(~in_probe=true, "ctrl+s"));
-  is("Reformat", ran(Reformat), press(~in_probe=true, "ctrl+shift+s"));
   is("Probe", ran(Probe), press(~in_probe=true, "ctrl+p"));
   is("Auto Probe", ran(AutoProbe), press(~in_probe=true, "alt+p"));
   is("Apply Completion", nothing, press(~in_probe=true, "alt+m"));
@@ -236,12 +250,12 @@ let actions_in_probe = () => {
   let { press, _ }: Test_PaletteHotkeys.palette =
     palette(
       ~overrides=[
-        (A.label(TidySpacing), Some("ctrl+a")),
+        (A.label(Probe), Some("ctrl+a")),
         (A.label(SelectAll), Some("ctrl+s")),
       ],
       (),
     );
-  is("rebound", ran(TidySpacing), press(~in_probe=true, "ctrl+a"));
+  is("rebound", ran(Probe), press(~in_probe=true, "ctrl+a"));
   is("rebound", nothing, press(~in_probe=true, "ctrl+s"));
 };
 

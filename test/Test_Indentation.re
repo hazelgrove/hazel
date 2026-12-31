@@ -30,10 +30,10 @@ let test_indent = (~name, ~init, ~goal): test_case(_) => {
 
 let slow = ((name, _, f): test_case(_)): test_case(_) => (name, `Slow, f);
 
-/* Test indentation after re-indenting, which tidying (Cmd+S) starts with.
-   Use this for cases where auto-indent at typing time can't know the correct
-   indentation, but re-indenting can fix it based on final structure. */
-let test_reindent = (~name, ~init, ~goal): test_case(_) => {
+/* Test indentation after Format action (Cmd+S).
+   Use this for cases where auto-indent at typing time can't know
+   the correct indentation, but Format can fix it based on final structure. */
+let test_indent_after_format = (~name, ~init, ~goal): test_case(_) => {
   test_case(name, `Quick, () =>
     check(
       testable(Fmt.string, (a, b) => {
@@ -45,8 +45,8 @@ let test_reindent = (~name, ~init, ~goal): test_case(_) => {
       goal,
       goal,
       string_to_ltr_actions(init)
+      @ [Action.Format(Indent)]
       |> perform(Zipper.init())
-      |> reindent
       |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char),
     )
   );
@@ -57,7 +57,7 @@ let indentation_tests = [
      The walk consumes the canonical completion's PARTITIONER, so
      layout is evidence: lines the user wrote FLUSH under an unclosed
      construct are siblings (each partition restarts at base — no
-     additive staircase, and re-indenting does not resurrect one), while
+     additive staircase, and Format does not resurrect one), while
      indented lines are absorbed (the typed-through staircase, where
      each accepted suggestion articulates the nesting, is unchanged —
      see the typed pins throughout this file). Flush states are built
@@ -81,33 +81,31 @@ let indentation_tests = [
     check(
       testable(Fmt.string, String.equal),
       "flush repro 2",
-      /* NOTE vs artifact-grout: there the same gesture suggests 2
-         (level_of derives the let's def hole fresh, so the fresh
-         line reads as the def slot); this branch's stored-grout
-         channel has no hole here, so the suggestion is flat. Both
-         are NON-ADDITIVE, which is the pinned property. */
-      "let a =\nlet b =\nlet c =\nlet d =\n9",
+      /* The caret is before the hole of the last definition, as when its
+         `let` is typed, so the new line is the definition's. That it is
+         one level in and not four is the pinned property. */
+      "let a =\nlet b =\nlet c =\nlet d =\n  9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =")]
       @ string_to_ltr_actions("\n9")
       |> perform(Zipper.init())
       |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char),
     )
   ),
-  test_case("re-indenting respects articulated flat layout", `Quick, () =>
+  test_case("format respects articulated flat layout", `Quick, () =>
     check(
       testable(Fmt.string, String.equal),
-      "flush repro 2 re-indented",
+      "flush repro 2 format",
       "let a =\nlet b =\nlet c =\nlet d =\n9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =\n9")]
+      @ [Action.Format(Indent)]
       |> perform(Zipper.init())
-      |> reindent
       |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char),
     )
   ),
   /* an incrementor (fun ->) inside a child raises the level for ALL
      following sibling lines, not just the first (regression: chain
      lines after the first flattened back to the child opening) */
-  test_reindent(
+  test_indent_after_format(
     ~name="fun-body let chain indents uniformly",
     ~init=
       "let render =\nfun w ->\nlet margin = 4 in\nlet pad = w / margin in\nlet inner = w - pad * 2 in\ninner + pad\nin\nrender(3)",
@@ -122,8 +120,8 @@ let indentation_tests = [
     ~init="fun z ->\n\n\nz",
     ~goal="fun z ->\n\n\n  z",
   ),
-  test_reindent(
-    ~name="blank lines after fun arrow don't staircase (re-indented)",
+  test_indent_after_format(
+    ~name="blank lines after fun arrow don't staircase (format)",
     ~init="fun z ->\n\n\nz",
     ~goal="fun z ->\n\n\n  z",
   ),
@@ -278,8 +276,25 @@ Var("bro")))
   ),
   test_indent(
     ~name="Case rules with and without linebreaks after `=>`",
-    ~init=
-      {|let length : [Int] -> Int =
+    ~init={|fun x ->
+case x
+| 0 => 1
+| _ =>
+2
+end|},
+    ~goal={|fun x ->
+  case x
+  | 0 => 1
+  | _ =>
+    2
+  end|},
+  ),
+  /* Typing the whole recursive function checks it after every character. */
+  slow(
+    test_indent(
+      ~name="Case rules in the definition of length",
+      ~init=
+        {|let length : [Int] -> Int =
 fun xs ->
 case xs
 | [] => 0
@@ -287,8 +302,8 @@ case xs
 1 + length(tl)
 end
 in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
+      ~goal=
+        {|let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
@@ -296,6 +311,7 @@ in 1|},
       1 + length(tl)
     end
 in 1|},
+    ),
   ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */
@@ -532,7 +548,7 @@ fun x ->
        - `in z` (completing keyword - should NOT be indented)
 
      DESIGN DECISION: We use conservative auto-indent at typing time
-     (no indent when uncertain), and re-indenting (Cmd+S) fixes it based on
+     (no indent when uncertain), and Format (Cmd+S) fixes it based on
      the actual final structure.
 
      Compare to cases where linebreak comes RIGHT AFTER `=`:
@@ -540,7 +556,7 @@ fun x ->
 
      The tests below demonstrate both behaviors:
        - test_indent: shows auto-indent behavior during typing
-       - test_reindent: shows correct indentation after re-indenting
+       - test_indent_after_format: shows correct indentation after Format
      ================================================================ */
   /* KNOWN CASE: Linebreak immediately after `=` - we CAN determine indent */
   test_indent(
@@ -564,9 +580,9 @@ in z|},
 + 4
 in z|},
   ),
-  /* Re-indenting: correct indent based on actual structure */
-  test_reindent(
-    ~name="Same-line content then continuation - re-indenting fixes indent",
+  /* Format behavior: correct indent based on actual structure */
+  test_indent_after_format(
+    ~name="Same-line content then continuation - Format fixes indent",
     ~init={|let z = 4
 + 4
 in z|},
@@ -582,9 +598,9 @@ in z|},
     ~goal={|let z = 4
 in z|},
   ),
-  /* Additional continuation cases (re-indenting required) */
-  test_reindent(
-    ~name="Multiple continuation lines - re-indented",
+  /* Additional continuation cases (Format required) */
+  test_indent_after_format(
+    ~name="Multiple continuation lines - Format",
     ~init={|let z = 1
 + 2
 + 3
@@ -594,22 +610,22 @@ in z|},
   + 3
 in z|},
   ),
-  test_reindent(
-    ~name="Paren with same-line content - re-indented",
+  test_indent_after_format(
+    ~name="Paren with same-line content - Format",
     ~init={|(4
 + 2)|},
     ~goal={|(4
   + 2)|},
   ),
-  test_reindent(
-    ~name="Function application continuation - re-indented",
+  test_indent_after_format(
+    ~name="Function application continuation - Format",
     ~init={|go(1
 + 2)|},
     ~goal={|go(1
   + 2)|},
   ),
-  test_reindent(
-    ~name="Nested let continuation - re-indented",
+  test_indent_after_format(
+    ~name="Nested let continuation - Format",
     ~init={|let x =
 let y = 1
 + 2
@@ -621,8 +637,8 @@ in x|},
   in y
 in x|},
   ),
-  test_reindent(
-    ~name="If branch continuation - re-indented",
+  test_indent_after_format(
+    ~name="If branch continuation - Format",
     ~init={|if true then 1
 + 2
 else 3|},
@@ -630,8 +646,8 @@ else 3|},
   + 2
 else 3|},
   ),
-  test_reindent(
-    ~name="Case rule continuation - re-indented",
+  test_indent_after_format(
+    ~name="Case rule continuation - Format",
     ~init={|case x
 | A => 1
 + 2
@@ -814,8 +830,8 @@ end|},
 + 2
 end|},
   ),
-  test_reindent(
-    ~name="Case: rule body continuation - re-indenting fixes indent",
+  test_indent_after_format(
+    ~name="Case: rule body continuation - Format fixes indent",
     ~init={|case 1
 | A =>
 1
@@ -1173,13 +1189,13 @@ let indent_ux_tests = [
    were skipped by effective_prev, re-firing incrementor/child rules
    so else/in drifted right). The two cases mirror each other. */
 let grout_indent_tests = [
-  test_reindent(
+  test_indent_after_format(
     ~name="hole branches indent like literal branches",
     ~init="let f =\nfun x ->\nlet x =\nif x < 0 then\nelse\nin\nf(3)",
     ~goal=
       "let f =\n  fun x ->\n    let x =\n      if x < 0 then?\n      else?\n    in\n    f(3)",
   ),
-  test_reindent(
+  test_indent_after_format(
     ~name="literal branches (mirror of the hole case)",
     ~init="let f =\nfun x ->\nlet x =\nif x < 0 then\n1\nelse 2\nin\nf(3)",
     ~goal=
@@ -1232,7 +1248,8 @@ let deleted_opener_tests = [
       let z0 =
         [Action.Paste("let a = (1)\nin\na")] |> perform(Zipper.init());
       let z =
-        [move_point(~row=0, ~col=9, ()), bsp] |> perform(z0) |> reindent;
+        [move_point(~row=0, ~col=9, ()), bsp, Action.Format(Indent)]
+        |> perform(z0);
       check(
         string,
         "no extra indent",
@@ -1249,13 +1266,20 @@ let deleted_opener_tests = [
         [Action.Paste("let go =\nfun x ->\nx\nin\ngo(1)")]
         |> perform(Zipper.init());
       let z =
-        [move_point(~row=1, ~col=3, ()), bsp, bsp, bsp]
-        |> perform(z0)
-        |> reindent;
+        [
+          move_point(~row=1, ~col=3, ()),
+          bsp,
+          bsp,
+          bsp,
+          Action.Format(Indent),
+        ]
+        |> perform(z0);
       check(
         string,
         "no extra indent",
-        "let go =\n   x ->\n    x\nin\ngo(1)",
+        /* The flush x starts a new partition in the binding child.
+           The leftover arrow no longer indents it as a function body. */
+        "let go =\n   x ->\n  x\nin\ngo(1)",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },
@@ -1268,9 +1292,8 @@ let deleted_opener_tests = [
         [Action.Paste("let a =\nif true\nthen 1\nelse 2\nin\na")]
         |> perform(Zipper.init());
       let z =
-        [move_point(~row=1, ~col=2, ()), bsp, bsp]
-        |> perform(z0)
-        |> reindent;
+        [move_point(~row=1, ~col=2, ()), bsp, bsp, Action.Format(Indent)]
+        |> perform(z0);
       check(
         string,
         "no extra indent",

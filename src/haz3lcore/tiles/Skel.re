@@ -83,13 +83,12 @@ module Stacks = {
   let shapes = (~sort: Sort.t, p: Piece.t): (Nib.Shape.t, Nib.Shape.t) =>
     switch (p) {
     | Grout({ shape: Concave, _ }) =>
-      /* In Mod/Sig sort context, grout acts like a module/sig semicolon
-         (very loose) so that incomplete syntax between module items
-         doesn't absorb surrounding items into one broken body. */
+      /* A missing separator binds more loosely than a declaration but
+         more tightly than a written semicolon in either kind of body. */
       let prec =
         switch (sort) {
         | Mod
-        | Sig => Precedence.mod_seq
+        | Sig => Precedence.mod_gap
         | Drv(_)
         | Any
         | Pat
@@ -97,7 +96,9 @@ module Stacks = {
         | TPat
         | Rul
         | Exp
-        | MPat => Precedence.concave_grout
+        | Hyp
+        | MPat
+        | Label => Precedence.concave_grout
         };
       (Concave(prec), Concave(prec));
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
@@ -111,9 +112,7 @@ module Stacks = {
   let stops_at = (~prec: option(Precedence.t), r: Nib.Shape.t): bool =>
     switch (prec, r) {
     | (Some(prec), Concave(prec')) =>
-      Precedence.compare(prec', prec) < 0
-      || Precedence.compare(prec', prec) == 0
-      && Precedence.associativity(prec') != Some(Left)
+      Precedence.right_takes_operand(~left=prec', ~right=prec)
     | (None, _)
     | (_, Convex) => false
     };

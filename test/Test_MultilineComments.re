@@ -291,7 +291,12 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      check(string, "copied text", "irst\n  sec", Insert.selected_text(z));
+      check(
+        string,
+        "copied text",
+        "irst\n  sec",
+        Insert.selected_text("#", z),
+      );
       check_extents([(0, 3, 7), (1, 2, 5)], z);
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       check(string, "deleted", "# fond\nthird # 1", printed(z));
@@ -408,7 +413,12 @@ let tests = (
         printed(z),
       );
       check_point(2, 5, z);
-      check(string, "selection", "cond\n  thi", Insert.selected_text(z));
+      check(
+        string,
+        "selection",
+        "cond\n  thi",
+        Insert.selected_text("#", z),
+      );
     }),
     run("toggle from an interior row unwraps the entire comment", () => {
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
@@ -496,6 +506,16 @@ let tests = (
         |> perform(_, [Destruct(Line(Left))]);
       check(string, "caret after closing #", "# first\n#", printed(z));
     }),
+    run(
+      "Cmd+Backspace after an empty final comment row keeps the deletion", () => {
+      let z =
+        perform(
+          parse("# first\n# + 2"),
+          [Move(End), Destruct(Line(Left))],
+        );
+      check(string, "only the comment remains", "# first\n#", printed(z));
+      check_point(1, 1, z);
+    }),
     run("Cmd+Backspace on a continuation row stops at the row start", () => {
       let z =
         at("# first\n  second third # 1", 1, 10)
@@ -550,8 +570,8 @@ let tests = (
     }),
     run("lexer tracks line and column after multiline comments", () => {
       let lexbuf = Lexing.from_string("# first\r\nsecond\nlast # 1");
-      MenhirParser.Lexer.reset_delims();
-      let _ = MenhirParser.Lexer.token(lexbuf);
+      MenhirParser.Lexer.reset();
+      let _ = FastParse.token(lexbuf);
       let p = Lexing.lexeme_start_p(lexbuf);
       check(
         pair(int, int),
@@ -600,33 +620,32 @@ let tests = (
       );
       check(int, "rendered rows", 4, Measured.total_rows(measured));
     }),
-    run("formatting moves continuation rows with their first row", () => {
+    run("Format moves continuation rows with their first row", () => {
       let text = "let f = fun x ->\n# note one\nnote two #\nx + 1 in f(1)";
       let indented = "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in f(1)";
       let format = (f, text) =>
         perform(parse(text), [Format(f)]) |> printed;
-      let reindent = text => parse(text) |> Test_Editing.reindent |> printed;
-      check(string, "re-indenting", indented, reindent(text));
-      check(string, "tidying", indented, format(TidySpacing, text));
+      check(string, "Indent", indented, format(Indent, text));
+      check(string, "Spacing", indented, format(Spacing, text));
       check(
         string,
-        "reformatting",
+        "Pretty",
         "let f = fun x ->\n  # note one\n  note two #\n  x + 1 in\nf(1)",
-        format(Reformat, text),
+        format(Pretty, text),
       );
       check(
         string,
         "a comment opening on another's last row moves too",
         "let f = fun x ->\n  # a\n  b # # c\n  d #\n  x in f",
-        reindent("let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
+        format(Indent, "let f = fun x ->\n# a\nb # # c\nd #\nx in f"),
       );
       check(
         string,
         "rows left of the new column stop at column 0",
         "let f = fun x ->\n  # a\nb\nc #\n  x in f",
-        reindent("let f = fun x ->\n      # a\n  b\n c #\nx in f"),
+        format(Indent, "let f = fun x ->\n      # a\n  b\n c #\nx in f"),
       );
-      let z = at(text, 2, 5) |> Test_Editing.reindent;
+      let z = at(text, 2, 5) |> perform(_, [Format(Indent)]);
       check_point(2, 7, z);
     }),
     run("auto-reindent moves continuation rows with their first row", () => {
@@ -650,7 +669,7 @@ let tests = (
       check(
         string,
         "pasted lines",
-        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  yin x in f",
+        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  y in x in f",
         printed(z),
       );
     }),
@@ -688,14 +707,15 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      let text = Printer.selected_text(~holes="", z);
+      let Printer.{ segment, text, _ } =
+        Printer.copied(~holes="", ~shown=false, z);
       check(string, "clipboard", "# a\nb #", text);
       let expected = "let z = 1 in # a\n             b #z";
       let target = at("let z = 1 in z", 0, 13);
       let pasted =
         perform(target, [Paste(Parser.prepare_clipboard(target, text))]);
       check(string, "text paste", expected, printed(pasted));
-      Parser.set_segment_cache(Some(Printer.copied_segment(z)), text);
+      Parser.set_segment_cache(Some(segment), text);
       let pasted = perform(target, [Paste(text)]);
       Parser.set_segment_cache(None, "");
       check(string, "segment paste", expected, printed(pasted));
@@ -706,18 +726,19 @@ let tests = (
       let source = "x +\n  # a\n  b\n  c #\n  y";
       let copy = ((row, col), (row', col')) => {
         let z = at(source, row, col);
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: row',
-              col: col',
-            },
-          ~chunkiness=ByChar,
-          z,
-        )
-        |> Option.value_exn
-        |> Printer.selected_text(~holes="");
+        let z =
+          Select.to_point(
+            ~measured=measure(z),
+            ~goal=
+              Point.{
+                row: row',
+                col: col',
+              },
+            ~chunkiness=ByChar,
+            z,
+          )
+          |> Option.value_exn;
+        Printer.copied(~holes="", ~shown=false, z).text;
       };
       check(
         string,
@@ -800,22 +821,29 @@ let tests = (
       let z = delete(text, 1, 10);
       check(string, "just after #", "# a\n## c\n  d #", printed(z));
     }),
-    run("Cmd+Backspace with a selection ending inside a comment", () => {
-      let z = at("1 + # first\nsecond #\n2", 0, 0);
-      let z =
-        Select.to_point(
-          ~measured=measure(z),
-          ~goal=
-            Point.{
-              row: 0,
-              col: 8,
-            },
-          z,
+    run("Cmd+Backspace deletes a selection that ends inside a comment", () => {
+      let selected =
+        at("1 + # first\nsecond #\n2", 0, 0)
+        |> (
+          z =>
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 0,
+                  col: 8,
+                },
+              z,
+            )
         )
-        |> Option.value_exn
-        |> perform(_, [Destruct(Line(Left))]);
-      check(string, "from the focus", "1 + #rst\nsecond #\n2", printed(z));
-      check_point(0, 5, z);
+        |> Option.value_exn;
+      let after = by => printed(perform(selected, [Destruct(by)]));
+      check(
+        string,
+        "as Backspace does, not the row up to the focus",
+        after(Local(Left, ByChar)),
+        after(Line(Left)),
+      );
     }),
     run("uncommenting juxtaposed rows adds holes, not spaces", () => {
       /* `a b 1` needs operator holes, which print as spaces. Like typing or

@@ -12,7 +12,6 @@ type t = {
   update_action: option(Effect.t(unit)),
   hotkey: option(string),
   label: string,
-  description: option(string),
   mdIcon: option(string),
   section: option(string),
 };
@@ -22,7 +21,6 @@ let of_shortcut = (~action=?, id: ShortcutAction.t): t => {
   update_action: action,
   hotkey: ShortcutAction.default_hotkey(id),
   label: ShortcutAction.label(id),
-  description: ShortcutAction.description(id),
   mdIcon: Some(ShortcutAction.md_icon(id)),
   section: ShortcutAction.section_string(id),
 };

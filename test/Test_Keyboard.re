@@ -131,51 +131,13 @@ let option_is_for_typing = () =>
     )
   );
 
-/* The editor sees a key before the palette does, so a key it handled would
-   run whatever Keyboard.re says, not what the user bound it to. */
-let editor_leaves_action_keys_alone = () => {
-  let model =
-    Web.CodeEditable.Model.mk(
-      Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
-    );
-  on_both(sys =>
-    List.iter(
-      ~f=
-        (action: A.t) =>
-          switch (action) {
-          /* The arrow keys, with any modifier, are the editor's */
-          | ExtendSelectionLeftByToken
-          | ExtendSelectionRightByToken => ()
-          | _ =>
-            /* The claim is about every other action there is or will be */
-            A.default_hotkey(action)
-            |> Option.iter(~f=hotkey =>
-                 check(
-                   bool,
-                   A.label(action) ++ ", " ++ sys_name(sys),
-                   true,
-                   Option.is_none(
-                     Web.CodeEditable.Selection.handle_key_event(
-                       ~selection=(),
-                       model,
-                       press_hotkey(hotkey),
-                     ),
-                   ),
-                 )
-               )
-          },
-      A.all,
-    )
-  );
-};
-
 /* On macOS, an Option or Shift+Option chord that the user explicitly bound
    in Shortcuts must pass through the code editor to the palette rather than
    inserting the Option-layer character; unbound Option chords still type. */
 let option_shortcuts_beat_typing = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module Js = Js_of_ocaml.Js;
-  let fire = (~overrides, ~shift=false, ~code, key) => {
+  let fire = (~overrides, ~projector=false, ~shift=false, ~code, key) => {
     let performed = ref([]);
     let inject = (a: Web.CodeEditable.Update.t) =>
       Ui_effect.of_sync_fun(
@@ -192,6 +154,8 @@ let option_shortcuts_beat_typing = () => {
       );
     let editor =
       Web.CodeEditable.View.view(
+        ~lines=false,
+        ~shown=false,
         ~globals,
         ~signal=_ => Ui_effect.Ignore,
         ~edit_mode=
@@ -202,7 +166,9 @@ let option_shortcuts_beat_typing = () => {
             focus: Some(),
           }),
         ~dynamics=Language.Dynamics.Map.empty,
-        Test_FormatShortcuts.editor("1"),
+        Web.CodeEditable.Model.mk(
+          Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+        ),
       )
       |> H.unsafe_convert_exn;
     let stopped = ref(false);
@@ -220,7 +186,25 @@ let option_shortcuts_beat_typing = () => {
         ("shiftKey", bool(shift)),
         ("altKey", bool(true)),
         ("metaKey", bool(false)),
-        ("target", Test_PaletteHotkeys.target(~in_probe=false)),
+        (
+          "target",
+          projector
+            ? Js.Unsafe.obj([|
+                (
+                  "closest",
+                  Js.Unsafe.inject(
+                    Js.wrap_callback(sel =>
+                      String.is_substring(
+                        Js.to_string(sel),
+                        ~substring=".text-projector-input",
+                      )
+                        ? Js.some(Js.Unsafe.obj([||])) : Js.null
+                    ),
+                  ),
+                ),
+              |])
+            : Test_PaletteHotkeys.target(~in_probe=false),
+        ),
         ("stopPropagation", sets(stopped)),
         ("preventDefault", sets(prevented)),
       ],
@@ -242,6 +226,12 @@ let option_shortcuts_beat_typing = () => {
   on(
     Mac,
     () => {
+      check(
+        result,
+        "projector types its own text",
+        passes,
+        fire(~projector=true, ~overrides=[], ~code="KeyF", {js|ƒ|js}),
+      );
       check(
         result,
         "bound Option+F reaches palette",
@@ -283,6 +273,178 @@ let option_shortcuts_beat_typing = () => {
         "Option+F types when no override binds it",
         inserts({js|ƒ|js}),
         fire(~overrides=[], ~code="KeyF", {js|ƒ|js}),
+      );
+    },
+  );
+};
+
+/* Recording an Option shortcut in KeybindingProj on macOS must store the base
+   key name (e.g. "f", "space", "e") rather than the Option-composed character
+   ("ƒ", "\xc2\xa0", "Dead"), so hotkeys-js matches it by keyCode. */
+let record_option =
+    (
+      ~decode=A.S.string_of_binding,
+      ~shift=false,
+      ~cmd=false,
+      ~ctrl=false,
+      ~code,
+      key,
+    ) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module Js = Js_of_ocaml.Js;
+  module P = Haz3lcore.KeybindingProj.M;
+
+  let initial = A.S.Unbound;
+  let syntax_exp = A.S.exp_of_binding(initial);
+  let syntax =
+    List.hd_exn(
+      Haz3lcore.ProjectorInfo.utility_shown.exp_to_seg(
+        ~inline=true,
+        syntax_exp,
+      ),
+    );
+  let id = Haz3lcore.Id.mk();
+  let info =
+    Haz3lcore.ProjectorInfo.mk_info(
+      ~show_implicit_quantifiers=true,
+      Haz3lcore.ProjectorCore.mk(~id, Keybinding, syntax, ""),
+      ~sample_focus=Language.Sample.Focus.init,
+      ~statics=Language.Statics.Map.empty,
+      ~dynamics=Id.Map.empty,
+      ~elaborated=None,
+    );
+  let model = ref(Option.value_exn(P.init(Exp(syntax_exp))));
+  let written = ref(None);
+  let local = a =>
+    Ui_effect.of_sync_fun(() => model := P.update(model^, info, a), ());
+  let parent = (a: Haz3lcore.ProjectorBase.external_action) =>
+    Ui_effect.of_sync_fun(
+      () =>
+        switch (a) {
+        | SetSyntax(seg) =>
+          switch (info.utility.seg_to_term(seg)) {
+          | Some(Exp(e)) => written := A.S.binding_of_exp(e)
+          | Some(_)
+          | None => ()
+          }
+        | Remove
+        | SampleFocus(_)
+        | Probe(_)
+        | Escape(_)
+        | EscapeToLineEnd(_)
+        | JoinTextLines(_)
+        | FocusById(_) => ()
+        },
+      (),
+    );
+  let render = () =>
+    P.view({
+      model: model^,
+      info,
+      local,
+      parent,
+      view_seg:
+        (
+          ~background as _=?,
+          ~classes as _=?,
+          ~text_only as _=?,
+          ~bare as _=?,
+          _,
+          _,
+        ) => Virtual_dom.Vdom.Node.none,
+      status: {
+        kind: Keybinding,
+        sort: Exp,
+        editor_active: true,
+        indication: None,
+        selected: false,
+        error: false,
+        warning: false,
+      },
+      core_settings: Language.CoreSettings.on,
+      view_typ: ProjectorStubs.view_typ,
+    }).
+      inline
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector="input.keybinding-capture");
+  let bool = b => Js.Unsafe.inject(Js.bool(b));
+  let string = s => Js.Unsafe.inject(Js.string(s));
+  let noop = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+  let no_alt_gr = Js.Unsafe.inject(Js.wrap_callback(_ => Js._false));
+  H.trigger(
+    render(),
+    ~event_name="onfocus",
+    ~extra_fields=[("stopPropagation", noop)],
+  );
+  H.trigger(
+    render(),
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", string(key)),
+      ("code", string(code)),
+      ("ctrlKey", bool(ctrl)),
+      ("shiftKey", bool(shift)),
+      ("altKey", bool(true)),
+      ("metaKey", bool(cmd)),
+      ("getModifierState", no_alt_gr),
+      ("stopPropagation", noop),
+      ("preventDefault", noop),
+    ],
+  );
+  H.trigger(
+    render(),
+    ~event_name="onblur",
+    ~extra_fields=[("stopPropagation", noop)],
+  );
+  Option.bind(written^, ~f=decode);
+};
+
+let keybinding_proj_records_mac_option_base_key = () => {
+  let record = record_option;
+  on(
+    Mac,
+    () => {
+      check(
+        option(string),
+        "Option+F records alt+f",
+        Some("alt+f"),
+        record(~code="KeyF", {js|ƒ|js}),
+      );
+      check(
+        option(string),
+        "Shift+Option+T records alt+shift+t",
+        Some("alt+shift+t"),
+        record(~shift=true, ~code="KeyT", {js|ˇ|js}),
+      );
+      check(
+        option(string),
+        "Option+5 records alt+5",
+        Some("alt+5"),
+        record(~code="Digit5", {js|∞|js}),
+      );
+      check(
+        option(string),
+        "Option+Space records alt+space",
+        Some("alt+space"),
+        record(~code="Space", "\xc2\xa0"),
+      );
+      check(
+        option(string),
+        "Option+E dead key records alt+e",
+        Some("alt+e"),
+        record(~code="KeyE", "Dead"),
+      );
+      check(
+        option(string),
+        "Cmd+Option+F records cmd+alt+f",
+        Some("cmd+alt+f"),
+        record(~cmd=true, ~code="KeyF", {js|ƒ|js}),
+      );
+      check(
+        option(string),
+        "Option+ArrowLeft records alt+left",
+        Some("alt+left"),
+        record(~code="ArrowLeft", "ArrowLeft"),
       );
     },
   );
@@ -432,44 +594,8 @@ let page_keys = () => {
 
 /* Whether Cmd/Ctrl+P is kept from the browser, by the page's handler for the
    whole window, wherever the focus is and whatever cell is selected */
-let printing = () =>
-  on_both(sys => {
-    let (cmd, ctrl) =
-      switch (sys) {
-      | Mac => (true, false)
-      | PC => (false, true)
-      };
-    let press = press(~cmd, ~ctrl);
-    let chord = key => (cmd ? "cmd+" : "ctrl+") ++ key;
-    let kept = (name, ~overrides, expected, key) =>
-      check(
-        bool,
-        name ++ ", " ++ sys_name(sys),
-        expected,
-        Web.Page.View.keeps_from_printing(~overrides, key),
-      );
-    let moved = ("Probe", Some(chord("j")));
-    let p = press(~code="KeyP", "p");
-    kept("Probe has it", ~overrides=[], true, p);
-    kept(
-      "on a Cyrillic layout",
-      ~overrides=[],
-      true,
-      press(~code="KeyP", {js|з|js}),
-    );
-    kept("another key", ~overrides=[], false, press(~code="KeyF", "f"));
-    kept("Probe has another key", ~overrides=[moved], false, p);
-    kept("Probe has no key", ~overrides=[("Probe", None)], false, p);
-    kept(
-      "Fold has it",
-      ~overrides=[moved, ("Fold", Some(chord("p")))],
-      true,
-      p,
-    );
-  });
-
 /* What the palette runs for its key, with the caret in the editor */
-let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
+let page_actions = () => {
   open Virtual_dom.Vdom;
   let model = Test_Undo.mk_model().current;
   let ran = ref([]);
@@ -479,13 +605,32 @@ let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
       ~selection=model.selection,
       model,
     );
-  List.filter(cursor.contextual_actions, ~f=c => Poly.equal(c.id, action))
+  (cursor.contextual_actions, ran);
+};
+
+let run_from_page = (action: A.t): list(Web.Page.Update.t) => {
+  let (actions, ran) = page_actions();
+  List.filter(actions, ~f=(c: Web.ContextualAction.t) =>
+    Poly.equal(c.id, action)
+  )
   |> List.filter_map(~f=(c: Web.ContextualAction.t) => c.update_action)
-  |> List.iter(~f=Effect.Expert.handle_non_dom_event_exn);
+  |> List.iter(~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn);
   ran^;
 };
 
 let page_offers_actions = () => {
+  check(
+    list(string),
+    "Apply Completion accepts all",
+    [
+      Web.Page.Update.show(
+        Editors(
+          Scratch(CellAction(MainEditor(Perform(ApplyCompletion(All))))),
+        ),
+      ),
+    ],
+    List.map(~f=Web.Page.Update.show, run_from_page(ApplyCompletion)),
+  );
   check(
     list(string),
     "Auto Probe toggles the mode",
@@ -678,12 +823,13 @@ let survives = (program: string) => {
 
 /* The characters of a US Mac's Option layer that are names in Hazel, alone
    or in a name: letters, and also most of the symbols */
-let names = () =>
+let names = () => {
+  survives({js|let π = 1 in π|js});
   List.iter(
     ~f=
       name => {
         check(bool, name ++ " is a name", true, Language.Token.is_var(name));
-        survives("let " ++ name ++ " = 1 in " ++ name);
+        survives(name);
       },
     [
       {js|π|js},
@@ -702,6 +848,7 @@ let names = () =>
       {js|π_2|js},
     ],
   );
+};
 
 let not_names = () => {
   let is_name = c => Language.Token.is_var(c) || Language.Token.is_ctr(c);
@@ -720,33 +867,388 @@ let not_names = () => {
   );
 };
 
+let option_space = () =>
+  on(
+    Mac,
+    () => {
+      let insert = (source, expected) => {
+        let model =
+          Web.CodeEditable.Model.mk(
+            Haz3lcore.Editor.Model.mk(
+              Test_Editing.parse_zipper(source),
+              ~root=Exp,
+            ),
+          );
+        switch (
+          Web.CodeEditable.View.dispatch_key(
+            model,
+            press(~alt=true, ~code="Space", "\xc2\xa0"),
+          )
+        ) {
+        | Action(Perform(Insert(s))) => check(string, source, expected, s)
+        | _ => fail("Option+Space did not insert at " ++ source)
+        };
+      };
+      insert("1¦", " ");
+      insert({|"a¦b"|}, "\xc2\xa0");
+    },
+  );
+
+/* Run the installed hotkeys-js on a document with just the two event
+   phases, loading the same binding code as the page. */
+let browser = () => {
+  Test_BrowserCheck.(
+    run_prebundle(
+      {|
+    var window = {addEventListener() {}}, module = {}, exports = {};
+    var down = [];
+    var document = {addEventListener(name, fn, capture) {
+      if (name === "keydown") capture ? down.unshift(fn) : down.push(fn);
+    }};
+    |}
+      ++ read_file(repo_path("node_modules/hotkeys-js/dist/hotkeys.js"))
+      ++ {|
+    var hotkeys = module.exports, Algebrite = {};
+    class Base { update() {} }
+    class NinjaKeys extends Base { _flattern(data) { return data; } }
+    |}
+      ++ marker
+      ++ {|
+    const palette = new NinjaKeys();
+    return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field) {
+      palette.data = data;
+      palette.update(new Map([["data", null]]));
+      const special = {"ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
+      const area = field === "chat-message-input" || field === "text-projector-input";
+      const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
+        type:"text", id:field, closest(selector) {
+          return field === "text-projector-input" && selector.includes(".text-projector-input")
+            ? this : null;
+        }};
+      let prevented = false;
+      const event = {type:"keydown", target, key, keyCode, ctrlKey, metaKey,
+        altKey, shiftKey, preventDefault() { prevented = true; }, stopPropagation() {}};
+      down.forEach(fn => fn(event));
+      return prevented;
+    };
+  |},
+    )
+  );
+};
+
+/* An editor or page action consumes the key before the document sees it. */
+let dispatch = (~prevented=true, ~overrides=[], ~event=?, send, data, hotkey) => {
+  module C = Web.CodeEditable;
+  module J = Js_of_ocaml.Js;
+  let model =
+    C.Model.mk(
+      Haz3lcore.Editor.Model.mk(Haz3lcore.Zipper.init(), ~root=Exp),
+    );
+  let key = Option.value(event, ~default=press_hotkey(hotkey));
+  let held = h => J.Unsafe.inject(J.bool(Poly.equal(h, Key.Down)));
+  switch (
+    C.View.dispatch_key(~overrides, model, key),
+    Web.Page.View.page_action(key),
+    key.key,
+  ) {
+  | (Ignore, None, D(name)) =>
+    let actual: J.t(bool) =
+      J.Unsafe.fun_call(
+        send,
+        [|
+          data,
+          J.Unsafe.inject(J.string(name)),
+          held(key.ctrl),
+          held(key.meta),
+          held(key.alt),
+          held(key.shift),
+        |],
+      );
+    check(
+      bool,
+      hotkey ++ " prevents the browser default",
+      prevented,
+      J.to_bool(actual),
+    );
+  | _ => fail(hotkey ++ " intercepted before palette dispatch")
+  };
+};
+
+/* Every default chord must produce exactly its command's page update. */
+let reaches_action =
+    (~overrides=[], ~event=?, send, sys, (actions, ran), action, hotkey) => {
+  let data = Web.NinjaKeys.data(~overrides, actions);
+  let name = sys_name(sys) ++ " " ++ hotkey ++ " runs " ++ A.label(action);
+  let updates = () => List.map(ran^, ~f=Web.Page.Update.show);
+  ran := [];
+  List.iter(actions, ~f=(c: Web.ContextualAction.t) =>
+    if (Poly.equal(c.id, action)) {
+      Option.iter(
+        c.update_action,
+        ~f=Virtual_dom.Vdom.Effect.Expert.handle_non_dom_event_exn,
+      );
+    }
+  );
+  let expected = updates();
+  check(int, name, 1, List.length(expected));
+  ran := [];
+  dispatch(~overrides, ~event?, send, data, hotkey);
+  check(list(string), name, expected, updates());
+};
+
+/* Every default reaches one command, on both systems. */
+let default_dispatch = () =>
+  on_both(sys => {
+    let send = browser();
+    let page = page_actions();
+    List.iter(A.all, ~f=a =>
+      Option.iter(
+        A.default_hotkey(a),
+        ~f=reaches_action(send, sys, page, a),
+      )
+    );
+  });
+
+let recorded_option_runs = () =>
+  on(
+    Mac,
+    () => {
+      let code = "KeyF";
+      let key = {js|ƒ|js};
+      let binding = record_option(~code, key);
+      let overrides = [(A.label(Fold), binding)];
+      let event = press(~alt=true, ~code, key);
+      reaches_action(
+        ~overrides,
+        ~event,
+        browser(),
+        Mac,
+        page_actions(),
+        Fold,
+        Option.value_exn(binding),
+      );
+    },
+  );
+
+let print_without_command = () =>
+  on_both(sys => {
+    let key = Poly.equal(sys, Key.Mac) ? "cmd+p" : "ctrl+p";
+    let send = browser();
+    let (actions, ran) = page_actions();
+    reaches_action(send, sys, (actions, ran), Probe, key);
+    ran := [];
+    dispatch(~prevented=false, send, Web.NinjaKeys.data([]), key);
+    let overrides = [(A.label(Probe), None)];
+    dispatch(
+      ~prevented=false,
+      ~overrides,
+      send,
+      Web.NinjaKeys.data(~overrides, actions),
+      key,
+    );
+    check(int, "no Probe", 0, List.length(ran^));
+  });
+
+let alias_collision = () =>
+  on(
+    PC,
+    () => {
+      let overrides = [
+        (A.label(Fold), Some("ctrl+enter")),
+        (A.label(Statics), Some("ctrl+return")),
+      ];
+      let (actions, ran) = page_actions();
+      dispatch(
+        ~event=press(~ctrl=true, "Enter"),
+        ~overrides,
+        browser(),
+        Web.NinjaKeys.data(~overrides, actions),
+        "ctrl+enter",
+      );
+      check(int, "one update for Enter", 1, List.length(ran^));
+    },
+  );
+
+let redo_alias = () =>
+  on(
+    PC,
+    () => {
+      let send = browser();
+      reaches_action(send, PC, page_actions(), Redo, "ctrl+y");
+      reaches_action(
+        ~overrides=[("Fold", Some("ctrl+y"))],
+        send,
+        PC,
+        page_actions(),
+        Fold,
+        "ctrl+y",
+      );
+    },
+  );
+
+/* Commands in the editor must leave the same letters alone in fields. */
+let field_keys = () =>
+  on_both(sys => {
+    module J = Js_of_ocaml.Js;
+    let send = browser();
+    let (actions, ran) = page_actions();
+    let data = Web.NinjaKeys.data(actions);
+    let mac = Poly.equal(sys, Key.Mac);
+    let bool = b => J.Unsafe.inject(J.bool(b));
+    let text = s => J.Unsafe.inject(J.string(s));
+    let check_field = (field, ~probe) =>
+      List.iter(
+        probe ? ["p"] : ["p", "f", "t", "l", "m"],
+        ~f=letter => {
+          let name = sys_name(sys) ++ " " ++ field ++ " " ++ letter;
+          ran := [];
+          let prevented =
+            J.Unsafe.fun_call(
+              send,
+              [|
+                data,
+                text(letter),
+                bool(probe ? !mac : mac),
+                bool(probe && mac),
+                bool(!probe && !mac),
+                bool(false),
+                text(field),
+              |],
+            );
+          check(
+            Alcotest.bool,
+            name ++ " default",
+            false,
+            J.to_bool(prevented),
+          );
+          check(int, name ++ " updates", 0, List.length(ran^));
+        },
+      );
+    List.iter(
+      [
+        "input",
+        "chat-message-input",
+        "text-projector-input",
+        "title-input-box",
+      ],
+      ~f=field => {
+        check_field(field, ~probe=false);
+        check_field(field, ~probe=true);
+      },
+    );
+  });
+
 let tests = [
   (
     "Keyboard.Keys",
     [
       test_case("the keys of the actions", `Quick, keys_of_actions),
+      test_case("every default reaches its action", `Quick, default_dispatch),
+      test_case("recorded Option+F runs Fold", `Quick, recorded_option_runs),
+      test_case("Ctrl+Y redoes unless assigned", `Quick, redo_alias),
+      test_case("fields keep their letter shortcuts", `Quick, field_keys),
       test_case("one action per key", `Quick, one_action_per_key),
       test_case("Option is for typing", `Quick, option_is_for_typing),
+      test_case("print without a command", `Quick, print_without_command),
       test_case(
-        "the editor leaves the actions' keys alone",
+        "one event with two hotkeys-js spellings",
         `Quick,
-        editor_leaves_action_keys_alone,
+        alias_collision,
+      ),
+      test_case("PC Alt records Meta2", `Quick, () =>
+        on(PC, () =>
+          check(
+            option(string),
+            "PC Alt becomes Mac Control",
+            Some("ctrl+f"),
+            record_option(
+              ~decode=b => on(Mac, () => A.S.string_of_binding(b)),
+              ~code="KeyF",
+              "f",
+            ),
+          )
+        )
+      ),
+      test_case("one explicit key beats an absent default", `Quick, () =>
+        on(PC, () =>
+          reaches_action(
+            ~overrides=[(A.label(Fold), Some("alt+p"))],
+            browser(),
+            PC,
+            page_actions(),
+            Fold,
+            "alt+p",
+          )
+        )
+      ),
+      test_case("two explicit rows run only the first", `Quick, () =>
+        on(
+          PC,
+          () => {
+            let overrides = [
+              (A.label(Fold), Some("alt+j")),
+              (A.label(Statics), Some("alt+j")),
+            ];
+            check(
+              list(string),
+              "report conflict",
+              ["Alt+J runs Fold. Choose another key for Statics."],
+              A.conflicts(~overrides),
+            );
+            reaches_action(
+              ~overrides,
+              browser(),
+              PC,
+              page_actions(),
+              Fold,
+              "alt+j",
+            );
+          },
+        )
+      ),
+      test_case("clearing Pretty Print frees lowercase s", `Quick, () =>
+        on_both(sys => {
+          let mac = Poly.equal(sys, Key.Mac);
+          let key =
+            press(~cmd=mac, ~ctrl=!mac, ~shift=true, ~code="KeyS", "s");
+          check(
+            bool,
+            "free",
+            true,
+            Option.is_none(
+              Web.Keyboard.handle_key_event(
+                ~overrides=[(A.label(PrettyPrint), None)],
+                key,
+              ),
+            ),
+          );
+        })
       ),
       test_case(
         "configured Option shortcuts beat character insertion",
         `Quick,
         option_shortcuts_beat_typing,
       ),
+      test_case(
+        "recording macOS Option shortcuts stores base key names",
+        `Quick,
+        keybinding_proj_records_mac_option_base_key,
+      ),
       test_case("the old keys do nothing", `Quick, old_keys),
       test_case("labels", `Quick, labels),
       test_case("the page's own keys", `Quick, page_keys),
-      test_case("Cmd/Ctrl+P does not print", `Quick, printing),
       test_case("the page offers the actions", `Quick, page_offers_actions),
     ],
   ),
   (
     "Keyboard.Characters",
     [
+      test_case(
+        "Option+Space distinguishes code and strings",
+        `Quick,
+        option_space,
+      ),
       test_case("Option types", `Quick, option_types),
       test_case("AltGr types", `Quick, alt_gr_types),
       test_case("what does not type", `Quick, not_typed),

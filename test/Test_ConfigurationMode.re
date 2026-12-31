@@ -155,6 +155,18 @@ let edited_key_differs = () =>
       ),
   );
 
+/* A theme cached by another build must not pass for this one's: the key
+   starts with the committed table's stamp, where the head script looks. */
+let key_starts_with_the_table_stamp = () =>
+  check(
+    string,
+    "the key's first part is the table's stamp",
+    Lazy.force(Web.ColorConfiguration.table_stamp),
+    CM.theme_key(CM.StoreConfig.default())
+    |> String.split(~on=':')
+    |> List.hd_exn,
+  );
+
 /* The inline <head> script in index.html parses this format too, so the
    values that actually occur — parens, commas, spaces, percent, hash — have
    to survive it. Newline is the delimiter precisely because no CSS color
@@ -180,7 +192,7 @@ let startup_theme_is_complete = () => {
   let produced =
     List.map(
       ~f=fst,
-      Web.ColorConfiguration.vars_of_source(
+      Web.ColorConfiguration.theme_of_slide(
         CM.colors_source(CM.StoreConfig.default()),
       ),
     );
@@ -193,6 +205,35 @@ let startup_theme_is_complete = () => {
       ~f=n => !List.mem(produced, n, ~equal=String.equal),
       declared,
     ),
+  );
+};
+
+/* Which slides the committed table answers for. An older build may have
+   stored an unchanged slide as text of its own, which must still count as
+   the committed one; any other slide must get its own colors, or none. */
+let the_table_is_only_for_the_committed_slide = () => {
+  module CC = Web.ColorConfiguration;
+  check(
+    bool,
+    "a stored copy that was not changed counts as committed",
+    true,
+    CC.is_committed(
+      PersistentZipper.persist(
+        PersistentZipper.unpersist(CC.source, ~root=Exp),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "an edited slide does not",
+    false,
+    CC.is_committed(edited_source()),
+  );
+  check(
+    list(pair(string, string)),
+    "a slide that is no theme gets no colors from the table",
+    [],
+    CC.theme_of_slide(PersistentZipper.of_slide_text("1 + 1")),
   );
 };
 
@@ -236,7 +277,173 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+/* Every evaluation of the slide arrives here, those of a half-finished edit
+   included, and such a slide may be no theme at all. The cached theme has to
+   survive it, or a reload before the slide is repaired loses the colors. */
+let a_non_theme_keeps_the_cached_theme = () => {
+  Test_HazelDB.fake_storage();
+  let cached =
+    CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
+  Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=_ => (),
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(EmptyHole),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      CM.Model.unpersist(
+        ~settings=Language.CoreSettings.on,
+        CM.StoreConfig.default(),
+      ),
+    );
+  check(
+    option(string),
+    "the cache still holds the last theme",
+    Some(cached),
+    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+  );
+};
+
+let slide_models = () => {
+  let load = CM.Model.unpersist(~settings=Language.CoreSettings.on);
+  let defaults = CM.StoreConfig.default();
+  let original = load(defaults);
+  let zipper = (cell: Web.CellEditor.Model.t) =>
+    cell.editor.editor.state.zipper;
+  let colors = CM.Model.get_current_config(original) |> snd |> zipper;
+  /* The slide starts with comments. Put the caret on the first let. */
+  let seg = Zipper.zip(colors);
+  let multi =
+    Move.jump_to_id_indicated(
+      colors,
+      Segment.root_id(Segment.skel(seg), seg),
+    )
+    |> Option.value_exn
+    |> Test_Editing.perform_one(Probe(ToggleManual))
+    |> Result.ok
+    |> Option.value_exn;
+  check(
+    bool,
+    "multi on Colors",
+    false,
+    Id.Map.is_empty(multi.refractors.multis.ids),
+  );
+  let cell = Web.CellEditor.Model.mk(Editor.Model.mk(multi, ~root=Exp));
+  let (_, stored) =
+    CM.Model.persist({
+      ...original,
+      configs: [(ColorScheme, cell)],
+    });
+  check(
+    bool,
+    "save the multi alone",
+    true,
+    Option.is_some(snd(List.hd_exn(stored))),
+  );
+  let edit = ((ct, cell)) => {
+    let z = zipper(cell);
+    let edited =
+      ZipperBase.MapPiece.go(
+        fun
+        | Projector(p) => [
+            Projector({
+              ...p,
+              model: p.model ++ " ",
+            }),
+          ]
+        | piece => [piece],
+        z,
+      );
+    check(bool, "edited projectors", false, phys_equal(z, edited));
+    check(
+      string,
+      "same text",
+      PersistentZipper.to_string(z),
+      PersistentZipper.to_string(edited),
+    );
+    (ct, Web.CellEditor.Model.mk(Editor.Model.mk(edited, ~root=Exp)));
+  };
+  let edited = {
+    ...original,
+    configs: List.map(original.configs, ~f=edit),
+  };
+  let saved = CM.Model.persist(edited);
+  List.iter(snd(saved), ~f=((name, cell)) =>
+    check(bool, name, true, Option.is_some(cell))
+  );
+  check(
+    bool,
+    "unchanged defaults",
+    true,
+    Poly.equal(defaults, CM.Model.persist(original)),
+  );
+  let programs = (m: CM.Model.t) =>
+    List.map(m.configs, ~f=((_, cell)) =>
+      PersistentZipper.persist(zipper(cell)).zipper
+    );
+  check(
+    bool,
+    "saved models survive reload",
+    true,
+    Poly.equal(programs(edited), programs(load(saved))),
+  );
+};
+
+let pending_shortcuts = () => {
+  let model =
+    CM.Model.unpersist(
+      ~settings=Language.CoreSettings.on,
+      CM.StoreConfig.default(),
+    )
+    |> CM.Model.switch_config(Shortcuts);
+  let keys = [(Web.ShortcutAction.label(Fold), Some("alt+j"))];
+  let current = ref(keys);
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=
+        fun
+        | Set(SetShortcutOverrides(next)) => current := next
+        | _ => (),
+      ~settings={
+        ...Web.Settings.Model.init,
+        shortcut_overrides: keys,
+      },
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result: Language.Exp.fresh(Tuple([])),
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      model,
+    );
+  check(list(pair(string, option(string))), "keep Alt+J", keys, current^);
+};
 let tests = [
+  (
+    "ConfigurationMode.models",
+    [
+      test_case(
+        "pending shortcuts keep active bindings",
+        `Slow,
+        pending_shortcuts,
+      ),
+      test_case("save model-only changes", `Slow, slide_models),
+    ],
+  ),
   (
     "ConfigurationMode.default_source",
     List.map(
@@ -263,12 +470,20 @@ let tests = [
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
-      /* Slow: it analyzes the whole Colors slide (see
-         Test_ColorConfiguration) */
+      test_case(
+        "the key starts with the table's stamp",
+        `Quick,
+        key_starts_with_the_table_stamp,
+      ),
       test_case(
         "startup theme is complete",
-        `Slow,
+        `Quick,
         startup_theme_is_complete,
+      ),
+      test_case(
+        "the table is only for the committed slide",
+        `Quick,
+        the_table_is_only_for_the_committed_slide,
       ),
     ],
   ),
@@ -279,6 +494,11 @@ let tests = [
         "value read back matches the event",
         `Quick,
         value_read_back_matches_the_event,
+      ),
+      test_case(
+        "a slide that is no theme keeps the cached one",
+        `Quick,
+        a_non_theme_keeps_the_cached_theme,
       ),
     ],
   ),

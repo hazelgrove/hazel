@@ -24,7 +24,18 @@ let right_associative = (level: t) => {
 
 let max: t = 0;
 
+// `M.T` qualified access (and expression-level `m.x` field access)
+// must bind tighter than the type-level postfix application `T(Int)`,
+// so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`.
+let dot = 10 |> left_associative;
+
 // ========== TYPES ==========
+/* A type path (`m.T`) binds tighter than every other type operator, as
+   the Menhir grammar's DOT does, so `m.T -> m.T` is a function type
+   between two paths. Not the expression `dot`, which is looser than all
+   of these. */
+let type_dot = 10 |> left_associative;
+// _____.T
 let type_sum_ap = 11;
 // _____ (Int)
 // + T1 + _____
@@ -34,15 +45,11 @@ let type_arrow = 13 |> right_associative;
 // Int -> _____
 // String , _____ , String
 let type_prod = 14;
-let type_binder = 15;
-// poly t -> _____
-// rec t -> _____
 
 // ======== PATTERNS =========
 // ======= EXPRESSIONS =======
 
 // $_____
-let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____
@@ -106,6 +113,10 @@ let let_ = 45;
 /* Rules looser than commas so can do `case a,b | _ => ... */
 let rule_sep = 46;
 
+/* A missing operator can end a declaration, but never takes in the
+   next item past a real semicolon. */
+let mod_gap = 46;
+
 /* Module-level semicolon: looser than let/type so that
    `let x = 1; let y = 2` parses as two separate module items,
    not as `let x = (1; let y = 2)` */
@@ -128,6 +139,19 @@ let associativity_map: IntMap.t(Direction.t) =
 
 let associativity = (p: t): option(Direction.t) =>
   IntMap.find_opt(p, associativity_map);
+
+/* Whether an operand between an operator of precedence `left` and one of
+   precedence `right` belongs to the right one */
+let right_takes_operand = (~left: t, ~right: t): bool =>
+  switch (compare(left, right)) {
+  | 0 =>
+    switch (associativity(left)) {
+    | Some(Left) => false
+    | Some(Right)
+    | None => true
+    }
+  | c => c < 0
+  };
 
 let of_bin_op: Language.Operators.op_bin => t =
   fun

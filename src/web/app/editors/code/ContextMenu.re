@@ -92,7 +92,7 @@ let probe_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_probe => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_probe => [
       action_item(
         ~shortcut=?key_label(Probe),
         if (is_def) {
@@ -129,7 +129,7 @@ let type_annotation_data =
     )
     : list(Menu.item(command)) =>
   switch (ci) {
-  | Some(InfoExp(_) | InfoPat(_)) when can_type => [
+  | Some(InfoExp(_) | InfoPat(_) | InfoLabel(_)) when can_type => [
       action_item(
         ~shortcut=?key_label(Statics),
         switch (probe_status) {
@@ -149,10 +149,11 @@ let type_annotation_data =
 let jump_to_binding_data =
     (
       ~key_label: ShortcutAction.t => option(string),
+      info_map: Language.Statics.Map.t,
       ci: option(Language.Info.t),
     )
     : list(Menu.item(command)) =>
-  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
+  switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
   | Some(_) => [
       action_item(
         ~shortcut=?key_label(GoToDefinition),
@@ -179,7 +180,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
+        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
       action_item(
         ~shortcut=?key_label(Introduce),
         "Introduce",
@@ -202,6 +203,8 @@ let introduce_data =
         Action.Introduce,
       ),
     ]
+  /* As in Introduce.introduce: only these holes have an expected type to go
+     by. */
   | _ => []
   };
 
@@ -442,7 +445,7 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(~key_label, ci)
+    jump_to_binding_data(~key_label, info_map, ci)
     @ select_current_term_data(~key_label),
     /* Section 2: Clipboard */
     clipboard_data(z),
