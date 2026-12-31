@@ -281,7 +281,9 @@ let delete_to_line_end = (z: t, ~root) => {
         && List.for_all(rest, ~f=Piece.is_gap)
         && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
-  | _ => delete_selection(selected, ~root)
+  | (Outer, _, _)
+  | (Inner(_), None, _)
+  | (Inner(_), Some(_), [] | [_, ..._]) => delete_selection(selected, ~root)
   };
 };
 
