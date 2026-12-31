@@ -778,6 +778,8 @@ let reveal = (~settings, id, whole: CellEditor.Model.t) => {
       | Some(
           { selection: { content: [Projector({ kind: Fold, _ })], _ }, _ } as z,
         ) => z
+      /* Removing a projector is safe only after selecting exactly the fold
+         we set out to reveal. Reject any other selection. */
       | _ => Updated.raise_invalid_action(w)
       };
     CellEditor.Update.update(
