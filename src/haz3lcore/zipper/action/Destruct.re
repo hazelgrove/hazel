@@ -281,7 +281,8 @@ let delete_to_line_end = (z: t, ~root) => {
         && List.for_all(rest, ~f=Piece.is_gap)
         && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
-  | _ => delete_selection(selected, ~root)
+  | (Outer | Inner(_), None | Some(_), [] | [_, ..._]) =>
+    delete_selection(selected, ~root)
   };
 };
 
@@ -326,7 +327,9 @@ let transpose_across = (z, ~root) => {
   let* right_c = char_on(Right, z);
   let* (z1, _) = destruct(Left, z, ~root);
   let* (z2, _) = destruct(Right, z1, ~root);
-  Settle.type_text(~auto_indent=false, ~was=z, [right_c, left_c], z2, ~root);
+  /* Settling the temporary gap would merge the neighbors and discard
+     their IDs before the swapped characters separate them again. */
+  Settle.type_text(~auto_indent=false, [right_c, left_c], z2, ~root);
 };
 
 let transpose = (z: t, ~root): option(t) =>
@@ -355,6 +358,9 @@ let transpose = (z: t, ~root): option(t) =>
             || quoted
             && !Token.is_string_or_comment(next)) {
           None;
+        } else if (next == t) {
+          /* Retyping an unchanged operator would retire its probe. */
+          Move.by_char(Right, z);
         } else if (!quoted
                    && (
                      !Form.is_potential_token(next)

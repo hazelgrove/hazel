@@ -159,9 +159,12 @@ let word_rest = (~for_delete, d: Direction.t, ahead) => {
     skip(word_class(x), xs)
   | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
     switch (skip(`Space, xs)) {
-    | [x, ...ys] when !Poly.equal(word_class(x), `Break) =>
-      skip(word_class(x), ys)
-    | ys => ys
+    | [] => []
+    | [x, ...ys] as rest =>
+      switch (word_class(x)) {
+      | `Break => rest
+      | (`Word | `Separator | `Space) as kind => skip(kind, ys)
+      }
     }
   | [c, ...xs] => skip(word_class(c), xs)
   };

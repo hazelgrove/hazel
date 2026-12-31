@@ -674,6 +674,45 @@ let follow_law = {
   );
 };
 
+/* Transposition keeps the probe on the surviving token at the start. */
+let transpose_probe = (text, left, expected, kept) => {
+  let z =
+    Test_Editing.perform(Zipper.init(), [Paste(text), ...Test_Editing.mv_l(left)]);
+  let first_id = z => {
+    let (at, id, token, _) = List.hd_exn(pieces(z));
+    Alcotest.(check(int))("initial offset", 0, at);
+    Alcotest.(check(bool))("manual probe on " ++ token, true, Zipper.has_manual(z, id));
+    (id, token);
+  };
+  let (id, _) = first_id(z);
+  let after = Test_Editing.perform(z, [Transpose]);
+  Alcotest.(check(string))("caret", expected, Test_Editing.text_at_caret(after));
+  let (now, token) = first_id(after);
+  Alcotest.(check(string))("probed text", kept, token);
+  Alcotest.(check(bool))("original ID", true, id == now);
+};
+
+let transpose_numbers = {
+  open QCheck.Gen;
+  let cases = {
+    let* n = int_range(10, 9999);
+    let+ op = oneof_list(["+", "*", "/"]);
+    (Int.to_string(n), op);
+  };
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    "Transposing the last digit past an operator preserves the probed prefix",
+    QCheck.make(~print=((n, op)) => n ++ "¦" ++ op ++ "4", cases),
+    ((n, op)) => {
+      let prefix = String.drop_suffix(n, 1);
+      transpose_probe("^^probe(" ++ n ++ ")" ++ op ++ "4", 2,
+        prefix ++ op ++ String.suffix(n, 1) ++ "¦4", prefix);
+      true;
+    },
+  );
+};
+
 let tests = (
   "Editing.DeleteWord",
   [
@@ -697,6 +736,11 @@ let tests = (
           Right,
           [Edit(Destruct(Local(Right, ByChar)))],
         )
+      )
+    ),
+    Alcotest.test_case("transposing equal characters preserves the operator probe", `Quick, () =>
+      List.iter(["==", "++", "&&", "||"], ~f=op =>
+        transpose_probe("^^probe(" ++ op ++ ")", 1, op ++ "¦", op)
       )
     ),
     split_float,
@@ -741,5 +785,6 @@ let tests = (
     ...unicode_cases,
   ]
   @ law
-  @ follow_law,
+  @ follow_law
+  @ transpose_numbers,
 );
