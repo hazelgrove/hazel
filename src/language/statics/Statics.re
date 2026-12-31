@@ -7038,6 +7038,18 @@ and upat_to_info_map =
                     CoCtx.empty,
                     m,
                   )
+                /* When asking what the pattern requires of a definition,
+                   a known field type need not fix the label. An unknown
+                   field type already leaves it open. */
+                | None
+                    when
+                      is_synswitch
+                      && TupleEntry.type_is_closed(Unlabeled(info.ty)) => (
+                    Some(Label.temp(EmptyHole)),
+                    Unlabeled(value_elab),
+                    CoCtx.empty,
+                    m,
+                  )
                 | None => (None, Unlabeled(value_elab), CoCtx.empty, m)
                 }
               | Labeled(eq, l, _) =>

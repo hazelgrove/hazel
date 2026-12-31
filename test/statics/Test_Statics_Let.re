@@ -352,6 +352,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
           sp("(%s : %s)", x, t),
           sp("(%s : %s, %s : %s)", x, t, y, u),
           sp("(%s : %s, %s)", x, t, y),
+          sp("(0, %s)", y),
           sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
           sp("(%s, %s) : (%s, %s)", x, y, t, u),
           sp("[%s : %s]", x, t),
@@ -714,9 +715,51 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
 
 let fact = {|let fact = fun n -> if n == 0 then 1 else n * fact(n - 1) in fact(5)|};
 
+/* A positional tuple pattern in a let misses exactly when a value escapes
+   it. Omitted labels do not give the definition a type error. */
+let let_takes_labels = ((src, misses)) => {
+  let marks = errors(statics(parse_exp(src))) |> List.concat_map(~f=snd);
+  switch (marks) {
+  | [] => !misses
+  | [InexhaustiveMatch([], Pat(_))] => misses
+  | _ => QCheck.Test.fail_report(show_issue(Marks(marks)))
+  };
+};
+
+let labeled_lets = {
+  open Test_CoverageLaws;
+  let draw = rs => {
+    let inner = Tuple([(Named("a"), Int), (Named("b"), Bool)]);
+    let ty =
+      QCheck.Gen.oneof_list(
+        [inner, pair_type(inner, Bool), List(inner)],
+        rs,
+      );
+    let pat = gen_own_pat(~clean=true, ty, rs);
+    let (plain, _) = render(~note=ignore, ~wrap=(_, t) => t, rs, true, ty);
+    let src =
+      Printf.sprintf(
+        "fun x : (%s) -> let %s = x in 0",
+        K.Print.typ(plain),
+        source(pat),
+      );
+    let misses =
+      List.exists(values(ty), ~f=v => !matches(~holes=false, pat, v));
+    (src, misses);
+  };
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "A let takes missing labels from the value it matches",
+    QCheck.make(~print=fst, draw),
+    let_takes_labels,
+  );
+};
+
 let tests = (
   "Statics.Let",
-  [
+  labeled_lets
+  @ [
     synthesizes(
       "inexhaustive let synthesizes its body type (#1671)",
       {|let [x] = [1] in 1|},
