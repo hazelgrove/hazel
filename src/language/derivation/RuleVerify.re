@@ -5,7 +5,7 @@
   conclusion/premises drawn from the user's derivation, [verify] returns a list
   of [failure]s describing why the step does not match, or the empty list if it
   checks. [go_spec] walks the spec and the syntax in lockstep, binding
-  spec-side variables to their actual matches in a [map]; [go_test] then runs
+  all occurrences of each spec-side variable; [go_test] then runs
   the rule's side-conditions (e.g. membership, equality) over those bindings.
  */
 open Util;
@@ -107,13 +107,23 @@ let agree = (~skip_hole, syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
     Drv.Any.eq(syntax, syntax', ~skip_hole)
   };
 
+/* A blank in the conclusion can fit two incompatible premises. Keep each
+   incomplete context until a complete one fixes the set for the whole step. */
+let incomplete_context = ((_, syntax)) =>
+  switch (syntax: Drv.Any.t) {
+  | Exp({ term: Ctx(_) | Hole(_), _ }) => DrvTerm.Any.contains_hole(syntax)
+  | _ => false
+  };
+
+type matches = String.Map.t(list(specced));
+
 /* Walk a spec term and the concrete syntax in lockstep:
    - atomic specs (e.g. [Truth]) must match the syntax exactly;
-   - spec-side [Var(name)]s are looked up in [map] and either bound, or
-     required to match their previous binding (yielding [NotEqual] on a
+   - spec-side [Var(name)]s are looked up in [matches] and either bound, or
+     required to match their previous bindings (yielding [NotEqual] on a
      mismatch);
    - shape mismatches produce [FailMatch]. */
-let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
+let rec go_spec: ((matches, list(failure)), specced) => (matches, list(failure)) =
         ((map, res) as info, (spec, syntax) as specced) => {
   let go_exp = (spec, syntax) =>
     go_spec(_, (Exp(spec), Exp(syntax)): specced);
@@ -125,14 +135,19 @@ let rec go_spec: ((map, list(failure)), specced) => (map, list(failure)) =
     go_spec(_, (TPat(spec), TPat(syntax)): specced);
   let failunbox = (map, [FailMatch(specced), ...res]);
   let register = s => {
-    switch (Map.find(map, s)) {
-    | Some((_, syntax') as specced') => (
-        map,
-        agree(~skip_hole=false, syntax, syntax')
-          ? res : [NotEqual(specced, specced'), ...res],
-      )
-    | None => (Map.set(map, ~key=s, ~data=specced), res)
-    };
+    let previous = Map.find_multi(map, s);
+    let res =
+      List.fold(previous, ~init=res, ~f=(res, (_, other) as prior) =>
+        agree(~skip_hole=false, syntax, other)
+          ? res : [NotEqual(specced, prior), ...res]
+      );
+    let map =
+      switch (previous) {
+      | [first, ..._] when !incomplete_context(first) => map
+      | _ when incomplete_context(specced) => Map.add_multi(map, ~key=s, ~data=specced)
+      | _ => Map.set(map, ~key=s, ~data=[specced])
+      };
+    (map, res);
   };
   switch (spec, syntax) {
   | (Exp(spec), Exp(syntax)) =>
@@ -506,7 +521,7 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       go_specs(xs, ys, go_spec(acc, (Exp(x), Exp(y))))
     | _ => acc
     };
-  let (map, res) =
+  let (matches, res) =
     go_specs(
       [concl, ...prems],
       [concl_syntax, ...prems_syntax],
@@ -525,7 +540,8 @@ let verify: (t, (Drv.Exp.t, list(Drv.Exp.t))) => res =
       | Some(failure) => [failure, ...res]
       }
     );
-  List.is_empty(res) ? go_tests(map, res, tests) : res;
+  List.is_empty(res) && !List.is_empty(tests)
+    ? go_tests(Map.map(matches, ~f=List.hd_exn), res, tests) : res;
 };
 
 /* Debug helper: print every rule's spec (premises, conclusion, test count)

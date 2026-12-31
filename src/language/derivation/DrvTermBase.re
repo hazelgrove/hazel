@@ -654,48 +654,9 @@ and Exp: {
       | (HasType(a, _), HasType(b, _)) => eq(a, b)
       | (Syn(a, _), Syn(b, _)) => eq(a, b)
       | (Ana(a, _), Ana(b, _)) => eq(a, b)
-      | (
-          Hole(_) | Quote(_) | Var(_) | Parens(_) | Tuple(_) | Val(_) | Eval(_) |
-          Entail(_) |
-          Consistent(_) |
-          MatchedArrow(_) |
-          MatchedProd(_) |
-          MatchedSum(_) |
-          Ctx(_) |
-          Cons(_) |
-          Concat(_) |
-          Type(_) |
-          HasType(_) |
-          Syn(_) |
-          Ana(_) |
-          And(_) |
-          Or(_) |
-          Impl(_) |
-          Truth |
-          Falsity |
-          NumLit(_) |
-          Neg(_) |
-          BinOp(_) |
-          True |
-          False |
-          If(_) |
-          Let(_) |
-          Fix(_) |
-          Fun(_) |
-          Ap(_) |
-          Pair(_) |
-          Triv |
-          PrjL(_) |
-          PrjR(_) |
-          InjL(_) |
-          InjR(_) |
-          Case(_) |
-          Roll(_) |
-          Unroll(_) |
-          ExpHole,
-          _,
-        ) =>
-        eq(p, p')
+      /* Other hypotheses have no separate key. Only an equal hypothesis
+         replaces one already in the set. */
+      | _ => eq(p, p')
       };
     let rec insert =
       fun

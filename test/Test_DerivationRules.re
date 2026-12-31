@@ -1,3 +1,4 @@
+open Poly;
 open Alcotest;
 open Haz3lcore;
 open Language;
@@ -283,47 +284,157 @@ let test_contexts = () => {
   wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
 };
 
-let and_step = (context, premise) => {
+let grade = (leaf, expected) => {
+    let answer =
+      Scopes.under_scopes(
+        layers,
+        ~binder=i => "b" ++ string_of_int(i),
+        ~leaf,
+      );
+    Bool.equal(let_step(original, answer), expected)
+    && Bool.equal(let_step(renamed, answer), expected);
+  };
+  grade("y", true) && grade("b0", false);
+};
+
+let substitution_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=500,
+    "renaming before or after substitution preserves the grade",
+    QCheck.make(
+      ~print=
+        layers =>
+          show_jdmt(
+            Scopes.under_scopes(layers, ~binder=_ => "y", ~leaf="x"),
+          ),
+      Scopes.scopes(6),
+    ),
+    renaming_preserves_grade,
+  );
+
+/* Each branch has its own scope. The other branch must also bind a variable. */
+let test_case_binders = () => {
+  let left = "case L(2) | L(x) => x | R(y) => x end";
+  let right = "case R(2) | L(x) => y | R(y) => y end";
+  let step = (verdict, rule, inj, l, r, result) =>
+    verdict(
+      rule,
+      "case p | L(x) => " ++ l ++ " | R(y) => " ++ r ++ " end \\=/ 2",
+      ["p \\=/ " ++ inj ++ "(1)", result ++ " \\=/ 2"],
+    );
+  step(
+    correct,
+    E_Case_L,
+    "L",
+    left,
+    "r",
+    "case L(2) | L(x) => x | R(y) => 1 end",
+  );
+  step(
+    wrong,
+    E_Case_L,
+    "L",
+    left,
+    "r",
+    "case L(2) | L(x) => 1 | R(y) => 1 end",
+  );
+  step(
+    correct,
+    E_Case_R,
+    "R",
+    "l",
+    right,
+    "case R(2) | L(x) => 1 | R(y) => y end",
+  );
+};
+
+let test_unused_binder = () => {
+  wrong(
+    E_Case_L,
+    "case p | L(x) => x | R((y,w)) => r end \\=/ 1",
+    ["p \\=/ L(1)", "1 \\=/ 1"],
+  );
+  wrong(
+    E_Case_R,
+    "case p | L((x,w)) => l | R(y) => y end \\=/ 1",
+    ["p \\=/ R(1)", "1 \\=/ 1"],
+  );
+};
+
+let test_contexts = () => {
+  /* A hypothesis that is there already, and spacing. */
+  correct(Implies_I, "[A] |- A ==> B", ["[A] |- B"]);
+  correct(Implies_I, "[ A ] |- ( A ) ==> B", ["[A] |- B"]);
+  /* Any order. */
+  correct(Implies_I, "[A] |- B ==> A", ["[A, B] |- A"]);
+  correct(Implies_I, "[A] |- B ==> A", ["[B, A] |- A"]);
+  correct(And_I, "[A, B] |- A /\\ B", ["[B, A] |- A", "[A, B] |- B"]);
+  let id = "(fun x -> x) : (Num -> Num)";
+  correct(
+    T_Fun,
+    "[y : Bool] |- " ++ id,
+    ["[(y : Bool), (x : Num)] |- x : Num"],
+  );
+  /* A new x replaces the old one wherever that is. */
+  let outer = "[(y : Bool), (x : Bool)] |- ";
+  correct(T_Fun, outer ++ id, ["[(y : Bool), (x : Num)] |- x : Num"]);
+  wrong(T_Fun, outer ++ id, ["[(y : Bool), (x : Bool)] |- x : Num"]);
+  wrong(
+    T_Fun,
+    outer ++ id,
+    ["[(x : Num), (y : Bool), (x : Bool)] |- x : Num"],
+  );
+  wrong(Implies_I, "[A] |- B ==> A", ["[B] |- A"]);
+  wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
+};
+
+let grade = failures =>
+  List.is_empty(failures)
+    ? `Full
+    : Option.is_some(RuleVerify.all_partial_correct(failures)) ? `Partial : `Wrong;
+
+let and_step = (context, left, right) => {
   let e = Drv.Exp.fresh;
   let (a, b) = (e(Var("A")), e(Var("B")));
   let entails = (ctx, p) => e(Entail(e(Ctx(ctx)), p));
   RuleVerify.verify(
     RuleSpec.of_spec(And_I),
-    (
-      entails(context, e(And(a, b))),
-      [entails(premise, a), entails(context, b)],
-    ),
-  );
+    (entails(context, e(And(a, b))), [entails(left, a), entails(right, b)]),
+  ) |> grade;
 };
 
-/* Permuting a premise keeps full credit. Hiding one distinct assumption
+/* The two premises must agree on what fills the blank in the conclusion. */
+let common_context = (left, right) => {
+  let blank = [Drv.Exp.fresh(Hole(EmptyHole)), ...List.tl_exn(left)];
+  and_step(blank, left, right) == `Partial
+  && and_step(blank, left, [Drv.Exp.fresh(Var("C")), ...List.tl_exn(left)]) == `Wrong;
+};
+
+/* Permuting either premise keeps full credit. Hiding one distinct assumption
    gives partial credit, and deleting it makes the step wrong. */
-let context_order = names => {
+let context_order = ((left, right)) => {
   let vars = List.map(~f=x => Drv.Exp.fresh(Var(x)));
-  let grade = and_step(vars(List.sort(names, ~compare=String.compare)));
-  let rest = vars(List.tl_exn(names));
-  let partial = grade([Drv.Exp.fresh(Hole(EmptyHole)), ...rest]);
-  let missing = grade(rest);
-  List.is_empty(grade(vars(names)))
-  && !List.is_empty(partial)
-  && Option.is_some(RuleVerify.all_partial_correct(partial))
-  && !List.is_empty(missing)
-  && Option.is_none(RuleVerify.all_partial_correct(missing));
+  let context = vars(List.sort(left, ~compare=String.compare));
+  let (left, right) = (vars(left), vars(right));
+  let rest = List.tl_exn(left);
+  and_step(context, left, right) == `Full
+  && and_step(context, [Drv.Exp.fresh(Hole(EmptyHole)), ...rest], right) == `Partial
+  && and_step(context, rest, right) == `Wrong
+  && common_context(left, right);
 };
 
 let context_law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=120,
-    "context order preserves grades and a blank differs from a deletion",
+    "permuted contexts must admit the same filling",
     QCheck.make(
-      ~print=String.concat(~sep=","),
+      ~print=QCheck.Print.pair(String.concat(~sep=","), String.concat(~sep=",")),
       st => {
-        let n = QCheck.Gen.int_range(2, 8, st);
-        QCheck.Gen.shuffle_list(
-          List.init(n, ~f=i => "P" ++ string_of_int(i)),
-          st,
-        );
+        let n = QCheck.Gen.int_range(1, 8, st);
+        let shuffle = QCheck.Gen.shuffle_list(List.init(n, ~f=i => "P" ++ string_of_int(i)));
+        (shuffle(st), shuffle(st));
       },
     ),
     context_order,
@@ -336,15 +447,14 @@ let test_contexts_with_holes = () => {
   let hole = (): Drv.Exp.t => Drv.Exp.fresh(Hole(EmptyHole));
   let (a, b) = (v("A"), v("B"));
   let is_partial = (expected, msg, conclusion, premise) => {
-    let res = and_step(conclusion, premise);
-    check(bool, msg ++ ": not correct", false, List.is_empty(res));
-    check(
-      bool,
-      msg ++ ": partly correct",
-      expected,
-      RuleVerify.all_partial_correct(res) |> Option.is_some,
-    );
+    let result = and_step(conclusion, premise, conclusion);
+    check(bool, msg ++ ": not correct", false, result == `Full);
+    check(bool, msg ++ ": partly correct", expected, result == `Partial);
   };
+  check(bool, "[B, ?] cannot be both [A, B] and [C, B]", true,
+    and_step([b, hole()], [a, b], [v("C"), b]) == `Wrong);
+  check(bool, "[?] cannot be both [A] and [B]", true,
+    and_step([hole()], [a], [b]) == `Wrong);
   is_partial(true, "[A, B], [?, B]", [a, b], [hole(), b]);
   is_partial(true, "[A, B], [B, ?]", [a, b], [b, hole()]);
   is_partial(true, "[B, ?], [A, B]", [b, hole()], [a, b]);
@@ -381,14 +491,14 @@ let test_contexts_with_holes = () => {
   /* The first choice for A must make way for B. */
   is_partial(
     true,
-    "[A /\\ C, B /\\ C], [? /\\ C, A /\\ ?]",
-    [conj(a, c), conj(b, c)],
+    "[B /\\ C, A /\\ C], [? /\\ C, A /\\ ?]",
+    [conj(b, c), conj(a, c)],
     [conj(hole(), c), conj(a, hole())],
   );
   is_partial(
     true,
-    "[A /\\ C, B /\\ C], [A /\\ ?, ? /\\ C]",
-    [conj(a, c), conj(b, c)],
+    "[B /\\ C, A /\\ C], [A /\\ ?, ? /\\ C]",
+    [conj(b, c), conj(a, c)],
     [conj(a, hole()), conj(hole(), c)],
   );
   /* Trying all ways to fill these would take forever. */
