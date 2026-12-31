@@ -1101,7 +1101,23 @@ let go =
         switch (a) {
         | Probe(_)
         | Destruct(_) => syntax
-        | _ => layout
+        | Reparse
+        | Buffer(_)
+        | Paste(_)
+        | Copy
+        | Cut
+        | Project(_)
+        | Move(_)
+        | Select(_)
+        | Unselect
+        | Insert(_)
+        | Put_down
+        | ApplyCompletion(_)
+        | Introduce
+        | Format(_)
+        | AdjustIndent(_)
+        | ToggleLineComment
+        | Structural(_) => layout
         };
       let view =
         Selection.is_buffer(state.zipper.selection)
