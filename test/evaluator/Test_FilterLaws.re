@@ -302,17 +302,18 @@ let options = (~stuck, ~size): Programs.options => {
 
 /* A short source can still unroll many calls. Bound the unfiltered
    run too, before repeating it for all the trace properties. */
-let cases = (~size, ~limit, stuck) => {
+let cases = (~size, ~limit, ~max_chars=Int.max_value, stuck) => {
   let opts = options(~stuck, ~size);
   QCheck.make(
     ~print=
-      ((src, seed, _)) => Printf.sprintf("filter seed %d\n%s", seed, src),
+      ((src, seed, _, _)) =>
+        Printf.sprintf("filter seed %d\n%s", seed, src),
     st => {
       let src =
         int(2, st) == 0
           ? Programs.gen_typed(opts, st).alone
           : Programs.gen(~one_result=true, opts, st);
-      (src, int(1000000, st), limit);
+      (src, int(1000000, st), limit, max_chars);
     },
   );
 };
@@ -528,7 +529,9 @@ let single_filter = (st, hid, p, states, all) => {
   local_scope(once, shown);
 };
 
-let properties = (hid, stuck, (src, seed, limit)) => {
+let properties = (hid, stuck, (src, seed, limit, max_chars)) => {
+  /* Exclude long recursive definitions before even parsing a quick draw. */
+  QCheck.assume(String.length(src) <= max_chars);
   let p = closed(src);
   let st = Stdlib.Random.State.make([|seed|]);
   switch (run(~limit, p)) {
@@ -564,12 +567,46 @@ let law = (name, stuck) => {
     ~slow_cases=cases(~size=2, ~limit=250, stuck),
     ~aims=[hid],
     name,
-    cases(~size=1, ~limit=8, stuck),
+    cases(~size=1, ~limit=5, ~max_chars=128, stuck),
     properties(hid, stuck),
   );
 };
+
+/* A hole anywhere in a list prevents the whole list from matching $v. */
+let rejects_incomplete_list = ((before, after)) => {
+  let entries = n => List.init(n, ~f=Int.to_string);
+  let items = entries(before) @ ["?", ...entries(after)];
+  let src = "[" ++ String.concat(~sep=", ", items) ++ "]";
+  let list = Programs.parse(src);
+  switch (list.term) {
+  | ListLit((xs, _)) when List.length(xs) == before + after + 1 =>
+    switch (List.nth_exn(xs, before).term) {
+    | EmptyHole => !matches(value(), list) && !matches(value(), closed(src))
+    | _ => fail("no hole at the chosen position", list)
+    }
+  | _ => fail("expected a list with a hole", list)
+  };
+};
+
 let tests = (
   "FilterLaws",
-  law("filters preserve running programs", false)
-  @ law("filters preserve programs with stuck parts", true),
+  [
+    Alcotest.test_case("$v rejects [?]", `Quick, () =>
+      Alcotest.check(
+        Alcotest.bool,
+        "[?]",
+        true,
+        rejects_incomplete_list((0, 0)),
+      )
+    ),
+  ]
+  @ law("filters preserve running programs", false)
+  @ law("filters preserve programs with stuck parts", true)
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=60,
+      "$v rejects a list with a hole",
+      QCheck.pair(QCheck.int_range(0, 4), QCheck.int_range(0, 4)),
+      rejects_incomplete_list,
+    ),
 );

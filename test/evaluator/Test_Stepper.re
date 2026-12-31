@@ -2237,10 +2237,13 @@ m.two@<Int>(4)|},
             ~on_state=(exp, _) => check_all(exp),
             /* Two equal siblings, each with a stop directly around it.
                Every state costs two tree walks per subexpression. */
-            stop_fac_program(
-              QuickAndSlow.is_quick_run
-                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
-            ),
+            QuickAndSlow.is_quick_run
+              ? elaborate(
+                  parse_exp(
+                    "(debug stop($e) in 1 + 2) + (debug stop($e) in 1 + 2)",
+                  ),
+                )
+              : stop_fac_program("fac(3) + fac(3)"),
           );
         ();
       },
