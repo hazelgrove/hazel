@@ -867,7 +867,9 @@ let modifier_result = (ts: types, f) => {
       | DefinedPoly(_)
       | Undefined(_) => None
       }
-    /* Other expressions need their own type evidence. */
+    /* This is a whitelist of proven result types. Any unrecognized
+       expression, including a future form, must yield no evidence until
+       its result type is known so ambiguous writes fall back safely. */
     | _ => None
     };
   if (typeof(f) != "function" || !has(f, "$k")) {
