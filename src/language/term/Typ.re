@@ -2477,6 +2477,9 @@ let hidden_in_scope = ctx =>
 let spell_path = (~at: Ctx.t, ~resolve, ctx: Ctx.t, path: t): t => {
   let by = (p, alias: option(t)) =>
     switch (alias) {
+    /* A hole can stand for either of two different things. It gives neither
+       another name, even if both M and M.x have it as their path. */
+    | Some(alias) when Known.is_a_hole(alias) => p
     | Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias) =>
       written_spelling(at, alias)
     | Some(alias) => alias
