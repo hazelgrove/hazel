@@ -16,13 +16,11 @@ function vector({x, y, z}) {
   return new Vector3(x,y,z);
 }
 
-// A rectangular grid becomes one indexed surface. A wrapped grid joins
-// its last column to its first. Several objects share one draw call.
+// Batch indexed triangle buffers, preserving per-face picking identities.
 function batch() {
   const positions = [], colors = [], indices = [], targets = [];
   return {
-    add(id, grid) {
-      const {paint, wrap} = grid;
+    add(id, {paint, vertices, faces}) {
       const color = new Color();
       if (paint.c === "RGB") color.setHex(paint.v);
       else {
@@ -30,27 +28,20 @@ function batch() {
         color.setHSL(paint.v.hue, paint.v.saturation, paint.v.lightness);
       }
       const start = indices.length;
-      let width, n = 0;
-      for (const row of list(grid.rows, 256)) {
-        const first = positions.length / 3;
-        let count = 0;
-        for (const {point, shade} of list(row, 256)) {
-          requireData(first+count < 300000 && Number.isFinite(shade) && Math.abs(shade) <= 100);
-          vector(point).toArray(positions, positions.length);
-          colors.push(color.r*shade, color.g*shade, color.b*shade);
-          count++;
-        }
-        width ??= count;
-        requireData(count === width && width >= 2);
-        if (n++) {
-          for (let i = 0; i < (wrap ? width : width-1); i++) {
-            const a = first+i, b = first+(i+1)%width;
-            indices.push(a-width, b-width, b, a-width, b, a);
-            targets.push(id, id);
-          }
-        }
+      const base = positions.length / 3;
+      for (const {point, shade} of list(vertices, 65536)) {
+        requireData(positions.length < 900000 && Number.isFinite(shade) && Math.abs(shade) <= 100);
+        vector(point).toArray(positions, positions.length);
+        colors.push(color.r*shade, color.g*shade, color.b*shade);
       }
-      requireData(n >= 2);
+      const size = positions.length / 3 - base;
+      const valid = i => Number.isInteger(i) && i >= 0 && i < size;
+      for (const {a,b,c_index} of list(faces, size * 2)) {
+        requireData(valid(a) && valid(b) && valid(c_index));
+        indices.push(base+a, base+b, base+c_index);
+        targets.push(id);
+      }
+      requireData(indices.length > start);
       return {start, count:indices.length-start};
     },
     finish() {
@@ -104,5 +95,14 @@ export function draw(scene, ask) {
   const ring = Array.from(list(scene.ring, 2048), vector);
   const camera = [x,y,z,target];
   requireData(camera.every(Number.isFinite) && ring.length >= 3);
-  return {graph, origin, connections:connections.finish(), caps:caps.finish(), camera, ring};
+  const ids = items => items.reduceRight((t, item) => ({h:item.id, t}), null);
+  const lookup = id => {
+    const item = graph.get(id);
+    requireData(item);
+    const geometry = {c:item.surface ? "LeafMesh" : item.points ? "BranchLine" : "NodePoint"};
+    return {id, kind:item.kind, glyph:item.glyph, depth:item.depth ?? 0, geometry,
+      height:(item.point ?? item.down[0].point).y, up:ids(item.up), down:ids(item.down),
+      toward:item.towardBase ? {h:item.towardBase.id, t:null} : null};
+  };
+  return {graph, lookup, origin, connections:connections.finish(), caps:caps.finish(), camera, ring};
 }

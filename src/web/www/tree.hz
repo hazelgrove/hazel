@@ -96,10 +96,10 @@ type Centerline = + Stem((first = Int, last = Int)) + Curve(Twig) in
 type Ending = + Bare + Blade((length = Int, hue = Int)) in
 type Stroke = (parent = String, edge = String, node = Joint, path = Centerline,
   profile = Profile, ending = Ending) in
-type CameraPose = (x = Float, y = Float, z = Float, target = Float) in
-type Scene = (origin = Joint, strokes = [Stroke], seed = Int, camera = CameraPose,
-  ring = [Point], label = String, guide = String, description = String) in
 module Tree = {
+  type CameraPose = (x = Float, y = Float, z = Float, target = Float);
+  type Scene = (origin = Joint, strokes = [Stroke], seed = Int, camera = CameraPose,
+    ring = [Point], label = String, guide = String, description = String);
   type Branch = (id = Int, parent = String, depth = Int, tips = Int, azimuth = Int,
     pitch = Int, length = Int, is_root = Bool);
   type Child = (id = Int, tips = Int, side = Int);
@@ -176,9 +176,44 @@ module Tree = {
 type Vertex = (point = Point, shade = Float) in
 type Paint = + RGB(Int) + HSL((hue = Float, saturation = Float, lightness = Float)) in
 type Grid = (paint = Paint, wrap = Bool, rows = [[Vertex]]) in
+# Each adjacent pair of rows forms a strip. Bark joins the last column
+  to the first. A blade stays open along its two outer edges. #
+module Triangles = {
+  type Face = (a = Int, b = Int, c_index = Int);
+  type Buffer = (paint = Paint, vertices = [Vertex], faces = [Face]);
+  type Band = (width = Int, wrap = Bool, offset = Int);
+  let count : [Vertex] -> Int = fun xs -> case xs
+    | [] => 0
+    | _ :: rest => 1 + count(rest)
+  end;
+  let band = fun b : Band ->
+    let columns = if b.wrap then b.width else b.width - 1 in
+    let pair : Int -> [Face] = fun i ->
+      if i >= columns then [] else
+      let left = b.offset + i in
+      let right = b.offset + int_mod(i + 1, b.width) in
+      (a = left, b = right, c_index = right + b.width)
+        :: (a = left, b = right + b.width, c_index = left + b.width) :: pair(i + 1)
+    in pair(0);
+  let build = fun g : Grid ->
+    let vertices : [[Vertex]] -> [Vertex] = fun rows -> case rows
+      | [] => []
+      | row :: rest => row @ vertices(rest)
+    end in
+    let faces : Int -> [[Vertex]] -> [Face] = fun offset -> fun rows -> case rows
+      | [] => []
+      | [_] => []
+      | row :: rest =>
+        let width = count(row) in
+        band(width = width, wrap = g.wrap, offset = offset) @ faces(offset + width)(rest)
+    end in
+    ((paint = g.paint, vertices = vertices(g.rows), faces = faces(0)(g.rows)) : Buffer)
+} in
+test Triangles.band(width = 2, wrap = false, offset = 0)
+  == [(a = 0, b = 1, c_index = 3), (a = 0, b = 3, c_index = 2)] end;
 type MeshRequest = (stroke = Stroke, origin = Point, seed = Int) in
 type Connection = (kind = String, glyph = GlyphKind, upper = String, lower = String) in
-type MeshReply = (link = Connection, points = [Point], surface = Grid, cap = [Grid], seed = Int) in
+type MeshReply = (link = Connection, points = [Point], surface = Triangles.Buffer, cap = [Triangles.Buffer], seed = Int) in
 module Vec = {
   let up : Point = (x = 0., y = 1., z = 0.);
   let east : Point = (x = 1., y = 0., z = 0.);
@@ -316,8 +351,8 @@ module Geometry = {
     end in
     let bark = Bark.sweep(s)(line) in
     let cap = case s.ending
-      | Blade(leaf) => [Leaves.sheet(float_of_int(leaf.length) /. 1000.,
-          float_of_int(leaf.hue) /. 360.)(bark)(line.heading)]
+      | Blade(leaf) => [Triangles.build(Leaves.sheet(float_of_int(leaf.length) /. 1000.,
+          float_of_int(leaf.hue) /. 360.)(bark)(line.heading))]
       | Bare => []
     end in
     # Reserve one light sample, 18 ridges and 25 rows of 18 vertices once per trunk. #
@@ -326,10 +361,10 @@ module Geometry = {
       | Stem(range) => if range.first == 0 then Random.skip(seed = input.seed, count = stem_samples) else input.seed
       | Curve(_) => case cap | [] => bark.seed | _ => Random.skip(seed = bark.seed, count = 3) end
     end in
-    ((link = connection(s), points = line.points, surface = (paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
+    ((link = connection(s), points = line.points, surface = Triangles.build(paint = RGB(s.profile.color), wrap = true, rows = bark.rows),
       cap = cap, seed = next) : MeshReply)
 } in
-# The browser supplies visible neighbors. A fan can hold any kind of ID. #
+# A fan groups the visible neighbors of any kind of ID. #
 type Fan(a) = + Fan((id = a, edge = Bool, children = [Fan(a)])) in
 type Direction = + Upward + Downward + Neither in
 module FocusMap = {
@@ -468,7 +503,9 @@ end end;
 
 # Each path runs from the pointed object back to the base. Keep leaf triangles
   intact, even where the cursor would normally draw a sphere. #
-type MarkerShape = + Surface + Tube(Float) + Ball(Float) in
+type MarkerShape = + Surface
+  + Tube((radius = Float, segments = Int, sides = Int))
+  + Ball((radius = Float, slices = Int, stacks = Int)) in
 type HighlightRole = + Hover + Cursor + Trail in
 type TargetGeometry = + LeafMesh + BranchLine + NodePoint in
 module Highlight = {
@@ -484,8 +521,8 @@ module Highlight = {
         let first = w.position == AtSelection in
         let shape : MarkerShape = case target.geometry
           | LeafMesh => Surface
-          | BranchLine => Tube(if first then 0.066 else 0.038)
-          | NodePoint => Ball(if first then 0.135 else 0.078)
+          | BranchLine => Tube(radius = if first then 0.066 else 0.038, segments = 32, sides = 8)
+          | NodePoint => Ball(radius = if first then 0.135 else 0.078, slices = 16, stacks = 12)
         end in
         let paint : HighlightRole = if request.preview then Hover else if first then Cursor else Trail in
         let layer = if request.preview then 12 else if first then 14 else 10 in
@@ -498,19 +535,26 @@ test Highlight.trace(preview = false, path = [(id = "tip", geometry = LeafMesh)]
   == [(id = "tip", shape = Surface, layer = 15, paint = Cursor)] end;
 test Highlight.trace(preview = true, path = [(id = "joint", geometry = NodePoint),
     (id = "branch", geometry = BranchLine)])
-  == [(id = "joint", shape = Ball(0.135), layer = 13, paint = Hover),
-      (id = "branch", shape = Tube(0.038), layer = 12, paint = Hover)] end;
+  == [(id = "joint", shape = Ball(radius = 0.135, slices = 16, stacks = 12), layer = 13, paint = Hover),
+      (id = "branch", shape = Tube(radius = 0.038, segments = 32, sides = 8), layer = 12, paint = Hover)] end;
 
-type Lamp = (color = String, power = Float, position = Point) in
-type Studio = (sun = Lamp, rim = Lamp, sky = String, earth = String, ambient = Float,
-  roughness = Float, ring = String, opacity = Float, closest = Float, farthest = Float,
-  vertical = Float, horizontal = Float, tolerance = Float) in
-let studio : Studio = (
-  sun = (color = "#fff1cb", power = 2.25, position = (x = 0. -. 5., y = 9., z = 4.)),
-  rim = (color = "#ffdb99", power = 1.5, position = (x = 4., y = 3., z = 0. -. 4.)),
-  sky = "#fffced", earth = "#e2d4c1", ambient = 1.55, roughness = 0.9,
-  ring = "#7c8c78", opacity = 0.52, closest = 2., farthest = 36.,
-  vertical = 0.31, horizontal = 0.23, tolerance = 5.) in
+module Lighting = {
+  type Light = + Directional((color = String, power = Float, position = Point))
+    + Hemisphere((sky = String, earth = String, power = Float));
+  type Swatch = (role = HighlightRole, color = String);
+  type Studio = (lights = [Light], palette = [Swatch], roughness = Float, ring = String,
+    opacity = Float, closest = Float, farthest = Float, near = Float, far = Float,
+    vertical = Float, horizontal = Float, tolerance = Float);
+  let studio : Studio = (
+    lights = [
+      Directional(color = "#fff1cb", power = 2.25, position = (x = 0. -. 5., y = 9., z = 4.)),
+      Directional(color = "#ffdb99", power = 1.5, position = (x = 4., y = 3., z = 0. -. 4.)),
+      Hemisphere(sky = "#fffced", earth = "#e2d4c1", power = 1.55)],
+    palette = [(role = Cursor, color = "#0055ff"), (role = Trail, color = "#70989c"),
+      (role = Hover, color = "#b329ff")],
+    roughness = 0.9, ring = "#7c8c78", opacity = 0.52, closest = 2., farthest = 36.,
+    near = 0.1, far = 90., vertical = 0.31, horizontal = 0.23, tolerance = 5.)
+} in
 
 # Accept a chord in either order. A lone vertical arrow moves on release. #
 type Bias = + Leftmost + Middle + Rightmost in
@@ -551,7 +595,9 @@ test Keys.choose(bias = Rightmost, count = 12) == 11 end;
 module Animation = {
   type Pose = (x = Float, y = Float, size = Float, opacity = Float);
   type Tween = (start = Pose, finish = Pose);
-  type Frame = (time = Float, tweens = [Tween]);
+  type Frame = (elapsed = Float, animate = Bool, tweens = [Tween]);
+  type Sample = (poses = [Pose], again = Bool);
+  let duration_ms = 360.;
   type Link = (upper = Pose, lower = Pose);
   type XY = (x = Float, y = Float);
   type CurveStyle = (start = XY, first = XY, second = XY, finish = XY, width = Float, opacity = Float);
@@ -577,8 +623,20 @@ module Animation = {
       let here = nearer(inherited, nearest([Fan(f)])) in
       [(id = f.id.id, pose = here.pose)] @ anchors(further(here))(f.children) @ anchors(inherited)(rest)
   end;
+  type Alignment = (tree = [Fan(String)], lookup = String -> [Pose]);
+  let align = fun a : Alignment ->
+    let pins : [Fan(String)] -> [Fan(Pin)] = fun xs -> case xs
+      | [] => []
+      | Fan(f) :: rest =>
+        let pin : Pin = case a.lookup(f.id)
+          | [] => (id = f.id, shared = false, pose = center)
+          | p :: _ => (id = f.id, shared = true, pose = p)
+        end in
+        Fan(id = pin, edge = f.edge, children = pins(f.children)) :: pins(rest)
+    end in anchors(absent)(pins(a.tree));
   let frame = fun f : Frame ->
-    let t = FocusMap.ease(f.time) in
+    let time = if f.animate then float_min(1., float_max(0., f.elapsed /. duration_ms)) else 1. in
+    let t = FocusMap.ease(time) in
     let mix = fun (a, b) -> a +. t *. (b -. a) in
     let draw : [Tween] -> [Pose] = fun xs -> case xs
       | [] => []
@@ -586,7 +644,7 @@ module Animation = {
         let a = item.start in let b = item.finish in
         (x = mix(a.x, b.x), y = mix(a.y, b.y), size = mix(a.size, b.size),
           opacity = mix(a.opacity, b.opacity)) :: draw(rest)
-    end in draw(f.tweens);
+    end in ((poses = draw(f.tweens), again = time <. 1.) : Sample);
   let link = fun l : Link ->
     let p = l.upper in let q = l.lower in
     let mid = (p.y +. q.y) /. 2. in
@@ -595,57 +653,193 @@ module Animation = {
       width = float_max(0.8, float_min(p.size, q.size) *. 0.37),
       opacity = float_min(p.opacity, q.opacity)) : CurveStyle)
 } in
-type WindowRequest = (id = String, base = Bool, edge = Bool, up = Int, down = Int,
-  above = Int, below = Int) in
-type WindowSpec = (above = Int, below = Int, caption = String, guide = String,
-  title = String, instructions = String, width = Int, height = Int,
-  baseline = Int, inset = Int, dash = Int, gap = Int, hit_width = Int) in
-let viewport = fun w : WindowRequest ->
-  let limit = fun n -> 2 * n + (if w.edge then 1 else 0) in
-  let label = if w.base then "" else w.id ++ "   ·   " in
-  ((above = limit(w.up), below = limit(w.down),
-    caption = label ++ string_of_int(w.above) ++ " up  ·  " ++ string_of_int(w.below) ++ " down",
-    title = "Tree navigation", instructions = "Tree cursor. Up or down to move, add left or right to choose a side.",
-    width = 460, height = 380, baseline = 0, inset = 6, dash = 4, gap = 5, hit_width = 10,
-    guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec) in
+# Each ID reads one immutable record. Traversals follow the links,
+  never the digits of an ID or the current arrangement of DOM elements. #
+module Network = {
+  type WindowRequest = (id = String, base = Bool, edge = Bool, up = Int, down = Int,
+    above = Int, below = Int);
+  type WindowSpec = (above = Int, below = Int, caption = String, guide = String,
+    title = String, instructions = String, width = Int, height = Int,
+    baseline = Int, inset = Int, dash = Int, gap = Int, hit_width = Int);
+  let viewport = fun w : WindowRequest ->
+    let limit = fun n -> 2 * n + (if w.edge then 1 else 0) in
+    let label = if w.base then "" else w.id ++ "   ·   " in
+    ((above = limit(w.up), below = limit(w.down),
+      caption = label ++ string_of_int(w.above) ++ " up  ·  " ++ string_of_int(w.below) ++ " down",
+      title = "Tree navigation", instructions = "Tree cursor. Up or down to move, add left or right to choose a side.",
+      width = 460, height = 380, baseline = 0, inset = 6, dash = 4, gap = 5, hit_width = 10,
+      guide = "↑ ↓ move one step · Add ← or → to choose a side") : WindowSpec);
+  type Vertex = (id = String, kind = String, glyph = GlyphKind, depth = Int,
+    geometry = TargetGeometry, height = Float, up = [String], down = [String], toward = [String]);
+  type Lookup = String -> Vertex;
+  type Route = (lookup = Lookup, id = String, preview = Bool);
+  type View = (lookup = Lookup, id = String, up = Int, down = Int);
+  type Step = (lookup = Lookup, id = String, motion = Keys.Motion);
+  type Walk = (ids = [String], direction = Direction, levels = Int);
+  type Icon = (glyph = FocusMap.Glyph, selected = Bool, style = Symbols.SymbolStyle);
+  type Wire = (a = String, b = String, target = String, stroke = String);
+  type Sheet = (icons = [Icon], wires = [Wire], ground = String);
+  type DrawingPlan = (sheet = Sheet, heading = String, spec = WindowSpec, tree = [Fan(String)]);
+  let size : [String] -> Int = fun xs -> case xs | [] => 0 | _ :: rest => 1 + size(rest) end;
+  let neighbors = fun v : Vertex -> fun d : Direction -> case d
+    | Upward => v.up
+    | Downward => v.down
+    | Neither => []
+  end;
+  let jump = fun s : Step ->
+    let ids = neighbors(s.lookup(s.id))(s.motion.side) in
+    let at : Int -> [String] -> String = fun i -> fun xs -> case xs
+      | [] => s.id
+      | id :: rest => if i == 0 then id else at(i - 1)(rest)
+    end in at(Keys.choose(bias = s.motion.bias, count = size(ids)))(ids);
+  let path = fun r : Route ->
+    let climb : [String] -> [Highlight.Target] = fun xs -> case xs
+      | [] => []
+      | id :: _ =>
+        let v = r.lookup(id) in
+        (id = v.id, geometry = v.geometry) :: climb(v.toward)
+    end in Highlight.trace(preview = r.preview, path = climb([r.id]));
+  let plan = fun view : View ->
+    let focus = view.lookup(view.id) in
+    let spec = viewport(id = focus.id, base = focus.depth == 0, edge = focus.geometry == BranchLine,
+      up = view.up, down = view.down, above = size(focus.up), below = size(focus.down)) in
+    let fan : Walk -> [Fan(String)] = fun w -> if w.levels <= 0 then [] else case w.ids
+      | [] => []
+      | id :: rest =>
+        let v = view.lookup(id) in
+        let children = fan(ids = neighbors(v)(w.direction), direction = w.direction, levels = w.levels - 1) in
+        Fan(id = id, edge = v.geometry == BranchLine, children = children)
+          :: fan(ids = rest, direction = w.direction, levels = w.levels)
+    end in
+    let above = fan(ids = focus.up, direction = Upward, levels = spec.above) in
+    let below = fan(ids = focus.down, direction = Downward, levels = spec.below) in
+    let positions = FocusMap.layout(id = focus.id, above = above, below = below, up = spec.above, down = spec.below) in
+    let symbol = fun g : FocusMap.Glyph -> fun v : Vertex ->
+      ((id = v.id, kind = v.kind, depth = v.depth, glyph = v.glyph, selected = v.id == focus.id,
+        underground = v.height <. 0., y = g.y, radius = g.size, span = g.span) : Symbols.SymbolInput) in
+    let paint : [FocusMap.Glyph] -> Sheet = fun xs -> case xs
+      | [] => (icons = [], wires = [], ground = "")
+      | g :: rest =>
+        let v = view.lookup(g.id) in
+        let icon : Icon = (glyph = g, selected = v.id == focus.id, style = Symbols.style(symbol(g)(v))) in
+        let tail = paint(rest) in
+        let wires = if g.parent == "" then tail.wires else
+          let color = Symbols.ink(symbol(g)(view.lookup(g.branch))) in
+          (a = g.parent, b = g.id, target = g.branch, stroke = color) :: tail.wires in
+        (icons = icon :: tail.icons, wires = wires,
+          ground = if v.geometry != BranchLine && v.depth == spec.baseline then v.id else tail.ground)
+    end in
+    ((heading = focus.kind, sheet = paint(positions), spec = spec,
+      tree = [Fan(id = focus.id, edge = focus.geometry == BranchLine, children = above @ below)]) : DrawingPlan)
+} in
+
+# Orbit and picking use screen pixels. Sample the object on press, so that
+  orbiting between press and release cannot change the chosen object. #
+module Pointer = {
+  type Phase = + Press + MovePointer + Release + Cancel;
+  type Contact = (pointer = Int, x = Float, y = Float);
+  type Session = + Free + Armed(Contact);
+  type Input = (phase = Phase, contact = Contact, previous = Session,
+    primary = Bool, button = Int, buttons = Int, touch = Bool, modified = Bool);
+  type Command = + Capture + Confirm + Preview + Clear + Ignore;
+  type Reply = (session = Session, command = Command);
+  let idle = Free;
+  let update = fun e : Input ->
+    let p = e.contact in
+    let answer = fun (session : Session, command : Command) ->
+      ((session = session, command = command) : Reply) in
+    case e.phase
+      | Cancel => answer(Free, Clear)
+      | Press =>
+        if e.primary && e.button == 0 && (e.modified == false) then answer(Armed(p), Capture)
+        else answer(Free, Clear)
+      | _ => case e.previous
+        | Free => if e.phase == MovePointer && e.buttons == 0 && (e.touch == false)
+          then answer(Free, Preview) else answer(Free, Ignore)
+        | Armed(a) =>
+          let dx = p.x -. a.x in let dy = p.y -. a.y in
+          if p.pointer != a.pointer || dx *. dx +. dy *. dy >. 16. then answer(Free, Clear)
+          else if e.phase == Release then answer(Free, Confirm) else answer(e.previous, Ignore)
+      end
+    end
+} in
+module Viewer = {
+  type Size = (width = Float, height = Float);
+  type Lens = (aspect = Float, degrees = Float);
+  let lens = fun s : Size ->
+    let studio = Lighting.studio in
+    let aspect = s.width /. s.height in
+    let half = atan(float_max(studio.vertical, studio.horizontal /. aspect)) in
+    ((aspect = aspect, degrees = 360. *. half /. pi) : Lens);
+  type Clock = (elapsed_ms = Float, spinning = Bool);
+  type Tick = (seconds = Float, again = Bool);
+  let tick = fun c : Clock ->
+    ((seconds = float_min(0.5, c.elapsed_ms /. 1000.), again = c.spinning) : Tick);
+  # Browser attributes are snapshots. Redraw only the layers that changed. #
+  type Snapshot = (rpm = Int, home = Int, focus = String, up = Int, down = Int, trace = Bool);
+  type Change = (before = [Snapshot], after = Snapshot);
+  type Orbit = (enabled = Bool, speed = Int);
+  type Command = + Restore + Spin(Orbit) + ShowPath(Bool) + RedrawMap + RedrawSelection;
+  let update = fun change : Change ->
+    let m = change.after in
+    let orbit : Command = Spin(enabled = m.rpm > 0, speed = m.rpm) in
+    let trace : Command = ShowPath(m.trace) in
+    case change.before
+      | [] => [RedrawMap, RedrawSelection, trace, orbit]
+      | old :: _ =>
+        let selection = if old.focus != m.focus then [RedrawMap, RedrawSelection]
+          else if old.up != m.up || old.down != m.down then [RedrawMap] else [] in
+        let path = if old.trace != m.trace then [trace] else [] in
+        let home = if old.home != m.home then [Restore] else [] in
+        let spin = if old.rpm != m.rpm then [orbit] else [] in
+        selection @ path @ home @ spin
+    end
+} in
+test Viewer.tick(elapsed_ms = 5000., spinning = true).seconds == 0.5 end;
 
 # The graphics host calls this function on mount and on each interaction. #
-type Hit = (span = Float, upper_distance = Float, lower_distance = Float,
-  upper_id = String, lower_id = String, branch_id = String) in
-type SurfaceEvent =
-  + Build + Tessellate(MeshRequest) + Appearance
-  + Pick(Hit) + HighlightPath(Highlight.PathRequest)
-  + Window(WindowRequest) + Arrange(FocusMap.Neighbors) + Decorate(Symbols.SymbolInput)
-  + Align([Fan(Animation.Pin)]) + Animate(Animation.Frame) + Connect(Animation.Link)
-  + ArrowKey(Keys.Arrow) + ReleaseKeys + Navigate(Keys.Choice) in
-type AppearanceSettings = (studio = Studio, duration = Int, cursor = String, path = String, hover = String) in
-type SurfaceReply =
-  + Drawing(Scene) + Mesh(MeshReply) + Palette(AppearanceSettings)
-  + TargetId(String) + Markers([Highlight.Marker])
-  + Viewport(WindowSpec) + Positions([FocusMap.Glyph]) + Symbol(Symbols.SymbolStyle)
-  + Anchors([Animation.Placement]) + Poses([Animation.Pose]) + LinkStyle(Animation.CurveStyle)
-  + Move(Keys.Motion) + ResetKeys(Keys.Chord) + Index(Int) in
 module Graphics = {
+  type Hit = (span = Float, upper_distance = Float, lower_distance = Float,
+    upper_id = String, lower_id = String, branch_id = String);
+  type SurfaceEvent =
+    + Resize(Viewer.Size) + Tick(Viewer.Clock) + Sync(Viewer.Change)
+    + NewPointer + Gesture(Pointer.Input)
+    + Build + Tessellate(MeshRequest) + Appearance
+    + Pick(Hit) + HighlightPath(Network.Route)
+    + Window(Network.View)
+    + Align(Animation.Alignment) + Animate(Animation.Frame) + Connect(Animation.Link)
+    + ArrowKey(Keys.Arrow) + ReleaseKeys + Navigate(Network.Step);
+  type SurfaceReply =
+    + Lens(Viewer.Lens) + Timing(Viewer.Tick) + Commands([Viewer.Command])
+    + Session(Pointer.Session) + Response(Pointer.Reply)
+    + Drawing(Tree.Scene) + Mesh(MeshReply) + Palette(Lighting.Studio)
+    + TargetId(String) + Markers([Highlight.Marker])
+    + Viewport(Network.DrawingPlan)
+    + Anchors([Animation.Placement]) + Poses(Animation.Sample) + LinkStyle(Animation.CurveStyle)
+    + Move(Keys.Motion) + ResetKeys(Keys.Chord) ;
   let respond = fun event : SurfaceEvent ->
     let answer : SurfaceReply = case event
+      | Resize(s) => Lens(Viewer.lens(s))
+      | Tick(c) => Timing(Viewer.tick(c))
+      | Sync(change) => Commands(Viewer.update(change))
+      | NewPointer => Session(Pointer.idle)
+      | Gesture(e) => Response(Pointer.update(e))
       # Start here. Build draws the trunk and calls whorl, which calls fork. #
       | Build => Drawing(Tree.build(()))
       | Tessellate(input) => Mesh(Geometry.mesh(input))
-      | HighlightPath(path) => Markers(Highlight.trace(path))
-      | Appearance => Palette(studio = studio, duration = 360, cursor = "#0055ff", path = "#70989c", hover = "#b329ff")
-      | Arrange(g) => Positions(FocusMap.layout(g))
-      | Align(xs) => Anchors(Animation.anchors(Animation.absent)(xs))
+      | HighlightPath(path) => Markers(Network.path(path))
+      | Appearance => Palette(Lighting.studio)
+      | Align(xs) => Anchors(Animation.align(xs))
       | Animate(f) => Poses(Animation.frame(f))
       | Connect(l) => LinkStyle(Animation.link(l))
-      | Window(w) => Viewport(viewport(w))
-      | Decorate(s) => Symbol(Symbols.style(s))
+      | Window(w) => Viewport(Network.plan(w))
       | Pick(hit) =>
         let radius = float_min(7., hit.span *. 0.27) in
         TargetId(if hit.upper_distance <=. radius then hit.upper_id
           else if hit.lower_distance <=. radius then hit.lower_id else hit.branch_id)
       | ArrowKey(e) => Move(Keys.press(e))
       | ReleaseKeys => ResetKeys(Keys.clear)
-      | Navigate(keys) => Index(Keys.choose(keys))
+      | Navigate(keys) => TargetId(Network.jump(keys))
     end in (pure(answer) : JS(SurfaceReply));
   let install = fun (ticket : String, ref : ForeignRef) ->
     bind(host("Graphics"), fun surface ->

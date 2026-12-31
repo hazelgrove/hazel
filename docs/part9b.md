@@ -2,7 +2,7 @@
 
 See [Moving a JavaScript livelit into Hazel](js-to-hazel.md) for the porting guide.
 
-Open [Tree in Scratch](https://build.hazel.org/livelits-part9-b-2d-3d/part9b.html)
+Open [the conversion branch locally](http://127.0.0.1:8920/part9b.html)
 in a WebGL 2 browser. Click **FS** to enter or exit full screen. Escape also exits. Drag to orbit, right-drag to pan and scroll to zoom.
 The 3D backdrop, diagram and controls follow the dark mode and high contrast
 settings on Hazel’s Colors slide. The two settings can be used together.
@@ -59,19 +59,21 @@ checkout with the remote branches fetched, create any missing worktrees:
 ```sh
 git worktree add ../hazel-part9b livelits-part9-b-2d-3d
 git worktree add ../hazel-games livelits-mvp-games
+git worktree add ../hazel-tree-hazel livelits-part9-b-hazel
 ```
 
-With the Hazel toolchain active, run the following in the tree worktree.
+Run the following in the conversion worktree (`hazel-tree-hazel`).
+The original Part 9-B preview uses port 8919.
 For games, run the same commands there with a different port and open its
 usual entry page. Switch tabs to switch experiments.
 
 ```sh
 npm ci
 dune build src
-npx vite --host 127.0.0.1 --port 8919 --strictPort
+npx vite --host 127.0.0.1 --port 8920 --strictPort
 ```
 
-Open http://127.0.0.1:8919/part9b.html. Reload that launcher to pick up
+Open http://127.0.0.1:8920/part9b.html. Reload that launcher to pick up
 edits to `src/web/www/tree.hz`. Rebuild `dune build src` after changing
 the renderer. Run `node --test src/web/three/*.test.mjs` to check geometry and callback installation.
 
@@ -84,7 +86,7 @@ Only mounting this element imports the bundled Three.js renderer. Camera
 position belongs to the mounted view and is local to that browser session.
 The dimensions on the outer Div use the same block sizing as the games.
 
-With Playwright and Chromium installed, run `node scripts/tree-smoke.cjs`
+With Playwright and Chromium installed, run `node scripts/tree-smoke.cjs http://127.0.0.1:8920/`
 against the local server, or pass a deployed branch URL with a trailing slash.
 
 ## Editing the specimen
@@ -102,8 +104,8 @@ Start at `Graphics.respond`. Its `Build` case calls `Tree.build`. Follow
 Each stroke names its parent, branch and final node. The caption reports
 the requested counts. For each stroke, `Tessellate` calls `Geometry.mesh`.
 `Paths` computes the centerline, `Bark` sweeps rings along it and
-`Leaves` builds the blade surface. The browser combines the grids into
-indexed meshes. A change to the initial pose moves the camera. Other
+`Leaves` builds the blade surface. `Triangles.build` connects the vertices with indexed faces.
+The browser batches these buffers for Three.js. A change to the initial pose moves the camera. Other
 geometry edits preserve the camera.
 
 To change the control ranges, edit `Limits.rpm` or `Limits.levels`.
@@ -114,7 +116,7 @@ Try changing the upper limit for levels from 4 to 5 and clicking **+**
 beside **Up**. More levels increase both the number of visible objects
 and the work done per animation frame.
 
-For the diagram, follow `Window`, `Arrange` and `Decorate` to see which
+For the diagram, follow `Network.plan`, `FocusMap.layout` and `Symbols.style` to see which
 neighbors appear, where they go and how to fit their labels. Try changing
 `FocusMap.distance` or the oval dimensions in `Symbols.style`.
 The `marks` list gives the painting order. In `Symbols.halo`, change
@@ -124,6 +126,8 @@ to click. `Animation.link` supplies the two control points that bend each
 connector. `Animation`
 interpolates position, size and opacity. `Keys.press` recognizes the arrow
 chords. `Highlight.trace` chooses the overlay on the path back to the base.
+`Pointer.update` decides whether a press becomes a pick or a drag.
+`Viewer.update` compares snapshots and issues commands for changed layers.
 The examples marked `test` exercise these decisions inside Hazel.
 
 `Graphics.install` uses the JS monad to register the JIT-compiled callback
@@ -136,19 +140,19 @@ SVG and WebGL resources, raycasting and camera controls.
 ## What still lives in JavaScript
 
 The compiled JS monad currently supports one Graphics operation,
-`install`. The host invokes a callback with a data-only `SurfaceEvent`
-and receives a `SurfaceReply`. For example, `Tessellate` returns
-the vertices of a grid. The browser has to allocate the GPU buffers.
+`install`. The host passes a `SurfaceEvent` to the callback and receives a
+`SurfaceReply`. Graph traversal and animation can read records by ID through
+a lookup function scoped to the event. `Tessellate` returns vertices and
+triangle indices. The browser has to allocate the GPU buffers.
 A callback cannot fetch an arbitrary browser global, install another
 callback or hold a WebGL resource in a Hazel value.
 
 - `part9b.js` connects the element to the compiled callback and handles
   trusted fullscreen gestures.
-- `plant.mjs` validates and batches grids and indexes the graph by ID.
+- `plant.mjs` validates and batches indexed buffers and indexes the graph by ID.
 - `tree.js` manages the renderer, camera and frame loop.
 - `pick.mjs` translates pointer coordinates and ray intersections.
-- `diagram.mjs` collects visible neighbors, matches DOM elements by ID,
-  and paints SVG frames from the layout and transition replies.
+- `diagram.mjs` matches DOM elements by ID and paints SVG frames from the layout and transition replies.
 
 To replace these adapters, the host needs operations for resource
 creation and disposal, event subscription and cancellation, and drawing.

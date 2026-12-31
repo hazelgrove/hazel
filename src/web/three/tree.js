@@ -16,7 +16,7 @@ export function mount(root) {
   canvas.style.cssText = "width:50%;height:100%;display:block;cursor:grab";
   root.append(canvas);
   const scene = new Scene();
-  const camera = new PerspectiveCamera(34, 1, 0.1, 90);
+  const camera = new PerspectiveCamera();
 
   const controls = new OrbitControls(camera, canvas);
 
@@ -37,14 +37,21 @@ export function mount(root) {
   let request;
   const ask = (name, input) => request(name, input);
   const showDiagram = diagram(root, select, preview, ask);
-  const stopNavigation = navigation(root, select, ask);
-  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ask, studio.tolerance, ...coords);
-  onPick(canvas, targetAt, select);
-  const ink = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
-  const trail = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
-  const purple = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
+  const stopNavigation = navigation(root, select, ask, () => selected && {id:selected.id, lookup:drawing.lookup});
+  const targetAt = e => {
+    const rect = canvas.getBoundingClientRect();
+    camera.updateMatrixWorld();
+    return drawing && pick(camera, drawing.meshes, drawing.graph, ask, studio.tolerance,
+      e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+  };
+  onPick(canvas, targetAt, select, ask, e => {
+    pointer = e;
+    if (!pointer) preview();
+    else requestDraw();
+  });
+  const materials = new Map();
   const markers = [], previews = [];
-  let selected, levels, drawing, hovered, pointer;
+  let selected, snapshot, drawing, hovered, pointer;
   function clearMarkers(list = markers) {
     for (const marker of list) {
       scene.remove(marker);
@@ -53,18 +60,12 @@ export function mount(root) {
     list.length = 0;
   }
   function markPath(target, preview) {
-    const path = item => {
-      if (!item) return null;
-      const geometry = {c:item.surface ? "LeafMesh" : item.points ? "BranchLine" : "NodePoint"};
-      return {h:{id:item.id, geometry}, t:path(item.towardBase)};
-    };
-    const materials = {Cursor:ink, Hover:purple, Trail:trail};
-    for (let p = ask("HighlightPath", {preview, path:path(target)}); p; p = p.t) {
+    for (let p = ask("HighlightPath", {lookup:drawing.lookup, id:target.id, preview}); p; p = p.t) {
       const {id, shape, layer, paint} = p.h;
-      mark(drawing.graph.get(id), materials[paint.c], shape, layer);
+      mark(drawing.graph.get(id), materials.get(paint.c), shape, layer, preview ? previews : markers);
     }
   }
-  function mark(object, paint, spec, layer) {
+  function mark(object, paint, spec, layer, group) {
     let shape;
     if (spec.c === "Surface") {
       // Reuse the blade's triangles at their original world coordinates.
@@ -77,12 +78,12 @@ export function mount(root) {
       }
       shape = new BufferGeometry().setFromPoints(vertices);
     } else shape = spec.c === "Tube"
-      ? new TubeGeometry(new CatmullRomCurve3(object.points), 32, spec.v, 8, false)
-      : new SphereGeometry(spec.v, 16, 12);
+      ? new TubeGeometry(new CatmullRomCurve3(object.points), spec.v.segments, spec.v.radius, spec.v.sides, false)
+      : new SphereGeometry(spec.v.radius, spec.v.slices, spec.v.stacks);
     const mesh = new Mesh(shape, paint);
     if (object.point && !object.surface) mesh.position.copy(object.point);
     mesh.renderOrder = layer;
-    (paint === purple ? previews : markers).push(mesh);
+    group.push(mesh);
     scene.add(mesh);
   }
   function preview(id) {
@@ -93,36 +94,26 @@ export function mount(root) {
     if (target) markPath(target, true);
     requestDraw();
   }
-  function leave() {
-    pointer = null;
-    preview();
-  }
-  for (const event of ["pointerleave", "pointerdown", "pointercancel"]) canvas.addEventListener(event, leave);
-  canvas.addEventListener("pointermove", e => {
-    if (e.buttons || e.pointerType === "touch") return;
-    pointer = e;
-    requestDraw();
-  });
-  function focusOn(id, up, down) {
-    if (!drawing) return;
-    const focus = drawing.graph.get(id) ?? drawing.origin;
-    const extent = [up, down];
-    if (selected === focus && levels === extent.join()) return;
-    showDiagram(focus, ...extent);
-    levels = extent.join();
-    if (focus === selected) return;
-    selected = focus;
-    clearMarkers();
-    markPath(focus, false);
-  }
   const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide });
 
-  const sun = new DirectionalLight(), rim = new DirectionalLight(), ambient = new HemisphereLight();
-  scene.add(sun, rim, ambient);
-  function illuminate(light, spec) {
-    light.color.set(spec.color);
-    light.intensity = spec.power;
-    light.position.copy(spec.position);
+  const lights = [];
+  function illuminate(studio) {
+    for (const light of lights) scene.remove(light);
+    lights.length = 0;
+    for (let p = studio.lights; p; p = p.t) {
+      const {c,v} = p.h;
+      const light = c === "Directional" ? new DirectionalLight(v.color,v.power)
+        : new HemisphereLight(v.sky,v.earth,v.power);
+      if (v.position) light.position.copy(v.position);
+      scene.add(light);
+      lights.push(light);
+    }
+    for (let p = studio.palette; p; p = p.t) {
+      const {role,color} = p.h;
+      if (!materials.has(role.c)) materials.set(role.c,
+        new MeshBasicMaterial({depthTest:false, depthWrite:false, side:DoubleSide}));
+      materials.get(role.c).color.set(color);
+    }
   }
   const ring = new LineLoop(new BufferGeometry(),
     new LineBasicMaterial({ transparent: true }));
@@ -131,7 +122,8 @@ export function mount(root) {
   const label = document.createElement("span");
   label.style.cssText = "position:absolute;bottom:12px;left:16px;font:12px system-ui;color:var(--tree-muted);pointer-events:none";
   function clearDrawing() {
-    leave();
+    pointer = null;
+    preview();
     for (const mesh of drawing?.meshes ?? []) {
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -139,7 +131,7 @@ export function mount(root) {
   }
   function redraw(source) {
     try {
-      const {graph, origin, connections, caps, camera:pose, ring:boundary} = geometry(source, request);
+      const {graph, lookup, origin, connections, caps, camera:pose, ring:boundary} = geometry(source, request);
       if (!drawing || pose.some((v, i) => v !== drawing.pose[i])) {
         camera.position.set(...pose.slice(0, 3));
         controls.target.set(0, pose[3], 0);
@@ -147,7 +139,7 @@ export function mount(root) {
         controls.saveState();
       }
       clearDrawing();
-      drawing = { graph, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
+      drawing = { graph, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
       scene.add(...drawing.meshes);
       ring.geometry.dispose();
       ring.geometry = new BufferGeometry().setFromPoints(boundary);
@@ -164,31 +156,27 @@ export function mount(root) {
   root.append(hint);
   root.append(label);
 
-  let frame, previous, home;
+  let frame, previous;
   let visible = false;
   function requestDraw() {
     if (visible && !frame) frame = requestAnimationFrame(draw);
   }
   function draw(now) {
-    const dt = Math.min(0.5, (now - (previous ?? now)) / 1000);
+    const tick = ask("Tick", {elapsed_ms:now - (previous ?? now), spinning:controls.autoRotate});
     previous = now;
-    controls.update(dt);
-    if (pointer && drawing) {
-      const rect = canvas.getBoundingClientRect();
-      camera.updateMatrixWorld();
-      preview(targetAt(
-        pointer.clientX - rect.left, pointer.clientY - rect.top, rect.width, rect.height));
-    }
+    controls.update(tick.seconds);
+    if (pointer && drawing) preview(targetAt(pointer));
     renderer.render(scene, camera);
     frame = undefined;
-    if (controls.autoRotate) requestDraw();
+    if (tick.again) requestDraw();
   }
   controls.addEventListener("change", requestDraw);
   function resizeCanvas() {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (!studio || !w || !h) return;
-    camera.aspect = w / h;
-    camera.fov = 2 * Math.atan(Math.max(studio.vertical, studio.horizontal / camera.aspect)) * 180 / Math.PI;
+    const lens = ask("Resize", {width:w, height:h});
+    camera.aspect = lens.aspect;
+    camera.fov = lens.degrees;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
     requestDraw();
@@ -204,32 +192,40 @@ export function mount(root) {
   return {
     configure(callback) {
       request = callback;
-      const palette = request("Appearance");
-      studio = palette.studio;
-      illuminate(sun, studio.sun);
-      illuminate(rim, studio.rim);
-      ambient.color.set(studio.sky);
-      ambient.groundColor.set(studio.earth);
-      ambient.intensity = studio.ambient;
+      studio = request("Appearance");
+      illuminate(studio);
+      camera.near = studio.near;
+      camera.far = studio.far;
       material.roughness = studio.roughness;
       ring.material.color.set(studio.ring);
       ring.material.opacity = studio.opacity;
       controls.minDistance = studio.closest;
       controls.maxDistance = studio.farthest;
       resizeCanvas();
-      ink.color.set(palette.cursor);
-      trail.color.set(palette.path);
-      purple.color.set(palette.hover);
-      levels = undefined;
+      snapshot = undefined;
       redraw(request("Build"));
     },
-    update(rpm, reset, focus, up, down, trace) {
-      focusOn(focus, up, down);
-      trail.visible = trace;
-      if (home !== undefined && reset !== home) controls.reset();
-      home = reset;
-      controls.autoRotate = rpm > 0;
-      controls.autoRotateSpeed = rpm;
+    update(after) {
+      if (!drawing) return;
+      const before = snapshot ? {h:snapshot,t:null} : null;
+      const focus = drawing.graph.get(after.focus) ?? drawing.origin;
+      for (let p = ask("Sync", {before, after}); p; p = p.t) {
+        const {c,v} = p.h;
+        switch (c) {
+          case "RedrawMap":
+            showDiagram({lookup:drawing.lookup, id:focus.id, up:after.up, down:after.down});
+            break;
+          case "RedrawSelection":
+            selected = focus;
+            clearMarkers();
+            markPath(focus, false);
+            break;
+          case "Restore": controls.reset(); break;
+          case "ShowPath": materials.get("Trail").visible = v; break;
+          case "Spin": controls.autoRotate = v.enabled; controls.autoRotateSpeed = v.speed; break;
+        }
+      }
+      snapshot = after;
       previous = undefined;
       requestDraw();
     },
@@ -242,9 +238,7 @@ export function mount(root) {
       controls.dispose();
       clearDrawing();
       clearMarkers();
-      purple.dispose();
-      trail.dispose();
-      ink.dispose();
+      for (const paint of materials.values()) paint.dispose();
       material.dispose();
       ring.geometry.dispose();
       ring.material.dispose();

@@ -18,9 +18,11 @@ function sample(attachment, change = s => s) {
   return draw(change(scene), (event,{stroke, origin, seed}) => {
     assert.equal(event,"Tessellate");
     const end = {x:0,y:stroke.node.depth,z:0};
-    const row = p => list([0,1,2].map(x => ({point:{...p,x},shade:1})));
-    const surface = {paint:{c:"RGB",v:0x625342}, wrap:true, rows:list([row(origin),row(end)])};
-    const cap = stroke.node.kind === "Leaf" ? list([{...surface, wrap:false}]) : null;
+    const row = p => [0,1,2].map(x => ({point:{...p,x},shade:1}));
+    const vertices = list([...row(origin),...row(end)]);
+    const faces = [[0,1,4],[0,4,3],[1,2,5],[1,5,4],[2,0,3],[2,3,5]].map(([a,b,c_index])=>({a,b,c_index}));
+    const surface = {paint:{c:"RGB",v:0x625342}, vertices, faces:list(faces)};
+    const cap = stroke.node.kind === "Leaf" ? list([{...surface, faces:list(faces.slice(0,4))}]) : null;
     const [upper, lower] = end.y > origin.y ? [stroke.node.id,stroke.parent] : [stroke.parent,stroke.node.id];
     const link = {kind:"Branch", glyph:{c:"BranchDiamond"}, upper, lower};
     return {link, surface, points:list([origin,end]), cap, seed:seed+1};

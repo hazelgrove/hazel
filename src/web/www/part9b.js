@@ -12,6 +12,8 @@ globalThis.hazelInstallSurface = (ticket, respond) => {
 // Convert the adapter's data to the JIT representation of records,
 // variants and lists. No host objects cross the boundary.
 function encode(value) {
+  // Read-only index functions return snapshots, never DOM or Three objects.
+  if (typeof value === "function") return key => encode(value(key));
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
   if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
@@ -108,9 +110,8 @@ class HazelTree extends HTMLElement {
     }
     if (!this.#scene) return;
     const {rpm, home, focus, up, down, trace} = this.dataset;
-    const values = [rpm, up, down].map(Number);
-    if (!values.every(Number.isSafeInteger)) return;
-    this.#scene.update(values[0], home, focus, values[1], values[2], trace !== "off");
+    const state = {rpm:Number(rpm), home:Number(home), focus, up:Number(up), down:Number(down), trace:trace !== "off"};
+    if ([state.rpm,state.home,state.up,state.down].every(Number.isSafeInteger)) this.#scene.update(state);
   }
 
   disconnectedCallback() {

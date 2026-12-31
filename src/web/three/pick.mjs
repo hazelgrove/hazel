@@ -35,22 +35,22 @@ export function pick(camera, meshes, graph, ask, tolerance, x, y, width, height)
   return nearest;
 }
 
-export function onPick(canvas, targetAt, choose) {
-  let press, target;
-  canvas.addEventListener("pointerdown", e => {
-    press = e.isPrimary && e.button === 0 && !e.ctrlKey && !e.shiftKey && !e.metaKey ? e : null;
-    // Orbit may move the tree under the pointer before release.
-    if (press) {
-      const rect = canvas.getBoundingClientRect();
-      target = targetAt(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+export function onPick(canvas, targetAt, choose, ask, hover) {
+  let session, target;
+  for (const [name, phase] of Object.entries({
+    pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel"
+  })) canvas.addEventListener(name, e => {
+    const reply = ask("Gesture", {phase:{c:phase}, previous:session ?? ask("NewPointer"),
+      contact:{pointer:e.pointerId, x:e.clientX, y:e.clientY}, primary:e.isPrimary,
+      button:e.button, buttons:e.buttons, touch:e.pointerType === "touch",
+      modified:e.ctrlKey || e.shiftKey || e.metaKey || e.altKey});
+    session = reply.session;
+    switch (reply.command.c) {
+      case "Capture": hover(null); target = targetAt(e); break;
+      case "Confirm": choose(target); target = undefined; break;
+      case "Clear": hover(null); target = undefined; break;
+      case "Preview": hover(e); break;
     }
   });
-  const moved = e => !press || e.pointerId !== press.pointerId ||
-    Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 4;
-  canvas.addEventListener("pointermove", e => { if (moved(e)) press = null; });
-  canvas.addEventListener("pointercancel", () => { press = null; });
-  canvas.addEventListener("pointerup", e => {
-    if (!moved(e)) choose(target);
-    press = null;
-  });
+  canvas.addEventListener("pointerleave", () => hover(null));
 }

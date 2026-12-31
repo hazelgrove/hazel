@@ -1,38 +1,3 @@
-// Encode the bounded neighborhood as a Hazel Fan. Only the callback
-// decides where to draw each glyph. Never pass live DOM or Three objects.
-function layout(focus, up, down, ask) {
-  const visible = new Map([[focus.id, focus]]);
-  function fan(node, side, depth) {
-    if (depth <= 0) return null;
-    return node[side].reduceRight((t, child) => {
-      visible.set(child.id, child);
-      const children = fan(child, side, depth-1);
-      const v = {id:child.id, edge:!!child.points, children};
-      return {h:{c:"Fan", v}, t};
-    }, null);
-  }
-  const spec = ask("Window", {id:focus.id, base:focus.depth === 0, edge:!!focus.points,
-    up, down, above:focus.up.length, below:focus.down.length});
-  const above = fan(focus, "up", spec.above);
-  const below = fan(focus, "down", spec.below);
-  const positions = ask("Arrange", {id:focus.id, above, below, up:spec.above, down:spec.below});
-  const items = [], links = [], placed = new Map();
-  for (let p = positions; p; p = p.t) {
-    const {id, parent, branch, side, x, y, size, span} = p.h;
-    const object = visible.get(id);
-    if (!object || placed.has(id) || ![x,y,size,span].every(Number.isFinite)) throw Error("Invalid glyph");
-    const item = {object, x, y, size, span, side, children:[]};
-    if (parent) {
-      const above = placed.get(parent);
-      above.children.push(item);
-      links.push([above, item, branch === id ? item : placed.get(branch)]);
-    }
-    placed.set(id, item);
-    items.push(item);
-  }
-  return {items, links, spec};
-}
-
 function svg(tag, props, parent) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [key, value] of Object.entries(props)) el.setAttribute(key, value);
@@ -67,15 +32,10 @@ function drawMark(parent, {c, v}) {
 
 const pose = ({x,y,size,opacity = 1}) => ({x,y,size,opacity});
 
-// Send the two layouts' shared positions in the same fan order as Arrange.
-function anchors(items, other, ask) {
-  const fan = entries => entries.reduceRight((t, item) => {
-    const id = item.object.id, previous = other.get(id);
-    const pin = {id, shared:!!previous, pose:pose(previous ?? item)};
-    return {h:{c:"Fan", v:{id:pin, edge:!!item.object.points, children:fan(item.children)}}, t};
-  }, null);
+function anchors(tree, other, ask) {
+  const lookup = id => other.has(id) ? {h:pose(other.get(id)), t:null} : null;
   const result = new Map();
-  for (let p = ask("Align", fan([items[0]])); p; p = p.t) result.set(p.h.id, p.h.pose);
+  for (let p = ask("Align", {tree,lookup}); p; p = p.t) result.set(p.h.id, p.h.pose);
   return result;
 }
 
@@ -86,22 +46,21 @@ function motion(canvas, ask) {
     const before = previous;
     previous = next;
     const positions = new Map();
-    const targets = new Map(next.items.map(item => [item.object.id, item]));
+    const targets = new Map(next.items.map(item => [item.id, item]));
     next.positions = positions;
     const animate = before && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     canvas.toggleAttribute("data-moving", !!animate);
     const motions = [], lines = [...next.lines];
-    const from = animate ? anchors(next.items, before.positions, ask) : targets;
+    const from = animate ? anchors(next.tree, before.positions, ask) : targets;
     if (animate) {
-      const to = anchors(before.items, targets, ask);
+      const to = anchors(before.tree, targets, ask);
       const retiring = svg("g", {"pointer-events":"none", "aria-hidden":true}, canvas);
       canvas.prepend(retiring);
       for (const item of before.items) {
-        const id = item.object.id;
+        const id = item.id;
         if (targets.has(id)) continue;
         const g = item.g;
         g.removeAttribute("data-id");
-        g.removeAttribute("data-neighbor");
         g.removeAttribute("role");
         g.removeAttribute("aria-pressed");
         retiring.append(g);
@@ -115,20 +74,18 @@ function motion(canvas, ask) {
       next.retiring = retiring;
     }
     for (const item of next.items) {
-      motions.push({item, start:from.get(item.object.id), end:item});
+      motions.push({item, start:from.get(item.id), end:item});
     }
-    const duration = Math.max(1, Math.min(5000, ask("Appearance").duration));
     const tweens = motions.reduceRight((t,{start,end}) =>
       ({h:{start:pose(start), finish:pose(end)},t}), null);
     let startTime;
     function draw(now) {
       if (!canvas.isConnected) return;
       startTime ??= now;
-      const u = animate ? Math.max(0, Math.min(1, (now - startTime) / duration)) : 1;
-      let poses = ask("Animate", {time:u, tweens});
+      let {poses,again} = ask("Animate", {elapsed:now-startTime, animate:!!animate, tweens});
       for (const {item} of motions) {
         const {x,y,size,opacity} = poses.h;
-        positions.set(item.object.id, poses.h);
+        positions.set(item.id, poses.h);
         poses = poses.t;
         item.g.setAttribute("transform", `translate(${x},${y}) scale(${size/item.size})`);
         item.g.setAttribute("opacity", opacity);
@@ -143,7 +100,7 @@ function motion(canvas, ask) {
         hit?.setAttribute("d", d);
       }
       if (next.ground) next.ground.setAttribute("transform", "translate(0," + positions.get(next.origin).y + ")");
-      if (u < 1) frame = requestAnimationFrame(draw);
+      if (again) frame = requestAnimationFrame(draw);
       else {
         canvas.removeAttribute("data-moving");
         next.retiring?.remove();
@@ -190,9 +147,9 @@ export function diagram(root, select, preview, ask) {
   canvas.addEventListener("pointerover", e => { if (e.pointerType !== "touch") preview(pick(e.target)); });
   canvas.addEventListener("pointerleave", () => preview());
   const transition = motion(canvas, ask);
-  return (focus, up, down) => {
-    const { items, links, spec } = layout(focus, up, down, ask);
-    panel.querySelector("b").textContent = focus.kind;
+  return view => {
+    const {spec,sheet,heading,tree} = ask("Window", view);
+    panel.querySelector("b").textContent = heading;
     panel.querySelector("header span").textContent = spec.caption;
     panel.querySelector("footer").textContent = spec.guide;
     preview();
@@ -200,40 +157,33 @@ export function diagram(root, select, preview, ask) {
     panel.setAttribute("aria-label", spec.instructions);
     canvas.setAttribute("aria-label", spec.title);
     canvas.setAttribute("viewBox", [-spec.width/2, -spec.height/2, spec.width, spec.height].join(" "));
-    const base = items.find(i => i.object.depth === spec.baseline);
     const half = spec.width/2 - spec.inset;
-    const ground = base && svg("path", { d:"M"+(-half)+" 0h"+2*half, stroke:"var(--tree-line)", "stroke-dasharray":spec.dash+" "+spec.gap }, canvas);
-    for (const item of items) {
-      const {object, y, size, span} = item;
-      item.style = ask("Decorate", {id:object.id, kind:object.kind, depth:object.depth ?? 0,
-        glyph:object.glyph, selected:object === focus,
-        underground:(object.point ?? object.down[0].point).y < 0, y, radius:size, span});
-    }
-    const lines = [];
-    for (const [a, b, edge] of links) {
-      const color = paint(edge.style.stroke);
+    const ground = sheet.ground && svg("path", { d:"M"+(-half)+" 0h"+2*half, stroke:"var(--tree-line)", "stroke-dasharray":spec.dash+" "+spec.gap }, canvas);
+    const lines = [], items = [];
+    for (let p = sheet.wires; p; p = p.t) {
+      const {a,b,target,stroke:role} = p.h;
+      const color = paint(role);
       const stroke = svg("path", {fill:"none",stroke:color}, canvas);
       const hit = svg("path", { fill:"none", stroke:"transparent", "stroke-width":spec.hit_width, cursor:"pointer" }, canvas);
-      lines.push({a:a.object.id, b:b.object.id, stroke, hit});
-      hit.dataset.pick = edge.object.id;
+      lines.push({a,b,stroke,hit});
+      hit.dataset.pick = target;
     }
-    for (const item of items) {
-      const {object, style, side} = item;
-      const selected = object === focus;
+    for (let p = sheet.icons; p; p = p.t) {
+      const {glyph, selected, style} = p.h;
       const {title, marks} = style;
-      const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side.c,
-        "aria-label":title, "aria-pressed":selected, "data-id":object.id }, canvas);
+      const g = svg("g", { role:"button", tabindex:-1,
+        "aria-label":title, "aria-pressed":selected, "data-id":glyph.id }, canvas);
       svg("title", {}, g).textContent = title;
       for (let p = marks; p; p = p.t) drawMark(g, p.h);
-      item.g = g;
+      items.push({id:glyph.id, x:glyph.x, y:glyph.y, size:glyph.size, g});
     }
-    transition({items, lines, ground, origin:base?.object.id});
+    transition({items, lines, ground, tree, origin:sheet.ground});
   };
 }
 
 // Defer a single vertical arrow until keyup so either half of a chord
 // can arrive first. A chord never also emits a straight step on release.
-export function navigation(root, select, ask) {
+export function navigation(root, select, ask, current) {
   const host = root.host;
   const panel = host.parentElement;
   const area = root.querySelector("section");
@@ -254,11 +204,8 @@ export function navigation(root, select, ask) {
       released:e.type === "keyup", repeated:e.repeat});
     chord = motion.chord;
     if (motion.side.c === "Neither") return;
-    const neighbors = [...area.querySelectorAll("[data-neighbor]")].filter(n => n.dataset.neighbor === motion.side.c);
-    if (neighbors.length) {
-      const i = ask("Navigate", {bias:motion.bias, count:neighbors.length});
-      if (neighbors[i]) select(neighbors[i].dataset.id);
-    }
+    const cursor = current();
+    if (cursor) select(ask("Navigate", {...cursor,motion}));
   }
   window.addEventListener("keydown", handle, options);
   window.addEventListener("keyup", handle, options);
