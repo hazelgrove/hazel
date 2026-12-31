@@ -375,6 +375,8 @@ let texts = [
   (Fold, "{ let x = 1 }", "let", "hides a module item, which"),
   (Fold, "type S = { let x : Int } in ?", "let", "hides a signature item,"),
   (Fold, "module M = ? in ?", "M", "hides a module name, which"),
+  (Fold, "of_alfa_exp 1 end", "1", "hides a derivation-mode term,"),
+  (Checkbox, "true", "true", "A checkbox for a boolean literal."),
   (Fold, "1", "1", "Remove the fold to see and edit it."),
   (Card, "(Spades, Jack)", "(", "stands for a tuple of its suit and rank"),
   (Card, "fun (Spades, _) -> 1", "(", "stands for a pattern of a suit and"),
