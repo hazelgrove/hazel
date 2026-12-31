@@ -819,10 +819,7 @@ k(false); h(true)|},
       "a refused name is reported at the lemmas and by the grader, and nothing is proved",
       `Quick,
       () => {
-        let spec: Web.TheoremExercise.spec =
-          List.find_exn(theorem_exercises, ~f=spec =>
-            String.equal(spec.module_name, "Ex_ReverseReverse")
-          );
+        let spec = Session.spec;
         let model = lemmas => {
           let base = Web.TheoremExerciseMode.Model.of_spec(spec);
           let cell = Test_LineNumbers.cell(lemmas);
@@ -865,23 +862,25 @@ k(false); h(true)|},
             Web.TheoremExerciseMode.Model.persist(model),
           ).
             summary;
-        let text = "This exercise already defines `rev`. Choose another name.";
+        let text = "This exercise already defines `same`. Choose another name.";
         List.iter(
-          [("let rev = 0 in ?", true), ("let mine = 0 in ?", false)],
+          [("let same = 0 in ?", true), ("let mine = 0 in ?", false)],
           ~f=((lemmas, refused)) => {
             let model = model(lemmas);
-            let shows = selector =>
-              Test_LineNumbers.renders(selector, shown(model));
-            let texts = selector =>
-              Test_LineNumbers.select(selector, shown(model))
-              |> List.map(~f=Test_LineNumbers.H.inner_text);
+            let page = shown(model);
             check(
               list(string),
               "names in the line, " ++ lemmas,
-              refused ? ["rev"] : [],
-              texts(".cell-error .substituted-var"),
+              refused ? ["same"] : [],
+              Test_LineNumbers.select(".cell-error .substituted-var", page)
+              |> List.map(~f=Test_LineNumbers.H.inner_text),
             );
-            check(bool, "proof, " ++ lemmas, !refused, shows(".theorems"));
+            check(
+              bool,
+              "proof, " ++ lemmas,
+              !refused,
+              Test_LineNumbers.renders(".theorems", page),
+            );
             let local = {
               ...model,
               cells: {

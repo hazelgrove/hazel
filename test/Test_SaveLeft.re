@@ -461,7 +461,7 @@ let entries_hold_only_changes =
       switch (e) {
       | PCode(e) => ExercisesMode.Model.PCode(CodeExercise.students_part(e))
       | PDerivation(e) => PDerivation(DerivationExercise.students_part(e))
-      | PTheorem(_) => e
+      | PTheorem(e) => PTheorem(TheoremExerciseMode.Model.students_part(e))
       };
     let untouched = entry_after(`Code);
     check(entry, "opened and left", students(untouched), untouched);
@@ -489,6 +489,8 @@ let entries_hold_only_changes =
     };
     let untouched = entry_after(`Derivation);
     check(entry, "a derivation", students(untouched), untouched);
+    let untouched = entry_after(`Theorem);
+    check(entry, "a theorem", students(untouched), untouched);
   });
 
 /* The student answers, then the course staff correct every instructor field.
@@ -1681,12 +1683,9 @@ module Corrections = {
     );
   };
 
-  /* After two saves each edited theorem field survives and the others follow corrections. */
-  let theorem = (answer, edit) => {
-    let spec = TheoremExercise.blank_spec(~title="T", ~module_name="T");
-    let work = edit_theorem(spec, answer, edit);
+  let corrected_theorem = (spec: TheoremExercise.spec) => {
     let exp = DerivationExercise.zipper_of_code(~root=Exp);
-    let corrected: TheoremExercise.spec = {
+    {
       ...spec,
       title: "New title",
       module_name: "New",
@@ -1695,36 +1694,24 @@ module Corrections = {
       lemmas: exp("555"),
       theorem: exp("666"),
     };
-    let load = reopen(Exercise.Theorem(corrected));
-    switch (load(saved(load(work)))) {
+  };
+
+  /* After two saves each edited theorem field survives and the others follow corrections. */
+  let theorem = (answer, edit) => {
+    let spec = TheoremExercise.blank_spec(~title="T", ~module_name="T");
+    let work = edit_theorem(spec, answer, edit);
+    let load = reopen(Exercise.Theorem(corrected_theorem(spec)));
+    let again = load(work) |> saved;
+    switch (load(again)) {
     | Theorem(m) =>
-      let actual = TheoremExerciseMode.Model.spec_of_t(m);
-      check(string, "Prelude", edit ? "111" : "444", text(actual.prelude));
-      check(
-        string,
-        "lemmas",
-        edit ? text(answer) : "555",
-        text(actual.lemmas),
-      );
-      check(
-        string,
-        "statement",
-        edit ? "666" : text(answer),
-        text(actual.theorem),
-      );
-      check(
-        string,
-        "title",
-        edit ? "Local title" : "New title",
-        actual.title,
-      );
-      check(string, "module", edit ? "Local" : "New", actual.module_name);
-      check(
-        string,
-        "prompt",
-        edit ? "New prompt" : "Local prompt",
-        actual.prompt,
-      );
+      let t = TheoremExerciseMode.Model.spec_of_t(m);
+      let expect = check(string);
+      expect("Prelude", edit ? "111" : "444", text(t.prelude));
+      expect("lemmas", edit ? text(answer) : "555", text(t.lemmas));
+      expect("statement", edit ? "666" : text(answer), text(t.theorem));
+      expect("title", edit ? "Local title" : "New title", t.title);
+      expect("module", edit ? "Local" : "New", t.module_name);
+      expect("prompt", edit ? "New prompt" : "Local prompt", t.prompt);
     | Code(_)
     | Derivation(_) => fail("expected theorem")
     };

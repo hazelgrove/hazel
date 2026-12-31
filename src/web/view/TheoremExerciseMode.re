@@ -33,7 +33,7 @@ module Model = {
     module_name: string,
     prompt: string,
     max_points: int,
-    original_lemmas: Zipper.t,
+    spec: TheoremExercise.spec,
     cells,
     editing_flags,
   };
@@ -41,26 +41,79 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(PersistentZipper.t),
+    [@sexp.option]
+    statement: option(PersistentZipper.t),
+    [@sexp.option]
     lemmas: option(PersistentZipper.t),
     lemmas_result: EvalResult.Model.persistent,
     theorem: EvalResult.Model.persistent,
   };
 
+  let spec_of_t = (model: t): TheoremExercise.spec => {
+    {
+      id: model.id,
+      title: model.title,
+      module_name: model.module_name,
+      prompt: model.prompt,
+      max_points: model.max_points,
+      prelude: model.cells.prelude.editor.editor.state.zipper,
+      lemmas: model.cells.lemmas.editor.editor.state.zipper,
+      theorem: model.cells.theorem.editor.editor.state.zipper,
+    };
+  };
+
   let persist = (model: t): persistent => {
-    lemmas:
-      PersistentZipper.persist_changed(
-        ~text_only=true,
-        ~original=model.original_lemmas,
-        model.cells.lemmas.editor.editor.state.zipper,
-      ),
-    lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
-    theorem: model.cells.theorem.result |> EvalResult.Model.persist,
+    let spec = model.spec;
+    let current = spec_of_t(model);
+    let changed = PersistentZipper.if_changed(~equal=String.equal);
+    {
+      title: changed(~original=spec.title, current.title),
+      module_name: changed(~original=spec.module_name, current.module_name),
+      prompt: changed(~original=spec.prompt, current.prompt),
+      prelude:
+        PersistentZipper.persist_changed(
+          ~original=spec.prelude,
+          current.prelude,
+        ),
+      statement:
+        PersistentZipper.persist_changed(
+          ~original=spec.theorem,
+          current.theorem,
+        ),
+      lemmas:
+        PersistentZipper.persist_changed(
+          ~text_only=true,
+          ~original=spec.lemmas,
+          current.lemmas,
+        ),
+      lemmas_result: EvalResult.Model.persist(model.cells.lemmas.result),
+      theorem: EvalResult.Model.persist(model.cells.theorem.result),
+    };
+  };
+
+  /* The student can edit the lemmas and prove the assigned statement. */
+  let students_part = (saved: persistent): persistent => {
+    title: None,
+    module_name: None,
+    prompt: None,
+    prelude: None,
+    statement: None,
+    lemmas: saved.lemmas,
+    lemmas_result: saved.lemmas_result,
+    theorem: saved.theorem,
   };
 
   let of_spec = (spec: TheoremExercise.spec): t => {
     {
       id: spec.id,
-      original_lemmas: spec.lemmas,
+      spec,
       title: spec.title,
       module_name: spec.module_name,
       prompt: spec.prompt,
@@ -77,20 +130,27 @@ module Model = {
   };
 
   let unpersist = (spec: TheoremExercise.spec, persistent: persistent): t => {
-    let lemmas =
+    let restore = (saved, default) =>
       Option.value_map(
-        persistent.lemmas,
-        ~default=spec.lemmas,
+        saved,
+        ~default,
         ~f=PersistentZipper.unpersist(~root=Exp),
       );
     let model =
       of_spec({
         ...spec,
-        lemmas,
+        title: Option.value(persistent.title, ~default=spec.title),
+        module_name:
+          Option.value(persistent.module_name, ~default=spec.module_name),
+        prompt: Option.value(persistent.prompt, ~default=spec.prompt),
+        prelude: restore(persistent.prelude, spec.prelude),
+        lemmas: restore(persistent.lemmas, spec.lemmas),
+        theorem: restore(persistent.statement, spec.theorem),
       });
     {
       ...model,
-      original_lemmas: spec.lemmas,
+      /* Compare the next save with the assignment, even after a reload. */
+      spec,
       cells: {
         ...model.cells,
         lemmas: {
@@ -102,19 +162,6 @@ module Model = {
           result: EvalResult.Model.unpersist(persistent.theorem),
         },
       },
-    };
-  };
-
-  let spec_of_t = (model: t): TheoremExercise.spec => {
-    {
-      id: model.id,
-      title: model.title,
-      module_name: model.module_name,
-      prompt: model.prompt,
-      max_points: model.max_points,
-      prelude: model.cells.prelude.editor.editor.state.zipper,
-      lemmas: model.cells.lemmas.editor.editor.state.zipper,
-      theorem: model.cells.theorem.editor.editor.state.zipper,
     };
   };
 

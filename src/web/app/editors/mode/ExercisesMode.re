@@ -271,8 +271,8 @@ module Store = {
       | (Code(_), PCode(saved)) => PCode(CodeExercise.students_part(saved))
       | (Derivation(_), PDerivation(saved)) =>
         PDerivation(DerivationExercise.students_part(saved))
-      /* no instructor's edits to a theorem are saved */
-      | (Theorem(_), PTheorem(_)) => saved
+      | (Theorem(_), PTheorem(saved)) =>
+        PTheorem(TheoremExerciseMode.Model.students_part(saved))
       /* saved work of another kind than the exercise's */
       | (
           Code(_) | Derivation(_) | Theorem(_),
