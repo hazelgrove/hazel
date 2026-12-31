@@ -103,15 +103,7 @@ export function mount(root) {
         case "RedrawMap": showDiagram(v); break;
         case "SelectId": selected = v; break;
         case "Paint": paintOverlay(v); break;
-        case "Restore": controls.reset(); break;
         case "Visibility": materials.get(v.role.c).visible = v.visible; break;
-        case "Spin": controls.autoRotate = v.enabled; controls.autoRotateSpeed = v.speed; break;
-        case "SetCamera":
-          camera.position.copy(v.eye);
-          controls.target.copy(v.target);
-          controls.update();
-          controls.saveState();
-          break;
       }
     }
   }
@@ -154,24 +146,36 @@ export function mount(root) {
     try {
       const {graph, lookup, origin, connections, caps, ring:boundary} = geometry(source, request);
       const pose = source.camera;
-      apply(ask("Camera", {before:prior(drawing?.pose), after:pose}));
+      ask("Camera", {before:prior(drawing?.pose), after:pose});
       clearDrawing();
       drawing = { graph, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
       scene.add(...drawing.meshes);
       ring.geometry.dispose();
       ring.geometry = new BufferGeometry().setFromPoints(boundary);
       canvas.setAttribute("aria-label", source.description);
+      recovery.hidden = true;
       label.textContent = source.label;
       hint.textContent = source.guide;
     } catch (error) {
       console.error(error);
-      label.textContent = "Invalid scene";
+      label.textContent = source.origin?.position ? "Invalid scene" : "Incompatible Tree slide";
+      recovery.hidden = false;
     }
   }
   const hint = document.createElement("span");
   hint.style.cssText = label.style.cssText + ";left:auto;right:calc(50% + 16px)";
   root.append(hint);
   root.append(label);
+  // A saved editor URL contains its own Hazel source. Offer a fresh copy
+  // without replacing any edits in the current tab.
+  const recovery = document.createElement("a");
+  recovery.href = new URL("part9b.html", document.baseURI).href;
+  recovery.target = "_blank";
+  recovery.rel = "noopener";
+  recovery.textContent = "Open the current Tree slide in a new tab";
+  recovery.style.cssText = "position:absolute;left:16px;top:45%;font:14px system-ui;color:var(--tree-muted)";
+  recovery.hidden = true;
+  root.append(recovery);
 
   let frame, previous;
   let visible = false;
@@ -207,6 +211,24 @@ export function mount(root) {
   });
   observer.observe(root.host);
   return {
+    cameraEffects(batch) {
+      for (const v of batch) {
+        switch (v.method) {
+          case "resetCamera": controls.reset(); break;
+          case "setOrbit":
+            controls.autoRotate = v.enabled;
+            controls.autoRotateSpeed = v.speed;
+            break;
+          case "setCamera":
+            camera.position.copy(v.eye);
+            controls.target.copy(v.target);
+            controls.update();
+            controls.saveState();
+            break;
+        }
+      }
+      requestDraw();
+    },
     configure(callback) {
       request = callback;
       studio = request("Appearance");

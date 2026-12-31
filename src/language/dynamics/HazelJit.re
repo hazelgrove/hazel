@@ -98,7 +98,26 @@ const project = (t, lab) => {
    issues a fresh ticket for an installation. Publish only on commit. */
 const graphics = Object.freeze(Object.create(null));
 const callbacks = new WeakMap();
-function runJS(cmd, publish) {
+/* Copy only checked data into a callback's pending batch. The browser supplies
+   the destination at installation. A program cannot name a different surface. */
+function cameraEffect(method, args) {
+  const point = p => {
+    const {x, y, z} = p || {};
+    if (![x,y,z].every(n => Number.isFinite(n) && Math.abs(n) <= 10000))
+      invalid("invalid camera position");
+    return {x, y, z};
+  };
+  if (Array.isArray(args)) {
+    if (method === "setCamera" && args.length === 2)
+      return {method, eye:point(args[0]), target:point(args[1])};
+    if (method === "resetCamera" && args.length === 0) return {method};
+    if (method === "setOrbit" && args.length === 2 &&
+        typeof args[0] === "boolean" && Number.isFinite(args[1]))
+      return {method, enabled:args[0], speed:args[1]};
+  }
+  invalid("unsupported graphics operation");
+}
+function runJS(cmd, publish, effects) {
   const stack = [];
   for (;;) {
     if (--R.fuel < 0 || performance.now() > R.deadline) R.out();
@@ -112,20 +131,34 @@ function runJS(cmd, publish) {
         break;
       case "%Call": {
         const [receiver, method, args] = cmd.v;
-        if (!publish || receiver !== graphics || method !== "install") invalid("unsupported graphics operation");
+        if (receiver !== graphics) invalid("unsupported graphics operation");
+        if (effects) {
+          effects.push(cameraEffect(method, args));
+          value = [];
+          break;
+        }
+        if (!publish || method !== "install") invalid("unsupported graphics operation");
         const [ticket, handle] = args;
         const f = callbacks.get(handle);
         if (typeof ticket !== "string" || !f || typeof globalThis.hazelInstallSurface !== "function")
           invalid("unavailable graphics surface");
-        publish.push(() => globalThis.hazelInstallSurface(ticket, input => {
-          const {fuel, deadline, depth} = R;
-          try {
-            R.limit(50000000, 50);
-            return runJS(f(input), null);
-          } finally {
-            Object.assign(R, {fuel, deadline, depth});
-          }
-        }));
+        publish.push(() => {
+          const deliver = globalThis.hazelInstallSurface(ticket, input => {
+            const effects = [];
+            const {fuel, deadline, depth} = R;
+            try {
+              R.limit(50000000, 50);
+              const answer = runJS(f(input), null, effects);
+              if (effects.length) {
+                if (typeof deliver !== "function") invalid("unavailable graphics surface");
+                deliver(effects);
+              }
+              return answer;
+            } finally {
+              Object.assign(R, {fuel, deadline, depth});
+            }
+          });
+        });
         value = [];
         break;
       }

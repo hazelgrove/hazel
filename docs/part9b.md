@@ -9,6 +9,11 @@ settings on Hazel’s Colors slide. The two settings can be used together.
 Pause orbit keeps manual controls active. Slower and Faster select 1–8 rpm,
 including while paused. Reset camera restores the starting view.
 
+Bookmark the launcher above. Reloading a Scratch tab reuses the Hazel
+source embedded in its URL. After a renderer update an older slide may
+show **Incompatible Tree slide**. Use the link in the panel to load the
+current source in a new tab and keep the previous tab for your edits.
+
 ## Navigating the tree
 
 Click a leaf, branch, joint or root tip in 3D to jump straight to it in
@@ -139,9 +144,14 @@ SVG and WebGL resources, raycasting and camera controls.
 
 ## What still lives in JavaScript
 
-The compiled JS monad currently supports one Graphics operation,
-`install`. The host passes a `SurfaceEvent` to the callback and receives a
-`SurfaceReply`. Graph traversal and animation can read records by ID through
+The outer update calls `install`. The host passes a `SurfaceEvent` to the
+callback and receives a `SurfaceReply`. In the callback, `Viewer.camera`
+sets the home pose with `setCamera`. `Viewer.update` uses `resetCamera`
+and `setOrbit` when the corresponding controls change. The browser applies
+these [scoped operations](js-to-hazel.md#which-operations-can-the-js-monad-run)
+only after the callback completes successfully.
+
+Graph traversal and animation can read records by ID through
 a lookup function scoped to the event. `Tessellate` returns vertices and
 triangle indices. The browser has to allocate the GPU buffers.
 A callback cannot fetch an arbitrary browser global, install another
@@ -157,7 +167,7 @@ callback or hold a WebGL resource in a Hazel value.
 To replace these adapters, the host needs operations for resource
 creation and disposal, event subscription and cancellation, and drawing.
 Each resource needs an owner and cleanup on source replacement or unmount.
-The current ticket only scopes installation to a mounted element.
+The current ticket scopes installation and camera operations to one revision of a mounted element.
 
 New instances allocate with `foreign_new`. The sample explicitly names
 its ref `part9b-tree`. Copies using that same ID share the controls in

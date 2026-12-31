@@ -4,7 +4,7 @@
 <p>Opening Tree in Hazel Scratch…</p>
 <script type="module">
   try {
-    const response = await fetch("./tree.hz");
+    const response = await fetch("./tree.hz", {cache:"no-store"});
     if (!response.ok) throw Error(response.statusText);
     const editor = new URL("./", location.href);
     editor.searchParams.set("name", "Tree");

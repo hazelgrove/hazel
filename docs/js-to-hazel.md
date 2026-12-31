@@ -253,24 +253,40 @@ thousands of nodes need checking. Try changing the tolerance in
 node outside the clip volume loses to a visible node.
 
 Follow the chosen ID into `Viewer.update`. A focus change produces a
-diagram, a selection ID and a painting. A speed change produces only
-`Spin`. The same distinction applies to geometry. Each draw carries its
+diagram, a selection ID and a painting. A speed change runs only
+`spin` through the JS monad. The same distinction applies to geometry. Each draw carries its
 owner ID and layer, so changing the draw order preserves picking.
 
 ### Which operations can the JS monad run?
 
-The [JIT runtime](../src/language/dynamics/HazelJit.re) stages one
-graphics operation, `install`. A successful commit publishes the callback.
-Inside it, `runJS(f(input), null)` allows pure replies and binds. The
-`%Call` guard rejects further host calls, including a second installation.
-The [runtime tests](../src/web/three/graphics.test.mjs) exercise that limit.
+Originally, the [JIT runtime](../src/language/dynamics/HazelJit.re) accepted
+only `install`. Its callback could return data, but calling a host operation
+failed. Camera changes therefore needed a second command language in the
+renderer. Now `Viewer` describes the effect directly.
 
-As a result, the slide can return `SetCamera` but cannot directly call
-`OrbitControls.update`. The adapter owns the controls, WebGL buffers, SVG
-elements, event listeners and animation frames. Moving their orchestration
-into Hazel requires a scoped interface for creating and releasing resources,
-subscribing to events and cancelling pending work when a slide disconnects.
-Keep fullscreen requests tied to a trusted click in the browser.
+```hazel
+let spin = fun orbit : Orbit -> bind(host("Graphics"), fun surface ->
+  call(surface, "setOrbit", (orbit.enabled, orbit.speed)));
+```
+
+The current surface supplies the destination. The program supplies only
+values. The three operations are `setCamera(eye, target)` with two labeled
+points, `resetCamera()` with no arguments, and `setOrbit(enabled, speed)`
+with a Boolean and a finite number. Each returns unit. Only the outer
+update can install a callback, and only an installed callback can issue
+camera operations.
+
+The runtime checks and copies each argument, then delivers the batch in
+order when the callback succeeds. If a later bind fails, the whole batch
+is discarded. The browser checks the installation ticket again at delivery.
+A callback saved before a live edit or disconnect loses camera access.
+See the [runtime tests](../src/web/three/graphics.test.mjs) and the stale
+callback check in the [browser test](../scripts/tree-smoke.cjs).
+
+The adapter still owns the Three.js objects, buffers, SVG elements, event
+listeners and animation frames. Moving more orchestration into Hazel will
+require similarly scoped operations for allocating and releasing resources
+and cancelling subscriptions. Keep fullscreen tied to a trusted click.
 
 ## Verify both paths
 

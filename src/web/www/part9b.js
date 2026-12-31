@@ -4,9 +4,11 @@ let revealTree = new URLSearchParams(location.search).get("scene") === "tree";
 // expire on disconnect and cannot be replayed by another instance.
 const waiting = new Map();
 globalThis.hazelInstallSurface = (ticket, respond) => {
-  const receive = waiting.get(ticket);
+  const surface = waiting.get(ticket);
   waiting.delete(ticket);
-  if (receive) queueMicrotask(() => receive(respond));
+  if (!surface) return;
+  queueMicrotask(() => surface.receive(respond));
+  return surface.apply;
 };
 
 // Convert the adapter's data to the JIT representation of records,
@@ -40,12 +42,18 @@ class HazelTree extends HTMLElement {
     if (!field) return;
     waiting.delete(this.#ticket);
     const ticket = this.#ticket = crypto.randomUUID();
-    waiting.set(ticket, respond => {
-      if (ticket !== this.#ticket || !this.isConnected) return;
-      const request = (c, v) => respond({c, v:encode(v)}).v;
-      if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
-      this.#scene.configure(request);
-      this.attributeChangedCallback();
+    const current = () => ticket === this.#ticket && this.isConnected;
+    waiting.set(ticket, {
+      apply: batch => {
+        if (current()) this.#scene?.cameraEffects(batch);
+      },
+      receive: respond => {
+        if (!current()) return;
+        const request = (c, v) => respond({c, v:encode(v)}).v;
+        if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
+        this.#scene.configure(request);
+        this.attributeChangedCallback();
+      }
     });
     field.value = ticket;
     field.dispatchEvent(new Event("input", {bubbles:true}));

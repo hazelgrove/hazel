@@ -18,6 +18,7 @@ async function smoke(browser) {
         Object.defineProperty(window, "hazelInstallSurface", {
           configurable:true, writable:true,
           value:(ticket, respond) => install(ticket, event => {
+            if (event.c === "Camera") window.firstCamera ??= () => respond(event);
             const reply = respond(event);
             if (event.c === "Build") {
               const scene = reply.v;
@@ -236,6 +237,16 @@ async function smoke(browser) {
   await page.getByText("19.", {exact:true}).first().waitFor();
   await panel.locator('[aria-pressed=true] circle[r="19"]').waitFor();
   assert.ok(await original.evaluate(node => node.isConnected), "diagram edit remounted camera");
+  // Replay the original installation after both live edits. Its saved
+  // home pose must no longer be able to move the current camera.
+  await panel.scrollIntoViewIfNeeded();
+  await canvas.hover();
+  await page.mouse.wheel(0, -160);
+  const displaced = await frame();
+  await page.evaluate(() => window.firstCamera());
+  assert.ok(displaced.equals(await frame()), "stale installation moved the camera");
+  await click("Reset camera");
+  assert.ok(!displaced.equals(await frame()), "current installation lost camera access");
   assert.deepEqual(errors, []);
   const stats = await page.evaluate(() => globalThis.hazelJit.counts);
   assert.ok(stats["view compiled"] >= 2 && stats["update compiled"] >= 5, JSON.stringify(stats));

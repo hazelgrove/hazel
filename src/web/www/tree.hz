@@ -899,15 +899,20 @@ module Viewer = {
   type Overlay = + Selection + PreviewLayer;
   type Painting = (overlay = Overlay, markers = [Highlight.Marker]);
   type CameraChange = (before = [Tree.CameraPose], after = Tree.CameraPose);
-  type Command = + Restore + Spin(Orbit) + Visibility((role = HighlightRole, visible = Bool))
-    + RedrawMap(Network.DrawingPlan) + SelectId(String) + Paint(Painting)
-    + SetCamera((eye = Point, target = Point));
+  type Command = + Visibility((role = HighlightRole, visible = Bool))
+    + RedrawMap(Network.DrawingPlan) + SelectId(String) + Paint(Painting);
+  # These effects belong to the current mounted surface. #
+  let reset = bind(host("Graphics"), fun surface -> call(surface, "resetCamera", ()));
+  let spin = fun orbit : Orbit -> bind(host("Graphics"), fun surface ->
+    call(surface, "setOrbit", (orbit.enabled, orbit.speed)));
   # Keep the user's orbit across live edits unless the home pose changed. #
   let camera = fun change : CameraChange ->
     let p = change.after in
-    let reset : Command = SetCamera(eye = (x = p.x, y = p.y, z = p.z),
-      target = (x = 0., y = p.target, z = 0.)) in
-    case change.before | [] => [reset] | old :: _ => if old == p then [] else [reset] end;
+    let eye : Point = (x = p.x, y = p.y, z = p.z) in
+    let target : Point = (x = 0., y = p.target, z = 0.) in
+    let unchanged = case change.before | [] => false | old :: _ => old == p end in
+    if unchanged then pure(()) else bind(host("Graphics"), fun surface ->
+      call(surface, "setCamera", (eye, target)));
   type HoverInput = (lookup = Network.Lookup, id = String);
   let preview = fun input : HoverInput ->
     let marks = if input.id == "" then [] else Network.path(lookup = input.lookup,
@@ -916,7 +921,7 @@ module Viewer = {
   let update = fun change : Change ->
     let m = change.after in
     let id = if change.present then m.focus else change.origin in
-    let orbit : Command = Spin(enabled = m.rpm > 0, speed = m.rpm) in
+    let orbit = spin(enabled = m.rpm > 0, speed = m.rpm) in
     let trace : Command = Visibility(role = Trail, visible = m.trace) in
     let diagram = fun _ : () -> (RedrawMap(Network.plan(lookup = change.lookup,
       id = id, up = m.up, down = m.down)) : Command) in
@@ -924,14 +929,14 @@ module Viewer = {
       Paint(overlay = Selection, markers = Network.path(lookup = change.lookup,
         id = id, preview = false))] in
     case change.before
-      | [] => select(()) @ [trace, orbit]
+      | [] => bind(orbit, fun _ -> pure(select(()) @ [trace]))
       | old :: _ =>
         let selection = if old.focus != m.focus then select(())
           else if old.up != m.up || old.down != m.down then [diagram(())] else [] in
         let path = if old.trace != m.trace then [trace] else [] in
-        let home = if old.home != m.home then [Restore] else [] in
-        let spin = if old.rpm != m.rpm then [orbit] else [] in
-        selection @ path @ home @ spin
+        let home = if old.home != m.home then reset else pure(()) in
+        let speed = if old.rpm != m.rpm then orbit else pure(()) in
+        bind(home, fun _ -> bind(speed, fun _ -> pure(selection @ path)))
     end
 } in
 test Viewer.tick(elapsed_ms = 5000., spinning = true).seconds == 0.5 end;
@@ -953,26 +958,27 @@ module Graphics = {
     + Anchors([Animation.Placement]) + Poses(Animation.Sample) + LinkStyle(Animation.CurveStyle)
     + Move(Keys.Motion) + ResetKeys(Keys.Chord) ;
   let respond = fun event : SurfaceEvent ->
-    let answer : SurfaceReply = case event
-      | Resize(s) => Lens(Viewer.lens(s))
-      | Tick(c) => Timing(Viewer.tick(c))
-      | Sync(change) => Commands(Viewer.update(change))
-      | NewPointer => Session(Pointer.idle)
-      | Gesture(e) => Response(Pointer.update(e))
+    let reply = fun answer : SurfaceReply -> (pure(answer) : JS(SurfaceReply)) in
+    case event
+      | Resize(s) => reply(Lens(Viewer.lens(s)))
+      | Tick(c) => reply(Timing(Viewer.tick(c)))
+      | Sync(change) => bind(Viewer.update(change), fun commands -> reply(Commands(commands)))
+      | NewPointer => reply(Session(Pointer.idle))
+      | Gesture(e) => reply(Response(Pointer.update(e)))
       # Start here. Build draws the trunk and calls whorl, which calls fork. #
-      | Build => Drawing(Tree.build(()))
-      | Tessellate(input) => Mesh(Geometry.mesh(input))
-      | Hovered(input) => Commands(Viewer.preview(input))
-      | Camera(change) => Commands(Viewer.camera(change))
-      | Appearance => Palette(Lighting.studio)
-      | Align(xs) => Anchors(Animation.align(xs))
-      | Animate(f) => Poses(Animation.frame(f))
-      | Connect(l) => LinkStyle(Animation.link(l))
-      | Pick(ray) => TargetId(Pointer.pick(ray))
-      | ArrowKey(e) => Move(Keys.press(e))
-      | ReleaseKeys => ResetKeys(Keys.clear)
-      | Navigate(keys) => TargetId(Network.jump(keys))
-    end in (pure(answer) : JS(SurfaceReply));
+      | Build => reply(Drawing(Tree.build(())))
+      | Tessellate(input) => reply(Mesh(Geometry.mesh(input)))
+      | Hovered(input) => reply(Commands(Viewer.preview(input)))
+      | Camera(change) => bind(Viewer.camera(change), fun _ -> reply(Commands([])))
+      | Appearance => reply(Palette(Lighting.studio))
+      | Align(xs) => reply(Anchors(Animation.align(xs)))
+      | Animate(f) => reply(Poses(Animation.frame(f)))
+      | Connect(l) => reply(LinkStyle(Animation.link(l)))
+      | Pick(ray) => reply(TargetId(Pointer.pick(ray)))
+      | ArrowKey(e) => reply(Move(Keys.press(e)))
+      | ReleaseKeys => reply(ResetKeys(Keys.clear))
+      | Navigate(keys) => reply(TargetId(Network.jump(keys)))
+    end;
   let install = fun (ticket : String, ref : ForeignRef) ->
     bind(host("Graphics"), fun surface ->
       bind(call(surface, "install", (ticket, callback(respond))), fun _ -> pure(ref)))
