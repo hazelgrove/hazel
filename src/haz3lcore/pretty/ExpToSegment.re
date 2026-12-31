@@ -5001,7 +5001,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       }
     | Variant(c, ann, Some(x)) => {
         /* MakeTerm.parse_sum_term builds ids as ids_ctr @ ids_ap:
-           hd is the constructor tile, nth 1 the ap tile */
+           folds prepend their ids. The visible head is first, the application last. */
         let+ constructor =
           text_to_pretty(
             Option.value_or_thunk(List.hd(ann.ids), ~default=Id.mk),
@@ -5014,7 +5014,10 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           @ [
             mk_form(
               Ap,
-              Option.value_or_thunk(List.nth(ann.ids, 1), ~default=Id.mk),
+              Option.value_or_thunk(
+                Option.bind(List.tl(ann.ids), ~f=List.last),
+                ~default=Id.mk,
+              ),
               [go(x)],
             ),
           ],

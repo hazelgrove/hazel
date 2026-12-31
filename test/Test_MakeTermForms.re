@@ -139,10 +139,6 @@ let instance =
   );
 };
 
-/* Parse a segment at a given sort, resetting MakeTerm's accumulators as
-   go_impl does. Returns the root term and the id -> term map. */
-let parse_at = MakeTerm.parse_at;
-
 let is_mod_kid: Language.Any.t => bool =
   fun
   | Mod(_) => true
@@ -276,85 +272,8 @@ let rec is_hole = (any: Language.Any.t): bool =>
     | Invalid(_) => true
     | Rules(_) => false
     }
-  | Drv(Exp(e)) =>
-    switch (e.term) {
-    | Hole(_)
-    | ExpHole => true
-    | Quote(_)
-    | Var(_)
-    | Parens(_)
-    | Tuple(_)
-    | Val(_)
-    | Eval(_)
-    | Entail(_)
-    | Consistent(_)
-    | MatchedArrow(_)
-    | MatchedProd(_)
-    | MatchedSum(_)
-    | Ctx(_)
-    | Cons(_)
-    | Concat(_)
-    | Type(_)
-    | HasType(_)
-    | Syn(_)
-    | Ana(_)
-    | And(_)
-    | Or(_)
-    | Impl(_)
-    | Truth
-    | Falsity
-    | NumLit(_)
-    | Neg(_)
-    | BinOp(_)
-    | True
-    | False
-    | If(_)
-    | Let(_)
-    | Fix(_)
-    | Fun(_)
-    | Ap(_)
-    | Pair(_)
-    | Triv
-    | PrjL(_)
-    | PrjR(_)
-    | InjL(_)
-    | InjR(_)
-    | Case(_)
-    | Roll(_)
-    | Unroll(_) => false
-    }
-  | Drv(Pat(p)) =>
-    switch (p.term) {
-    | Hole(_) => true
-    | Quote(_)
-    | Var(_)
-    | Parens(_)
-    | Cast(_)
-    | InjL(_)
-    | InjR(_)
-    | Pair(_) => false
-    }
-  | Drv(Typ(t)) =>
-    switch (t.term) {
-    | Hole(_)
-    | TypHole => true
-    | Quote(_)
-    | Var(_)
-    | Parens(_)
-    | Num
-    | Bool
-    | Arrow(_)
-    | Prod(_)
-    | Unit
-    | Sum(_)
-    | Rec(_) => false
-    }
-  | Drv(TPat(tp)) =>
-    switch (tp.term) {
-    | Hole(_) => true
-    | Quote(_)
-    | Var(_) => false
-    }
+  | Drv(Exp({ term: ExpHole, _ }) | Typ({ term: TypHole, _ })) => true
+  | Drv(d) => Language.DrvTerm.Any.is_hole(d)
   | Mod(m) =>
     switch (m.term) {
     | MultiHole(kids) =>
@@ -420,7 +339,7 @@ let case_name = (~wrap, fam, sort) =>
 /* Parse a row instance; Some(reason) on failure. */
 let check_row = (~wrap: bool, fam: Form.family, mold: Mold.t): option(string) => {
   let (seg, kids) = instance(~wrap, fam, mold);
-  switch (parse_at(mold.out, seg)) {
+  switch (MakeTerm.parse_at(mold.out, seg)) {
   | (root, map) =>
     if (is_hole(root)) {
       Some("root parses as a hole");
@@ -499,8 +418,9 @@ let form_coverage_test =
     "every Form row parses (plain and through a projector)",
     `Quick,
     () => {
+      let failed = failures();
       let actual =
-        failures()
+        failed
         |> List.map(~f=((f, s, w, _)) => (f, s, w))
         |> List.sort(~compare=Poly.compare);
       let expected =
@@ -526,7 +446,7 @@ let form_coverage_test =
           "Form/MakeTerm coverage mismatch.\nUnexpected failures:\n%s\n\nListed as known failures but now parse (remove from known_failures):\n%s\n\nAll failures with reasons:\n%s",
           show(unexpected),
           show(fixed),
-          failures() |> List.map(~f=show_failure) |> String.concat(~sep="\n"),
+          failed |> List.map(~f=show_failure) |> String.concat(~sep="\n"),
         );
       };
     },
@@ -725,11 +645,109 @@ let drv_ap_empty_tests = [
   reprint_test("drv f() reprints as f()", "of_jdmt f() end"),
 ];
 
+/* Reparse both the editor segment and its exported text. */
+let preserves_grouping = (source, inspect) =>
+  test_case(
+    source,
+    `Quick,
+    () => {
+      let term = parse_term(source);
+      inspect(term);
+      let seg = Test_ExpToSegment.exp_to_segment_roundtrip(term);
+      inspect(MakeTerm.go(seg).term);
+      inspect(parse_term(EditingPrelude.print_seg(seg)));
+    },
+  );
+
+let projected_syntax = [
+  preserves_grouping("let x = (a=1) in x.^^fold(a+1)", (e: Language.Exp.t) =>
+    switch (e.term) {
+    | Let(_, _, { term: Dot(_, { term: MultiHole(_), _ }), _ }) =>
+      check(
+        bool,
+        "bad label stays marked",
+        true,
+        !
+          List.is_empty(
+            Test_Statics_Prelude.errors(Test_Statics_Prelude.statics(e)),
+          ),
+      )
+    | _ => fail("expected a projection with a malformed label")
+    }
+  ),
+  preserves_grouping("of_jdmt ^^fold(1 + 2) * 3 end", (e: Language.Exp.t) =>
+    switch (e.term) {
+    | DrvQuote(Exp({ term: BinOp(Times, _, _), _ }), _) => ()
+    | _ => fail("expected multiplication outside the sum")
+    }
+  ),
+  preserves_grouping("of_jdmt R() end", (e: Language.Exp.t) =>
+    switch (e.term) {
+    | DrvQuote(Exp({ term: InjR({ term: Triv, _ }), _ }), _) => ()
+    | _ => fail("expected the right injection")
+    }
+  ),
+  test_case("folded label keeps optional quotes", `Quick, () =>
+    check(
+      string,
+      "label spelling",
+      "x.`a`",
+      reprint("x.^^fold(`a`)"),
+    )
+  ),
+  test_case(
+    "the folded constructor keeps its application tile",
+    `Quick,
+    () => {
+      let seg =
+        Option.value_exn(
+          Parser.to_segment("type T = ^^fold(A(Int)) + B in A(1)", ~root=Exp),
+        );
+      let parsed = MakeTerm.go(seg);
+      let pr =
+        Id.Map.find_exn(
+          parsed.projectors,
+          List.hd_exn(parsed.projector_list),
+        );
+      let inner = Piece.unparenthesize(pr.syntax);
+      switch (parsed.term.term) {
+      | TyAlias(_, { term: Sum([Variant(_, ann, Some(_)), ..._]), _ }, _) =>
+        check(
+          list(string),
+          "visible and inner ids",
+          List.map([pr.id, ...kid_ids(inner)], ~f=Id.to_string),
+          List.map(ann.ids, ~f=Id.to_string),
+        )
+      | _ => fail("expected a variant with payload")
+      };
+      let ap = List.nth_exn(Test_ExpToSegment.tile_ids(inner), 1);
+      let printed = Test_ExpToSegment.exp_to_segment_roundtrip(parsed.term);
+      check(
+        bool,
+        "original application id",
+        true,
+        List.mem(
+          Test_ExpToSegment.tile_ids(printed),
+          ap,
+          ~equal=String.equal,
+        ),
+      );
+    },
+  ),
+  no_static_errors("folded hypothesis", "theorem ^^fold(t) = true in 1"),
+  no_static_errors("folded module name", "module ^^fold(M) = {} in M"),
+  no_static_errors(
+    "nested folded constructor",
+    "type T = ^^fold(^^fold(A)) + B in A",
+  ),
+];
+
 let tests = (
   "MakeTerm.FormCoverage",
   [form_coverage_test]
   @ folded_ctor_tests
   @ folded_neg_literal_tests
   @ folded_label_tests
-  @ drv_ap_empty_tests,
+  @ drv_ap_empty_tests
+  @ projected_syntax,
 );

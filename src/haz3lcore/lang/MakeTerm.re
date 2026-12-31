@@ -1342,7 +1342,15 @@ let rec go_s =
        misplaced. An unresolved root defaults to Exp, as below. */
     let root =
       switch (level.pieces[Aba.first_a(Skel.root(skel))]) {
-      | Projector(_) => Sort.Label
+      | Projector({ syntax, _ }) =>
+        /* Only a single token can be a label. Keep a compound guest
+           inside its projector, which groups it when printed. */
+        switch (Piece.unparenthesize(syntax)) {
+        | [Tile({ form: Tok(_), _ })]
+        | [Projector(_)]
+        | [Grout(_)] => Sort.Label
+        | _ => Sort.Exp
+        }
       | _ =>
         switch (sort_of(skel, level)) {
         | Any => Sort.Exp
@@ -2871,8 +2879,22 @@ and unsorted =
       let _ = log_projector(pr);
       /* A folded label can still carry the sort it had before the
          projection. Read its spelling with the ordinary label parser. */
-      let sort = sort == Label ? Sort.Label : fst(Piece.sort(syntax));
       let seg = Piece.unparenthesize(syntax);
+      let sort =
+        switch (sort, seg) {
+        | (Label | Hyp | MPat, _)
+        | (_, [Projector(_)]) => sort
+        | _ => fst(Piece.sort(syntax))
+        };
+      /* Derivation terms have no projector node. Keep the grouping
+         parentheses around a compound operand in its place. */
+      let seg =
+        switch (sort, seg) {
+        | (Drv(Exp | Jdmt | Ctx | Prop | Typ | Pat), [_, _, ..._]) => [
+            syntax,
+          ]
+        | _ => seg
+        };
       let level = level_of(seg);
       let holes = lazy(sorts_of_holes(sort, seg));
       let inner = go_s(~holes, sort, skel_of(~sort=Exp, level), level);
@@ -3078,20 +3100,27 @@ let reset = (~masks=Id.Map.empty, ()) => {
   pending_lexeme := None;
 };
 
-let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) => {
-  reset();
+let with_segment = (~masks=Id.Map.empty, seg, parse) => {
+  reset(~masks, ());
   Fun.protect(
     ~finally=() => reset(),
     () => {
       secondary_map :=
         Segment.SecondaryCollection.collect(~levels=levels^, seg);
-      let level = level_of(seg);
+      parse(level_of(seg));
+    },
+  );
+};
+
+let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) =>
+  with_segment(
+    seg,
+    level => {
       let holes = lazy(sorts_of_holes(sort, seg));
       let any = go_s(~holes, sort, skel_of(~sort, level), level);
       (any, map^);
     },
   );
-};
 
 /* Unmemoized parse. ~masks carries shard provenance from canonical
  * completion (tile id -> originally-present shard indices); it cannot be
@@ -3099,14 +3128,11 @@ let parse_at = (sort: Sort.t, seg: Segment.t): (Language.Any.t, TermMap.t) => {
  * arise from different visible segments with different masks. */
 let go_impl =
     (~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty, seg) => {
-  reset(~masks, ());
-  Fun.protect(
-    ~finally=() => reset(),
-    () => {
-      secondary_map :=
-        Segment.SecondaryCollection.collect(~levels=levels^, seg);
-      let term =
-        exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
+  with_segment(
+    ~masks,
+    seg,
+    level => {
+      let term = exp(unsorted(Exp, skel_of(~sort=Exp, level), seg));
       consolidate_adopted();
       {
         term,
