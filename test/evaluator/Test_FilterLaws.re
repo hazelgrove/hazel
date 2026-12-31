@@ -235,7 +235,7 @@ let stops_only_at_the_end =
 let both = (p, q, e, next) =>
   switch (p(e, next)) {
   | None => q(e, next)
-  | some => some
+  | Some(_) as some => some
   };
 
 let same_steps = (a, b) =>
