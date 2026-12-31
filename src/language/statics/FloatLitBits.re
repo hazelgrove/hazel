@@ -359,7 +359,7 @@ let inert_contexts: ObjectTable.t(list(Ctx.entry), unit) =
 let ctx = (acc, ctx: Ctx.t) =>
   switch (ctx.entries) {
   | [] => acc
-  | entries =>
+  | [_, ..._] as entries =>
     switch (ObjectTable.find(inert_contexts, entries)) {
     | Some () => acc
     | None =>
