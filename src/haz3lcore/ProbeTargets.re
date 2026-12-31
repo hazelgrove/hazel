@@ -297,6 +297,7 @@ let function_sugar_param_anchors =
           )
         | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
           anchor(MPat.to_pat(mp), def)
+        /* Only a declaration whose right hand side is def_id can own these parameters. Other ancestors cannot terminate the search. */
         | _ => climb(rest)
         }
       };
