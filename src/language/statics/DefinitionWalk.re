@@ -156,18 +156,6 @@ let replace_parents = (~from, ~onto) => {
   go;
 };
 
-let map_infos = (~parents=Option.some, retail, m, infos) =>
-  Id.Map.fold(
-    infos,
-    ~init=Some(m),
-    ~f=(~key, ~data, m) => {
-      open OptUtil.Syntax;
-      let* m = m;
-      let+ data = Info.map_ctx(~parents, retail, data);
-      Id.Map.set(m, ~key, ~data);
-    },
-  );
-
 let merge_infos = (a, b) =>
   Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, later) => later);
 
@@ -313,7 +301,7 @@ let reuse = (~pass, ~ctx, ~mode, ~ancestors, ~equal, ~move, source, old) => {
     /* Same scope, different location. No lazy computation changes its
        input context. A path without this tail rules the hit out. */
     let parents = replace_parents(~from=d.ancestors, ~onto=ancestors);
-    let relocate = map_infos(~parents, Option.some, Map.empty);
+    let relocate = Map.map_ctx(~parents, Option.some, Map.empty);
     let* infos = relocate(d.infos);
     let+ binding = move(~parents, d.binding);
     (
