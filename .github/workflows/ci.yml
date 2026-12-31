@@ -23,12 +23,13 @@ on:
 concurrency:
   # A newer push cancels the branch's older run. Queue and dev runs each get
   # their own group, so they are never cancelled or evicted from a pending slot.
-  # Isolate PR retries too. A retry of an old head could otherwise cancel
-  # the current run before the planner can reject the stale event.
+  # PR runs do too: GitHub can start them out of order, and a run of an old
+  # head must not cancel the current one before the planner rejects it. Their
+  # `checks` and `coverage` jobs cancel older ones, after the planner.
   group: >-
     ${{
     (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev'
-     || (github.event_name == 'pull_request' && github.run_attempt > 1))
+     || github.event_name == 'pull_request')
     && format('ci-{0}', github.run_id)
     || format('ci-{0}', github.ref)
     }}
@@ -220,6 +221,16 @@ jobs:
   checks:
     needs: [plan, choose-runner]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.plan.outputs.working == 'true') }}
+    # Only heads that the planner accepted get here, so on a PR a newer push
+    # cancels the older checks. A re-run can reuse an old plan: it is alone.
+    concurrency:
+      group: >-
+        ${{
+        github.event_name == 'pull_request' && github.run_attempt == 1
+        && format('ci-checks-pr-{0}', github.event.pull_request.number)
+        || format('ci-checks-{0}', github.run_id)
+        }}
+      cancel-in-progress: true
     uses: ./.github/workflows/checks.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}
@@ -245,6 +256,15 @@ jobs:
       (needs.plan.result == 'success' && needs.plan.outputs.run-coverage == 'true' ||
       needs.plan.result != 'success' && github.ref == 'refs/heads/dev')
       }}
+    # As for `checks`.
+    concurrency:
+      group: >-
+        ${{
+        github.event_name == 'pull_request' && github.run_attempt == 1
+        && format('ci-coverage-pr-{0}', github.event.pull_request.number)
+        || format('ci-coverage-{0}', github.run_id)
+        }}
+      cancel-in-progress: true
     uses: ./.github/workflows/coverage.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}
@@ -257,7 +277,7 @@ jobs:
   test-times:
     name: Compare test times
     needs: checks
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.checks.result != 'skipped' }}
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.checks.result != 'skipped' && needs.checks.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
