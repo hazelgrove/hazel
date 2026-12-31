@@ -65,6 +65,7 @@ let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
 let refined_where_consistent:
   (~only_conflicts: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
+let has_written_type: (~including_names: bool=?, Pat.t) => bool;
 let refined_by_binder: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types:

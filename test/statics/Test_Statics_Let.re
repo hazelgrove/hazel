@@ -730,9 +730,11 @@ let labeled_lets = {
   open Test_CoverageLaws;
   let draw = rs => {
     let inner = Tuple([(Named("a"), Int), (Named("b"), Bool)]);
+    let outer =
+      Tuple([(Named("a"), pair_type(Int, Bool)), (Named("b"), Int)]);
     let ty =
       QCheck.Gen.oneof_list(
-        [inner, pair_type(inner, Bool), List(inner)],
+        [inner, pair_type(inner, Bool), List(inner), outer],
         rs,
       );
     let pat = gen_own_pat(~clean=true, ty, rs);

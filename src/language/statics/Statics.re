@@ -7038,18 +7038,6 @@ and upat_to_info_map =
                     CoCtx.empty,
                     m,
                   )
-                /* When asking what the pattern requires of a definition,
-                   a known field type need not fix the label. An unknown
-                   field type already leaves it open. */
-                | None
-                    when
-                      is_synswitch
-                      && TupleEntry.type_is_closed(Unlabeled(info.ty)) => (
-                    Some(Label.temp(EmptyHole)),
-                    Unlabeled(value_elab),
-                    CoCtx.empty,
-                    m,
-                  )
                 | None => (None, Unlabeled(value_elab), CoCtx.empty, m)
                 }
               | Labeled(eq, l, _) =>
@@ -7069,6 +7057,18 @@ and upat_to_info_map =
               | Some(l) => (
                   Labeled(IdTagged.IdTag.temp(), l, info.ty),
                   Labeled(IdTagged.IdTag.temp(), l, info.syn_ty),
+                )
+              /* A type inferred from the pattern alone would require
+                 a field with no label. Leave that field open until we
+                 check the pattern against the definition, unless the
+                 pattern gives a type, label or constructor of its own. */
+              | None
+                  when
+                    is_synswitch
+                    && TupleEntry.type_is_closed(Unlabeled(info.ty))
+                    && !has_written_type(~including_names=true, value) => (
+                  Unlabeled(syn),
+                  Unlabeled(syn),
                 )
               | None => (Unlabeled(info.ty), Unlabeled(info.syn_ty))
               };
