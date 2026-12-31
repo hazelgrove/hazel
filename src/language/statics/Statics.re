@@ -8343,7 +8343,7 @@ and resolved_utyp_to_info_map_once =
         );
       /* A part that is no path has the errors of its own parts, and then,
          where it stands, that it is none. */
-      let (co_ctxs, m) =
+      let (m, co_ctxs) =
         List.fold_map(
           no_paths,
           ~init=m,
@@ -8351,8 +8351,7 @@ and resolved_utyp_to_info_map_once =
             let (info, m) = go(t, m);
             (m, info.co_ctx);
           },
-        )
-        |> (((m, co_ctxs)) => (co_ctxs, m));
+        );
       let wrong = no_paths @ unstable(m);
       let m = List.fold(wrong, ~init=m, ~f=(m, t) => snd(invalid(t, m)));
       let co_ctx = CoCtx.union([info.co_ctx, ...co_ctxs]);
