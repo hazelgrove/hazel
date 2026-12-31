@@ -94,6 +94,37 @@ let with_editors = (m: History.Model.t, editors): History.Model.t => {
   },
 };
 
+let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
+  switch (m.current.editors) {
+  | Scratch(s) =>
+    switch (List.nth_exn(s.scratchpads, s.current).kind) {
+    | Code(code) => code
+    | Drv(_) => fail("expected code")
+    }
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("expected scratch mode")
+  };
+
+let assistant = (a: Agent.Update.Action.t): Page.Update.t =>
+  Editors(Scratch(AgentAction(a)));
+let chat_id = (m: History.Model.t) =>
+  scratchpad_of(m).agent.chat_system.current;
+let llm_reply = (~tool_calls=[], content, id): Agent.Update.Action.t =>
+  HandleLLMResponse(
+    {
+      content,
+      tool_calls,
+      usage: None,
+      reasoning: None,
+    },
+    id,
+    0,
+    0,
+  );
+
+
 /* What undo leaves alone, and the rest. An action on the first kind of setting
    takes no undo step and keeps redo, and the setting stays as it is through
    undo and redo of an edit. One on the second kind is an undo step. */
@@ -788,6 +819,46 @@ let tests = (
         let undone = apply(m, undo);
         check_kept("undo", undone);
         check_kept("redo", apply(undone, redo));
+      },
+    ),
+    test_case(
+      "the assistant's other actions take no undo step and keep redo",
+      `Quick,
+      () => {
+        let m = apply(apply(mk_model(), insert("1")), undo);
+        let id = chat_id(m);
+        List.iter(
+          ~f=
+            ((label, a)) => {
+              let after = apply(m, Editors(Scratch(AgentAction(a))));
+              check(int, label ++ ": no undo entry", 0, undo_len(after));
+              check(int, label ++ ": redo kept", 1, redo_len(after));
+            },
+          [
+            ("help", Agent.Update.Action.RunSlashCommandHelp(id)),
+            ("cost", RunSlashCommandCost(id)),
+            ("key", RunSlashCommandShowKey(id)),
+            ("credits", RunSlashCommandFetchCredits(id)),
+            ("usage", RunSlashCommandFetchUsage(id)),
+            ("reply", llm_reply("Hello", id)),
+            ("title", HandleChatNamingResponse("Sum", id)),
+            (
+              "error",
+              ApiErrorResponse(
+                id,
+                Message.Utils.mk_api_failure_message("down"),
+                MainRequest(0),
+              ),
+            ),
+            (
+              "command output",
+              AppendSlashCommandOutput(id, Notice("done")),
+            ),
+            ("send", SendMessage(Message.Utils.mk_user_message("hi"), id)),
+            ("new chat", ChatSystemAction(NewChat("system", "notes"))),
+            ("delete chat", ChatSystemAction(DeleteChat(id))),
+          ],
+        );
       },
     ),
     test_case(
