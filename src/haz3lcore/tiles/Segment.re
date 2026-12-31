@@ -1288,9 +1288,6 @@ module Trim = {
     };
   };
 
-  let add_grout = (~id=?, shape: Nib.Shape.t, (wss, gs): t): t =>
-    cons_g(Grout.mk_fits_shape(~id?, shape), (wss, gs));
-
   // grout in trim usually fits r but may not fit l; when one edit turned the
   // shapes on both its sides it fits neither (see below)
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
@@ -1299,7 +1296,7 @@ module Trim = {
     } else {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {
-      | [] => add_grout(l, merged)
+      | [] => cons_g(Grout.mk_fits_shape(l), merged)
       /* Two shapes that don't fit are alike, and one shape of grout fits
          between them. One edit can turn both, as when two operands beside
          each other become delimiters: the operator hole between them must
