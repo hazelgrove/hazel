@@ -5538,8 +5538,11 @@ let is_more_precise_tests = {
           check_strict(ctx, "Option(Int) vs Option(?)", opt_int, opt_unk);
         },
       ),
+      /* What the entry `a` of an unknown type is cannot be known: an error where
+         it is written, and from there on a `?` as any other error is. So two of
+         them are one type, and none is of a precision of its own. */
       test_case(
-        "blocked projections on an abstract type variable",
+        "an entry of an unknown type is an error, and `?`",
         `Quick,
         () => {
           let ctx = Builtins.ctx_init(None);
@@ -5560,30 +5563,9 @@ let is_more_precise_tests = {
             true,
             Typ.is_more_precise(ctx, pa, pa),
           );
-          check(
-            Alcotest.bool,
-            "A..a <= ?",
-            true,
-            Typ.is_more_precise(ctx, pa, unknown(Internal)),
-          );
-          check(
-            Alcotest.bool,
-            "not ? <= A..a",
-            false,
-            Typ.is_more_precise(ctx, unknown(Internal), pa),
-          );
-          check(
-            Alcotest.bool,
-            "not A..a <= A..b",
-            false,
-            Typ.is_more_precise(ctx, pa, pb),
-          );
-          check(
-            Alcotest.bool,
-            "not Int <= A..a",
-            false,
-            Typ.is_more_precise(ctx, int(), pa),
-          );
+          check_equiv(ctx, "A..a vs ?", pa, unknown(Internal));
+          check_equiv(ctx, "A..a vs A..b", pa, pb);
+          check_strict(ctx, "Int vs A..a", int(), pa);
           let abs_a = body => typ_abs(F.TPat.var("a"), body);
           let abs_ax =
             Typ.resolve_vars(
@@ -5602,18 +5584,8 @@ let is_more_precise_tests = {
             true,
             Typ.is_more_precise(ctx, abs_ax, abs_ax),
           );
-          check(
-            Alcotest.bool,
-            "not abs a -> a..x <= abs a -> a..y",
-            false,
-            Typ.is_more_precise(ctx, abs_ax, abs_ay),
-          );
-          check(
-            Alcotest.bool,
-            "not abs a -> Int <= abs a -> a..x",
-            false,
-            Typ.is_more_precise(ctx, abs_int, abs_ax),
-          );
+          check_equiv(ctx, "abs a -> a..x vs abs a -> a..y", abs_ax, abs_ay);
+          check_strict(ctx, "abs a -> Int vs abs a -> a..x", abs_int, abs_ax);
           let ctx_alias =
             Ctx.extend_alias(ctx, TyVar.of_written("PA"), Id.mk(), pa);
           check_equiv(ctx_alias, "PA (= A..a) vs A..a", var("PA"), pa);
@@ -5629,6 +5601,51 @@ let is_more_precise_tests = {
             "RPA (= rec unused -> A..a) vs A..a",
             var("RPA"),
             pa,
+          );
+          let marked = program => {
+            let info = Test_Statics_Prelude.(statics(parse_exp(program)));
+            List.length(Haz3lcore.ErrorPrint.all(info));
+          };
+          List.iter(
+            [
+              "typfun A -> fun (x : A..a) -> (x : A..b)",
+              "type F(t) = t..a in type G(t) = t..b in fun (x : F((a=Int, b=Bool))) -> (x : G((a=Int, b=Bool)))",
+              "type S = {type A; let x : A..a} in fun (m : S) -> (m.x : m.A..b)",
+            ],
+            ~f=program =>
+            check(Alcotest.int, "errors in " ++ program, 2, marked(program))
+          );
+        },
+      ),
+      /* On dev, too. See PrecisionLaw.repeats_a_label. */
+      test_case(
+        "a label written twice: two that count as equal differ in precision",
+        `Quick,
+        () => {
+          let pair = (l, ty) =>
+            prod_entries([
+              labeled(l, ty),
+              labeled("x", unknown(Internal)),
+            ]);
+          let answers = l => {
+            let bare = pair(l, unknown(Internal));
+            let closed = pair(l, parens(unknown(Internal)));
+            (
+              Typ.equal_up_to_aliases(Ctx.empty, bare, closed),
+              Typ.is_more_precise(Ctx.empty, bare, closed),
+            );
+          };
+          check(
+            Alcotest.(pair(bool, bool)),
+            "(y=?, x=?) and (y=(?), x=?)",
+            (true, true),
+            answers("y"),
+          );
+          check(
+            Alcotest.(pair(bool, bool)),
+            "(x=?, x=?) and (x=(?), x=?): to be alike",
+            (true, false),
+            answers("x"),
           );
         },
       ),
@@ -5710,15 +5727,32 @@ module PrecisionLaw = {
       Typ.equal_up_to_aliases(ctx, ty1, ty2),
     );
 
-  /* Whenever `ty1` is as precise as `ty2`, their meet exists and is equally
-     precise to `ty1`; and two inconsistent types are never comparable. */
+  /* A label that is written twice is an error, and its entries count as unlabeled.
+     Typ.fast_equal does not know that, so for it `(x=(?), x=?)` is `(x=?, x=?)`, as
+     it is with two labels, and for the comparison it is not. The row "a label
+     written twice" fails once they agree. */
+  let repeats_a_label =
+    Typ.somewhere(t =>
+      switch (t.term) {
+      | Prod(entries) =>
+        List.exists(entries, ~f=TupleEntry.has_repeated_label(entries))
+      /* No other form has entries. */
+      | _ => false
+      }
+    );
+
+  /* A type is as precise as another just if it is their meet. */
   let precision_agrees_with_meet = (ctx, ty1, ty2) => {
-    let p12 = Typ.is_more_precise(ctx, ty1, ty2);
-    let p21 = Typ.is_more_precise(ctx, ty2, ty1);
-    switch (Typ.meet(ctx, ty1, ty2)) {
-    | None => !p12 && !p21
-    | Some(m) => (!p12 || equiv(ctx, ty1, m)) && (!p21 || equiv(ctx, ty2, m))
-    };
+    let is_meet = (ty, met) => Typ.equal_up_to_aliases(ctx, ty, met);
+    let met = Typ.meet(ctx, ty1, ty2);
+    Bool.equal(
+      Typ.is_more_precise(ctx, ty1, ty2),
+      Option.exists(met, ~f=is_meet(ty1)),
+    )
+    && Bool.equal(
+         Typ.is_more_precise(ctx, ty2, ty1),
+         Option.exists(met, ~f=is_meet(ty2)),
+       );
   };
 
   let base_ctx = {
@@ -5970,7 +6004,9 @@ module PrecisionLaw = {
             Typ.equal_up_to_aliases(base_ctx, ty1, ty2),
           );
         };
-        if (!precision_agrees_with_meet(base_ctx, ty1, ty2)) {
+        if (!repeats_a_label(ty1)
+            && !repeats_a_label(ty2)
+            && !precision_agrees_with_meet(base_ctx, ty1, ty2)) {
           QCheck.Test.fail_reportf(
             "Property `precision_agrees_with_meet` failed on:\n  ty1 = %s\n  ty2 = %s",
             Typ.pretty_print(ty1),
@@ -5981,7 +6017,192 @@ module PrecisionLaw = {
       },
     );
 
-  let tests = ("Typ.is_more_precise laws", single_type_law @ pair_law);
+  /* Families, one of them recursive, and a module, a call of a module function
+     and a signature with an abstract type. */
+  let named_ctx =
+    fst(
+      Test_Statics_TypeLoops.annotation(
+        {|typfun A -> typfun a -> type T = Int in
+type F(a) = (a, [a]) in type L(a) = + N + C(a, L(a)) in
+type S = {type U; type V = Bool; let x : U} in
+module M : S = {type U = Int; type V = Bool; let x = 1} in
+module G : S -> S = fun m -> m in let x : ? = ? in x|},
+      ),
+    );
+
+  /* What a type can be a part of, at `Q`. In parentheses where it is an entry of a
+     tuple: a bare `?` there does not say either that the entry has no label. */
+  let forms =
+    List.map(
+      ~f=Test_Statics_Prelude.parse_typ,
+      [
+        "F(Q)",
+        "L(Q)",
+        "(M.U, (Q))",
+        "(G(M).U, M.V, (Q))",
+        "{type W; let y : W; let z : Q}",
+        "{type W = Q; let y : W}",
+        "(a=Q, b=Int)..a",
+        "+ B(Q) + D",
+        "rec R -> ((Q), R)",
+        "poly b -> (b, (Q))",
+        "A -> Q",
+      ],
+    );
+  let fill = (ctx, form, ty) =>
+    Typ.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (t.term) {
+          | Var(x) when String.equal(TyVar.written(x), "Q") => ty
+          /* Every other part of the form stays. */
+          | _ => continue(t)
+          },
+      form,
+    )
+    |> Typ.resolve_vars(ctx)
+    |> TypeDecl.read(~any_kind=true, ctx);
+
+  /* The part of [ty] with this number, from 0 and from the start again after the
+     last, is `?`. The name of a constructor is no part: of two that are the same
+     the first counts, so without it the type would say what the second does. */
+  let forget_part = (number, ty) => {
+    let parts = ref(0);
+    let forget = nth => {
+      parts := 0;
+      Typ.map_term(
+        ~f_typ=
+          (continue, t) =>
+            switch (t.term) {
+            /* Of the names in a type that was read only these have no place. */
+            | Var(x) when Option.is_none(TyVar.site(x)) => t
+            /* Any other form is a part. */
+            | _ =>
+              let here = parts^;
+              incr(parts);
+              Option.equal(Int.equal, nth, Some(here))
+                ? unknown() : continue(t);
+            },
+        ty,
+      );
+    };
+    ignore(forget(None));
+    forget(Some(number mod parts^));
+  };
+
+  let ordered = (ctx, types) =>
+    List.map(types, ~f=x => List.map(types, ~f=Typ.is_more_precise(ctx, x)));
+  /* If the first is as precise as the second, and that as the third, the first is
+     as precise as the third. [order]: for each type, whether it is as precise as
+     each. */
+  let transitive = order =>
+    List.for_all(order, ~f=above =>
+      List.for_all2_exn(above, order, ~f=(is_above, above_that) =>
+        !is_above
+        || List.for_all2_exn(above_that, above, ~f=(from_that, from_first) =>
+             !from_that || from_first
+           )
+      )
+    );
+
+  let strict = QuickAndSlow.aim(~minimum=250, "with a part forgotten");
+  let unordered =
+    QuickAndSlow.aim(~minimum=25, "with two that meet and neither is first");
+  let repeated =
+    QuickAndSlow.aim(~maximum=60, "not asked for a meet: a label twice");
+  let order_law =
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=500,
+      ~aims=[strict, unordered, repeated],
+      "precision is an order, a name in any form has the place of its definition",
+      QCheck.(
+        pair(
+          pair(arb_prepared_typ, arb_prepared_typ),
+          pair(make(Gen.oneof_list(forms)), pair(nat_small, nat_small)),
+        )
+      ),
+      (((ty, other), (form, (first, second)))) => {
+        let name = TyVar.at("AliasName", Binder(Id.mk()));
+        let ctx =
+          Typ.bind_named(
+            named_ctx,
+            ~name,
+            ~typ_kind=Kinding.kind_of_typ(named_ctx, ty),
+            F.TPat.var("AliasName"),
+            Singleton(ty),
+          );
+        let written = fill(ctx, form, ty);
+        let named = fill(ctx, form, Typ.temp(Var(name)));
+        let less = forget_part(first, written);
+        let types = [
+          written,
+          named,
+          less,
+          forget_part(second, less),
+          forget_part(second, named),
+          fill(ctx, form, other),
+        ];
+        let order = ordered(ctx, types);
+        let is = (x, y) => List.nth_exn(List.nth_exn(order, x), y);
+        let alike = i =>
+          Bool.equal(is(0, i), is(1, i))
+          && Bool.equal(is(i, 0), is(i, 1));
+        let all = List.mapi(types, ~f=(i, _) => i);
+        let asks_the_meet = !List.exists(types, ~f=repeats_a_label);
+        if (!asks_the_meet) {
+          QuickAndSlow.reach(repeated);
+        };
+        let laws = [
+          ("reflexive", List.for_all(all, ~f=i => is(i, i))),
+          ("transitive", transitive(order)),
+          (
+            "less precise with a part forgotten",
+            is(0, 2) && is(2, 3) && is(1, 4),
+          ),
+          ("a name compares as its definition", List.for_all(all, ~f=alike)),
+          (
+            "agrees with the meet",
+            !asks_the_meet
+            || List.for_all(types, ~f=x =>
+                 List.for_all(types, ~f=precision_agrees_with_meet(ctx, x))
+               ),
+          ),
+        ];
+        switch (List.filter(laws, ~f=((_, holds)) => !holds)) {
+        | [] => ()
+        | [_, ..._] as broken =>
+          QCheck.Test.fail_reportf(
+            "Not so: %s. For each type, whether it is as precise as each:\n%s",
+            String.concat(~sep="; ", List.map(broken, ~f=fst)),
+            String.concat(
+              ~sep="\n",
+              List.map2_exn(types, order, ~f=(ty, row) =>
+                String.concat(~sep=" ", List.map(row, ~f=Bool.to_string))
+                ++ "  "
+                ++ Typ.pretty_print(ty)
+              ),
+            ),
+          )
+        };
+        if (!is(2, 0)) {
+          QuickAndSlow.reach(strict);
+        };
+        if (List.existsi(types, ~f=(i, x) =>
+              List.existsi(types, ~f=(j, y) =>
+                !is(i, j) && !is(j, i) && Typ.is_consistent(ctx, x, y)
+              )
+            )) {
+          QuickAndSlow.reach(unordered);
+        };
+        true;
+      },
+    );
+
+  let tests = (
+    "Typ.is_more_precise laws",
+    single_type_law @ pair_law @ order_law,
+  );
 };
 
 let tests = [
