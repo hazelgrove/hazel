@@ -191,6 +191,7 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
 /* `let p = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `let_binding`. */
 type let_binding = {
+  inference: Inference.t,
   p: Pat.t,
   def: Info.exp,
   def_elab: Exp.t,
@@ -506,6 +507,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
 /* What stands for the info of a part that is left out: nothing reads it but to
    build other parts of an info that nothing reads. */
 let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
+  inferred: [],
   cls: Cls.Exp(Exp.cls_of_term(e.term)),
   known: Known.nothing,
   elab_syn_ty: ana,
@@ -546,6 +548,7 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    exponential in the nesting of recursive lets (see Let). */
 let rec any_to_info_map =
         (
+          ~inference,
           ~only_type: bool,
           ~ctx: Ctx.t,
           ~ancestors,
@@ -559,11 +562,12 @@ let rec any_to_info_map =
   | _ when only_type => (CoCtx.empty, any, m)
   | Exp(e) =>
     let ({ co_ctx, _ }: Info.exp, elab, m) =
-      uexp_to_info_map(~ctx, ~ancestors, ~probe_ids, e, m);
+      uexp_to_info_map(~inference, ~ctx, ~ancestors, ~probe_ids, e, m);
     (co_ctx, Exp(elab), m);
   | Pat(p) =>
     let (info, elab, m) =
       upat_to_info_map(
+        ~inference,
         /* A pattern in a hole has no body in which to use its names. */
         ~warn_unused=false,
         ~only_type,
@@ -577,33 +581,85 @@ let rec any_to_info_map =
       );
     (info.typ_co_ctx, Pat(elab), m);
   | TPat(tp) =>
-    let (info, m) = utpat_to_info_map(~only_type, ~ctx, ~ancestors, tp, m);
+    let (info, m) =
+      utpat_to_info_map(~inference, ~only_type, ~ctx, ~ancestors, tp, m);
     (info.co_ctx, TPat(tp), m);
   | Typ(ty) =>
-    let (info, m) = utyp_to_info_map(~only_type, ~ctx, ~ancestors, ty, m);
+    let (info, m) =
+      utyp_to_info_map(~inference, ~only_type, ~ctx, ~ancestors, ty, m);
     (info.co_ctx, Typ(ty), m);
   | Drv(drv) =>
     let (co_ctx, m) = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (co_ctx, Drv(drv), m);
-  | Rul(r) => rul_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, r, m)
+  | Rul(r) =>
+    rul_to_info_map(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      r,
+      m,
+    )
   | Mod(m_term) =>
-    mod_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, m_term, m)
+    mod_to_info_map(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      m_term,
+      m,
+    )
   | Sig(s_term) =>
-    sig_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, s_term, m)
+    sig_to_info_map(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      s_term,
+      m,
+    )
   | MPat(mp_term) =>
-    mpat_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, mp_term, m)
+    mpat_to_info_map(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      mp_term,
+      m,
+    )
   | Label(l) =>
     let (co_ctx, l, m) =
-      label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
+      label_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        l,
+        m,
+      );
     (co_ctx, Label(l), m);
   | Hyp(h) =>
     let (co_ctx, h, m) =
-      hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m);
+      hyp_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        h,
+        m,
+      );
     (co_ctx, Hyp(h), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -618,7 +674,15 @@ and multi =
       ~init=m,
       ~f=(m, any) => {
         let (co_ctx, any_elab, m) =
-          any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+          any_to_info_map(
+            ~inference,
+            ~only_type,
+            ~ctx,
+            ~ancestors,
+            ~probe_ids,
+            any,
+            m,
+          );
         (m, (co_ctx, any_elab));
       },
     );
@@ -802,6 +866,7 @@ and drv_to_info_map =
 }
 and uexp_to_info_map =
     (
+      ~inference=?,
       ~result=false,
       ~ctx: Ctx.t,
       ~ana=syn,
@@ -835,81 +900,98 @@ and uexp_to_info_map =
     )
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
-  let go =
-    uexp_to_info_map_core(
-      ~guide,
-      ~result,
-      ~is_in_filter,
-      ~ana_written,
-      ~settling,
-      ~only_type,
-      ~ancestors,
-      ~probe_ids,
-      ~scope,
-    );
-  switch (
-    ImplicitQuantification.wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=own_tvars,
-      ~scope,
-      ~chain,
-      uexp,
-    )
-  ) {
-  | None => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
-  | Some((wrapped, chain)) =>
-    /* The user sees the body of an implicit typfun. Lifting it into a
-       singleton returns the tuple's types to the caller, but records the
-       entry's types, marks and inferred labels on the wrapper. */
-    let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
-    let entry =
-      Map.lookup_exp(Exp.rep_id(wrapped), m) |> Option.value(~default=info);
-    let m = set_marks_exp(m, wrapped, []);
-    switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
-    | Some(inner) =>
-      let marks = inner.marks @ entry.marks;
-      let visible = (source: Info.exp): Info.exp => {
-        ...inner,
-        typ_ctx: source.typ_ctx,
-        ana: source.ana,
-        syn_ty: source.syn_ty,
-        elab_syn_ty: source.elab_syn_ty,
-        known: source.known,
-        /* The labels can be put around the typfun or in it. */
-        label_inference:
-          Option.first_some(source.label_inference, inner.label_inference),
-        marks,
-        message: source.message,
-      };
-      /* If the body itself was lifted, the cursor is on its innermost
-         entry, inside the implicit function. A lift around the function
-         instead leaves the function as the entry at the cursor. */
-      let written =
-        switch (inner.label_inference) {
-        | Some(SingletonLabelInference(_)) => inner
-        | Some(MultiLabelInference(_))
-        | None => entry
+  let external_request = Option.is_none(inference);
+  Inference.run(
+    inference,
+    inference => {
+      let go =
+        uexp_to_info_map_core(
+          ~inference,
+          ~guide,
+          ~result,
+          ~is_in_filter,
+          ~ana_written,
+          ~settling,
+          /* The outer request for a type needs evidence even from an
+             argument. The final answer and internal probes retain the
+             ordinary shortcuts that keep recursive probes small. */
+          ~only_type=
+            only_type && (!external_request || Inference.replaying(inference)),
+          ~ancestors,
+          ~probe_ids,
+          ~scope,
+        );
+      switch (
+        ImplicitQuantification.wrap_exp(
+          ~ctx,
+          ~ana,
+          ~own=own_tvars,
+          ~scope,
+          ~chain,
+          uexp,
+        )
+      ) {
+      | None => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
+      | Some((wrapped, chain)) =>
+        /* The user sees the body of an implicit typfun. Lifting it into a
+           singleton returns the tuple's types to the caller, but records the
+           entry's types, marks and inferred labels on the wrapper. */
+        let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
+        let entry =
+          Map.lookup_exp(Exp.rep_id(wrapped), m)
+          |> Option.value(~default=info);
+        let m = set_marks_exp(m, wrapped, []);
+        switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
+        | Some(inner) =>
+          let marks = inner.marks @ entry.marks;
+          let visible = (source: Info.exp): Info.exp => {
+            ...inner,
+            typ_ctx: source.typ_ctx,
+            ana: source.ana,
+            syn_ty: source.syn_ty,
+            elab_syn_ty: source.elab_syn_ty,
+            known: source.known,
+            /* The labels can be put around the typfun or in it. */
+            label_inference:
+              Option.first_some(
+                source.label_inference,
+                inner.label_inference,
+              ),
+            marks,
+            message: source.message,
+          };
+          /* If the body itself was lifted, the cursor is on its innermost
+             entry, inside the implicit function. A lift around the function
+             instead leaves the function as the entry at the cursor. */
+          let written =
+            switch (inner.label_inference) {
+            | Some(SingletonLabelInference(_)) => inner
+            | Some(MultiLabelInference(_))
+            | None => entry
+            };
+          let m =
+            add_info(Exp.info_ids(uexp), InfoExp(visible(written)), m);
+          /* The enclosing expression uses the elaboration of the whole wrapper. */
+          let value = visible(info);
+          (
+            {
+              ...value,
+              elab_term: elab,
+              co_ctx: info.co_ctx,
+              probe_targets: info.probe_targets,
+            },
+            elab,
+            m,
+          );
+        | None => (info, elab, m)
         };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(visible(written)), m);
-      /* The enclosing expression uses the elaboration of the whole wrapper. */
-      let value = visible(info);
-      (
-        {
-          ...value,
-          elab_term: elab,
-          co_ctx: info.co_ctx,
-          probe_targets: info.probe_targets,
-        },
-        elab,
-        m,
-      );
-    | None => (info, elab, m)
-    };
-  };
+      };
+    },
+  );
 }
 and uexp_to_info_map_core =
     (
+      ~inference,
       ~guide=None,
       ~result,
       ~ctx: Ctx.t,
@@ -977,6 +1059,62 @@ and uexp_to_info_map_core =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
+    let (program_term, elab_syn_ty, syn_ty, met, casts) =
+      switch (ap_head) {
+      | TypeArgument(_)
+      | BeforeDot => (program_term, elab_syn_ty, syn_ty, met, casts)
+      | Direct(_)
+      | Deferred(_)
+      | Unapplied =>
+        let constructor = Poly.equal(cls, Cls.Exp(Constructor));
+        switch (
+          Inference.instantiate(
+            inference,
+            ctx,
+            user_term,
+            ~applied=directly_applied(ap_head),
+            ~constructor,
+            ~ana,
+            ~syn=elab_syn_ty,
+            ~mismatch=Option.is_none(met),
+          )
+        ) {
+        | None => (program_term, elab_syn_ty, syn_ty, met, casts)
+        | Some(([], ty)) =>
+          let cast = d =>
+            add_cast(ascribe(ctx, Some(ty), _, elab_syn_ty), d, casts(d));
+          (program_term, ty, ty, Typ.meet(ctx, ana, ty), cast);
+        | Some((groups, ty)) =>
+          let args =
+            List.map(
+              groups,
+              ~f=
+                List.map(~f=arg =>
+                  Kinding.erase_kind_errors(ctx, arg)
+                  |> embedded_typ(ctx)
+                  |> Typ.all_ids_temp
+                ),
+            );
+          (
+            Inference.apply(~user_term, program_term, args),
+            ty,
+            ty,
+            Typ.meet(ctx, ana, ty),
+            casts,
+          );
+        };
+      };
+    if (List.is_empty(marks) && !Exp.is_deferral(user_term)) {
+      Inference.fits(
+        ~met,
+        inference,
+        ctx,
+        Exp.rep_id(user_term),
+        ana,
+        elab_syn_ty,
+      );
+    };
+
     let casts = casts(program_term);
     /* It can still fit by what is known of it and by its parts. Then it is one of
        ana from here on, in the elaboration too. */
@@ -1116,6 +1254,7 @@ and uexp_to_info_map_core =
         probe_targets,
       );
     let info: Info.exp = {
+      inferred: [],
       cls,
       disputed:
         switch (disputed(elab_syn_ty)) {
@@ -1175,16 +1314,17 @@ and uexp_to_info_map_core =
       )
     | Some(Constructor(_))
     | None =>
-      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+      let ({ annotation, typ: syn_ty, marks, _ }: ConstructorStaticsHelpers.resolved) =
         ConstructorStaticsHelpers.resolve(
           ~qualified?,
+          ~schema_only=true,
           ~explicit=
             switch (ap_head) {
             | TypeArgument(_) => true
-            | BeforeDot
             | Unapplied
             | Direct(_)
-            | Deferred(_) => false
+            | Deferred(_)
+            | BeforeDot => false
             },
           ctx,
           ctr,
@@ -1209,26 +1349,7 @@ and uexp_to_info_map_core =
         let selected = e =>
           Option.is_none(qualified) ? e : IdTagged.checked_selection(e);
         let elab_term =
-          switch (type_args) {
-          | [] =>
-            Constructor(ctr, Some(Some(annotation))) |> rewrap |> selected
-          | [_, ..._] =>
-            let elab_type_args =
-              List.map(type_args, ~f=arg =>
-                Kinding.erase_kind_errors(ctx, arg)
-                |> embedded_typ(ctx)
-                |> Typ.all_ids_temp
-              );
-            ConstructorStaticsHelpers.wrap_typ_param_aps(
-              ~rewrap,
-              IdTagged.mk_internal(
-                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
-                Constructor(ctr, Some(Some(annotation))): Exp.term,
-              )
-              |> selected,
-              elab_type_args,
-            );
-          };
+          Constructor(ctr, Some(Some(annotation))) |> rewrap |> selected;
         /* The type the annotation gives it, at the type arguments. add refines it
            by ana, which keeps names written there, `List(Int)`, for messages and
            for the surrounding `Ap` to pass on to nested constructors. */
@@ -1349,6 +1470,7 @@ and uexp_to_info_map_core =
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
   let go =
       (
+        ~inference=inference,
         ~result=false,
         ~ctx=ctx,
         ~ana=syn,
@@ -1373,6 +1495,7 @@ and uexp_to_info_map_core =
     && !Typ.may_have_module(ctx, gives)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : uexp_to_info_map(
+          ~inference,
           ~result,
           ~guide,
           ~ctx,
@@ -1403,6 +1526,7 @@ and uexp_to_info_map_core =
   };
   let go_pat =
     upat_to_info_map(
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -1413,6 +1537,7 @@ and uexp_to_info_map_core =
      parts, for the names of modules it binds. */
   let binder_infos =
       (
+        ~inference=inference,
         ~ctx=ctx,
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
@@ -1425,6 +1550,7 @@ and uexp_to_info_map_core =
       : (Info.pat, Map.t) => {
     let (info, _, m) =
       upat_to_info_map(
+        ~inference,
         ~only_type=true,
         ~ctx,
         ~ancestors,
@@ -1441,16 +1567,33 @@ and uexp_to_info_map_core =
     (info, m);
   };
   let binder_info =
-      (~ctx=?, ~ancestors=?, ~is_synswitch=?, ~is_param=?, ~ana=?, p)
+      (
+        ~inference=?,
+        ~ctx=?,
+        ~ancestors=?,
+        ~is_synswitch=?,
+        ~is_param=?,
+        ~ana=?,
+        p,
+      )
       : Info.pat =>
     fst(
-      binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
+      binder_infos(
+        ~inference?,
+        ~ctx?,
+        ~ancestors?,
+        ~is_synswitch?,
+        ~is_param?,
+        ~ana?,
+        p,
+      ),
     );
   /* Matching the two tuples tells us which paths their binders stand
      for. A later annotation in the pattern can already use an earlier
      path. Check such patterns with each alias in scope from its binder. */
   let bound_scope =
       (
+        ~inference=inference,
         ~ctx=ctx,
         ~ancestors=ancestors_inclusive,
         ~at_binder=[],
@@ -1460,7 +1603,7 @@ and uexp_to_info_map_core =
         p,
         known,
       ) => {
-    let check = binder_infos(~ctx, ~ancestors, ~at_binder);
+    let check = binder_infos(~inference, ~ctx, ~ancestors, ~at_binder);
     let (info, m_p) = check(~ana, p);
     let modules =
       ModuleNames.note(~ctx, ~scope=info.ctx, ~declared, (p, m_p), known);
@@ -1505,6 +1648,7 @@ and uexp_to_info_map_core =
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (
+        ~member=false,
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~expectation: option(ModuleHelpers.pat_expectation)=None,
@@ -1517,6 +1661,8 @@ and uexp_to_info_map_core =
         m,
       )
       : (let_binding, Map.t) => {
+    let parent = inference;
+    let inference = Inference.definition(parent, ~member, p, def);
     let (ana_pat, declared) =
       switch (expectation) {
       | Some({ ty, names }) => (Some(ty), names)
@@ -1533,6 +1679,7 @@ and uexp_to_info_map_core =
       ana_written && (Option.is_some(ana_pat) || Option.is_some(guide));
     let go =
       go(
+        ~inference,
         ~ancestors,
         ~settling,
         ~guide,
@@ -1546,7 +1693,7 @@ and uexp_to_info_map_core =
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
-    let binder_info = binder_info(~ctx, ~ancestors);
+    let binder_info = binder_info(~inference, ~ctx, ~ancestors);
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
     let fn_vars =
@@ -1595,6 +1742,7 @@ and uexp_to_info_map_core =
       | Asc(_, ty) =>
         let (_, ty, _) =
           utyp_to_ty_and_info_map(
+            ~inference,
             ~only_type=true,
             ~ctx,
             ~ancestors,
@@ -1772,6 +1920,7 @@ and uexp_to_info_map_core =
         && is_recursive(p_syn_ty)
         || !Lazy.force(names_binders)
       );
+    let discard_probe = Inference.checkpoint(inference);
     let probe =
       lazy(
         go_def(
@@ -1847,7 +1996,9 @@ and uexp_to_info_map_core =
         let (def, def_elab, m) =
           switch (probed) {
           | Some(reused) => reused
-          | None => go_def(~ctx, ~ana=def_ana, def, m)
+          | None =>
+            discard_probe();
+            go_def(~ctx, ~ana=def_ana, def, m);
           };
         (def, def_elab, def.elab_syn_ty, m);
       } else {
@@ -1911,10 +2062,13 @@ and uexp_to_info_map_core =
                 def_ana,
               )
             };
+          discard_probe();
           let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
           ended(def, def_elab, m);
         };
       };
+    Inference.close(parent, inference);
+    let def_ty = Inference.export_type(parent, inference, ctx, def_ty);
     let ty_p =
       switch (ana_pat) {
       | None => def_ty
@@ -1933,6 +2087,7 @@ and uexp_to_info_map_core =
       };
     let scope_at = (~synthesized=?, ty) =>
       bound_scope(
+        ~inference,
         ~ctx,
         ~ancestors,
         ~at_binder,
@@ -1946,6 +2101,7 @@ and uexp_to_info_map_core =
     (
       {
         p,
+        inference,
         def,
         def_elab,
         ty_p,
@@ -1978,6 +2134,7 @@ and uexp_to_info_map_core =
       : (let_finished, Map.t) => {
     let (p_ana, p_elab, m) =
       upat_to_info_map(
+        ~inference=b.inference,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -2268,7 +2425,15 @@ and uexp_to_info_map_core =
         | Label(_)
         | Any(_) =>
           let (co_ctx, _any_elab, m) =
-            any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, any, m);
+            any_to_info_map(
+              ~inference,
+              ~only_type,
+              ~ctx,
+              ~ancestors,
+              ~probe_ids,
+              any,
+              m,
+            );
           (m, (co_ctx, None));
         }
       );
@@ -2331,6 +2496,7 @@ and uexp_to_info_map_core =
     | Asc(e, t2) =>
       let (t, t_ty, m) =
         utyp_to_ty_and_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -2380,14 +2546,21 @@ and uexp_to_info_map_core =
         m,
       )
     | EmptyHole =>
+      let ty = Inference.root(inference, ctx, Exp.rep_id(uexp), Expression);
       add(
         ~elab_term=EmptyHole |> rewrap,
         ~known=Known.hole,
-        ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+        ~casts=
+          add_cast(
+            ascribe(ctx, Some(ty), _, Typ.temp(Unknown(Internal))),
+            _,
+            [],
+          ),
+        ~elab_syn_ty=ty,
         ~marks=[],
         ~co_ctx=hole_co_ctx,
         m,
-      )
+      );
     | Deferral(position) =>
       let (elab_term, marks: list(Mark.t), message: option(Message.t)) =
         switch (position) {
@@ -2498,7 +2671,21 @@ and uexp_to_info_map_core =
         switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
         | Some(_) as carried => carried
         | None =>
-          Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys)
+          Inference.join(inference, ctx, ids, syn_tys);
+          let empty =
+            List.is_empty(es)
+              ? Inference.root(inference, ctx, Exp.rep_id(uexp), Element)
+              : Typ.temp(Unknown(Internal));
+          if (List.is_empty(es)) {
+            Inference.fits(
+              inference,
+              ctx,
+              Exp.rep_id(uexp),
+              empty,
+              inner_ana_ty,
+            );
+          };
+          Typ.meet_all(~empty, ctx, syn_tys);
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
@@ -2540,15 +2727,20 @@ and uexp_to_info_map_core =
           None;
         };
       let list_syn_ty =
-        List(
-          meet_syn_types(
-            ctx,
-            ~settled=
-              Option.value(meet_ty, ~default=Unknown(Internal) |> Typ.temp),
-            List.map(~f=(e: Info.exp) => e.syn_ty, es),
-          ),
-        )
-        |> Typ.temp;
+        List.is_empty(es)
+          ? Typ.temp(List(Option.value_exn(meet_ty)))
+          : List(
+              meet_syn_types(
+                ctx,
+                ~settled=
+                  Option.value(
+                    meet_ty,
+                    ~default=Unknown(Internal) |> Typ.temp,
+                  ),
+                List.map(~f=(e: Info.exp) => e.syn_ty, es),
+              ),
+            )
+            |> Typ.temp;
       switch (meet_ty) {
       | None =>
         let unknown = Unknown(Internal) |> Typ.temp;
@@ -2686,6 +2878,7 @@ and uexp_to_info_map_core =
          a non-list constructor type but the result should still be `[?]`). */
       let elem_ty1 = MatchedTyp.list_tolerant(ctx, e1.elab_syn_ty);
       let elem_ty2 = MatchedTyp.list_tolerant(ctx, e2.elab_syn_ty);
+      Inference.join(inference, ctx, ids, [elem_ty1, elem_ty2]);
       let elem_meet =
         Typ.meet_all(
           ~empty=Unknown(Internal) |> Typ.temp,
@@ -2874,8 +3067,12 @@ and uexp_to_info_map_core =
             )
           | Some(Bool | String)
           | None =>
+            let discard_probe = Inference.checkpoint(inference);
             let (e_info, e_elab, _) =
               go(~ana=syn, ~only_type=true, e, Map.empty);
+            if (!only_type) {
+              discard_probe();
+            };
             (
               Operators.replace_un_op_cls(
                 op,
@@ -2955,6 +3152,7 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all(
             List.map(~f=Info.exp_probe_targets, es),
           );
+        Inference.join(inference, ctx, ids, tys);
         switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)) {
         | None =>
           add(
@@ -3165,6 +3363,7 @@ and uexp_to_info_map_core =
               | Some((_, l)) =>
                 let (co_ctx, _, m) =
                   entry_label_to_info_map(
+                    ~inference,
                     ~expected_labels=expected_as_written,
                     ~is_repeated=true,
                     l,
@@ -3195,6 +3394,7 @@ and uexp_to_info_map_core =
               | Labeled(eq, l, _) =>
                 let (label_co_ctx, l_elab, m) =
                   entry_label_to_info_map(
+                    ~inference,
                     ~expected_labels,
                     ~is_repeated=false,
                     l,
@@ -3357,6 +3557,7 @@ and uexp_to_info_map_core =
           };
         let (label_co_ctx, l_elab, m) =
           label_to_info_map(
+            ~inference,
             ~only_type,
             ~ctx,
             ~ancestors=ancestors_inclusive,
@@ -3908,6 +4109,7 @@ and uexp_to_info_map_core =
         );
       let (arg, arg_ty, m) =
         utyp_to_ty_and_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -4010,6 +4212,7 @@ and uexp_to_info_map_core =
           | Grammar.Labeled(eq, l, (_, value)) =>
             let (co_ctx, l_elab, m) =
               entry_label_to_info_map(
+                ~inference,
                 ~expected_labels,
                 ~is_repeated=false,
                 l,
@@ -4022,6 +4225,7 @@ and uexp_to_info_map_core =
           | Unlabeled((Some((_, l)), value)) =>
             let (co_ctx, _, m) =
               entry_label_to_info_map(
+                ~inference,
                 ~expected_labels=expected_as_written,
                 ~is_repeated=true,
                 l,
@@ -4218,7 +4422,14 @@ and uexp_to_info_map_core =
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
-      let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
+      let (e, e_elab, m) =
+        go(
+          ~ctx=p'.ctx,
+          ~inference=Inference.body(inference),
+          ~ana=mode_body,
+          e,
+          m,
+        );
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
          `fix` do: what the pattern itself says more, its variables cast to. */
@@ -4294,6 +4505,7 @@ and uexp_to_info_map_core =
         MatchedTyp.poly_pair_tolerant(ctx, ana);
       let (binder, m) =
         utpat_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -4390,6 +4602,7 @@ and uexp_to_info_map_core =
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (name_co_ctx, name_elab, m) =
         hyp_to_info_map(
+          ~inference,
           ~only_type,
           ~probe_ids,
           ~ctx,
@@ -4466,6 +4679,12 @@ and uexp_to_info_map_core =
           ~ana,
           [(cons.elab_syn_ty, cons.known), (alt.elab_syn_ty, alt.known)],
         );
+      Inference.join(
+        inference,
+        ctx,
+        branch_ids,
+        [cons.elab_syn_ty, alt.elab_syn_ty],
+      );
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
           ~joining,
@@ -4554,6 +4773,7 @@ and uexp_to_info_map_core =
           ~ana,
           List.map(es, ~f=(e: Info.exp) => (e.elab_syn_ty, e.known)),
         );
+      Inference.join(inference, ctx, branch_ids, e_syn_tys);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(
           ~joining,
@@ -4662,10 +4882,16 @@ and uexp_to_info_map_core =
     | TyAlias(typat, utyp, body) =>
       let (d, m) =
         type_decl_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
-          ~decl=TypeDecl.resolve(ctx, typat, utyp),
+          ~decl=
+            TypeDecl.resolve(
+              ctx,
+              typat,
+              Inference.annotation(inference, ctx, utyp),
+            ),
           typat,
           utyp,
           m,
@@ -4702,6 +4928,7 @@ and uexp_to_info_map_core =
     | Use(typ, body) =>
       let (typ, m) =
         utyp_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -5013,6 +5240,7 @@ and uexp_to_info_map_core =
           Option.value_map(expectation, ~default=[], ~f=e => e.names);
         let bind = (~settling=settling, bindings) =>
           let_binding(
+            ~member=true,
             ~ctx,
             ~ancestors,
             ~settling,
@@ -5497,6 +5725,7 @@ and uexp_to_info_map_core =
           | ModType(tpat, def) =>
             let (d, m) =
               type_decl_to_info_map(
+                ~inference,
                 ~only_type,
                 ~ctx,
                 ~ancestors,
@@ -6014,6 +6243,7 @@ and uexp_to_info_map_core =
         );
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
+          ~inference,
           ~guide,
           ~result,
           ~settling,
@@ -6091,7 +6321,9 @@ and uexp_to_info_map_core =
 
     /* Only the types of this pass are read: the expression's, and those of its
        branches. */
+    let discard_probe = Inference.checkpoint(inference);
     let (e, _, m_types) = go(~ana=syn, ~only_type=true, uexp, Map.empty);
+    discard_probe();
 
     switch (Typ.tuple_type(ctx, e.elab_syn_ty)) {
     | Entries([entry])
@@ -6106,7 +6338,10 @@ and uexp_to_info_map_core =
     /* Only the value tells whether it is the one-entry tuple or that entry's
        value, so a cast decides as the program runs
        (Ascriptions.is_value_of_field). */
-    | MayBeTuple => cast_unknown(default_case())
+    | MayBeTuple =>
+      let checked = default_case();
+      Inference.may_lift(inference, Exp.rep_id(uexp), ana, ana_ty);
+      cast_unknown(checked);
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
     | Entries(_)
@@ -6129,6 +6364,7 @@ and uexp_to_info_map_core =
 }
 and upat_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -6216,6 +6452,16 @@ and upat_to_info_map =
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
     let met = Typ.meet(ctx, ana, rule_ty);
+    if (List.is_empty(marks)) {
+      Inference.fits(
+        ~met,
+        inference,
+        ctx,
+        Pat.rep_id(user_term),
+        ana,
+        rule_ty,
+      );
+    };
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, rule_ty);
     let marks =
@@ -6267,6 +6513,7 @@ and upat_to_info_map =
         probe_targets,
       );
     let info: Info.pat = {
+      inferred: [],
       cls,
       syn_ty,
       marks,
@@ -6342,6 +6589,7 @@ and upat_to_info_map =
         m: Map.t,
       ) => {
     upat_to_info_map(
+      ~inference,
       ~only_type,
       ~is_synswitch,
       ~ctx,
@@ -6543,6 +6791,7 @@ and upat_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -6572,6 +6821,7 @@ and upat_to_info_map =
       let (p, p_elab, m) = go(~not_a_name, p, m);
       let (tp, m) =
         utpat_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -6880,7 +7130,16 @@ and upat_to_info_map =
       /* NOTE: The self type assigned to pattern variables (Unknown)
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
-      let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
+      let unknown =
+        is_param && !under_ascription && Typ.is_syn(ana)
+          ? Inference.parameter(inference, ctx, Pat.rep_id(upat), ana)
+          : unknown;
+      let ctx_typ =
+        fixed_typ(
+          ctx,
+          ana,
+          Typ.is_syn(unknown) ? Typ.temp(Unknown(Internal)) : unknown,
+        );
       let (ctx_typ, cast_variables, marks) =
         switch (List.Assoc.find(at_binder, name, ~equal=String.equal)) {
         | None => (ctx_typ, cast_variables, [])
@@ -6994,6 +7253,7 @@ and upat_to_info_map =
                   is_of_value || cast_variables ? None : expected_as_written;
                 let (_, _, m) =
                   entry_label_to_info_map(
+                    ~inference,
                     ~expected_labels,
                     ~is_repeated=true,
                     l,
@@ -7019,6 +7279,7 @@ and upat_to_info_map =
               | Labeled(eq, l, _) =>
                 let (label_co_ctx, l_elab, m) =
                   entry_label_to_info_map(
+                    ~inference,
                     ~expected_labels,
                     ~is_repeated=false,
                     l,
@@ -7158,6 +7419,7 @@ and upat_to_info_map =
     | Qualified(path, label) =>
       let (owner, _, m) =
         uexp_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ap_head=BeforeDot,
@@ -7211,6 +7473,7 @@ and upat_to_info_map =
         };
       let (labels_ctx, _, m) =
         label_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
@@ -7326,6 +7589,7 @@ and upat_to_info_map =
     | Asc(p, ann) =>
       let (ann_info, ann_ty, m) =
         utyp_to_ty_and_info_map(
+          ~inference,
           ~seen?,
           ~only_type,
           ~ctx,
@@ -7433,6 +7697,7 @@ and upat_to_info_map =
    `?` that is left. */
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
+  let inference = Inference.detached();
   let elabs = List.map(pats, ~f=(p: Info.pat) => p.elab_term);
   /* What a pattern covers when it is read at [at], given what it did [before].
      Only one with a hole is read again: the hole can be a label that [at] knows.
@@ -7441,6 +7706,7 @@ and check_coverage =
     if (Coverage.Constraint.may_miss(before)) {
       let (p, _, _) =
         upat_to_info_map(
+          ~inference,
           ~only_type=true,
           ~is_synswitch=false,
           ~ctx,
@@ -7492,6 +7758,7 @@ and check_coverage =
    and every type statics takes from it name bindings, not text. */
 and utyp_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -7502,6 +7769,7 @@ and utyp_to_info_map =
     )
     : (Info.typ, Map.t) =>
   resolved_utyp_to_info_map(
+    ~inference,
     ~seen?,
     ~only_type,
     ~ctx,
@@ -7517,10 +7785,18 @@ and utyp_to_info_map =
    capture it. The type that elaboration puts in the term is this one too
    (embedded_typ). */
 and utyp_to_ty_and_info_map =
-    (~seen=?, ~only_type, ~ctx, ~ancestors, utyp: Typ.t, m: Map.t)
+    (~inference, ~seen=?, ~only_type, ~ctx, ~ancestors, utyp: Typ.t, m: Map.t)
     : (Info.typ, Typ.t, Map.t) => {
   let (info, m) =
-    utyp_to_info_map(~seen?, ~only_type, ~ctx, ~ancestors, utyp, m);
+    utyp_to_info_map(
+      ~inference,
+      ~seen?,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      utyp,
+      m,
+    );
   /* A fold is how the editor shows the written type, so the type checked
      against, and shown in messages, is the one it hides (#2177) */
   let ty =
@@ -7528,7 +7804,7 @@ and utyp_to_ty_and_info_map =
     |> Typ.forget_projectors
     |> Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx)
     |> Typ.unbound_to_unknown(ctx);
-  (info, ty, m);
+  (info, Inference.annotation(inference, ctx, ty), m);
 }
 and mark_own_entries = (m, def, operands) =>
   List.fold(
@@ -7567,6 +7843,7 @@ and mark_own_entries = (m, def, operands) =>
    signature would go again through all the signatures in it. */
 and resolved_utyp_to_info_map =
     (
+      ~inference,
       ~seen=new_typ_infos(),
       ~only_type,
       ~ctx,
@@ -7576,11 +7853,21 @@ and resolved_utyp_to_info_map =
       m: Map.t,
     ) => {
   let (info, m) =
-    record_type(~only_type, ~ctx, ~expects, ~ancestors, ~seen, utyp, m);
+    record_type(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~expects,
+      ~ancestors,
+      ~seen,
+      utyp,
+      m,
+    );
   (info, Written.publish(seen.pending, m));
 }
 and record_type =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
@@ -7592,6 +7879,7 @@ and record_type =
     : (Info.typ, Map.t) => {
   let find =
     resolved_utyp_to_info_map_once(
+      ~inference,
       ~only_type,
       ~ctx,
       ~expects,
@@ -7624,6 +7912,7 @@ and record_type =
 }
 and resolved_utyp_to_info_map_once =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~expects,
@@ -8173,6 +8462,7 @@ and resolved_utyp_to_info_map_once =
       | (_, cls, _) => Cls.Typ(cls)
       };
     let info: Info.typ = {
+      inferred: [],
       cls,
       ctx,
       co_ctx,
@@ -8231,6 +8521,7 @@ and resolved_utyp_to_info_map_once =
         m: Map.t,
       ) =>
     record_type(
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors=ancestors_inclusive,
@@ -8255,6 +8546,7 @@ and resolved_utyp_to_info_map_once =
   /* The info of a binder shows it as written. */
   let binder_info = (~alias_kind=?, tp, m) =>
     utpat_to_info_map(
+      ~inference,
       ~pending,
       ~only_type,
       ~alias_kind?,
@@ -8339,6 +8631,7 @@ and resolved_utyp_to_info_map_once =
     | (ProjectionExpected, Ok((in_path, e, invalid_dot))) =>
       let (info, _, m) =
         uexp_to_info_map(
+          ~inference,
           ~only_type,
           ~ctx=in_path,
           ~ancestors=ancestors_inclusive,
@@ -8532,6 +8825,7 @@ and resolved_utyp_to_info_map_once =
       };
     let (label_co_ctx, _, m) =
       label_to_info_map(
+        ~inference,
         ~pending,
         ~only_type,
         ~ctx,
@@ -8636,6 +8930,7 @@ and resolved_utyp_to_info_map_once =
         ~f=(m, (ctx_item, item, marks, member, scope)) => {
           let (co_ctx, _, m) =
             sig_to_info_map(
+              ~inference,
               ~only_type,
               ~ctx=ctx_item,
               ~ancestors=ancestors_inclusive,
@@ -8741,6 +9036,7 @@ and resolved_utyp_to_info_map_once =
   | Unknown(Hole(MultiHole(tms))) =>
     let (co_ctxs, _, m) =
       multi(
+        ~inference,
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -8844,6 +9140,7 @@ and resolved_utyp_to_info_map_once =
             switch (entry) {
             | Labeled(_, l, _) =>
               entry_label_to_info_map(
+                ~inference,
                 ~pending,
                 ~only_type,
                 ~ctx,
@@ -8898,6 +9195,7 @@ and resolved_utyp_to_info_map_once =
       List.fold_left(
         ~f=
           variant_to_info_map(
+            ~inference,
             ~only_type,
             ~ctx,
             ~ancestors=ancestors_inclusive,
@@ -8942,6 +9240,7 @@ and resolved_utyp_to_info_map_once =
 }
 and utpat_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~at_alias_head=false,
@@ -9080,6 +9379,7 @@ and utpat_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
       multi(
+        ~inference,
         ~only_type,
         ~ctx,
         ~ancestors=ancestors_inclusive,
@@ -9112,6 +9412,7 @@ and utpat_to_info_map =
       };
     let (head, m) =
       utpat_to_info_map(
+        ~inference,
         ~pending,
         ~only_type,
         ~at_alias_head=at_alias_head && head_is_name,
@@ -9151,6 +9452,7 @@ and utpat_to_info_map =
         ~f=(m, param) => {
           let (info, m) =
             utpat_to_info_map(
+              ~inference,
               ~pending,
               ~only_type,
               ~ctx=param_ctx,
@@ -9198,6 +9500,7 @@ and utpat_to_info_map =
         ~f=(m, tp) => {
           let (info, m) =
             utpat_to_info_map(
+              ~inference,
               ~pending,
               ~only_type,
               ~ctx=elt_ctx,
@@ -9216,6 +9519,7 @@ and utpat_to_info_map =
        head with the right kind. */
     let (inner, m) =
       utpat_to_info_map(
+        ~inference,
         ~pending,
         ~only_type,
         ~at_alias_head,
@@ -9231,6 +9535,7 @@ and utpat_to_info_map =
 }
 and variant_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9241,7 +9546,7 @@ and variant_to_info_map =
     ) => {
   open TypExpectation;
   let go = expects =>
-    record_type(~only_type, ~ctx, ~ancestors, ~expects, ~seen);
+    record_type(~inference, ~only_type, ~ctx, ~ancestors, ~expects, ~seen);
   switch (uty) {
   | BadEntry(uty) =>
     let (info, m) = go(VariantExpected(Unique, ty_sum), uty, m);
@@ -9282,6 +9587,7 @@ and variant_to_info_map =
 }
 and rul_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9295,13 +9601,22 @@ and rul_to_info_map =
   | Rules(scrut, []) =>
     /* With no rule delimiters, only the scrutinee has syntax and an id.
        A synthetic multihole here would have no representative. */
-    any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(scrut), m)
+    any_to_info_map(
+      ~inference,
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids,
+      Exp(scrut),
+      m,
+    )
   | Rules(scrut, rules) =>
     let tms =
       List.concat_map(rules, ~f=((p, e)) =>
         [Grammar.Pat(p), Grammar.Exp(e)]
       );
     any_to_info_map(
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9314,12 +9629,13 @@ and rul_to_info_map =
     );
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~inference, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Rul(r), m);
   | Invalid(_) => (CoCtx.empty, Rul(r), m)
   }
 and mod_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9354,18 +9670,35 @@ and mod_to_info_map =
   | EmptyHole => (CoCtx.empty, Mod(m_term), add_mod_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~inference, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
   | ModLet(p, e)
   | ModRenamed(_, p, e) =>
     let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        Exp(e),
+        m,
+      );
     let (co_ctx_p, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Pat(p), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        Pat(p),
+        m,
+      );
     (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
     let (d, m) =
       type_decl_to_info_map(
+        ~inference,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -9378,17 +9711,49 @@ and mod_to_info_map =
   | ModExp(e) =>
     /* Its expression's info is the item's: they share ids. */
     let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        Exp(e),
+        m,
+      );
     (co_ctx, Mod(m_term), m);
   | ModuleMod(mp, e) =>
     let (co_ctx_mp, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        MPat(mp),
+        m,
+      );
     let (co_ctx_e, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        Exp(e),
+        m,
+      );
     (CoCtx.union([co_ctx_mp, co_ctx_e]), Mod(m_term), add_mod_info(m));
   | ModVal(_, e) =>
     let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
+      any_to_info_map(
+        ~inference,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        Exp(e),
+        m,
+      );
     (co_ctx, Mod(m_term), add_mod_info(m));
   };
 }
@@ -9397,6 +9762,7 @@ and mod_to_info_map =
    [decl] is what it means there (TypeDecl.resolve). */
 and type_decl_to_info_map =
     (
+      ~inference,
       ~seen=?,
       ~only_type,
       ~ctx,
@@ -9409,6 +9775,7 @@ and type_decl_to_info_map =
     : (type_declared, Map.t) => {
   let head = (~alias_kind, ~definition_marks=?, m) =>
     utpat_to_info_map(
+      ~inference,
       ~only_type,
       ~at_alias_head=true,
       ~alias_kind,
@@ -9433,6 +9800,7 @@ and type_decl_to_info_map =
        bind themselves, so the info names each binder as [decl.typ] does. */
     let (def_info, m) =
       resolved_utyp_to_info_map(
+        ~inference,
         ~seen=?
           Option.map(
             seen,
@@ -9480,6 +9848,7 @@ and type_decl_to_info_map =
       );
     let (def_info, m) =
       utyp_to_info_map(
+        ~inference,
         ~only_type,
         ~ctx=ctx_def,
         ~ancestors,
@@ -9509,6 +9878,7 @@ and type_decl_to_info_map =
 }
 and sig_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9557,7 +9927,7 @@ and sig_to_info_map =
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
-      multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
+      multi(~inference, ~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     /* Mark what stands beside an item, e.g. `B : T` in `module A B : T`.
        The item keeps its own marks. */
     let mark = (tm: Any.t): Mark.t =>
@@ -9584,6 +9954,7 @@ and sig_to_info_map =
   | SigLet(p) =>
     let (co_ctx, m) =
       signature_pattern(
+        ~inference,
         ~seen?,
         ~only_type,
         ~ctx,
@@ -9597,6 +9968,7 @@ and sig_to_info_map =
   | SigType(tp, None) =>
     let (head, m) =
       utpat_to_info_map(
+        ~inference,
         ~only_type,
         ~ctx,
         ~ancestors,
@@ -9614,6 +9986,7 @@ and sig_to_info_map =
       };
     let (d, m) =
       type_decl_to_info_map(
+        ~inference,
         ~seen?,
         ~only_type,
         ~ctx,
@@ -9627,6 +10000,7 @@ and sig_to_info_map =
   | SigModule(mp) =>
     let (co_ctx, _, m) =
       mpat_to_info_map(
+        ~inference,
         ~seen?,
         ~in_signature=true,
         ~only_type,
@@ -9642,11 +10016,12 @@ and sig_to_info_map =
 /* A signature declares a single name, even when it declares a function.
    Keep the one error at that name, alongside errors in its parts. */
 and signature_pattern =
-    (~seen=?, ~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
+    (~inference, ~seen=?, ~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
   let name = Pat.unannotated(p);
   let not_a_name = Sig.not_a_name(name);
   let (info, _, m) =
     upat_to_info_map(
+      ~inference,
       ~seen,
       ~only_type,
       ~is_synswitch=false,
@@ -9665,6 +10040,7 @@ and signature_pattern =
    (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
     (
+      ~inference,
       ~seen=?,
       ~in_signature=false,
       ~only_type,
@@ -9677,6 +10053,7 @@ and mpat_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   let (co_ctx, m) =
     signature_pattern(
+      ~inference,
       ~seen?,
       ~only_type,
       ~ctx,
@@ -9725,6 +10102,7 @@ and mpat_to_info_map =
    (LabeledTupleStaticsHelpers.check_label) */
 and entry_label_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -9737,6 +10115,7 @@ and entry_label_to_info_map =
     )
     : (CoCtx.t, Label.t, Map.t) =>
   label_to_info_map(
+    ~inference,
     ~pending,
     ~only_type,
     ~ctx,
@@ -9756,6 +10135,7 @@ and entry_label_to_info_map =
    module. */
 and label_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~pending: Written.t=ref(None),
       ~ctx,
@@ -9780,6 +10160,7 @@ and label_to_info_map =
       /* A malformed label stays one, around its terms' elaborations. */
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=[Label.rep_id(l), ...ancestors],
@@ -9833,6 +10214,7 @@ and label_to_info_map =
 }
 and hyp_to_info_map =
     (
+      ~inference,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9851,6 +10233,7 @@ and hyp_to_info_map =
     | MultiHole(tms) =>
       let (co_ctxs, tms_elab, m) =
         multi(
+          ~inference,
           ~only_type,
           ~ctx,
           ~ancestors=[Hyp.rep_id(h), ...ancestors],
@@ -9889,6 +10272,7 @@ and hyp_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
   uexp_to_info_map(
+    ~inference=?None,
     ~result=true,
     ~ap_head=Unapplied,
     ~guide=None,
@@ -9900,6 +10284,7 @@ let uexp_to_info_map =
    where in a rule a pattern stands: outside, it stands on its own. */
 let upat_to_info_map =
   upat_to_info_map(
+    ~inference=Inference.detached(),
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
@@ -9915,7 +10300,12 @@ let upat_to_info_map =
     ~refine_lists=true,
     ~seen=None,
   );
-let utyp_to_info_map = utyp_to_info_map(~seen=?None, ~only_type=false);
+let utyp_to_info_map =
+  utyp_to_info_map(
+    ~inference=Inference.detached(),
+    ~seen=?None,
+    ~only_type=false,
+  );
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */

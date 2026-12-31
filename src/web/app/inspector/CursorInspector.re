@@ -430,6 +430,7 @@ let core_mark_err_view =
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
+    | InferenceConflict(_)
     | BadOperator(_)
     | BadLivelitModel(_)
     | Redundant
@@ -886,6 +887,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | InferenceConflict(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -973,6 +975,7 @@ let exp_mark_err_view =
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
           ExpectedSignatureName |
+          InferenceConflict(_) |
           BadOperator(_) |
           BadLivelitModel(_) |
           IsLivelitName(_) |
@@ -1124,6 +1127,7 @@ let exp_mark_err_view =
     | Some(_) =>
       div_err([text("(internal) livelit should not surface as error")])
     }
+  | InferenceConflict(p, r) => div_err([text(Mark.conflict_text(p, r))])
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
@@ -1398,6 +1402,7 @@ let mod_view =
       SigDuplicateMember(_) |
       ExpectedSignatureName |
       ExpectedTheoremName |
+      InferenceConflict(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |
@@ -1561,6 +1566,7 @@ let tpat_view =
       | DotOperatorRequiresTuple
       | TupleExtensionRequiresTuples
       | LabelNotFound(_)
+      | InferenceConflict(_)
       | BadOperator(_)
       | BadLivelitModel(_)
       | IsLivelitName(_)
@@ -1703,6 +1709,7 @@ let label_info_view =
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      InferenceConflict(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |
@@ -1794,6 +1801,7 @@ let sig_view =
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
+      InferenceConflict(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |
@@ -1868,6 +1876,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       SigDuplicateMember(_) |
       ExpectedSignatureName |
       ExpectedTheoremName |
+      InferenceConflict(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |

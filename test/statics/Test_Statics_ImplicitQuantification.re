@@ -377,7 +377,7 @@ let tests = (
           check(
             list(string),
             "the types at the comma and at each =",
-            ["poly a -> (l=?, n=Int)"],
+            ["poly a -> (l=a -> a, n=Int)"],
             List.dedup_and_sort(types, ~compare=String.compare),
           );
           check(bool, "it has = tiles", true, List.length(types) > 1);
@@ -715,8 +715,8 @@ let tests = (
           [
             /* the module itself is no type function */
             {|module M : { let id : a -> a } = { let id = fun x -> x } in M@<Int>|},
-            /* the variables of two lines are not the same */
-            {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f(M.x)|},
+            /* The two lines can be instantiated independently. */
+            {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f@<Bool>(M.x@<Int>)|},
             {|module M : { let id : a -> a } = { let id = fun x -> 1 } in M|},
             {|module M : { let x : a } = { let x = 1 } in M|},
           ],
@@ -724,6 +724,8 @@ let tests = (
         );
         List.iter(
           [
+            /* With no evidence, both arguments become gradual. */
+            {|module M : { let x : [a]; let f : [a] -> Int } = { let x = []; let f = fun l -> 1 } in M.f(M.x)|},
             /* a variable that is bound around the signature is its own */
             {|let f : a -> a = fun x -> module M : { let y : a; let l : [b] } = { let y = x; let l = [] } in M.y in f@<Int>(1)|},
             {|let get = fun (m : { let id : a -> a; let k : b }) -> m.id@<Int>(1) in get|},
@@ -944,8 +946,8 @@ let tests = (
             List.map(~f=m => Marks([m]), marks(src)),
           )
         );
-        /* A use in its own definition has the `poly` type, too. */
-        has_error(
+        /* The recursive call also instantiates the quantified type. */
+        no_errors(
           {|let len : [a] -> Int = fun xs -> case xs | [] => 0 | _ :: t => 1 + len(t) end in 1|},
         );
       },
@@ -2240,61 +2242,63 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "a polymorphic value without its type arguments: the message shows some",
+      "a polymorphic use supplies the arguments it used to ask for",
       `Quick,
       () => {
-        let hint = src =>
-          List.filter_map(messages(src), ~f=message =>
-            String.substr_index(message, ~pattern="e.g. ")
-            |> Option.map(~f=i => String.drop_prefix(message, i))
-          );
+        let inferred = src => {
+          let m = statics(parse_exp(src));
+          Id.Map.to_alist(m)
+          |> List.concat_map(~f=((id, info)) =>
+               Id.equal(id, Info.id_of(info))
+                 ? List.filter_map(
+                     Inference.answers(m, id), ~f=(a: Solver.answer) =>
+                     switch (a.place) {
+                     | Argument(_) =>
+                       Some(Typ.pretty_print(Solver.runtime(a.ty)))
+                     | Parameter
+                     | Expression
+                     | Element
+                     | Written => None
+                     }
+                   )
+                 : []
+             )
+          |> List.sort(~compare=String.compare);
+        };
         List.iter(
           [
-            ("let id : a -> a = fun x -> x in id(1)", ["e.g. id@<Int>"]),
-            ("let f(x : a, y : b) = x in f(1, true)", ["e.g. f@<Int, Int>"]),
+            ("let id : a -> a = fun x -> x in id(1)", ["Int"]),
+            ("let f(x : a, y : b) = x in f(1, true)", ["Bool", "Int"]),
             (
               "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)",
-              ["e.g. k@<Int>@<Int>"],
+              ["?", "Int"],
             ),
             (
               "let id : a -> a = fun x -> x in let g : Int -> Int = id in g",
-              ["e.g. id@<Int>"],
+              ["Int"],
             ),
             (
               "module M = { let id : a -> a = fun x -> x } in M.id(1)",
-              ["e.g. M.id@<Int>"],
+              ["Int"],
             ),
-            /* for what is in the parentheses, and not again for them */
-            ("let id : a -> a = fun x -> x in (id)(1)", ["e.g. id@<Int>"]),
-            ("(typfun a -> fun (x : a) -> x)(1)", ["e.g. e@<Int>"]),
-            /* a recursive call, and a use elsewhere */
-            (
-              "let f : [a] -> Int = fun xs -> f(xs) in f([1])",
-              ["e.g. f@<Int>", "e.g. f@<a>"],
-            ),
-            /* a recursive call where the typfun renames the variable */
+            ("let id : a -> a = fun x -> x in (id)(1)", ["Int"]),
+            ("(typfun a -> fun (x : a) -> x)(1)", ["Int"]),
+            ("let f : [a] -> Int = fun xs -> f(xs) in f([1])", ["Int", "a"]),
             (
               "let f : poly a -> a -> a = typfun b -> fun x -> f(x) in 1",
-              ["e.g. f@<b>"],
+              ["b"],
             ),
-            /* a type function or module of the same name is no type variable */
             (
               "type a(x) = [x] in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
-              ["e.g. id@<Int>"],
+              ["Int"],
             ),
             (
               "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
-              ["e.g. id@<Int>"],
+              ["Int"],
             ),
-            /* a `poly` that is not finished: a binder without a name takes a
-               type too, and `poly ?` does not say how many it takes */
-            (
-              "let k : poly a, ? -> a -> a = ? in k(1)",
-              ["e.g. k@<Int, Int>"],
-            ),
+            ("let k : poly a, ? -> a -> a = ? in k(1)", ["?", "Int"]),
             ("let k : poly ? -> Int = ? in k + 1", []),
-            /* no type argument helps */
-            ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
+            ("let id : a -> a = fun x -> x in let y : Int = id in y", ["?"]),
             ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),
             (
               "let f : a -> Int = fun x -> 1 in let g : poly a -> a -> a = f in g",
@@ -2302,12 +2306,7 @@ let y : O.I.T = ? in y|},
             ),
           ],
           ~f=((src, expected)) =>
-          check(
-            list(string),
-            src,
-            expected,
-            List.sort(hint(src), ~compare=String.compare),
-          )
+          check(list(string), src, expected, inferred(src))
         );
       },
     ),

@@ -95,6 +95,7 @@ type t =
   | ModuleMemberIsType(Var.t)
   /* A signature declares this member again; on the later item. */
   | SigDuplicateMember(Sig.member)
+  | InferenceConflict(Solver.place, Solver.reason)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | IsLivelitName({
@@ -245,6 +246,7 @@ let syntax_mark: t => option(syntax_mark) =
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
+  | InferenceConflict(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -322,3 +324,23 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Rul
   | Mod => false
   };
+
+let conflict_text = (place, reason) => {
+  let subject =
+    switch ((place: Solver.place)) {
+    | Parameter => "This parameter"
+    | Written => "This type hole"
+    | Expression => "This expression hole"
+    | Element => "The list element"
+    | Argument(i) => "Type argument " ++ Int.to_string(i + 1)
+    };
+  subject
+  ++ (
+    switch ((reason: Solver.reason)) {
+    | Disagreement => " has conflicting types"
+    | Escape => " would need a type outside its scope"
+    | Cycle => " would contain its own type"
+    | DiscoveryLimit => " needs more nested implicit applications than can be inferred"
+    }
+  );
+};

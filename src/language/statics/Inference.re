@@ -1,0 +1,555 @@
+open Util;
+
+/* A single collection over a nest. Close each unit on the way out.
+   Only the outermost walk is replayed, with the answers for the whole
+   nest. Nothing is shared between calls to statics. */
+type unit_ = {
+  mutable roots: Id.Map.t(Solver.root),
+  mutable lifts: Id.Map.t((Typ.t, Typ.t)),
+  mutable literals: Id.Set.t,
+  mutable facts: list(Solver.comparison),
+};
+type book = {
+  mutable labels: Id.Map.t(TupleEntry.slot),
+  mutable answers: Id.Map.t(Solver.answer),
+  mutable replay: bool,
+  mutable last: bool,
+  detached: bool,
+  mutable active: bool,
+};
+type t = {
+  book,
+  unit_,
+  inside: bool,
+  whole: option(Id.t),
+  instances: bool,
+};
+
+let empty = () => {
+  roots: Id.Map.empty,
+  lifts: Id.Map.empty,
+  literals: Id.Set.empty,
+  facts: [],
+};
+let create = () => {
+  book: {
+    answers: Id.Map.empty,
+    labels: Id.Map.empty,
+    replay: false,
+    last: false,
+    detached: false,
+    active: false,
+  },
+  unit_: empty(),
+  inside: false,
+  whole: None,
+  instances: false,
+};
+
+/* A pattern or type checked in isolation has no enclosing program in
+   which to install an answer. Coverage rechecking only reads labels. */
+let detached = () => {
+  let t = create();
+  {
+    ...t,
+    book: {
+      ...t.book,
+      detached: true,
+    },
+  };
+};
+let replaying = t => t.book.replay;
+
+let checkpoint = t => {
+  let { roots, facts, literals, lifts } = t.unit_;
+  let answers = t.book.answers;
+  let active = t.book.active;
+  let labels = t.book.labels;
+  () => {
+    t.unit_.roots = roots;
+    t.unit_.facts = facts;
+    t.unit_.literals = literals;
+    t.unit_.lifts = lifts;
+    t.book.answers = answers;
+    t.book.active = active;
+    t.book.labels = labels;
+  };
+};
+
+let definition = (t, ~member, p, def) => {
+  let e = Exp.strip_wrappers(def);
+  let own =
+    member || !t.inside || Option.is_some(Exp.get_num_of_functions(def));
+  let instances =
+    switch (Pat.strip_wrappers(p).term, e.term) {
+    | (Var(_), EmptyHole) => true
+    /* Only a hole that supplies the entire unannotated definition. */
+    | _ => false
+    };
+  {
+    ...t,
+    unit_: own ? empty() : t.unit_,
+    whole: Some(Exp.rep_id(e)),
+    instances,
+  };
+};
+let may_lift = (t, site, outer, inner) =>
+  if (t.book.active) {
+    t.unit_.lifts =
+      Id.Map.set(t.unit_.lifts, ~key=site, ~data=(outer, inner));
+  };
+let body = t =>
+  t.inside
+    ? t
+    : {
+      ...t,
+      inside: true,
+    };
+
+let root = (t, ctx, site, place) => {
+  let id =
+    switch ((place: Solver.place)) {
+    | Argument(i) =>
+      Id.derive(~salt="type-argument-" ++ Int.to_string(i), site)
+    | Parameter
+    | Written
+    | Expression
+    | Element => site
+    };
+  switch (Id.Map.find(t.book.answers, id)) {
+  | Some(answer) => Solver.runtime(answer.ty)
+  | None when t.book.detached => Typ.temp(Unknown(Internal))
+  | None when t.book.last =>
+    let ty = Typ.temp(Unknown(Internal));
+    t.book.answers =
+      Id.Map.set(
+        t.book.answers,
+        ~key=id,
+        ~data={
+          site,
+          place,
+          ty,
+          sources: [],
+          choices: [],
+          conflict: Some(DiscoveryLimit),
+        },
+      );
+    ty;
+  | None =>
+    let instances = t.instances && Poly.equal(place, Solver.Expression);
+    t.book.active = true;
+    t.unit_.roots =
+      Id.Map.set(
+        t.unit_.roots,
+        ~key=id,
+        ~data={
+          ctx,
+          site,
+          place,
+          instances,
+        },
+      );
+    Solver.variable(id);
+  };
+};
+
+/* Unannotated parameters are solved like written holes. At a known expectation the parameter already has
+   a type. Only the absence of both supplies a new variable. */
+let parameter = (t, ctx, site, ana) =>
+  Typ.is_syn(ana) ? root(t, ctx, site, Parameter) : ana;
+
+/* An unlabeled ? in a tuple is also open at its label. Keep the
+   label which the ordinary meet found, so a solution for the payload
+   does not make the entry reject the label it already had. */
+let remember_labels = (t, ctx, met, ty) =>
+  switch (Typ.view(ctx, ty), Typ.view(ctx, met)) {
+  | (Prod(es), Prod(fields)) when List.length(es) == List.length(fields) =>
+    List.iter2_exn(es, fields, ~f=(e, field) =>
+      switch (e, field) {
+      | (Grammar.Unlabeled(u), Grammar.Labeled(eq, label, _)) =>
+        switch (Typ.view(ctx, u)) {
+        | Unknown(Infer(id, [])) =>
+          let slot = Some((eq, label));
+          let slot =
+            switch (Id.Map.find(t.book.labels, id)) {
+            | None => slot
+            | Some(Some((_, old)))
+                when
+                  Option.equal(
+                    String.equal,
+                    Label.name(old),
+                    Label.name(label),
+                  ) => slot
+            | Some(_) => None
+            };
+          t.book.labels = Id.Map.set(t.book.labels, ~key=id, ~data=slot);
+        /* A label can only be installed at an open entry. */
+        | _ => ()
+        }
+      /* A written label stays where it is. */
+      | _ => ()
+      }
+    )
+  /* Only a product has entry labels. */
+  | _ => ()
+  };
+
+let put_labels = (t, entries) =>
+  List.map(
+    entries,
+    ~f=
+      fun
+      | Grammar.Unlabeled(u) as e =>
+        switch (Id.Map.find(t.book.labels, Typ.rep_id(u))) {
+        | Some(Some(_) as slot) => TupleEntry.with_slot(slot, u)
+        | None
+        | Some(None) => e
+        }
+      | Labeled(_) as e => e,
+  );
+
+/* Keep ids and annotations on the user's type. Change only what the
+   annotation denotes, after resolving names and erasing kind errors. */
+let annotation = (t, ctx, ty) =>
+  t.book.detached || !Typ.has_hole(ty)
+    ? ty
+    : Typ.map_term(
+        ~f_typ=
+          TypWalk.once((continue, ty) =>
+            switch (Typ.written_term(ty)) {
+            | Unknown(Hole(EmptyHole))
+                when !Id.equal(Typ.rep_id(ty), Id.invalid) =>
+              let answer = root(t, ctx, Typ.rep_id(ty), Written);
+              /* Keep the written ? and its identity where it stays open. */
+              switch (Typ.view(ctx, answer)) {
+              | Unknown(Internal) => ty
+              /* A reference on the collection pass, or a solution. */
+              | _ => answer
+              };
+            | Prod(es) when !Id.Map.is_empty(t.book.labels) =>
+              continue(Typ.with_term(ty, Prod(put_labels(t, es))))
+            /* Only a written '?' is a root. */
+            | _ => continue(ty)
+            }
+          ),
+        ty,
+      );
+
+let fits = (~met=None, t, ctx, at, left, right) =>
+  if (t.book.active && (Typ.is_open(left) || Typ.is_open(right))) {
+    Option.iter(
+      met,
+      ~f=ty => {
+        remember_labels(t, ctx, ty, left);
+        remember_labels(t, ctx, ty, right);
+      },
+    );
+    t.unit_.facts = [
+      {
+        ctx,
+        at,
+        left,
+        right,
+      },
+      ...t.unit_.facts,
+    ];
+  };
+
+let join = (t, ctx, ids, tys) =>
+  if (t.book.active && List.exists(tys, ~f=Typ.is_open)) {
+    switch (tys) {
+    | []
+    | [_] => ()
+    | [first, ..._] =>
+      List.iter2_exn(ids, tys, ~f=(id, ty) =>
+        if (!phys_equal(first, ty)) {
+          fits(t, ctx, id, first, ty);
+        }
+      )
+    };
+  };
+
+/* A root can belong to a parent unit. After closing this unit only the
+   comparisons that still have a parent variable need to travel up. */
+let close = (parent, t) => {
+  let u = t.unit_;
+  if (!phys_equal(parent.unit_, u)
+      && (!Id.Map.is_empty(u.roots) || !List.is_empty(u.facts))) {
+    let answers =
+      Solver.solve(
+        ~lifts=u.lifts,
+        ~literals=u.literals,
+        u.roots,
+        List.rev(u.facts),
+      );
+    t.book.answers =
+      Id.Map.merge_skewed(
+        t.book.answers, answers, ~combine=(~key as _, _, fresh) =>
+        fresh
+      );
+    List.iter(u.facts, ~f=({ at, ctx, left, right }) =>
+      fits(
+        parent,
+        ctx,
+        at,
+        Solver.fill(ctx, answers, left),
+        Solver.fill(ctx, answers, right),
+      )
+    );
+  };
+};
+/* OPEN G. This is where a definition would quantify its remaining free
+   variables (#3733). Keep existing polymorphic definitions as they are. */
+let export_type = (parent, t, ctx, ty) =>
+  phys_equal(parent.unit_, t.unit_) || Id.Map.is_empty(t.unit_.roots)
+    ? ty : Solver.fill(ctx, t.book.answers, ty);
+
+/* For a fresh implicit instance, keep exactly the prefix of binders
+   needed for its expected type. This is the head rule of #3804. */
+let implicit = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) => {
+  let site = Exp.rep_id(e);
+  if (t.book.active
+      && Option.is_some(
+           LabeledTupleStaticsHelpers.literal_entries(Exp.strip_wrappers(e)),
+         )) {
+    t.unit_.literals = Id.Set.add(t.unit_.literals, site);
+  };
+  let is_poly = ty =>
+    switch (Typ.view(ctx, ty)) {
+    | Poly(_) => true
+    /* Only a poly takes type arguments. */
+    | _ => false
+    };
+  let whole =
+    Option.exists(t.whole, ~f=Id.equal(Exp.rep_id(Exp.strip_wrappers(e))));
+  let nested =
+    !whole
+    && (
+      constructor
+      || (
+        switch (Typ.view(ctx, syn)) {
+        | Poly(_, body) =>
+          Option.is_some(Typ.get_sum_constructors(ctx, body))
+        /* No other form can be a polymorphic sum. */
+        | _ => false
+        }
+      )
+    );
+  if (!applied && !mismatch && !nested || !is_poly(syn)) {
+    None;
+  } else {
+    let remaining = is_poly(ana);
+    /* If a polymorphic expectation cannot be reached by removing a
+       prefix, none of the speculative applications is in the program. */
+    let discard = remaining ? checkpoint(t) : Fn.id;
+    let stop = (_, ty) => remaining && Typ.is_consistent(ctx, ana, ty);
+    let (groups, ty) =
+      MatchedTyp.instantiate_polys(ctx, syn, ~stop, ~args_of=(i, binders) =>
+        List.mapi(binders, ~f=(j, _) => root(t, ctx, site, Argument(i + j)))
+      );
+    if (List.is_empty(groups) || remaining && !is_poly(ty)) {
+      discard();
+      None;
+    } else {
+      Some((groups, ty));
+    };
+  };
+};
+/* Freshen only a use of a bare missing definition. A written
+   annotation and a hole under an application are shared as usual. */
+let instance = (t, ctx, e: Exp.t, ty) =>
+  switch (e.term) {
+  | Var(_) when t.book.active || t.book.replay =>
+    let site = Exp.rep_id(e);
+    switch (Id.Map.find(t.book.answers, site)) {
+    | Some({ place: Expression, ty, _ }) => Some(Solver.runtime(ty))
+    | Some(_)
+    | None =>
+      switch (Typ.view(ctx, ty)) {
+      | Unknown(Infer(id, [])) =>
+        switch (Id.Map.find(t.unit_.roots, id)) {
+        | Some({ instances: true, _ } as root) =>
+          t.unit_.roots = Id.Map.set(t.unit_.roots, ~key=site, ~data=root);
+          Some(Solver.variable(site));
+        | Some(_)
+        | None => None
+        }
+      /* Only a whole missing definition has this reference. */
+      | _ => None
+      }
+    };
+  /* Only variable occurrences instantiate missing definitions. */
+  | _ => None
+  };
+let instantiate = (t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch) =>
+  switch (instance(t, ctx, e, syn)) {
+  | Some(ty) => Some(([], ty))
+  | None => implicit(t, ctx, e, ~applied, ~constructor, ~ana, ~syn, ~mismatch)
+  };
+/* The outermost application has the id of the expression, so that a probe there
+   sees the instance. What is inserted has an implicit id at its type arguments,
+   which substitution goes under and does not replace, as it does a variable
+   that they are applied to (ImplicitQuantification.is_implicit_typap). A
+   constructor is given its own by this, too. */
+let apply = (~user_term: Exp.t, e: Exp.t, groups) => {
+  let site = Exp.rep_id(user_term);
+  let count = List.length(groups);
+  let inner = i =>
+    IdTagged.mk_internal([
+      Id.derive_implicit(~salt="instance-" ++ Int.to_string(i), site),
+    ]);
+  List.foldi(
+    groups,
+    ~init=inner(0, e.term),
+    ~f=(i, fn, args) => {
+      let args: Typ.t =
+        Grammar.typ(
+          IdTagged.mk_internal(
+            [
+              Id.derive_implicit(
+                ~salt="type-arguments-" ++ Int.to_string(i),
+                site,
+              ),
+            ],
+            TypTuple(args): Typ.term,
+          ),
+        );
+      let applied: Exp.term = TypAp(fn, args);
+      i + 1 == count
+        ? {
+          ...e,
+          term: applied,
+        }
+        : inner(i + 1, applied);
+    },
+  );
+};
+
+let answers = (m: StaticsBase.Map.t, site) =>
+  switch (Id.Map.find(m, site)) {
+  | Some(InfoExp({ inferred, _ }))
+  | Some(InfoTyp({ inferred, _ }))
+  | Some(InfoPat({ inferred, _ })) => inferred
+  /* No other sort originates a type variable. */
+  | Some(_)
+  | None => []
+  };
+
+let publish = (m: StaticsBase.Map.t, ~key, ~data as answer: Solver.answer) =>
+  /* The instantiations of a missing definition contribute to its answer. */
+  Solver.equal_place(answer.place, Expression) && !Id.equal(key, answer.site)
+    ? m
+    : {
+      let { site, place, conflict, _ }: Solver.answer = answer;
+      let index = (a: Solver.answer) =>
+        switch (a.place) {
+        | Argument(i) => i
+        | Expression
+        | Element
+        | Parameter
+        | Written => (-1)
+        };
+      let inferred =
+        List.sort([answer, ...answers(m, site)], ~compare=(x, y) =>
+          Int.compare(index(x), index(y))
+        );
+      let mark = marks =>
+        switch (conflict) {
+        | None => marks
+        | Some(reason) => [Mark.InferenceConflict(place, reason), ...marks]
+        };
+      switch (Id.Map.find(m, site)) {
+      | Some(InfoExp(i)) =>
+        StaticsBase.Map.add_info(
+          Exp.info_ids(i.user_term),
+          InfoExp({
+            ...i,
+            inferred,
+            marks: mark(i.marks),
+          }),
+          m,
+        )
+      | Some(InfoPat(i)) =>
+        StaticsBase.Map.add_info(
+          Pat.info_ids(i.user_term),
+          InfoPat({
+            ...i,
+            inferred,
+            marks: mark(i.marks),
+          }),
+          m,
+        )
+      | Some(InfoTyp(i)) =>
+        StaticsBase.Map.add_info(
+          Typ.info_ids(i.user_term),
+          InfoTyp({
+            ...i,
+            inferred,
+            marks: mark(i.marks),
+            ty:
+              switch (Typ.view(i.ctx, answer.ty)) {
+              | Unknown(Internal)
+              | Unknown(Infer(_)) => i.ty
+              /* A concrete answer, including an explicit dynamic type. */
+              | _ => Solver.runtime(answer.ty)
+              },
+          }),
+          m,
+        )
+      /* Only-type probes do not build a complete map. */
+      | Some(_)
+      | None => m
+      };
+    };
+
+/* A solved result can expose another polymorphic head, e.g. id(id)(1).
+   All definitions share the same pass. Revisit only when new sites have
+   appeared, with a single bound for the whole nest. At the bound a
+   newly exposed application is gradual and marked at the site. */
+let run = (parent, walk) =>
+  switch (parent) {
+  | Some(t) => walk(t)
+  | None =>
+    let t = create();
+    let book = t.book;
+    let rec pass = remaining => {
+      book.last = remaining == 0;
+      book.active = false;
+      let before = book.answers;
+      let current = {
+        ...t,
+        unit_: empty(),
+      };
+      let result = walk(current);
+      close(t, current);
+      if (book.last || phys_equal(before, book.answers)) {
+        result;
+      } else {
+        book.replay = true;
+        pass(remaining - 1);
+      };
+    };
+    let (info: Info.exp, elab, m) = pass(8);
+    if (Id.Map.is_empty(book.answers)) {
+      (info, elab, m);
+    } else {
+      let m =
+        Id.Map.fold(book.answers, ~init=m, ~f=(~key, ~data, m) =>
+          publish(m, ~key, ~data)
+        );
+      /* A lifted literal can have a different type at the cursor. Keep
+         the type returned by the rule to the enclosing expression. */
+      let id = Exp.rep_id(info.user_term);
+      let info =
+        switch (answers(m, id)) {
+        | [] => info
+        | inferred => {
+            ...info,
+            inferred,
+            marks:
+              (StaticsBase.Map.lookup_exp(id, m) |> Option.value_exn).marks,
+          }
+        };
+      (info, elab, m);
+    };
+  };

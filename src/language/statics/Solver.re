@@ -1,18 +1,20 @@
 open Util;
 /* A site can take several type arguments. Count binders from zero, across
    groups, in declaration order. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type place =
+  | Parameter
   | Written
   | Expression
   | Element
   | Argument(int);
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type reason =
   | Disagreement
   | Cycle
-  | Escape;
+  | Escape
+  | DiscoveryLimit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type answer = {
@@ -60,6 +62,48 @@ let replace = (f, ty) => {
         );
   go(ty);
 };
+let fill = (ctx, answers: Id.Map.t(answer), ty) =>
+  replace(
+    (id, path) =>
+      switch (Id.Map.find(answers, id)) {
+      | None => reference(id, path)
+      | Some(answer) =>
+        /* Open parts of a closed unit can no longer receive demands.
+           An enclosing unit still owns any of its captured references. */
+        let exported =
+          replace(
+            (id, path) =>
+              Id.Map.mem(answers, id) ? gradual : reference(id, path),
+            answer.ty,
+          );
+        List.fold(path, ~init=exported, ~f=(ty, part) =>
+          switch (part) {
+          | DomainPart => fst(MatchedTyp.arrow_tolerant(ctx, ty))
+          | CodomainPart => snd(MatchedTyp.arrow_tolerant(ctx, ty))
+          | Element => MatchedTyp.list_tolerant(ctx, ty)
+          | Entry(_)
+          | Field(_) =>
+            switch (Typ.view(ctx, ty)) {
+            | Prod(entries) =>
+              List.zip_exn(TupleEntry.paths(entries), entries)
+              |> List.Assoc.find(_, part, ~equal=Poly.equal)
+              |> Option.value_map(~default=gradual, ~f=TupleEntry.value)
+            /* No field can be projected from an unsolved or failed parent. */
+            | _ => gradual
+            }
+          | Argument(owner, i) =>
+            Typ.called_by_family(ctx, ~owner=Typ.temp(Var(owner)), ty)
+            |> Option.bind(~f=groups =>
+                 List.nth(List.concat_map(groups, ~f=TypDeferral.slots), i)
+               )
+            |> Option.value(~default=gradual)
+          /* No projection can be recovered from this type alone. */
+          | Other => gradual
+          }
+        );
+      },
+    ty,
+  );
 let runtime = ty => replace((_, _) => gradual, ty);
 
 /* One comparison can discover a link, or give a type to one end.
@@ -77,12 +121,14 @@ type resolved = {
 type state =
   | Pending
   | Visiting
-  | Done(resolved);
+  | Done(Ctx.t, resolved);
 type cell = {
   key: (Id.t, list(Grammar.type_part)),
   mutable parent: option(cell),
   mutable size: int,
   mutable demands: list(demand),
+  mutable open_demands: list(demand),
+  mutable seen: Id.Map.t(list(Typ.t)),
   mutable state,
 };
 
@@ -133,11 +179,19 @@ let compare_demands = (queue, a: demand, b: demand) =>
 
 let give = (queue, c, d: demand) => {
   let c = find(c);
-  if (!
-        List.exists(c.demands, ~f=old =>
-          Id.equal(old.at, d.at) && Typ.fast_equal(old.ty, d.ty)
-        )) {
-    List.iter(c.demands, ~f=compare_demands(queue, d));
+  let seen = Id.Map.find(c.seen, d.at) |> Option.value(~default=[]);
+  if (!List.exists(seen, ~f=Typ.fast_equal(d.ty))) {
+    c.seen = Id.Map.set(c.seen, ~key=d.at, ~data=[d.ty, ...seen]);
+    /* Closed demands never teach each other anything. Keep them for
+       resolution and compare only with the open ones. */
+    let others =
+      if (Typ.is_open(d.ty)) {
+        c.open_demands = [d, ...c.open_demands];
+        c.demands;
+      } else {
+        c.open_demands;
+      };
+    List.iter(others, ~f=compare_demands(queue, d));
     c.demands = [d, ...c.demands];
   };
 };
@@ -177,6 +231,8 @@ let collect = (roots, facts) => {
         parent: None,
         size: 1,
         demands: [],
+        open_demands: [],
+        seen: Id.Map.empty,
         state: Pending,
       }
     );
@@ -339,7 +395,44 @@ let common = (site, ctx, types) => {
           let (xs, ys) = List.unzip(arrows);
           Typ.temp(Arrow(go(xs), go(ys)));
         | (None, Some(elements)) => Typ.temp(List(go(elements)))
-        | (None, None) => vary(ts)
+        | (None, None) =>
+          let product = t =>
+            switch (Typ.view(ctx, t)) {
+            | Prod(es) => Some(es)
+            /* No other structural head has tuple fields. */
+            | _ => None
+            };
+          switch (all(product)) {
+          | Some([fields, ..._] as rows)
+              when
+                List.for_all(rows, ~f=row =>
+                  List.length(row) == List.length(fields)
+                ) =>
+            let columns = List.transpose_exn(rows);
+            List.for_all(columns, ~f=col =>
+              List.for_all(col, ~f=e =>
+                !
+                  Option.equal(
+                    Bool.equal,
+                    TupleEntry.labels_agree(List.hd_exn(col), e),
+                    Some(false),
+                  )
+              )
+            )
+              ? Typ.temp(
+                  Prod(
+                    List.map(columns, ~f=col =>
+                      TupleEntry.map(
+                        _ => go(List.map(col, ~f=TupleEntry.value)),
+                        List.hd_exn(col),
+                      )
+                    ),
+                  ),
+                )
+              : vary(ts);
+          | None
+          | Some(_) => vary(ts)
+          };
         }
       };
     };
@@ -348,16 +441,114 @@ let common = (site, ctx, types) => {
   Typ.is_unknown(ctx, t) ? None : Some(t);
 };
 
-let solve = (roots, facts) => {
+/* OPEN L. Only a literal may take the field order of a value beside it.
+   Use the same entry matcher as the replay with that expectation. Two
+   literals cannot choose an order for one another. */
+let from_neighbors = (ctx, literals, ds: list(demand)) => {
+  let is_literal = (d: demand) => Id.Set.mem(literals, d.at);
+  if (List.exists(ds, ~f=is_literal)) {
+    let others =
+      List.filter_map(ds, ~f=d =>
+        Option.some_if(!is_literal(d) && !Typ.is_open(d.ty), d.ty)
+      );
+    switch (Typ.meet_all(~empty=gradual, ctx, others)) {
+    | Some(expected) when !Typ.is_unknown(ctx, expected) =>
+      List.map(ds, ~f=d =>
+        switch (Typ.view(ctx, d.ty)) {
+        | Prod(es) when is_literal(d) =>
+          switch (
+            MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, expected)
+          ) {
+          | (items, Some(fields)) =>
+            let matched =
+              List.map2_exn(items, fields, ~f=(item, field) =>
+                TupleEntry.map(_ => TupleEntry.value(item), field)
+              );
+            {
+              ...d,
+              ty: Typ.temp(Prod(matched)),
+            };
+          | (_, None) => d
+          }
+        /* A computed value or another shape keeps its type. */
+        | _ => d
+        }
+      )
+    | Some(_)
+    | None => ds
+    };
+  } else {
+    ds;
+  };
+};
+
+/* A call of a polymorphic result needs an instance of its own. Once
+   the head is known, replay checks that call. Only its synthetic arrow
+   and the projections introduced by shape belong to that next instance.
+   A written arrow and an actual argument still count here. */
+let at_head = (ctx, ds: list(demand)) => {
+  let poly = (d: demand) =>
+    switch (Typ.view(ctx, d.ty)) {
+    | Poly(_) => true
+    /* Only a poly can supply a later type application. */
+    | _ => false
+    };
+  let part = (ty, p) =>
+    switch (Typ.view(ctx, ty)) {
+    | Unknown(Infer(_, path)) =>
+      Option.equal(Poly.equal, List.last(path), Some(p))
+    /* Only a projection introduced by shape has this path. */
+    | _ => false
+    };
+  !List.exists(ds, ~f=poly)
+    ? ds
+    : List.filter(ds, ~f=d =>
+        switch (Typ.view(ctx, d.ty)) {
+        | Arrow(a, b) =>
+          !(
+            Typ.is_syn_plus(d.ty)
+            || part(a, DomainPart)
+            && part(b, CodomainPart)
+          )
+        /* Only the function position asks for an arrow. */
+        | _ => true
+        }
+      );
+};
+
+/* Where ordinary checking can lift a value into a singleton, a known
+   field value is evidence for the field. Replay performs the lift. */
+let lifted = (ctx, lifts, ds: list(demand)) =>
+  Id.Map.is_empty(lifts)
+    ? ds
+    : List.map(ds, ~f=d =>
+        switch (Id.Map.find(lifts, d.at)) {
+        | Some((outer, inner))
+            when
+              Typ.fast_equal(d.ty, outer)
+              && List.exists(ds, ~f=other =>
+                   !Typ.is_consistent(ctx, outer, other.ty)
+                   && Typ.is_consistent(ctx, inner, other.ty)
+                 ) => {
+            ...d,
+            ty: inner,
+          }
+        | Some(_)
+        | None => d
+        }
+      );
+
+let solve = (~lifts=Id.Map.empty, ~literals=Id.Set.empty, roots, facts) => {
   let get = collect(roots, facts);
   let rec resolve = (ctx, c) =>
     switch (c.state) {
-    | Done(answer) => answer
+    | Done(scope, answer) when phys_equal(ctx, scope) => answer
     | Visiting => {
         possible: [],
         sources: [],
         problem: Some(Cycle),
       }
+    | Done(_)
     | Pending =>
       c.state = Visiting;
       let sources = ref([]);
@@ -422,7 +613,18 @@ let solve = (roots, facts) => {
       let possible =
         switch (c.demands) {
         | [] => [reference(fst(c.key), snd(c.key))]
-        | [_, ..._] as ds => combine(ctx, List.concat_map(ds, ~f=expand))
+        | [_, ..._] as ds =>
+          combine(
+            ctx,
+            List.concat_map(
+              from_neighbors(
+                ctx,
+                literals,
+                at_head(ctx, lifted(ctx, lifts, ds)),
+              ),
+              ~f=expand,
+            ),
+          )
         };
       let problem =
         switch (problem^, possible) {
@@ -434,14 +636,39 @@ let solve = (roots, facts) => {
         sources: sources^,
         problem,
       };
-      c.state = Done(result);
+      c.state = Done(ctx, result);
       result;
+    };
+  /* A use of a whole missing definition has its own root. Solve it
+     first, so the input and output of a call stay together. */
+  let instances =
+    Id.Map.fold(
+      roots, ~init=Id.Map.empty, ~f=(~key as id, ~data as root: root, acc) =>
+      root.instances && !Id.equal(root.site, id)
+        ? Id.Map.add_multi(acc, ~key=root.site, ~data=id) : acc
+    );
+  let for_definition = (ctx, id) =>
+    switch (Id.Map.find(instances, id)) {
+    | None => resolve(ctx, get(id, []))
+    | Some(ids) =>
+      let all = List.map(ids, ~f=key => resolve(ctx, get(key, [])));
+      let possible = List.concat_map(all, ~f=r => r.possible) |> combine(ctx);
+      let problem =
+        switch (List.find_map(all, ~f=r => r.problem), possible) {
+        | (None, [_, _, ..._]) => Some(Disagreement)
+        | (p, _) => p
+        };
+      {
+        possible,
+        problem,
+        sources: List.concat_map(all, ~f=r => r.sources),
+      };
     };
   Id.Map.mapi(
     roots,
     ~f=(~key as id, ~data as root) => {
       let { ctx, site, place, instances } = root;
-      let { possible, sources, problem } = resolve(ctx, get(id, []));
+      let { possible, sources, problem } = for_definition(ctx, id);
       let solved =
         switch (problem, possible) {
         | (None, [t]) => Some(t)

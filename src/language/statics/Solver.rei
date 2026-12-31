@@ -1,17 +1,19 @@
 /* A site can take several type arguments. Count binders from zero, across
    groups, in declaration order. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type place =
+  | Parameter
   | Written
   | Expression
   | Element
   | Argument(int);
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type reason =
   | Disagreement
   | Cycle
-  | Escape;
+  | Escape
+  | DiscoveryLimit;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type answer = {
@@ -41,4 +43,13 @@ type comparison = {
 
 let variable: Id.t => Typ.t;
 let runtime: Typ.t => Typ.t;
-let solve: (Id.Map.t(root), list(comparison)) => Id.Map.t(answer);
+let solve:
+  (
+    ~lifts: Id.Map.t((Typ.t, Typ.t))=?,
+    ~literals: Id.Set.t=?,
+    Id.Map.t(root),
+    list(comparison)
+  ) =>
+  Id.Map.t(answer);
+
+let fill: (Ctx.t, Id.Map.t(answer), Typ.t) => Typ.t;

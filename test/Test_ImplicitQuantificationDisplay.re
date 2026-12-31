@@ -896,11 +896,21 @@ let g : b -> a -> ? = f in g|},
         );
         check(
           string,
-          "a type that is consistent with the expected one",
-          ": ( a '' , Int ) consistent with expected type ( a' , ? )",
+          "a solved annotation equals the inferred type",
+          ": ( a ' , Int ) equals expected type",
           shown(
             ~show_implicit_quantifiers=false,
             "let f : (a, Int) = ? in typfun a -> let g : (a', ?) = f in g",
+            is_var("f"),
+          ),
+        );
+        check(
+          string,
+          "a type that is consistent with the expected one",
+          ": ( a '' , Int ) consistent with expected type ( a' , Any )",
+          shown(
+            ~show_implicit_quantifiers=false,
+            "let f : (a, Int) = ? in typfun a -> let g : (a', Any) = f in g",
             is_var("f"),
           ),
         );
@@ -946,102 +956,50 @@ let g : b -> a -> ? = f in g|},
               )
           };
         let id = "let id : a -> a = fun x -> x in ";
+        let conflict = "let pair : (a,a) -> a = fun (x,_) -> x in pair(true,1)";
+        let node = message(conflict, is_var("pair"));
+        check(
+          string,
+          conflict,
+          "Type argument 1 has conflicting types",
+          words(node),
+        );
+        check(
+          int,
+          "blocks inside the message",
+          0,
+          blocks(~inside=false, node),
+        );
+        check(
+          string,
+          "the problems row",
+          words(node),
+          words(message(~show_type_colon=false, conflict, is_var("pair"))),
+        );
         List.iter(
           [
+            (id ++ "id(1)", ": Int -> Int"),
             (
-              id ++ "id(1)",
-              is_var("id"),
-              ": a -> a ; needs a type argument, e.g. id@<Int>",
+              id ++ "let t : (f=Int -> Int) = id in t",
+              ": Int -> Int equals expected type lifted to ( f = Int -> Int ) by automatically adding label f",
             ),
-            (
-              "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
-              is_var("swap"),
-              ": ( a , b ) -> ( b , a ) ; needs type arguments, e.g. swap@<Int, Int>",
-            ),
-            (
-              "let id : poly a -> a -> a = fun x -> x in id(1)",
-              is_var("id"),
-              ": poly a -> a -> a ; needs a type argument, e.g. id@<Int>",
-            ),
-            (
-              id ++ "type a = Int in id(1)",
-              is_var("id"),
-              ": a ' -> a ' ; needs a type argument, e.g. id@<Int>",
-            ),
-            (
-              "(typfun a -> fun (x : a) -> x)(1)",
-              (info: Info.exp) =>
-                switch (info.user_term.term) {
-                | TypFun(_) => true
-                /* only the function, as it is written */
-                | _ => false
-                },
-              ": poly a -> a -> a ; needs a type argument, e.g. e@<Int>",
-            ),
+            (id ++ "type a = Int in id(1)", ": Int -> Int"),
             (
               id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
-              is_var("id"),
-              ": a -> a ; needs a type argument, e.g. id@<Int> for label f",
+              ": Int -> Int equals expected type for label f",
             ),
-          ],
-          ~f=((src, f, expected)) => {
-            let node = message(src, f);
-            check(string, src, expected, words(node));
-            let note = H.select_first_exn(node, ~selector=".ci-note");
-            switch (note) {
-            | Element({ attributes, _ }) =>
-              check(
-                option(string),
-                "the full suggestion on hover",
-                Some(words(note)),
-                List.Assoc.find(attributes, "title", ~equal=String.equal),
-              )
-            | Text(_)
-            | Widget => fail("expected a suggestion")
-            };
-            check(
-              int,
-              "blocks in the line: " ++ src,
-              0,
-              blocks(~inside=false, node),
-            );
-          },
-        );
-        check(
-          string,
-          "a row of the problems sidebar",
-          "id has type a -> a ; it needs a type argument, e.g. id@<Int> for label f",
-          words(
-            message(
-              ~show_type_colon=false,
-              id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
-              is_var("id"),
-            ),
-          ),
-        );
-        /* The variables of the two types are told apart. */
-        check(
-          string,
-          "beside the type it is lifted to",
-          ": a ' -> a ' ; needs a type argument, e.g. id@<a> lifted to ( f = a -> a ) after automatically added label f",
-          words(
-            message(
+            (
               id
               ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
-              is_var("id"),
+              ": a -> a equals expected type lifted to ( f = a -> a ) by automatically adding label f",
             ),
-          ),
-        );
-        check(
-          string,
-          "beside the type it is lifted to, which binds a name of its own",
-          ": a '' -> ? ; needs a type argument, e.g. k@<Int> lifted to ( f = Int -> ( poly a' -> a' ) ) after automatically added label f",
-          words(
-            message(
-              "let k : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = k in t",
-              is_var("k"),
+            (
+              "let id : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = id in t",
+              ": Int -> ? consistent with expected type Int -> ( poly a' -> a' ) lifted to ( f = Int -> ( poly a' -> a' ) ) by automatically adding label f",
             ),
-          ),
+          ],
+          ~f=((src, expected)) =>
+          check(string, src, expected, words(message(src, is_var("id"))))
         );
         let is_lifted = (info: Info.exp) =>
           switch (info.label_inference) {
@@ -1051,11 +1009,6 @@ let g : b -> a -> ? = f in g|},
           };
         List.iter(
           [
-            (
-              id ++ "let t : (f=Int -> Int) = id in t",
-              is_var("id"),
-              ": a -> a ; needs a type argument, e.g. id@<Int> lifted to ( f = Int -> Int )",
-            ),
             (
               "let g : (f=a -> a) = 1 in g",
               is_lifted,

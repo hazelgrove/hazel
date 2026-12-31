@@ -523,6 +523,7 @@ let hidden_type = (error: Mark.hidden_error) =>
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
+  | InferenceConflict(p, r) => Mark.conflict_text(p, r)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
     prn(
@@ -689,6 +690,7 @@ let exp_mark_to_string =
     string_of_parts(ctx, dot_requires_module_or_tuple_parts)
   | ExpectedStringLiteral => "Expected a string literal"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
+  | InferenceConflict(p, r) => Mark.conflict_text(p, r)
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | LabelNotFound(name, labels) =>
@@ -790,6 +792,7 @@ let pat_marks_to_string =
 let typ_mark_string =
     (~as_root=false, ~projection=false, ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | InferenceConflict(p, r) => Mark.conflict_text(p, r)
   | TypFreeTypeVariable(name) when as_root =>
     string_of_parts(ctx, free_path_root_parts(name))
   | TypFreeTypeVariable(name)
@@ -924,6 +927,7 @@ let sig_mark_string: Mark.t => string =
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
+  | InferenceConflict(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)
@@ -997,6 +1001,7 @@ let tpat_mark_string: Mark.t => string =
   | TypDotOnType(_)
   | TypWantModule(_)
   | SigDuplicateMember(_)
+  | InferenceConflict(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | IsLivelitName(_)

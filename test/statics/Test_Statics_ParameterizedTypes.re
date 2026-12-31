@@ -144,11 +144,11 @@ let tests = (
       )
     ),
     test_case(
-      "constructor patterns cannot match polymorphic values", `Quick, () =>
+      "a scrutinee of polymorphic sum type gets a fresh instance", `Quick, () =>
       check(
         bool,
-        "mismatch",
-        false,
+        "the pattern matches that instance",
+        true,
         List.is_empty(
           static_errors(
             {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},
@@ -1925,17 +1925,21 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             }
           );
         check(int, "1 A info", 1, List.length(a_infos));
-        let a_arg_is_unknown =
-          switch (Grammar.written(List.hd_exn(a_infos).syn_ty).term) {
-          | Arrow(arg, _) => Language.Typ.written_unknown(arg)
-          /* `A` must take an unknown argument; any other type fails. */
-          | _ => false
-          };
+        let a = List.hd_exn(a_infos);
         check(
           bool,
-          "A against shadowing T(Bool) instantiates at ? (not Bool)",
+          "A takes Int from its payload despite the shadowing T(Bool)",
           true,
-          a_arg_is_unknown,
+          switch (Language.Typ.view(a.typ_ctx, a.syn_ty)) {
+          | Arrow(arg, _) =>
+            Language.Typ.equal_up_to_aliases(
+              a.typ_ctx,
+              arg,
+              parse_typ("Int"),
+            )
+          /* Only an arrow takes an argument. */
+          | _ => false
+          },
         );
       },
     ),

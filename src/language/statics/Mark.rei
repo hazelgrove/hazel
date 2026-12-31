@@ -78,6 +78,7 @@ type t =
   | ModuleMemberIsType(Var.t)
   /* A signature declares this member again; on the later item. */
   | SigDuplicateMember(Sig.member)
+  | InferenceConflict(Solver.place, Solver.reason)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | IsLivelitName({
@@ -181,3 +182,5 @@ let highest: list(t) => option(t);
    its signature both. The mismatch is reported after the first. */
 let beside_members: list(t) => list(t);
 let is_syntax_error: (Sort.t, list(t)) => bool;
+
+let conflict_text: (Solver.place, Solver.reason) => string;

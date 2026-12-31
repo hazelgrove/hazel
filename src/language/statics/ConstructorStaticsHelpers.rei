@@ -37,6 +37,7 @@ type resolved = {
 };
 let resolve:
   (
+    ~schema_only: bool=?,
     ~allow_poly: bool=?,
     ~explicit: bool=?,
     ~qualified: qualified=?,

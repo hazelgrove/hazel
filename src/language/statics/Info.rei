@@ -33,6 +33,7 @@ type program = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
+  inferred: list(Solver.answer),
   user_term: Exp.t,
   elab_term: Exp.t,
   program,
@@ -59,6 +60,7 @@ type exp = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
+  inferred: list(Solver.answer),
   user_term: Pat.t,
   elab_term: Pat.t,
   ancestors,
@@ -79,6 +81,7 @@ type pat = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
+  inferred: list(Solver.answer),
   user_term: Typ.t,
   ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,

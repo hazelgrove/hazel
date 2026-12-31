@@ -401,6 +401,7 @@ type resolved = {
    declares the same name. */
 let resolve =
     (
+      ~schema_only=false,
       ~allow_poly=true,
       ~explicit=false,
       ~qualified: option(qualified)=?,
@@ -418,29 +419,32 @@ let resolve =
   };
   let free = () =>
     at(SynTy.unknown_internal(), [Mark.FreeConstructor(name)]);
-  let instance = (schema: Typ.t, expected) => {
-    let syn = Option.value(expected, ~default=schema);
-    switch (Typ.written_term(schema)) {
-    /* A pattern already given its type by the scrutinee needs no
-       instantiation. A bare polymorphic pattern gets unknown arguments. */
-    | Poly(binder, body) when allow_poly || is_poly(syn) =>
-      let type_args =
-        instantiation_args_for(~allow_poly, ~qualified, ctx, schema, ana);
-      let binders = TPat.binders_of(binder);
-      let typ =
-        !List.is_empty(type_args)
-        && List.length(type_args) == List.length(binders)
-          ? Typ.subst_many(type_args, binders, body) : syn;
-      {
-        annotation: schema,
-        type_args,
-        typ,
-        marks: [],
+  let instance = (schema: Typ.t, expected) =>
+    schema_only
+      ? at(schema, [])
+      : {
+        let syn = Option.value(expected, ~default=schema);
+        switch (Typ.written_term(schema)) {
+        /* A pattern already given its type by the scrutinee needs no
+           instantiation. A bare polymorphic pattern gets unknown arguments. */
+        | Poly(binder, body) when allow_poly || is_poly(syn) =>
+          let type_args =
+            instantiation_args_for(~allow_poly, ~qualified, ctx, schema, ana);
+          let binders = TPat.binders_of(binder);
+          let typ =
+            !List.is_empty(type_args)
+            && List.length(type_args) == List.length(binders)
+              ? Typ.subst_many(type_args, binders, body) : syn;
+          {
+            annotation: schema,
+            type_args,
+            typ,
+            marks: [],
+          };
+        /* Only a quantified schema takes arguments. */
+        | _ => at(syn, [])
+        };
       };
-    /* Only a quantified schema takes arguments. */
-    | _ => at(syn, [])
-    };
-  };
   switch (ty, qualified) {
   /* Elaboration already recorded which constructor this was. */
   | (Some(Some(typ)), _) => at(Typ.resolve_vars(ctx, typ), [])

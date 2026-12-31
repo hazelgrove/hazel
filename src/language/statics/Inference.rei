@@ -1,0 +1,34 @@
+/* What was inferred at this place, in slot order. The map owns these
+   answers, so a caller observes exactly the check that made the marks. */
+let answers: (StaticsBase.Map.t, Id.t) => list(Solver.answer);
+
+type t;
+let detached: unit => t;
+let replaying: t => bool;
+let checkpoint: (t, unit) => unit;
+let definition: (t, ~member: bool, Pat.t, Exp.t) => t;
+let may_lift: (t, Id.t, Typ.t, Typ.t) => unit;
+let body: t => t;
+let root: (t, Ctx.t, Id.t, Solver.place) => Typ.t;
+let parameter: (t, Ctx.t, Id.t, Typ.t) => Typ.t;
+let annotation: (t, Ctx.t, Typ.t) => Typ.t;
+let fits: (~met: option(Typ.t)=?, t, Ctx.t, Id.t, Typ.t, Typ.t) => unit;
+let join: (t, Ctx.t, list(Id.t), list(Typ.t)) => unit;
+let close: (t, t) => unit;
+let export_type: (t, t, Ctx.t, Typ.t) => Typ.t;
+let instantiate:
+  (
+    t,
+    Ctx.t,
+    Exp.t,
+    ~applied: bool,
+    ~constructor: bool,
+    ~ana: Typ.t,
+    ~syn: Typ.t,
+    ~mismatch: bool
+  ) =>
+  option((list(list(Typ.t)), Typ.t));
+let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
+let run:
+  (option(t), t => (Info.exp, Exp.t, StaticsBase.Map.t)) =>
+  (Info.exp, Exp.t, StaticsBase.Map.t);

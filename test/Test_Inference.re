@@ -1,0 +1,1021 @@
+open Alcotest;
+open Language;
+open Test_Statics_Prelude;
+module Written = Test_ImplicitQuantificationLaws;
+
+/* In source rows a,b name consecutive implicit slots, t a written type
+   hole, p a missing parameter, e an expression hole and l a list element.
+   The fourth column locates ordinary errors. Conflicts go on the site. */
+let rows = [
+  (
+    "01",
+    "case None | Some(x) => (x + 1, x ++ \"a\") | None => (0, \"\") end",
+    "a!Int/String",
+    "",
+    "(0,\"\")",
+  ),
+  (
+    "02",
+    "case None | Some(x) => (x ++ \"a\", x + 1) | None => (\"\", 0) end",
+    "a!Int/String",
+    "",
+    "(\"\",0)",
+  ),
+  (
+    "03",
+    "case None@<?> | Some(x) => (x + 1, x ++ \"a\") | None => (0, \"\") end",
+    "t!Int/String",
+    "",
+    "(0,\"\")",
+  ),
+  (
+    "04",
+    "fun () -> let n = None in ((n : Option(Int)), (n : Option(Bool)))",
+    "a=Bool a=Int",
+    "",
+    "fn",
+  ),
+  (
+    "05",
+    "fun () -> let n = ? in ((n : Option(Int)), (n : Option(Bool)))",
+    "e=Option(?)",
+    "",
+    "fn",
+  ),
+  (
+    "06",
+    "fun () -> let n = None@<?> in ((n : Option(Int)), (n : Option(Bool)))",
+    "t!Bool/Int",
+    "",
+    "fn",
+  ),
+  ("07", "let f : ? = 2 in f(1)", "t=Int", "f", "2(1)"),
+  ("08", "fun () -> let f : ? = 2 in f(1)", "t!Int/Int->?", "", "fn"),
+  ("09", "let x : ? = 2 in x + 1", "t=Int", "", "3"),
+  ("10", "let x : Int = 2 in x + 1", "-", "", "3"),
+  (
+    "11",
+    "let x : ? = ? in (x + 1, x ++ \"a\")",
+    "e=? t=?",
+    "",
+    "(?+1,?++\"a\")",
+  ),
+  (
+    "12",
+    "fun () -> let x = ? in (x + 1, x ++ \"a\")",
+    "e!Int/String",
+    "",
+    "fn",
+  ),
+  (
+    "13",
+    "fun (x : ?) -> (x + 1, x ++ \"a\", if x then 1 else 0, x + 2)",
+    "t!Bool/Int/String",
+    "",
+    "fn",
+  ),
+  (
+    "14",
+    "fun (x : ?) -> (if x then 1 else 0, x ++ \"a\", x + 2, x + 1)",
+    "t!Bool/Int/String",
+    "",
+    "fn",
+  ),
+  ("15", "fun (f : ?) -> f(1)", "t=Int->?", "", "fn"),
+  ("16", "fun (f : ?) -> f(1) + 2", "t=Int->Int", "", "fn"),
+  (
+    "17",
+    "fun (f : ?) -> (f(1) + 2, f(true) + 3)",
+    "t!Bool->Int/Int->Int",
+    "",
+    "fn",
+  ),
+  ("18", "let id : a -> a = fun x -> x in id(1)", "a=Int", "", "1"),
+  ("19", "let id : a -> a = fun x -> x in id@<?>(1)", "t=Int", "", "1"),
+  ("20", "let id : a -> a = fun x -> x in id@<Int>(1)", "-", "", "1"),
+  (
+    "21",
+    "let id : a -> a = fun x -> x in id(?) + 1",
+    "a=Int e=Int",
+    "",
+    "?+1",
+  ),
+  ("22", "let id : a -> a = fun x -> x in id(?)", "a=? e=?", "", "?"),
+  (
+    "23",
+    "let pair : (a,a) -> a = fun (x,_) -> x in pair(1,true)",
+    "a!Bool/Int",
+    "",
+    "1",
+  ),
+  (
+    "24",
+    "let pair : (a,a) -> a = fun (x,_) -> x in pair@<?>(1,true)",
+    "t!Bool/Int",
+    "",
+    "1",
+  ),
+  (
+    "25",
+    "let pick : (a,a,a) -> a = fun (x,_,_) -> x in pick(1,true,\"s\")",
+    "a!Bool/Int/String",
+    "",
+    "1",
+  ),
+  (
+    "26",
+    "let pick : (a,a,a) -> a = fun (x,_,_) -> x in pick(\"s\",1,true)",
+    "a!Bool/Int/String",
+    "",
+    "\"s\"",
+  ),
+  ("27", "Some(3)", "a=Int", "", "Some(3)"),
+  ("28", "Some@<?>(3)", "t=Int", "", "Some(3)"),
+  ("29", "[None,Some(3)]", "a=Int a=Int", "", "[None,Some(3)]"),
+  ("30", "case None | Some(x) => x + 1 | None => 0 end", "a=Int", "", "0"),
+  (
+    "31",
+    "case None@<?> | Some(x) => x + 1 | None => 0 end",
+    "t=Int",
+    "",
+    "0",
+  ),
+  ("32", "[L(1),R(true)]", "a=Int a=Int b=Bool b=Bool", "", "[L(1),R(true)]"),
+  ("33", "[None,None]", "a=? a=?", "", "[None,None]"),
+  (
+    "34",
+    "let len : [a] -> Int = fun xs -> length(xs) in len([None,None])",
+    "a=? a=? a=Option(?)",
+    "",
+    "2",
+  ),
+  ("35", "[]", "l=?", "", "[]"),
+  ("36", "1 :: []", "l=Int", "", "[1]"),
+  ("37", "let xs : [?] = [true] in xs", "t=Bool", "", "[true]"),
+  (
+    "38",
+    "let id : a -> a = fun x -> x in id([]) : [Int]",
+    "a=[Int] l=Int",
+    "",
+    "[]",
+  ),
+  ("39", "[1,true]", "-", "[1,true]", "[1,true]"),
+  ("40", "fun (w : Int) -> let border = ? in w - border", "e=Int", "", "fn"),
+  ("41", "let border = ? in 10 - border", "e=?", "", "10-?"),
+  ("42", "fun () -> let x = ? in fun (y : Int) -> y + x", "e=Int", "", "fn"),
+  ("43", "fun () -> let g = fun () -> ? in g() + 1", "e=?", "", "fn"),
+  ("44", "let f = fun (x : ?) -> x + 1 in f(2)", "t=Int", "", "3"),
+  (
+    "45",
+    "let f = fun (x : ?) -> x + 1 in if true then 0 else f(true)",
+    "t=Int",
+    "true",
+    "0",
+  ),
+  ("46", "fun (x : ?, y : ?) -> (x == y, y + 1)", "t=Int t=Int", "", "fn"),
+  ("47", "fun (x : ?, y : ?) -> (x :: y, x + 1)", "t=Int t=[Int]", "", "fn"),
+  ("48", "fun (x : ?) -> x :: x", "t!cycle", "", "fn"),
+  (
+    "49",
+    "let twice : (a -> a,a) -> a = fun (f,x) -> f(f(x)) in twice(fun x -> [x],1)",
+    "a!cycle/Int",
+    "",
+    "[[1]]",
+  ),
+  ("50", "let f = fun x -> ? in (f(1),f(true))", "e=? p=?", "", "(?,?)"),
+  (
+    "51",
+    "module M = {let id : a -> a = fun x -> x} in M.id(1)",
+    "a=Int",
+    "",
+    "1",
+  ),
+  ("52", "module M = {let x : ? = 2} in M.x + 1", "t=Int", "", "3"),
+  (
+    "53",
+    "module M = {let x = ?} in (M.x + 1,M.x ++ \"a\")",
+    "e=?",
+    "",
+    "(?+1,?++\"a\")",
+  ),
+  (
+    "54",
+    "module X : {type T; let v : T} = {type T = Int; let v = 1} in let id : a -> a = fun x -> x in id(X.v)",
+    "a=X.T",
+    "",
+    "1",
+  ),
+  (
+    "55",
+    "module X : {type T; let v : T} = {type T = Int; let v = 1} in if true then 0 else X.v + 1",
+    "-",
+    "X.v",
+    "0",
+  ),
+  (
+    "56",
+    "let poke : ((a -> Int) -> Int) -> Int = fun _ -> 1 in poke(fun k -> (let g : b -> Int = fun y -> k(y) in 1))",
+    "a!scope",
+    "",
+    "1",
+  ),
+  (
+    "57",
+    "type Q(u) = Int in let f : Q(a) -> [a] = fun _ -> [] in f(1 : Q(Bool))",
+    "a=Bool l=a",
+    "",
+    "[]",
+  ),
+  (
+    "58",
+    "type Q(u) = Int in let f : Q(a) -> [a] = fun _ -> [] in f(1 : Int)",
+    "a=? l=a",
+    "",
+    "[]",
+  ),
+  (
+    "59",
+    "let p = (a=1,b=2) in let id : a -> a = fun x -> x in id([(10,3),p])",
+    "a=[(a=Int,b=Int)]",
+    "",
+    "[(a=10,b=3),(a=1,b=2)]",
+  ),
+  ("60", "let id = fun x -> x in (id(1),id(true))", "p=?", "", "(1,true)"),
+];
+
+let compact = String.filter(~f=ch => !Char.is_whitespace(ch));
+let show = (~explicit=false, exp) =>
+  Haz3lcore.(
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=
+        ExpToSegment.Settings.of_core(
+          ~inline=true,
+          {
+            ...CoreSettings.on,
+            show_implicit_quantifiers: explicit,
+            evaluation: {
+              ...CoreSettings.on.evaluation,
+              project_tables: false,
+              show_ascriptions: false,
+            },
+          },
+        ),
+      exp,
+    )
+    |> Printer.of_segment(~holes="?")
+    |> compact
+  );
+
+let checked = Statics.mk(CoreSettings.on, Written.ctx);
+
+let spell = (ctx, t) =>
+  Written.text_of(~show_implicit_quantifiers=false, ctx, Solver.runtime(t))
+  |> compact;
+
+let answer = (info, a: Solver.answer) => {
+  let slot =
+    switch (a.place) {
+    | Written => "t"
+    | Parameter => "p"
+    | Expression => "e"
+    | Element => "l"
+    | Argument(i) => i == 0 ? "a" : "b"
+    };
+  let text = spell(Info.ctx_of(info));
+  slot
+  ++ (
+    switch (a.conflict) {
+    | None => "=" ++ text(a.ty)
+    | Some(reason) =>
+      let prefix =
+        switch (reason) {
+        | Cycle => ["cycle"]
+        | Escape => ["scope"]
+        | DiscoveryLimit => ["limit"]
+        | Disagreement => []
+        };
+      "!" ++ String.concat(prefix @ List.map(a.choices, ~f=text), ~sep="/");
+    }
+  );
+};
+
+let answers = (map: Statics.Map.t) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    Id.equal(Info.id_of(info), id)
+      ? List.map(Inference.answers(map, id), ~f=answer(info)) @ acc : acc
+  )
+  |> List.sort(~compare=String.compare)
+  |> (
+    fun
+    | [] => "-"
+    | answers => String.concat(answers, ~sep=" ")
+  );
+
+let ordinary = (map: Statics.Map.t) =>
+  marked(map)
+  |> List.filter_map(~f=info => {
+       let conflict =
+         fun
+         | Mark.InferenceConflict(_) => true
+         /* All other marks come from ordinary checking. */
+         | _ => false;
+       let solutions = Inference.answers(map, Info.id_of(info));
+       let marked = List.count(Info.marks_of(info), ~f=conflict);
+       let failures =
+         List.count(solutions, ~f=(a: Solver.answer) =>
+           Option.is_some(a.conflict)
+         );
+       check(int, "each failed slot is marked at its site", failures, marked);
+       Option.some_if(
+         List.exists(Info.marks_of(info), ~f=Fn.non(conflict)),
+         compact(Haz3lcore.ErrorPrint.term_string_of(info)),
+       );
+     })
+  |> String.concat(~sep=" ");
+
+let run = elab => {
+  let v = Written.result(elab);
+  Exp.is_fun(v) ? "fn" : show(v);
+};
+
+/* The actual arguments that the evaluator receives at a site. */
+let inserted = elab => {
+  let found = ref(Id.Map.empty);
+  let rec args = (e: Exp.t) =>
+    switch (e.term) {
+    | TypAp(fn, arg) when ImplicitQuantification.is_implicit_typap(e) =>
+      args(fn) @ TypDeferral.slots(arg)
+    /* This stops at the original expression. */
+    | _ => []
+    };
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          if (ImplicitQuantification.is_implicit_typap(e)) {
+            found := Id.Map.set(found^, ~key=Exp.rep_id(e), ~data=args(e));
+          };
+          continue(e);
+        },
+      elab,
+    ),
+  );
+  found^;
+};
+let check_origins = (map, elab) => {
+  let args = inserted(elab);
+  Id.Map.iteri(map, ~f=(~key as id, ~data as info) =>
+    if (Id.equal(Info.id_of(info), id)) {
+      let inferred = Inference.answers(map, id);
+      List.iter(
+        inferred,
+        ~f=(a: Solver.answer) => {
+          let conflict =
+            List.exists(
+              Info.marks_of(info),
+              ~f=
+                fun
+                | Mark.InferenceConflict(place, _) =>
+                  Solver.equal_place(place, a.place)
+                /* This law is specific to the originating mark. */
+                | _ => false,
+            );
+          check(
+            bool,
+            "the answer and the mark agree",
+            Option.is_some(a.conflict),
+            conflict,
+          );
+          let ty = Solver.runtime(a.ty);
+          let ctx = Info.ctx_of(info);
+          if (conflict) {
+            check(
+              bool,
+              "conflicts stay unknown",
+              true,
+              Typ.is_unknown(ctx, ty),
+            );
+          };
+          switch (a.place) {
+          | Argument(i) =>
+            let applied = Id.Map.find_exn(args, id);
+            let arg = List.nth_exn(applied, i);
+            check(
+              bool,
+              "elaborated argument",
+              true,
+              Typ.equal_up_to_aliases(
+                Ctx.empty_post_elaboration,
+                StaticsBase.embedded_typ(ctx, ty),
+                arg,
+              ),
+            );
+          | Written
+          | Parameter
+          | Expression
+          | Element => ()
+          };
+        },
+      );
+    }
+  );
+};
+
+let row = ((number, src, want, errors, result)) =>
+  test_case(
+    number ++ " " ++ src,
+    `Quick,
+    () => {
+      let (map, elab) = checked(AtOnce.exp(src));
+      check_origins(map, elab);
+      let expected = want ++ " | " ++ errors ++ " | " ++ result;
+      let got =
+        answers(map) ++ " | " ++ ordinary(map) ++ " | " ++ run(elab);
+      Option.iter(Stdlib.Sys.getenv_opt("VERDICTS"), ~f=file =>
+        Out_channel.with_file(~append=true, file, ~f=ch =>
+          Printf.fprintf(
+            ch,
+            "%s\t%s\t%s\t%s\t%s\n",
+            number,
+            expected,
+            got,
+            show(~explicit=true, elab),
+            String.concat(messages(map), ~sep=" "),
+          )
+        )
+      );
+      check(string, src, expected, got);
+    },
+  );
+
+/* Written.gen_typ and gen_exp already vary aliases, tuples, options,
+   lists and the values at a requested type. Add repeated demands for one
+   argument (including an expected result) and permutations of those uses. */
+type demands = {
+  types: list(string),
+  values: list(string),
+};
+let demands = {
+  let gen = rs => {
+    open Written;
+    let draw = () =>
+      gen_typ(~aliases="lib.", ~first_order=true, [], 4, rs) |> expand;
+    let first = draw();
+    let ts = List.init(3, ~f=i => i == 0 || Gen.bool(rs) ? first : draw());
+    let value = t => {
+      let e = gen_exp(~ill=false, ref(0), empty_env, 1, t, rs);
+      "(" ++ e.implicit ++ " : " ++ print(t) ++ ")";
+    };
+    {
+      types: List.map(ts, ~f=print),
+      values: List.map(ts, ~f=value),
+    };
+  };
+  QCheck.make(gen, ~print=d => String.concat(d.values, ~sep=", "));
+};
+
+let holes = QuickAndSlow.aim("inference holes");
+let conflicts = QuickAndSlow.aim("conflicting holes");
+let observe = src => {
+  let exp = AtOnce.exp(Written.alias_module ++ " in " ++ src);
+  let (map, elab) = checked(exp);
+  let top = Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(exp), map));
+  (map, elab, top);
+};
+let pick = (arg, d) =>
+  "let pick : (a,a,a) -> a = fun (x,_,_) -> x in pick"
+  ++ arg
+  ++ "("
+  ++ String.concat(d.values, ~sep=", ")
+  ++ ")";
+
+let at_use = (map: Statics.Map.t) =>
+  Id.Map.to_alist(map)
+  |> List.concat_map(~f=((site, info)) =>
+       Id.equal(site, Info.id_of(info)) ? Inference.answers(map, site) : []
+     )
+  |> List.filter(~f=(a: Solver.answer) =>
+       switch (a.place) {
+       | Written => true
+       | Argument(_) =>
+         switch (Id.Map.find(map, a.site)) {
+         | Some(InfoExp({ user_term: { term: Var("pick"), _ }, _ })) =>
+           true
+         /* Other calls generated as part of a value have their own arguments. */
+         | _ => false
+         }
+       | Element
+       | Parameter
+       | Expression => false
+       }
+     );
+
+let same_observations = ((m, x, a: Info.exp), (n, y, b: Info.exp)) =>
+  Typ.equal_up_to_aliases(a.typ_ctx, a.syn_ty, b.syn_ty)
+  && Typ.equal_up_to_aliases(a.typ_ctx, a.elab_syn_ty, b.elab_syn_ty)
+  && String.equal(ordinary(m), ordinary(n))
+  && String.equal(show(~explicit=true, x), show(~explicit=true, y))
+  && Written.same_result(Written.result(x), Written.result(y));
+
+/* Writing out the unique inferred argument preserves what is checked and run. */
+let acceptance = d => {
+  let v = List.hd_exn(d.values);
+  let same = {
+    ...d,
+    values: [v, v, v],
+  };
+  let (map, _, _) as before = observe(pick("", same));
+  switch (at_use(map)) {
+  | [a] when Option.is_none(a.conflict) && !Typ.is_open(a.ty) =>
+    let ty = spell(Written.ctx, a.ty);
+    same_observations(before, observe(pick("@<" ++ ty ++ ">", same)));
+  | _ => QCheck.Test.fail_reportf("no unique answer: %s", answers(map))
+  };
+};
+
+/* Omission and a written hole have the same answer, marks, elaboration and result. */
+let omission = d => {
+  let (m, _, _) as left = observe(pick("", d));
+  let (n, _, _) as right = observe(pick("@<?>", d));
+  switch (at_use(m), at_use(n)) {
+  | ([a], [b]) =>
+    QuickAndSlow.reach(holes);
+    if (Option.is_some(a.conflict)) {
+      QuickAndSlow.reach(conflicts);
+    };
+    Poly.equal(a.conflict, b.conflict)
+    && Typ.equal_up_to_aliases(Written.ctx, a.ty, b.ty)
+    && List.equal(
+         Typ.equal_up_to_aliases(Written.ctx),
+         a.choices,
+         b.choices,
+       )
+    && same_observations(left, right);
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "missing argument: %s vs %s",
+      answers(m),
+      answers(n),
+    )
+  };
+};
+
+let uses = (name, types) =>
+  "("
+  ++ String.concat(
+       List.map(types, ~f=t => "(" ++ name ++ " : " ++ t ++ ")"),
+       ~sep=", ",
+     )
+  ++ ")";
+
+/* Reordering demands preserves the answer and the menu order. */
+let permutation = d => {
+  let inspect = ts => {
+    let (m, _, _) = observe("fun (x : ?) -> " ++ uses("x", ts));
+    answers(m);
+  };
+  let a = inspect(d.types);
+  !String.equal(a, "-") && String.equal(a, inspect(List.rev(d.types)));
+};
+
+/* The type, elaboration and marks of a function are independent of its clients. */
+let callers = d => {
+  let source = "let f = fun (x : ?) -> " ++ uses("x", d.types) ++ " in ";
+  let definition = body => {
+    let (m, _, _) = observe(source ++ body);
+    let binding =
+      Id.Map.data(m)
+      |> List.find_map(
+           ~f=
+             fun
+             | Info.InfoExp({ user_term: { term: Fun(_), _ }, _ } as i) =>
+               Some(i)
+             /* There is only one function in this generated program. */
+             | _ => None,
+         )
+      |> Option.value_exn;
+    let scope =
+      Test_Exp.ids_of_exp(binding.user_term)
+      |> List.fold(~init=Id.Map.empty, ~f=(acc, id) =>
+           switch (Id.Map.find(m, id)) {
+           | None => acc
+           | Some(info) => Id.Map.set(acc, ~key=id, ~data=info)
+           }
+         );
+    (
+      spell(binding.ctx, binding.elab_syn_ty),
+      show(~explicit=true, binding.elab_term),
+      answers(scope),
+      Written.marks(scope),
+    );
+  };
+  Poly.equal(definition("()"), definition("f(1)"));
+};
+
+/* Replacing a polymorphic definition by an expression hole adds no error. */
+let replacement = d => {
+  let source = def =>
+    "fun () -> let n = "
+    ++ def
+    ++ " in "
+    ++ uses("n", List.map(d.types, ~f=t => "Option(" ++ t ++ ")"));
+  let errors = def => {
+    let (m, _, _) = observe(source(def));
+    messages(m);
+  };
+  List.is_empty(errors("None")) && List.is_empty(errors("?"));
+};
+
+let law = (~aims=[], name, holds) =>
+  QuickAndSlow.law(~quick=4, ~count=100, ~aims, name, demands, holds);
+let replacements = QuickAndSlow.aim("definitions replaced");
+let definitions =
+  QCheck.make(
+    Programs.gen_typed({
+      ...Programs.running,
+      unknowns: false,
+      size: 2,
+    }),
+    ~print=(p: Programs.typed) =>
+    p.types ++ p.value ++ " : " ++ p.typ
+  );
+
+/* Replacing a well-typed let definition adds no error. The generated
+   types have inhabitants, excluding the bare variable exception. */
+let replace_definition = (p: Programs.typed) => {
+  let check = def => {
+    let src =
+      p.types
+      ++ "fun () -> let candidate = "
+      ++ def
+      ++ " in ((candidate : "
+      ++ p.typ
+      ++ "), (candidate : "
+      ++ p.typ
+      ++ "))";
+    let (m, _) = checked(Programs.parse(src));
+    switch (messages(m)) {
+    | [] => true
+    | errors =>
+      QCheck.Test.fail_reportf(
+        "%s\n%s",
+        src,
+        String.concat(errors, ~sep="\n"),
+      )
+    };
+  };
+  let original = check("(" ++ p.value ++ " : " ++ p.typ ++ ")");
+  QuickAndSlow.reach(replacements);
+  original && check("?");
+};
+
+let extra = [
+  ("dynamic", "fun (x : Any) -> (x + 1, x ++ \"s\")", "-", "", "fn"),
+  (
+    "dynamic evidence",
+    "fun (x : Any) -> let y : ? = x in y",
+    "t=Any",
+    "",
+    "fn",
+  ),
+  (
+    "second instance",
+    "let id : a -> a = fun x -> x in id(id)(1)",
+    "a=Int a=a->a",
+    "",
+    "1",
+  ),
+  ("wrapper", "let id : a -> a = fun x -> x in (id)(1)", "a=Int", "", "1"),
+  (
+    "bare variable",
+    "fun () -> let n = ? in ((n : Int), (n : Bool))",
+    "e!Bool/Int",
+    "",
+    "fn",
+  ),
+  (
+    "fresh uses",
+    "fun () -> let f = ? in (f(1) + 1, if f(true) then 1 else 0)",
+    "e=?->?",
+    "",
+    "fn",
+  ),
+  (
+    "tuple uses",
+    "fun () -> let x = ? in ((x : (Int,Bool)),(x : (Bool,Int)))",
+    "e=(?,?)",
+    "",
+    "fn",
+  ),
+  ("implicit parameter", "fun x -> x + 1", "p=Int", "", "fn"),
+  (
+    "implicit conflict",
+    "fun x -> (x + 1,x ++ \"!\")",
+    "p!Int/String",
+    "",
+    "fn",
+  ),
+  (
+    "captured",
+    "fun x -> let f = fun y -> (x,y) in (f(1),x+1)",
+    "p=? p=Int",
+    "",
+    "fn",
+  ),
+  (
+    "result conflict",
+    "let id : a -> a = fun x -> x in if true then \"s\" else id(1) ++ \"s\"",
+    "a!Int/String",
+    "",
+    "\"s\"",
+  ),
+  ("outer", "fun x -> let f = fun () -> x + 1 in f()", "p=Int", "", "fn"),
+];
+
+/* Calls through callbacks, labels, modules and partial applications
+   from the examples and through_unknown tables in #3804. */
+let id = "let id : a -> a = fun x -> x in ";
+let ap = "let ap : (a -> b, a) -> b = fun (f, x) -> f(x) in ";
+let mk = "let mk : a -> [b] = fun _ -> [] in ";
+
+/* What a program without errors is. */
+let examples = [
+  ("(a=1,b=2) :: [(10,3)]", "[(a=1,b=2),(a=10,b=3)]"),
+  (
+    "type First(a) = + Shared(a) + One in type Second(a) = + Shared(a) + Two in let x : First(Int) = Shared(1) in x",
+    "Shared(1)",
+  ),
+  ("length([None, None])", "2"),
+  ("None == None", "true"),
+  ("(None,None) == (Some(1),None)", "false"),
+  ("let f = fun x -> x == None in (f(None), f(Some(1)))", "(true,false)"),
+  (
+    "let f = fun o -> case o | None => true | _ => false end in f(None)",
+    "true",
+  ),
+  ("let f = fun x -> if true then x else None in f(Some(1))", "Some(1)"),
+  ("let f = fun g -> if false then None else g(1) in f(Some)", "Some(1)"),
+  ("let f = fun xs -> case xs | [None] => 1 | _ => 0 end in f([None])", "1"),
+  (
+    "let f = fun p -> case p | (None, n) => n | _ => 100 end in f((None, 1))",
+    "1",
+  ),
+  (
+    "module M = { type T(a) = + Pack(a) + E; let e = E; let mk = fun x -> Pack(x) } in [M.e, M.mk(true)]",
+    "type T(a) = + Pack(a) + E in [E@<?>, Pack@<?>(true)]",
+  ),
+  (
+    "let e = (type T(a) = + Pack(a) + E in E) in let mk = (type T(a) = + Pack(a) + E in fun x -> Pack(x)) in [mk(1),e]",
+    "type T(a) = + Pack(a) + E in [Pack@<?>(1), E@<?>]",
+  ),
+  ("let n = None in case n | None => 0 | Some(x) => x end", "0"),
+  (
+    "let r = (name=\"a\", age=None) in case r.age | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  (
+    "let f = fun (x : Int) -> None in case f(3) | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  ("case (None, Some(1)) | (None, Some(y)) => y | _ => 0 end", "1"),
+  (
+    "type Result(e,a) = + Error(e) + Ok(a) in let fail = fun m -> Error(m) in if false then Ok(1) else fail(\"neg\")",
+    "Error(\"neg\")",
+  ),
+  ("let n = (None) in n@<Int>", "None@<Int>"),
+  ("let f : ? = Some in f@<Int>(3)", "Some@<Int>(3)"),
+  (id ++ "id(1)", "1"),
+  (id ++ "1 |> id", "1"),
+  (id ++ "(id)(1)", "1"),
+  (id ++ "id(id)(1)", "1"),
+  (id ++ "id(id(id(1)))", "1"),
+  (id ++ "id(?)", "?"),
+  (id ++ "id([])", "[]"),
+  (mk ++ "mk(1)", "[]"),
+  (mk ++ "let l = mk(1) in l :: [[2]]", "[[],[2]]"),
+  (id ++ "map([1], id)", "[1]"),
+  (
+    "let prefix : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else (case xs | [] => [] | x :: ys => x :: prefix(ys,n - 1) end) in let first3 = prefix(_,3) in first3([1,2,3,4])",
+    "[1,2,3]",
+  ),
+  ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
+  /* also where another use is found to make it, and the type is not a part. */
+  (
+    id
+    ++ "type C(x, y) = x in let one : C(Int, a) -> Int = fun _ -> 1 in one(id(?))",
+    "1",
+  ),
+  (id ++ "id(fun x -> x + 1)(1)", "2"),
+  (id ++ "id(fun (x, y) -> [x, y])(1, 2)", "[1, 2]"),
+  (id ++ "let h : (Int -> Int) -> Int = fun f -> f(1) in h(id)", "1"),
+  ("(typfun a -> fun (x : a) -> x)(1)", "1"),
+  (
+    "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in k(1)(true)",
+    "1",
+  ),
+  ("let fst : (a, b) -> a = fun (x, y) -> x in fst(_, 2)(true)", "true"),
+  ("module M = { let id : a -> a = fun x -> x } in M.id(1)", "1"),
+  /* A value that is lifted into a tuple of one label. */
+  (id ++ "let (l=x) : (l=Int) = id(1) in x", "1"),
+  (id ++ "let (l=f) : (l=(Int -> Int)) = id in f(1)", "1"),
+  /* What a function takes says what its parameter is, */
+  (ap ++ "ap(fun x -> x + 1, 3)", "4"),
+  (ap ++ "ap(fun r -> r.l, (l=1, m=true))", "1"),
+  (ap ++ "let g : Int -> Int = fun x -> x in ap(fun f -> f(1), g)", "1"),
+  /* what is expected fills in what is not given, */
+  (mk ++ "let l : [Int] = mk(true) in l", "[]"),
+  (mk ++ "mk(true) :: [[2]]", "[[], [2]]"),
+  /* and so does what stands beside. */
+  (mk ++ "if true then mk(1) else [1]", "[]"),
+  (mk ++ "[mk(1), [1]]", "[[], [1]]"),
+  (mk ++ "case mk(1) | [] => 0 | x :: _ => x end", "0"),
+  (mk ++ "mk(1) == [1]", "false"),
+  /* What is found in a module's scope is read outside of it. */
+  (
+    id
+    ++ ap
+    ++ "ap(fun x -> (module M : { type T = Int; let b : T } = { type T = Int; let b = 1 } in id(M.b)), true)",
+    "1",
+  ),
+  /* A definition's uses are solved in it, */
+  (id ++ "let a = (let b = id(1) in id(b)) in id(a + 1)", "2"),
+  (id ++ "let f = fun (x : Int) -> id(x) in f(3)", "3"),
+  /* also where the function calls itself, also at another type. */
+  (
+    "let len : [a] -> Int = fun l -> case l | [] => 0 | _ :: xs => 1 + len(xs) end in len([1, 2])",
+    "2",
+  ),
+  (
+    "let nest : (Int, a) -> Int = fun (n, x) -> if n < 1 then 0 else 1 + nest(n - 1, [x]) in nest(3, true)",
+    "3",
+  ),
+  (
+    id
+    ++ "let sum = fun n -> if n < 1 then id(0) else id(n) + sum(id(n) - 1) in sum(3)",
+    "6",
+  ),
+];
+let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a, b>(ys, f) end in ";
+let len = "let len : [a] -> Int = fun xs -> 7 in ";
+let through_unknown = {
+  let append = "let app : ([a],[a]) -> [a] = fun (xs,ys) -> xs @ ys in ";
+  let rev = "let rev : [a] -> [a] = fun xs -> reverse(xs) in ";
+  [
+    (
+      len ++ map_def ++ "let run = fun xss -> map(xss,len) in run([[1]])",
+      "[7]",
+    ),
+    (
+      "type Either(a,b) = + Left(a) + Right(b) in let left : a -> Either(a,b) = fun x -> Left(x) in "
+      ++ map_def
+      ++ "map([1],left)",
+      "[Left(1)]",
+    ),
+    (len ++ "let apply = fun f -> f([1,2]) in apply(len)", "7"),
+    (len ++ "let apply = fun f -> f([1,2]) in len |> apply", "7"),
+    (
+      "let hd : [a] -> a = fun xs -> case xs | x :: _ => x | [] => ? end in let apply = fun (f,xs) -> f(xs) in apply(hd,[1,2])",
+      "1",
+    ),
+    (
+      len
+      ++ rev
+      ++ "let compose = fun (f,g) -> fun x -> f(g(x)) in compose(len,rev)([1,2])",
+      "7",
+    ),
+    (
+      "let tl : [a] -> [a] = fun xs -> case xs | _ :: ys => ys | [] => [] end in let twice = fun f -> fun x -> f(f(x)) in twice(tl)([1,2,3])",
+      "[3]",
+    ),
+    (
+      append ++ "let flip = fun f -> fun (x,y) -> f(y,x) in flip(app)([1],[2])",
+      "[2,1]",
+    ),
+    (
+      len
+      ++ "let mymap = fun (f,xs) -> case xs | [] => [] | x :: ys => f(x) :: mymap(f,ys) end in mymap(len,[[1],[2]])",
+      "[7,7]",
+    ),
+    (
+      append
+      ++ "let myfold = fun (f,z,xs) -> case xs | [] => z | x :: ys => myfold(f,f(z,x),ys) end in myfold(app,[],[[1],[2]])",
+      "[1,2]",
+    ),
+    (
+      "let empty : [a] -> Bool = fun xs -> case xs | [] => true | _ => false end in let count = fun (xs,p) -> length(filter(xs,p)) in count([[],[1],[]],empty)",
+      "2",
+    ),
+    (rev ++ "let f : ? = rev in f([1,2])", "[2,1]"),
+    (len ++ "type T = + H(?) in case H(len) | H(f) => f([1]) end", "7"),
+    (len ++ "case Some(len) | Some(f) => f([1]) | None => 0 end", "7"),
+    (
+      len ++ "let fs : [?] = [len] in case fs | f :: _ => f([1]) | [] => 0 end",
+      "7",
+    ),
+    (len ++ "let (f,xs) : (?,?) = (len,[1]) in f(xs)", "7"),
+    (len ++ "module M = { let run = fun f -> f([1]) } in M.run(len)", "7"),
+    (id ++ "let f : ? = id in f@<Int>(3)", "3"),
+    (
+      "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in let f : ? = k in f(1)(true)",
+      "1",
+    ),
+  ];
+};
+
+let example = ((src, value)) =>
+  test_case(
+    "applied " ++ src,
+    `Quick,
+    () => {
+      let (map, elab) = checked(AtOnce.exp(src));
+      check(list(string), src, [], messages(map));
+      check(
+        Test_Evaluator_Prelude.testable_exp(
+          ~ignore_constructor_types=true,
+          (),
+        ),
+        src,
+        Written.result(snd(checked(AtOnce.exp(value)))),
+        Written.result(elab),
+      );
+    },
+  );
+
+/* The generator from #3653. A parameter occurs in one entry of
+   two tuples with matching labels, sometimes under another tuple. */
+let joined = rs => {
+  module Gen = QCheck.Gen;
+  let labels =
+    Gen.shuffle_list(["a", "b", "c", "d"], rs)
+    |> List.take(_, 1 + Gen.int_bound(3, rs));
+  let fields =
+    List.map(labels, ~f=l =>
+      List.length(labels) == 1 || Gen.bool(rs) ? l ++ "=" : ""
+    );
+  let i = Gen.int_bound(List.length(fields) - 1, rs);
+  let tuple = value =>
+    "("
+    ++ String.concat(
+         List.mapi(fields, ~f=(j, l) => l ++ (i == j ? value : "0")),
+         ~sep=", ",
+       )
+    ++ ")";
+  let (a, b) =
+    Gen.bool(rs)
+      ? (tuple("x"), tuple("true")) : (tuple("true"), tuple("x"));
+  let (a, b) =
+    Gen.bool(rs) ? ("(" ++ a ++ ",1)", "(" ++ b ++ ",2)") : (a, b);
+  let body =
+    Gen.oneof_list(
+      [
+        "[" ++ a ++ ", " ++ b ++ "]",
+        "if true then " ++ a ++ " else " ++ b,
+        "case false | true => " ++ a ++ " | false => " ++ b ++ " end",
+      ],
+      rs,
+    );
+  "let f = fun x -> " ++ body ++ " in f(1)";
+};
+/* The paired Boolean constrains the parameter before its caller runs. */
+let joined_entries = src => {
+  let (m, _) = checked(AtOnce.exp(src));
+  String.equal(answers(m), "p=Bool") && String.equal(ordinary(m), "1");
+};
+
+let joined_examples = [
+  "let f = fun x -> [(x,3),(true,4)] in f(1)",
+  "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+  "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+];
+let tests = (
+  "Inference",
+  List.map(rows, ~f=row)
+  @ law("acceptance", acceptance)
+  @ law(~aims=[holes, conflicts], "omission", omission)
+  @ law("permutation", permutation)
+  @ law("callers", callers)
+  @ law("replacement", replacement)
+  @ List.map(extra, ~f=row)
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      ~aims=[replacements],
+      "replacement at named types",
+      definitions,
+      replace_definition,
+    )
+  @ List.map(examples @ through_unknown, ~f=example)
+  @ List.map(joined_examples, ~f=src =>
+      test_case(src, `Quick, () =>
+        check(bool, src, true, joined_entries(src))
+      )
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "equal tuple labels join entries",
+      QCheck.make(joined, ~print=Fn.id),
+      joined_entries,
+    ),
+);

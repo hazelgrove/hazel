@@ -316,7 +316,7 @@ module LetPatternLabels = {
       "Also for to_lvs, wherever the tuple is written",
       "let v : ? = 2 in to_lvs(let x = 1 in (a=x, v))",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     /* With a tuple for a binder, the body's label had no error. */
@@ -343,7 +343,7 @@ module LetPatternLabels = {
       "Also with a `_` alone",
       "to_lvs(_=_)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     no_marks("But without one the argument is the tuple", "to_lvs(_)"),
@@ -351,7 +351,7 @@ module LetPatternLabels = {
       "And in its partial application",
       "to_lvs(_=?, a=_)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     /* 2782/F136: it was also said to be of the wrong size */
@@ -368,7 +368,7 @@ module LetPatternLabels = {
     ),
     marks(
       "A rule after one that ascribes a label is still marked, as on dev",
-      "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
+      "let v : Any = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
       ["Match is not exhaustive", "Redundant"],
     ),
     /* 2782/F127: true was put at a, and 1 at the Bool */
@@ -414,14 +414,14 @@ module LetPatternLabels = {
       "An argument left to to_lvs has to have a label",
       "to_lvs(_, _)(1, 2)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     marks(
       "So has one that is there",
       "to_lvs(a=_, 0)(1)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     /* 2782/F126: nor did these, as x may be anything */
@@ -429,21 +429,21 @@ module LetPatternLabels = {
       "An entry written without a label has none, whatever its value is",
       "let x : ? = 1 in to_lvs(x, b=2)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     marks(
       "Also in a tuple in parentheses, and if its value is a tuple that has one",
       "let x : ? = (a=1) in to_lvs(((x, b=2)))",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     marks(
       "Also beside an argument left",
       "let x : ? = 1 in to_lvs(x, b=_)(2)",
       [
-        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=Any)]",
       ],
     ),
     no_marks(
@@ -456,7 +456,7 @@ module LetPatternLabels = {
     marks(
       "The table left to group_by_label has to be a list",
       "group_by_label(_, `k`)(1)",
-      ["Expecting type [?] but got inconsistent type Int"],
+      ["Expecting type [Any] but got inconsistent type Int"],
     ),
     no_marks(
       "And may be any list",
@@ -784,7 +784,7 @@ module OpenEntries = {
     /* 2782/F74 */
     typed(
       "An extension that may replace a field has no known type",
-      "let x : (?, Int) = (a=1, 2) in (a=true) ... x",
+      "let x : (Any, Int) = (a=1, 2) in (a=true) ... x",
       unknown(Internal),
     ),
     typed(
@@ -794,7 +794,7 @@ module OpenEntries = {
     ),
     typed(
       "An unknown entry collides with no unlabeled one",
-      "let x : (?, Int) = (a=1, 2) in (true, 3) ... x",
+      "let x : (Any, Int) = (a=1, 2) in (true, 3) ... x",
       prod([bool(), int(), unknown(Internal), int()]),
     ),
     typed(
@@ -810,7 +810,7 @@ module OpenEntries = {
     ),
     typed(
       "A field may be behind an unknown entry",
-      "let x : (?, Int) = (a=1, 2) in x.a",
+      "let x : (Any, Int) = (a=1, 2) in x.a",
       unknown(Internal),
     ),
     typed(
@@ -1436,9 +1436,9 @@ let tests = (
       Some(unknown(Internal)),
     ),
     fully_consistent_typecheck(
-      "Singleton labeled argument let with unknown type",
+      "Singleton labeled binding fills its field type",
       {|let x : (a=?) = (a=1) in x|},
-      Some(prod_entries([labeled("a", unknown(Hole(EmptyHole)))])),
+      Some(prod_entries([labeled("a", int())])),
     ),
     fully_consistent_typecheck(
       "nested different singleton labeled arguments",
@@ -1479,14 +1479,14 @@ let tests = (
       Some(prod_entries([labeled("a", int())])),
     ),
     fully_consistent_typecheck(
-      "Singleton labeled argument function application with unknown type",
+      "Singleton labeled argument supplies a missing parameter type",
       {|(fun a=x->x)(a=1)|},
-      Some(unknown(Internal)),
+      Some(int()),
     ),
     fully_consistent_typecheck(
       "Singleton labeled argument function application with no labeled param",
       {|(fun a=x->x)(1)|},
-      Some(unknown(Internal)),
+      Some(int()),
     ),
     fully_consistent_typecheck(
       "Wide tuple lifted into a singleton label",
@@ -1805,14 +1805,14 @@ let tests = (
       )
     }),
     fully_consistent_typecheck(
-      "Projection of unknown",
+      "Projection of a solved hole",
       {|((a=1) : ?) .a|},
-      Some(unknown(Internal)),
+      Some(int()),
     ),
     fully_consistent_typecheck(
-      "Projection of list of unknown",
+      "Projection of a list with a solved hole",
       {|([(a=1) : ?]).a|},
-      Some(list(unknown(Internal))),
+      Some(list(int())),
     ),
     test_case(
       "Nested tuple with duplicate labels",

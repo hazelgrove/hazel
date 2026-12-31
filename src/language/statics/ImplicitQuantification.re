@@ -22,101 +22,13 @@ let is_implicit_tpat = (tp: TPat.t): bool =>
     has_implicit_id(b.annotation.ids)
   );
 
-/* An inserted instantiation of a polymorphic constructor keeps the source
-   constructor's id on the `TypAp`, so that probes observe the specialized
-   value, and has an implicit id on the `Constructor` inside it. */
-let is_implicit_typap = (e: Exp.t): bool =>
+/* The arguments carry an implicit id. The outer application has the
+   user's id, so a probe observes the specialized value. */
+let is_implicit_typap = (e: Exp.t) =>
   switch (e.term) {
-  | TypAp(fn, _) =>
-    switch (fn.term) {
-    | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Parens(_)
-    | Projector(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | Module(_)
-  | ModuleExp(_) => false
+  | TypAp(_, args) => has_implicit_id(Typ.ids(args))
+  /* No other form is a type application. */
+  | _ => false
   };
 
 /* The annotations of a pattern, left to right. */
