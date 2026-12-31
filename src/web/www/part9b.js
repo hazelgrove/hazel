@@ -9,13 +9,29 @@ globalThis.hazelInstallSurface = (ticket, respond) => {
   if (receive) queueMicrotask(() => receive(respond));
 };
 
+// Convert the adapter's data to the JIT representation of records,
+// variants and lists. No host objects cross the boundary.
+function encode(value) {
+  if (!value || typeof value !== "object") return value;
+  if (Object.hasOwn(value, "c")) return {c:value.c, v:encode(value.v)};
+  if (Object.hasOwn(value, "h") && Object.hasOwn(value, "t")) {
+    return {h:encode(value.h), t:encode(value.t)};
+  }
+  const keys = Object.keys(value);
+  const tuple = keys.map(k => encode(value[k]));
+  keys.forEach((key,i) => { tuple[key] = tuple[i]; });
+  Object.defineProperty(tuple, "$l", {value:keys});
+  return tuple;
+}
+
 // The module and its Three.js dependencies load only for a mounted tree.
 class HazelTree extends HTMLElement {
-  static observedAttributes = ["data-rpm", "data-home", "data-scene", "data-fullscreen", "data-focus", "data-up", "data-down", "data-trace"];
+  static observedAttributes = ["data-rpm", "data-home", "data-fullscreen", "data-focus", "data-up", "data-down", "data-trace"];
   #scene;
   #generation = 0;
   #ticket;
   #mount;
+  #observer;
   #install = () => {
     if (!this.isConnected || !this.#mount) return;
     const field = this.#panel.querySelector(".tree-install");
@@ -24,14 +40,7 @@ class HazelTree extends HTMLElement {
     const ticket = this.#ticket = crypto.randomUUID();
     waiting.set(ticket, respond => {
       if (ticket !== this.#ticket || !this.isConnected) return;
-      const request = (c, v) => {
-        if (v && Object.getPrototypeOf(v) === Object.prototype) {
-          const tuple = Object.assign(Object.values(v), v);
-          Object.defineProperty(tuple, "$l", {value:Object.keys(v)});
-          v = tuple;
-        }
-        return respond({c, v}).v;
-      };
+      const request = (c, v) => respond({c, v:encode(v)}).v;
       if (!this.#scene) this.#scene = this.#mount(this.shadowRoot);
       this.#scene.configure(request);
       this.attributeChangedCallback();
@@ -74,6 +83,11 @@ class HazelTree extends HTMLElement {
       const { mount } = await import(/* @vite-ignore */ new URL("tree.js", document.baseURI).href);
       if (generation !== this.#generation) return;
       this.#mount = mount;
+      const use = this.closest("[data-livelit-revision]");
+      if (use) {
+        this.#observer = new MutationObserver(this.#install);
+        this.#observer.observe(use, {attributes:true, attributeFilter:["data-livelit-revision"]});
+      }
       this.#install();
       if (revealTree) {
         revealTree = false;
@@ -92,13 +106,9 @@ class HazelTree extends HTMLElement {
       this.#toggleFullscreen();
       return;
     }
-    if (name === "data-scene" && this.#mount) {
-      queueMicrotask(this.#install);
-      return;
-    }
     if (!this.#scene) return;
     const rpm = Number(this.dataset.rpm);
-    this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.scene, this.dataset.focus, Number(this.dataset.up), Number(this.dataset.down), this.dataset.trace !== "off");
+    this.#scene.update(Number.isFinite(rpm) ? Math.max(0, Math.min(8, rpm)) : 0, this.dataset.home, this.dataset.focus, Number(this.dataset.up), Number(this.dataset.down), this.dataset.trace !== "off");
   }
 
   disconnectedCallback() {
@@ -106,6 +116,7 @@ class HazelTree extends HTMLElement {
     this.#panel = undefined;
     this.#fullscreenClick = false;
     waiting.delete(this.#ticket);
+    this.#observer?.disconnect();
     this.#ticket = this.#mount = undefined;
     ++this.#generation;
     this.#scene?.dispose();

@@ -9,6 +9,7 @@ let count: (~why: string=?, string) => unit;
 
 /* A livelit's definition, compiled: its view member, its other members, the types the way back reads by */
 type view;
+let revision: view => int;
 /* Each definition compiled once, by its term; give_up marks one never to try again */
 let view_of_def: (~env: Environment.t(Exp.t), Exp.t) => result(view, string);
 let give_up: (Exp.t, string) => unit;

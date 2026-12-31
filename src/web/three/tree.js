@@ -40,7 +40,7 @@ export function mount(root) {
   const ask = (name, input) => request(name, input);
   const showDiagram = diagram(root, select, preview, ask);
   const stopNavigation = navigation(root, select, ask);
-  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ...coords);
+  const targetAt = (...coords) => drawing && pick(camera, drawing.meshes, drawing.graph, ask, ...coords);
   onPick(canvas, targetAt, select);
   const ink = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
   const trail = new MeshBasicMaterial({ depthTest: false, depthWrite: false, side: DoubleSide });
@@ -202,9 +202,9 @@ export function mount(root) {
       trail.color.set(palette.path);
       purple.color.set(palette.hover);
       levels = undefined;
+      redraw(request("Build"));
     },
-    update(rpm, reset, source, focus, up, down, trace) {
-      redraw(source);
+    update(rpm, reset, focus, up, down, trace) {
       focusOn(focus, up, down);
       trail.visible = trace;
       if (home !== undefined && reset !== home) controls.reset();

@@ -341,8 +341,11 @@ module M: Projector = {
     };
   /* The compiled view's command on a model, carried back as Hazel and
      walked to its HTML */
+  /* A mounted surface can reinstall its callback when the compiled
+     definition changes, including an undo that reuses a cached definition. */
+  let revisions = Stdlib.Hashtbl.create(8);
   let compiled_view_html =
-      (closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
+      (~use, closed: Exp.t, model: Exp.t): option(result(Exp.t, string)) =>
     switch (HazelJitValue.view_of_def(~env=Builtins.env_init, closed)) {
     | Error(why) =>
       jit_warn("a livelit's view runs on the interpreter: " ++ why);
@@ -365,6 +368,11 @@ module M: Projector = {
       | Ok(js) =>
         switch (HazelJitValue.answer_of(v, js)) {
         | Ok(cmd) =>
+          UserLivelitEval.remember(
+            revisions,
+            use,
+            HazelJitValue.revision(v),
+          );
           HazelJitValue.count("view compiled");
           Some(
             UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
@@ -394,7 +402,7 @@ module M: Projector = {
         when Exp.fast_equal(c, closed) && Exp.fast_equal(m, model) => html
     | Some(_)
     | None =>
-      let html = compiled_view_html(closed, model);
+      let html = compiled_view_html(~use, closed, model);
       UserLivelitEval.remember(compiled_viewed, use, (closed, model, html));
       html;
     };
@@ -822,6 +830,11 @@ module M: Projector = {
               ~attrs=[
                 Attr.class_(cls),
                 Attr.id(Id.cls(info.id)),
+                switch (Stdlib.Hashtbl.find_opt(revisions, info.id)) {
+                | Some(n) =>
+                  Attr.create("data-livelit-revision", Int.to_string(n))
+                | None => Attr.empty
+                },
                 HazelDOM.keep_keys,
               ],
               [node],

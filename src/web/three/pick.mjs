@@ -2,7 +2,7 @@ import { Raycaster, Vector2 } from "three";
 
 // Prefer the front surface. Endpoints have a small screen-space target,
 // leaving a selectable middle even on short branches.
-export function pick(camera, meshes, graph, x, y, width, height) {
+export function pick(camera, meshes, graph, ask, x, y, width, height) {
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(x * 2 / width - 1, 1 - y * 2 / height), camera);
   const [hit] = ray.intersectObjects(meshes, false);
@@ -16,9 +16,9 @@ export function pick(camera, meshes, graph, x, y, width, height) {
     const edge = graph.get(id);
     if (!edge?.points) return id;
     const a = project(edge.up[0].point), b = project(edge.down[0].point);
-    const radius = Math.min(7, a.distanceTo(b) * 0.27);
-    if (cursor.distanceTo(a) <= radius) return edge.up[0].id;
-    if (cursor.distanceTo(b) <= radius) return edge.down[0].id;
+    const part = ask("Pick", {span:a.distanceTo(b), upper:cursor.distanceTo(a), lower:cursor.distanceTo(b)});
+    if (part === 1) return edge.up[0].id;
+    if (part === 2) return edge.down[0].id;
     return id;
   }
   // A root tip can be thinner than one pixel. Allow a near miss on a

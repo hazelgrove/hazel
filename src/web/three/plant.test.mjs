@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layout } from "./diagram.mjs";
 import { draw } from "./plant.mjs";
 
 test("the canopy and bare roots share a ground level", () => {
@@ -48,23 +47,11 @@ test("reattachment preserves both cursor identities and changes adjacency", () =
     assert.equal(graph.get("B32").up[0], graph.get("N42"));
     assert.equal(graph.get("N42").kind, "Leaf");
     assert.equal(graph.get("N51").kind, "Root tip");
-    for (const focus of graph.values()) {
-      const { items, links } = layout(focus, 2, 2);
-      assert.deepEqual([items[0].object, items[0].x, items[0].y], [focus, 0, 0]);
-      for (const [a, b] of links) {
-        assert.notEqual(Boolean(a.object.points), Boolean(b.object.points));
-        assert.ok(a.object[b.y < a.y ? "up" : "down"].includes(b.object));
-        assert.ok(b.size < a.size);
-      }
+    for (const item of graph.values()) {
+      for (const neighbor of item.up) assert.ok(neighbor.down.includes(item));
+      for (const neighbor of item.down) assert.ok(neighbor.up.includes(item));
     }
   }
-});
-
-test("each depth limit counts branches independently", () => {
-  const base = sample(14).graph.get("base");
-  const visible = (up, down) => layout(base, up, down).items.map(i => i.object.id);
-  assert.deepEqual(visible(1, 1), ["base","B1","N1","B48","N51"]);
-  assert.deepEqual(visible(2, 1), ["base","B1","N1","B2","N2","B48","N51"]);
 });
 
 test("batched triangle IDs resolve to the correct graph objects", () => {

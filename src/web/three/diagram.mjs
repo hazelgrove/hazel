@@ -1,33 +1,32 @@
-// Each side of the cursor gets its own horizontal interval. Subdivide it
-// by visible terminal count so siblings never cross, even at the root fan.
-export function layout(focus, up, down) {
-  const items = [{ object: focus, x: 0, y: 0, size: 11 }];
-  const links = [];
-  for (const [side, sign, limit] of [["up", -1, up], ["down", 1, down]]) {
-    const depth = 2 * limit + (focus.points ? 1 : 0);
-    function measure(object, i) {
-      const children = i === depth ? [] : object[side].map(child => measure(child, i + 1));
-      const weight = children.reduce((sum, child) => sum + child.weight, 0) || 1;
-      return { object, children, weight };
-    }
-    function place(tree, parent, i, left, width) {
-      let start = left;
-      for (const child of tree.children) {
-        const span = width * child.weight / tree.weight;
-        const mid = start + span / 2;
-        const x = child.object.points ? parent.x * 0.24 + mid * 0.76 : mid;
-        const y = sign * 158 * (1 - 0.77 ** i) / (1 - 0.77 ** depth);
-        const item = { object: child.object, x, y, span, side: i === 1 ? side : "",
-          size: Math.min(9 * 0.84 ** (i - 1), span * 0.29, Math.abs(y - parent.y) * 0.38) };
-        links.push([parent, item]);
-        items.push(item);
-        place(child, item, i + 1, start, span);
-        start += span;
-      }
-    }
-    place(measure(focus, 0), items[0], 1, -222, 444);
+// Encode the bounded neighborhood as a Hazel Fan. Only the callback
+// decides where to draw each glyph. Never pass live DOM or Three objects.
+function layout(focus, up, down, ask) {
+  const visible = new Map([[focus.id, focus]]);
+  function fan(node, side, depth) {
+    if (!depth) return null;
+    return node[side].reduceRight((t, child) => {
+      visible.set(child.id, child);
+      const children = fan(child, side, depth-1);
+      const v = {id:child.id, edge:!!child.points, children};
+      return {h:{c:"Fan", v}, t};
+    }, null);
   }
-  return { items, links };
+  const depth = n => 2 * n + Number(!!focus.points);
+  const above = fan(focus, "up", depth(up));
+  const below = fan(focus, "down", depth(down));
+  const positions = ask("Arrange", {id:focus.id, above, below, up:depth(up), down:depth(down)});
+  const items = [], links = [], placed = new Map();
+  for (let p = positions; p; p = p.t) {
+    const {id, parent, x, y, size, span} = p.h;
+    const object = visible.get(id);
+    if (!object || placed.has(id) || ![x,y,size,span].every(Number.isFinite)) throw Error("Invalid glyph");
+    const side = parent === focus.id ? (y < 0 ? "up" : "down") : "";
+    const item = {object, x, y, size, span, side};
+    if (parent) links.push([placed.get(parent), item]);
+    placed.set(id, item);
+    items.push(item);
+  }
+  return {items, links};
 }
 
 function svg(tag, props, parent) {
@@ -108,7 +107,7 @@ function motion(canvas, ask) {
       if (!canvas.isConnected) return;
       startTime ??= now;
       const u = animate ? Math.max(0, Math.min(1, (now - startTime) / duration)) : 1;
-      const t = u*u*(3-2*u);
+      const t = ask("Ease", u);
       const mix = (a, b) => a + t * (b - a);
       for (const {item, start, end} of motions) {
         const x = mix(start.x,end.x), y = mix(start.y,end.y);
@@ -159,7 +158,7 @@ export function diagram(root, select, preview, ask) {
   const canvas = panel.querySelector("svg");
   const transition = motion(canvas, ask);
   return (focus, up, down) => {
-    const { items, links } = layout(focus, up, down);
+    const { items, links } = layout(focus, up, down, ask);
     panel.querySelector("b").textContent = focus.kind;
     panel.querySelector("header span").textContent = (focus.id === "base" ? "" : focus.id + "   ·   ") + focus.up.length + " up  ·  " + focus.down.length + " down";
     preview();
@@ -189,7 +188,7 @@ export function diagram(root, select, preview, ask) {
     for (const item of items) {
       const {object, y, size:r, span = 444, side = ""} = item;
       const selected = object === focus;
-      const depth = object.depth > 0 ? "+" + object.depth : String(object.depth);
+      const depth = object.points ? "" : ask("DepthLabel", object.depth);
       const label = object.id + (object.points ? "" : " " + depth);
       const g = svg("g", { role:"button", tabindex:-1, "data-neighbor":side,
         "aria-label":object.kind + " " + label, "aria-pressed":selected, "data-id":object.id }, canvas);

@@ -644,6 +644,7 @@ let message = (exn: exn): string =>
 /* A livelit's view, compiled: the definition (its elaborated module) compiled once and run, its view member kept, with
    the types the way back reads by */
 type view = {
+  revision: int,
   fn: Js.Unsafe.any,
   /* the definition's module, compiled: its other members (update, ^ticket(715)) */
   members: Js.Unsafe.any,
@@ -658,6 +659,9 @@ let now = (): float =>
       [||],
     ),
   );
+
+let serial = ref(0);
+let revision = (view: view) => view.revision;
 
 let compile_view =
     (~env: Environment.t(Exp.t), def: Exp.t): result(view, string) => {
@@ -690,6 +694,10 @@ let compile_view =
       } else {
         Ok({
           fn,
+          revision: {
+            incr(serial);
+            serial^;
+          },
           members: m,
           types: types_of(~env, c),
         });
