@@ -2900,6 +2900,8 @@ and unsorted =
     switch (Aba.first_a(root)) {
     | Tile({ form: Compound(Comma | TupleLabeled), _ })
         when inside == `Argument => `Argument
+    /* Only a comma or label splits the argument itself. Operands inside any
+       other operator start a new context. */
     | _ => `Other
     };
   // maintaining this alternating ordered structure
