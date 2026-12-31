@@ -1747,7 +1747,51 @@ let definition_openers =
           )
         );
     },
-  );
+  )
+  @ [
+    test_case(
+      "deleting empty let in a module preserves following item sorts",
+      `Quick,
+      () => {
+        let complete = acts =>
+          Test_Editing.perform(Zipper.init(), acts)
+          |> Zipper.unselect_and_zip(~erase_buffer=true)
+          |> CanonicalCompletion.for_editor;
+        let fresh =
+          complete(
+            Test_Editing.string_to_ltr_actions("{  = in; let y = 1 }"),
+          );
+        let deleted =
+          complete([
+            Action.Paste("{ let = in; let y = 1 }"),
+            Select(
+              PointToPoint((
+                Util.Point.mk(~row=0, ~col=2),
+                Util.Point.mk(~row=0, ~col=5),
+              )),
+            ),
+            Destruct(Local(Left, ByChar)),
+          ]);
+        check(int, "no insertions", 0, List.length(deleted.insertions));
+        let item_sorts = seg =>
+          switch (Segment.tiles(seg)) {
+          | [brace, ..._] =>
+            List.concat(brace.children)
+            |> Segment.tiles
+            |> List.map(~f=(t: Tile.t) =>
+                 (String.concat(Tile.label(t)), Sort.to_string(t.sort))
+               )
+          | [] => []
+          };
+        check(
+          list(pair(string, string)),
+          "module item sorts match fresh input",
+          item_sorts(fresh.completed_seg),
+          item_sorts(deleted.completed_seg),
+        );
+      },
+    ),
+  ];
 
 let ordering_tests = [
   test_case(

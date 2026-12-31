@@ -2823,7 +2823,7 @@ let rec definition_operand = (seg: t) =>
 /* For who completes the program: a form that lost its first token, and has a
  * later one that is nothing by itself, takes back what `set_free` took from
  * between: with the `in`, the `=` in `le x = 1 in x` is a `let`'s. */
-let take_back = (seg: t): t => {
+let take_back = (~sort: Sort.t, seg: t): t => {
   let owes = (t: Tile.t) =>
     Tile.l_shard(t) > 1
     && !
@@ -2869,8 +2869,7 @@ let take_back = (seg: t): t => {
               form: Tok(word),
               shards: [0],
             });
-          let rest =
-            remold_after(Lazy.force(before), [free, ...acc], t.sort);
+          let rest = remold_after(Lazy.force(before), [free, ...acc], sort);
           (owed, rest, true);
         } else {
           ([owed_by(t), ...owed], [p, ...acc], taken);
