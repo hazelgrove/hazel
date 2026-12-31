@@ -3,7 +3,7 @@ open FTemp;
 open Alcotest;
 open Typ;
 
-/* Spelling the prefix with :: gives x the same type as writing one list. */
+/* For compatible elements, splitting the list preserves the type of x. */
 let same_head_type = ((whole, split)) => {
   let program = pat => "case ? | " ++ pat ++ " => x | _ => ? end";
   let exp = parse_exp(program(whole));
@@ -21,13 +21,52 @@ let same_head_type = ((whole, split)) => {
 
 let list_patterns = rs => {
   open Test_Evaluator_ListTypes;
-  let (p, _) = literal(random_ty(rs));
+  let part = () => fst(literal(random_ty(rs)));
+  let (head, rest) =
+    switch (below(3, rs)) {
+    | 0 =>
+      let t = below(2, rs) == 0 ? "Int" : "Bool";
+      ("((m : { type T = " ++ t ++ " }), x)", ["(_, (_ : m.T))"]);
+    | 1 => ("x", ["(" ++ part() ++ ", _)", "(_, " ++ part() ++ ")"])
+    | _ => ("x", [part()])
+    };
   let middle = List.init(below(4, rs), ~f=_ => "_");
-  let last = below(2, rs) == 0 ? "[" ++ p ++ "]" : p ++ " :: []";
-  (
-    "[" ++ String.concat(~sep=", ", ["x", ...middle @ [p]]) ++ "]",
-    String.concat(~sep=" :: ", ["x", ...middle @ [last]]),
+  let elems = [head, ...middle @ rest];
+  let split =
+    List.fold_right(elems, ~init="[]", ~f=(p, tail) =>
+      String.equal(tail, "[]") && below(2, rs) == 0
+        ? "[" ++ p ++ "]"
+        : p ++ " :: " ++ (below(2, rs) == 0 ? "(" ++ tail ++ ")" : tail)
+    );
+  ("[" ++ String.concat(~sep=", ", elems) ++ "]", split);
+};
+
+/* Doubling a chain should not recheck every suffix. Count constructed
+   terms, including temporary elaborations, instead of elapsed time. */
+let chain_work = n => {
+  open Language.IdTagged.FreshGrammar;
+  let pat =
+    List.fold(
+      List.init(n, ~f=_ => ()),
+      ~init=Pat.list_lit([Pat.int(1)]),
+      ~f=(rest, ()) =>
+      Pat.cons(Pat.wild(), Pat.parens(rest))
+    );
+  let e =
+    Exp.match(
+      Exp.empty_hole(),
+      [(pat, Exp.int(1)), (Pat.wild(), Exp.int(2))],
+    );
+  let before = Language.IdTagged.built^;
+  let map = statics(e);
+  let built = Language.IdTagged.built^ - before;
+  check(
+    Alcotest.list(testable_issue),
+    "chain errors",
+    [],
+    List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
   );
+  built;
 };
 
 let tests = (
@@ -42,6 +81,20 @@ let tests = (
       "The head and tail each supply one component of the element type",
       "case ? | (x, 1) :: [(true, y)] => (x, y) | _ => ? end",
       Some(prod([bool(), int()])),
+    ),
+    test_case(
+      "Wrapped cons chains check their tails once",
+      `Quick,
+      () => {
+        let short = chain_work(12);
+        let long = chain_work(24);
+        check(
+          Alcotest.bool,
+          Printf.sprintf("%d nodes then %d", short, long),
+          true,
+          short > 0 && 2 * long < 5 * short,
+        );
+      },
     ),
     test_case("A @ A", `Quick, () => {
       annotated_tree_test(
@@ -74,11 +127,30 @@ let tests = (
       {|1::[2]|},
       Some(list(int())),
     ),
-    /* Marks are left unconstrained here: the missing mark is #2305. */
-    synthesizes(
-      "list of inconsistent types synthesizes a list of unknown (#1716)",
-      {|[1, ""]|},
-      Some(list(unknown(Internal))),
+    test_case(
+      "An inconsistent list reports the conflict and has unknown element type",
+      `Quick,
+      () => {
+        let e = parse_exp({|[1, ""]|});
+        let map = statics(e);
+        check(
+          Alcotest.option(testable_typ),
+          "list type",
+          Some(list(unknown(Internal))),
+          synthesized_type(map, e),
+        );
+        check(
+          Alcotest.bool,
+          "NoMeet on the list",
+          true,
+          switch (
+            Language.Statics.Map.lookup_exp(Language.Exp.rep_id(e), map)
+          ) {
+          | Some({ marks: [NoMeet(List, [_, _])], _ }) => true
+          | _ => false
+          },
+        );
+      },
     ),
     test_case(
       "unrefined list pattern keeps unlabeled tuple expectation",
@@ -299,9 +371,9 @@ let tests = (
       },
     ),
     ...QuickAndSlow.law(
-         ~quick=8,
+         ~quick=2,
          ~count=100,
-         "The head of a cons pattern has the same type as in a list pattern",
+         "Compatible list patterns give x the same type in brackets and with ::",
          QCheck.make(
            ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
            list_patterns,
