@@ -35,9 +35,9 @@ Look for the decision inside a browser operation. For example, when an
 arrow key moves the cursor, the browser knows which key was pressed.
 The graph knows which objects are reachable.
 
-The JavaScript examples come from [early Part 9-B](https://github.com/hazelgrove/hazel/tree/33e5f954f6910befaed48981ac1d6885ecd75472/src/web/three)
+The JavaScript examples illustrate patterns from [early Part 9-B](https://github.com/hazelgrove/hazel/tree/33e5f954f6910befaed48981ac1d6885ecd75472/src/web/three)
 and the [later animation](https://github.com/hazelgrove/hazel/blob/ce32b5a4e7/src/web/three/diagram.mjs)
-and [SVG](https://github.com/hazelgrove/hazel/blob/dd0097e90a/src/web/three/diagram.mjs) adapters.
+and [SVG](https://github.com/hazelgrove/hazel/blob/dd0097e90a/src/web/three/diagram.mjs) adapters. Some are shortened to show one decision.
 The Hazel excerpts below follow the [current Tree slide](../src/web/www/tree.hz).
 Search for the named function in Scratch to see its surrounding types and
 tests. The `Keys` example above stands alone.
@@ -51,6 +51,8 @@ tests. The `Keys` example above stands alone.
 | `MeshBasicMaterial` | Can a branch hide the cursor? | [Highlights](#highlights) |
 | `colors.push` | What color reaches each vertex? | [Shading](#shading) |
 | `pointerId`, `Math.hypot` | Is this a click or a drag? | [Gestures](#gestures) |
+| `point.project(camera)` | Where is a point on the screen? | [Projection](#projection) |
+| `let chord` | Which state should survive a callback? | [Remembering a gesture](#remembering-a-gesture) |
 | `ResizeObserver`, `.fov` | What fits in the viewport? | [Camera](#camera) |
 | Repeated property assignments | Which layers actually changed? | [Updates](#updates) |
 | `indices.push`, `% width` | Which vertices share a face? | [Geometry](#geometry) |
@@ -105,31 +107,43 @@ end in
 Fan(id = pin, edge = f.edge, children = pins(f.children)) :: pins(rest)
 ```
 
-The browser passes the last visible poses and
-the new layout once. Hazel returns a timeline. Each child owns the wire
-to its parent. When the cursor moves, a shared child can still need a
-departing wire if its previous parent disappears.
+### Interrupting a zoom
 
-Previously the frame loop crossed the JIT boundary once per wire.
+**Before** — A browser closure remembers the last frame and passes it
+back when another click arrives.
 
 ```js
-for (const {a,b,stroke,hit} of lines) {
-  const p = positions.get(a), q = positions.get(b);
-  const {start,first,second,finish,width,opacity} = ask("Connect", {upper:p, lower:q});
-  // Paint the path.
-}
+const sample = ask("Animate", {number:String, elapsed:now-start, timeline:scene.timeline});
+latest = sample.enter;
 ```
 
-Now `Animation.frame` uses one interpolation function for the symbol
-and both endpoints, all at the same time. The browser receives a single
-batch of drawings for each frame.
+**After** — `Sketch.animate` takes the browser timestamp and saves the
+poses in a typed slot. On the next click, `Sketch.align` indexes those
+poses and the incoming icons by ID. The new motion starts at the visible
+positions, even halfway through a zoom. A frame may advance at most
+half a transition, so a busy browser still shows an intermediate pose.
+The JIT supplies the existing `js_string` builtin for SVG coordinates. A
+plain timestamp and motion preference now suffice for each frame.
 
 ```hazel
-let pose = at(item.tween) in
-let wire = case item.parent | [] => [] | p :: _ => [link(at(p), pose)] end in
-(id = item.id, pose = pose, symbol = item.symbol, wire = wire,
-  updates = updates(item)(pose)(wire)) :: draw(rest)
+let animate = fun clock : Clock ->
+  bind(read(()), fun current ->
+    # A slow layout can occupy an entire transition. Give the next frame
+      a visible intermediate pose, even on a busy machine. #
+    let delta = case current.previous
+      | [] => 0.
+      | last :: _ => float_max(0., float_min(Animation.duration_ms /. 2., clock.now -. last))
+    end in
+    let elapsed = if clock.reduced then Animation.duration_ms else current.elapsed +. delta in
+    let sample = Animation.frame(elapsed = elapsed,
+      timeline = current.timeline, number = js_string) in
+    bind(save(tree = current.tree, latest = sample.enter, timeline = current.timeline,
+      previous = [clock.now], elapsed = elapsed), fun _ -> pure(sample)))
 ```
+
+`Animation.frame` samples each child and both ends of its wire at the
+same instant. One batch updates the whole diagram. A shared child can
+still need a departing wire when its previous parent disappears.
 
 ### Updating an SVG frame
 
@@ -141,15 +155,16 @@ item.g.setAttribute("transform", `translate(${pose.x},${pose.y}) scale(${pose.si
 
 **After** — `Animation.updates` uses the original mark radius as its unit.
 A move interrupted halfway through a zoom still has that same reference
-size. The slide emits a list of typed changes per item. The adapter
-applies them to existing SVG elements. It formats the curve once for
-both the visible wire and the wider hit target.
+size. The slide formats the curve once for the visible wire and its
+wider hit target. The browser applies attributes to existing elements.
 
 ```hazel
-let place : Svg.Update = (target = IconGroup,
-  change = Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)) in
-let fade : Svg.Update = (target = IconGroup, change = Fade(pose.opacity)) in
-place :: fade :: changes
+if item.symbol then
+  let move : Svg.Update = (key = item.handles.icon,
+    attrs = [Svg.attr(number)(Place(x = pose.x, y = pose.y, scale = pose.size /. item.radius)),
+      Svg.attr(number)(Fade(pose.opacity))]) in
+  move :: changes
+else changes;
 ```
 
 ### SVG drawings
@@ -179,7 +194,7 @@ Try increasing `hit_width` in `Network.viewport`. The target gets easier
 to click while the visible path stays thin. To change how text or shapes
 are layered, edit `Svg.button` or the list of marks in `Symbols.style`.
 The browser translates a fixed vocabulary of tags and attributes into
-DOM calls. It appends `Words` as literal text. This keeps markup, event
+DOM calls. `Svg.markup` converts `Words` into `Literal` text nodes. This keeps markup, event
 handlers and browser objects out of the slide's data.
 
 ### Activation
@@ -190,23 +205,22 @@ handlers and browser objects out of the slide's data.
 if (e.key === "Enter" || e.key === " ") activate(e);
 ```
 
-**After** — `Pointer.diagram` classifies the event. Try the two tests just
-below the module. Space activates a focused item. ArrowUp stays available
-for navigation. The host cancels the browser default and moves focus
-only for an activation.
+**After** — `Interaction.navigate` decides which event to consume. The
+browser applies the returned `Dispatch` to the current event. Focus a
+symbol and try Space, then ArrowUp. Space selects the focused symbol.
+The arrow moves to a neighbor.
 
 ```hazel
-type DiagramInput = + Click(String) + KeyDown((id = String, key = String))
-  + PointerOver((id = String, touch = Bool)) + PointerLeave;
-type DiagramAction = + Activate(String) + Peek(String) + IgnoreDiagram;
-let activates = fun key : String -> key == "Enter" || key == " ";
-let activate = fun id : String -> if id == "" then IgnoreDiagram else Activate(id);
-let diagram = fun event : DiagramInput -> case event
-  | Click(id) => activate(id)
-  | KeyDown(e) => if activates(e.key) then activate(e.id) else IgnoreDiagram
-  | PointerOver(e) => if e.touch then IgnoreDiagram else Peek(e.id)
-  | PointerLeave => Peek("")
-end
+type Dispatch = (cancel = Bool, immediate = Bool, focus = Bool);
+let pass : Dispatch = (cancel = false, immediate = false, focus = false);
+```
+
+```hazel
+| ReleaseKey => key(true)
+| Click => activate(())
+| KeyDown => if Pointer.activates(e.key) then activate(()) else pure(pass)
+| PointerOver => if e.device == "touch" then pure(pass) else run(preview(e.id))
+| PointerLeave => run(clear_preview(()))
 ```
 
 ### Gestures
@@ -227,22 +241,45 @@ a click. Five cancel it.
 ```hazel
 let dx = p.x -. a.contact.x in let dy = p.y -. a.contact.y in
 if p.pointer != a.contact.pointer || dx *. dx +. dy *. dy >. drag_threshold *. drag_threshold then clear
-else if released then answer(Free, a.target, Preserve) else answer(e.previous, "", Preserve)
+else if released then answer(Free, a.target, Preserve) else answer(previous, "", Preserve)
 ```
 
 Collect expensive browser measurements before entering the callback.
-Originally the slide asked for a ray with `e.sample(())`. That charged
-the Three.js intersection scan to the callback's 50 ms budget. During
-concurrent builds a press timed out and the click disappeared. Now
-the host sends the ray with `Press`. Only that constructor carries it.
+The browser intersects the mesh before entering the time-limited Hazel
+callback. `Pointer.phase` pairs a press with exactly one ray. On release
+the saved target still wins if the orbit has moved the tree.
 
 ```hazel
 type Phase = + Press(Ray) + MovePointer + Release + Cancel + Leave;
+type Session = + Free + Armed((contact = Contact, target = String));
 ```
 
-Hazel still decides which hit counts and whether to accept the press.
-Confirming the same target on release matters when the tree turns
-beneath a stationary pointer.
+### Projection
+
+**Before** — A JavaScript callback projects a point from the renderer's graph.
+
+```js
+const {x,y,z} = point.clone().project(camera);
+```
+
+**After** — The browser supplies the camera matrix once per ray. In
+`Pointer.project`, dividing by `w` gives perspective. Flipping the y axis
+makes the top of the canvas zero. Points behind the eye receive a depth
+outside the visible range.
+
+```hazel
+let project = fun ray : Ray -> fun p : Point ->
+  let m = ray.matrix in
+  let component = fun r : Row -> r.x *. p.x +. r.y *. p.y +. r.z *. p.z +. r.w in
+  let w = component(m.w) in
+  if w <=. 0. then ((pixel = ray.cursor, clip_z = 2.) : Projection) else
+  let x = (1. +. component(m.x) /. w) *. ray.width /. 2. in
+  let y = (1. -. component(m.y) /. w) *. ray.height /. 2. in
+  ((pixel = (x = x, y = y), clip_z = component(m.z) /. w) : Projection);
+```
+
+A branch hit needs at most two endpoint projections. Only a miss calls
+`indexValues` to look for nearby nodes. See [the picking walkthrough](#follow-a-pick-from-the-canvas-to-the-slide).
 
 ### Camera
 
@@ -275,13 +312,14 @@ controls.autoRotateSpeed = rpm;
 
 **After** — `Viewer.update` compares the previous and current snapshots.
 When only RPM changes, `spin` calls `setOrbit` through the JS monad.
-The camera, selection and geometry stay mounted. An unchanged field
+The camera, selection and geometry stay mounted. An unchanged home pose or orbit speed
 contributes `pure(())`, so the same bind chain works for every update.
 
 ```hazel
-let home = if old.home != m.home then reset else pure(()) in
-let speed = if old.rpm != m.rpm then orbit else pure(()) in
-bind(home, fun _ -> bind(speed, fun _ -> pure(selection @ path)))
+let home = case old | [] => false | last :: _ => last.home != m.home end in
+let speed = changed(fun last -> last.rpm != m.rpm) in
+let reset_view = if home then reset else pure(()) in
+let orbit = if speed then spin(enabled = m.rpm > 0, speed = m.rpm) else pure(()) in
 ```
 
 ### Geometry
@@ -293,17 +331,24 @@ const a = first + i, b = first + (i + 1) % width;
 indices.push(a - width, b - width, b, a - width, b, a);
 ```
 
-**After** — `Triangles.band` names the three corners of each face.
-The offset starts at the previous row. Set `wrap` for a bark ring and
-leave it off for a leaf. The host validates indices, adds the batch
-offset and uploads the buffers.
+**After** — `Triangles.band` records the owner and absolute indices of
+each triangle. Bark wraps the last column back to the first. A blade
+leaves both outside edges open. The host checks that every index falls
+inside this piece's range before uploading.
 
 ```hazel
-let left = b.offset + i in
-let right = b.offset + int_mod(i + 1, b.width) in
-(a = left, b = right, c_index = right + b.width)
-  :: (a = left, b = right + b.width, c_index = left + b.width) :: pair(i + 1)
+let pair : Int -> [Face] = fun i ->
+  if i >= columns then [] else
+  let left = b.offset + i in
+  let right = b.offset + int_mod(i + 1, b.width) in
+  (owner = b.owner, a = left, b = right, c_index = right + b.width)
+    :: (owner = b.owner, a = left, b = right + b.width, c_index = left + b.width) :: pair(i + 1)
+in pair(0);
 ```
+
+Try the `Triangles.attach` test below the module. The leaf keeps its own
+zero-based mesh for highlighting. Attaching it to the shared body shifts
+only the face indices and assigns the picking ID.
 
 ### Shading
 
@@ -340,15 +385,26 @@ a marker and whether the marker writes to the depth buffer. Try setting
 The host applies the settings to existing materials and disposes of them
 when the viewer closes.
 
-Check editable geometry parameters at the allocation site. A short
-Hazel expression can request a sphere with millions of vertices.
-Three.js builds it after the callback returns, outside the JIT's budget.
-`validMarker` bounds each subdivision count before allocation. The
-buffer upload also checks each face index before adding its batch offset.
-
 ```hazel
 let overlay = fun color : String ->
   ((color = color, depth_test = false, depth_write = false) : Brush);
+```
+
+A second choice hides in `new SphereGeometry(...)`. What should the
+cursor look like on a leaf? `Highlight.form` uses the original blade
+surface and builds tubes along the same points as the bark. Try changing
+the first tube radius and watch the selected branch.
+
+```hazel
+let form = fun ball : SurfaceMesh -> fun target : Tree.Entry -> fun first : Bool -> case target.geometry
+  | LeafMesh(buffer) => (shape = Surface, buffer = buffer, center = zero, scale = 1.)
+  | BranchLine =>
+    let points = case target.position | Along(ps) => ps | At(_) => [] end in
+    (shape = Tube, buffer = tube(points)(if first then 0.066 else 0.038), center = zero, scale = 1.)
+  | NodePoint =>
+    let center = case target.position | At(p) => p | Along(_) => zero end in
+    (shape = Ball, buffer = ball, center = center, scale = if first then 0.135 else 0.078)
+end;
 ```
 
 ### Graph neighbors
@@ -369,13 +425,12 @@ let joint : Tree.Entry = (id = s.node.id, kind = s.node.kind, glyph = s.node.gly
   depth = s.node.depth, height = bark.last.y, position = Tree.at_point(bark.last),
   up = if below then [s.edge] else s.node.children,
   down = if below then s.node.children else [s.edge],
-  geometry = case s.ending | Blade(_) => LeafMesh | Bare => NodePoint end, toward = [s.edge]) in
-let tube = Triangles.build(wrap = true, rows = bark.rows) in
+  geometry = case cap | leaf :: _ => LeafMesh(leaf) | [] => NodePoint end,
+  toward = [s.edge]) in
 ```
 
-Read `Network.jump` to see how the order of these lists affects navigation.
-The host validates links once and returns the original Hazel record on
-each lookup.
+`Geometry.advance` checks the parent link before adding both records.
+Read `Network.jump` to see how the order of the links affects navigation.
 
 ### Paths
 
@@ -396,12 +451,41 @@ lookup containing one leaf, one branch and the base. The test needs no
 WebGL context.
 
 ```hazel
-let climb : [String] -> [Highlight.Target] = fun xs -> case xs
-  | [] => []
-  | id :: _ =>
-    let v = r.lookup(id) in
-    (id = v.id, geometry = v.geometry) :: climb(v.toward)
-end in Highlight.trace(preview = r.preview, path = climb([r.id]))
+let path = fun r : Route ->
+  let climb : [String] -> [Tree.Entry] = fun xs -> case xs
+    | [] => []
+    | id :: _ =>
+      let v = r.lookup(id) in
+      v :: climb(v.toward)
+  end in Highlight.trace(preview = r.preview, path = climb([r.id]));
+```
+
+### Remembering a gesture
+
+**Before** — Event handlers share a mutable variable. Its lifetime depends
+on which JavaScript closure holds it.
+
+```js
+let chord;
+const reset = () => { chord = undefined; };
+```
+
+**After** — In `Interaction`, a typed slot names a value that survives
+from one callback to the next on a single mounted surface. Reset the chord
+when focus leaves. Editing the program installs a new callback with fresh
+slots. An unsuccessful action leaves the previous values intact.
+
+```hazel
+let chord : Slot(Keys.Chord) = (name = "chord", initial = Keys.clear);
+```
+
+```hazel
+let reset = fun _ : () -> run(write@<Keys.Chord>(chord)(Keys.clear));
+```
+
+```hazel
+| WindowBlur => reset(())
+| PanelExit => if e.inside then pure(pass) else reset(())
 ```
 
 ## Decide what a click changes
@@ -436,12 +520,18 @@ if (d < distance) {
 }
 ```
 
-In the slide, find `Pointer.Ray`, then `Pointer.snap`. The renderer
-provides a read-only function that projects one sample. Hazel converts
-the result to CSS pixels and decides whether that sample qualifies.
-`Pointer.update` stores the chosen ID with the press coordinates in
-`Armed`. Releasing the button after an orbit step selects the original
-object. Dragging cancels the pick.
+Start at `Interaction.resolve`. For a surface hit, `Pointer.hit` can
+choose an endpoint or keep the branch. A miss uses the node index.
+`Pointer.nearby` projects the points and `Pointer.snap` rejects points
+outside the clipping planes or the pixel tolerance.
+
+```hazel
+let resolve = fun ray : Pointer.Ray ->
+  if ray.hit != "" then bind(graph(()), fun lookup -> pure(Pointer.hit(lookup)(ray)))
+  else bind(host("Graphics"), fun h ->
+    bind(call(h, "indexValues", "nodes"), fun nodes : Pointer.Nodes ->
+      pure(Pointer.nearby(nodes)(ray))));
+```
 
 ```hazel
 if abs_float(p.clip_z) <=. 1. && p.distance <. cloud.tolerance then Found(p) else Miss
@@ -453,17 +543,15 @@ thousands of nodes need checking. Try changing the tolerance in
 `Lighting.studio`. The test beside `Pointer.snap` checks that a closer
 node outside the clip volume loses to a visible node.
 
-Follow the chosen ID into `Viewer.update`. A focus change produces a
-diagram, a selection ID and a painting. A speed change runs only
-`spin` through the JS monad. The same distinction applies to geometry. Each draw carries its
-owner ID and layer, so changing the draw order preserves picking.
+Follow the chosen ID into `Viewer.update`. A focus change records the selected ID, paints the selection and produces a new diagram. A speed change runs only
+`spin` through the JS monad. The same distinction applies to geometry. Each triangle carries its
+owner ID, so changing the draw order preserves picking.
 
 ### Which operations can the JS monad run?
 
-Originally, the [JIT runtime](../src/language/dynamics/HazelJit.re) accepted
-only `install`. Its callback could return data, but calling a host operation
-failed. Camera changes therefore needed a second command language in the
-renderer. Now `Viewer` describes the effect directly.
+The [JIT runtime](../src/language/dynamics/HazelJit.re) exposes a small
+set of effects on the mounted surface. For example, `Viewer.spin` changes
+the orbit directly.
 
 ```hazel
 let spin = fun orbit : Orbit -> bind(host("Graphics"), fun surface ->
@@ -491,11 +579,12 @@ let configure = fun studio : Lighting.Studio ->
     call(surface, "setControls", (c.rotate, c.zoom, c.pan, c.focus_on_press, studio.closest, studio.farthest)));
 ```
 
-Each operation returns unit. Only the outer
-update can install a callback, and only an installed callback can issue
-camera operations.
+These camera operations return unit. `paint` replaces one overlay,
+`visibility` shows or hides a material, `requestDraw` schedules a frame
+and `select` sends the chosen ID to the livelit. Only the outer update
+can install a callback. The callback can then act on its own surface.
 
-The runtime checks and copies each argument, then delivers the batch in
+The runtime validates camera parameters and delivers the batch in
 order when the callback succeeds. If a later bind fails, the whole batch
 is discarded. The browser checks the installation ticket again at delivery.
 A callback saved before a live edit or disconnect loses camera access.
@@ -506,6 +595,24 @@ The `panels` definition in the livelit view builds the canvas, captions,
 section, header, SVG viewport and footer with Hazel HTML constructors.
 Keep the SVG viewport empty in this description. The renderer manages
 its moving children between view updates.
+
+### Local state and graph lookup
+
+`readSlot` takes a name and an initial value. `writeSlot` takes that same
+name and a replacement. Use `Interaction.Slot(a)` in Hazel so the reader
+and writer agree on the type. The underlying store uses string keys.
+Use distinct names for independent values.
+
+For many records use `newIndex` and `indexAdd`. Each entry has an `id`
+and a `value`. Duplicate IDs abort the action. The lookup returned by
+`indexFind` is valid for the current callback only. A hit yields one
+value, a miss yields an empty list. `Geometry.advance` uses this
+lookup to find a parent, checks the new edge and endpoint, then adds the
+two records. If `check` fails, writes and pending effects are abandoned.
+The render loop needs just the next chunk of work and its buffers.
+`indexValues` returns a count and a function for accessing entries by
+position. Keep both kinds of lookup inside the callback. Save plain
+records in slots when later frames need them.
 
 The adapter still owns the Three.js objects, buffers, animated SVG elements, event
 listeners and animation frames. Moving more orchestration into Hazel will

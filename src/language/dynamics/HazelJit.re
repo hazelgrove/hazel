@@ -100,7 +100,13 @@ const graphics = Object.freeze(Object.create(null));
 const callbacks = new WeakMap();
 /* Copy only checked data into a callback's pending batch. The browser supplies
    the destination at installation. A program cannot name a different surface. */
-function cameraEffect(method, args) {
+function surfaceEffect(method, args) {
+  if (method === "select" && typeof args === "string") return {method, id:args};
+  if (method === "requestDraw" && Array.isArray(args) && !args.length) return {method};
+  if (method === "visibility" && Array.isArray(args) && args.length === 2 && typeof args[1] === "boolean")
+    return {method, role:args[0], visible:args[1]};
+  if (method === "paint" && Array.isArray(args) && args.length === 2)
+    return {method, overlay:args[0], markers:args[1]};
   const point = p => {
     const {x, y, z} = p || {};
     if (![x,y,z].every(n => Number.isFinite(n) && Math.abs(n) <= 10000))
@@ -129,7 +135,87 @@ function cameraEffect(method, args) {
   }
   invalid("unsupported graphics operation");
 }
-function runJS(cmd, publish, effects) {
+/* A surface keeps its own local values across calls. An invocation can
+   read its own writes. Undo individual entries on failure instead of
+   cloning a potentially large index for every pointer or frame event. */
+const snapshots = new WeakMap();
+function transaction(slots, indexes, effects) {
+  const undo = [];
+  let active = true;
+  const name = k => {
+    if (typeof k !== "string" || !k || k.length > 1024) invalid("invalid graphics key");
+    return k;
+  };
+  const write = (table, k, v, capacity) => {
+    const had = table.has(k), old = table.get(k);
+    if (!had && table.size >= capacity) invalid("graphics capacity exceeded");
+    snapshots.delete(table);
+    undo.push(() => {
+      snapshots.delete(table);
+      if (had) table.set(k, old);
+      else table.delete(k);
+    });
+    table.set(k, v);
+  };
+  const index = k => indexes.get(name(k)) || invalid("unknown graphics index");
+  function invoke(method, args) {
+    switch (method) {
+      case "check":
+        if (args !== true) invalid("graphics invariant failed");
+        return [];
+      case "readSlot":
+      case "writeSlot": {
+        if (!Array.isArray(args) || args.length !== 2) invalid("expected graphics slot and value");
+        const k = name(args[0]);
+        if (method === "readSlot") return slots.has(k) ? slots.get(k) : args[1];
+        write(slots, k, args[1], 128);
+        return [];
+      }
+      case "newIndex":
+      case "indexAdd": {
+        if (!Array.isArray(args) || args.length !== 2) invalid("expected graphics index and entries");
+        const k = name(args[0]);
+        if (method === "newIndex") write(indexes, k, new Map(), 16);
+        const table = index(k);
+        for (let p = args[1]; p !== null; p = p.t) {
+          if (!p || !p.h || --R.fuel < 0) invalid("invalid graphics index entries");
+          const id = name(p.h.id);
+          if (table.has(id)) invalid("duplicate graphics key");
+          write(table, id, p.h.value, 16384);
+        }
+        return [];
+      }
+      case "indexSize": return index(args).size;
+      case "indexValues": {
+        const table = index(args);
+        const values = snapshots.get(table) ?? Array.from(table.values());
+        snapshots.set(table, values);
+        const at = i => {
+          if (!active) invalid("expired graphics lookup");
+          if (!Number.isInteger(i) || i < 0 || i >= values.length) invalid("invalid graphics index offset");
+          return values[i];
+        };
+        return tup([values.length, at], ["count", "at"]);
+      }
+      case "indexFind": {
+        const table = index(args);
+        return id => {
+          if (!active) invalid("expired graphics lookup");
+          return table.has(id) ? {h:table.get(id), t:null} : null;
+        };
+      }
+      default:
+        effects.push(surfaceEffect(method, args));
+        return [];
+    }
+  }
+  return {invoke, close(commit) {
+    active = false;
+    if (!commit) while (undo.length) undo.pop()();
+    undo.length = 0;
+  }};
+}
+function runJS(cmd, publish, invoke) {
   const stack = [];
   for (;;) {
     if (--R.fuel < 0 || performance.now() > R.deadline) R.out();
@@ -144,9 +230,8 @@ function runJS(cmd, publish, effects) {
       case "%Call": {
         const [receiver, method, args] = cmd.v;
         if (receiver !== graphics) invalid("unsupported graphics operation");
-        if (effects) {
-          effects.push(cameraEffect(method, args));
-          value = [];
+        if (invoke) {
+          value = invoke(method, args);
           break;
         }
         if (!publish || method !== "install") invalid("unsupported graphics operation");
@@ -155,19 +240,22 @@ function runJS(cmd, publish, effects) {
         if (typeof ticket !== "string" || !f || typeof globalThis.hazelInstallSurface !== "function")
           invalid("unavailable graphics surface");
         publish.push(() => {
+          const slots = new Map(), indexes = new Map();
           const deliver = globalThis.hazelInstallSurface(ticket, input => {
             const effects = [];
+            const tx = transaction(slots, indexes, effects);
+            let commit = false;
             const {fuel, deadline, depth} = R;
             try {
               R.limit(50000000, 50);
-              const answer = runJS(f(input), null, effects);
-              if (effects.length) {
-                if (typeof deliver !== "function") invalid("unavailable graphics surface");
-                deliver(effects);
-              }
+              const answer = runJS(f(input), null, tx.invoke);
+              if (effects.length && typeof deliver !== "function") invalid("unavailable graphics surface");
+              commit = true;
               return answer;
             } finally {
+              tx.close(commit);
               Object.assign(R, {fuel, deadline, depth});
+              if (commit && effects.length) deliver(effects);
             }
           });
         });
@@ -264,6 +352,8 @@ const R = {
     bind: v => ({c: "%Bind", v}),
     host: v => ({c: "%Host", v}),
     call: v => ({c: "%Call", v}),
+    js_string: n => typeof n === "number" ? String(n) : invalid("expected a number"),
+    js_number: s => typeof s === "string" ? Number(s) : invalid("expected a string"),
     callback: f => {
       if (typeof f !== "function") invalid("expected callback");
       const handle = Object.create(null);
@@ -399,6 +489,8 @@ return R;
     "host",
     "call",
     "callback",
+    "js_string",
+    "js_number",
     "%splice_value",
     "string_of_int",
     "string_of_sint",

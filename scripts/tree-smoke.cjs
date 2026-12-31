@@ -12,6 +12,8 @@ async function smoke(browser) {
   await page.addInitScript(() => {
     // Check the JIT's actual graph independently of the visible caption.
     window.specimens = [];
+    const builds = new WeakMap();
+    let tree, start;
     Object.defineProperty(window, "hazelInstallSurface", {
       configurable:true,
       set(install) {
@@ -19,11 +21,21 @@ async function smoke(browser) {
           configurable:true, writable:true,
           value:(ticket, respond) => install(ticket, event => {
             if (event.c === "Camera") window.firstCamera ??= () => respond(event);
-            // Pin the diagram clock halfway through both keyboard moves so
-            // even a slow browser interrupts an actual in-flight frame.
-            if (window.holdFrame && event.c === "Animate")
-              // Keep the JIT tuple and its labels intact. This input is fresh per frame.
-              event.v[event.v.$l.indexOf("elapsed")] = event.v.elapsed = 180;
+            // Hazel records the first frame's timestamp. Hold subsequent
+            // frames halfway through the motion until the next key arrives.
+            const prior = tree;
+            if (event.c === "Align") {
+              tree = event.v.after.tree;
+              start = undefined;
+            }
+            let halfway = false;
+            if (window.holdFrame && event.c === "Animate") {
+              if (start === undefined) start = event.v.now;
+              else {
+                halfway = true;
+                event.v[event.v.$l.indexOf("now")] = event.v.now = start + 180;
+              }
+            }
             const reply = respond(event);
             if (window.holdFrame && event.c === "Align") {
               const parents = tree => {
@@ -38,7 +50,7 @@ async function smoke(browser) {
                 visit(tree);
                 return map;
               };
-              window.parents = {enter:parents(event.v.after.tree), leave:parents(event.v.before.tree)};
+              window.parents = {enter:parents(event.v.after.tree), leave:parents(prior)};
               if (window.midpoint) {
                 let shared = 0;
                 for (let p = reply.v.enter; p; p = p.t) {
@@ -51,7 +63,7 @@ async function smoke(browser) {
                 window.shared = shared;
               }
             }
-            if (window.holdFrame && event.c === "Animate" && reply.v.again) {
+            if (halfway && reply.v.again) {
               const poses = new Map();
               for (let p = reply.v.enter; p; p = p.t) poses.set(p.h.id, p.h.pose);
               window.midpoint = new Map(poses);
@@ -71,18 +83,31 @@ async function smoke(browser) {
               }
             }
             if (event.c === "Build") {
-              const scene = reply.v;
-              let leaves = 0, roots = 0;
-              const depths = new Map([[scene.origin.id, 0]]);
-              for (let p = scene.strokes; p; p = p.t) {
-                const {node,parent} = p.h;
-                if (Math.abs(depths.get(parent) - node.depth) !== 1 || depths.has(node.id))
-                  throw Error("Invalid node " + node.id);
-                depths.set(node.id, node.depth);
-                if (node.kind === "Leaf") leaves++;
-                if (node.kind === "Root tip") roots++;
+              const {origin,work} = reply.v;
+              builds.set(work, {depths:new Map([[origin.id,0]]), turns:0, leaves:0, roots:0});
+            }
+            if (event.c === "Tessellate") {
+              const state = builds.get(event.v);
+              if (!state) throw Error("Unexpected work item");
+              builds.delete(event.v);
+              const {turn,strokes} = event.v;
+              const {node,parent,path} = strokes.h;
+              if (path.c === "Stem") state.turns++;
+              if (turn !== state.turns - 1 || state.turns > 12) throw Error("Unexpected whorl " + turn);
+              if (Math.abs(state.depths.get(parent) - node.depth) !== 1 || state.depths.has(node.id))
+                throw Error("Invalid node " + node.id);
+              state.depths.set(node.id, node.depth);
+              if (node.kind === "Leaf") state.leaves++;
+              if (node.kind === "Root tip") state.roots++;
+              const next = reply.v.next;
+              if (next) {
+                if (strokes.t ? next.h.strokes !== strokes.t : next.h.turn !== turn + 1)
+                  throw Error("Skipped or reordered strokes in whorl " + turn);
+                builds.set(next.h, state);
+              } else {
+                if (strokes.t || state.turns !== 12) throw Error("Incomplete tree");
+                window.specimens.push([state.leaves, state.roots]);
               }
-              window.specimens.push([leaves, roots]);
             }
             return reply;
           })
@@ -159,6 +184,7 @@ async function smoke(browser) {
   });
   await page.keyboard.press("ArrowUp");
   await panel.locator('[aria-pressed=true][data-id="B1"]').waitFor();
+  await page.waitForFunction(() => window.midpoint?.size > 1);
   await page.keyboard.press("ArrowDown");
   await panel.locator('[aria-pressed=true][data-id="base"]').waitFor();
   const interrupted = await page.evaluate(() => {

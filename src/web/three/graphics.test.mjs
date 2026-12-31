@@ -102,3 +102,65 @@ test("controls and projection commit together only for valid numeric inputs", ()
     {method:"setPerspective", aspect:1.5, degrees:45, near:0.1, far:90}
   ]]);
 });
+
+function surfaces() {
+  const {published, runtime, install, bind, host, call, pure, batches} = fixture();
+  const op = (name, args) => bind([host("Graphics"), h => call([h,name,args])]);
+  const seq = (a,b) => bind([a, () => b]);
+  for (const ticket of ["a","b"]) runtime.stageJS(install(action => action, "install", ticket)).commit();
+  return {a:published[0][1], b:published[1][1], op, bind, pure, batches, seq};
+}
+
+test("local slots are private to one installation and revert on failure", () => {
+  const {a,b,op,seq,batches} = surfaces();
+  const read = op("readSlot", ["focus","default"]);
+  const write = value => op("writeSlot", ["focus",value]);
+  assert.equal(a(seq(write("leaf"), read)), "leaf");
+  assert.equal(b(read), "default");
+  assert.throws(() => a(seq(write("root"), seq(op("select","root"), op("check",false)))), /invariant/);
+  assert.equal(a(read), "leaf");
+  assert.equal(batches.length, 0);
+  a(seq(write(null), op("select","root")));
+  assert.equal(a(read), null);
+  assert.equal(batches[0][0].id, "root");
+});
+
+test("index lookup is local, bounded and scoped to the current callback", () => {
+  const {a,b,op,seq,bind,pure} = surfaces();
+  const batch = (...keys) => ["byId",keys.reduceRight((t,id) => ({h:{id,value:id+"!"},t}), null)];
+  const size = op("indexSize","byId");
+  const find = op("indexFind","byId");
+  const add = (...ids) => op("indexAdd",batch(...ids));
+  const init = op("newIndex",batch("base"));
+  assert.equal(a(seq(init,size)),1);
+  assert.throws(() => b(size), /unknown graphics index/);
+  assert.equal(a(seq(add("child"),bind([find,lookup=>pure(lookup("child").h)]))),"child!");
+  assert.equal(a(bind([find,lookup=>pure(lookup("missing"))])),null);
+  assert.throws(()=>a(find)("child"), /expired/);
+  const values = op("indexValues","byId");
+  const at = i => bind([values,v=>pure(v.at(i))]);
+  assert.equal(a(at(1)),"child!");
+  assert.throws(()=>a(values).at(0), /expired/);
+  assert.throws(()=>a(at(-1)), /offset/);
+  assert.throws(()=>a(seq(add("transient"),at(3))), /offset/);
+  assert.equal(a(values).count,2);
+  assert.equal(a(seq(add("permanent"),at(2))),"permanent!");
+  a(seq(init,add("child")));
+  assert.throws(()=>a(add("new","child")), /duplicate/);
+  assert.equal(a(size),2);
+  assert.throws(()=>a(seq(init,op("check",false))), /invariant/);
+  assert.equal(a(size),2);
+  assert.throws(()=>a(op("newIndex",batch(...Array.from({length:16385},(_,i)=>String(i))))), /capacity/);
+  assert.equal(a(size),2);
+  assert.equal(a(seq(init,size)),1);
+});
+
+test("host conversions use JavaScript syntax without coercing references", () => {
+  const {js_number, js_string} = fixture().runtime.b;
+  assert.equal(js_string(-0), "0");
+  assert.equal(js_string(0.00000001), "1e-8");
+  assert.equal(js_number("0xff"), 255);
+  assert.ok(Number.isNaN(js_number("3.2px")));
+  assert.throws(() => js_string({}), /expected a number/);
+  assert.throws(() => js_number([]), /expected a string/);
+});

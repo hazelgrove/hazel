@@ -1,10 +1,10 @@
 import {
-  CatmullRomCurve3, TubeGeometry, SphereGeometry, MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight,
+  MeshBasicMaterial, DirectionalLight, DoubleSide, HemisphereLight,
   LineBasicMaterial, LineLoop, Mesh, MeshStandardMaterial, PerspectiveCamera,
-  Scene, BufferAttribute, BufferGeometry, WebGLRenderer
+  Scene, BufferGeometry, WebGLRenderer
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { draw as geometry, validMarker } from "./plant.mjs";
+import { draw as geometry, list, overlayGeometry } from "./plant.mjs";
 
 import { rayAt, onPick } from "./pick.mjs";
 import { diagram, navigation } from "./diagram.mjs";
@@ -30,31 +30,27 @@ export function mount(root) {
   }
 
   function select(id) {
-    if (!id || selected === id) return;
     const field = root.parentElement.querySelector(".tree-focus");
     field.value = id;
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
   let request;
   const ask = (name, input) => request(name, input);
-  const showDiagram = diagram(root, select, preview, ask, signal);
-  const keys = navigation(root, select, ask, () => selected && {id:selected, lookup:drawing.lookup});
-  const targetAt = e => {
+  const input = (name, event) => drawing && ask(name, event);
+  const showDiagram = diagram(root, ask, signal);
+  const keys = navigation(root, input, signal);
+  const targetAt = ({x,y}) => {
+    if (!drawing) return;
     const rect = canvas.getBoundingClientRect();
     camera.updateMatrixWorld();
-    return rayAt(camera, drawing,
-      e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+    return rayAt(camera, drawing, x - rect.left, y - rect.top, rect.width, rect.height);
   };
-  onPick(canvas, signal, targetAt, select, ask, () => !!drawing, e => {
-    pointer = e;
-    if (!pointer) preview();
-    else requestDraw();
-  });
+  onPick(canvas, signal, targetAt, input);
   const materials = new Map();
   const overlays = new Map();
   const prior = value => value ? {h:value, t:null} : null;
-  let selected, snapshot, drawing, hovered, pointer;
-  function clearMarkers(list) {
+  let drawing;
+  function removeMeshes(list) {
     for (const marker of list) {
       scene.remove(marker);
       marker.geometry.dispose();
@@ -63,48 +59,17 @@ export function mount(root) {
   }
   function paintOverlay({overlay, markers}) {
     const group = overlays.get(overlay.c) ?? [];
-    clearMarkers(group);
+    removeMeshes(group);
     overlays.set(overlay.c, group);
-    for (let p = markers; p; p = p.t) {
-      const {id, shape, layer, paint} = p.h;
-      mark(drawing.graph.get(id), materials.get(paint.c), shape, layer, group);
-    }
-  }
-  function mark(object, paint, spec, layer, group) {
-    if (!validMarker(spec)) return;
-    let shape;
-    if (spec.c === "Surface") {
-      // Copy just this range. Disposing a marker must never free a shared GPU buffer.
-      const {start, count} = object.surface;
-      const indices = drawing.caps.index.array.subarray(start, start + count);
-      const positions = drawing.caps.getAttribute("position");
-      const vertices = new BufferAttribute(new Float32Array(3 * count), 3);
-      indices.forEach((i, j) => vertices.copyAt(j, positions, i));
-      shape = new BufferGeometry().setAttribute("position", vertices);
-    } else shape = spec.c === "Tube"
-      ? new TubeGeometry(new CatmullRomCurve3(object.points), spec.v.segments, spec.v.radius, spec.v.sides, false)
-      : new SphereGeometry(spec.v.radius, spec.v.slices, spec.v.stacks);
-    const mesh = new Mesh(shape, paint);
-    if (spec.c === "Ball") mesh.position.copy(object.point);
-    mesh.renderOrder = layer;
-    group.push(mesh);
-    scene.add(mesh);
-  }
-  function preview(id) {
-    if (!drawing || id === hovered) return;
-    hovered = id;
-    apply(ask("Hovered", {lookup:drawing.lookup, id:id ?? ""}));
-    requestDraw();
-  }
-  function apply(commands) {
-    for (let p = commands; p; p = p.t) {
-      const {c,v} = p.h;
-      switch (c) {
-        case "RedrawMap": showDiagram(v); break;
-        case "SelectId": selected = v; break;
-        case "Paint": paintOverlay(v); break;
-        case "Visibility": materials.get(v.role.c).visible = v.visible; break;
-      }
+    for (const {form, paint, layer} of list(markers, 128)) {
+      if (!materials.has(paint.c) || !Number.isInteger(layer)) throw new Error("Invalid mesh style");
+      const {geometry, position, scale} = overlayGeometry(form);
+      const mesh = new Mesh(geometry, materials.get(paint.c));
+      mesh.position.copy(position);
+      mesh.scale.setScalar(scale);
+      mesh.renderOrder = layer;
+      group.push(mesh);
+      scene.add(mesh);
     }
   }
   const material = new MeshStandardMaterial({ vertexColors: true, side: DoubleSide });
@@ -133,20 +98,15 @@ export function mount(root) {
   scene.add(ring);
 
   function clearDrawing() {
-    pointer = null;
-    preview();
-    for (const mesh of drawing?.meshes ?? []) {
-      scene.remove(mesh);
-      mesh.geometry.dispose();
-    }
+    for (const group of overlays.values()) removeMeshes(group);
+    if (drawing) removeMeshes(drawing.meshes);
   }
   function redraw(source) {
-    const {graph, lookup, origin, connections, caps, ring:boundary} = geometry(source, request);
+    const {body, ring:boundary} = geometry(source, request);
     const pose = source.camera;
     ask("Camera", {before:prior(drawing?.pose), after:pose});
     clearDrawing();
-    const nodes = [...graph.values()].filter(item => item.point);
-    drawing = { graph, nodes, lookup, origin, pose, caps, meshes: [new Mesh(connections, material), new Mesh(caps, material)] };
+    drawing = {pose, meshes:[new Mesh(body, material)]};
     scene.add(...drawing.meshes);
     ring.geometry.dispose();
     ring.geometry = new BufferGeometry().setFromPoints(boundary);
@@ -161,7 +121,8 @@ export function mount(root) {
     const tick = ask("Tick", {elapsed_ms:now - (previous ?? now), spinning:controls.autoRotate});
     previous = now;
     controls.update(tick.seconds);
-    if (pointer && drawing) preview(ask("Pick", targetAt(pointer)));
+    const sample = tick.pointer?.h;
+    if (sample && drawing) ask("Input", {c:"Pick", v:targetAt(sample)});
     renderer.render(scene, camera);
     frame = undefined;
     if (tick.again) requestDraw();
@@ -183,9 +144,13 @@ export function mount(root) {
   });
   observer.observe(root);
   return {
-    cameraEffects(batch) {
+    surfaceEffects(batch) {
       for (const v of batch) {
         switch (v.method) {
+          case "select": select(v.id); break;
+          case "requestDraw": break;
+          case "visibility": materials.get(v.role.c).visible = v.visible; break;
+          case "paint": paintOverlay(v); break;
           case "setPerspective":
             camera.aspect = v.aspect;
             camera.fov = v.degrees;
@@ -225,14 +190,12 @@ export function mount(root) {
       ring.material.opacity = studio.opacity;
       configured = true;
       resizeCanvas();
-      snapshot = undefined;
       redraw(source);
     },
     update(after) {
       if (!drawing) return;
-      apply(ask("Sync", {before:prior(snapshot), after, lookup:drawing.lookup,
-        present:drawing.graph.has(after.focus), origin:drawing.origin.id}));
-      snapshot = after;
+      const plans = ask("Sync", after);
+      if (plans) showDiagram(plans.h);
       previous = undefined;
       requestDraw();
     },
@@ -242,10 +205,8 @@ export function mount(root) {
       resize.disconnect();
       observer.disconnect();
       events.abort();
-      keys.dispose();
       controls.dispose();
       clearDrawing();
-      for (const group of overlays.values()) clearMarkers(group);
       for (const paint of materials.values()) paint.dispose();
       material.dispose();
       ring.geometry.dispose();

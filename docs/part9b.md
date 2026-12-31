@@ -102,22 +102,29 @@ and blade length are also editable. Use positive counts and spread. The
 sample targets a few hundred leaves at most. Larger scenes can exceed the
 editor's JIT time limit or the renderer's geometry budget.
 
-Try changing the sphere and tube subdivisions in `Highlight.trace`.
-The renderer skips invalid markers. Both axes must be integers at most
-64. A sphere needs at least three slices and two stacks. A tube needs
-at least one segment and three sides.
+Try changing the selected branch radius in `Highlight.form` from
+`0.066` to `0.09`. Select a branch, then a leaf. The branch gets a thicker
+tube. The leaf keeps the exact outline of its blade. For the small round
+markers on the joints, edit `Highlight.sphere`. Keep each overlay mesh
+within the host limit of 512 vertices.
 
 ## Following the code in Scratch
 
-Start at `Graphics.respond`. Its `Build` case calls `Tree.build`. Follow
-`whorl` and `fork` to see how the tip budget becomes a list of strokes.
-Each stroke names its parent, branch and final node. The caption reports
-the requested counts. For each stroke, `Tessellate` calls `Geometry.mesh`.
-`Paths` computes the centerline, `Bark` sweeps rings along it and
-`Leaves` builds the blade surface. `Triangles.build` connects the vertices with indexed faces.
-`Pigment.brush` computes the linear color of each vertex. The browser
-batches the buffers for Three.js. A change to the initial pose moves the camera. Other
-geometry edits preserve the camera.
+Start at `Graphics.respond`. Its `Build` case runs `Geometry.start`,
+which calls `Tree.build` and seeds two indexes with the trunk base.
+Follow `whorl` and `fork` to see how the tip budget becomes a list of
+strokes. Each stroke names its parent, branch and final node. Only the
+first of twelve groups is created at startup. When a group runs out,
+`Geometry.advance` builds the next, keeping each callback short.
+
+Each `Tessellate` event asks `Geometry.advance` for one stroke. It
+looks up the parent and calls `Geometry.mesh`. `Paths` computes the
+centerline, `Bark` sweeps rings along it and `Leaves` builds the blade.
+`Pigment.brush` colors each vertex. `Triangles.place` gives each face a
+picking ID and a position in the shared buffer. The graph index gains a
+branch and a joint. The nodes index gains just the joint. The browser
+uploads the mesh to Three.js. A change to the initial pose moves the
+camera. Other geometry edits preserve the camera.
 
 To change the control ranges, edit `Limits.rpm` or `Limits.levels`.
 The browser reads the values the slide supplies. If an edit narrows a
@@ -138,22 +145,30 @@ to click. `Animation.link` supplies the two control points that bend each
 connector. `Animation.transition` chooses the arriving and departing
 symbols and wires, including moves that interrupt a previous animation.
 `Animation.frame` samples them together. Try changing `duration_ms` from
-360 to 900 to see the motion more slowly. `Keys.press` recognizes the arrow
-chords. `Highlight.trace` chooses the overlay on the path back to the base.
-`Lighting.overlay` controls whether other geometry can hide a highlight.
-`Pointer.diagram` turns SVG events into activation or preview requests.
-`Pointer.update` decides whether a press becomes a pick or a drag.
-`Pointer.pick` converts the projected endpoints to pixels and chooses
-between a branch and either of its nodes.
-`Viewer.update` compares snapshots and issues commands for changed layers.
-The examples marked `test` exercise these decisions inside Hazel.
+`360.` to `900.` and moving twice in quick succession. `Sketch.animate`
+saves each frame's poses. `Sketch.align` uses those positions as the start
+of the next move.
+
+Follow a keyboard move from `Interaction.navigate` to `Keys.press` and
+`Network.jump`. The first decides when to consume a key. The second
+combines arrows into chords. The third chooses the neighboring ID.
+
+For a 3D click, `Pointer.update` distinguishes a click from a drag.
+`Interaction.resolve` routes a surface hit to `Pointer.hit`. For a
+branch, `Pointer.project` converts its endpoints to pixels so the click
+can select a nearby joint. A miss takes the slower path through
+`Pointer.nearby`, which searches the nodes index. `Network.path`
+traces the selected ID back to the trunk base. `Highlight.trace`
+builds the overlay. `Lighting.overlay` controls whether other geometry
+can hide it. The examples marked `test` exercise these choices in Hazel.
 
 `Graphics.install` uses the JS monad to register the JIT-compiled callback
 with the experimental Graphics host. A one-use ticket links it to the
 mounted element. Editing a definition installs the new callback. A speed
 change updates the existing element without regenerating the tree.
-The adapter still owns browser events, graph indexing,
-SVG and WebGL resources, raycasting and camera controls.
+Temporary state such as a held arrow, pointer contact or active zoom
+lives in a typed slot on that surface. `Viewer.update` compares control
+snapshots to decide which layers need work.
 
 ## What still lives in JavaScript
 
@@ -172,11 +187,12 @@ callback or hold a WebGL resource in a Hazel value.
 
 - `part9b.js` connects the element to the compiled callback and handles
   trusted fullscreen gestures.
-- `plant.mjs` validates and batches indexed buffers and indexes the graph by ID.
+- `plant.mjs` validates indexed buffers and uploads them to Three.js.
 - `tree.js` manages the renderer, camera and frame loop.
-- `pick.mjs` reports pointer events, ray intersections and projected 3D coordinates.
+- `pick.mjs` reports pointer events, ray intersections and the camera matrix.
 - `diagram.mjs` creates DOM elements from the slide’s SVG tags, attributes
-  and text, then moves the elements as it receives animation frames.
+  and text. It forwards input to Hazel, applies the returned focus and
+  cancellation decisions, and schedules animation frames.
 
 To replace these adapters, the host needs operations for resource
 creation and disposal, event subscription and cancellation, and drawing.
@@ -187,8 +203,8 @@ New instances allocate with `foreign_new`. The sample explicitly names
 its ref `part9b-tree`. Copies using that same ID share the controls in
 the same store. `foreign_modify` applies the pure `step` function. The
 view binds `foreign_get` before drawing. These are the foreign-data
-commands of the livelit API. JS computations remain confined to init
-and update. To check which code compiled, inspect `globalThis.hazelJit` in
+commands of the livelit API. The installed callback also runs JS monad operations
+within the scope of its mounted surface. To check which code compiled, inspect `globalThis.hazelJit` in
 the browser console. The smoke test checks both compiled views and updates.
 
 ## Refreshing the PR screenshots

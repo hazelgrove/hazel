@@ -1,33 +1,28 @@
-import { Raycaster, Vector2 } from "three";
+import { Matrix4, Raycaster, Vector2 } from "three";
 
-// Project lazily. A direct hit needs at most two endpoints.
-export function rayAt(camera, {meshes,graph,nodes,lookup}, x, y, width, height) {
+export function rayAt(camera, {meshes}, x, y, width, height) {
   const ray = new Raycaster();
   ray.setFromCamera(new Vector2(x * 2 / width - 1, 1 - y * 2 / height), camera);
   const [hit] = ray.intersectObjects(meshes, false);
-  const project = ({id,point}) => {
-    const {x,y,z} = point.clone().project(camera);
-    return {id,x,y,z};
-  };
+  // Three.js stores matrices by column. Send four rows in world-to-clip order.
+  const m = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+  const row = i => ({x:m[i], y:m[i+4], z:m[i+8], w:m[i+12]});
   return {hit:hit?.object.geometry.userData.targets[hit.faceIndex] ?? "",
-    cursor:{x,y}, width, height, lookup, project:id => project(graph.get(id)),
-    count:nodes.length, sample:i => project(nodes[i])};
+    cursor:{x,y}, width, height, matrix:{x:row(0), y:row(1), z:row(2), w:row(3)}};
 }
 
-export function onPick(canvas, signal, targetAt, choose, ask, ready, hover) {
-  let session;
-  for (const [name, phase] of Object.entries({
-    pointerdown:"Press", pointermove:"MovePointer", pointerup:"Release", pointercancel:"Cancel", pointerleave:"Leave"
-  })) canvas.addEventListener(name, e => {
-    if (!ready()) return;
+export function modifiers(e) {
+  return {ctrl:!!e.ctrlKey, shift:!!e.shiftKey, alt:!!e.altKey, meta:!!e.metaKey};
+}
+
+export function onPick(canvas, signal, targetAt, ask) {
+  function forward(e) {
+    const contact = {pointer:e.pointerId, x:e.clientX, y:e.clientY};
     // Intersect the mesh before entering the time-limited Hazel callback.
-    const input = phase === "Press" ? {c:phase, v:targetAt(e)} : {c:phase};
-    const reply = ask("Gesture", {phase:input, previous:session ?? ask("NewPointer"),
-      contact:{pointer:e.pointerId, x:e.clientX, y:e.clientY}, primary:e.isPrimary,
-      button:e.button, buttons:e.buttons, touch:e.pointerType === "touch",
-      modified:e.ctrlKey || e.shiftKey || e.metaKey || e.altKey});
-    session = reply.session;
-    if (reply.hover.c !== "Preserve") hover(reply.hover.c === "Preview" ? e : null);
-    if (reply.choice) choose(reply.choice);
-  }, {signal});
+    const rays = e.type === "pointerdown" ? {h:targetAt(contact), t:null} : null;
+    ask("Input", {c:"Gesture", v:{event:e.type, rays, contact, primary:e.isPrimary,
+      button:e.button, buttons:e.buttons, device:e.pointerType, modifiers:modifiers(e)}});
+  }
+  for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel", "pointerleave"])
+    canvas.addEventListener(name, forward, {signal});
 }
