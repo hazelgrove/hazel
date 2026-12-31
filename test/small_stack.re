@@ -208,9 +208,17 @@ let condition = () => {
   );
 };
 
+let display = ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on);
+let render = () => {
+  let seg = ExpToSegment.exp_to_segment(~ctx,~settings=display,other_forms());
+  let text=print(seg);
+  check(bool,"the last expression is printed",true,String.is_substring(text,~substring="false"));
+  check(bool,"the first binding is printed",true,String.is_substring(text,~substring="x0"));
+};
 let tests = (
   "Long programs",
   [
+    test_case("display the first and last lines",`Slow,render),
     test_case(
       "check a program in a condition and at a labeled type",
       `Slow,

@@ -1411,7 +1411,7 @@ let rec parenthesize =
       ~body_of=Grammar.program_body,
       ~enter=Fn.id,
       ~leaf=go,
-      ~finish=(line, body) => node(~already_paren=false, _ => body, line),
+      ~finish=(line, body) => node(~already_paren=already_paren && phys_equal(line,exp), _ => body, line),
       exp,
     )
   };
@@ -4088,11 +4088,17 @@ let item_name =
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
-  switch (Grammar.program_body(exp)) {
+  /* Defensive printing puts parentheses between a semicolon and
+     the next binding. They too can recur once per line. */
+  let body_of = (e: Exp.t) => switch(e.term) {
+  | Parens(body) => Some(body)
+  | _ => Grammar.program_body(e)
+  };
+  switch (body_of(exp)) {
   | None => exp_to_pretty_node(~settings, exp_to_pretty(~settings), exp)
   | Some(_) =>
     Grammar.fold_program(
-      ~body_of=Grammar.program_body,
+      ~body_of,
       ~enter=Fn.id,
       ~leaf=exp_to_pretty(~settings),
       ~finish=(line, body) => exp_to_pretty_node(~settings, _ => body, line),
@@ -4552,7 +4558,7 @@ and exp_to_pretty_node = (~settings: Settings.t, map_body, exp: Exp.t): pretty =
   | Parens(e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ e = go(e);
+    let+ e = map_body(e);
     wrap(exp, [mk_form(Parens, id, [e])]);
   | Projector({ kind, model }, e) =>
     let id = exp |> Exp.rep_id;
@@ -7256,7 +7262,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
           : go(e);
       let_definition(shown_def, e);
     };
-    Any.map_term(~f_exp, ~f_mod, any);
+    TermBase.map_program(~f_exp, ~f_mod, any);
   };
   /* Even a hidden quantifier binds the names printed in its body.
      In particular an alias in Option(X) can stand for such a name.
@@ -7270,7 +7276,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
        ~show_ascriptions=settings.show_ascriptions,
        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
      )
-  |> Any.map_term(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
+  |> TermBase.map_program(~f_exp, ~f_pat, ~f_sig, ~f_hyp);
 };
 let displayed = (~ctx=in_scope_everywhere, ~settings, any) =>
   displayed_by(~ctx, ~settings, any);

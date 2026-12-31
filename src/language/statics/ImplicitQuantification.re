@@ -1414,7 +1414,7 @@ let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
 let rec strip_exp_f = (~keep, continue, e) =>
   strip_layer(
     ~keep,
-    Exp.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep)),
+    strip_exp(~keep),
     continue,
     e,
   )
@@ -1423,13 +1423,14 @@ and strip_typ_f = (~keep, _continue, ty: Typ.t): Typ.t =>
   switch (split_implicit_poly(ty)) {
   | Some((tp, body)) when !keep(tp) => body
   | _ => ty
-  };
+  }
 
-let strip_any = (~keep=_ => false, a: Any.t): Any.t =>
-  Any.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a);
+and strip_any = (~keep=_ => false, a: Any.t): Any.t =>
+  TermBase.map_program(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a)
 
-let strip_exp = (e: Exp.t): Exp.t =>
-  strip_any(Exp(e)) |> Any.is_exp |> Option.value_exn;
+and strip_exp = (~keep,e: Exp.t): Exp.t =>
+  strip_any(~keep,Exp(e)) |> Any.is_exp |> Option.value_exn;
+let strip_exp = strip_exp(~keep=_=>false);
 
 /* Make the choice before taking out any binder. The scope walk
    reports a binder a declaration would capture, or one exposed

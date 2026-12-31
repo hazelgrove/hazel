@@ -95,6 +95,20 @@ and Exp: {
   type t = exp_t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
+  /* For display passes. [enter] can change scope for a line's body
+     and supply its rebuilding function. Otherwise [f_exp] must map
+     the line through its continuation, with the body already mapped. */
+  let program:
+    (
+      ~enter: ('s,t) => option(('s, t => t))=?,
+      ~f_exp: ('s,t => t,t) => t,
+      ~f_typ: ('s,Typ.t => Typ.t,Typ.t) => Typ.t,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      's,t => t,t
+    ) => t;
   let map_term:
     (
       ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
@@ -375,3 +389,14 @@ and StepperFilterKind: {
     t;
   let map: (Exp.t => Exp.t, t) => t;
 };
+
+let map_program:
+  (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      Any.t
+  ) => Any.t;
