@@ -884,44 +884,6 @@ let test_delete_chat_cancels_main_request = () => {
   );
 };
 
-let test_late_text_reply_for_deleted_chat = () => {
-  let agent = with_busy_main(~seq=1, Agent.Utils.init());
-  let deleted = agent.chat_system.current;
-  let scheduled = ref([]);
-  let after_delete =
-    delete_first_chat(agent, scheduled, ~busy_chat_id=deleted);
-  let remaining = after_delete.chat_system.current;
-  let after =
-    run_update(
-      Agent.Update.Action.HandleLLMResponse(
-        mk_reply(~content="late_text_for_deleted_chat", []),
-        deleted,
-        1,
-        0,
-      ),
-      after_delete,
-      scheduled,
-    );
-  let after = drain_scheduled(after, scheduled, ~max_rounds=8);
-  check_chat_gone(after, deleted);
-  check_not_busy(after);
-  check(
-    bool,
-    "ignore flag consumed by the late reply",
-    true,
-    Option.is_none(after.pending_ignore_main_reply_seq),
-  );
-  check(
-    int,
-    "late text not appended to the remaining chat",
-    0,
-    count_substring(
-      "late_text_for_deleted_chat",
-      linear_contents(after, remaining),
-    ),
-  );
-};
-
 let test_late_tool_call_reply_for_deleted_chat = () => {
   let agent = with_busy_main(~seq=1, Agent.Utils.init());
   let deleted = agent.chat_system.current;
@@ -1411,6 +1373,97 @@ let stream_owners = () => {
   );
 };
 
+/* Deletion removes just its chat and selects the newest survivor only if needed. */
+let survivors =
+    (before: ChatSystem.Model.t, deleted, after: ChatSystem.Model.t) => {
+  let current = ChatSystem.Utils.find_chat(after.current, after);
+  let others = Id.Map.remove(before.chat_map, deleted);
+  !Id.Map.mem(after.chat_map, deleted)
+  && Id.Map.mem(after.chat_map, after.current)
+  && (
+    Id.Map.is_empty(others)
+      ? Id.Map.length(after.chat_map) == 1
+      : Id.Map.equal(Poly.equal, others, after.chat_map)
+        && (
+          Id.equal(before.current, deleted)
+            ? List.for_all(Id.Map.data(others), ~f=(c: Chat.Model.t) =>
+                Float.(c.created_at <= current.created_at)
+              )
+            : Id.equal(before.current, after.current)
+        )
+  )
+  || QCheck.Test.fail_report("survivors");
+};
+
+/* A late reply cannot change any conversation or interrupt a later send. */
+let late_reply = (deleted, seq, a: Agent.Model.t) => {
+  let scheduled = ref([]);
+  let reply = mk_reply(~content="late", []);
+  let b =
+    run_update(HandleLLMResponse(reply, deleted, seq, 0), a, scheduled);
+  Poly.equal(a.chat_system, b.chat_system)
+  && Poly.equal(a.awaiting_response, b.awaiting_response)
+  && List.is_empty(scheduled^)
+  && b.pending_ignore_main_reply_seq
+  == (a.main_llm_seq == seq ? None : a.pending_ignore_main_reply_seq)
+  || QCheck.Test.fail_report("late_reply");
+};
+
+let delete_law = {
+  let cases =
+    QCheck.(
+      triple(
+        list_size(Gen.int_bound(5), int_bound(9)),
+        int_bound(99),
+        int_bound(99),
+      )
+    );
+  let holds = ((extra, i, j)) => {
+    let a =
+      List.fold(
+        extra,
+        ~init=Agent.Utils.init(),
+        ~f=(a, time) => {
+          let a = system(a, NewChat("s", "d"));
+          let c =
+            ChatSystem.Utils.find_chat(a.chat_system.current, a.chat_system);
+          {
+            ...a,
+            chat_system:
+              ChatSystem.Utils.update_chat(
+                {
+                  ...c,
+                  created_at: Float.of_int(time),
+                },
+                a.chat_system,
+              ),
+          };
+        },
+      );
+    let ids = Id.Map.keys(a.chat_system.chat_map);
+    let at = i => List.nth_exn(ids, i mod List.length(ids));
+    let deleted = at(i);
+    let seq = i + 1;
+    let busy = with_busy_main(~seq, system(a, SwitchChat(deleted)));
+    let before = system(busy, SwitchChat(at(j)));
+    let after = system(before, DeleteChat(deleted));
+    survivors(before.chat_system, deleted, after.chat_system)
+    && (
+      Option.is_none(after.awaiting_response)
+      || QCheck.Test.fail_report("cancel")
+    )
+    && late_reply(deleted, seq, after)
+    && late_reply(deleted, seq, with_busy_main(~seq=seq + 1, after));
+  };
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=300,
+    "deletion preserves other chats and isolates late replies",
+    cases,
+    holds,
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
@@ -1523,11 +1576,6 @@ let tests = [
         test_delete_chat_cancels_main_request,
       ),
       test_case(
-        "DeleteChat: late text reply for the deleted chat is dropped",
-        `Quick,
-        test_late_text_reply_for_deleted_chat,
-      ),
-      test_case(
         "DeleteChat: late tool-call reply for the deleted chat is dropped",
         `Quick,
         test_late_tool_call_reply_for_deleted_chat,
@@ -1572,6 +1620,7 @@ let tests = [
         `Quick,
         test_delete_chat_flushes_queue_of_remaining_chat,
       ),
-    ],
+    ]
+    @ delete_law,
   ),
 ];
