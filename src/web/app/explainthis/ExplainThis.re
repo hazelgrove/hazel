@@ -2146,7 +2146,7 @@ let view =
             ~section_clss="syntactic-form",
             ~title=
               switch (rule) {
-              | Some({ rule, _ }) => "`" ++ Rule.show(rule) ++ "`"
+              | Some({ rule, _ }) => Rule.show(rule)
               | None => "Unknown Rule"
               },
             syn_form_Drv @ explanation_Drv,

@@ -66,12 +66,15 @@ module Model = {
     open Util.OptUtil.Syntax;
     let z = model.editor.state.zipper;
     let { term_data, measured, _ }: CachedSyntax.t = model.editor.syntax;
-    let sel = z.selection.content;
     if (Selection.is_empty(z.selection)
         || Selection.is_buffer(z.selection)
         || Zipper.has_char_selection(z)) {
       None;
     } else {
+      let sel =
+        z.selection.content
+        |> Segment.trim_secondary(Left)
+        |> Segment.trim_secondary(Right);
       let* id = TermData.get_root_id_using_ranges(sel, term_data, measured);
       let* segment = TermData.segment(id, term_data);
       if (segment == sel) {

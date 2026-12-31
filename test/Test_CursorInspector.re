@@ -1154,17 +1154,20 @@ let cursor_of = (statics, z) => {
 /* Selecting the whole program inspects its root from either end. */
 let selection_inspects_the_root = code => {
   open Haz3lcore;
-  let z =
-    Test_Editing.perform(
-      AtOnce.zipper(String.strip(code)),
-      [Select(All)],
-    );
+  let z = Test_Editing.perform(AtOnce.zipper(code), [Select(All)]);
   let statics = editor_statics(z);
   let root = Exp.rep_id(statics.term);
+  let presented =
+    Indicated.presented(
+      statics.info_map,
+      Statics.Map.lookup(root, statics.info_map),
+    )
+    |> Option.value_exn;
   let sees_root = z => {
     let cursor = cursor_of(statics, z);
     Option.exists(cursor.inspected, ~f=info =>
-      Id.equal(root, Info.id_of(info))
+      Id.equal(Info.id_of(presented), Info.id_of(info))
+      && Cls.equal(Info.cls_of(presented), Info.cls_of(info))
     );
   };
   !Selection.is_empty(z.selection)
@@ -1175,17 +1178,24 @@ let selection_inspects_the_root = code => {
      });
 };
 
-let selected_programs =
+let selected_programs = {
+  let edge = QCheck.Gen.oneof_list([" ", "\n", "#outer# ", " #end#\n"]);
   QCheck.make(
     ~print=Fn.id,
-    Programs.gen(
-      ~one_result=true,
-      {
-        ...Programs.running,
-        size: 1,
-      },
+    QCheck.Gen.map3(
+      (left, code, right) => left ++ code ++ right,
+      edge,
+      Programs.gen(
+        ~one_result=true,
+        {
+          ...Programs.running,
+          size: 1,
+        },
+      ),
+      edge,
     ),
   );
+};
 
 let selection_law =
   QuickAndSlow.law(
@@ -1201,6 +1211,58 @@ let tests = (
   warning_law
   @ selection_law
   @ [
+    test_case(
+      "select all presents wrapped terms and ignores outer trivia", `Quick, () =>
+      List.iter(["1 + 2 ", "1 + 2\n", "#first# (1, 2) #last#"], ~f=src =>
+        check(bool, src, true, selection_inspects_the_root(src))
+      )
+    ),
+    test_case(
+      "a buffer keeps the caret reading",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        /* Hold syntax and statics fixed so that only the selection mode
+           changes. Rechecking would discard the buffer and its ids. */
+        let normal = Test_Editing.parse_zipper("§1 + 2¦");
+        let statics = editor_statics(normal);
+        let term = Option.map(~f=ErrorPrint.term_string_of);
+        check(
+          option(string),
+          "normal",
+          Some("1 + 2"),
+          term(cursor_of(statics, normal).inspected),
+        );
+        let z = {
+          ...normal,
+          selection: {
+            ...normal.selection,
+            mode: Buffer(Parsed),
+          },
+        };
+        let caret = term(Indicated.presented_ci(z, statics.info_map));
+        check(option(string), "caret", Some("2"), caret);
+        check(
+          option(string),
+          "buffer",
+          caret,
+          term(cursor_of(statics, z).inspected),
+        );
+      },
+    ),
+    test_case(
+      "a pattern hole explains its alias",
+      `Quick,
+      () => {
+        let shown = at_caret("type t = Int in let ¦? : t = 1 in 1");
+        check(
+          bool,
+          shown,
+          true,
+          in_order(["pattern", "of type", "t", "=", "Int"], shown),
+        );
+      },
+    ),
     test_case("only annotations supply expectations across a let", `Quick, () =>
       List.iter(
         [

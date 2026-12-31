@@ -417,10 +417,11 @@ let mismatch_feedback = (rule, concl, prems, required, advice) => {
           }),
       },
     );
-  let shown =
-    Virtual_dom_test_helpers.Node_helpers.(
-      view |> unsafe_convert_exn |> inner_text
-    );
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let node = H.unsafe_convert_exn(view);
+  let heading = H.select(node, ~selector=".section-title") |> List.hd_exn;
+  check(string, "plain heading", Rule.show(rule), H.inner_text(heading));
+  let shown = H.inner_text(node);
   List.iter(
     [Rule.show(rule) ++ " requires " ++ required, advice], ~f=substring =>
     check(bool, shown, true, String.is_substring(shown, ~substring))
