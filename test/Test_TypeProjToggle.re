@@ -48,15 +48,8 @@ let render_offside =
         Ui_effect.Ignore;
       },
       parent: _ => Ui_effect.Ignore,
-      view_seg:
-        (
-          ~background as _bg=?,
-          ~classes as _cl=?,
-          ~text_only as _tx=?,
-          ~bare as _bare=?,
-          _sort,
-          _seg,
-        ) => Virtual_dom.Vdom.Node.none,
+      view_typ: ProjectorStubs.view_typ,
+      view_seg: ProjectorStubs.view_seg,
       status: {
         kind: Statics,
         sort: Exp,
@@ -156,6 +149,7 @@ let every_toggle_changes_the_arrow =
           | InfoTPat(_)
           | InfoMod(_)
           | InfoSig(_)
+          | InfoHyp(_)
           | InfoMPat(_)
           | InfoLabel(_)
           | Secondary(_) => true

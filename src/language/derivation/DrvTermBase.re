@@ -21,6 +21,13 @@ type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
 
+/* What to put in place of a name that is quoted, `$x` */
+type unquoted =
+  | Name(Var.t)
+  /* a term, which has to be of the sort that is quoted there */
+  | Term(any_t)
+  | NoTerm(type_hole);
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -41,6 +48,9 @@ module rec Any: {
   let annotation_trace: t => IdTagged.annotation_trace;
 
   let sort: t => DrvSort.t;
+
+  let map_quoted: (Var.t => unquoted, t) => t;
+  let quoted_names: t => list(Var.t);
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -88,6 +98,109 @@ module rec Any: {
     };
     let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
     acc^;
+  };
+
+  let map_quoted = (unquote: Var.t => unquoted, any: t): t => {
+    /* `of_name` and `of_hole` make terms of the sort of the name, and `of_sort`
+       finds the one of that sort. */
+    let put = (x, ~of_name, ~of_hole, ~of_sort) =>
+      switch (unquote(x)) {
+      | Name(y) => of_name(y)
+      | Term(any) =>
+        Option.value(
+          of_sort(any),
+          ~default=of_hole(DrvGrammar.AbbrNotDrvTerm),
+        )
+      | NoTerm(hole) => of_hole(hole)
+      };
+    /* In each sort, no other form is a name that is quoted. */
+    let f_exp = (continue, e: exp_t): exp_t =>
+      switch (e.term) {
+      | Quote(x) => {
+          ...e,
+          term:
+            put(
+              x,
+              ~of_name=(x): exp_term => Quote(x),
+              ~of_hole=(hole): exp_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Exp({ term, _ }) => Some(term)
+                | Pat(_)
+                | Typ(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(e)
+      };
+    let f_pat = (continue, p: pat_t): pat_t =>
+      switch (p.term) {
+      | Quote(x) => {
+          ...p,
+          term:
+            put(
+              x,
+              ~of_name=(x): pat_term => Quote(x),
+              ~of_hole=(hole): pat_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Pat({ term, _ }) => Some(term)
+                | Exp(_)
+                | Typ(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(p)
+      };
+    let f_typ = (continue, t: typ_t): typ_t =>
+      switch (t.term) {
+      | Quote(x) => {
+          ...t,
+          term:
+            put(
+              x,
+              ~of_name=(x): typ_term => Quote(x),
+              ~of_hole=(hole): typ_term => Hole(hole),
+              ~of_sort=
+                fun
+                | Typ({ term, _ }) => Some(term)
+                | Exp(_)
+                | Pat(_)
+                | TPat(_) => None,
+            ),
+        }
+      | _ => continue(t)
+      };
+    let f_tpat = (continue, tp: tpat_t): tpat_t =>
+      switch (tp.term) {
+      | Quote(x) => {
+          ...tp,
+          term:
+            put(
+              x,
+              ~of_name=(x): tpat_term => Quote(x),
+              ~of_hole=(hole): tpat_term => Hole(hole),
+              ~of_sort=
+                fun
+                | TPat({ term, _ }) => Some(term)
+                | Exp(_)
+                | Pat(_)
+                | Typ(_) => None,
+            ),
+        }
+      | _ => continue(tp)
+      };
+    map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, any);
+  };
+
+  let quoted_names = (any: t): list(Var.t) => {
+    let names = ref([]);
+    let note = x => {
+      names := [x, ...names^];
+      Name(x);
+    };
+    ignore(map_quoted(note, any));
+    names^;
   };
 
   let sort = (any: t): DrvSort.t =>

@@ -3,7 +3,7 @@ open Alcotest;
 open Language;
 
 let parse_menhir_exp = (src: string): TermBase.Exp.t =>
-  MenhirParser.Interface.parse_program(src)
+  Haz3lcore.FastParse.parse_program(src)
   |> MenhirParser.Conversion.Exp.of_menhir_ast
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.mk_internal([Id.mk()]));
 
@@ -1689,7 +1689,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_closed_elab(
           "single-arg Option(MyInt)",
@@ -1831,7 +1839,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_ok_and_restatics(
           "Flip(Int, Bool) with L(true)",
@@ -1954,7 +1970,15 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             0,
             List.length(Statics.Map.error_ids(m_elab)),
           );
-          Test_Statics_Properties.check_elaboration_preserves_type(exp);
+          check(
+            bool,
+            name ++ ": the elaboration has a type to compare",
+            true,
+            Test_Statics_Properties.check_elaboration_preserves_type(
+              ~exactly=true,
+              exp,
+            ),
+          );
         };
         check_pat_elab(
           "unannotated Option match",
@@ -1964,6 +1988,23 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "unannotated user multi-param constructor match",
           {|type Pair(a, b) = + Mk(a, b) in let f = fun p -> case p | Mk(x, y) => x end in f(Mk(1, true))|},
         );
+      },
+    ),
+    test_case(
+      "A constructor sees the result of an arrow through recursion",
+      `Quick,
+      () => {
+        let accepts = src =>
+          check(int, src, 0, List.length(static_errors(src)));
+        accepts("let f : rec R -> R -> (+ Wrap(R)) = Wrap in 1");
+        accepts(
+          "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
+        );
+        accepts(
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A.f = Wrap in 1",
+        );
+        let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
+        check(int, loop, 1, List.length(static_errors(loop)));
       },
     ),
     test_case(
@@ -2017,6 +2058,29 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Nil",
           ["L(Rose(Int))"],
           "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
+        );
+        /* Naming the family again also reintroduces Wrap. Both names
+           and a field that selects it give Wrap the same argument. */
+        let box = "type Box(t) = + Wrap(t) in type B = Box in ";
+        List.iter(
+          [
+            "B(Int)",
+            "Box(Int)",
+            "(rec R -> (a=Box(Int), b=R)).a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool)).a",
+          ],
+          ~f=annotation =>
+          gets(
+            "Wrap",
+            ["Int -> B(Int)"],
+            box ++ "let x : " ++ annotation ++ " = Wrap(1) in x",
+          )
+        );
+        gets(
+          "Wrap",
+          ["Int -> B(Int)"],
+          box
+          ++ "type T(a) = (x=Box(a), y=T(a).x) in let v : T(Int).y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(

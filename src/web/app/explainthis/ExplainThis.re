@@ -506,21 +506,6 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
   };
 };
 
-let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p)
-  | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | _ => pat
-  };
-};
-
-let rec bypass_parens_pat = (pat: Pat.t) => {
-  switch (pat.term) {
-  | Parens(p) => bypass_parens_pat(p)
-  | _ => pat
-  };
-};
-
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
@@ -899,9 +884,23 @@ let decide =
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(SigModule) => message_single(SigModuleDecl.single)
+    | Sig(Invalid | EmptyHole | MultiHole)
+    /* Not classes of a signature item. */
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | Hyp(_)
+    | MPat(_)
+    | Label(_) => Prose("Signature item")
     }
   | Some(InfoMPat(_)) => Prose("Module name")
+  | Some(InfoHyp(_)) => Prose("Theorem name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term) {
     | Label(name) => get_message(LabelTerm.labels(name))
@@ -997,7 +996,7 @@ let decide =
             group,
           );
         };
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(body);
         switch (pat.term) {
@@ -1182,7 +1181,7 @@ let decide =
         }
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
-        let pat = bypass_parens_and_annot_pat(pat);
+        let pat = Pat.unannotated(pat);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
@@ -1331,14 +1330,11 @@ let decide =
         | Projector(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Theorem(pat, thm, body) =>
-        let pat_id = IdTagged.rep_id(pat);
+      | Theorem(name, thm, body) =>
+        let name_id = IdTagged.rep_id(name);
         let thm_id = IdTagged.rep_id(thm);
         let body_id = IdTagged.rep_id(body);
-        get_message(TheoremExp.tests(~pat_id, ~thm_id, ~body_id));
-      | ProofObject(exp) =>
-        let typ_id = IdTagged.rep_id(exp);
-        get_message(ProofObjectExp.proof_of_exps(~typ_id));
+        get_message(TheoremExp.tests(~name_id, ~thm_id, ~body_id));
       | Forall(pat, typ) =>
         let pat_id = IdTagged.rep_id(pat);
         let body_id = IdTagged.rep_id(typ);
@@ -1557,7 +1553,8 @@ let decide =
       };
     get_message_exp(term.term);
   | Some(InfoPat({ user_term: term, _ })) =>
-    switch (bypass_parens_pat(term).term) {
+    let pat = Pat.strip_wrappers(term);
+    switch (pat.term) {
     | EmptyHole => get_message(HolePat.empty_hole)
     | MultiHole(_) => get_message(HolePat.multi_hole)
     | Wild => get_message(TerminalPat.wild)
@@ -1634,7 +1631,7 @@ let decide =
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(bypass_parens_pat(term))) {
+      switch (Pat.ctr_name(x), curried_spine(pat)) {
       | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
       | (None, Some((head, args))) =>
         get_message(
@@ -1654,9 +1651,9 @@ let decide =
     | Invalid(_) => Prose("Not a valid pattern")
     | Parens(_)
     | Projector(_) =>
-      // Shouldn't be hit?
+      /* Already stripped. */
       NoDoc
-    }
+    };
   | Some(InfoTyp({ user_term: term, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
@@ -1715,9 +1712,6 @@ let decide =
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
       get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
-    | ProofOf(exp) =>
-      let body_id = IdTagged.rep_id(exp);
-      get_message(ProofOfTyp.proof_of(~body_id));
     | Arrow(arg, result) =>
       let arg_id = IdTagged.rep_id(arg);
       let result_id = IdTagged.rep_id(result);

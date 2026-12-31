@@ -9,13 +9,26 @@ type judgement = {
   typ: Lazy.t(Typ.t),
 };
 
+/* The judging of the outermost recursive type on the way. The first time through,
+   the names of recursive types are abstract. A callee that is an entry of one can
+   have no kind then, and if one is so [missing], all is judged once more, with
+   each name standing for what it was defined as the first time. */
+type recursion = {
+  missing: ref(bool),
+  /* By the body as written. VALID for one judging, where a body is in one ctx. */
+  first: ObjectTable.t(Typ.t, Typ.t),
+  is_first: bool,
+};
+
 /* What one way through a type keeps, and what it is given. */
 type scope = {
   found: TypWalk.visits(judgement),
   /* The normal forms that finding kinds takes. */
   forms: Typ.normal_forms,
-  /* The names in scope that recursive types have for themselves. */
+  /* The names in scope that recursive types have for themselves, while these
+     are abstract. */
   own: list(TyVar.t),
+  recursion: option(recursion),
   /* The kind statics has recorded for a written type, so that it is not worked
      out again. */
   known: Typ.t => option(TypKind.t),
@@ -23,10 +36,12 @@ type scope = {
   judged: bool,
 };
 
-let new_scope = (~own=[], ~known=_ => None, ()): scope => {
+let new_scope = (~known=_ => None, ~forms=?, ctx): scope => {
   found: TypWalk.visits(),
-  forms: Typ.new_normal_forms(),
-  own,
+  forms:
+    Option.value_or_thunk(forms, ~default=() => Typ.normal_forms_in(ctx)),
+  own: [],
+  recursion: None,
   known,
   judged: false,
 };
@@ -35,6 +50,12 @@ let new_scope = (~own=[], ~known=_ => None, ()): scope => {
    is written is one. An internal unknown says that nobody wrote a type, and at
    a `let` statics would then read the definition as if it had no annotation. */
 let written_unknown: Typ.term = Unknown(Hole(EmptyHole));
+
+let under = (names, scope) => {
+  ...scope,
+  found: TypWalk.under(names, scope.found),
+  forms: Typ.under_names(names, scope.forms),
+};
 
 let type_ = Lazy.from_val(TypKind.Type);
 
@@ -66,18 +87,9 @@ and judge_form = (scope, ctx, ty) => {
   let part = judge(scope, ctx);
   let proper_part = t => as_proper(scope, ctx, part(t));
   /* The body of a binder [tp], in the ctx it is read in. */
-  let body_of = (~scope=scope, ~typ_kind=?, ~own=[], tp, body) => {
+  let body_of = (~scope=scope, ~typ_kind=?, tp, body) => {
     let names = TPat.tyvars_of(tp);
-    judge(
-      {
-        ...scope,
-        found: TypWalk.under(names, scope.found),
-        forms: Typ.under_names(names, scope.forms),
-        own: own @ scope.own,
-      },
-      Typ.bind_apart(~typ_kind?, ctx, tp),
-      body,
-    );
+    judge(under(names, scope), Typ.bind_apart(~typ_kind?, ctx, tp), body);
   };
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
@@ -104,7 +116,7 @@ and judge_form = (scope, ctx, ty) => {
      Those of a recursive type inside itself can. */
   let taking_entries = (tys, term: Typ.term): Typ.term => {
     let is_unknown = ty =>
-      switch (Typ.weak_head_normalize(ctx, ty).term) {
+      switch (Typ.weak_head_normalize(~forms=scope.forms, ctx, ty).term) {
       | Var(x) =>
         Ctx.is_abstract(ctx, x)
         && !List.mem(scope.own, x, ~equal=TyVar.equal)
@@ -118,8 +130,7 @@ and judge_form = (scope, ctx, ty) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | Deferral
-  | ProofOf(_) => as_written(Type)
+  | Deferral => as_written(Type)
   | Var(name) =>
     /* A free one has the unknown kind, so `L(a)` with `L` unbound gets only
        the free-variable mark, not also one for applying it. */
@@ -139,8 +150,7 @@ and judge_form = (scope, ctx, ty) => {
   | Projector(_, t) => part(t)
   | List(t) => proper(() => List(proper_part(t)))
   | Arrow(t1, t2) => proper(() => Arrow(proper_part(t1), proper_part(t2)))
-  | Prod(ts) =>
-    proper(() => Prod(List.map(~f=TupleEntry.map_type(proper_part), ts)))
+  | Prod(ts) => proper(() => Prod(TupleEntry.map_types(proper_part, ts)))
   | Sum(variants) =>
     proper(() => Sum(ConstructorMap.map_preserving(proper_part, variants)))
   /* No kind on its own: it is only ever the arguments of an application,
@@ -168,17 +178,8 @@ and judge_form = (scope, ctx, ty) => {
          parameterized export reports its full `(Type, …) -> Type` kind. */
       kind:
         kind(() => {
-          let resolved =
-            Typ.weak_head_normalize(
-              ~forms=scope.forms,
-              ctx,
-              rewrap(projection()),
-            );
-          switch (resolved.term) {
-          | ProdProjection(_) => Type
-          /* It has been reduced to the entry it takes. */
-          | _ => kind_of_judged(scope, ctx, resolved)
-          };
+          let (kind, _, _) = project(scope, ctx, rewrap(projection()));
+          kind;
         }),
       typ:
         typ(() => rewrap(taking_entries([Lazy.force(t)], projection()))),
@@ -201,22 +202,44 @@ and judge_form = (scope, ctx, ty) => {
       List.map(TypDeferral.slots(arg), ~f=slot =>
         (slot, TypDeferral.is_deferral(slot) ? None : Some(part(slot)))
       );
-    let slot_kinds =
-      lazy(
-        List.map(slots, ~f=((_, judged)) =>
-          Option.map(judged, ~f=({ kind, _ }) => Lazy.force(kind))
-        )
-      );
+    /* An unknown absorbs a deferral, including one from an error in
+       an earlier definition. A loop like rec R -> R has no result
+       kind to offer but still abstracts over the indicated slots. */
+    let at_slots =
+      lazy({
+        let k = Lazy.force(fn.kind);
+        if (TypKind.equal(k, Unknown) && TypDeferral.has_deferral(arg)) {
+          switch (Typ.unfold_recursive(ctx, Lazy.force(fn.typ))) {
+          | None =>
+            let params = List.map(slots, ~f=_ => TypKind.Type);
+            (TypKind.arrows(params, Unknown), false);
+          | Some({ term: Unknown(_), _ }) => (k, true)
+          /* Other heads, including an unbound variable, keep the call. */
+          | Some(_) => (k, false)
+          };
+        } else {
+          (k, false);
+        };
+      });
     {
+      /* Result kind depends only on which slots are deferred. Asking for
+         an argument's kind here can demand the result itself, as in
+         A.x when x = rec S -> First(S, A.x). Check the supplied kinds
+         once, when judging the application below. */
+
       kind:
         kind(() =>
           TypKind.apply_slots_kind(
-            Lazy.force(fn.kind),
-            Lazy.force(slot_kinds),
+            fst(Lazy.force(at_slots)),
+            List.map(slots, ~f=snd),
           )
         ),
       typ:
         typ(() => {
+          let slot_kinds =
+            List.map(slots, ~f=((_, judged)) =>
+              Option.map(judged, ~f=({ kind, _ }) => Lazy.force(kind))
+            );
           let slots =
             List.map(slots, ~f=((slot, judged)) =>
               Option.value_map(judged, ~default=slot, ~f=({ typ, _ }) =>
@@ -231,13 +254,21 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
-          Option.is_some(
-            TypKind.apply_slots(
-              Lazy.force(fn.kind),
-              Lazy.force(slot_kinds),
-            ),
-          )
+          let (fn_kind, absorbs) = Lazy.force(at_slots);
+          let callee = Lazy.force(fn.typ);
+          Option.iter(scope.recursion, ~f=({ missing, _ }) =>
+            if (TypKind.equal(fn_kind, Unknown)
+                && List.exists(
+                     Typ.free_vars(callee),
+                     ~f=List.mem(scope.own, ~equal=TyVar.equal),
+                   )) {
+              missing := true;
+            }
+          );
+          /* Retain the name of the callee to avoid moving a recovered
+             error from a definition to a use of it. */
+          let ap = absorbs ? callee : rewrap(TypParamAp(callee, arg));
+          Option.is_some(TypKind.apply_slots(fn_kind, slot_kinds))
             ? ap : at_unknown_args(scope, ctx, ap);
         }),
     };
@@ -258,11 +289,121 @@ and judge_form = (scope, ctx, ty) => {
       kind,
       typ:
         typ(() => {
-          let own = TPat.tyvars_of(tp);
-          let body = body_of(~typ_kind=Lazy.force(kind), ~own, tp, body);
-          rewrap(Rec(tp, Lazy.force(body.typ)));
+          let typ_kind = Lazy.force(kind);
+          let abstract = Typ.bind_apart(~typ_kind, ctx, tp);
+          rewrap(
+            Rec(
+              tp,
+              snd(
+                recursive_body_in(scope, abstract, tp, [], typ_kind, body),
+              ),
+            ),
+          );
         }),
     };
+  };
+}
+/* The kind, the entry to show at the dot and the projections on a circle,
+   all from one reduction of the judged operand. */
+and project = (scope, ctx, ty) => {
+  let cycle = ref([]);
+  let resolved =
+    Typ.weak_head_normalize(
+      ~on_cycle=sites => cycle := sites,
+      ~forms=scope.forms,
+      ctx,
+      ty,
+    );
+  let kind =
+    switch (resolved.term) {
+    /* A folded recursive entry is a proper type. */
+    | ProdProjection(_) => TypKind.Type
+    /* Any other entry has the kind of its head. */
+    | _ => kind_of_judged(scope, ctx, resolved)
+    };
+  (kind, resolved, cycle^);
+}
+/* In A = (x=Int, y=A.x(Int)), the callee has unknown kind while A is abstract.
+   Only if a callee's kind was missing, all is judged again with the first
+   definition available, so the bad application is erased too. Once for the
+   outermost recursive type and those in it together: if each judged its own
+   body again, the work would double with each that is in another. */
+and recursive_body_in = (scope, ctx, tp, params, typ_kind, body) => {
+  let names = TPat.tyvars_of(tp);
+  let check = (scope, ctx) =>
+    Lazy.force(judge(under(names, scope), ctx, body).typ);
+  let first_in = (scope, recursion) => {
+    let typ =
+      check(
+        {
+          ...scope,
+          own: names @ scope.own,
+          recursion: Some(recursion),
+        },
+        ctx,
+      );
+    ObjectTable.set(recursion.first, body, typ);
+    typ;
+  };
+  let again_in = (scope, recursion) => {
+    /* What was in an ill-kinded part the first time was replaced with it. */
+    let first =
+      Option.value_or_thunk(
+        ObjectTable.find(recursion.first, body), ~default=() =>
+        first_in(
+          scope,
+          {
+            ...recursion,
+            is_first: true,
+          },
+        )
+      );
+    let ctx =
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(name) =>
+        let typ = Typ.temp(Rec(tp, Typ.type_function(params, first)));
+        Typ.bind_named(ctx, ~name, ~typ_kind, tp, Singleton(typ));
+      | None => ctx
+      };
+    /* Bind this same first definition when recording errors. In
+       S = S(_)(_, _), the recovered hole would hide the arity error. */
+    (
+      first,
+      check(
+        {
+          ...scope,
+          recursion: Some(recursion),
+        },
+        ctx,
+      ),
+    );
+  };
+  switch (scope.recursion) {
+  | Some({ is_first: true, _ } as recursion) =>
+    let first = first_in(scope, recursion);
+    (first, first);
+  | Some({ is_first: false, _ } as recursion) => again_in(scope, recursion)
+  | None =>
+    /* What is found in one of the two holds in that one only. */
+    let apart = () => {
+      ...scope,
+      found: TypWalk.visits(),
+    };
+    let recursion = {
+      missing: ref(false),
+      first: ObjectTable.create(),
+      is_first: true,
+    };
+    let first = first_in(apart(), recursion);
+    recursion.missing^
+      ? again_in(
+          apart(),
+          {
+            ...recursion,
+            is_first: false,
+          },
+        )
+      : (first, first);
   };
 }
 /* What stands for a judged type where a proper type must be. */
@@ -315,12 +456,32 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   };
 };
 
-let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  Lazy.force(judge(new_scope(~known?, ()), ctx, ty).kind);
+let kind_of_typ = (~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
+  Lazy.force(judge(new_scope(~known?, ~forms?, ctx), ctx, ty).kind);
+
+let projection = (~at, ~forms, ctx, operand, label) =>
+  project(
+    new_scope(~forms, ctx),
+    ctx,
+    {
+      annotation: at,
+      term: ProdProjection(operand, label),
+    },
+  );
+
+let recursive_body = (~forms=?, ctx, tp, params, typ_kind, body) =>
+  recursive_body_in(
+    new_scope(~forms?, ctx),
+    ctx,
+    tp,
+    params,
+    typ_kind,
+    body,
+  );
 
 let erase_kind_errors =
-    (~any_kind=false, ~own=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let scope = new_scope(~own?, ~known?, ());
+    (~any_kind=false, ~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let scope = new_scope(~known?, ~forms?, ctx);
   let judged = judge(scope, ctx, ty);
   any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
 };

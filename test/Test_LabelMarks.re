@@ -1,7 +1,8 @@
 /* Where the error on a tuple's label is marked. An error whose cause is the
-   label itself is one mark, on the label: the editor draws it there, the
-   problems panel lists it once, jumping to the next problem goes there, and
-   the inspector explains it there. */
+   label itself is one mark, on the label: the problems panel lists it once,
+   jumping to the next problem goes there, and the inspector explains it there.
+   The editor draws it on the label alone for an entry, and around `.label` as
+   one postfix operator for a projection. */
 
 open Alcotest;
 open Language;
@@ -34,15 +35,28 @@ let parse_places = (written: string): (string, list((int, int))) => {
   };
 };
 
-/* The columns the editor draws the marks on [ids] at, in order */
+/* The columns of the shards the editor draws the marks on [ids] at, in order */
 let drawn_at =
     (editor: Haz3lcore.Editor.Model.t, ~info_map, ids): list((int, int)) => {
-  let measured = editor.syntax.measured;
+  let { measured, term_data, terms, _ }: Haz3lcore.CachedSyntax.t =
+    editor.syntax;
   Haz3lcore.ErrorSites.drawn(~info_map, ~measured, ids)
-  |> List.map(~f=id =>
-       switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
-       | Some({ origin, last }) => (origin.col, last.col)
-       | None => fail("a mark is drawn where nothing is measured")
+  |> List.concat_map(~f=id =>
+       switch (Haz3lcore.TermData.root_tile(id, term_data)) {
+       | Some(tile) =>
+         Web.Arms.tiles_data(~term_data, ~terms, ~measured, tile)
+         |> List.concat_map(~f=((_, _, shards)) =>
+              List.map(
+                shards,
+                ~f=((_, { origin, last }: Haz3lcore.Measured.measurement)) =>
+                (origin.col, last.col)
+              )
+            )
+       | None =>
+         switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
+         | Some({ origin, last }) => [(origin.col, last.col)]
+         | None => fail("a mark is drawn where nothing is measured")
+         }
        }
      )
   |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b));
@@ -67,6 +81,7 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -95,7 +110,7 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
   go(start, []);
 };
 
-/* [written] has one error, marked where it says, with this message. */
+/* [written] has an error at each place that it says, all with this message. */
 let marked = (name: string, written: string, expected: string) =>
   test_case(
     name,
@@ -112,7 +127,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         list(string),
         "messages",
-        [expected],
+        List.map(places, ~f=_ => expected),
         List.map(errors, ~f=message),
       );
       check(
@@ -125,7 +140,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         int,
         "errors the problems panel lists",
-        1,
+        List.length(places),
         List.count(problems, ~f=(p: Haz3lcore.ProblemCollection.problem) =>
           switch (p.category) {
           | Syntax
@@ -147,8 +162,8 @@ let marked = (name: string, written: string, expected: string) =>
         );
       check(
         int,
-        "stops at the error when jumping to the next problem",
-        1,
+        "stops at the errors when jumping to the next problem",
+        List.length(places),
         List.count(stops(editor), ~f=stop =>
           List.mem(shown_at, stop, ~equal=Id.equal)
         ),
@@ -197,6 +212,7 @@ let marked = (name: string, written: string, expected: string) =>
         | InfoTPat(_)
         | InfoMod(_)
         | InfoSig(_)
+        | InfoHyp(_)
         | InfoMPat(_)
         | Secondary(_) => ()
         }
@@ -273,8 +289,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "(a=1, b=2, ⟦a⟧=3)",
+        "a repeated label, at each of its entries",
+        "(⟦a⟧=1, b=2, ⟦a⟧=3)",
         "Duplicate label",
       ),
       marked(
@@ -290,22 +306,32 @@ let tests = [
       marked("a term that is no label", "(1 ⟦+⟧ 2=1, b=2)", "Invalid label"),
       marked(
         "a label a projection does not find",
-        "let t = (a=1, b=2) in t.⟦c⟧",
+        "let t = (a=1, b=2) in t⟦.c⟧",
+        "Label not found",
+      ),
+      marked(
+        "a label a module projection does not find",
+        "module M = { let x = 1 } in M⟦.y⟧",
+        "Label not found",
+      ),
+      marked(
+        "a label a chained projection does not find",
+        "let t = (a=(b=1)) in t.a⟦.c⟧",
         "Label not found",
       ),
       marked(
         "a label a projection from a list does not find",
-        "let t = [(a=1, b=2)] in t.⟦c⟧",
+        "let t = [(a=1, b=2)] in t⟦.c⟧",
         "Label not found",
       ),
       marked(
         "a token that is no label in a projection",
-        "let t = (a=1, b=2) in t.⟦1⟧",
+        "let t = (a=1, b=2) in t⟦.1⟧",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "let t = (a=1, b=2) in t.⟦_⟧",
+        "let t = (a=1, b=2) in t⟦._⟧",
         "Invalid label",
       ),
       marked(
@@ -320,7 +346,7 @@ let tests = [
       ),
       marked(
         "a label select_labels repeats",
-        "select_labels((a=1, b=2), `a`, ⟦`a`⟧)",
+        "select_labels((a=1, b=2), ⟦`a`⟧, ⟦`a`⟧)",
         "Duplicate label",
       ),
       marked(
@@ -399,8 +425,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "fun (a=x, ⟦a⟧=y) -> 1",
+        "a repeated label, at each of its entries",
+        "fun (⟦a⟧=x, ⟦a⟧=y) -> 1",
         "Duplicate label",
       ),
       marked(
@@ -454,13 +480,13 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "let p : (a=Int, ⟦a⟧=Int) = ? in p",
+        "a repeated label, at each of its entries",
+        "let p : (⟦a⟧=Int, ⟦a⟧=Int) = ? in p",
         "Duplicate label",
       ),
       marked(
         "a repeated label where another is expected",
-        "let p : (a=Int, b=Int) = (? : (a=Int, ⟦a⟧=Int)) in p",
+        "let p : (a=Int, b=Int) = (? : (⟦a⟧=Int, ⟦a⟧=Int)) in p",
         "Duplicate label",
       ),
       marked(
@@ -475,17 +501,17 @@ let tests = [
       ),
       marked(
         "a label a projection does not find",
-        "type T = (a=Int, b=Int) in let x : T.⟦c⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦.c⟧ = ? in x",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
         "a token that is no label in a projection",
-        "type T = (a=Int, b=Int) in let x : T.⟦1⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦.1⟧ = ? in x",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "type T = (a=Int, b=Int) in let x : T.⟦_⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T⟦._⟧ = ? in x",
         "Invalid label",
       ),
       marked(

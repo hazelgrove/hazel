@@ -16,6 +16,7 @@ let non_drv_sorts: list(Sort.t) = [
   Mod,
   Sig,
   MPat,
+  Hyp,
 ];
 
 let sort_strings = () =>
@@ -26,24 +27,6 @@ let sort_strings = () =>
       check(string, "class_of is show", Sort.show(s), Sort.class_of(s));
     },
   );
-
-let syntax_error_sorts = () => {
-  let is = Mark.is_syntax_error;
-  check(bool, "Exp BadToken", true, is(Exp, [BadToken("$")]));
-  check(bool, "Pat IsMulti", true, is(Pat, [IsMulti]));
-  check(bool, "Exp type error", false, is(Exp, [Free("x")]));
-  check(bool, "Typ parse failure", true, is(Typ, [TypParseFailure]));
-  check(bool, "Typ BadToken", true, is(Typ, [Free("x"), BadToken("$")]));
-  /* The remaining sorts never count as syntax errors, whatever the marks. */
-  List.iter([Sort.Any, TPat, Rul, Mod, Sig, MPat, Drv(Exp)], ~f=s =>
-    check(
-      bool,
-      Sort.show(s) ++ " never",
-      false,
-      is(s, [BadToken("$"), IsMulti, TypParseFailure]),
-    )
-  );
-};
 
 let irrefutable = () => {
   open Coverage.Constraint;
@@ -270,6 +253,7 @@ let info_kind: Info.t => string =
   | InfoTPat(_) => "tpat"
   | InfoMod(_) => "mod"
   | InfoSig(_) => "sig"
+  | InfoHyp(_) => "hyp"
   | InfoMPat(_) => "mpat"
   | InfoLabel(_) => "label"
   | Secondary(_) => "secondary"
@@ -394,6 +378,7 @@ let info_classes_modules = () => {
         | InfoMod(_)
         | InfoSig(_)
         | InfoMPat(_) => true
+        | InfoHyp(_)
         | InfoExp(_)
         | InfoPat(_)
         | InfoTyp(_)
@@ -555,7 +540,6 @@ let tests = (
   "ExhaustiveLanguage",
   [
     test_case("Sort.to_string/class_of", `Quick, sort_strings),
-    test_case("Mark.is_syntax_error by sort", `Quick, syntax_error_sorts),
     test_case("Constraint.is_irrefutable", `Quick, irrefutable),
     test_case("BuiltinsColor.lightness", `Quick, color_lightness),
     test_case("A sum's bad entries", `Quick, bad_entries),

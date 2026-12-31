@@ -16,16 +16,20 @@ let globals = (~line_numbers) => {
   );
 };
 
+let calculate = (~is_edited, model) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=Web.Settings.Model.init.core,
+    ~is_edited,
+    ~stitch=x => x,
+    ~queue_worker=None,
+    model,
+  );
+
 let cell = (code: string): Web.CellEditor.Model.t =>
   Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code))
   |> Haz3lcore.Editor.Model.mk(~root=Exp)
   |> Web.CellEditor.Model.mk
-  |> Web.CellEditor.Update.calculate(
-       ~settings=Web.Settings.Model.init.core,
-       ~is_edited=true,
-       ~stitch=x => x,
-       ~queue_worker=None,
-     );
+  |> calculate(~is_edited=true);
 
 let html = List.map(~f=H.unsafe_convert_exn);
 
@@ -35,38 +39,97 @@ let select = (selector, nodes) =>
 let renders = (selector, nodes) => !List.is_empty(select(selector, nodes));
 
 let count_line_numbers = nodes =>
-  List.length(select(".has-line-numbers", nodes));
+  List.length(select(".line-numbers", nodes));
 
-let shown = nodes => renders(".has-line-numbers", html(nodes));
+let shown = nodes => renders(".line-numbers", html(nodes));
 
-let cell_view = (~line_numbers, ~lines, code) =>
+let cell_view = (~line_numbers, ~lines, model) =>
   Web.CellEditor.View.view(
-    ~globals=globals(~line_numbers),
+    ~globals={
+      ...globals(~line_numbers),
+      inject_global: _ => Ui_effect.Ignore,
+    },
     ~signal=_ => Ui_effect.Ignore,
     ~inject=_ => Ui_effect.Ignore,
     ~selected=None,
     ~lines,
-    cell(code),
+    model,
   );
 
 let cell_lines = () => {
+  let model = cell("1 + 2");
   check(
     bool,
     "a cell with ~lines shows line numbers when the setting is on",
     true,
-    shown([cell_view(~line_numbers=true, ~lines=true, "1 + 2")]),
+    shown([cell_view(~line_numbers=true, ~lines=true, model)]),
   );
   check(
     bool,
     "and not when it is off",
     false,
-    shown([cell_view(~line_numbers=false, ~lines=true, "1 + 2")]),
+    shown([cell_view(~line_numbers=false, ~lines=true, model)]),
   );
   check(
     bool,
     "an embedded snippet can opt out",
     false,
-    shown([cell_view(~line_numbers=true, ~lines=false, "1 + 2")]),
+    shown([cell_view(~line_numbers=true, ~lines=false, model)]),
+  );
+};
+
+/* A proof line has a gutter of its own. The small editors inside the
+   proof have just their boxes' padding, with either setting. */
+let editor_gutters = () => {
+  let step = (action, model) =>
+    Web.CellEditor.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ResultAction(TheoremsAction(TheoremUpdate(0, action))),
+      model,
+    ).
+      model
+    |> calculate(~is_edited=false);
+  let theorem = cell("theorem sum = 2 + 3 == 5 in 7");
+  let rewrite =
+    theorem
+    |> step(EditorAction(Select(All)))
+    |> step(StepKindAction(MissingStep(ProposeRewrite)));
+  let induction =
+    theorem
+    |> step(AddInduction(None))
+    |> step(StepKindAction(InductionStep(AddCase)));
+  let gutter = (nodes, parent, expected) => {
+    let editor = parent ++ " > .code-editor";
+    check(bool, editor, true, renders(editor, nodes));
+    check(
+      bool,
+      parent ++ " gutter",
+      expected,
+      renders(editor ++ ".with-gutter", nodes),
+    );
+  };
+  List.iter(
+    [false, true],
+    ~f=line_numbers => {
+      let render = model => {
+        let nodes = html([cell_view(~line_numbers, ~lines=true, model)]);
+        check(
+          int,
+          "only the program takes line numbers",
+          line_numbers ? 1 : 0,
+          count_line_numbers(nodes),
+        );
+        nodes;
+      };
+      let algebra = render(rewrite);
+      gutter(algebra, ".code-scroll", !line_numbers);
+      gutter(algebra, ".result", true);
+      gutter(algebra, ".step-output", true);
+      gutter(algebra, ".rewrite-box .inline-editor-wrapper", false);
+      let cases = render(induction);
+      gutter(cases, ".induction-scrut .inline-editor-wrapper", false);
+      gutter(cases, ".induction-case-header .inline-editor-wrapper", false);
+    },
   );
 };
 
@@ -115,7 +178,7 @@ let derivation_conclusion = () => {
     bool,
     "the exercise's other cells show line numbers",
     true,
-    renders(".has-line-numbers", nodes),
+    renders(".line-numbers", nodes),
   );
   check(
     bool,
@@ -127,7 +190,7 @@ let derivation_conclusion = () => {
     bool,
     "but the conclusion does not",
     false,
-    renders(".deduction-concl .has-line-numbers", nodes),
+    renders(".deduction-concl .line-numbers", nodes),
   );
 };
 
@@ -180,8 +243,8 @@ let theorem_exercise = () => {
     bool,
     "result and theorem proof footers do not show line numbers",
     false,
-    renders(".theorems .has-line-numbers", on)
-    || renders(".cell-result .has-line-numbers", on),
+    renders(".theorems .line-numbers", on)
+    || renders(".cell-result .line-numbers", on),
   );
   check(
     int,
@@ -213,7 +276,7 @@ let explain_this_snippets = () => {
     bool,
     "fenced hazel markdown block does not show line numbers",
     false,
-    renders(".has-line-numbers", md_nodes),
+    renders(".line-numbers", md_nodes),
   );
   let exp = Option.value_exn(Haz3lcore.Parser.to_term("f(1)", ~root=Exp));
   let (info_map, _) =
@@ -246,7 +309,7 @@ let explain_this_snippets = () => {
     bool,
     "ExplainThis sidebar examples do not show line numbers",
     false,
-    renders(".has-line-numbers", sidebar),
+    renders(".line-numbers", sidebar),
   );
 };
 
@@ -297,6 +360,7 @@ let tests = (
       `Quick,
       cell_lines,
     ),
+    test_case("gutters in a theorem and its proof", `Quick, editor_gutters),
     test_case("Configuration honours the setting", `Quick, configuration),
     test_case(
       "Derivation conclusions opt out",

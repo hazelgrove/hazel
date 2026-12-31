@@ -10,18 +10,19 @@ type t =
   | Mod
   | Sig
   | MPat
-  | Label;
+  | Label
+  | Hyp;
 
 let to_string =
   fun
   | Drv(s) => DrvSort.to_string(s)
-  | (Any | Label | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat) as s =>
+  | (Any | Label | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat | Hyp) as s =>
     show(s);
 
 let class_of =
   fun
   | Drv(s) => DrvSort.class_of(s)
-  | (Any | Label | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat) as s =>
+  | (Any | Label | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat | Hyp) as s =>
     show(s);
 
 let is_drv =
@@ -36,4 +37,5 @@ let is_drv =
   | Exp
   | Mod
   | Sig
-  | MPat => false;
+  | MPat
+  | Hyp => false;
