@@ -1490,17 +1490,17 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         TypFun(tp, add_cast_exp(body, body_ty), name) |> DHExp.fresh,
       );
     | (If(cond, e1, e2), _) =>
+      /* Even after the condition is final, neither branch has run. In both
+         modes finish the casts at its root using only the rules that are
+         safe before evaluation. A stuck if will never step there. */
+      let branch = d =>
+        reduce_casts(~recursive=false, Asc(d, t) |> DHExp.fresh);
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          If(
-            recur(cond),
-            recur(Asc(e1, t) |> DHExp.fresh),
-            recur(Asc(e2, t) |> DHExp.fresh),
-          )
-          |> DHExp.fresh,
+          If(recur(cond), branch(e1), branch(e2)) |> DHExp.fresh,
         ),
-      )
+      );
     | (Match(scrut, rules), _) =>
       Some(
         IdTagged.fast_copy(
@@ -1716,14 +1716,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   /* This is the step of an ascription; no other form is one. */
   | _ => None
   };
-};
-
-let rec transition_multiple = (d: DHExp.t): DHExp.t => {
-  switch (transition(~recursive=true, d)) {
-  | Some(d'') => transition_multiple(d'')
+}
+and reduce_casts = (~recursive, d: DHExp.t): DHExp.t =>
+  switch (transition(~recursive, d)) {
+  | Some(d') => reduce_casts(~recursive, d')
   | None => d
   };
-};
+
+let transition_multiple = reduce_casts(~recursive=true);
 
 /* A guard already cast its declared values. A hole can still bind
    any of the others. An ordinary signature may be waiting on an item. */

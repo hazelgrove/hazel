@@ -256,6 +256,30 @@ let pause_fac_program = (body: string): Exp.t =>
     ),
   );
 
+/* The filter delays the conditional until the enclosing cast needs its operand. */
+let filtered_if = rs => {
+  open Test_Evaluator_ListTypes;
+  let ty = random_ty(rs);
+  let left = exp(~size=0, less(ty, rs), rs);
+  let right = exp(~size=0, less(ty, rs), rs);
+  Printf.sprintf(
+    "(debug () in if ? then %s else %s) : %s",
+    left,
+    right,
+    print_ty(ty),
+  );
+};
+
+/* Stepping and evaluating a filtered conditional must leave the same casts on both branches. */
+let same_branch_casts = src => {
+  check(
+    testable_core_exp,
+    src,
+    parse_and_evaluate(src),
+    step_to_value(src),
+  );
+};
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -883,6 +907,21 @@ m.two@<Int>(4)|},
       "Stepper: a written recursive type function",
       "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
     ),
+    test_case(
+      "A filtered if in a list keeps the same branch casts (#2514)", `Quick, () =>
+      same_branch_casts("[(), (debug () in if ? then () else B)]")
+    ),
+    test_case(
+      "A cast on an undecided if leaves both operations unevaluated",
+      `Quick,
+      () =>
+      check(
+        testable_core_exp,
+        "neither error nor sum",
+        parse_exp("if ? then 1 / 0 else 2 + 3"),
+        step_to_value("(debug () in if ? then 1 / 0 else 2 + 3) : Int"),
+      )
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -1457,5 +1496,15 @@ m.two@<Int>(4)|},
         );
       },
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=100,
+      "Stepping a filtered if preserves both branch casts",
+      QCheck.make(~print=Fn.id, filtered_if),
+      src => {
+        same_branch_casts(src);
+        true;
+      },
+    ),
 );
