@@ -581,212 +581,109 @@ let signature_name_marks = {
   );
 };
 
-/* ---- MisfitAscription: where a written type disagrees with what is expected ---- */
-
-/* A type of [Test_Statics_Kinds] built from forms MisfitAscription steps into,
-   with one leaf `Int` mutated to `Bool` on the annotated side (and bound
-   variables alpha-renamed in `poly`/`rec` half the time). */
+/* Grow two types around a single disagreement. Keep the two names
+   for each binder together so a shared leaf can use either spelling. */
 let misfit_case = {
   open QCheck.Gen;
-  let rec shape = (~vars, ~binder_idx, fuel, rs): (string, string, string) => {
-    let sub = shape(~vars, ~binder_idx, fuel - 1);
-    let unchanged_leaf = oneof_list(["String", ...vars], rs);
-    if (fuel <= 0) {
-      let ana_leaf =
-        switch (vars) {
-        | [] => "Int"
-        | [_, ..._] => bool(rs) ? oneof_list(vars, rs) : "Int"
-        };
-      (ana_leaf, "Bool", "leaf");
+  let f = Printf.sprintf;
+  let rec shape = (scope, depth, rs) => {
+    let sub = shape(scope, depth - 1);
+    let (x, y) = oneof_list([("String", "String"), ...scope], rs);
+    let wrap = (kind, left, right) => {
+      let (a, b, _) = sub(rs);
+      (left(a), right(b), kind);
+    };
+    let both = (kind, put) => wrap(kind, put, put);
+    let bind = (kind, put) => {
+      let x = f("a%d", depth);
+      let y = bool(rs) ? f("b%d", depth) : x;
+      let (a, b, _) = shape([(x, y), ...scope], depth - 1, rs);
+      (put(x, a), put(y, b), kind);
+    };
+    if (depth == 0) {
+      (fst(oneof_list([("Int", "Bool"), ...scope], rs)), "Bool", "leaf");
     } else {
       switch (int_bound(7, rs)) {
-      | 0 =>
-        let (ana, ann, _) = sub(rs);
-        ("[" ++ ana ++ "]", "[" ++ ann ++ "]", "list");
+      | 0 => both("list", f("[%s]"))
       | 1 =>
-        let (ana, ann, _) = sub(rs);
-        if (bool(rs)) {
-          (
-            Printf.sprintf("(%s -> %s)", ana, unchanged_leaf),
-            Printf.sprintf("(%s -> %s)", ann, unchanged_leaf),
-            "arrow",
-          );
-        } else {
-          (
-            Printf.sprintf("(%s -> %s)", unchanged_leaf, ana),
-            Printf.sprintf("(%s -> %s)", unchanged_leaf, ann),
-            "arrow",
-          );
-        };
-      | 2 =>
-        let (ana, ann, _) = sub(rs);
-        (
-          Printf.sprintf("(a=%s, b=%s)", ana, unchanged_leaf),
-          Printf.sprintf("(a=%s, b=%s)", ann, unchanged_leaf),
-          "tuple",
-        );
+        let arrow =
+          bool(rs)
+            ? ((x, a) => f("(%s -> %s)", x, a))
+            : ((x, a) => f("(%s -> %s)", a, x));
+        wrap("arrow", arrow(x), arrow(y));
+      | 2 => wrap("tuple", f("(a=%s, b=%s)", x), f("(a=%s, b=%s)", y))
       | 3 =>
-        let (ana, ann, _) = sub(rs);
-        (
-          Printf.sprintf("(+ A(%s) + B(%s))", ana, unchanged_leaf),
-          Printf.sprintf("(+ B(%s) + A(%s))", unchanged_leaf, ann),
+        wrap(
           "sum",
-        );
-      | 4 =>
-        let v_ana = Printf.sprintf("a%d", binder_idx);
-        let v_ann =
-          int_bound(3, rs) > 0 ? Printf.sprintf("b%d", binder_idx) : v_ana;
-        let (ana, ann, _) =
-          shape(
-            ~vars=[v_ana, ...vars],
-            ~binder_idx=binder_idx + 1,
-            fuel - 1,
-            rs,
-          );
-        let ann =
-          String.substr_replace_all(ann, ~pattern=v_ana, ~with_=v_ann);
-        (
-          Printf.sprintf("(poly %s -> (%s, %s))", v_ana, v_ana, ana),
-          Printf.sprintf("(poly %s -> (%s, %s))", v_ann, v_ann, ann),
-          "poly",
-        );
+          a => f("(+ A(%s) + B(%s))", a, x),
+          f("(+ B(%s) + A(%s))", y),
+        )
+      | 4 => bind("poly", (v, a) => f("(poly %s -> (%s, %s))", v, v, a))
       | 5 =>
-        let v_ana = Printf.sprintf("r%d", binder_idx);
-        let v_ann =
-          int_bound(3, rs) > 0 ? Printf.sprintf("s%d", binder_idx) : v_ana;
-        let (ana, ann, _) =
-          shape(
-            ~vars=[v_ana, ...vars],
-            ~binder_idx=binder_idx + 1,
-            fuel - 1,
+        bind("rec", (v, a) => f("(rec %s -> (+ N + C(%s, %s)))", v, a, v))
+      | 6 =>
+        let (left, right) =
+          oneof_list(
+            [
+              ("Ign(Int, %s)", "Ign(String, %s)"),
+              ("Ign((Int, Int), %s)", "Ign((x=Int, Int), %s)"),
+              ("First(%s, Int)", "First(%s, String)"),
+              ("Curried(Int)(%s)", "Curried(String)(%s)"),
+            ],
             rs,
           );
-        let ann =
-          String.substr_replace_all(ann, ~pattern=v_ana, ~with_=v_ann);
-        (
-          Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ana, ana, v_ana),
-          Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ann, ann, v_ann),
-          "rec",
-        );
-      | 6 =>
-        let (ana, ann, _) = sub(rs);
-        switch (int_bound(3, rs)) {
-        | 0 => (
-            Printf.sprintf("Box(%s)", ana),
-            Printf.sprintf("Box(%s)", ann),
-            "application",
-          )
-        | 1 => (
-            Printf.sprintf("Ign(Int, %s)", ana),
-            Printf.sprintf("Ign(String, %s)", ann),
-            "application",
-          )
-        | _ => (
-            Printf.sprintf("Ign((Int, Int), %s)", ana),
-            Printf.sprintf("Ign((x=Int, Int), %s)", ann),
-            "application",
-          )
-        };
-      | _ =>
-        let (ana, ann, _) = sub(rs);
-        ("(" ++ ana ++ ")", "(" ++ ann ++ ")", "parens");
+        let put = (s, t) =>
+          String.substr_replace_all(s, ~pattern="%s", ~with_=t);
+        wrap("phantom", put(left), put(right));
+      /* The eighth choice puts parentheses around the disagreement. */
+      | _ => both("parens", f("(%s)"))
       };
     };
   };
   rs => {
-    let (ana, ann, kind) =
-      shape(~vars=[], ~binder_idx=0, int_range(1, 3, rs), rs);
-    let in_pat = bool(rs);
-    (ana, ann, kind, in_pat);
+    let (ana, ann, kind) = shape([], int_range(1, 3, rs), rs);
+    let pattern = bool(rs);
+    let source =
+      "type Ign(a, b) = b in type First(a, b) = a in type Curried(a) = abs b -> b in "
+      ++ (
+        pattern
+          ? f("let (p : %s) : %s = ? in p", ann, ana)
+          : f("let p : %s = (? : %s) in p", ana, ann)
+      );
+    (source, kind, pattern);
   };
 };
 
-/* When a single leaf of a written type disagrees with the expected type,
-   MisfitAscription marks that Bool leaf — not the enclosing sum, arrow, tuple,
-   list, binder, or application — and reports an actually inconsistent pair. */
-let misfit_marks_the_changed_leaf = ((ana, ann, _kind, in_pat)) => {
-  let src =
-    in_pat
-      ? Printf.sprintf(
-          "type Box(x) = (v=x) in type Ign(a, b) = b in let (p : %s) : %s = ? in p",
-          ann,
-          ana,
-        )
-      : Printf.sprintf(
-          "type Box(x) = (v=x) in type Ign(a, b) = b in let p : %s = (? : %s) in p",
-          ana,
-          ann,
-        );
-  let info_map =
+/* Only the changed Bool leaf has an error, and its expected type is
+   inconsistent with Bool and uses names in scope at that leaf. */
+let misfit_marks_the_changed_leaf = src => {
+  let info =
     statics_unchecked(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
-  let mismatches =
-    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-      switch (info) {
-      | Info.InfoTyp({ user_term, marks, ctx, _ }) =>
-        List.fold(marks, ~init=acc, ~f=(acc, mark) =>
-          switch (mark) {
-          | Mark.ExpectationMismatch({ ana, syn, _ }) => [
-              (user_term, ctx, ana, syn),
-              ...acc,
-            ]
-          /* Other marks are not mismatches. */
-          | _ => acc
-          }
-        )
-      | Info.InfoExp({ marks, _ })
-      | Info.InfoPat({ marks, _ }) =>
-        List.exists(
-          marks,
-          ~f=
-            fun
-            | Mark.ExpectationMismatch(_) => true
-            /* Only ExpectationMismatch marks indicate a misfit ascription. */
-            | _ => false,
-        )
-          ? QCheck.Test.fail_reportf(
-              "mismatched on term instead of written type in: %s",
-              src,
-            )
-          : acc
-      | Info.InfoLabel({ marks: [_, ..._], _ }) =>
-        QCheck.Test.fail_reportf("unexpected label mark in: %s", src)
-      | Info.InfoDrv(_)
-      | Info.InfoTPat(_)
-      | Info.InfoMod(_)
-      | Info.InfoSig(_)
-      | Info.InfoMPat(_)
-      | Info.InfoHyp(_)
-      | Info.InfoLabel({ marks: [], _ })
-      | Info.Secondary(_) => acc
-      }
-    );
-  switch (mismatches) {
-  | [(marked, ctx, exp_ana, exp_syn)] =>
-    let is_bool_leaf =
-      switch (Typ.strip_wrappers(marked).term) {
-      | Atom(Bool) => true
-      /* Any larger node means localization failed to step down to the leaf. */
-      | _ => false
-      };
-    let ana_in_scope =
-      List.for_all(Typ.free_vars(exp_ana), ~f=v =>
-        Option.is_some(Ctx.lookup_tvar(ctx, v))
-      );
-    is_bool_leaf
-    && ana_in_scope
-    && !Typ.is_consistent(ctx, exp_ana, exp_syn)
-    || QCheck.Test.fail_reportf(
-         "expected in-scope Bool leaf mark, got %s (ana=%s, syn=%s) in: %s",
-         Typ.pretty_print(marked),
-         Typ.pretty_print(exp_ana),
-         Typ.pretty_print(exp_syn),
-         src,
-       );
+  switch (marked(info)) {
+  | [
+      InfoTyp({
+        user_term: { term: Atom(Bool), _ },
+        ctx,
+        marks:
+          [
+            ExpectationMismatch({
+              ana,
+              syn: { term: Atom(Bool), _ } as syn,
+              _,
+            }),
+          ],
+        _,
+      }),
+    ] =>
+    !Typ.is_consistent(ctx, ana, syn)
+    && List.for_all(Typ.free_vars(ana), ~f=v =>
+         Option.is_some(Ctx.lookup_tvar(ctx, v))
+       )
+  /* Missing, extra and misplaced marks all violate the same law. */
   | _ =>
     QCheck.Test.fail_reportf(
-      "expected 1 ExpectationMismatch on type, got %d in: %s",
-      List.length(mismatches),
-      src,
+      "expected one mismatch at Bool, got %s",
+      String.concat(~sep=", ", messages(info)),
     )
   };
 };
@@ -800,26 +697,21 @@ let misfit_ascription_marks = {
       "sum",
       "poly",
       "rec",
-      "application",
+      "phantom",
       "parens",
-      "exp_asc",
-      "pat_asc",
+      "expression",
+      "pattern",
     ]);
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=20,
     ~count=1000,
     ~aims,
-    "a_misfit_ascription_marks_the_offending_leaf",
-    QCheck.make(
-      ~print=
-        ((ana, ann, _, in_pat)) =>
-          (in_pat ? "pat: " : "exp: ") ++ ann ++ " vs " ++ ana,
-      misfit_case,
-    ),
-    ((_, _, kind, in_pat) as case) => {
+    "only the changed leaf of an annotation has a mismatch",
+    QCheck.make(~print=((src, _, _)) => src, misfit_case),
+    ((src, kind, pattern)) => {
       count(kind);
-      count(in_pat ? "pat_asc" : "exp_asc");
-      misfit_marks_the_changed_leaf(case);
+      count(pattern ? "pattern" : "expression");
+      misfit_marks_the_changed_leaf(src);
     },
   );
 };

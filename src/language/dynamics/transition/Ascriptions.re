@@ -162,45 +162,53 @@ type refinement =
   | Same
   | To(Typ.t);
 
-/* Whether [d] is a constructor that takes no argument. */
-let is_nullary = (d: DHExp.t): bool =>
+/* A polymorphic constructor must take its types before a value.
+   An unbound constructor can still take a value. */
+let constructor_arity = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(_)
-    | Poly(_) => false
-    /* Its own type is that of the value. */
-    | _ => true
+    | Arrow(_) => `Value
+    | Poly(_) => `Types
+    /* The constructor already has its result type. */
+    | _ => `Nullary
     }
-  /* A free one is not known to take none. */
-  | _ => false
+  | Constructor(_, None | Some(None)) => `Value
+  /* Only constructors have this calling convention. */
+  | _ => `Not_constructor
   };
 
-/* Whether [d] is a constructor that can take a value argument: an arrow
-   constructor or a free one, not a nullary sum value and not a polymorphic
-   constructor waiting for type arguments. */
-let takes_value_arg = (d: DHExp.t): bool =>
-  switch (DHExp.term_of(d)) {
-  | Constructor(_, Some(Some(ty))) =>
+let is_nullary = d => Poly.equal(constructor_arity(d), `Nullary);
+let takes_value_arg = d => Poly.equal(constructor_arity(d), `Value);
+
+/* A hole or an unfinished computation could still give a function.
+   A known data value or an incompatible inner cast cannot. */
+let rec may_take_argument = (d: DHExp.t): bool => {
+  let d = DHExp.strip_value_layers(~casts=false, d);
+  switch (d.term) {
+  | Constructor(_) => takes_value_arg(d)
+  | Asc(inner, ty) =>
     switch (Typ.term_of(head_of(ty))) {
     | Arrow(_)
-    | Unknown(_) => true
-    /* Nullary sums and `poly` constructors do not take a value argument. */
+    | Unknown(_)
+    | Var(_) => may_take_argument(inner)
+    /* Any other head rules out an arrow. */
     | _ => false
     }
-  | Constructor(_, None | Some(None)) => true
-  /* Not a constructor. */
-  | _ => false
+  | Ap(_, { term: Constructor(_), _ }, _)
+  | Atom(_)
+  | DrvQuote(_)
+  | LabelLit(_)
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | Tuple(_)
+  | TypFun(_)
+  | Module(_) => false
+  /* A function, a partial application or a term whose value is unknown. */
+  | _ => true
   };
-
-let may_be_arrow = (ty: Typ.t): bool =>
-  switch (Typ.term_of(head_of(ty))) {
-  | Arrow(_)
-  | Unknown(_)
-  | Var(_) => true
-  /* Any other unrolled type cannot be a function type. */
-  | _ => false
-  };
+};
 
 /* A function under a cast that stays on it, with the argument and result type it
    is cast to: a builtin, a partial application or a value-taking constructor,
@@ -209,68 +217,17 @@ let may_be_arrow = (ty: Typ.t): bool =>
    `type F = Int -> F`. None for a value that is no function (including a
    nullary or polymorphic constructor, or a cast to a non-function type): its
    cast has failed, and stays on the callee. */
-let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
-  let rec is_no_function = (d: DHExp.t): bool =>
-    switch (DHExp.term_of(d)) {
-    | Constructor(_) => !takes_value_arg(d)
-    | Closure(_, d)
-    | Parens(d)
-    | Projector(_, d)
-    | Filter(_, d) => is_no_function(d)
-    | Asc(d, ty) => is_no_function(d) || !may_be_arrow(ty)
-    | Ap(_, { term: Constructor(_), _ }, _)
-    | Atom(_)
-    | DrvQuote(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | Cons(_)
-    | Tuple(_)
-    | TypFun(_)
-    | Module(_) => true
-    | Fun(_)
-    | BuiltinFun(_)
-    | DeferredAp(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | TupleExtension(_)
-    | ModuleExp(_) => false
-    };
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  /* No function: its cast has failed, and stays. */
-  | Asc(d, _) when is_no_function(d) => None
   | Asc(d, ty) =>
     switch (Typ.term_of(head_of(ty))) {
-    | Arrow(t1, t2) => Some((d, t1, t2))
-    /* A cast to a type of any other form is no function's. */
+    | Arrow(t1, t2) when may_take_argument(d) => Some((d, t1, t2))
+    /* A failed cast stays on its operand. */
     | _ => None
     }
   /* Nothing else is a cast. */
   | _ => None
   };
-};
 
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
@@ -1573,8 +1530,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           If(
             recur(cond),
-            recur(add_cast_exp(e1, t)),
-            recur(add_cast_exp(e2, t)),
+            recur(Asc(e1, t) |> DHExp.fresh),
+            recur(Asc(e2, t) |> DHExp.fresh),
           )
           |> DHExp.fresh,
         ),
@@ -1585,7 +1542,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           Match(
             scrut,
-            List.map(~f=((p, body)) => (p, add_cast_exp(body, t)), rules),
+            List.map(
+              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+              rules,
+            ),
           )
           |> DHExp.fresh,
         ),
@@ -1726,14 +1686,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Let(p, e1, add_cast_exp(e2, t)) |> DHExp.fresh,
+          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Seq(e1, add_cast_exp(e2, t)) |> DHExp.fresh,
+          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>

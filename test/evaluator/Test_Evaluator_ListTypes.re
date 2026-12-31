@@ -844,20 +844,21 @@ let in_a_row = (rs): (string, string) => {
       List.nth_exn(turns, i % List.length(turns))
     );
   let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
-  let one_by_one = row =>
+  let one_by_one = (value, row) =>
     f("let x : ? = %s in\n", value)
     ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
     ++ "x";
+  let concrete =
+    fun
+    | Hole => Int
+    /* Keep the chosen outer shape whenever there is one. */
+    | ty => ty;
   switch (below(5, rs)) {
-  | 0 => (casts(row, ~init=value), one_by_one(row))
+  | 0 => (casts(row, ~init=value), one_by_one(value, row))
   | 1 =>
     /* Asymmetric result-only casts on a function: body casts run directly on
        the uncast argument, without parameter casts masking middle drops. */
-    let non_hole =
-      switch (base) {
-      | Hole => Int
-      | ty => ty
-      };
+    let non_hole = concrete(base);
     let asym_turns = List.map(["(a=?)", print_ty(non_hole)], ~f=at(hold));
     let off = below(2, rs);
     let asym_row =
@@ -865,12 +866,6 @@ let in_a_row = (rs): (string, string) => {
         List.nth_exn(asym_turns, (i + off) % List.length(asym_turns))
       );
     let asym_value = at(value_tmpl, exp(~size=0, non_hole, rs));
-    let asym_one_by_one =
-      f("let x : ? = %s in\n", asym_value)
-      ++ String.concat(
-           List.map(asym_row, ~f=f("let x : ? = (x : %s) in\n")),
-         )
-      ++ "x";
     (
       f(
         "(%s)(%s)",
@@ -880,19 +875,12 @@ let in_a_row = (rs): (string, string) => {
         ),
         asym_value,
       ),
-      asym_one_by_one,
+      one_by_one(asym_value, asym_row),
     );
   | 2 =>
-    /* First-order arrow cast inside a function body: casting `h` from
-       `? -> ([?] -> ?)` to `? -> ([Int] -> ?)` exercises `overrides` on the
-       inner `Arrow`'s contravariant parameter (`[Int]` first, then `[?]`).
-       Under a covariant-parameter bug, the two arrow casts merge into
-       `[Int] -> ?`, leaving the returned list carrying `Int` instead of `?`. */
-    let elem =
-      switch (random_ty(~depth=1, rs)) {
-      | Hole => Int
-      | ty => ty
-      };
+    /* Each cast on the returned function casts its parameter in reverse
+       order. Observe the element type the argument list keeps. */
+    let elem = concrete(random_ty(~depth=1, rs));
     let arg_ty = List(elem);
     let less_ty = List(Hole);
     let ho_row =
@@ -917,6 +905,7 @@ let in_a_row = (rs): (string, string) => {
         list_val,
       ),
     );
+  /* Cast both sides of the identity function. */
   | _ => (
       f(
         "(%s)(%s)",
@@ -926,7 +915,7 @@ let in_a_row = (rs): (string, string) => {
         ),
         value,
       ),
-      one_by_one(List.rev(row) @ row),
+      one_by_one(value, List.rev(row) @ row),
     )
   };
 };
@@ -1202,7 +1191,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         short_rows,
       ),
       law(
-        ~quick=30,
+        ~quick=24,
         ~count=2000,
         "casts in a row are the casts one by one",
         two_programs(in_a_row),

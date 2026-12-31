@@ -175,8 +175,8 @@ type step =
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
   /* The same, f of two types, or of types it does not name, `typfun ? -> …` or
-     `typfun ?, a -> …` (whose unnamed first slot would capture `a` if not
-     renamed), cast through a `poly`. */
+     `typfun ?, ? -> …`, cast twice so an unnamed first slot can capture
+     the second binder without renaming. */
   | Applied_to_two(typ)
   | Applied_unnamed(typ)
   | Applied_unnamed_clash(typ)
@@ -499,7 +499,9 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Constructor(c, _) => Some(Value(Constructor(c, None)))
   | Ap(_, { term: Constructor(c, _), _ }, e) =>
     all([e], vs => Constructor(c, List.hd(vs)))
-  | Ap(_) => Some(Failed)
+  /* An application can get stuck when its function failed a cast,
+     including a type application to the wrong number of types. */
+  | Ap(_, { term: Asc(_) | TypAp(_), _ }, _) => Some(Failed)
   | Fun(_)
   | Closure(_, { term: Fun(_), _ }) => Some(Value(Fun(Hole, Int(0))))
   /* The programs make no other value. */
@@ -575,12 +577,37 @@ let has_implicit_typfun = (e: Exp.t): bool => {
   found^;
 };
 
+let no_value = QuickAndSlow.aim("no finite starting value drawn");
+let ill_typed = QuickAndSlow.aim("static errors");
+let implicit = QuickAndSlow.aim("implicit type abstraction");
+let unknown = QuickAndSlow.aim("reference search exhausted");
+let stuck = QuickAndSlow.aim("residual cast or blocked call");
+let functions = QuickAndSlow.aim(~minimum=1, "starting functions");
+let preserved = QuickAndSlow.aim(~minimum=1, "values required to survive");
+
+let exclude = aim => {
+  QuickAndSlow.reach(aim);
+  QCheck.assume_fail();
+};
+
+/* A compatible chain preserves the input. Any value that emerges
+   fits the last type and keeps all promises made to its constructors. */
 let holds = (p: program): bool => {
   let src = print_program(p);
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
-  QCheck.assume(!has_implicit_typfun(elab));
+  /* The oracle models well-typed programs without implicit polymorphism. */
+  if (!List.is_empty(Test_Statics_Prelude.errors(info_map))) {
+    exclude(ill_typed);
+  };
+  if (has_implicit_typfun(elab)) {
+    exclude(implicit);
+  };
+  switch (p.value) {
+  | Fun(_) => QuickAndSlow.reach(functions)
+  /* All other starting values are data. */
+  | _ => ()
+  };
   let result = Test_Evaluator_Prelude.evaluate(elab);
   let keeps = given => {
     let (ctx, ty) =
@@ -631,15 +658,25 @@ let holds = (p: program): bool => {
            )
          ) {
          | Same => true
-         | Differ
-         | Not_found => false
+         | Differ => false
+         /* The bounded search cannot promise preservation here. */
+         | Not_found =>
+           QuickAndSlow.reach(unknown);
+           false;
          }
        );
+  if (fits_all) {
+    QuickAndSlow.reach(preserved);
+  };
   switch (outcome_of(result)) {
   | None => QCheck.Test.fail_reportf("no value: %s", shown())
   | Some(Failed) when fits_all =>
     QCheck.Test.fail_reportf("a cast failed that should not: %s", shown())
-  | Some(Failed) => true
+  /* With a disagreement, an unresolved label or no proof of agreement,
+     failure is allowed. The callee and label laws check its location. */
+  | Some(Failed) =>
+    QuickAndSlow.reach(stuck);
+    true;
   | Some(Value(v)) when fits_all && !same_value(v, p.value) =>
     QCheck.Test.fail_reportf("another value: %s", shown())
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
@@ -678,6 +715,7 @@ let program = (rs): option(program) => {
     | 9 => Applied_unnamed_clash(ty)
     | 10
     | 11 => Rebuilt_from_unknown(ty)
+    /* The remaining choices use the original constructor. */
     | _ => Rebuilt(ty)
     };
   };
@@ -690,6 +728,7 @@ let program = (rs): option(program) => {
       )
     | 1
     | 2 => near()
+    /* Use either unmodified side. */
     | _ => pick([left, right], rs)
     };
   value_of(~defs, start, rs)
@@ -708,6 +747,15 @@ let tests = (
   QuickAndSlow.law(
     ~quick=8,
     ~count=3000,
+    ~aims=[
+      no_value,
+      ill_typed,
+      implicit,
+      unknown,
+      stuck,
+      functions,
+      preserved,
+    ],
     "a value cast from type to type",
     QCheck.make(
       program,
@@ -717,7 +765,8 @@ let tests = (
         | Some(p) => print_program(p),
     ),
     fun
-    | None => QCheck.assume_fail()
+    /* No finite inhabitant was found within value_of's depth limit. */
+    | None => exclude(no_value)
     | Some(p) => holds(p),
   ),
 );

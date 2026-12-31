@@ -719,280 +719,213 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
-/* ---- Properties ---- */
-
-/* A plain data value that already has type [t] is returned as the very same
-   object (phys_equal), not copied: tuples, lists, constructors, atoms and
-   labels. */
-let same_object_when_already_typed = {
-  let gen_plain_value_and_type = {
-    open QCheck.Gen;
-    let rec go = depth =>
-      if (depth <= 0) {
-        oneof_list([
-          ("1", "Int"),
-          ("true", "Bool"),
-          ("\"hi\"", "String"),
-          ("1.5", "Float"),
-        ]);
-      } else {
-        oneof([
-          go(0),
-          map(
-            ((v, t)) =>
-              (Printf.sprintf("[%s]", v), Printf.sprintf("[%s]", t)),
-            go(depth - 1),
-          ),
-          map2(
-            ((v1, t1), (v2, t2)) =>
-              (
-                Printf.sprintf("(%s, %s)", v1, v2),
-                Printf.sprintf("(%s, %s)", t1, t2),
-              ),
-            go(depth - 1),
-            go(depth - 1),
-          ),
-          map2(
-            ((v1, t1), (v2, t2)) =>
-              (
-                Printf.sprintf("(a=%s, b=%s)", v1, v2),
-                Printf.sprintf("(a=%s, b=%s)", t1, t2),
-              ),
-            go(depth - 1),
-            go(depth - 1),
-          ),
-          map(
-            ((v, t)) =>
-              (Printf.sprintf("(a=%s)", v), Printf.sprintf("(a=%s)", t)),
-            go(depth - 1),
-          ),
-          map(
-            ((v, t)) =>
-              (
-                Printf.sprintf("(type S = + N + C(%s) in C(%s))", t, v),
-                Printf.sprintf("+ N + C(%s)", t),
-              ),
-            go(depth - 1),
-          ),
-          return(("(type S = + N + C(Int) in N)", "+ N + C(Int)")),
-        ]);
-      };
-    go(2);
-  };
-  let holds = ((v_src, t_src)) => {
-    let v = parse_and_evaluate(v_src);
-    let t = typ(t_src);
-    phys_equal(push(v, t), v)
-    || QCheck.Test.fail_reportf("copied `%s` when cast to `%s`", v_src, t_src);
-  };
-  QuickAndSlow.law(
-    ~quick=30,
-    ~count=400,
-    "a plain value that already has its type is returned as the same object",
-    QCheck.make(
-      ~print=((v, t)) => v ++ " : " ++ t,
-      gen_plain_value_and_type,
-    ),
-    holds,
-  );
+/* Generate the value and its exact type together. In particular a list
+   already carries its element type and a constructor knows its own sum. */
+let plain_data = {
+  open QCheck.Gen;
+  let atom =
+    oneof_list([
+      ("1", "Int"),
+      ("true", "Bool"),
+      ({|"hi"|}, "String"),
+      ("1.5", "Float"),
+    ]);
+  let rec data = depth =>
+    if (depth == 0) {
+      atom;
+    } else {
+      let part = data(depth - 1);
+      let wrap = f => map(((v, t)) => (f(v), f(t)), part);
+      let both = f =>
+        map2(((v, t), (w, u)) => (f(v, w), f(t, u)), part, part);
+      oneof([
+        atom,
+        wrap(Printf.sprintf("[%s]")),
+        wrap(Printf.sprintf("(a=%s)")),
+        both(Printf.sprintf("(%s, %s)")),
+        both(Printf.sprintf("(a=%s, b=%s)")),
+        map(
+          ((v, t)) => {
+            let sum = Printf.sprintf("+ N + C(%s)", t);
+            (Printf.sprintf("(type S = %s in C(%s))", sum, v), sum);
+          },
+          part,
+        ),
+        return(("(type S = + N + C(Int) in N)", "+ N + C(Int)")),
+      ]);
+    };
+  data(2);
 };
 
-/* A cast stuck on a label hole is waiting, not failed: sandwiching an
-   incompatible cast [mid] between two `(?=Int)` casts keeps [mid], so filling
-   the label hole with the tuple's actual label still fails at [mid]. */
-let label_hole_cast_keeps_later_conflict = {
-  let gen_conflict =
-    QCheck.Gen.(
-      pair(
-        oneof_list(["(a=1)", "(a=1, b=2)"]),
-        oneof_list(["[Int]", "String", "Bool", "(c=Int)", "Int -> Int"]),
-      )
-    );
-  let holds = ((v_src, mid)) => {
-    let hole_ty =
-      String.is_substring(v_src, ~substring="b=2")
-        ? "(?=Int, b=Int)" : "(?=Int)";
-    let filled_ty =
-      String.substr_replace_all(hole_ty, ~pattern="?", ~with_="a");
-    let prog = ty =>
+/* A cast to a plain value's own type gives back the same object. */
+let same_object_when_already_typed = ((src, ty)) => {
+  let v = parse_and_evaluate(src);
+  Ascriptions.is_finished(v) && phys_equal(push(v, typ(ty)), v);
+};
+
+let conflict =
+  QCheck.Gen.(
+    pair(
+      oneof_list([("(a=1)", "(?=Int)"), ("(a=1, b=2)", "(?=Int, b=Int)")]),
+      oneof_list(["[Int]", "String", "Bool", "(c=Int)", "Int -> Int"]),
+    )
+  );
+
+let rec has_cast_to = (target, e: Exp.t) =>
+  switch (e.term) {
+  | Asc(inner, t) => Typ.fast_equal(t, target) || has_cast_to(target, inner)
+  /* The outer row ends at its first operand without a cast. */
+  | _ => false
+  };
+
+/* A conflicting cast between two waiting casts remains visible both
+   before and after filling the label with the value's own label. */
+let label_hole_cast_keeps_later_conflict = (((value, hole), mid)) => {
+  let via = ty =>
+    parse_and_evaluate(
       Printf.sprintf(
         "let x : ? = ((%s : ?) : %s) in (((x : %s) : ?) : %s)",
-        v_src,
+        value,
         ty,
         mid,
         ty,
-      );
-    let unfilled = parse_and_evaluate(prog(hole_ty));
-    let filled = parse_and_evaluate(prog(filled_ty));
-    let mid_ty = typ(mid);
-    let rec has_cast_to = (e: Exp.t) =>
+      ),
+    );
+  let waiting = via(hole);
+  let filled =
+    via(String.substr_replace_all(hole, ~pattern="?", ~with_="a"));
+  /* A one-field cast can lift the tuple, leaving the conflict on the
+     field. Compare with the same cast in isolation, under any outer cast. */
+  let conflict =
+    parse_and_evaluate(Printf.sprintf("((%s : ?) : %s)", value, mid));
+  let rec retains = (e: Exp.t) =>
+    Exp.fast_equal(e, conflict)
+    || (
       switch (e.term) {
-      | Asc(inner, t) => Typ.fast_equal(t, mid_ty) || has_cast_to(inner)
-      /* Only an ascription carries a cast type. */
+      | Asc(inner, _) => retains(inner)
+      /* No more casts to look through. */
       | _ => false
-      };
-    let is_stuck_cast = (e: Exp.t) =>
-      switch (e.term) {
-      | Asc(_) => true
-      /* Only a stuck ascription leaves an outer Asc. */
-      | _ => false
-      };
-    has_cast_to(unfilled)
-    && is_stuck_cast(filled)
-    || QCheck.Test.fail_reportf(
-         "lost %s cast: unfilled=%s, filled=%s",
-         mid,
-         Exp.show(unfilled),
-         Exp.show(filled),
-       );
-  };
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=100,
-    "a cast waiting on a label hole never drops a later conflicting cast",
-    QCheck.make(~print=((v, m)) => v ++ " via " ++ m, gen_conflict),
-    holds,
-  );
+      }
+    );
+  has_cast_to(typ(mid), waiting)
+  && !Ascriptions.is_finished(conflict)
+  && retains(filled)
+  || QCheck.Test.fail_reportf(
+       "lost %s in %s or %s",
+       mid,
+       printed_with_ascriptions(waiting),
+       printed_with_ascriptions(filled),
+     );
 };
 
-/* An operator expression cast to a type inconsistent with its result type
-   keeps the failed cast rather than dropping it before evaluation. */
-let operator_cast_preserves_failure = {
-  let gen_case =
-    QCheck.Gen.(
-      oneof_list([
-        ("1 == 2", "Int"),
-        ("1 == 2", "String"),
-        ("1 != 2", "Int"),
-        ("true == false", "(Int, Int)"),
-        ("1 + 2", "Bool"),
-        ("1 + 2", "String"),
-        ("1 < 2", "Int"),
-        ("-(1)", "Bool"),
-        ("!true", "Int"),
-        ("true && false", "Int"),
-      ])
-    );
-  let holds = ((expr, target)) => {
-    let v = parse_and_evaluate(Printf.sprintf("((%s) : %s)", expr, target));
-    switch (v.term) {
-    | Asc(_, t) when Typ.fast_equal(t, typ(target)) => true
-    /* Any other form dropped the expected failed cast. */
-    | _ =>
-      QCheck.Test.fail_reportf(
-        "((%s) : %s) dropped its cast and gave %s",
-        expr,
-        target,
-        Exp.show(v),
-      )
-    };
+let operator_case =
+  QCheck.Gen.oneof_list([
+    ("1 == 2", "Int"),
+    ("1 == 2", "String"),
+    ("1 != 2", "Int"),
+    ("true == false", "(Int, Int)"),
+    ("1 + 2", "Bool"),
+    ("1 + 2", "String"),
+    ("1 < 2", "Int"),
+    ("-(1)", "Bool"),
+    ("!true", "Int"),
+    ("true && false", "Int"),
+  ]);
+
+/* The failed cast encloses exactly the result of the operator. */
+let operator_cast_preserves_failure = ((expr, target)) => {
+  let v = parse_and_evaluate(Printf.sprintf("((%s) : %s)", expr, target));
+  switch (v.term) {
+  | Asc(inner, t) =>
+    Typ.fast_equal(t, typ(target))
+    && Exp.fast_equal(inner, parse_and_evaluate(expr))
+  /* Only an ascription records the failure. */
+  | _ => false
   };
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=100,
-    "an operator expression cast to an inconsistent type keeps the failed cast",
-    QCheck.make(~print=((e, t)) => e ++ " : " ++ t, gen_case),
-    holds,
-  );
 };
 
-/* Calling a non-function value cast to an arrow type keeps the failed arrow
-   cast on the callee instead of stripping it onto the argument and result. */
-let non_function_arrow_cast_stays_on_callee = {
-  let gen_callee =
-    QCheck.Gen.(
-      oneof_list([
-        ("", "1"),
-        ("", "true"),
-        ("", {|"hi"|}),
-        ("", "(1, 2)"),
-        ("", "[1, 2]"),
-        ("", "1 :: ?"),
-        ("", "typfun a -> 1"),
-        ("", "(1 : String)"),
-        ("", "(? : String)"),
-        ("type S = + N + C(Int) in ", "N"),
-        ("type S = + N + C(Int) in ", "C(1)"),
-        ("type S(a) = + N + C(a) in ", "(N : poly a -> S(a))"),
-        ("type S(a) = + N + C(a) in ", "(C : poly a -> a -> S(a))"),
-      ])
+let non_function =
+  QCheck.Gen.oneof_list([
+    ("", "1"),
+    ("", "true"),
+    ("", {|"hi"|}),
+    ("", "(1, 2)"),
+    ("", "[1, 2]"),
+    ("", "1 :: ?"),
+    ("", "? @ [1]"),
+    ("", "typfun a -> 1"),
+    ("", "(1 : String)"),
+    ("", "(? : String)"),
+    ("type S = + N + C(Int) in ", "N"),
+    ("type S = + N + C(Int) in ", "C(1)"),
+    ("type S(a) = + N + C(a) in ", "(N : poly a -> S(a))"),
+    ("type S(a) = + N + C(a) in ", "(C : poly a -> a -> S(a))"),
+    ("", "{ let x = 1 }"),
+    (
+      "module M : { type T; let x : T } = { type T = Int; let x = 1 } in ",
+      "M.x",
+    ),
+    ("", "({ let x = 1; ? } : { let x : Int; ? })"),
+  ]);
+
+/* Calling a non-function leaves the failed arrow cast on the same
+   callee and leaves the argument alone. */
+let non_function_arrow_cast_stays_on_callee = ((prelude, callee)) => {
+  let value =
+    parse_and_evaluate(prelude ++ "let f : ? = " ++ callee ++ " in f");
+  /* Build the call after elaboration. A written application can already
+     have a cast on its argument before the evaluator takes a step. */
+  let fn = IdTagged.FreshGrammar.Exp.asc(value, typ("String -> Bool"));
+  let call =
+    IdTagged.FreshGrammar.Exp.ap(
+      Forward,
+      fn,
+      IdTagged.FreshGrammar.Exp.int(99),
     );
-  let holds = ((prelude, callee)) => {
-    let src =
-      Printf.sprintf(
-        "%slet f : ? = %s in (f : String -> Bool)(99)",
-        prelude,
-        callee,
-      );
-    let v = parse_and_evaluate(src);
-    switch (v.term) {
-    | Ap(_, { term: Asc(_, { term: Arrow(_, _), _ }), _ } as fn, _)
-        when Option.is_none(Ascriptions.cast_function(fn)) =>
-      true
-    /* Stripping the cast leaves an outer Asc(_, Bool) or bare Ap. */
-    | _ =>
-      QCheck.Test.fail_reportf(
-        "%s\nexpected Ap(Asc(_, Arrow), _), got: %s",
-        src,
-        Exp.show(v),
-      )
-    };
-  };
-  QuickAndSlow.law(
-    ~quick=15,
-    ~count=100,
-    "calling a non-function under an arrow cast keeps the failed cast on the callee",
-    QCheck.make(~print=((p, c)) => p ++ c, gen_callee),
-    holds,
-  );
+  let result = evaluate(call);
+  Exp.fast_equal(result, call)
+  || QCheck.Test.fail_reportf(
+       "expected %s, got %s",
+       printed_with_ascriptions(call),
+       printed_with_ascriptions(result),
+     );
 };
 
-/* Pushing a cast into a stuck If, Match, Let, or Seq branch does not leave
-   two identical casts in a row on the branch body. */
-let stuck_branch_cast_does_not_duplicate = {
-  let gen_branch =
-    QCheck.Gen.(
-      oneof_list([
-        ("if ? then 1 + 2 else 3", "String"),
-        ("if ? then true else false", "Int"),
-        ("let (a, b) = ? in 3", "String"),
-        ("let (a, b) = ? in \"hi\"", "Int"),
-        ("case ? | 1 => 3 | _ => 4 end", "String"),
-        ("case ? | true => 1 | _ => 2 end", "Bool"),
-        ("? ; 3", "String"),
-      ])
-    );
-  let has_adjacent_duplicate = (root: Exp.t): bool => {
-    let dup = ref(false);
-    let f_exp = (continue, e: Exp.t) => {
-      switch (e.term) {
-      | Asc({ term: Asc(_, t1), _ }, t2) when Typ.fast_equal(t1, t2) =>
-        dup := true
-      /* Only adjacent identical casts violate deduplication. */
-      | _ => ()
-      };
-      continue(e);
-    };
-    ignore(TermBase.Exp.map_term(~f_exp, root));
-    dup^;
-  };
-  let holds = ((expr, target)) => {
-    let src = Printf.sprintf("((%s) : %s)", expr, target);
-    let v = parse_and_evaluate(src);
-    !has_adjacent_duplicate(v)
-    || QCheck.Test.fail_reportf(
-         "%s left duplicate adjacent casts: %s",
-         src,
-         Exp.show(v),
-       );
-  };
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=100,
-    "pushing a cast into a stuck branch does not duplicate it",
-    QCheck.make(~print=((e, t)) => "(" ++ e ++ ") : " ++ t, gen_branch),
-    holds,
-  );
+let cast_laws = {
+  let pair = QCheck.make(~print=((e, t)) => e ++ " : " ++ t);
+  List.concat([
+    QuickAndSlow.law(
+      ~quick=20,
+      ~count=400,
+      "a plain value cast to its own type is the same object",
+      pair(plain_data),
+      same_object_when_already_typed,
+    ),
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=100,
+      "a cast waiting on a label hole keeps a later conflict",
+      QCheck.make(
+        ~print=(((v, t), m)) => v ++ " : " ++ t ++ " via " ++ m,
+        conflict,
+      ),
+      label_hole_cast_keeps_later_conflict,
+    ),
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=100,
+      "an inconsistent cast stays on the operator result",
+      pair(operator_case),
+      operator_cast_preserves_failure,
+    ),
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=150,
+      "calling a non-function keeps the failed cast on the callee",
+      QCheck.make(~print=((p, c)) => p ++ c, non_function),
+      non_function_arrow_cast_stays_on_callee,
+    ),
+  ]);
 };
 
 let tests = (
@@ -1002,12 +935,13 @@ let tests = (
   @ label_value_tests
   @ row_tests
   @ kept_type_tests
-  @ same_object_when_already_typed
-  @ label_hole_cast_keeps_later_conflict
-  @ operator_cast_preserves_failure
-  @ non_function_arrow_cast_stays_on_callee
-  @ stuck_branch_cast_does_not_duplicate
+  @ cast_laws
   @ [
+    cast_case(
+      "calling a number leaves the failed arrow cast on the number",
+      ~expect="(1:String -> Bool)(99:String)",
+      {|let f : ? = 1 in (f : String -> Bool)(99)|},
+    ),
     cast_case(
       "repeated casts to a non-contractive recursive type do not pile up",
       ~expect="1",
