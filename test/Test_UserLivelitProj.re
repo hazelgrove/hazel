@@ -1171,6 +1171,42 @@ let jit_tests = {
     check(testable, label, next, decoded);
     (next, decoded);
   };
+  let check_trace = (src, name, actions) => {
+    let value = defined_value(src, name);
+    let compiled = compile_definition(src, name);
+    let (initial, effects) =
+      require_ok(UserLivelitEval.init_effects(value));
+    check(int, "pure init", 0, List.length(effects));
+    let rec trace = (expected, actual, actions) => {
+      let drawing =
+        require_ok(UserLivelitEval.view(~use=Id.mk(), value, expected));
+      let command = compiled_view_command(compiled, actual);
+      check(
+        Test_Evaluator_Prelude.testable_exp(
+          ~ignore_constructor_types=true,
+          (),
+        ),
+        "view",
+        drawing,
+        require_ok(UserLivelitEval.view_of_command(command)),
+      );
+      switch (actions) {
+      | [] => true
+      | [a, ...rest] =>
+        let action = an_int(a);
+        let (next, effects) =
+          require_ok(
+            UserLivelitEval.update_effects(value, expected, action),
+          );
+        check(int, "pure update", 0, List.length(effects));
+        let decoded =
+          require_ok(HazelJitValue.call_update(compiled, actual, action));
+        check(Test_Evaluator_Prelude.dhexp_typ, "model", next, decoded);
+        trace(next, decoded, rest);
+      };
+    };
+    trace(initial, initial, actions);
+  };
   let boundary = (ty, before, after) => {
     let decoded = HazelJitValue.For_tests.round_trip(ty, after);
     check(Test_Evaluator_Prelude.dhexp_typ, "round trip", after, decoded);
@@ -1290,42 +1326,34 @@ let jit_tests = {
             ~expand="fun m -> case m | (n, x) => n end",
             "^^livelit(^stepper(0, 1.0))",
           );
-        let value = defined_value(src, "stepper");
-        let compiled = compile_definition(src, "stepper");
-        let (initial, effects) =
-          require_ok(UserLivelitEval.init_effects(value));
-        check(int, "pure init", 0, List.length(effects));
-        let rec trace = (expected, actual, actions) => {
-          let drawing =
-            require_ok(UserLivelitEval.view(~use=Id.mk(), value, expected));
-          let command = compiled_view_command(compiled, actual);
-          check(
-            Test_Evaluator_Prelude.testable_exp(
-              ~ignore_constructor_types=true,
-              (),
-            ),
-            "view",
-            drawing,
-            require_ok(UserLivelitEval.view_of_command(command)),
+        check_trace(src, "stepper", [first, second]);
+      },
+    )
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=50,
+      "compiled list models agree with Hazel through empty and nonempty states",
+      QCheck.(pair(int_bound(99), list_small(pair(bool, int_bound(99))))),
+      ((first, edits)) => {
+        let src =
+          def(
+            ~name="stack",
+            ~model="[Int]",
+            ~init="Pure([])",
+            ~update=
+              "fun m -> fun a -> if a == 0 then (case m | _ :: tail => Pure(tail) | [] => Pure(m) end) else Pure(a :: m)",
+            ~view=
+              {|fun m -> case m | n :: _ => Pure(Text(string_of_int(n))) | [] => Pure(Text("empty")) end|},
+            ~expand="fun m -> 0",
+            "^^livelit(^stack([]))",
           );
-          switch (actions) {
-          | [] => true
-          | [a, ...rest] =>
-            let action = an_int(a);
-            let (next, effects) =
-              require_ok(
-                UserLivelitEval.update_effects(value, expected, action),
-              );
-            check(int, "pure update", 0, List.length(effects));
-            let decoded =
-              require_ok(
-                HazelJitValue.call_update(compiled, actual, action),
-              );
-            check(Test_Evaluator_Prelude.dhexp_typ, "model", next, decoded);
-            trace(next, decoded, rest);
-          };
-        };
-        trace(initial, initial, [first, second]);
+        /* Zero pops. Exercise an empty pop and a return to empty even
+           when the generated suffix shrinks away. */
+        let actions =
+          List.map(List.take(edits, 10), ~f=((push, n)) =>
+            push ? n + 1 : 0
+          );
+        check_trace(src, "stack", [0, first + 1, 0, ...actions]);
       },
     )
   @ [
