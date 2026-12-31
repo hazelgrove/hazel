@@ -581,16 +581,17 @@ let add_shared =
 };
 
 let read_share = () =>
-  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data =>
+  Option.bind(JsUtil.QueryParams.get_param("share"), ~f=data
     /* A link cut short in the middle of an escape cannot be decoded. */
-    Option.try_with(() => StringUtil.decompress(data))
-    |> Option.map(~f=text => {
-         let name =
-           JsUtil.QueryParams.get_param("name")
-           |> Option.value(~default="Unknown Share");
-         (name, text);
-       })
-  );
+    =>
+      Option.try_with(() => StringUtil.decompress(data))
+      |> Option.map(~f=text => {
+           let name =
+             JsUtil.QueryParams.get_param("name")
+             |> Option.value(~default="Unknown Share");
+           (name, text);
+         })
+    );
 
 module Update = {
   open Updated;

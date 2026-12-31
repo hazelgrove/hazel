@@ -174,7 +174,8 @@ module Store = {
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
 
-  let has_share = () => Option.is_some(JsUtil.QueryParams.get_param("share"));
+  let has_share = () =>
+    Option.is_some(JsUtil.QueryParams.get_param("share"));
   let clear_share = () => JsUtil.QueryParams.remove_params(["name", "share"]);
 
   let load = (~settings, ~instructor_mode) => {
