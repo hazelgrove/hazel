@@ -575,24 +575,23 @@ let pastes = (~selection) => {
   ]);
 };
 
+let moves: list(Action.move) = [
+  Start,
+  End,
+  Local(Left, ByChar),
+  Local(Right, ByChar),
+  Local(Left, ByToken),
+  Local(Right, ByToken),
+  Vertical(Up, ByChar),
+  Vertical(Down, ByChar),
+  Line(Left),
+  Line(Right),
+];
+
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
-  let move =
-    oneof_list(
-      Action.[
-        Start,
-        End,
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-        Vertical(Up, ByChar),
-        Vertical(Down, ByChar),
-        Line(Left),
-        Line(Right),
-      ],
-    );
+  let move = oneof_list(moves);
   let selection =
     oneof_weighted([
       (3, move >|= (m => [shift(m)])),

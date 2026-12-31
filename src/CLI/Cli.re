@@ -31,39 +31,13 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
-/* Code indentation is recomputed by the pretty printer; a multiline
-   comment's continuation rows keep their place relative to its `#`. */
-let strip_leading_whitespace = (s: string): string => {
-  let lines =
-    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
-  let stripped = List.map(~f=String.rstrip, lines);
-  String.concat(~sep="\n", stripped);
-};
-
-let format_hazel = (implicit_hole: string, width, path) => {
-  let program = read_input(path) |> strip_leading_whitespace;
-  /* Parse to a zipper (not just a segment) so we recover manual refractors
-     produced by `^^probe(...)` / `^^statics(...)` triggers in the input.
-     The refractors are then passed to Printer.of_segment so they round-trip
-     back to their trigger syntax. Convex Grout renders as `implicit_hole`;
-     concave Grout gets its own marker (an operator hole has no operand
-     spelling), so a decode|format|encode pipe stays fast-parseable. */
-  switch (parse_to_zipper(program)) {
+let format_hazel = (implicit_hole: string, width, path) =>
+  switch (
+    Haz3lcore.FormatSource.format(~implicit_hole, ~width, read_input(path))
+  ) {
   | None => failwith("Failed to parse: " ++ path)
-  | Some(zipper) =>
-    let segment =
-      Haz3lcore.Zipper.unselect_and_zip(~erase_buffer=true, zipper);
-    let pretty_seg = Haz3lcore.PrettySegment.prettify(~width, segment);
-    let output =
-      Haz3lcore.Printer.of_segment(
-        ~holes=implicit_hole,
-        ~concave_holes=Haz3lcore.Token.concave_hole_marker,
-        ~refractors=zipper.refractors.manuals,
-        pretty_seg,
-      );
-    print_endline(output);
+  | Some(output) => print_endline(output)
   };
-};
 
 /* The file includes the text inside folds and the invocation delimiters
    around projectors and probes. Measure that text for all CLI excerpts. */
