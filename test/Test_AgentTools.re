@@ -167,11 +167,28 @@ let apply_chain_render =
   };
 };
 
-let expect_composition_failure =
-    (code: string, a: Action.Structural.t, name: string) => {
+/** Expect a Composition_action_failure whose message mentions every needle. */
+let expect_failure_mentioning =
+    (
+      code: string,
+      a: Action.Structural.t,
+      needles: list(string),
+      name: string,
+    ) => {
   switch (run_agent_action(code, a)) {
   | Ok(_) => Alcotest.fail("Expected failure: " ++ name)
-  | Error(Action.Failure.Composition_action_failure(_)) => ()
+  | Error(Action.Failure.Composition_action_failure(msg)) =>
+    List.iter(
+      ~f=
+        needle =>
+          check(
+            bool,
+            name ++ " mentions \"" ++ needle ++ "\" in: " ++ msg,
+            true,
+            String.is_substring(msg, ~substring=needle),
+          ),
+      needles,
+    )
   | Error(err) =>
     Alcotest.fail(
       "Unexpected failure kind for "
@@ -179,13 +196,6 @@ let expect_composition_failure =
       ++ ": "
       ++ Action.Failure.show(err),
     )
-  };
-};
-
-let expect_any_failure = (code: string, a: Action.Structural.t, name: string) => {
-  switch (run_agent_action(code, a)) {
-  | Ok(_) => Alcotest.fail("Expected failure: " ++ name)
-  | Error(_) => ()
   };
 };
 
@@ -599,14 +609,16 @@ let update_body_tests = (
       "named function edits still reject real type errors",
       `Quick,
       () => {
-        expect_any_failure(
+        expect_failure_mentioning(
           "let f(x: Int) = x in 0",
           Update(Definition, "f", "true + 1"),
+          ["static error"],
           "invalid function definition",
         );
-        expect_any_failure(
+        expect_failure_mentioning(
           "let f(x: Int) = x in 0",
           Update(Body, "f", "true + 1"),
+          ["static error"],
           "invalid function continuation",
         );
       },
@@ -897,9 +909,10 @@ let update_binding_clause_tests = (
       `Quick,
       () => {
         let code = "let double = let t : Int = 42 in t in double";
-        expect_any_failure(
+        expect_failure_mentioning(
           code,
           Update(BindingClause, "t", "let t : Int = 99 in"),
+          ["not found", "double/t"],
           "def_nested_path_must_use_outer_slash_t",
         );
         let result =
@@ -1214,14 +1227,16 @@ let delete_tests = (
       "delete Definition/Pattern unsupported",
       `Quick,
       () => {
-        expect_composition_failure(
+        expect_failure_mentioning(
           "let a = 1 in a",
           Delete(Definition, "a"),
+          ["not yet implemented"],
           "delete_definition",
         );
-        expect_composition_failure(
+        expect_failure_mentioning(
           "let a = 1 in a",
           Delete(Pattern, "a"),
+          ["not yet implemented"],
           "delete_pattern",
         );
       },
@@ -1237,30 +1252,34 @@ let static_error_tests = (
   "AgentTools.StaticErrorRejection",
   [
     test_case("update_definition rejects type mismatch", `Quick, () => {
-      expect_composition_failure(
+      expect_failure_mentioning(
         "let a : Int = 1 in a + 1",
         Update(Definition, "a", "true"),
+        ["static error"],
         "type_mismatch_def",
       )
     }),
     test_case("update_definition rejects unbound variable", `Quick, () => {
-      expect_composition_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Update(Definition, "a", "nonexistent_var"),
+        ["static error", "nonexistent_var"],
         "unbound_var_def",
       )
     }),
     test_case("insert_before rejects ill-typed binding", `Quick, () => {
-      expect_composition_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Insert(Before, "a", "let x : Int = true in"),
+        ["static error"],
         "insert_before_type_error",
       )
     }),
     test_case("insert_after rejects ill-typed binding", `Quick, () => {
-      expect_composition_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Insert(After, "a", "let x : String = 42 in"),
+        ["static error"],
         "insert_after_type_error",
       )
     }),
@@ -1381,37 +1400,42 @@ let invalid_path_tests = (
   "AgentTools.InvalidPaths",
   [
     test_case("update_definition with nonexistent path fails", `Quick, () => {
-      expect_any_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Update(Definition, "nonexistent", "2"),
+        ["nonexistent", "not found"],
         "nonexistent_path_def",
       )
     }),
     test_case("update_body with nonexistent path fails", `Quick, () => {
-      expect_any_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Update(Body, "nonexistent", "2"),
+        ["nonexistent", "not found"],
         "nonexistent_path_body",
       )
     }),
     test_case("delete_binding_clause with nonexistent path fails", `Quick, () => {
-      expect_any_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Delete(BindingClause, "nonexistent"),
+        ["nonexistent", "not found"],
         "nonexistent_path_delete",
       )
     }),
     test_case("insert_before with nonexistent path fails", `Quick, () => {
-      expect_any_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Insert(Before, "nonexistent", "let x = 1 in"),
+        ["nonexistent", "not found"],
         "nonexistent_path_insert_before",
       )
     }),
     test_case("insert_after with nonexistent path fails", `Quick, () => {
-      expect_any_failure(
+      expect_failure_mentioning(
         "let a = 1 in a",
         Insert(After, "nonexistent", "let x = 1 in"),
+        ["nonexistent", "not found"],
         "nonexistent_path_insert_after",
       )
     }),
@@ -1420,9 +1444,10 @@ let invalid_path_tests = (
       `Quick,
       () => {
         let long_path = String.concat(~sep="/", List.init(40, ~f=_ => "a"));
-        expect_any_failure(
+        expect_failure_mentioning(
           "let a = 1 in a",
           Update(Body, long_path, "2"),
+          [long_path, "not found"],
           "long_repeated_path_segments",
         );
       },
@@ -1433,34 +1458,12 @@ let invalid_path_tests = (
       () => {
       /* When the agent picks a wrong path, it should see the *actual* set
          of paths in the node map so its retry can be correct. */
-      switch (
-        run_agent_action(
-          "let a = 1 in let b = 2 in a + b",
-          Delete(BindingClause, "nonexistent"),
-        )
-      ) {
-      | Ok(_) => Alcotest.fail("Expected failure")
-      | Error(err) =>
-        let msg = Action.Failure.show(err);
-        check(
-          bool,
-          "error mentions 'Available paths'",
-          true,
-          Util.StringUtil.plain_search("Available paths", msg, 0) >= 0,
-        );
-        check(
-          bool,
-          "error lists binding 'a'",
-          true,
-          Util.StringUtil.plain_search("a", msg, 0) >= 0,
-        );
-        check(
-          bool,
-          "error lists binding 'b'",
-          true,
-          Util.StringUtil.plain_search("b", msg, 0) >= 0,
-        );
-      }
+      expect_failure_mentioning(
+        "let a = 1 in let b = 2 in a + b",
+        Delete(BindingClause, "nonexistent"),
+        ["Available paths in the node map: a, b"],
+        "both paths in the list",
+      )
     }),
     test_case(
       "failure hints fully-qualified nested path when bare name is uniquely nested",
@@ -4373,50 +4376,8 @@ fib(10)|};
    RENAME VALIDATION + AMBIGUOUS PATH DISAMBIGUATION
    ============================================================ */
 
-let contains_str = (~needle: string, haystack: string): bool => {
-  let nl = String.length(needle)
-  and hl = String.length(haystack);
-  let rec go = i =>
-    i
-    + nl <= hl
-    && (
-      String.equal(String.sub(haystack, ~pos=i, ~len=nl), needle)
-      || go(i + 1)
-    );
-  nl == 0 || go(0);
-};
-
-/** Expect a Composition_action_failure whose message mentions every needle. */
-let expect_failure_mentioning =
-    (
-      code: string,
-      a: Action.Structural.t,
-      needles: list(string),
-      name: string,
-    ) => {
-  switch (run_agent_action(code, a)) {
-  | Ok(_) => Alcotest.fail("Expected failure: " ++ name)
-  | Error(Action.Failure.Composition_action_failure(msg)) =>
-    List.iter(
-      ~f=
-        needle =>
-          check(
-            bool,
-            name ++ " mentions \"" ++ needle ++ "\" in: " ++ msg,
-            true,
-            contains_str(~needle, msg),
-          ),
-      needles,
-    )
-  | Error(err) =>
-    Alcotest.fail(
-      "Unexpected failure kind for "
-      ++ name
-      ++ ": "
-      ++ Action.Failure.show(err),
-    )
-  };
-};
+let contains_str = (~needle, text) =>
+  String.is_substring(text, ~substring=needle);
 
 let rename_and_path_safety_tests = (
   "AgentTools.RenameAndPathSafety",
