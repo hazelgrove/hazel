@@ -1874,21 +1874,32 @@ let chat_system_tests = {
         let sys = two_chats();
         let sys =
           ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
-        let chats = ChatSystem.Utils.chats_to_list(sys);
-        let middle = List.nth_exn(chats, 1);
-        let latest = List.nth_exn(chats, 2);
-        let sys' =
-          ChatSystem.Utils.delete_chat(
-            latest.id,
-            {
-              ...sys,
-              current: latest.id,
-            },
-          );
+        let chats = Id.Map.data(sys.chat_map);
+        let oldest = List.nth_exn(chats, 0);
+        let newest = List.nth_exn(chats, 2);
+        let current = List.nth_exn(chats, 1);
+        let sys =
+          {
+            ...sys,
+            current: current.id,
+          }
+          |> ChatSystem.Utils.update_chat({
+               ...oldest,
+               created_at: 1.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...newest,
+               created_at: 3.0,
+             })
+          |> ChatSystem.Utils.update_chat({
+               ...current,
+               created_at: 2.0,
+             });
+        let sys' = ChatSystem.Utils.delete_chat(current.id, sys);
         check_bool(
           "current is the most recent remaining chat",
           true,
-          Id.equal(sys'.current, middle.id),
+          Id.equal(sys'.current, newest.id),
         );
       },
     ),

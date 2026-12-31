@@ -651,6 +651,7 @@ let test_stream_delta_accumulates_when_not_ignored = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 7,
     pending_ignore_main_reply_seq: None,
     pending_assistant_content: "pre_",
@@ -684,6 +685,7 @@ let test_stream_delta_accumulates_on_seq_mismatch = () => {
   let chat_id = agent.chat_system.current;
   let agent = {
     ...agent,
+    awaiting_response: Some(chat_id),
     main_llm_seq: 9,
     pending_ignore_main_reply_seq: Some(8),
     pending_assistant_content: "",
@@ -802,7 +804,7 @@ let test_eval_gate_settled_dispatches = () => {
 /* -- Deleting a chat with work in flight -------------------------------- */
 
 /** Start a second chat and delete the first one. The second chat is now
-    current. Returns the agent and the deleted chat's id. */
+    current. */
 let delete_first_chat =
     (
       agent: Agent.Model.t,
@@ -1175,10 +1177,205 @@ let test_delete_chat_flushes_queue_of_remaining_chat = () => {
   );
 };
 
+let system = (agent, action) =>
+  run_update(ChatSystemAction(action), agent, ref([]));
+
+let history_event = (agent, event_name, key) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  module J = Js_of_ocaml.Js;
+  let ed = cell_editor();
+  let model = ref(agent);
+  let node =
+    ChatView.view(
+      ~globals=Globals.Model.init(~settings=Settings.Model.init, ()),
+      ~agent_model=agent,
+      ~agent_inject=
+        a => {
+          model := run_update(a, model^, ref([]));
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+      ~code_with_statics=ed.editor,
+      ~eval_result=ed.result,
+    )
+    |> H.unsafe_convert_exn;
+  let noop = J.Unsafe.inject(J.wrap_callback(() => ()));
+  H.trigger(
+    H.select_first_exn(node, ~selector=".history-chat-item-delete"),
+    ~event_name,
+    ~extra_fields=[
+      ("stopPropagation", noop),
+      ("preventDefault", noop),
+      ("key", J.Unsafe.inject(J.string(key))),
+    ],
+  );
+  model^;
+};
+
+let history_confirm = () => {
+  let agent = system(Agent.Utils.init(), SwitchScreen(History));
+  let id = agent.chat_system.current;
+  let ask = history_event(agent, "onclick", "");
+  check(
+    bool,
+    "first click keeps chat",
+    true,
+    Id.Map.mem(ask.chat_system.chat_map, id),
+  );
+  let kept = history_event(ask, "onkeydown", "Escape");
+  check(
+    bool,
+    "Escape restores history",
+    true,
+    kept.chat_system.ui.active_screen == History,
+  );
+  let ask = history_event(kept, "onclick", "");
+  let after = history_event(ask, "onkeydown", "Enter");
+  check_chat_gone(after, id);
+  check(
+    bool,
+    "fresh current",
+    true,
+    Id.Map.mem(after.chat_system.chat_map, after.chat_system.current),
+  );
+};
+
+let reopen_queue = () => {
+  let a = with_busy_main(~seq=1, Agent.Utils.init());
+  let b = with_chat_queue(system(a, NewChat("s", "d")), ["queued_b"]);
+  let c = system(b, NewChat("s", "d"));
+  let deleted = system(c, DeleteChat(a.chat_system.current));
+  let scheduled = ref([]);
+  let id = b.chat_system.current;
+  let opened =
+    run_update(ChatSystemAction(SwitchChat(id)), deleted, scheduled);
+  let after = drain_scheduled(opened, scheduled, ~max_rounds=8);
+  check(
+    int,
+    "sent once",
+    1,
+    count_substring("queued_b", linear_contents(after, id)),
+  );
+};
+
+let delete_idle = () => {
+  let a = with_busy_main(~seq=1, Agent.Utils.init());
+  let b = system(a, NewChat("s", "d"));
+  let after = system(b, DeleteChat(b.chat_system.current));
+  check(
+    bool,
+    "send kept",
+    true,
+    after.awaiting_response == a.awaiting_response,
+  );
+};
+
+let retry_owner = () => {
+  module J = Js_of_ocaml.Js;
+  let a = with_busy_main(~seq=3, Agent.Utils.init());
+  let b = with_busy_main(~seq=3, Agent.Utils.init());
+  let scheduled = ref([]);
+  let timer =
+    J.Unsafe.inject(
+      J.wrap_callback((f, _) => {
+        let _: unit = J.Unsafe.fun_call(f, [||]);
+        0;
+      }),
+    );
+  FakePage.with_props(FakePage.window, [("setTimeout", timer)], () => {
+    ignore(
+      run_update(RetryApiError(a.chat_system.current, 0, 3), a, scheduled),
+    )
+  });
+  switch (scheduled^) {
+  | [DoRetryApiSend(_, 0, 3) as retry] =>
+    check(
+      bool,
+      "foreign retry ignored",
+      true,
+      phys_equal(b, run_update(retry, b, ref([]))),
+    )
+  | _ => fail("retry timer lost flight")
+  };
+};
+
+let stream_settings = {
+  let settings = Settings.Model.init;
+  let llm: OpenRouter.AvailableLLMs.Model.llm_info = {
+    id: "fake",
+    name: "fake",
+    pricing: {
+      prompt: "0",
+      completion: "0",
+    },
+    context_length: None,
+    supports_reasoning: false,
+  };
+  {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some("fake"),
+      active_llm: Some(llm),
+    },
+  };
+};
+
+let stream_owners = () => {
+  module J = Js_of_ocaml.Js;
+  let xhr =
+    J.Unsafe.eval_string(
+      {|(function Request() {
+    Request.sent = Request.sent || [];
+    Request.sent.push(this);
+    this.open = this.setRequestHeader = this.send = function(){};
+    this.abort = function(){this.aborted = true;};
+    this.aborted = false;
+  })|},
+    );
+  let start = () => {
+    let a = with_busy_main(~seq=1, Agent.Utils.init());
+    Agent.Update.update(
+      DoRetryApiSend(a.chat_system.current, 0, 1),
+      a,
+      cell_editor(),
+      stream_settings,
+      _ =>
+      ()
+    )
+    |> fst;
+  };
+  FakePage.with_props(
+    FakePage.window,
+    [("XMLHttpRequest", xhr)],
+    () => {
+      let a = start();
+      let b = start();
+      let aborted = i =>
+        J.to_bool(
+          J.Unsafe.get(
+            J.Unsafe.get(J.Unsafe.get(xhr, "sent"), i),
+            "aborted",
+          ),
+        );
+      ignore(run_update(StopAgenticLoop, a, ref([])));
+      check(bool, "first request stopped", true, aborted(0));
+      check(bool, "other request still running", false, aborted(1));
+      ignore(run_update(StopAgenticLoop, b, ref([])));
+      check(bool, "second handle retained", true, aborted(1));
+    },
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
     [
+      test_case("separate streams", `Quick, stream_owners),
+      test_case("history_confirm", `Quick, history_confirm),
+      test_case("reopen_queue", `Quick, reopen_queue),
+      test_case("delete_idle", `Quick, delete_idle),
+      test_case("retry_owner", `Quick, retry_owner),
       test_case(
         "tool_allowed_in_mode: Edit allows edit/workbench/overlay tools",
         `Quick,

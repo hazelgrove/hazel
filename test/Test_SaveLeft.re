@@ -1292,9 +1292,42 @@ module ConversationLaw = {
 
 let quick = (name, f) => test_case(name, `Quick, f);
 
+let undo_delete =
+  with_clean_store(() => {
+    let start = open_in(Scratch);
+    let id = conversation(start).chat_system.current;
+    let send = (a): Page.Update.t => Editors(Scratch(AgentAction(a)));
+    let m =
+      run_all(
+        start,
+        [
+          send(
+            SendMessage(Message.Utils.mk_user_message("before_delete"), id),
+          ),
+          send(ChatSystemAction(DeleteChat(id))),
+          send(DispatchSend(id)),
+          undo,
+        ],
+      );
+    let agent = conversation(m);
+    check(
+      bool,
+      "transcript restored",
+      true,
+      Util.Id.Map.mem(agent.chat_system.chat_map, id),
+    );
+    check(
+      bool,
+      "dispatch not revived",
+      true,
+      Option.is_none(agent.pending_dispatch_send),
+    );
+  });
+
 let tests = (
   "SaveLeft",
   [
+    quick("undo chat deletion", undo_delete),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

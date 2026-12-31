@@ -24,28 +24,56 @@ let update =
       schedule_action: Action.t => unit,
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
+  /* A snapshot can contain the same sequence on a different slide.
+     Only a live owner or the matching Stop cleanup may consume a callback. */
+  let owns = (owner, id) =>
+    Option.exists(owner, ~f=Id.equal(id))
+    && Id.Map.mem(model.chat_system.chat_map, id);
+  let accepts = (owner, id, seq, current, ignored) =>
+    Int.equal(seq, current)
+    && (owns(owner, id) || Option.equal(Int.equal, ignored, Some(seq)));
   switch (action) {
-  /* A newer send may own the stream by the time a timer or HTTP callback
-     runs. Check before clearing pending text, updating context or flushing. */
-  | RetryApiError(_, _, seq)
-  | DoRetryApiSend(_, _, seq)
-  | RetryEmptyResponse(_, _, seq)
-  | HandleLLMResponse(_, _, seq, _)
-  | ApiErrorResponse(_, _, MainRequest(seq))
-  | StreamDelta(_, seq, _, _) when seq < model.main_llm_seq => (
+  | RetryApiError(id, _, seq)
+      when
+        !owns(model.awaiting_response, id)
+        || !Int.equal(seq, model.main_llm_seq) => (
       model,
       editor |> Updated.return_quiet,
     )
-  | HandleCompactionLLMReply(_, _, seq)
-  | ApiErrorResponse(_, _, CompactionRequest(seq))
-      when seq < model.compaction_llm_seq => (
+  | DoRetryApiSend(id, _, seq)
+  | RetryEmptyResponse(id, _, seq)
+  | HandleLLMResponse(_, id, seq, _)
+  | ApiErrorResponse(id, _, MainRequest(seq))
+  | StreamDelta(id, seq, _, _)
+      when
+        !
+          accepts(
+            model.awaiting_response,
+            id,
+            seq,
+            model.main_llm_seq,
+            model.pending_ignore_main_reply_seq,
+          ) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | HandleCompactionLLMReply(_, id, seq)
+  | ApiErrorResponse(id, _, CompactionRequest(seq))
+      when
+        !
+          accepts(
+            model.compaction_in_progress,
+            id,
+            seq,
+            model.compaction_llm_seq,
+            model.pending_ignore_compaction_reply_seq,
+          ) => (
       model,
       editor |> Updated.return_quiet,
     )
   | FlushPendingSend(id)
   | SendMessage(_, id)
-  | RetryApiError(id, _, _)
-  | StreamDelta(id, _, _, _)
+  | HandleChatNamingResponse(_, id)
   | AppendSlashCommandOutput(id, _)
       when !Id.Map.mem(model.chat_system.chat_map, id) => (
       model,
@@ -86,9 +114,21 @@ let update =
         schedule_action,
       );
       (model, editor |> Updated.return);
-    | SwitchChat(_)
+    | SwitchChat(id) =>
+      let model = apply(model);
+      AgentSend.schedule_flush_pending_if_idle_for_chat(
+        model,
+        id,
+        schedule_action,
+      );
+      (model, editor |> Updated.return);
+    | SwitchScreen(ConfirmDelete(_))
+    | SwitchScreen(History) => (
+        apply(model),
+        editor |> Updated.return_quiet,
+      )
     | NewChat(_)
-    | SwitchScreen(_)
+    | SwitchScreen(Chat)
     | SaveTextBoxContent(_)
     | SlashMenuAdjustSelection(_)
     | ChatAction(_) => (apply(model), editor |> Updated.return)

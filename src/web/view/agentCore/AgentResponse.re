@@ -28,8 +28,7 @@ let handle_llm_response =
       {
         ...model,
         pending_ignore_main_reply_seq: None,
-        awaiting_response:
-          model.main_llm_seq > flight_seq ? model.awaiting_response : None,
+        awaiting_response: None,
         last_empty_retry_attempt: None,
       },
       cell_editor |> Updated.return_quiet,

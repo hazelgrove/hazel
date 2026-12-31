@@ -37,9 +37,99 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* Undo restores transcripts. A timer or HTTP callback that was
+     consumed or cancelled since the snapshot cannot be recreated. */
+  let restore_agent = (~live, agent: Agent.Model.t) => {
+    let matches = (other: Agent.Model.t) =>
+      Option.equal(Id.equal, agent.awaiting_response, other.awaiting_response)
+      && Option.equal(
+           Id.equal,
+           agent.pending_dispatch_send,
+           other.pending_dispatch_send,
+         )
+      && Option.equal(
+           Id.equal,
+           agent.compaction_in_progress,
+           other.compaction_in_progress,
+         )
+      && Int.equal(agent.main_llm_seq, other.main_llm_seq)
+      && Int.equal(agent.compaction_llm_seq, other.compaction_llm_seq);
+    let chat_system = ChatSystem.Utils.dismiss(agent.chat_system);
+    if (AgentSend.busy_for_send(agent) && !live(matches)) {
+      {
+        ...Agent.Model.reset_transients(agent),
+        awaiting_response: None,
+        restore_editor_state: agent.restore_editor_state,
+        tools_view_expanded: agent.tools_view_expanded,
+      };
+    } else if (phys_equal(chat_system, agent.chat_system)) {
+      agent;
+    } else {
+      {
+        ...agent,
+        chat_system,
+      };
+    };
+  };
+
+  let restore_scratch = (~from: Editors.Model.t, model: ScratchMode.Model.t) => {
+    let live = matches =>
+      switch (from) {
+      | Scratch(m)
+      | Documentation(m) =>
+        List.exists(m.scratchpads, ~f=sp =>
+          switch (sp.kind) {
+          | Code({ agent, _ }) => matches(agent)
+          | Drv(_) => false
+          }
+        )
+      | _ => false
+      };
+    let scratchpads =
+      ListUtil.map_keep(
+        (sp: ScratchMode.Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code(code) =>
+            let agent = restore_agent(~live, code.agent);
+            phys_equal(agent, code.agent)
+              ? sp
+              : {
+                ...sp,
+                kind:
+                  Code({
+                    ...code,
+                    agent,
+                  }),
+              };
+          | Drv(_) => sp
+          },
+        model.scratchpads,
+      );
+    scratchpads;
+  };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     SampleAnchor.restore_focus();
+    let restore_mode = (m: ScratchMode.Model.t, wrap) => {
+      let scratchpads = restore_scratch(~from=from.editors, m);
+      phys_equal(scratchpads, m.scratchpads)
+        ? state
+        : {
+          ...state,
+          editors:
+            wrap({
+              ...m,
+              scratchpads,
+            }),
+        };
+    };
+    let state =
+      switch (state.editors) {
+      | Scratch(m) => restore_mode(m, x => Scratch(x))
+      | Documentation(m) => restore_mode(m, x => Documentation(x))
+      | _ => state
+      };
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };

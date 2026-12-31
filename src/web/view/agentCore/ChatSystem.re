@@ -6,7 +6,8 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type active_screen =
     | Chat
-    | History;
+    | History
+    | ConfirmDelete(Haz3lcore.Id.t);
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_menu_state = {
@@ -69,6 +70,19 @@ module Utils = {
          Float.compare(a.created_at, b.created_at)
        );
   };
+
+  let dismiss = (model: Model.t) =>
+    switch (model.ui.active_screen) {
+    | ConfirmDelete(_) => {
+        ...model,
+        ui: {
+          ...model.ui,
+          active_screen: History,
+        },
+      }
+    | Chat
+    | History => model
+    };
 
   let delete_chat = (id: Id.t, model: Model.t): Model.t => {
     let model = {
@@ -180,7 +194,8 @@ module Update = {
           slash_menu: None,
         },
       });
-    | DeleteChat(chat_id) => Ok(Utils.delete_chat(chat_id, model))
+    | DeleteChat(chat_id) =>
+      Ok(Utils.delete_chat(chat_id, Utils.dismiss(model)))
     | SwitchScreen(active_screen) =>
       Ok({
         ...model,
