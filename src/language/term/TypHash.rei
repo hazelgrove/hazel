@@ -1,5 +1,5 @@
-/* Merkle hash of a type, ignoring ids and remembered per type object in a
-   JS WeakMap. */
+/* Merkle hash of a type, ignoring ids and remembered per type object
+   (ObjectTable). */
 
 type t = (int, int, int);
 

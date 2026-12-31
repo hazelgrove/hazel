@@ -124,11 +124,7 @@ let function_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   examples: [basic_fun_ex] // TODO What other examples should be here
 };
 
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let e = exp("e");
 let function_empty_hole_exp_coloring_ids =
   pat_body_function_exp_coloring_ids(Piece.id(p), Piece.id(e));
@@ -138,11 +134,7 @@ let function_empty_hole_exp_form = [
   space(),
   e,
 ];
-let function_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let function_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   id: function_empty_hole_exp_id,
   syntactic_form: function_empty_hole_exp_form,
@@ -150,7 +142,7 @@ let function_empty_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [function_empty_hole_exp_expandable])),
   explanation:
     sprintf(
-      "This [*argument pattern*](%s) is still empty. Until it is filled, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](%s) is not evaluated.",
+      "This [*argument pattern*](%s) is still empty. The function can still run, but this pattern binds no name for the argument in the [*body*](%s). Use `_` to ignore the argument.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
@@ -173,7 +165,7 @@ let function_multi_hole_exp = (~pat_id: Id.t, ~body_id: Id.t): form => {
   expandable_id: Some((Piece.id(p), [pat("INVALID")])),
   explanation:
     sprintf(
-      "This [*argument pattern*](%s) is not valid. Until it is corrected, it is not known whether an argument matches it. Evaluation stops when the function is applied, and the [*body*](%s) is not evaluated.",
+      "This [*argument pattern*](%s) is not valid. The function can still run, but this pattern binds no name for the argument in the [*body*](%s). Use `_` to ignore the argument.",
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),
