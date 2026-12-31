@@ -334,7 +334,7 @@ let refractor_seg_to_seg_with =
       refractors: Zipper.Refractor.RefractorList.t,
       seg: Segment.t,
     )
-    : (Zipper.Refractor.RefractorList.t, Segment.t) => {
+    : (Zipper.Refractor.RefractorList.t, Segment.t) =>
   if (List.is_empty(refractors)) {
     (refractors, seg);
   } else {
@@ -393,7 +393,6 @@ let refractor_seg_to_seg_with =
     | Failure(_) => (refractors, seg)
     };
   };
-};
 
 /* Standard version using ^^probe(...) syntax */
 let refractor_seg_to_seg_recording =

@@ -53,9 +53,8 @@ let shift_continuation_rows: (int, t) => t;
 /* Where grapheme offset k of `before` lands in `after`, when the two
    differ only in the leading spaces of their lines. */
 let realign_offset: (~before: t, ~after: t, int) => int;
-/* The delimiter of a comment, string or quoted label that is still open where
-   the source ends, after the source before it. The parser closes it there, so
-   it takes in what follows. */
+/* If the parser had to close a string, quoted label or comment at EOF,
+   return the text before its opener and the missing delimiter. */
 let unclosed_at_end: t => option((t, char));
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row

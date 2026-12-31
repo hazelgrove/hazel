@@ -192,35 +192,20 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
-/* The string, quoted label or comment a left-to-right scan of source is in
-   after `c`, named by the delimiter that opened it. Hashes in strings and
-   quoted labels do not open comments. A backslash is an ordinary character, as
-   in `is_string`. Delimiters are ASCII, so bytes will do. */
-let scan_delimiters = (opener: option(char), c: char): option(char) =>
-  switch (opener) {
-  | Some(delimiter) => Char.equal(c, delimiter) ? None : opener
+/* Remember the byte position or indentation at the opening delimiter.
+   Hashes in strings and quoted labels do not open comments. A backslash
+   is an ordinary character, as in is_string. */
+let scan_delimiters = (at, quote, c) =>
+  switch (quote) {
+  | Some((delimiter, _)) => Char.equal(c, delimiter) ? None : quote
   | None =>
     Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
-      ? Some(c) : None
+      ? Some((c, at)) : None
   };
 
-/* The source before the delimiter that is still open where it ends, and that
-   delimiter. */
-let unclosed_at_end = (s: string): option((string, char)) => {
-  let opener = ref(None);
-  let opened_at = ref(0);
-  String.iteri(
-    ~f=
-      (i, c) => {
-        if (Option.is_none(opener^)) {
-          opened_at := i;
-        };
-        opener := scan_delimiters(opener^, c);
-      },
-    s,
-  );
-  Option.map(~f=c => (String.sub(s, ~pos=0, ~len=opened_at^), c), opener^);
-};
+let unclosed_at_end = (s: string): option((string, char)) =>
+  String.foldi(s, ~init=None, ~f=scan_delimiters)
+  |> Option.map(~f=((c, pos)) => (String.prefix(s, pos), c));
 
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
@@ -233,10 +218,8 @@ let trim_leading_code_whitespace = (s: string): string => {
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let line_start = ref(true);
-  /* columns dropped from the current line, and from the line the open
-     comment started on */
+  /* Columns dropped from the current line. */
   let line_cut = ref(0);
-  let comment_cut = ref(0);
   String.iter(
     ~f=
       c =>
@@ -249,7 +232,7 @@ let trim_leading_code_whitespace = (s: string): string => {
                    && (
                      switch (quote^) {
                      | None => true
-                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(('#', comment_cut)) => line_cut^ < comment_cut
                      | Some(_) => false
                      }
                    )) {
@@ -257,10 +240,7 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          if (Option.is_none(quote^)) {
-            comment_cut := line_cut^;
-          };
-          quote := scan_delimiters(quote^, c);
+          quote := scan_delimiters(line_cut^, quote^, c);
         },
     s,
   );
