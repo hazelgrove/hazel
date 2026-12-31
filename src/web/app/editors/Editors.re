@@ -240,7 +240,7 @@ module Store = {
       let share = () =>
         List.map(share_fields, ~f=JsUtil.QueryParams.get_param);
       let followed = share();
-      save(model);
+      HazelDB.kv_transaction(() => save(model));
       HazelDB.when_all_saved(() =>
         if (List.equal(Option.equal(String.equal), share(), followed)) {
           clear_share();

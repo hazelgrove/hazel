@@ -74,7 +74,7 @@ let with_database = (f: ((~failing: list(string)) => unit) => unit) => {
             let failed = false;
             const store = {
               transaction,
-              put(_, key) { failed = failing.includes(key); return {}; },
+              put(_, key) { failed = failed || failing.includes(key); return {}; },
               clear() { return {}; },
             };
             request.result = {transaction: () => ({objectStore: () => store})};

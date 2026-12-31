@@ -662,12 +662,20 @@ let reload_share = () =>
 let failed_save_keeps_link = () =>
   Test_HazelDB.with_database(settle =>
     with_link("name=Example&share=3%3A999", address => {
+      settle(~failing=[]);
+      let before = HazelDB.committed^;
       let link = address();
       Editors.Store.link_followed(Scratch(load_pad()));
       settle(
         ~failing=[ScratchMode.Persist.slide_key("scratch", "Example")],
       );
       check(string, "link kept", link, address());
+      check(
+        bool,
+        "an aborted import leaves the previous scratchpad list and mode",
+        true,
+        Util.Maps.StringMap.equal(String.equal, before, HazelDB.committed^),
+      );
     })
   );
 
