@@ -1,0 +1,1 @@
+let len : [a] -> Int = fun xs -> length(xs) in len([None,None])

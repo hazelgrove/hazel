@@ -1,0 +1,1 @@
+fun () -> let x = ? in fun (y : Int) -> y + x

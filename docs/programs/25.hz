@@ -1,0 +1,1 @@
+let pick : (a,a,a) -> a = fun (x,_,_) -> x in pick(1,true,"s")

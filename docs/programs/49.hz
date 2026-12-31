@@ -1,0 +1,1 @@
+let twice : (a -> a,a) -> a = fun (f,x) -> f(f(x)) in twice(fun x -> [x],1)

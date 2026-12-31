@@ -1,0 +1,1 @@
+type Q(u) = Int in let f : Q(a) -> [a] = fun _ -> [] in f(1 : Q(Bool))

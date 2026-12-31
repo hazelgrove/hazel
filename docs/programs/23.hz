@@ -1,0 +1,1 @@
+let pair : (a,a) -> a = fun (x,_) -> x in pair(1,true)

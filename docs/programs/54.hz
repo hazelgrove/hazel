@@ -1,0 +1,1 @@
+module X : {type T; let v : T} = {type T = Int; let v = 1} in let id : a -> a = fun x -> x in id(X.v)

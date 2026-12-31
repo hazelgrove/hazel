@@ -1,0 +1,1 @@
+fun (w : Int) -> let border = ? in w - border

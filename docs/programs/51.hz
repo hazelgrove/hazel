@@ -1,0 +1,1 @@
+module M = {let id : a -> a = fun x -> x} in M.id(1)
