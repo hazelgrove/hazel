@@ -442,7 +442,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -488,6 +488,40 @@ let import_all_keeps_what_the_file_lacks =
       Editors.Model.mode_string(m.current.editors),
     );
     check(bool, "the edit is stored", true, in_store(Documentation));
+  });
+
+/* An incompatible file is refused before even the pre-import save. */
+let incompatible_import =
+  with_clean_store(() => {
+    let all = Test_LivePage.small_export(Off);
+    let m = run(open_in(Scratch), paste);
+    check(int, "one edit", 1, List.length(m.undo_stack));
+    let stored = HazelDB.cache^;
+    let refuse = json => {
+      let file = Yojson.Safe.to_string(json);
+      check_raises("import refused", ExportFormat.Refused, () =>
+        ignore(run(m, Globals(FinishImportAll(Some(file)))))
+      );
+      check(
+        bool,
+        "store unchanged",
+        true,
+        phys_equal(stored, HazelDB.cache^),
+      );
+    };
+    switch (Export.to_json(all)) {
+    | `Assoc(fields) =>
+      let payload = List.Assoc.find_exn(fields, "data", ~equal=String.equal);
+      refuse(payload);
+      refuse(`Assoc([("format", `Int(999)), ("data", payload)]));
+    | _ => fail("expected a versioned export")
+    };
+    refuse(
+      Export.to_json({
+        ...all,
+        settings: "(999 ())",
+      }),
+    );
   });
 
 /* An undo entry does not hold what the store had, so an import cannot be
@@ -1291,6 +1325,10 @@ let quick = (name, f) => test_case(name, `Quick, f);
 let tests = (
   "SaveLeft",
   [
+    quick(
+      "incompatible imports leave history and storage alone",
+      incompatible_import,
+    ),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),
     quick("leaving a theorem exercise", leaving_an_exercise(`Theorem)),

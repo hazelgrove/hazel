@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis

@@ -1,23 +1,5 @@
 // A generic key-value store backed by IndexedDB (via HazelDB cache)
 
-/* Legacy localStorage read — for one-time migration of pre-existing
-   data to IndexedDB. Safe to remove once all users have upgraded. */
-let legacy_get = (k: string): option(string) =>
-  try({
-    let local_store =
-      Js_of_ocaml.Dom_html.window##.localStorage
-      |> Js_of_ocaml.Js.Optdef.get(_, () => assert(false));
-    local_store##getItem(Js_of_ocaml.Js.string(k))
-    |> (
-      x =>
-        Js_of_ocaml.Js.Opt.get(x, () => assert(false))
-        |> Js_of_ocaml.Js.to_string
-        |> Option.some
-    );
-  }) {
-  | _ => None
-  };
-
 type key =
   | Settings
   | ExplainThis
@@ -120,26 +102,16 @@ module F =
     default();
   };
 
-  /* Load from IndexedDB cache, falling back to legacy localStorage
-     for migration of pre-existing data. */
   let load = (): t =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => deserialize(data, default)
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => default()
-      | Some(data) => deserialize(data, default)
-      }
+    | None => default()
     };
 
   let export = () =>
     switch (HazelDB.kv_get(key_string)) {
     | Some(data) => data
-    | None =>
-      switch (legacy_get(key_string)) {
-      | None => serialize(default())
-      | Some(data) => data
-      }
+    | None => serialize(default())
     };
 
   let import = data => {
