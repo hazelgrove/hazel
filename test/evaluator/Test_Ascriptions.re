@@ -764,6 +764,17 @@ let checks_list_parts = (element, before, after) => {
   && check_push(outer, append(), append());
 };
 
+/* Refining +C(?) to +C(t) pushes t onto the existing payload. */
+let checks_payload = (t, before, after) => {
+  open IdTagged.FreshGrammar;
+  let sum = ty => Typ.sum([Test_DHExp.variant("C", Some(ty))]);
+  let value = (ty, payload) => {
+    let con = Exp.constructor("C", Some(Some(Typ.arrow(ty, sum(ty)))));
+    Exp.ap(Forward, con, payload());
+  };
+  check_push(sum(t), value(Typ.empty_hole(), before), value(t, after));
+};
+
 /* A pair checked at (A, ?) and then (?, B) keeps one check at (A, B). */
 let keeps_both_fields = ((a, b)) => {
   let member = p => Exp.fresh(Module([Mod.fresh(ModVal("x", p()))]));
@@ -781,6 +792,7 @@ let keeps_both_fields = ((a, b)) => {
   && check_push(Typ.prod([last, last]), pair(before), pair(after))
   && check_push(Typ.list(last), list(first, before), list(last, after))
   && checks_list_parts(last, before, after)
+  && checks_payload(last, before, after)
   && check_push(signature, member(before), member(after));
 };
 
@@ -788,7 +800,9 @@ let qcheck_keeps_both_fields = {
   /* Remove the parentheses added by the printer around a nested pair. */
   let field =
     QCheck.make(~print=QCheck_Util.show_core_typ, rs =>
-      Test_Evaluator_ListTypes.(random_ty(rs) |> print_ty) |> typ |> Typ.strip_wrappers
+      Test_Evaluator_ListTypes.(random_ty(rs) |> print_ty)
+      |> typ
+      |> Typ.strip_wrappers
     );
   QuickAndSlow.law(
     ~quick=10,
