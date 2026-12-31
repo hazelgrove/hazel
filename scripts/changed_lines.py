@@ -193,7 +193,7 @@ let hit id =
     pending := None;
     Out_channel.with_open_text (Sys.getenv "CHANGED_LOG" ^ ".active")
       (fun ch -> output_string ch id)
-  | _ -> ()
+  | None | Some _ -> ()
 """
 
 CASES = r"""
