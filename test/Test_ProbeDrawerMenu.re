@@ -29,75 +29,12 @@ let probe_samples_of = (src: string): (Statics.Info.t, list(Sample.t)) => {
   };
 };
 
-/* The probe's statics and its one sample, from a real evaluation. */
-let probe_sample = (): (Statics.Info.t, Sample.t) =>
-  switch (probe_samples_of(code)) {
-  | (statics, [sample]) => (statics, sample)
-  | _ => fail("expected one sample")
-  };
-
 /* Records `a` when the effect runs (not when it is built), so the
    recorded order is the order the actions are dispatched in. */
 let record = (log, a) =>
   Ui_effect.of_sync_fun(() => log := [a, ...log^], ());
 
-/* A drawer whose table view is active, recording the actions it asks for. */
-let mk_ctx = (~locals, ~parents): ProbeProj.probe_ctx => {
-  let (statics, sample) = probe_sample();
-  let dynamics: Dynamics.Info.t = {
-    samples: [sample],
-    sample_focus: Sample.Focus.init,
-    pinned_interval: None,
-  };
-  let info: ProjectorBase.info = {
-    id: Id.mk(),
-    syntax: [],
-    statics: Some(statics),
-    dynamics: Some(dynamics),
-    elaborated: None,
-    utility: ProjectorInfo.utility_shown,
-  };
-  {
-    id: info.id,
-    ap_id: None,
-    statics,
-    settings: ProbeProj.Settings.s^,
-    dynamics,
-    utility: info.utility,
-    parent: record(parents),
-    local: record(locals),
-    sort: Exp,
-    active_renderer_id: Some("table"),
-    auto_rich_ready: false,
-    rich_model: None,
-    auto_rich_on: false,
-    auto_unbounded: false,
-    editor_active: true,
-    p_info: info,
-  };
-};
-
-let view_seg = (~text_only as _, _) => Virtual_dom.Vdom.Node.none;
-
-let rich_view = (ctx: ProbeProj.probe_ctx) =>
-  ProbeProj.rich_sample_view(
-    ctx,
-    view_seg,
-    List.hd_exn(ctx.dynamics.samples),
-    Virtual_dom.Vdom.Node.div([Virtual_dom.Vdom.Node.text("table")]),
-  )
-  |> H.unsafe_convert_exn;
-
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
-
-let menu_of = (ctx: ProbeProj.probe_ctx) =>
-  ProbeProj.sample_menu(ctx.id, List.hd_exn(ctx.dynamics.samples));
-
-let with_menu_closed = (ctx: ProbeProj.probe_ctx, f) => {
-  let menu = menu_of(ctx);
-  run(Util.OpenMenu.close(menu));
-  Exn.protect(~finally=() => run(Util.OpenMenu.close(menu)), ~f);
-};
 
 let fake_target =
   Js_of_ocaml.Js.Unsafe.(
@@ -113,7 +50,16 @@ let fake_target =
     |])
   );
 
-let pointerdown = (~button, ~alt=false, ~ctrl=false, ~meta=false, node) =>
+let pointerdown =
+    (
+      ~stopped=ref(false),
+      ~prevented=ref(false),
+      ~button,
+      ~alt=false,
+      ~ctrl=false,
+      ~meta=false,
+      node,
+    ) =>
   H.trigger(
     node,
     ~event_name="onpointerdown",
@@ -127,8 +73,14 @@ let pointerdown = (~button, ~alt=false, ~ctrl=false, ~meta=false, node) =>
         ("clientX", inject(130)),
         ("clientY", inject(70)),
         ("currentTarget", inject(fake_target)),
-        ("stopPropagation", inject(Js_of_ocaml.Js.wrap_callback(() => ()))),
-        ("preventDefault", inject(Js_of_ocaml.Js.wrap_callback(() => ()))),
+        (
+          "stopPropagation",
+          inject(Js_of_ocaml.Js.wrap_callback(() => stopped := true)),
+        ),
+        (
+          "preventDefault",
+          inject(Js_of_ocaml.Js.wrap_callback(() => prevented := true)),
+        ),
       ],
   );
 
@@ -194,247 +146,196 @@ let render_probe =
 let model_of_renderer = Test_ProbeDrawer.model_of;
 let plain_model = Test_ProbeDrawer.plain;
 let in_window = Test_ProbeDrawer.in_window;
+let with_table = f => {
+  let (statics, samples) = probe_samples_of(code);
+  let info = mk_info(~statics, ~samples);
+  let menu = ProbeProj.sample_menu(info.id, List.hd_exn(samples));
+  let parents = ref([]);
+  let locals = ref([]);
+  let local = action =>
+    Ui_effect.of_sync_fun(
+      () => {
+        let action =
+          ProbeProj.M.sexp_of_action(action) |> ProbeProj.action_of_sexp;
+        locals := [(action, Util.OpenMenu.is_open(menu)), ...locals^];
+      },
+      (),
+    );
+  let model = model_of_renderer("table");
+  let table = () =>
+    Test_ProbeDrawer.view(~parent=record(parents), ~local, info, model).below
+    |> Option.value_exn
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".rich-sample.live");
+  in_window(Single, () =>
+    Exn.protect(
+      ~finally=() => run(Util.OpenMenu.close(menu)),
+      ~f=() => f(info.id, menu, table, parents, locals),
+    )
+  );
+};
+
 let tests = (
   "ProbeDrawerMenu",
   [
     test_case(
-      "Right-click on a rich drawer opens its sample's menu",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        with_menu_closed(
-          ctx,
-          () => {
-            right_click(rich_view(ctx));
-            check(
-              bool,
-              "opens this sample's menu",
-              true,
-              Util.OpenMenu.is_open(menu),
-            );
-            check(
-              option(pair(float(0.01), float(0.01))),
-              "records the pointer anchor",
-              Some((30., 20.)),
-              Util.OpenMenu.anchor(menu),
-            );
-            check(
-              bool,
-              "focuses the probe",
-              true,
-              List.exists(parents^, ~f=a =>
-                Poly.equal(a, ProjectorBase.FocusById(ctx.id))
-              ),
-            );
+      "Right-click on a rich drawer opens its sample's menu", `Quick, () => {
+      with_table((id, menu, table, parents, _) => {
+        let stopped = ref(false);
+        let prevented = ref(false);
+        pointerdown(~button=2, ~stopped, ~prevented, table());
+        check(
+          pair(bool, bool),
+          "consume pointerdown",
+          (true, true),
+          (stopped^, prevented^),
+        );
+        check(
+          bool,
+          "opens this sample's menu",
+          true,
+          Util.OpenMenu.is_open(menu),
+        );
+        check(
+          option(pair(float(0.01), float(0.01))),
+          "records the pointer anchor",
+          Some((30., 20.)),
+          Util.OpenMenu.anchor(menu),
+        );
+        check(
+          bool,
+          "focuses the probe",
+          true,
+          List.exists(parents^, ~f=a =>
+            Poly.equal(a, ProjectorBase.FocusById(id))
+          ),
+        );
+      })
+    }),
+    test_case("Alt + left-click on a rich drawer opens the menu", `Quick, () => {
+      with_table((_, menu, table, _, _) => {
+        pointerdown(~button=0, ~alt=true, table());
+        check(
+          bool,
+          "opens this sample's menu",
+          true,
+          Util.OpenMenu.is_open(menu),
+        );
+        check(
+          option(pair(float(0.01), float(0.01))),
+          "records the pointer anchor",
+          Some((30., 20.)),
+          Util.OpenMenu.anchor(menu),
+        );
+      })
+    }),
+    test_case(
+      "A plain left-click is left to the rich view's own handlers", `Quick, () => {
+      with_table((_, menu, table, parents, locals) => {
+        pointerdown(~button=0, table());
+        check(bool, "menu stays closed", false, Util.OpenMenu.is_open(menu));
+        check(
+          int,
+          "no actions",
+          0,
+          List.length(locals^) + List.length(parents^),
+        );
+      })
+    }),
+    test_case("Ctrl + right-click leaves the native menu alone", `Quick, () => {
+      with_table((_, menu, table, parents, locals) => {
+        right_click(~ctrl=true, table());
+        check(bool, "menu stays closed", false, Util.OpenMenu.is_open(menu));
+        check(
+          int,
+          "no actions",
+          0,
+          List.length(locals^) + List.length(parents^),
+        );
+      })
+    }),
+    test_case(
+      "The open menu floats at the pointer and offers Hide", `Quick, () => {
+      with_table((_, menu, table, _, _) => {
+        right_click(table());
+        let menu_node =
+          H.select_first_exn(
+            table(),
+            ~selector=".sample-context-menu.dropdown-active",
+          );
+        let html = H.to_string_html(menu_node);
+        let has = s => String.is_substring(html, ~substring=s);
+        check(bool, "floats", true, has("floating-fixed"));
+        check(
+          bool,
+          "anchored to the rich view",
+          true,
+          has("data-float-anchor-class=\"rich-sample\""),
+        );
+        check(
+          bool,
+          "anchored at a point, not a clipped edge",
+          false,
+          has("data-float-anchor-edge="),
+        );
+        check(
+          bool,
+          "flips when out of room",
+          true,
+          has("data-float-flip=\"true\""),
+        );
+        check(
+          bool,
+          "at the pointer (x)",
+          true,
+          has("data-float-local-left=\"30\""),
+        );
+        check(
+          bool,
+          "at the pointer (y)",
+          true,
+          has("data-float-local-top=\"20\""),
+        );
+        check(bool, "offers Hide table", true, has("Hide table"));
+        right_click(table());
+        check(
+          bool,
+          "anchor cleared",
+          true,
+          Option.is_none(Util.OpenMenu.anchor(menu)),
+        );
+        check(
+          bool,
+          "second right-click closes the menu",
+          false,
+          Util.OpenMenu.is_open(menu),
+        );
+      })
+    }),
+    test_case("Hide closes the menu before toggling the rich view", `Quick, () => {
+      with_table((_, menu, table, _, locals) => {
+        run(Util.OpenMenu.toggle(~anchor=(30., 20.), menu));
+        pointerdown(
+          ~button=0,
+          H.select_first_exn(
+            table(),
+            ~selector=".sample-context-menu .rich-probe-action",
+          ),
+        );
+        check(
+          bool,
+          "closed before dispatching ToggleRenderer",
+          true,
+          switch (List.rev(locals^)) {
+          | [(ProbeProj.ToggleRenderer(_), false)] => true
+          | _ => false
           },
         );
-      },
-    ),
-    test_case(
-      "Alt + left-click on a rich drawer opens the menu",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        with_menu_closed(
-          ctx,
-          () => {
-            pointerdown(~button=0, ~alt=true, rich_view(ctx));
-            check(
-              bool,
-              "opens this sample's menu",
-              true,
-              Util.OpenMenu.is_open(menu),
-            );
-            check(
-              option(pair(float(0.01), float(0.01))),
-              "records the pointer anchor",
-              Some((30., 20.)),
-              Util.OpenMenu.anchor(menu),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "A plain left-click is left to the rich view's own handlers",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        with_menu_closed(
-          ctx,
-          () => {
-            pointerdown(~button=0, rich_view(ctx));
-            check(
-              bool,
-              "menu stays closed",
-              false,
-              Util.OpenMenu.is_open(menu),
-            );
-            check(
-              int,
-              "no actions",
-              0,
-              List.length(locals^) + List.length(parents^),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "Ctrl + right-click leaves the native menu alone",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        with_menu_closed(
-          ctx,
-          () => {
-            right_click(~ctrl=true, rich_view(ctx));
-            check(
-              bool,
-              "menu stays closed",
-              false,
-              Util.OpenMenu.is_open(menu),
-            );
-            check(
-              int,
-              "no actions",
-              0,
-              List.length(locals^) + List.length(parents^),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "The open menu floats at the pointer and offers Hide",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        with_menu_closed(
-          ctx,
-          () => {
-            right_click(rich_view(ctx));
-            let menu_node =
-              H.select_first_exn(
-                rich_view(ctx),
-                ~selector=".sample-context-menu.dropdown-active",
-              );
-            let html = H.to_string_html(menu_node);
-            let has = s => String.is_substring(html, ~substring=s);
-            check(bool, "floats", true, has("floating-fixed"));
-            check(
-              bool,
-              "anchored to the rich view",
-              true,
-              has("data-float-anchor-class=\"rich-sample\""),
-            );
-            check(
-              bool,
-              "anchored at a point, not a clipped edge",
-              false,
-              has("data-float-anchor-edge="),
-            );
-            check(
-              bool,
-              "flips when out of room",
-              true,
-              has("data-float-flip=\"true\""),
-            );
-            check(
-              bool,
-              "at the pointer (x)",
-              true,
-              has("data-float-local-left=\"30\""),
-            );
-            check(
-              bool,
-              "at the pointer (y)",
-              true,
-              has("data-float-local-top=\"20\""),
-            );
-            check(bool, "offers Hide table", true, has("Hide table"));
-            right_click(rich_view(ctx));
-            check(
-              bool,
-              "second right-click closes the menu",
-              false,
-              Util.OpenMenu.is_open(menu),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "Hide closes the menu before toggling the rich view",
-      `Quick,
-      () => {
-        let locals = ref([]);
-        let parents = ref([]);
-        let menu_open_at_toggle = ref(None);
-        let ctx = mk_ctx(~locals, ~parents);
-        let menu = menu_of(ctx);
-        let ctx = {
-          ...ctx,
-          local: a =>
-            Ui_effect.of_sync_fun(
-              () => {
-                menu_open_at_toggle := Some(Util.OpenMenu.is_open(menu));
-                locals := [a, ...locals^];
-              },
-              (),
-            ),
-        };
-        with_menu_closed(
-          ctx,
-          () => {
-            run(Util.OpenMenu.toggle(~anchor=(30., 20.), menu));
-            pointerdown(
-              ~button=0,
-              H.select_first_exn(
-                rich_view(ctx),
-                ~selector=".sample-context-menu .rich-probe-action",
-              ),
-            );
-            check(
-              option(bool),
-              "menu closed before ToggleRenderer ran",
-              Some(false),
-              menu_open_at_toggle^,
-            );
-            check(
-              bool,
-              "dispatched ToggleRenderer",
-              true,
-              switch (List.rev(locals^)) {
-              | [ToggleRenderer(_)] => true
-              | _ => false
-              },
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "Context menu is suppressed unless Ctrl is held",
-      `Quick,
-      () => {
-        let ctx = mk_ctx(~locals=ref([]), ~parents=ref([]));
-        let view = rich_view(ctx);
+      })
+    }),
+    test_case("Context menu is suppressed unless Ctrl is held", `Quick, () => {
+      with_table((_, _, table, _, _) => {
+        let view = table();
         check(
           pair(bool, bool),
           "plain right-click suppresses native menu",
@@ -447,8 +348,8 @@ let tests = (
           (false, false),
           contextmenu(~ctrl=true, view),
         );
-      },
-    ),
+      })
+    }),
     test_case(
       "Sample chip pointer gestures share menu_gesture handling",
       `Quick,
@@ -615,14 +516,25 @@ let tests = (
         let info = mk_info(~statics, ~samples);
         let model = model_of_renderer("table");
         let parents = ref([]);
-        let drawer = () =>
-          in_window(Many, () =>
-            render_probe(~parents, info, model).below
-            |> Option.value_exn
-            |> H.unsafe_convert_exn
-          );
         let preview_sample = List.nth_exn(samples, 1);
         let preview_menu = ProbeProj.sample_menu(info.id, preview_sample);
+        let open_at_capture = ref(None);
+        let parent = a =>
+          Ui_effect.of_sync_fun(
+            () => {
+              parents := [a, ...parents^];
+              switch (a) {
+              | ProjectorBase.SampleFocus(Capture(_, _)) =>
+                open_at_capture := Some(Util.OpenMenu.is_open(preview_menu))
+              | _ => ()
+              };
+            },
+            (),
+          );
+        let drawer = () =>
+          in_window(Many, () =>
+            Test_ProbeDrawer.drawer(~parent, info, model)
+          );
         Exn.protect(
           ~finally=() => run(Util.OpenMenu.close(preview_menu)),
           ~f=
@@ -666,7 +578,14 @@ let tests = (
                 List.length(parents^),
               );
               /* Right-click focuses probe and preview sample and opens its menu */
+              open_at_capture := None;
               right_click(preview());
+              check(
+                option(bool),
+                "capture before opening",
+                Some(false),
+                open_at_capture^,
+              );
               check(
                 bool,
                 "right-click opens preview sample's menu",
@@ -731,9 +650,14 @@ let tests = (
             rich_off: false,
           })
           |> ProbeProj.M.model_of_sexp;
-        /* Exercises rich_renderer_rows's auto_rich branch (with and without samples) */
-        ignore(ProbeProj.M.placeholder(auto_rich_model, info));
-        ignore(ProbeProj.M.placeholder(auto_rich_model, empty_info));
+        List.iter([info, empty_info], ~f=i =>
+          check(
+            int,
+            "no automatic renderer uses ordinary height",
+            ProbeProj.DrawerHeight.compute(i),
+            Test_ProbeDrawer.drawer_rows(i, auto_rich_model),
+          )
+        );
       },
     ),
   ],

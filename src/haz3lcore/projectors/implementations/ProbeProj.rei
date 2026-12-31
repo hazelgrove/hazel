@@ -142,18 +142,6 @@ module ResizeCursor: {
 };
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
-let rich_sample_view:
-  (
-    ~live: bool=?,
-    ~extra_classes: list(string)=?,
-    ~extra_attrs: list(Virtual_dom.Vdom.Attr.t)=?,
-    ~on_click: unit => Ui_effect.t(unit)=?,
-    probe_ctx,
-    (~text_only: bool, Segment.t) => Virtual_dom.Vdom.Node.t,
-    Language.Sample.t,
-    Virtual_dom.Vdom.Node.t
-  ) =>
-  Virtual_dom.Vdom.Node.t;
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,
@@ -178,6 +166,4 @@ let many_samples:
   option(list(Language.Sample.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
-module M:
-  ProjectorBase.Projector with
-    type model = probe_model and type action = action;
+module M: ProjectorBase.Projector;

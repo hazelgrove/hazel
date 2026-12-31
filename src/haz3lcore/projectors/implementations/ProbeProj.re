@@ -2202,6 +2202,9 @@ let nav_bar_wrapper_view = (data: offside_data, ~settings: settings): Node.t => 
   );
 };
 
+let sample_segment = (view_seg: View.seg, ~text_only, segment) =>
+  view_seg(~background=false, ~text_only, Sort.Exp, segment);
+
 /* A sample as a chip: its text, or a rich view small enough for one. */
 let sample_chip =
     (
@@ -2217,8 +2220,7 @@ let sample_chip =
     data.ctx,
     ~indicated_sample_id,
     ~num_total=data.num_total,
-    (~text_only, segment) =>
-      view_seg(~background=false, ~text_only, Sort.Exp, segment),
+    sample_segment(view_seg),
     local,
   );
 
@@ -2270,7 +2272,7 @@ let live_offside_view =
     ],
     switch (empty_status, rich_content) {
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
-    | (None, Some(node)) => [node]
+    | (None, Some(content)) => [content]
     | (None, None) =>
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
@@ -2578,7 +2580,7 @@ let set_drawer_mode =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
-module M: Projector with type model = probe_model and type action = action = {
+module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
@@ -2758,8 +2760,7 @@ module M: Projector with type model = probe_model and type action = action = {
         ~view_seg=(sort, seg) => view_seg(~bare=true, sort, seg),
         ~sort,
       );
-    let view_seg_line = (~text_only, segment) =>
-      view_seg(~background=false, ~text_only, Sort.Exp, segment);
+    let view_seg_line = sample_segment(view_seg);
     /* Many mode: every sample side by side, those the renderer can't draw as
        they are without it. The indicated sample is live; the others are
        previews, and a click focuses their sample. None when it can draw none
