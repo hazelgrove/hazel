@@ -448,9 +448,13 @@ let waits = () => {
       List.map(((id, _)) =>
         (id, Refractors.mk_entry(~model=ProbeProj.tail_model, Probe))
       ),
-      Test_TailProbe.zipper(
+      /* Load this long fixture at once, retaining its manual probe. */
+      PersistentZipper.parse_text(
+        ~source="tall sample",
+        ~root=Exp,
         "let f = fun x -> [(a=[x, x], b=[x, x]), (a=[x, x], b=[x, x]), (a=[x, x], b=[x, x])] in\nlet y = ^^probe(f(1234567890123456789012345678901234567890)) in\ny",
-      ),
+      )
+      |> Option.get,
     );
   let shown =
     Cell.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~queue_worker=None);
