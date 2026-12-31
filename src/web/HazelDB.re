@@ -224,7 +224,8 @@ let discard_assistant = (key, data) => {
       fun
       | List([Atom(field), _]) =>
         !List.mem(names, field, ~equal=String.equal)
-      | _ => true;
+      | Atom(_)
+      | List(_) => true;
     List(List.filter(fields, ~f=keep));
   };
   if (String.equal(key, "SETTINGS")) {
