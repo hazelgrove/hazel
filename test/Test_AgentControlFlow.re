@@ -1180,7 +1180,8 @@ let test_delete_chat_flushes_queue_of_remaining_chat = () => {
 let system = (agent, action) =>
   run_update(ChatSystemAction(action), agent, ref([]));
 
-let history_event = (agent, event_name, key) => {
+let history_event =
+    (~selector=".history-chat-item-delete", agent, event_name, key) => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   module J = Js_of_ocaml.Js;
   let ed = cell_editor();
@@ -1201,7 +1202,7 @@ let history_event = (agent, event_name, key) => {
     |> H.unsafe_convert_exn;
   let noop = J.Unsafe.inject(J.wrap_callback(() => ()));
   H.trigger(
-    H.select_first_exn(node, ~selector=".history-chat-item-delete"),
+    H.select_first_exn(node, ~selector),
     ~event_name,
     ~extra_fields=[
       ("stopPropagation", noop),
@@ -1235,6 +1236,19 @@ let history_confirm = () => {
     "load dismisses the question",
     true,
     loaded.chat_system.ui.active_screen == History,
+  );
+  let from_keep =
+    history_event(
+      ~selector=".history-chat-item-delete + button",
+      ask,
+      "onkeydown",
+      "Escape",
+    );
+  check(
+    bool,
+    "Escape on Keep restores history",
+    true,
+    from_keep.chat_system.ui.active_screen == History,
   );
   let kept = history_event(ask, "onkeydown", "Escape");
   check(
