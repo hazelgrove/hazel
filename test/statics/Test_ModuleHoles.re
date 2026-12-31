@@ -47,6 +47,27 @@ let undefined = [
   ("let f : ? -> Int = fun x -> 1 in f(Aa)", "Aa"),
   ("let x : (Int, ?) = (1, Aa) in x", "Aa"),
 ];
+/* By a name for `?`. */
+let by_a_name = [
+  row(
+    "the result of a recursive function with a type parameter",
+    "",
+    "type R = □ in let f : poly a -> R = typfun b -> fun x -> f@<b>(x) in 1",
+    "(Int -> Int)",
+  ),
+  row(
+    "a recursive function whose type gives itself",
+    "",
+    "type F = poly a -> (a -> F) in type R = □ in let f : R = typfun a -> fun (x : a) -> f in 1",
+    "F",
+  ),
+  row(
+    "what the operators are read at",
+    "",
+    "type R = □ in use R in 1",
+    "Int",
+  ),
+];
 let rows = [
   row(
     "the argument of a call, in a type",
@@ -673,7 +694,7 @@ let law = {
 
 let tests = (
   "Module holes",
-  List.map(rows, ~f=test_row)
+  List.map(rows @ by_a_name, ~f=test_row)
   @ List.map(says, ~f=test_says)
   @ List.map(undefined, ~f=test_undefined)
   @ law,
