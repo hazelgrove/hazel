@@ -1,48 +1,59 @@
 # Part 9-B   /   Tree study #
+# 1. Try changing 137 to 138. Each extra leaf adds six root tips. #
+# quota shares the tips among twelve starting branches on each side of the ground. #
 let leaf_count = 137 in
 test leaf_count > 0 end;
 let root_count = leaf_count * 6 in
-let quota = fun (total : Int, i : Int) ->
-  total / 12 + (if i < int_mod(total, 12) then 1 else 0) in
-let split = fun (count : Int, jitter : Int) ->
-  (count * (360 + jitter) + 500) / 1000 in
+type Allocation = (tips = Int, slot = Int) in
+let quota = fun a : Allocation ->
+  a.tips / 12 + (if a.slot < int_mod(a.tips, 12) then 1 else 0) in
+# A fork gives the left side 36 to 64 percent of the tips, rounded to a whole tip. #
+type Split = (tips = Int, jitter = Int) in
+let split = fun s : Split ->
+  (s.tips * (360 + s.jitter) + 500) / 1000 in
 let speed = fun rpm : Int -> if rpm < 1 then 1 else if rpm > 8 then 8 else rpm in
 
 # Contracts for the generator and the camera #
-let total : (Int, Int) -> Int = fun (n, i) ->
-  if i == 12 then 0 else quota(n, i) + total(n, i + 1) in
-test total(leaf_count, 0) == leaf_count end;
-test total(root_count, 0) == 6 * leaf_count end;
-test split(2, 0) == 1 end;
-test split(2, 279) == 1 end;
+let total : Allocation -> Int = fun a ->
+  if a.slot == 12 then 0 else quota(a) + total(tips = a.tips, slot = a.slot + 1) in
+test total(tips = leaf_count, slot = 0) == leaf_count end;
+test total(tips = root_count, slot = 0) == 6 * leaf_count end;
+test split(tips = 2, jitter = 0) == 1 end;
+test split(tips = 2, jitter = 279) == 1 end;
 test speed(0) == 1 end;
 test speed(9) == 8 end;
 test speed(3) == 3 end;
 
+# 2. A click sends an action. step computes the next state. #
+# home and fs count reset and fullscreen requests. focus names the selected object. #
 type TreeAction = + StartOrbit + PauseOrbit + Slower + Faster + ResetCamera + ToggleFullscreen
   + Focus(String) + MoreUp + LessUp + MoreDown + LessDown + TogglePath in
 type State = (moving = Bool, rpm = Int, home = Int, fs = Int, focus = String, up = Int, down = Int, trace = Bool) in
 let initial : State = (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true) in
 let extent = fun n : Int -> if n < 1 then 1 else if n > 4 then 4 else n in
+type Camera = (moving = Bool, rpm = Int, home = Int, fs = Int) in
+type Diagram = (focus = String, up = Int, down = Int) in
 let step = fun (m : State, a : TreeAction) ->
-  let camera = fun (moving, rpm, home, fs) ->
-    (moving = moving, rpm = rpm, home = home, fs = fs, focus = m.focus, up = m.up, down = m.down, trace = m.trace) in
-  let diagram = fun (id, up, down) ->
-    (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs, focus = id, up = extent(up), down = extent(down), trace = m.trace) in
+  let camera = fun c : Camera ->
+    (moving = c.moving, rpm = c.rpm, home = c.home, fs = c.fs,
+     focus = m.focus, up = m.up, down = m.down, trace = m.trace) in
+  let diagram = fun d : Diagram ->
+    (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs,
+     focus = d.focus, up = extent(d.up), down = extent(d.down), trace = m.trace) in
   case a
-  | StartOrbit => camera(true, m.rpm, m.home, m.fs)
-  | PauseOrbit => camera(false, m.rpm, m.home, m.fs)
-  | Slower => camera(m.moving, speed(m.rpm - 1), m.home, m.fs)
-  | Faster => camera(m.moving, speed(m.rpm + 1), m.home, m.fs)
-  | ResetCamera => camera(m.moving, m.rpm, m.home + 1, m.fs)
-  | ToggleFullscreen => camera(m.moving, m.rpm, m.home, m.fs + 1)
+  | StartOrbit => camera(moving = true, rpm = m.rpm, home = m.home, fs = m.fs)
+  | PauseOrbit => camera(moving = false, rpm = m.rpm, home = m.home, fs = m.fs)
+  | Slower => camera(moving = m.moving, rpm = speed(m.rpm - 1), home = m.home, fs = m.fs)
+  | Faster => camera(moving = m.moving, rpm = speed(m.rpm + 1), home = m.home, fs = m.fs)
+  | ResetCamera => camera(moving = m.moving, rpm = m.rpm, home = m.home + 1, fs = m.fs)
+  | ToggleFullscreen => camera(moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs + 1)
   | TogglePath => (moving = m.moving, rpm = m.rpm, home = m.home, fs = m.fs,
     focus = m.focus, up = m.up, down = m.down, trace = if m.trace then false else true)
-  | Focus(id) => diagram(id, m.up, m.down)
-  | MoreUp => diagram(m.focus, m.up + 1, m.down)
-  | LessUp => diagram(m.focus, m.up - 1, m.down)
-  | MoreDown => diagram(m.focus, m.up, m.down + 1)
-  | LessDown => diagram(m.focus, m.up, m.down - 1)
+  | Focus(id) => diagram(focus = id, up = m.up, down = m.down)
+  | MoreUp => diagram(focus = m.focus, up = m.up + 1, down = m.down)
+  | LessUp => diagram(focus = m.focus, up = m.up - 1, down = m.down)
+  | MoreDown => diagram(focus = m.focus, up = m.up, down = m.down + 1)
+  | LessDown => diagram(focus = m.focus, up = m.up, down = m.down - 1)
   end in
 test step(initial, TogglePath).trace == false end;
 test step(step(initial, TogglePath), TogglePath) == initial end;
@@ -60,51 +71,68 @@ test step(paused, ResetCamera) == (moving = false, rpm = 2, home = 1, fs = 0, fo
 # fs counts requests. The browser also allows Escape to exit. #
 test step(paused, ToggleFullscreen) == (moving = false, rpm = 2, home = 0, fs = 1, focus = "base", up = 2, down = 2, trace = true) end;
 
+# 3. A branch carries a budget of tips. One tip ends in a leaf or a root tip. #
+# azimuth turns around the trunk. Positive pitch aims up. Angles are in milliradians. #
+# length is in millimetres. The ID pairs branch B with its far node N. #
+type Branch = (id = Int, tips = Int, azimuth = Int, pitch = Int, length = Int, is_root = Bool) in
+type Child = (id = Int, tips = Int, side = Int) in
+type NoiseSample = (key = Int, limit = Int) in
 let ^tree = {
   type Model = ForeignRef;
   type Action = TreeAction;
   type Expansion = Model;
-  # The scene is a sequence of drawing commands. Lengths are in millimetres, angles in milliradians. #
+  # 4. Try a smaller spread for tighter forks or a longer leaf_length for fuller foliage. #
+  # The seed makes each edit repeatable. Change it to grow a different specimen. #
   let seed = 137;
   let spread = 840;
   let trunk_radius = 270;
   let leaf_length = 380;
   let number = fun n : Int -> " " ++ string_of_int(n);
-  let noise = fun (i : Int, limit : Int) ->
-    int_mod(int_mod((i * 16807 + seed) * 48271, 2147483647), limit);
+  let noise = fun sample : NoiseSample ->
+    int_mod(int_mod((sample.key * 16807 + seed) * 48271, 2147483647), sample.limit);
   let object_ids = fun key : Int ->
     " B" ++ string_of_int(key) ++ " N" ++ string_of_int(key);
-  let fork : (Int, Int, Int, Int, Int, Bool) -> String =
-    fun (id, count, angle, slope, length, root) ->
-    if count < 1 then "" else
-    let thickness = if root then 9 else 18 in
-    let radius = int_of_float(float_of_int(thickness) *. (float_of_int(count) **. 0.59)) in
-    let taper = if count == 1 then 2 else radius * 73 / 100 in
-    let bend = if root then 115 else 0 - 90 in
-    let color = if root then "966039" else "795031" in
-    let tube = ";tube" ++ object_ids(id) ++ " " ++ color ++ number(angle) ++ number(slope) ++ number(length)
-      ++ number(radius) ++ number(taper) ++ number(bend) ++ number(if count > 10 then 9 else 5) in
-    if count == 1 then tube ++
-      (if root then ";tip" else ";blade" ++ number(leaf_length + noise(id, 280)) ++ number(72 + noise(id, 38)))
+  # 5. Draw a tube. At a fork, save the junction, draw the left subtree, #
+  # then return to the junction for the right subtree. The tip budgets add up. #
+  let fork : Branch -> String = fun b ->
+    if b.tips < 1 then "" else
+    let thickness = if b.is_root then 9 else 18 in
+    let radius = int_of_float(float_of_int(thickness) *. (float_of_int(b.tips) **. 0.59)) in
+    let taper = if b.tips == 1 then 2 else radius * 73 / 100 in
+    let bend = if b.is_root then 115 else 0 - 90 in
+    let color = if b.is_root then "966039" else "795031" in
+    let tube = ";tube" ++ object_ids(b.id) ++ " " ++ color ++ number(b.azimuth) ++ number(b.pitch) ++ number(b.length)
+      ++ number(radius) ++ number(taper) ++ number(bend) ++ number(if b.tips > 10 then 9 else 5) in
+    if b.tips == 1 then tube ++
+      (if b.is_root then ";tip" else ";blade"
+        ++ number(leaf_length + noise(key = b.id, limit = 280))
+        ++ number(72 + noise(key = b.id, limit = 38)))
     else
-      let left = split(count, noise(id, 280)) in
-      let child = fun (k : Int, n : Int, side : Int) ->
-        let a = angle + side * (280 + noise(k, spread)) in
-        let pitch = if root then 0 - 280 - noise(k + 31, 1600) else 120 + noise(k + 31, 1450) in
-        fork(k, n, a, pitch, length * (660 + noise(k + 57, 220)) / 1000, root)
-      in tube ++ ";push" ++ child(id * 2, left, 0 - 1) ++ ";pop" ++ child(id * 2 + 1, count - left, 1);
+      let left = split(tips = b.tips, jitter = noise(key = b.id, limit = 280)) in
+      let child = fun c : Child ->
+        let turn = c.side * (280 + noise(key = c.id, limit = spread)) in
+        let pitch = if b.is_root then 0 - 280 - noise(key = c.id + 31, limit = 1600)
+          else 120 + noise(key = c.id + 31, limit = 1450) in
+        fork(id = c.id, tips = c.tips, azimuth = b.azimuth + turn, pitch = pitch,
+          length = b.length * (660 + noise(key = c.id + 57, limit = 220)) / 1000, is_root = b.is_root)
+      in tube ++ ";push" ++ child(id = b.id * 2, tips = left, side = 0 - 1)
+        ++ ";pop" ++ child(id = b.id * 2 + 1, tips = b.tips - left, side = 1);
+  # 6. Each turn starts a crown branch at a trunk joint and a root at the base. #
   let whorl : Int -> String = fun i ->
     if i == 12 then "" else
     let angle = i * 2400 in
-    let height = 7 + (i * 17 + 5) / 11 in
-    let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(i, 580) in
-    ";move" ++ number(height) ++ object_ids(i + 1)
-      ++ fork(i + 32, quota(leaf_count, i), angle, 480 + i * 100, 1120 - i * 54, false)
-      ++ ";move 0" ++ fork(i + 48, quota(root_count, i), angle, pitch, 760 + noise(i, 280), true)
+    let joint = 7 + (i * 17 + 5) / 11 in
+    let pitch = if int_mod(i, 3) == 0 then 0 - 2300 else 0 - 320 - noise(key = i, limit = 580) in
+    ";move" ++ number(joint) ++ object_ids(i + 1)
+      ++ fork(id = i + 32, tips = quota(tips = leaf_count, slot = i), azimuth = angle,
+        pitch = 480 + i * 100, length = 1120 - i * 54, is_root = false)
+      ++ ";move 0" ++ fork(id = i + 48, tips = quota(tips = root_count, slot = i), azimuth = angle,
+        pitch = pitch, length = 760 + noise(key = i, limit = 280), is_root = true)
       ++ whorl(i + 1);
   let scene = fun _ ->
     "camera 6000 2700 16200 1050;ring 2900;stem 795031" ++ number(trunk_radius)
       ++ " 36 24 160 120 70" ++ whorl(0);
+  # 7. Keep the control state behind a stable reference. The view reads it on each update. #
   let init = foreign_new(initial);
   let update = fun ref : Model -> fun a : Action ->
     foreign_modify(ref, fun m : State -> (step(m, a) : State));
@@ -143,6 +171,7 @@ let ^tree = {
     ]))));
   let expand = fun m : Model -> m
 } in
+# 8. The record in the reference is the starting state. Read the live state below. #
 let specimen =
   ^^livelit(^tree(ForeignRef(("part9b-tree", (moving = true, rpm = 2, home = 0, fs = 0, focus = "base", up = 2, down = 2, trace = true))))) in
 foreign_query(specimen, fun m : State -> m, 0.)
