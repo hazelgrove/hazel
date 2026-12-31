@@ -208,14 +208,14 @@ let undo_space =
     },
   );
 
-let empty_word_cut =
+let empty_cut =
   test_case(
-    "a word cut at a quote leaves both history stacks alone",
+    "an empty word or line cut at a quote leaves both history stacks alone",
     `Quick,
     () => {
-      let verify = (actions, d) => {
+      let verify = (actions, deletion) => {
         let m = List.fold_left(actions, ~init=mk_model(), ~f=apply);
-        let cut = edit(Destruct(Local(d, ByToken)));
+        let cut = edit(Destruct(deletion));
         /* As in CrashHandling, declining the key keeps the current page. */
         let after =
           try(apply(m, cut)) {
@@ -247,10 +247,11 @@ let empty_word_cut =
         ["\"", "#", "`"],
         ~f=q => {
           let empty = [insert(q), insert("a"), undo];
-          verify(empty, Left);
-          verify(empty, Right);
-          verify([insert(q), insert("a"), backspace, undo], Right);
-          verify([insert(q), insert("a"), back, insert("b"), undo], Left);
+          verify(empty, Local(Left, ByToken));
+          verify(empty, Local(Right, ByToken));
+          verify(empty, Line(Right));
+          verify([insert(q), insert("a"), backspace, undo], Local(Right, ByToken));
+          verify([insert(q), insert("a"), back, insert("b"), undo], Local(Left, ByToken));
         },
       );
     },
@@ -259,7 +260,7 @@ let empty_word_cut =
 let tests = (
   "Undo",
   [
-    empty_word_cut,
+    empty_cut,
     hole_identity,
     undone_deletion,
     undo_space,

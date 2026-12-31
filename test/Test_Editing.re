@@ -8995,6 +8995,12 @@ let word_deletion_tests = {
       ~expected="⟦12⟧ + 45",
     ),
     probe_survives(
+      "Transpose preserves a two-digit probe", ~start="12¦", ~edit=mv_l(1) @ [Transpose], ~expected="⟦21⟧",
+    ),
+    probe_survives(
+      "Transpose at line end preserves an unchanged probe", ~start="11¦", ~edit=[Transpose], ~expected="⟦11⟧",
+    ),
+    probe_survives(
       "Probe stays on the shortened number",
       ~start="123¦",
       ~edit=mv_l(1) @ [Destruct(Local(Left, ByToken))],

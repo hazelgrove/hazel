@@ -83,10 +83,10 @@ let caret_token: t => option(string);
    Enter makes a text box or does nothing. */
 let within_string_or_label: t => bool;
 let text_linebreak_on: (Util.Direction.t, t) => bool;
-let do_until_text_linebreak:
-  ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
 /* Token-wise Home/End remains cheap on code. Within multiline tokens
    step by grapheme so internal line boundaries are reachable. */
+let do_until_text_linebreak:
+  ((Util.Direction.t, t) => option(t), Util.Direction.t, t) => option(t);
 let multiline_step: (Util.Direction.t, t) => bool;
 module Caret: {
   let token_offset: (Token.t, int) => int;

@@ -272,19 +272,15 @@ let delete_to_line_end = (z: t, ~root) => {
       && Zipper.text_linebreak_on(Right, sel)
         ? Select.local_by_char(Right, sel) : Some(sel);
     };
-  let* (z', id) = delete_selection(selected, ~root);
-  /* Deleting just the closing delimiter of a string/comment restores it
-     unchanged; return None so Redo stays intact. */
-  switch (selected.selection.content) {
-  | [_]
-      when
-        z.caret != Outer
-        && z'.caret == z.caret
-        && Zipper.caret_token(z') == Zipper.caret_token(z) =>
+  /* Check before normalizing. An implicit hole after a comment turns
+     this into a multi-piece selection whose repaired caret is Outer. */
+  switch (z.caret, Zipper.caret_token(z), selected.selection.content) {
+  | (Inner(i), Some(t), [_, ...rest])
+      when Token.is_string_or_comment(t)
+        && List.for_all(rest, ~f=Piece.is_gap)
+        && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
-  | []
-  | [_]
-  | [_, _, ..._] => Some((z', id))
+  | _ => delete_selection(selected, ~root)
   };
 };
 
@@ -323,39 +319,8 @@ let char_on = (d: Direction.t, z: t): option(string) => {
   );
 };
 
-let transpose = (z: t, ~root): option(t) =>
-  if (!Selection.is_empty(z.selection) || Zipper.text_linebreak_on(Left, z)) {
-    None;
-  } else {
-    let* z =
-      at_eol(z)
-        ? Option.filter(Move.by_char(Left, z), ~f=z =>
-            !Zipper.text_linebreak_on(Left, z)
-          )
-        : Some(z);
-    switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(i), Some(t)) when Token.is_string_or_comment(t) =>
-      let pos = i + 1;
-      if (pos < 2 || pos > Token.length(t) - 2) {
-        None;
-      } else {
-        let (pre, rest) = Token.split_nth(t, pos - 1);
-        let (c1, rest) = Token.split_nth(rest, 1);
-        let (c2, post) = Token.split_nth(rest, 1);
-        if (String.equal(c1, Token.linebreak)
-            || String.equal(c2, Token.linebreak)) {
-          None;
-        } else {
-          let next = pre ++ c2 ++ c1 ++ post;
-          if (!Token.is_string_or_comment(next)) {
-            None;
-          } else {
-            let+ z = Insert.replace_shard_inplace(Right, next, z, ~root);
-            Caret.set(Inner(min(pos, Token.length(next) - 2)), z);
-          };
-        };
-      };
-    | (Inner(_) | Outer, _) =>
+/* Retype across a token boundary, or when swapping changes tokenization. */
+let transpose_across = (z, ~root) => {
       let* left_c = char_on(Left, z);
       let* right_c = char_on(Right, z);
       let* (z1, _) = destruct(Left, z, ~root);
@@ -367,6 +332,46 @@ let transpose = (z: t, ~root): option(t) =>
         z2,
         ~root,
       );
+};
+
+let transpose = (z: t, ~root): option(t) =>
+  if (!Selection.is_empty(z.selection) || Zipper.text_linebreak_on(Left, z)) {
+    None;
+  } else {
+    let* z =
+      at_eol(z)
+        ? Option.filter(Move.by_char(Left, z), ~f=z =>
+            !Zipper.text_linebreak_on(Left, z)
+          )
+        : Some(z);
+    switch (z.caret, Zipper.caret_token(z)) {
+    | (Inner(i), Some(t)) =>
+      let quoted = Token.is_string_or_comment(t);
+      if (quoted && (i == 0 || i + 2 == Token.length(t))) {
+        None;
+      } else {
+        let (pre, rest) = Token.split_nth(t, i);
+        let (c1, rest) = Token.split_nth(rest, 1);
+        let (c2, post) = Token.split_nth(rest, 1);
+        let prefix = pre ++ c2 ++ c1;
+        let next = prefix ++ post;
+        if (c1 == Token.linebreak || c2 == Token.linebreak
+            || quoted && !Token.is_string_or_comment(next)) {
+          None;
+        } else if (!quoted && (!Form.is_potential_token(next)
+                 || Option.is_none(Zipper.adjacent_monotile_id(Right, z))
+                 || List.mem(Form.delims, next, ~equal=String.equal))) {
+          transpose_across(z, ~root);
+        } else {
+          let* z = Insert.replace_shard_inplace(Right, next, z, ~root);
+          /* The swap may have joined a flag or a Hangul syllable. */
+          let pos = Token.length(prefix);
+          let pos = quoted ? min(pos, Token.length(next) - 1) : pos;
+          Zipper.move_over(Right, pos, Caret.set(Outer, z));
+        };
+      }
+    | (Inner(_), None)
+    | (Outer, _) => transpose_across(z, ~root)
     };
   };
 

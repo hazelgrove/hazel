@@ -220,7 +220,13 @@ module Field = {
     /* On a continuation line, delete the row prefix except for the
        closing hash. The caret goes where the first removed character was. */
     let (lo, _) = bounds(span);
-    if (a == Line(Left)
+    if (a == Line(Right)
+        && f.anchor == i
+        && in_comment(s, i)
+        && String.contains(selected(span), '#')) {
+      /* A partial cut keeps the comment closed at the caret. */
+      at(replace(span, "#").text, i);
+    } else if (a == Line(Left)
         && f.anchor == i
         && String.contains(selected(span), '#')
         && in_comment(s, lo)) {
@@ -776,6 +782,14 @@ let lines = {
   @ [Undo, Redo];
 };
 
+/* A closing hash alone is no edit, so the pending Redo still applies. */
+let comment_redo = {
+  open QCheck.Gen;
+  let* body = oneof_list(["", "a", "a b"]);
+  let+ c = oneof_list(["z", " ", "!"]);
+  type_keys("#" ++ body) @ [Edit(Insert(c)), Undo, Edit(Destruct(Line(Right))), Redo];
+};
+
 let comment_lines = {
   open QCheck.Gen;
   let* first = oneof_list([" first", "note", " xyz"]);
@@ -814,6 +828,7 @@ let cases =
     (2, clicks),
     (2, lines),
     (2, comment_lines),
+    (1, comment_redo),
     (2, complete_condition),
   ]);
 
