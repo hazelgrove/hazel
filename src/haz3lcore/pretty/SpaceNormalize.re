@@ -46,8 +46,15 @@ let tight_junction = (prev: Token.t, next: Token.t): bool =>
    grouping. Only the opening shard hugs the function. */
 let is_ap_open = (p: Piece.t): bool =>
   switch (p) {
-  | Tile({ form: Compound(Ap | ApEmpty), shards: [0, ..._], _ }) => true
-  | _ => false
+  | Tile(t) =>
+    Tile.has_end(Left, t)
+    && (
+      Form.equal(t.form, Compound(Ap))
+      || Form.equal(t.form, Compound(ApEmpty))
+    )
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 
 /* Comma/semicolon tiles hug their left operand and take one space on
