@@ -30,6 +30,47 @@ let of_var = ({ name, known, _ }: Ctx.var_entry): Known.t => {
   ...known,
   at: Some(Typ.temp(Var(name))),
 };
+/* The fresh argument of a function. A tuple pattern gives one fresh
+   path per entry, in the order checked by pattern statics. */
+let rec parameter = (ctx, pat) =>
+  switch (Pat.unannotated(pat).term) {
+  | Var(name) =>
+    Option.value_map(
+      Ctx.lookup_var(ctx, name),
+      ~default=Known.nothing,
+      ~f=of_var,
+    )
+  | Tuple(entries) =>
+    Known.entries(
+      List.map(entries, ~f=e => parameter(ctx, TupleEntry.value(e))),
+    )
+  | _ => Known.nothing
+  };
+
+/* A function has the path of the function it calls exactly where the
+   two give equal paths at a fresh argument. The callee must be outside. */
+let function_path =
+    (~outer, ~inner, ~pat, ~input, ~typ, ~body: Known.t, returned) => {
+  let known = Known.result(returned);
+  switch (body.at) {
+  | Some({ term: Path(Call(f, _)), _ } as result) when is_bound(outer, f) =>
+    switch (Definition.argument(inner, input, parameter(inner, pat))) {
+    | Some(argument) =>
+      switch (Compare.eta(inner, ~parameter=argument, ~body=result, ~typ, f)) {
+      | Yes(holes) when !Lazy.force(holes) => {
+          ...known,
+          at: Some(f),
+        }
+      | Yes(_)
+      | No
+      | Stopped => known
+      }
+    | None => known
+    }
+  | _ => known
+  };
+};
+
 let of_literal = (a: Atom.t) => Known.at(Typ.temp(Path(Literal(a))));
 
 let member = (e: Known.t, name) => {
@@ -1297,6 +1338,23 @@ type ending = {
   known: Known.t,
 };
 
+let needed_names = (scope, ty) => {
+  let s = Definition.scope(scope);
+  Definition.needs(s, Definition.of_typ(s, ty))
+  |> List.filter_map(~f=({ what, _ }: Definition.need) =>
+       switch (what) {
+       | A_name(x) => Some(x)
+       | An_unknown(_)
+       | Of_nobody => None
+       }
+     );
+};
+/* A spelling such as m.T where T = Int leaves as Int. Only a name
+   still needed after reduction calls for a binder. */
+let depends = (ctx, x, ty) =>
+  List.mem(Typ.free_vars(ty), x, ~equal=TyVar.equal)
+  && List.mem(needed_names(ctx, ty), x, ~equal=TyVar.equal);
+
 let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => {
   let from_inside = from_inside(ctx, ~ana);
   let own_in = tys =>
@@ -1309,17 +1367,7 @@ let result = (~ctx, ~ana, ~expected, ~typ as typ_of_all, k: Known.t): ending => 
       let (in_type, _, lost) = naming(ctx, ~own, ());
       let { scope, _ } as part = part_in(ctx, ty, k);
       let ty = in_type(part, ty);
-      let needed = {
-        let s = Definition.scope(scope);
-        Definition.needs(s, Definition.of_typ(s, ty))
-        |> List.filter_map(~f=({ what, _ }: Definition.need) =>
-             switch (what) {
-             | A_name(x) => Some(x)
-             | An_unknown(_)
-             | Of_nobody => None
-             }
-           );
-      };
+      let needed = needed_names(scope, ty);
       let is_needed = path =>
         names(TypWalk.hidden_in(path))
         |> List.find(~f=x =>

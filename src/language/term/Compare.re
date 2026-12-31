@@ -28,7 +28,8 @@ let heads_before_remembering = 50;
 
 type question =
   | Types(judgment, value, value)
-  | Paths(path, path);
+  | Paths(path, path)
+  | Function(value, path, path, path);
 
 /* What each of two lists has by a name. The first of a name counts. */
 let by_name = (xs, ys) => {
@@ -585,6 +586,17 @@ let run = (~of_branches=_ => false, s, question): answer => {
           };
         };
       }
+    /* A written function and a path agree if their types agree and
+       their results agree at the same fresh argument. */
+    | Some(Function(typ, parameter, body, f)) =>
+      switch (Lazy.force(f.typ)) {
+      | Some(actual) =>
+        ask([
+          Types(Equal, actual, typ),
+          Paths(body, apply_path(s, f, parameter)),
+        ])
+      | None => No
+      }
     /* `•` is what any other is, by a hole. */
     | Some(Paths(p, q)) when is_open(s, p) || is_open(s, q) =>
       used := true;
@@ -720,6 +732,22 @@ let paths = (~of_branches=?, ctx, p: TermBase.Typ.t, q: TermBase.Typ.t) => {
   switch (path_of_typ(s, p), path_of_typ(s, q)) {
   | (Some(p), Some(q)) => run(~of_branches?, s, Paths(p, q))
   | (Some(_) | None, _) => No
+  };
+};
+
+/* In the scope of the fresh pattern variables the body is already
+   applied to them. Ask the ordinary path judgment about both results.
+   Checking the arrows too rules out a change of domain or a cast. */
+let eta = (ctx, ~parameter, ~body, ~typ, candidate) => {
+  let s = scope(ctx);
+  switch (
+    path_of_typ(s, candidate),
+    path_of_typ(s, body),
+    argument_path(s, parameter),
+  ) {
+  | (Some(f), Some(result), Some(argument)) =>
+    run(s, Function(of_typ(s, typ), argument, result, f))
+  | _ => No
   };
 };
 

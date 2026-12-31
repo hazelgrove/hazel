@@ -632,17 +632,16 @@ f@<{ type T; ? }>(1).v + 1|},
     ],
   ),
   (
-    "what is left for a function type that names its parameter",
+    "a function type that names its parameter",
     [
       row(
         "a value of the hidden type of a set that the function makes",
         sets
         ++ "let singleton = typfun a -> fun (o : Ord(a)) -> fun (x : a) -> let s = make_set@<a>(o) in s.add(x, s.empty) in\nlet s = make_set@<Int>(IntOrd) in\ns.list(singleton@<Int>(IntOrd)(3))",
-        Errors([
-          /* The local name s can leave. The argument o of the call
-             it names must still be available at the returned function. */
-          "fun (x:a) -> let s = make_set @< a > (o) in s.add(x, s.empty): Type make_set@<a>(o).T is hidden and o goes out of scope here. Return it in a module together with o",
-        ]),
+        Gives({
+          ty: "[Int]",
+          value: "[3]",
+        }),
       ),
       row(
         "the same, given the set",

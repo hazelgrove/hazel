@@ -930,28 +930,20 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
         Errors(["a.start: Expecting type A.T but got inconsistent type a.T"]),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "0",
-          }),
         "a result of the argument's type",
         a ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(A))",
-        Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "a set of an ordering's type",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(Up.one, s.empty))",
-        Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         ~later=
@@ -1008,9 +1000,10 @@ fun (m : { type U }) -> ([] : F(m.U)..I..T)|},
         "a recursive member really uses the hidden argument",
         {|type F(a) = { type T = [(T,a)] } in
 fun (m : { type U }) -> ([] : F(m.U)..T)|},
-        Errors([
-          "([]:F(m.U)..T): Type m.U is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "(m : { type U }) -> rec T -> [(T, m.U)]",
+          value: "fun (m:{ type U }):{ type U } -> ([]:(rec T -> [(T, ?)]))",
+        }),
       ),
       row(
         "a hidden argument occurs only in the name of a list element",
@@ -1033,9 +1026,10 @@ fun (m : { type T }) -> if true then (1 : Tag(m.T)) else 2|},
       row(
         "a list element still needs its owner when the argument matters",
         {|type Tag(a)=[a] in fun (m:{type T}) -> [([]:Tag(m.T)),[]]|},
-        Errors([
-          "[([]:Tag(m.T)), []]: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "(m : { type T }) -> [[m.T]]",
+          value: "fun (m:{ type T }):{ type T } -> [([]:[?]), []:[?]]",
+        }),
       ),
       row(
         "a value",
@@ -1913,24 +1907,27 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         "no member is the first",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : Int) -> { let y = m.start } in 1",
-        Errors([
-          "fun (n:Int) -> { let y = m.start }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         "the type of the second, which stands in no signature",
         two
         ++ "let mk = fun (m : Counter) -> fun (n : m.T) -> { module X = m; let y = n } in 1",
-        Errors([
-          "fun (n:m.T) -> { module X = m; let y = n }: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         "an entry beside the module, as no type in a tuple can name another entry",
         two ++ "let mk = fun (m : Counter) -> ({ module X = m }, m.start) in 1",
-        Errors([
-          "({ module X = m }, m.start): Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
     ],
   ),
@@ -2097,26 +2094,16 @@ R.Val.read(R.sum(R.add(R.Key.one, R.Val.zero, R.empty)))|},
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "first(O): Expecting type A.T but got inconsistent type O.T",
-          ]),
         "a result of another argument's type",
         two ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(O))",
         Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+          "first(O): Expecting type A.T but got inconsistent type O.T",
         ]),
       ),
       row(
-        ~later=
-          Errors([
-            "true: Expecting type Up.T but got inconsistent type Bool",
-          ]),
         "a set of an ordering's type, a wrong element",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(true, s.empty))",
-        Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
-        ]),
+        Errors(["true: Expecting type Up.T but got inconsistent type Bool"]),
       ),
       row(
         ~instead=

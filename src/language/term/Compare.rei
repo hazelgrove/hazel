@@ -40,6 +40,18 @@ let paths:
   (~of_branches: TyVar.t => bool=?, Ctx.t, TermBase.Typ.t, TermBase.Typ.t) =>
   answer;
 
+/* Compare the function described by its result at the fresh parameter
+   with a path, by asking about their results at that same parameter. */
+let eta:
+  (
+    Ctx.t,
+    ~parameter: TermBase.Typ.t,
+    ~body: TermBase.Typ.t,
+    ~typ: TermBase.Typ.t,
+    TermBase.Typ.t
+  ) =>
+  answer;
+
 /* The one form of the question whether two types are consistent: two have the
    same if they are the same but for how their variables are called. Those of
    this question, in one order. */

@@ -3572,6 +3572,48 @@ let named_result_reads = (d: Laws.draw) => {
   Laws.reads(source, ctx, ty, Laws.inspect(ctx, ty));
 };
 
+/* Passing F and passing its eta expansion give the same hidden type. */
+let eta_argument = (d: Laws.draw) => {
+  let (input, expansion) =
+    switch (d.head) {
+    | Simple => ("Int", "fun x -> f(x)")
+    | Field => ("(a=Int,b=Int)", "fun p -> f(p.a,p.b)")
+    | Apply => ("(Int,Int)", "fun (x,y) -> f(x,y)")
+    | Member => ("(Int,Int)", "fun p -> f(p)")
+    | Family => ("Int -> Int", "fun x -> fun y -> f(x)(y)")
+    | Both => ("Int -> (Int,Int)", "fun x -> fun (y,z) -> f(x)(y,z)")
+    };
+  let f = input ++ " -> Int";
+  let source =
+    fmt(
+      "fun (f:%s) -> fun (h:(%s) -> %s) -> h(f).read(h(%s).x)",
+      f,
+      f,
+      sig0,
+      expansion,
+    );
+  ignore(accept(~property="eta argument", source));
+};
+
+/* Merely forwarding the same number of arguments is insufficient. */
+let permuted =
+  Alcotest.test_case(
+    "eta preserves argument order",
+    `Quick,
+    () => {
+      let pre =
+        fmt(
+          "fun (f:(Int,Int) -> Int) -> fun (h:((Int,Int) -> Int) -> %s) -> ",
+          sig0,
+        );
+      ignore(Laws.clean(pre ++ "h(f).read(h(fun (x,y) -> f(x,y)).x)"));
+      refuse(
+        ~property="eta preserves order",
+        pre ++ "h(f).read(h(fun (x,y) -> f(y,x)).x)",
+      );
+    },
+  );
+
 /* Renaming the argument leaves its projections bound, and an unused name is optional. */
 let rename_argument = (d: Laws.draw) => {
   let ty = x =>
@@ -3614,6 +3656,8 @@ let dependent_results =
       call_is_body,
     ),
     results("renaming the parameter preserves the arrow", rename_argument),
+    results("an eta expansion is the same argument", eta_argument),
+    [permuted],
     results("a named result reads back under shadowing", named_result_reads),
   ]);
 

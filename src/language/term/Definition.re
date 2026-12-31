@@ -1087,20 +1087,7 @@ and path = (s, p: Part.path, env: env): path => {
         called: View_of(p.called, signature),
       };
     | Tuple(es) => tuple_argument(List.map(es, ~f=TupleEntry.map(argument)))
-    | Call(f, x) =>
-      let f = read(f);
-      let arg = argument(x);
-      let typ =
-        lazy(
-          switch (type_at(s, f)) {
-          | Some(Arrow(_, result)) => Some(result_at(s, result, arg))
-          | Some(Unknown(_) as head) => Some(Made(head))
-          | Some(_)
-          | None => None
-          }
-        );
-      step_into(f, Argument(arg), ~about=Known.result_of(f.about), typ)
-      |> by_first_name(s, typ);
+    | Call(f, x) => apply_path(s, read(f), argument(x))
     | Instantiate(p, args) =>
       let p = read(p);
       let args = List.map(args, ~f=part);
@@ -1118,6 +1105,19 @@ and path = (s, p: Part.path, env: env): path => {
       |> by_first_name(s, typ);
     };
   read(p);
+}
+and apply_path = (s, f, arg) => {
+  let typ =
+    lazy(
+      switch (type_at(s, f)) {
+      | Some(Arrow(_, result)) => Some(result_at(s, result, arg))
+      | Some(Unknown(_) as head) => Some(Made(head))
+      | Some(_)
+      | None => None
+      }
+    );
+  step_into(f, Argument(arg), ~about=Known.result_of(f.about), typ)
+  |> by_first_name(s, typ);
 }
 /* The module [x], or the one that it is a second name of. */
 and module_named = (s, x) =>
@@ -1265,6 +1265,8 @@ let argument = (ctx, ty, k: Known.t) =>
   };
 
 let path_of_typ = (s, ty) => path_of_part(s, Part.of_typ(ty), []);
+let argument_path = (s, ty) =>
+  Option.map(Part.argument(ty), ~f=p => as_argument(s, path(s, p, [])));
 
 let at_known = (s, root, known, typ) => {
   let typ = lazy(Some(typ));

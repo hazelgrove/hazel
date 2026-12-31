@@ -3018,13 +3018,13 @@ let hidden_law = (~quick, ~count, ~parts=?, name, holds) => {
           fmt("let y : %s = %s in %s.read(y)", ty, v, which()),
           fmt("(fun (p : %s) -> p.read(p.x))(N)", view),
           fmt(
-            "let f : (p:%s) -> p.%s = fun q -> q.x in N.read(f(%s))",
+            "let get_member : (p:%s) -> p.%s = fun q -> q.x in N.read(get_member(%s))",
             view,
             use,
             which(),
           ),
           fmt(
-            "let f = fun (p:%s) -> { type U=p.%s;let y:U=p.x } in N.read(f(%s).y)",
+            "let get_member = fun (p:%s) -> { type U=p.%s;let y:U=p.x } in N.read(get_member(%s).y)",
             view,
             use,
             which(),

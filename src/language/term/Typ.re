@@ -4801,13 +4801,12 @@ let path_value_type = (ctx: Ctx.t, path: t): option(t) => {
   Option.map(Lazy.force(p.typ), ~f=typ_of(s));
 };
 
-/* The head of the type of a module, where a path stands for one, and else of the
-   type itself. */
+/* Open an arrow at the same path used by a call inside a type. */
 let result_at = (ctx, fn, arg) => {
   let s = Definition.scope(ctx);
   switch (
     Definition.head_of(s, Definition.of_typ(s, fn)),
-    Definition.path_of_typ(s, arg),
+    Definition.argument_path(s, arg),
   ) {
   | (Arrow(_, body), Some(p)) =>
     typ_of(s, Definition.result_at(s, body, p))
@@ -4815,6 +4814,8 @@ let result_at = (ctx, fn, arg) => {
   };
 };
 
+/* The head of the type of a module, where a path stands for one, and else of the
+   type itself. */
 let projection_head = (ctx: Ctx.t, path: t): t =>
   switch (path_value_type(ctx, path)) {
   | Some(ty) => head(ctx, ty)
@@ -6956,7 +6957,8 @@ let rec needs_parens = (ty: t): bool =>
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
   | Var(_)
-  | TypeMember(_) => false
+  | TypeMember(_)
+  | Path(Narrow(_)) => false
   | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)

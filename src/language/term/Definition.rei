@@ -230,6 +230,7 @@ let at_root: (~in_scope: bool=?, root, Lazy.t(option(value))) => path;
 /* The value of type [typ] that is at [root], or at the path that is known of it. */
 let at_known: (scope, root, Known.t, value) => path;
 /* The module that a value member of the one at the path is. */
+let apply_path: (scope, path, path) => path;
 let field: (scope, path, string) => path;
 
 let look: (scope, value) => seen;
@@ -244,6 +245,7 @@ let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
 let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
+let argument_path: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
 let arity: (scope, head) => option(int);
 

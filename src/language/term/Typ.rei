@@ -352,12 +352,13 @@ let bind_value:
   ) =>
   (Ctx.t, TyVar.t);
 
-/* The value or abstract type that a signature item binds in the items
-   after it. A manifest type gets its binding from its definition. */
+/* A named domain binds a path only in the result. */
 let domain: (t, t) => t;
 let under_argument: (Ctx.t, TyVar.t, t, t) => Ctx.t;
 let result_at: (Ctx.t, t, t) => t;
 
+/* The value or abstract type that a signature item binds in the items
+   after it. A manifest type gets its binding from its definition. */
 let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
 /* Bind a pattern or an evaluated member, keeping the original site of

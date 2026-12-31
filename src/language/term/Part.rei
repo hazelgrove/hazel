@@ -144,6 +144,8 @@ and named =
    What is no type, as a `_` or a module, is `?`. A signature that is not closed
    raises [Sig.OpenSignature]. */
 let of_typ: TermBase.Typ.t => t;
+/* A tuple of paths is an argument too, although it is not a module. */
+let argument: TermBase.Typ.t => option(path);
 /* The same for a type or a path in what is known of a thing. That is the module of
    the one binder around it. */
 let of_known: TermBase.Typ.t => t;

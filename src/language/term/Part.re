@@ -482,6 +482,7 @@ and path_form = (scope, ty: Typ.t): option(path) => {
 };
 
 let of_typ = read(nowhere);
+let argument = path(nowhere);
 let of_known = {
   let no_signature =
     lazy(of_typ(IdTagged.fresh(Unknown(Internal): Typ.term)));

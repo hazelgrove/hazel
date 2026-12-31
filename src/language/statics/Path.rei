@@ -11,6 +11,17 @@
    have, and the branches of an `if` or `case` what all of them have. */
 
 let of_var: Ctx.var_entry => Known.t;
+let function_path:
+  (
+    ~outer: Ctx.t,
+    ~inner: Ctx.t,
+    ~pat: Pat.t,
+    ~input: Typ.t,
+    ~typ: Typ.t,
+    ~body: Known.t,
+    Known.t
+  ) =>
+  Known.t;
 let of_literal: Atom.t => Known.t;
 let member: (Known.t, string) => Known.t;
 let entry: (Ctx.t, Typ.t, Known.t, int) => Known.t;
@@ -64,5 +75,6 @@ type ending = {
   typ: Typ.t => (Typ.t, option(lost)),
   known: Known.t,
 };
+let depends: (Ctx.t, TyVar.t, Typ.t) => bool;
 let result:
   (~ctx: Ctx.t, ~ana: Typ.t, ~expected: Typ.t, ~typ: Typ.t, Known.t) => ending;

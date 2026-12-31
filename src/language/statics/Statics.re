@@ -4302,8 +4302,9 @@ and uexp_to_info_map_core =
         );
       let bound =
         Option.filter(parameter, ~f=({ name, _ }: Ctx.var_entry) =>
-          List.mem(Typ.free_vars(e.elab_syn_ty), name, ~equal=TyVar.equal)
-          || List.mem(Typ.free_vars(e.syn_ty), name, ~equal=TyVar.equal)
+          Path.depends(p.ctx, name, e.elab_syn_ty)
+          || !phys_equal(e.syn_ty, e.elab_syn_ty)
+          && Path.depends(p.ctx, name, e.syn_ty)
         );
       let result_scope = Option.is_some(bound) ? p.ctx : ctx;
       let (p_ty, returned, m) =
@@ -4345,7 +4346,16 @@ and uexp_to_info_map_core =
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
         ~syn_ty=Arrow(domain, returned.syn_ty) |> Typ.temp,
-        ~known=Known.result(returned.known),
+        ~known=
+          Path.function_path(
+            ~outer=ctx,
+            ~inner=p.ctx,
+            ~pat=p.user_term,
+            ~input=p_ty,
+            ~typ=elab_syn_ty_fun,
+            ~body=e.known,
+            returned.known,
+          ),
         ~marks=marks_fun,
         ~co_ctx=CoCtx.union([p.typ_co_ctx, CoCtx.mk(ctx, p.ctx, e.co_ctx)]),
         ~probe_targets=
