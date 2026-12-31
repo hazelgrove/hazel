@@ -19,3 +19,6 @@ Read survivors as prompts for tests. The report separates untried edits
 (including startup-only code), startup failures and timeouts (10× control
 time). Slow tests are excluded. Replacements use OCaml syntax. The JSON
 includes the full list of covering suites and case numbers.
+
+Files without a usable PPX list or mutation manifest appear under
+`Not tried` and in `skipped_files` in the JSON. They do not use the edit cap.

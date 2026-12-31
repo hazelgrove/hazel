@@ -25,7 +25,7 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).rstrip("\n")
 
 
-def changes(base, head, only):
+def changes(base, head, only, skipped):
     result = {}
     for path, hunks in changed_hunks(base, head).items():
         if not path.endswith((".re", ".ml")) or (only and path not in only):
@@ -35,7 +35,7 @@ def changes(base, head, only):
             # Dotted variants such as CoverageHook.enabled.re are copied
             # to a module name before preprocessing. The PPX never sees them.
             if "." in Path(path).stem or dune_for(path) is None:
-                print(f"Skipping {path}: no PPX input under this name", file=sys.stderr)
+                skipped[path] = "no PPX input under this name"
                 continue
             result[path] = hunks
     return result
@@ -136,13 +136,38 @@ def operators(text):
                    "Pexp_ifthenelse (e0,e1,e2_opt) when not (comparison e0) && self#choose_to_mutate")
 
 
+# Match the same flat PPX lists for discovery and rewriting. Mask strings
+# and comments without moving offsets in the original Dune file.
+PPS = re.compile(r"\(pps\s+[^()\s][^()]*\)")
+
+
+def dune_code(text):
+    return re.sub(r'"(?:[^"\\]|\\.)*"|;[^\n]*', lambda m: " " * len(m[0]), text)
+
+
 def dune_for(path):
     # A nested Dune file may only supply a rule (e.g. src/web/util).
     for folder in Path(path).parents:
         dune = folder / "dune"
-        if dune.is_file() and re.search(r"^[^;\n]*\(pps\s", dune.read_text(), re.M):
+        if dune.is_file() and PPS.search(dune_code(dune.read_text())):
             return dune
     return None
+
+
+def instrument_dune(dune, seed):
+    text = dune.read_text()
+    code = dune_code(text)
+    insertions = [(m.end() - 1, f" mutaml -- -seed {seed} -mut-rate 100 -gadt false")
+                  for m in PPS.finditer(code)]
+    libraries = list(re.finditer(r"\(libraries\b", code))
+    if libraries:
+        insertions.extend((m.end(), " changed_trace") for m in libraries)
+    else:
+        insertions.extend((m.start(), "(libraries changed_trace) ")
+                          for m in re.finditer(r"\(preprocess\b", code))
+    for offset, extra in sorted(insertions, reverse=True):
+        text = text[:offset] + extra + text[offset:]
+    dune.write_text(text)
 
 
 def instrument(hunks, seed):
@@ -169,16 +194,7 @@ def instrument(hunks, seed):
               Mutaml_ppx.targets) then ast else begin""")
     entry.write_text(replace(gate, "ctx ast in", "ctx ast end in"))
     for dune in sorted({dune_for(path) for path in hunks}):
-        text, n = re.subn(r"\(pps\s+([^()]+)\)",
-                          rf"(pps \1 mutaml -- -seed {seed} -mut-rate 100 -gadt false)",
-                          dune.read_text())
-        if not n:
-            raise ValueError(f"no PPX list in {dune}")
-        if "(libraries" in text:
-            text = text.replace("(libraries", "(libraries changed_trace")
-        else:
-            text = text.replace("(preprocess", "(libraries changed_trace) (preprocess")
-        dune.write_text(text)
+        instrument_dune(dune, seed)
 
 
 TRACE = """
@@ -274,11 +290,15 @@ def render_edit(left, span, right, replacement):
     return left + replacement.encode() + right
 
 
-def manifest(hunks):
+def manifest(hunks, skipped):
     edits = []
     for path, ranges in hunks.items():
+        muts = Path(path + ".muts")
+        if not muts.is_file():
+            skipped[path] = "no mutation manifest from the PPX"
+            continue
         source = Path(path).read_bytes()
-        for mutant in json.loads(Path(path + ".muts").read_text()):
+        for mutant in json.loads(muts.read_text()):
             loc = mutant["loc"]
             a, b = loc["loc_start"], loc["loc_end"]
             first = a["pos_lnum"]
@@ -420,16 +440,16 @@ def review(args, clone):
                   for ref in (args.base, args.head)]
     fork = git("merge-base", base, head)
     report = dict(base=base, head=head, merge_base=fork, cap=args.cap, seed=args.seed,
-                  generated=0, edits=[])
+                  generated=0, edits=[], skipped_files={})
     root = git("rev-parse", "--show-toplevel")
     run("git", "clone", "-q", "--shared", "--no-checkout", root, clone)
     os.chdir(clone)
     run("git", "switch", "-q", "--detach", head)
-    hunks = changes(fork, head, args.only)
+    hunks = changes(fork, head, args.only, report["skipped_files"])
     if hunks:
         run("steve", "build", "--mem", "1", "--cpu", "1", "--", "npm", "ci", stdout=sys.stderr)
         build(hunks, args.seed)
-        edits = manifest(hunks)
+        edits = manifest(hunks, report["skipped_files"])
         report["generated"] = len(edits)
         report["edits"] = sample(edits, args.cap, args.seed)
         if report["edits"]:
@@ -446,6 +466,8 @@ def summarize(report):
     report["counts"] = counts
     print(f"{report['generated']} edits in {report['wall_minutes']} minutes")
     print("  ".join(f"{k}={v}" for k, v in counts.items()))
+    for path, reason in report["skipped_files"].items():
+        print(f"Not tried  {path} ({reason})")
     for status, label in [("unnoticed", "Survived"), ("not_reached", "No quick case reached")]:
         for edit in report["edits"]:
             if edit["status"] != status:

@@ -1,5 +1,6 @@
 """Run with python3 scripts/test_changed_lines.py. No Hazel build needed."""
 
+import argparse
 import io
 from pathlib import Path
 import subprocess
@@ -38,11 +39,38 @@ rename to src/New.re
         paths = [regular, "src/web/util/CoverageHook.enabled.re",
                  "src/ppx_fuse_fun/ppx_fuse_fun.ml"]
         hunks = {path: [(1, 1)] for path in paths}
-        with patch.object(review, "changed_hunks", return_value=hunks), \
-             patch("sys.stderr", new_callable=io.StringIO) as log:
-            self.assertEqual(review.changes("base", "head", []), {regular: [(1, 1)]})
-            for path in paths[1:]:
-                self.assertIn(path, log.getvalue())
+        skipped = {}
+        with patch.object(review, "changed_hunks", return_value=hunks):
+            self.assertEqual(review.changes("base", "head", [], skipped), {regular: [(1, 1)]})
+            self.assertEqual(set(skipped), set(paths[1:]))
+
+    # A commented example cannot select a file or hide a real PPX list.
+    def test_comment_only_dune_is_reported_and_review_continues(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            example = '; (preprocess (pps example))\n'
+            (root / "dune").write_text(example + '(library (name plugin))\n')
+            lib = root / "lib"
+            lib.mkdir()
+            dune = lib / "dune"
+            dune.write_text(example + '(library (name lib) (preprocess (pps real)))\n')
+            plugin, source = str(root / "plugin.ml"), str(lib / "lib.ml")
+            Path(source).write_text("let x = 1\n")
+            args = argparse.Namespace(base="a", head="b", only=[], cap=4, seed=42)
+            hunks = {path: [(1, 1)] for path in (plugin, source)}
+            with patch.object(review, "changed_hunks", return_value=hunks), \
+                 patch.object(review, "git", return_value="a\0b\0unspecified"), \
+                 patch.object(review, "run"), patch.object(review, "build") as build:
+                report = review.review(args, Path.cwd())
+            build.assert_called_once_with({source: [(1, 1)]}, args.seed)
+            self.assertIn(plugin, report["skipped_files"])
+            self.assertIn(source, report["skipped_files"])  # No manifest after the build.
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                review.summarize(dict(report, wall_minutes=0))
+            self.assertIn(plugin, out.getvalue())
+            review.instrument_dune(dune, args.seed)
+            self.assertTrue(dune.read_text().startswith(example))
+            self.assertIn("(pps real mutaml", dune.read_text())
 
     # A larger budget keeps earlier picks and reaches each file before revisiting one.
     def test_balanced_sample(self):
@@ -94,7 +122,7 @@ rename to src/New.re
     def test_only_quick_failures_count(self):
         edits = [dict(id=s, status=s, file="f", line=1, cases=[], before="x", after="y")
                  for s in ("noticed", "startup", "hung", "not_reached")]
-        report = dict(edits=edits, generated=5, wall_minutes=1)
+        report = dict(edits=edits, generated=5, wall_minutes=1, skipped_files={})
         with patch("sys.stdout", new_callable=io.StringIO):
             review.summarize(report)
         self.assertEqual(report["counts"]["noticed"], 1)
