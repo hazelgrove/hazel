@@ -394,37 +394,6 @@ let resolve =
   | Structural(_) => (a, z)
   };
 
-/* Use the same token position as Relatives.settle. At a token's end,
-   anchor to its start and offset too: the suffix can extend it (even
-   complete an empty pair). Trigger expansion can shorten the suffix. */
-let return_to_paste = (before: Zipper.t, after: Zipper.t) => {
-  let index = Relatives.tokens_before(before.relatives);
-  let (index, offset) =
-    switch (before.caret) {
-    | Inner(i) => (index, i + 1)
-    | Outer =>
-      switch (Zipper.neighbor_token(Left, before)) {
-      | Some(token) => (index - 1, Token.length(token))
-      | None => (index, 0)
-      }
-    };
-  let siblings = Segment.split_tokens(index, Zipper.zip(after));
-  let relatives =
-    Relatives.reassemble({
-      siblings,
-      ancestors: [],
-    });
-  Zipper.move_over(
-    Right,
-    offset,
-    {
-      ...after,
-      caret: Outer,
-      relatives,
-    },
-  );
-};
-
 /* Typing a closing quote steps past the rest of its literal. If the paste
    can close it, read that rest after the clipboard, then put the caret
    back between them. */
@@ -444,7 +413,7 @@ let paste_text = (clipboard, z: Zipper.t, ~root) => {
       let last = List.last_exn(Token.to_list(clipboard));
       let* finished =
         Parser.to_zipper(~root, ~zipper_init=pasted, ~last, after);
-      return_to_paste(pasted, finished);
+      CaretPreserving.return_to_paste(pasted, finished);
     | _ => Parser.to_zipper(~root, ~zipper_init=z, clipboard)
     }
   );

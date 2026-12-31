@@ -371,16 +371,24 @@ let wrap_law =
     keeps_outside,
   );
 
+let paste_suffix = (clip, n, trigger) =>
+  switch (clip) {
+  | {|"(|} => ")\""
+  | {|"^^probe(|}
+  | {|"^^statics(|} => string_of_int(n) ++ ")\""
+  | _ => (trigger ? " ^^probe(1)" : n == 0 ? "b" : string_of_int(n)) ++ "\""
+  };
+
 /* Pasting in a string keeps the suffix immediately to the right of the caret. */
 let paste_in_order = ((n, clip, selected, trigger)) => {
-  let rest =
-    (trigger ? " ^^probe(1)" : n == 0 ? "b" : string_of_int(n)) ++ "\"";
+  let rest = paste_suffix(clip, n, trigger);
   let start = "\"a" ++ (selected ? "§z¦" : "¦") ++ rest;
   let after =
     Test_Editing.perform(Test_Editing.parse_zipper(start), [Paste(clip)]);
   /* An unmatched quote exposes code, including triggers and auto-pairs. */
   let read = s =>
-    String.equal(clip, "\"") ? text(Test_Editing.parse_text(s)) : s;
+    String.is_suffix(clip, ~suffix="(") || String.equal(clip, "\"")
+      ? text(Test_Editing.parse_text(s)) : s;
   let expected = read("\"a" ++ clip ++ "!" ++ rest);
   let got = text(Test_Editing.perform(after, [Insert("!")]));
   String.equal(text(after), read("\"a" ++ clip ++ rest))
@@ -400,7 +408,15 @@ let paste_law =
     "paste_in_order",
     QCheck.quad(
       QCheck.int_bound(89),
-      QCheck.oneof_list(["\"", {|"x"|}, {|#"x"#|}, "#x#"]),
+      QCheck.oneof_list([
+        {|"(|},
+        {|"^^probe(|},
+        {|"^^statics(|},
+        "\"",
+        {|"x"|},
+        {|#"x"#|},
+        "#x#",
+      ]),
       QCheck.bool,
       QCheck.bool,
     ),
@@ -432,6 +448,32 @@ let paste_before_probe =
     },
   );
 
+let paste_opens_probe =
+  Alcotest.test_case(
+    "paste opens a probe closed by the suffix",
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_zipper({|"a¦1)"|});
+      let after = Test_Editing.perform(z, [Paste({|"^^probe(|})]);
+      Alcotest.(check(option(string)))(
+        "before the argument",
+        Some("1"),
+        Zipper.neighbor_token(Right, after),
+      );
+      let (id, _) = List.hd_exn(after.refractors.manuals);
+      Alcotest.(check(bool))(
+        "probe on argument",
+        true,
+        Id.equal(
+          id,
+          Piece.id(
+            Option.value_exn(Zipper.generalized_neighbor(Right, after)),
+          ),
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -443,6 +485,7 @@ let tests = (
     delete_suffix,
     sum_probe,
     paste_before_probe,
+    paste_opens_probe,
     ...probe_law @ wrap_law @ paste_law @ law,
   ]
   @ [
