@@ -100,6 +100,13 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
+let resets = ref([]);
+let global_cache = make => {
+  let cache = ref(make());
+  resets := [() => cache := make(), ...resets^];
+  cache;
+};
+
 /* Each object's hash. VALID until start_over: names use the current
    numbering and ids are left out. So who keeps an
    answer by hash has to see to two things: that the names in the types mean the
@@ -107,8 +114,8 @@ let combine = (n: int, parts: list(t)): t =>
    ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
    and [hash] gives None, so that callers compute as if there were no cache. */
 type cache = ObjectTable.t(TermBase.Typ.t, option(t));
-let hashes: ref(cache) = ref(ObjectTable.create());
-let casts: ref(cache) = ref(ObjectTable.create());
+let hashes: ref(cache) = global_cache(ObjectTable.create);
+let casts: ref(cache) = global_cache(ObjectTable.create);
 let remember_cast = (ty, compute) =>
   ObjectTable.find_or_add(casts^, ty, compute);
 let on_js =
@@ -305,8 +312,6 @@ let start_over = (): unit =>
     /* Replace rather than clear so a large spike's backing array is freed too. */
     interned := new_strings();
     interned_tyvars := new_tyvars();
-    /* A name in a type hashed before would have another number than in its copy
-       hashed after, and types are told apart by their hashes. */
-    hashes := ObjectTable.create();
-    casts := ObjectTable.create();
+    /* Cached hashes and the tables indexed by them share one lifetime. */
+    List.iter(resets^, ~f=reset => reset());
   };

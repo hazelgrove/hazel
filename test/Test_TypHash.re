@@ -51,6 +51,18 @@ let differ = (name, a, b) =>
 
 let variable = name => t(Var(TyVar.of_written(name)));
 
+let applied = arg => t(TypParamAp(variable("R"), arg));
+
+/* Repeating an application across a release should leave only one key
+   for it in each scope. */
+let application_counts = named => {
+  let count = ctx => {
+    ignore(Typ.normalize(ctx, applied(ty_int())));
+    Typ.cached_applications(ctx);
+  };
+  (count(Ctx.empty), count(named));
+};
+
 /* A variable crossing the combined name limit must get a fresh number
    on the next run. Live types and copies must still agree. */
 let start_over = (what, run: unit => unit) =>
@@ -59,6 +71,16 @@ let start_over = (what, run: unit => unit) =>
     `Quick,
     () => {
       TypHash.start_over();
+      let named =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("T"),
+          Id.mk(),
+          ty_int(),
+        );
+      let counts = application_counts(named);
+      check(int, "applications in new scope", 1, snd(counts));
+      check(pair(int, int), "same run", counts, application_counts(named));
       let site = Sig.fresh(EmptyHole);
       let signature = () => t(Sig(Closed(ClosedSig.of_items([site]))));
       let original = signature();
@@ -85,6 +107,12 @@ let start_over = (what, run: unit => unit) =>
       );
       run();
       check(bool, "few", true, TypHash.names_known() < TypHash.names_kept);
+      check(
+        pair(int, int),
+        "after release",
+        (1, 1),
+        application_counts(named),
+      );
       let after = hash(before);
       check(
         triple(int, int, int),
@@ -266,7 +294,6 @@ let remembered_is_direct =
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
 let abs = p => t(TypAbs(p, variable("a")));
-let applied = arg => t(TypParamAp(variable("R"), arg));
 let family = arg => {
   let body =
     sum([

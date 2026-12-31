@@ -4292,16 +4292,21 @@ let new_normal_forms = (~is_held=false, own) => {
   };
   tables(Some(lazy(tables(None))));
 };
-let of_empty_scope = new_normal_forms([]);
+/* The application tables are keyed by TypHash. Replace both roots together
+   so live objects and fresh copies still share a normal form after a reset. */
+let of_empty_scope = TypHash.global_cache(() => new_normal_forms([]));
 let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = ObjectTable.create();
+  let of_scope = TypHash.global_cache(ObjectTable.create);
   ctx =>
     switch (Ctx.normal_scope(ctx)) {
-    | [] => of_empty_scope
+    | [] => of_empty_scope^
     | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope, scope, () => new_normal_forms([]))
+      ObjectTable.find_or_add(of_scope^, scope, () => new_normal_forms([]))
     };
 };
+let cached_applications = ctx =>
+  Hashtbl.length(normal_forms_in(ctx).applied);
+
 /* A type that names nothing is the same in every scope, so it is made once for all
    (as Definition.facts). Not one that is held, or inside a recursive type, which it
    can have written out in it. */
@@ -4311,9 +4316,9 @@ let forms_for = (forms: normal_forms, ty: t): normal_forms =>
   && List.is_empty(mentioned_vars(ty))
   && List.is_empty(TypWalk.hidden_in(ty))
   && !needs_owner(ty)
-    ? switch (forms.in_names, of_empty_scope.in_names) {
+    ? switch (forms.in_names, of_empty_scope^.in_names) {
       | (None, Some(in_names)) => Lazy.force(in_names)
-      | (_, _) => of_empty_scope
+      | (_, _) => of_empty_scope^
       }
     : forms;
 
