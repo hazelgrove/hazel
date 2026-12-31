@@ -4039,7 +4039,7 @@ let canonical_path = {
           List.fold_right(steps, ~init=start, ~f=(step, p) =>
             switch (step) {
             | Field(name) => project(~last=ModuleStep, p, [name])
-            | Argument(x) => temp(Path(Call(p, written(x))))
+            | Argument(x, _) => temp(Path(Call(p, written(x))))
             | Types(args) =>
               let ty = argument_group(List.map(args, ~f=typ_of(s)));
               temp(Path(Instantiate(p, ty)));

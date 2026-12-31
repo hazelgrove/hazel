@@ -126,7 +126,7 @@ and root =
   | Nobody
 and step =
   | Field(string)
-  | Argument(path)
+  | Argument(path, Lazy.t(option(value)))
   | Types(list(value))
 and need = {
   what: needed,
