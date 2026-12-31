@@ -1248,6 +1248,8 @@ let decide =
         | None =>
           switch (term) {
           | BuiltinFun(_) => Prose("Unknown built-in function")
+          /* The enclosing arm admits only Var and BuiltinFun, leaving
+             precisely the source variable here. */
           | _ => get_message(TerminalExp.var_exps(n))
           }
         }
