@@ -4507,6 +4507,24 @@ let rename_and_path_safety_tests = (
         ),
       )
     ),
+    test_case("a function type parameter shadows an alias", `Quick, () =>
+      check_rendered(
+        "type parameter in the body",
+        {|type a = Int in let f@<b>(x : b) = fun (y : b) -> y in f@<String>("s")|},
+        apply_and_render(
+          {|type a = Int in let f@<a>(x : a) = fun (y : a) -> y in f@<String>("s")|},
+          Update(Pattern, "f", "f@<b>(x : b)"),
+        ),
+      )
+    ),
+    test_case("a function type parameter cannot capture an alias", `Quick, () =>
+      expect_failure_mentioning(
+        {|type b = Int in let f@<a>(x : a) = fun (y : b) -> y in f@<String>("s")|},
+        Update(Pattern, "f", "f@<b>(x : b)"),
+        ["use"],
+        "captured type alias",
+      )
+    ),
     test_case("naming a type hole", `Quick, () =>
       check_rendered(
         "type hole",

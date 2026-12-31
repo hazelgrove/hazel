@@ -2,30 +2,36 @@ open Language;
 
 type change = (option(Binding.t), Binding.t);
 
+let type_bindings = patterns =>
+  List.filter_map(patterns, ~f=p =>
+    TPat.tyvar_of_utpat(p)
+    |> Option.map(~f=n =>
+         Binding.{
+           name: TyVar.written(n),
+           id: TPat.rep_id(TPat.unwrap_parens(p)),
+         }
+       )
+  );
+
 /* An alias binds its head and the parameters used in its definition. */
 let type_names = (~params, tp) =>
   switch (TPat.alias_head(tp)) {
   | None => []
   | Some((_, head, args)) =>
-    List.filter_map(params ? [head, ...args] : [head], ~f=p =>
-      TPat.tyvar_of_utpat(p)
-      |> Option.map(~f=n =>
-           Binding.{
-             name: TyVar.written(n),
-             id: TPat.rep_id(TPat.unwrap_parens(p)),
-           }
-         )
-    )
+    type_bindings(params ? [head, ...args] : [head])
   };
 
 let bindings = (info: Info.t) => {
   let values = p =>
     switch (SugaredLet.detect(p)) {
     | Some((f, args, _)) =>
-      List.concat_map(
-        [f, ...SugaredLet.value_params(args)],
-        ~f=Pat.bindings,
-      )
+      Pat.bindings(f)
+      @ List.concat_map(args, ~f=param =>
+          switch (param) {
+          | SugaredLet.Values(p) => Pat.bindings(p)
+          | Types(tp) => type_bindings(TPat.binders_of(tp))
+          }
+        )
     | None => Pat.bindings(p)
     };
   switch (info) {
