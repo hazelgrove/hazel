@@ -19,7 +19,7 @@ The outline tries the normal printer for one line up to a bounded number of occu
 ### Names and printing
 
 - `src/language/builtins/Builtins.re`, `test/Test_ContextInspector.re`: Resolve the recursive names of built-ins at their own declarations and check JSON, ColorValue and Html as displayed.
-- `src/language/term/Naming.re`, `src/language/term/Naming.rei`: Recover a recursive alias by its binder and expose a lazy definition at the supplied arguments.
+- `src/language/term/Naming.re`, `src/language/term/Naming.rei`: Recover a recursive alias by its binder and expose a lazy definition at the supplied arguments. Read each visible member with preceding declarations in scope.
 - `src/haz3lcore/pretty/TypToSegment.re`, `src/haz3lcore/pretty/TypToSegment.rei`: Print a part already named in its enclosing scope.
 - `src/haz3lcore/pretty/ExpToSegment.re`, `src/haz3lcore/pretty/ExpToSegment.rei`: Share the printer’s grouping decisions for arrow operands and tuple entries.
 - `src/haz3lcore/pretty/Abbreviate.re`, `src/haz3lcore/pretty/Abbreviate.rei`: Expose the bounded syntax walk for a one-line type.

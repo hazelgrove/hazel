@@ -56,3 +56,6 @@ let show:
 let definition: (Ctx.t, Typ.t) => option(Lazy.t(Typ.t));
 /* A declaration binds its own recursive name. */
 let alias_body: (~id: Id.t, ~name: TyVar.t, Typ.t) => Typ.t;
+
+/* Visit the displayed items with the preceding members in scope. */
+let in_signature: (Ctx.t, list(Sig.t), ~f: (Ctx.t, Sig.t) => 'a) => list('a);
