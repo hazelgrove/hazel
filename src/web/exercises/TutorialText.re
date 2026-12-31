@@ -155,8 +155,8 @@ type lesson = {
 
 let lesson_of = (i, (rel, raw)): lesson => {
   let sections = parse_sections(~rel, raw);
-  let body = (~default="", m) =>
-    Option.value_map(get(sections, m), ~default, ~f=s =>
+  let body = m =>
+    Option.value_map(get(sections, m), ~default="", ~f=s =>
       HztText.body(s.lines)
     );
   let flags =
@@ -202,7 +202,11 @@ let lesson_of = (i, (rel, raw)): lesson => {
           title,
           version,
           module_name: module_name_of(rel),
-          prompt: body(~default=default_prompt, Prompt),
+          prompt:
+            Option.value(
+              optional(sections, Prompt),
+              ~default=default_prompt,
+            ),
           display_hint: body(Hint),
           task_reference: optional(sections, Reference),
           your_impl:
