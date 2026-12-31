@@ -1210,6 +1210,39 @@ let insertion_tests = [
 ];
 
 let destruct_tests = [
+  test_case(
+    "A replacement hole occupies the deleted operand's place",
+    `Quick,
+    () => {
+      let ids = z => Segment.IDs.all(Zipper.zip(z));
+      /* From either side the hole takes the operand's position and id. */
+      let replaces_operand = (before, after) => {
+        let at = middle => before ++ middle ++ after;
+        let check_key = (d, start, goal) => {
+          let z = parse_with_caret(at(start));
+          let result = perform(z, [Destruct(Local(d, ByChar))]);
+          check(string, at(start), at(goal), printer(result));
+          check(
+            bool,
+            "piece ids in order",
+            true,
+            List.equal(Id.equal, ids(z), ids(result)),
+          );
+        };
+        check_key(Right, "¦1", "?¦");
+        check_key(Left, "1¦", "¦?");
+      };
+      replaces_operand("(1 +\n  ", ")");
+      replaces_operand("#comment#\n", " + 2");
+      List.iter(
+        List.range(0, 6),
+        ~f=i => {
+          let gap = QCheck_Util.fuzz_whitespace([|i|], " ");
+          replaces_operand("let x = 5 in" ++ gap, " + 2");
+        },
+      );
+    },
+  ),
   /* DESTRUCTION: BASIC */
   test(
     ~name="Delete comment",
