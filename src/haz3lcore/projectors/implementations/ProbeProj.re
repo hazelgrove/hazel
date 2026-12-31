@@ -19,8 +19,10 @@ type probe_model = {
   drawer_mode: bool,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
+  [@default false]
   auto_rich: bool,
   /* dbl-click toggles the auto rendering back to the text view */
+  [@default false]
   rich_off: bool,
 };
 
@@ -2447,6 +2449,11 @@ module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
+  /* Fall back to defaults on any sexp parse failure (old serialized models). */
+  let model_of_sexp = sexp =>
+    try(model_of_sexp(sexp)) {
+    | _ => init_model
+    };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 

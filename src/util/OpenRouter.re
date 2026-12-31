@@ -9,7 +9,9 @@ module Reply = {
       prompt_tokens: int,
       completion_tokens: int,
       total_tokens: int,
+      [@yojson.default None] [@sexp.default None]
       cache_read_input_tokens: option(int),
+      [@yojson.default None] [@sexp.default None]
       cache_creation_input_tokens: option(int),
       /* Ground truth for billing. [[prompt_tokens]] is a *reporting* field and
          is not what we are charged on — the two can disagree (observed on
@@ -17,14 +19,18 @@ module Reply = {
          exactly 2x cache_read). [cost] is the amount OpenRouter actually
          billed for this request, in credits, so cache savings can be measured
          rather than inferred from token counts. */
+      [@yojson.default None] [@sexp.default None]
       cost: option(float),
       /* BYOK requests only; the provider's own charge behind OpenRouter. */
+      [@yojson.default None] [@sexp.default None]
       upstream_inference_cost: option(float),
       /* OpenRouter-normalized cache-write count from [prompt_tokens_details].
          Distinct from [[cache_creation_input_tokens]], which is the
          Anthropic-native field and is null on providers that cache
          implicitly. */
+      [@yojson.default None] [@sexp.default None]
       cache_write_tokens: option(int),
+      [@yojson.default None] [@sexp.default None]
       model_id: option(string),
     };
 
@@ -40,6 +46,7 @@ module Reply = {
       content: string,
       tool_calls: list(tool_call),
       usage: option(usage),
+      [@yojson.default None] [@sexp.default None]
       reasoning: option(string),
     };
   };
@@ -62,7 +69,9 @@ module Message = {
       tool_calls: list(Reply.Model.tool_call),
       /* Request a prompt-cache breakpoint on this message. Set where the
          Message-level role is known (the stable system-prompt/dev-notes
-         prefix), never on the volatile context snapshot. */
+         prefix), never on the volatile context snapshot. Defaulted so older
+         persisted chats still deserialize. */
+      [@yojson.default false] [@sexp.default false]
       cache_anchor: bool,
     };
   };
@@ -300,7 +309,8 @@ module Payload = {
       /* Per-conversation id sent as a top-level [session_id] body field. Pins
          OpenRouter sticky routing to one provider from the first request so the
          growing prompt cache (which does not transfer between Anthropic, Bedrock,
-         and Vertex) keeps hitting. */
+         and Vertex) keeps hitting. Defaulted so older payloads still deserialize. */
+      [@yojson.default None] [@sexp.default None]
       session_id: option(string),
     };
   };
@@ -1022,7 +1032,9 @@ module AvailableLLMs = {
       id: string,
       name: string,
       pricing,
+      [@yojson.default None]
       context_length: option(int),
+      [@yojson.default false] [@sexp.default false]
       supports_reasoning: bool,
     };
 

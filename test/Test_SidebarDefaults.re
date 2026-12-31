@@ -555,6 +555,7 @@ let customized =
   |> with_state(Exercises, state(Problems, true))
   |> with_state(Config, state(HelpfulAssistant, true));
 
+/* A saved settings record must load with every field unchanged. */
 let store_round_trip = () => {
   HazelDB.kv_clear();
   Exn.protect(
@@ -566,10 +567,11 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
-        check_all_modes(
-          "saved per-mode sidebars round-trip",
-          mode => state_in(mode, customized),
-          Settings.Store.load(),
+        check(
+          string,
+          "saved settings round-trip",
+          Settings.Store.serialize(customized),
+          Settings.Store.serialize(Settings.Store.load()),
         );
         /* Corrupt data falls back to the defaults rather than throwing */
         HazelDB.kv_save(settings_key, "((not valid sexp");
@@ -583,9 +585,108 @@ let store_round_trip = () => {
   );
 };
 
+/* The persisted SETTINGS sexp, with its sidebar's fields rewritten by `f` */
+let with_sidebar_fields =
+    (f: list(Sexplib.Sexp.t) => list(Sexplib.Sexp.t), settings) => {
+  open Sexplib.Sexp;
+  let rewrite = (field: t) =>
+    switch (field) {
+    | List([Atom("sidebar"), List(fields)]) =>
+      List([Atom("sidebar"), List(f(fields))])
+    | Atom(_)
+    | List(_) => field
+    };
+  switch (Settings.Store.sexp_of_t(settings)) {
+  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
+  | Atom(_) => fail("settings should serialize to a record")
+  };
+};
+
+let is_by_mode_field = (field: Sexplib.Sexp.t) =>
+  switch (field) {
+  | List([Atom("by_mode"), _]) => true
+  | Atom(_)
+  | List(_) => false
+  };
+
+/* An incompatible sidebar must reset the whole record without throwing. */
+let incompatible_settings = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
+        let data =
+          customized
+          |> with_sidebar_fields(fields =>
+               Sexplib.Sexp.[
+                 List([Atom("unknown"), Atom("true")]),
+                 ...fields,
+               ]
+             );
+        check(
+          bool,
+          "sidebar changed",
+          false,
+          String.equal(data, Settings.Store.serialize(customized)),
+        );
+        HazelDB.kv_save(settings_key, data);
+        check(
+          string,
+          "incompatible settings load the store default",
+          Settings.Store.serialize(Settings.Store.default()),
+          Settings.Store.serialize(Settings.Store.load()),
+        );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
+
+/* Missing modes get defaults, and a saved mode keeps its panel. */
+let partial_settings_load = () => {
+  HazelDB.kv_clear();
+  Exn.protect(
+    ~f=
+      () => {
+        /* A blob whose by_mode lacks some modes defaults just those */
+        HazelDB.kv_save(
+          settings_key,
+          customized
+          |> with_sidebar_fields(
+               List.map(~f=(field: Sexplib.Sexp.t) =>
+                 is_by_mode_field(field)
+                   ? Sexplib.Sexp.(
+                       List([
+                         Atom("by_mode"),
+                         List([
+                           List([
+                             Atom("scratch"),
+                             SidebarModel.Settings.sexp_of_panel_state(
+                               state(Probes, true),
+                             ),
+                           ]),
+                         ]),
+                       ])
+                     )
+                   : field
+               ),
+             ),
+        );
+        check_all_modes(
+          "partial by_mode defaults missing modes",
+          m =>
+            EditorMode.equal(m, Scratch)
+              ? state(Probes, true) : default_for(m),
+          Settings.Store.load(),
+        );
+      },
+    ~finally=() => HazelDB.kv_clear(),
+  );
+};
+
 let leaked_task_reference_normalized_on_load = () =>
   with_clean_tutorial_state(() => {
-    /* TaskReference is only valid in Tutorial. */
+    /* TaskReference persisted outside Tutorial (hand-edited, or written by
+       an older build) loads as a closed LanguageDocumentation */
     let leaked = {
       ...customized,
       sidebar: {
@@ -1097,6 +1198,16 @@ let tests = (
       "Settings.Store round-trips per-mode sidebars",
       `Quick,
       store_round_trip,
+    ),
+    test_case(
+      "incompatible settings load the store default",
+      `Quick,
+      incompatible_settings,
+    ),
+    test_case(
+      "added modes get their own defaults",
+      `Quick,
+      partial_settings_load,
     ),
     test_case(
       "TaskReference outside Tutorial is normalized on load",

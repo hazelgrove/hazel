@@ -13,17 +13,26 @@ module Model = {
     | Edit
     | Plan;
 
+  /* Persisted via yojson/sexp (see Settings). Later-added fields carry
+     [@default] so older persisted blobs still deserialize; the four
+     undefaulted fields are original. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
     api_key: option(string),
     active_llm: option(OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: OpenRouter.AvailableLLMs.Model.t,
+    [@yojson.default ""] [@sexp.default ""]
     model_filter: string,
+    [@yojson.default false] [@sexp.default false]
     only_free_models: bool,
+    [@yojson.default None] [@sexp.default None]
     reasoning_effort: option(OpenRouter.Payload.Model.effort_level),
+    [@yojson.default true] [@sexp.default true]
     show_thinking: bool,
+    [@yojson.default Edit] [@sexp.default Edit]
     session_mode,
+    [@yojson.default false] [@sexp.default false]
     collapse_top_bar: bool,
   };
 };
@@ -98,7 +107,9 @@ let context_meter_limit_for_active = (model: Model.t): option(int) =>
     context_length_for_active(model),
   );
 
-/* Prefer current catalog capabilities to the saved selection. */
+/** True iff active model supports the OpenRouter [reasoning] parameter.
+    Prefers the freshly-fetched catalog over [active_llm] (which may be a persisted
+    snapshot saved before [supports_reasoning] existed and would default to [false]). */
 let active_supports_reasoning = (model: Model.t): bool => {
   switch (model.active_llm) {
   | None => false

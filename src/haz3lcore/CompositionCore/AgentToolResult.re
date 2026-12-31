@@ -18,6 +18,7 @@ let skipped_due_to_prior_failure_message = "This tool was not executed because a
 type tool_result = {
   tool_call: OpenRouter.Reply.Model.tool_call,
   success: bool,
+  [@yojson.default false]
   skipped: bool,
   expanded: bool,
   diff: option(diff),
@@ -31,6 +32,7 @@ type tool_result = {
   /* When set, `content` IS the model-facing result payload (e.g. a
      read_docs guide) rather than a UI-side note; the api message carries
      it verbatim instead of the generic success acknowledgment. */
+  [@yojson.default false] [@sexp.default false]
   content_is_payload: bool,
 };
 

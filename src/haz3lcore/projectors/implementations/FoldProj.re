@@ -5,6 +5,7 @@ open Node;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  [@default "⋱"]
   text: string,
   expanded: bool,
   always_render: bool,

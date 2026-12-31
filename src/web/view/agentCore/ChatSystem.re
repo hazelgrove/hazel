@@ -18,6 +18,7 @@ module Model = {
   type ui = {
     active_screen,
     current_text_box_content: string,
+    [@yojson.default None]
     slash_menu: option(slash_menu_state),
   };
 

@@ -197,13 +197,19 @@ module Settings = {
 
   /* Each mode remembers its own sidebar, so switching modes shows the target
      mode's sidebar and leaves the one being left as it was. On first visit
-     only Tutorial opens a sidebar (its task reference). */
+     only Tutorial opens a sidebar (its task reference). Per-field defaults
+     let a blob written before a mode existed still load. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type by_mode = {
+    [@sexp.default tutorial_default] [@yojson.default tutorial_default]
     tutorial: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
     scratch: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
     documentation: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
     exercises: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
     config: panel_state,
   };
 
@@ -251,7 +257,10 @@ module Settings = {
     };
   };
 
-  /* Apply the same TaskReference restriction to loaded and edited state. */
+  /* Shadows the derived by_mode_of_sexp, which t_of_sexp below then uses, so
+     loading also goes through `set`: a persisted TaskReference outside
+     Tutorial (hand-edited, or from an older build) is normalized before
+     anything can render or re-save it. */
   let by_mode_of_sexp = (sexp: Sexplib.Sexp.t): by_mode => {
     let loaded = by_mode_of_sexp(sexp);
     List.fold(EditorMode.all, ~init=loaded, ~f=(acc, mode) =>
@@ -261,6 +270,7 @@ module Settings = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    [@sexp.default init_by_mode] [@yojson.default init_by_mode]
     by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
@@ -269,12 +279,21 @@ module Settings = {
        the instrumented sections only collect while expanded. Persists across
        cursor moves, so expanding e.g. "ctx" keeps it open regardless of the term
        under the cursor. */
+    [@sexp.default []] [@yojson.default []]
     debug_expanded: list(string),
     /* Encodings (WorkerServer.encoding) enabled in the Worker Messaging panel;
        only these are benchmarked. Defaults to just the active encoding
-       (Marshal). */
+       (Marshal) — Direct and Sexp start off — and is defaulted on load so
+       existing persisted settings (which lack this field) still load. */
+    [@sexp.default [WorkerServer.Marshal]] [@yojson.default
+                                              [WorkerServer.Marshal]
+                                            ]
     worker_encodings: list(WorkerServer.encoding),
-    /* Settings panel sections folded shut, by name. */
+    /* Settings panel sections folded shut, by name; defaulted on load so
+       settings saved before the panel existed still load */
+    [@sexp.default ["Stepper", "Developer"]] [@yojson.default
+                                                ["Stepper", "Developer"]
+                                              ]
     settings_folded: list(string),
   };
 
