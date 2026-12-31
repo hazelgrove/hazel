@@ -124,11 +124,12 @@ let introduced_labels_parts =
     ]
   };
 
-let cls_view = (ci: Info.t): Node.t => {
+let cls_view =
+    (~projector: option(Haz3lcore.Base.projector), ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
-    switch (Info.projector_kind_of(ci)) {
-    | Some(kind) => "Projector (" ++ ProjectorKind.show(kind) ++ ")"
+    switch (projector) {
+    | Some({ kind, _ }) => ProjectorKind.label(kind)
     | None =>
       switch (cls) {
       | Typ(EmptyHole)
@@ -157,7 +158,7 @@ let ctx_toggle = (~globals: Globals.t): Node.t =>
     //[text("Γ")],
   );
 
-let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
+let term_view = (~globals: Globals.t, ~force_error=false, ~projector, ci) => {
   /* Drv(_) sorts have verbose type-level names like "DrvJdmt"/"DrvProp"
      via Sort.to_string (needed for pretty-printing `DrvQuoteTy`). For the
      inspector header we prefer the terse form ("Jdmt", "Prop", ...),
@@ -188,7 +189,7 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
       ctx_toggle(~globals),
       div_c("term-tag", [text(sort_text)]),
       div_c("divider", [text("/")]),
-      cls_view(ci),
+      cls_view(~projector, ci),
     ],
   );
 };
@@ -1941,9 +1942,9 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
 };
 
 let view_of_info =
-    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
+    (~globals, ~entry_value: option(Info.t), ~projector, ci): list(Node.t) => {
   let wrapper = status_view =>
-    [term_view(~globals, ci), status_view]
+    [term_view(~globals, ~projector, ci), status_view]
     @ (
       switch (Info.warnings_of(ci)) {
       | [_, ..._] as warnings
@@ -1984,7 +1985,8 @@ let view_of_info =
 };
 
 let inspector_view =
-    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
+    (~globals: Globals.t, ~entry_value: option(Info.t), ~projector, ci)
+    : Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
@@ -1995,30 +1997,35 @@ let inspector_view =
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ~entry_value, ci),
+    view_of_info(~globals, ~entry_value, ~projector, ci),
   );
 
 let projector_error_inspector =
     (
       ~globals: Globals.t,
+      ~projector,
       ci: Language.Info.t,
       err: Haz3lcore.ProjectorBase.error,
     ) =>
   div(
     ~attrs=[Attr.id("cursor-inspector"), clss([errc])],
     [
-      term_view(~globals, ~force_error=true, ci),
+      term_view(~globals, ~force_error=true, ~projector, ci),
       div_err([text(err.message)]),
     ],
   );
 
-let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
+/* The projector label and error belong to the indicated piece. They
+   disappear when the inspector describes an adjacent implied hole. */
+let inspection =
+    (~quiver, cursor: Cursor.cursor('action))
+    : (option(Info.t), option(Haz3lcore.Base.projector)) =>
   switch (
     quiver && !cursor.editor_read_only
       ? Lazy.force(cursor.implied_hole) : None
   ) {
-  | Some(_) as info => info
-  | None => cursor.inspected
+  | Some(_) as hole => (hole, None)
+  | None => (cursor.inspected, Cursor.indicated_projector(cursor))
   };
 
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
@@ -2030,27 +2037,33 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
         [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
-  /* Look up projector error for the indicated piece */
+  let (info, projector) =
+    inspection(~quiver=globals.settings.quiver, cursor);
   let projector_err =
-    switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
+    switch (projector, cursor.editor) {
+    | (Some({ id, _ }), Some(editor)) =>
       Id.Map.find(editor.syntax.projector_errors, id)
-      |> Option.map(~f=err => (kind, err))
-    | _ => None
+    | (None, _)
+    | (_, None) => None
     };
-  switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
+  switch (info) {
   | _ when !globals.settings.core.statics => div_empty
   | None => err_view("Whitespace or Comment")
   | Some(ci) =>
     /* Show projector error instead of normal status,
      * unless there's a statics error (which takes priority) */
     switch (projector_err) {
-    | Some((_, err)) when !Info.is_error(ci) =>
-      bar_view([projector_error_inspector(~globals, ci, err)])
+    | Some(err) when !Info.is_error(ci) =>
+      bar_view([projector_error_inspector(~globals, ~projector, ci, err)])
     | Some(_)
     | None =>
       bar_view([
-        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
+        inspector_view(
+          ~globals,
+          ~entry_value=cursor.entry_value,
+          ~projector,
+          ci,
+        ),
       ])
     }
   };
