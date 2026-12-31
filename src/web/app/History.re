@@ -125,17 +125,19 @@ module Update = {
         );
       if (!current.historic) {
         /* A rejected file left the page and its history alone. */
-        return_quiet(model);
+        return_quiet(
+          model,
+        );
       } else {
-      print_endline("Import All cannot be undone: undo history cleared");
-      {
-        ...current,
-        model: {
-          current: current.model,
-          undo_stack: [],
-          redo_stack: [],
-        },
-      };
+        print_endline("Import All cannot be undone: undo history cleared");
+        {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack: [],
+            redo_stack: [],
+          },
+        };
       };
     | action =>
       let current =

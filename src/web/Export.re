@@ -60,26 +60,41 @@ let prepare_import =
     (~import_log, data, ~exercise_specs, ~tutorial_lessons): Store.prepared => {
   open Result.Syntax;
   let* all = Store.decode("the export file", parse_all, data);
-  let* settings = Store.sexp("settings", Settings.Store.t_of_sexp, all.settings);
-  let* explain = Store.sexp("Explain This", ExplainThisModel.Store.t_of_sexp, all.explainThisModel);
+  let* settings =
+    Store.sexp("settings", Settings.Store.t_of_sexp, all.settings);
+  let* explain =
+    Store.sexp(
+      "Explain This",
+      ExplainThisModel.Store.t_of_sexp,
+      all.explainThisModel,
+    );
   let* scratch = ScratchMode.Persist.prepare_import("scratch", all.scratch);
   let* doc = ScratchMode.Persist.prepare_import("doc", all.documentation);
   let* config =
     if (String.is_empty(all.configuration)) {
       Ok(None);
     } else {
-      Store.sexp("configuration", ConfigurationMode.StoreConfig.t_of_sexp, all.configuration)
+      Store.sexp(
+        "configuration",
+        ConfigurationMode.StoreConfig.t_of_sexp,
+        all.configuration,
+      )
       |> Result.map(~f=Option.some);
     };
-  let* exercises = ExercisesMode.Store.prepare_import(all.exercise, ~exercise_specs);
-  let+ lessons = TutorialsMode.Store.prepare_import(all.tutorial, ~tutorial_lessons);
+  let* exercises =
+    ExercisesMode.Store.prepare_import(all.exercise, ~exercise_specs);
+  let+ lessons =
+    TutorialsMode.Store.prepare_import(all.tutorial, ~tutorial_lessons);
   () => {
     Settings.Store.save(settings);
     ExplainThisModel.Store.save(explain);
     scratch();
     doc();
     switch (config) {
-    | None => Store.report("The file has no configuration. Kept the existing configuration.")
+    | None =>
+      Store.report(
+        "The file has no configuration. Kept the existing configuration.",
+      )
     | Some(value) => ConfigurationMode.StoreConfig.save(value)
     };
     exercises();

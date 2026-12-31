@@ -379,27 +379,30 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
-      switch (Export.prepare_import(
-        ~import_log,
-        data,
-        ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_lessons=TutorialSettings.lessons,
-      ) |> accept_import) {
+      switch (
+        Export.prepare_import(
+          ~import_log,
+          data,
+          ~exercise_specs=ExerciseSettings.exercises,
+          ~tutorial_lessons=TutorialSettings.lessons,
+        )
+        |> accept_import
+      ) {
       | None => model |> return_quiet
       | Some(write) =>
         /* A file need not replace everything that is open. */
         Store.save(model);
         write();
-      /* the imported color scheme: the theme is applied at startup, not
-         by whichever mode is open */
-      ConfigurationMode.apply_theme_at_startup();
-      /* Not the live culling range: the imported program may be shorter,
-         and the range would hide its probes until the scroll position
-         caught up. */
-      Store.load()
-      |> Model.keep_environment(~live_rows=false, ~from=model)
-      |> return;
-      };
+        /* the imported color scheme: the theme is applied at startup, not
+           by whichever mode is open */
+        ConfigurationMode.apply_theme_at_startup();
+        /* Not the live culling range: the imported program may be shorter,
+           and the range would hide its probes until the scroll position
+           caught up. */
+        Store.load()
+        |> Model.keep_environment(~live_rows=false, ~from=model)
+        |> return;
+      }
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {

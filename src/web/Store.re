@@ -54,11 +54,13 @@ let sexp = (key, of_sexp, data) =>
   decode(key, text => of_sexp(Sexplib.Sexp.of_string(text)), data);
 
 let report = message => {
-  open Js_of_ocaml;
-  /* The node test page has no dialogs. */
-  if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
-    Dom_html.window##alert(Js.string(message));
-  };
+  Js_of_ocaml.
+    /* The node test page has no dialogs. */
+    (
+      if (Js.Optdef.test(Js.Unsafe.get(Dom_html.window, "alert"))) {
+        Dom_html.window##alert(Js.string(message));
+      }
+    );
 };
 
 /* Autosave (also the unload journal) must be free to save edits to a
@@ -74,7 +76,12 @@ let preserve = (key, data, reason) => {
       }
     | None =>
       HazelDB.kv_save(backup, data);
-      report(reason ++ " The original text is in this browser’s IndexedDB under " ++ backup ++ ".");
+      report(
+        reason
+        ++ " The original text is in this browser’s IndexedDB under "
+        ++ backup
+        ++ ".",
+      );
     };
   };
   keep(1);
@@ -102,7 +109,12 @@ let selected = (key, index, items) =>
   switch (List.nth(items, index)) {
   | Some(item) => Some((index, item))
   | None =>
-    report(key ++ " has no slide at position " ++ Int.to_string(index) ++ ". Opening the first slide.");
+    report(
+      key
+      ++ " has no slide at position "
+      ++ Int.to_string(index)
+      ++ ". Opening the first slide.",
+    );
     None;
   };
 
@@ -132,25 +144,26 @@ let known_id = (specs, id_of, id) =>
 
 let prepare_exercises =
     (~name, ~specs, ~id_of, ~save_current, ~save, current, rows) => {
-  let (missing, restored) =
-    List.partition_map(rows, ~f=((id, value)) =>
-      switch (lookup(specs, id_of, id)) {
-      | None => Either.First(id)
-      | Some(_) => Either.Second((id, value))
-      }
-    );
+  let available = id => Option.is_some(lookup(specs, id_of, id));
+  let (restored, skipped) =
+    List.partition_tf(rows, ~f=((id, _)) => available(id));
+  let missing = List.map(skipped, ~f=fst);
+  let selected = available(current);
   () => {
     List.iter(restored, ~f=((id, value)) => save(id, value));
-    let missing =
-      switch (lookup(specs, id_of, current)) {
-      | Some(_) =>
-        save_current(current);
-        missing;
-      | None => [current, ...missing]
-      };
+    if (selected) {
+      save_current(current);
+    };
+    let missing = selected ? missing : [current, ...missing];
     List.stable_dedup(missing, ~compare=Haz3lcore.Id.compare)
     |> List.iter(~f=id =>
-         report("Skipped unavailable " ++ name ++ " " ++ Haz3lcore.Id.to_string(id) ++ ".")
+         report(
+           "Skipped unavailable "
+           ++ name
+           ++ " "
+           ++ Haz3lcore.Id.to_string(id)
+           ++ ".",
+         )
        );
   };
 };
@@ -205,6 +218,6 @@ module F =
 
   let import = data =>
     sexp(key_string, t_of_sexp, data)
-    |> Result.map(~f=value => () => save(value))
+    |> Result.map(~f=(value, ()) => save(value))
     |> commit;
 };

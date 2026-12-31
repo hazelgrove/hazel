@@ -35,8 +35,6 @@ module Entry = {
       sprintf("%.0f", ts),
       (ts, action) |> sexp_of_t |> Sexplib.Sexp.to_string,
     );
-
-
 };
 
 let get_and = (f: string => unit): unit =>

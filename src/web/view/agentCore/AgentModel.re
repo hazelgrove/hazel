@@ -154,6 +154,9 @@ module Persistent = {
           api_message: Some(OpenRouter.Message.Utils.mk_system_msg(cur_msg)),
         }
         : msg;
+    let system_prompt =
+      String.equal(p.prompting.system_prompt, prompt_sentinel)
+        ? cur : p.prompting.system_prompt;
     let chats = map_prompt_messages(swap_in, p.chat_system);
     let chat_system =
       if (Id.Map.mem(chats.chat_map, chats.current)) {
@@ -164,7 +167,9 @@ module Persistent = {
         | Some((id, _)) => ChatSystem.Utils.switch_chat(id, chats)
         | None =>
           ChatSystem.Utils.new_chat(
-            ~system_prompt=cur, ~dev_notes=p.prompting.dev_notes, chats,
+            ~system_prompt,
+            ~dev_notes=p.prompting.dev_notes,
+            chats,
           )
         };
       };
@@ -173,9 +178,7 @@ module Persistent = {
       chat_system,
       prompting: {
         ...p.prompting,
-        system_prompt:
-          String.equal(p.prompting.system_prompt, prompt_sentinel)
-            ? cur : p.prompting.system_prompt,
+        system_prompt,
         /* Always use the in-code tool registry so new tools (probes, statics, …)
            appear after upgrades; disabled_tool_names still applies per name. */
         tools: CompositionUtils.Public.tools,

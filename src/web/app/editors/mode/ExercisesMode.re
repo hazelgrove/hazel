@@ -181,7 +181,11 @@ module StoreExerciseKey =
       List.hd_exn(ExerciseSettings.exercises) |> Model.id_of_spec;
     let key = Store.CurrentExercise;
     let t_of_sexp = data =>
-      Store.known_id(ExerciseSettings.exercises, Model.id_of_spec, t_of_sexp(data));
+      Store.known_id(
+        ExerciseSettings.exercises,
+        Model.id_of_spec,
+        t_of_sexp(data),
+      );
   });
 
 module Store = {
@@ -302,7 +306,8 @@ module Store = {
   };
 
   let prepare_import = (data, ~exercise_specs) =>
-    Store.sexp("exercise",
+    Store.sexp(
+      "exercise",
       sexp => {
         let data = exercise_export_of_sexp(sexp);
         Store.prepare_exercises(
@@ -314,7 +319,9 @@ module Store = {
           data.cur_exercise,
           data.exercise_data,
         );
-      }, data);
+      },
+      data,
+    );
 
   let import = (data, ~exercise_specs, ~settings as _, ~instructor_mode as _) =>
     prepare_import(data, ~exercise_specs) |> Store.commit;

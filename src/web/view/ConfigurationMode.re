@@ -124,41 +124,54 @@ module Model = {
     ),
   );
 
-    /* Every slide untouched, i.e. None, the same shape `persist`
-       gives an unedited config. Storing the built-in source as Some(..)
-       here would read as an edit wherever this is saved (`reset`, or Export
-       All of a never-visited Configuration followed by Import All), pinning
-       that copy of the default so later changes to it never arrive. */
+  /* Every slide untouched, i.e. None, the same shape `persist`
+     gives an unedited config. Storing the built-in source as Some(..)
+     here would read as an edit wherever this is saved (`reset`, or Export
+     All of a never-visited Configuration followed by Import All), pinning
+     that copy of the default so later changes to it never arrive. */
   let default = () => (
-      0,
-      List.map(
-        ~f=c => (persistence_key(c), None),
-        all_of_config_type,
-      ),
-    );
+    0,
+    List.map(~f=c => (persistence_key(c), None), all_of_config_type),
+  );
 
-  let checked = ((current, slides) as saved: persistent) =>
-    switch (Store.selected(Store.key_to_string(Configuration), current, slides)) {
+  let selection = ((current, slides): persistent) =>
+    Store.selected(Store.key_to_string(Configuration), current, slides);
+
+  let checked = ((_, slides) as saved: persistent) =>
+    switch (selection(saved)) {
     | Some(_) => saved
     | None => List.is_empty(slides) ? default() : (0, slides)
     };
 
-  let unpersist = (~settings, persistent): t => {
-    let (current, slides) = checked(persistent);
-    let current = type_of_persistence_key(fst(List.nth_exn(slides, current)));
+  let unpersist = (~settings, (_, slides) as saved: persistent): t => {
+    let current =
+      selection(saved)
+      |> Option.bind(~f=((_, (name, _))) => type_of_persistence_key(name));
     let configs =
-      List.map(all_of_config_type, ~f=kind => {
-        let editor =
-          List.Assoc.find(slides, persistence_key(kind), ~equal=String.equal)
-          |> Option.join
-          |> Option.value_or_thunk(~default=() =>
-               default_source(kind)
-               |> CellEditor.Model.from_persistent_zipper(~root=Exp)
-             );
-        (kind, CellEditor.Model.unpersist(~settings, editor));
-      });
-    let first = {current: 0, configs};
-    Option.value_map(current, ~default=first, ~f=kind => switch_config(kind, first));
+      List.map(
+        all_of_config_type,
+        ~f=kind => {
+          let editor =
+            List.Assoc.find(
+              slides,
+              persistence_key(kind),
+              ~equal=String.equal,
+            )
+            |> Option.join
+            |> Option.value_or_thunk(~default=() =>
+                 default_source(kind)
+                 |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+               );
+          (kind, CellEditor.Model.unpersist(~settings, editor));
+        },
+      );
+    let first = {
+      current: 0,
+      configs,
+    };
+    Option.value_map(current, ~default=first, ~f=kind =>
+      switch_config(kind, first)
+    );
   };
 };
 

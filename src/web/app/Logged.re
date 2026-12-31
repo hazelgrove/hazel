@@ -62,52 +62,55 @@ module Update = {
         switch (Store.decode("the action log", parse, data) |> Store.accept) {
         | None => model |> return_quiet
         | Some(actions) =>
-        let previous = model.current.current;
-        let current = History.Model.reset();
-        let page =
-          Page.Model.keep_environment(~from=previous, current.current);
-        // Retain log panel after import
-        let settings = previous.globals.settings;
-        let log_control =
-          SidebarModel.Settings.current(
-            ~mode=Editors.Model.mode_of(previous.editors),
-            settings.sidebar,
-          );
-        /* Sidebars are per mode and the reset may change mode, so an open
-           Log Control (and its replay controls) has to move with it. */
-        let sidebar =
-          log_control.show
-          && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
-            ? SidebarModel.Settings.set_current(
-                ~mode=Editors.Model.mode_of(page.editors),
-                log_control,
-                settings.sidebar,
-              )
-            : settings.sidebar;
-        let current = {
-          ...current,
-          current: {
-            ...page,
-            globals: {
-              ...page.globals,
-              settings: {
-                ...page.globals.settings,
-                show_log_panel: true,
-                sidebar,
+          let previous = model.current.current;
+          let current = History.Model.reset();
+          let page =
+            Page.Model.keep_environment(~from=previous, current.current);
+          // Retain log panel after import
+          let settings = previous.globals.settings;
+          let log_control =
+            SidebarModel.Settings.current(
+              ~mode=Editors.Model.mode_of(previous.editors),
+              settings.sidebar,
+            );
+          /* Sidebars are per mode and the reset may change mode, so an open
+             Log Control (and its replay controls) has to move with it. */
+          let sidebar =
+            log_control.show
+            && SidebarModel.Settings.equal_panel(
+                 log_control.panel,
+                 LogControl,
+               )
+              ? SidebarModel.Settings.set_current(
+                  ~mode=Editors.Model.mode_of(page.editors),
+                  log_control,
+                  settings.sidebar,
+                )
+              : settings.sidebar;
+          let current = {
+            ...current,
+            current: {
+              ...page,
+              globals: {
+                ...page.globals,
+                settings: {
+                  ...page.globals.settings,
+                  show_log_panel: true,
+                  sidebar,
+                },
               },
             },
-          },
-        };
-        {
-          ...model,
-          current,
-          future_log: actions,
-          replay_messages: [
-            "Imported log entries: " ++ string_of_int(List.length(actions)),
-            ...model.replay_messages,
-          ],
-        }
-        |> Updated.return_quiet;
+          };
+          {
+            ...model,
+            current,
+            future_log: actions,
+            replay_messages: [
+              "Imported log entries: " ++ string_of_int(List.length(actions)),
+              ...model.replay_messages,
+            ],
+          }
+          |> Updated.return_quiet;
         };
       | NextLog =>
         switch (model.future_log) {

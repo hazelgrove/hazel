@@ -170,7 +170,10 @@ module Store = {
       List.map(
         ~f=
           (lesson: TutorialText.lesson) =>
-            (lesson.id, load_exercise(~title=lesson.title, lesson.id, ~default=() => [])),
+            (
+              lesson.id,
+              load_exercise(~title=lesson.title, lesson.id, ~default=() => []),
+            ),
         TutorialSettings.lessons,
       );
     {
@@ -205,7 +208,8 @@ module Store = {
     |> Sexplib.Sexp.to_string;
 
   let prepare_import = (data, ~tutorial_lessons) =>
-    Store.sexp("tutorial",
+    Store.sexp(
+      "tutorial",
       sexp => {
         let data = exercise_export_of_sexp(sexp);
         Store.prepare_exercises(
@@ -217,9 +221,12 @@ module Store = {
           data.cur_exercise,
           data.exercise_data,
         );
-      }, data);
+      },
+      data,
+    );
 
-  let import = (data, ~tutorial_lessons, ~settings as _, ~instructor_mode as _) =>
+  let import =
+      (data, ~tutorial_lessons, ~settings as _, ~instructor_mode as _) =>
     prepare_import(data, ~tutorial_lessons) |> Store.commit;
 
   let reset = (~settings, ~instructor_mode) => {

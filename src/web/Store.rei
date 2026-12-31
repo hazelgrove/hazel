@@ -1,4 +1,3 @@
-let legacy_get: string => option(string);
 type key =
   | Settings
   | ExplainThis
@@ -14,21 +13,27 @@ let key_to_string: key => string;
 let decode: (string, string => 'a, string) => Result.t('a, string);
 let sexp: (string, Sexplib.Sexp.t => 'a, string) => Result.t('a, string);
 let report: string => unit;
-let read: (~legacy: bool=?, ~label: string=?, string, Sexplib.Sexp.t => 'a) => option('a);
+let read:
+  (~legacy: bool=?, ~label: string=?, string, Sexplib.Sexp.t => 'a) =>
+  option('a);
 let selected: (string, int, list('a)) => option((int, 'a));
 type prepared = Result.t(unit => unit, string);
 let accept: Result.t('a, string) => option('a);
 let commit: prepared => unit;
-let known_id: (list('a), 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => Haz3lcore.Id.t;
-let prepare_exercises: (
-  ~name: string,
-  ~specs: list('a),
-  ~id_of: 'a => Haz3lcore.Id.t,
-  ~save_current: Haz3lcore.Id.t => unit,
-  ~save: (Haz3lcore.Id.t, 'b) => unit,
-  Haz3lcore.Id.t,
-  list((Haz3lcore.Id.t, 'b))
-) => unit => unit;
+let known_id:
+  (list('a), 'a => Haz3lcore.Id.t, Haz3lcore.Id.t) => Haz3lcore.Id.t;
+let prepare_exercises:
+  (
+    ~name: string,
+    ~specs: list('a),
+    ~id_of: 'a => Haz3lcore.Id.t,
+    ~save_current: Haz3lcore.Id.t => unit,
+    ~save: (Haz3lcore.Id.t, 'b) => unit,
+    Haz3lcore.Id.t,
+    list((Haz3lcore.Id.t, 'b)),
+    unit
+  ) =>
+  unit;
 /* The items of the second page (current index, all items) that are off screen
    and may not be stored, given that all those off screen in `~from` are. */
 let off_screen_unsaved:
