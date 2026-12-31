@@ -604,8 +604,7 @@ module Drawn = {
   /* The editor resolves competing manual probes before a pass. Exercise
      the layout and view also on the input to that resolution: several
      probes ending on the very same tile, each with its run's samples. */
-  let together = (z, ce: C.Model.t): C.Model.t => {
-    let (info_map, probes, _) = Test_TailProbe.with_samples(z);
+  let together = (z, info_map, probes, ce: C.Model.t): C.Model.t => {
     let ed = ce.editor.editor;
     let syntax =
       CachedSyntax.calculate(
@@ -649,15 +648,26 @@ module Drawn = {
   let shared = ((n, k)) => {
     let src =
       "theorem a = 1 == 1 in\nlet x = " ++ Int.to_string(n) ++ " in\nx + 1";
-    let z = Test_TailProbe.zipper(src);
+    let z = AtOnce.zipper(src);
     let s = CachedSyntax.init(z);
     let a = Piece.id(List.hd_exn(s.segment));
     let plus = Option.value_exn(AutoProbePerform.tail_id(s));
     let last =
       snd(Option.value_exn(TermData.extreme_ids(plus, s.term_data)));
+    /* All three openings see the same program with every probe present.
+       Keep its samples and calculate each opening's own layout below. */
     let all = Fuzz.probes(z, [a, plus, last]);
+    let (statics, (_, state)) = Test_TailProbe.run(all);
+    let mount =
+      together(
+        all,
+        statics.info_map,
+        Language.EvaluatorState.get_probes(state),
+      );
+    /* Each opening mounts and inspects a whole cell. Try one here in a
+       quick run and every opening for every program in the full run. */
     List.iter(
-      [a, plus, last],
+      QuickAndSlow.share(~quick=1, ~key=src, [a, plus, last]),
       ~f=id => {
         let ce = start(Fuzz.probes(z, [id]));
         if (Id.equal(id, a)) {
@@ -681,7 +691,7 @@ module Drawn = {
           opened
           |> update(report(opened, step))
           |> update(DrawerRows(proof.owner, 4));
-        inspect(~step, ~proof=4, together(all, both));
+        inspect(~step, ~proof=4, mount(both));
       },
     );
     true;
