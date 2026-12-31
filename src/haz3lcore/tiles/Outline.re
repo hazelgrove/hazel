@@ -99,6 +99,8 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     |> List.take_while(~f=(e: Exp.t) =>
          switch (e.term) {
          | Projector({ kind, _ }, _) => ProjectorCore.Kind.equal(kind, Fold)
+         /* The value path already selects the implementation. Only projector
+            storage hides its contents from an ordinary caret. */
          | _ => true
          }
        )
