@@ -2911,7 +2911,9 @@ and complete_deep =
                     ~f=
                       fun
                       | Tile(t) => open_bracket(t)
-                      | _ => false,
+                      | Grout(_)
+                      | Secondary(_)
+                      | Projector(_) => false,
                   )) {
            {
              completed_seg: child,
