@@ -32,7 +32,7 @@ let of_contextual_action =
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
         "alias": Js.readonly_prop(Js.optdef(string)),
-        "hotkey": Js.readonly_prop(Js.optdef(string)),
+        "hotkey": Js.readonly_prop(Js.optdef(Js.t(Js.js_string))),
         "title": Js.readonly_prop(string),
         "section": Js.readonly_prop(Js.optdef(string)),
       } => {
@@ -45,7 +45,7 @@ let of_contextual_action =
        Js.Optdef.option(
          Poly.equal(action.id, ShortcutAction.Redo) ? redo_alias : None,
        );
-     val hotkey = Js.Optdef.option(action.hotkey);
+     val hotkey = Js.Optdef.option(Option.map(action.hotkey, ~f=Js.string));
      val section = Js.Optdef.option(action.section);
      val accepts = accepts(action.id);
      val handler =
@@ -83,7 +83,7 @@ let direct_chord = (evt: Js.t(Dom_html.keyboardEvent)) => {
   let key = Key.mk(KeyDown, evt);
   let name =
     switch (key.sys, key.alt, key.key) {
-    | (Mac, Down, _) => Key.name_of_code(key.code)
+    | (Mac, Down, D(k)) => Key.option_name(~code=key.code, k)
     | (_, _, D(("+" | "*") as name)) => Some(name)
     | (_, _, D(_) | U(_)) => None
     };

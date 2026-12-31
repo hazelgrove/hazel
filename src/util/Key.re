@@ -81,6 +81,14 @@ let name_of_code = (code: string): option(string) =>
     };
   };
 
+/* Some layouts report printable keys outside the physical table. Match
+   what we can record, leaving named keys to their native shortcuts. */
+let option_name = (~code, key) =>
+  switch (name_of_code(code)) {
+  | Some(name) => Some(name)
+  | None => Unicode.length(key) == 1 ? Some(String.lowercase(key)) : None
+  };
+
 /* Whether Ctrl and Alt are only how Windows reports AltGr. Like Shift, AltGr
  * chooses which character a key gives, and that is already in `key`. */
 let is_alt_gr = evt =>

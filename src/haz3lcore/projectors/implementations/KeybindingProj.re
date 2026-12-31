@@ -225,7 +225,7 @@ module M: Projector = {
     | k =>
       switch (key.sys, key.alt) {
       | (Mac, Down) =>
-        switch (Key.name_of_code(key.code)) {
+        switch (Key.option_name(~code=key.code, k)) {
         | Some(name) => Some(name)
         | None => String.equal(k, "Dead") ? None : Some(String.lowercase(k))
         }

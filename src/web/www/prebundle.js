@@ -109,8 +109,9 @@ NinjaKeys.prototype.update = function (changedProperties) {
             handledShortcuts.add(event);
           }
           for (const action of this._flatData) {
-            const matches = hotkey === '*' ? action.hotkey?.toLowerCase() === chord
-              : action.hotkey === chord || action.alias === chord;
+            const matches = action.hotkey === chord || (hotkey === '*'
+              ? action.hotkey?.toLowerCase() === chord
+              : action.alias === chord);
             if (!matches || !action.accepts(event)) continue;
             handledShortcuts.add(event);
             event.preventDefault();

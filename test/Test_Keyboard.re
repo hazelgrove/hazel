@@ -928,7 +928,7 @@ let browser = () => {
     return function(data, key, ctrlKey, metaKey, altKey, shiftKey, field, code) {
       palette.data = data;
       palette.update(new Map([["data", null]]));
-      const special = {"*":56, "+":187, Shift:16, "Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
+      const special = {"±":226, "*":56, "+":187, Shift:16, "Ω":90, "ƒ":70, Enter:13, ArrowLeft:37, ArrowRight:39, Tab:9, F7:118, F12:123};
       const keyCode = special[key] || key.toUpperCase().charCodeAt(0);
       const area = field === "chat-message-input" || field === "text-projector-input";
       const target = {tagName:field ? (area ? "TEXTAREA" : "INPUT") : "DIV",
@@ -1080,6 +1080,7 @@ let recorded_option_runs = () =>
       };
       try_key("KeyF", {js|ƒ|js});
       try_key("KeyY", {js|Ω|js});
+      try_key("IntlBackslash", {js|±|js});
     },
   );
 

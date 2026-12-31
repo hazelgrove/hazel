@@ -48,13 +48,14 @@ let is_configured_option_shortcut =
     };
   /* Match the same physical key the recorder chose. The character may
      belong to a different key on this layout. */
-  let name =
-    Option.value(Key.name_of_code(code), ~default=String.lowercase(key));
-  let chord = ShortcutAction.S.string_of_chord(mods, name);
-  List.exists(ShortcutAction.all, ~f=action =>
-    ShortcutAction.hotkey(~overrides, action)
-    |> Option.exists(~f=String.Caseless.equal(chord))
-  );
+  Key.option_name(~code, key)
+  |> Option.exists(~f=name => {
+       let chord = ShortcutAction.S.string_of_chord(mods, name);
+       List.exists(ShortcutAction.all, ~f=action =>
+         ShortcutAction.hotkey(~overrides, action)
+         |> Option.exists(~f=String.Caseless.equal(chord))
+       );
+     });
 };
 
 /* Keys fixed in the code editor. One handled here never reaches the command
