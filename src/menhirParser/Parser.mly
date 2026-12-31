@@ -570,8 +570,6 @@ expLabel:
 
 tupTypeEntry:
     | t = typ {t}
-    | l = pathLiteral { l }
-    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(typ_label(l), t) }
 
 %inline tupleType:
@@ -581,10 +579,13 @@ tupTypeEntry:
 (* What a type function is applied to between the parentheses, as
    MakeTerm.typ_args reads it: one type (a bare `_` defers it), a labeled
    argument, which is a tuple of one label, or several of these. *)
-%inline typArgs:
+%inline arguments(entry):
     | t = typ { t }
     | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
-    | hd = tupTypeEntry; COMMA; ts = separated_nonempty_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
+    | hd = entry; COMMA; ts = separated_nonempty_list(COMMA, entry) { TypTuple(hd :: ts) }
+
+%inline typArgs:
+    | a = arguments(tupTypeEntry) { a }
 
 (* A labeled one-field tuple type, `(l=t)` or `(_=t)`. Every position that
    reads a parenthesized type reads this too; a constructor's argument takes
@@ -666,12 +667,31 @@ typ_proj:
 
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)
+pathEntry:
+    | t = tupTypeEntry { t }
+    | t = literalEntry { t }
+
+literalEntry:
+    | l = pathLiteral { l }
+    | l = label; SINGLE_EQUAL; t = pathLiteral { TupLabelType(typ_label(l), t) }
+
 %inline pathOrType:
-    | a = typArgs { a }
+    | a = arguments(pathEntry) { a }
     | l = pathLiteral { l }
     | l = label; SINGLE_EQUAL; t = pathLiteral { TupleType([TupLabelType(typ_label(l), t)]) }
 
+(* Ordinary parenthesized tuples are already types. Only a tuple containing
+   a literal needs a separate reading in a path, as in F((A, 1), B). *)
+literalTuple:
+    | t = tupTypeEntry; COMMA; ts = throughLiteral { t :: ts }
+    | t = literalEntry; COMMA; ts = separated_nonempty_list(COMMA, pathEntry) { t :: ts }
+
+throughLiteral:
+    | t = literalEntry { [t] }
+    | ts = literalTuple { ts }
+
 pathLiteral:
+    | OPEN_PAREN; ts = literalTuple; CLOSE_PAREN { ParenTyp(TupleType ts) }
     | OPEN_PAREN; l = pathLiteral; CLOSE_PAREN { ParenTyp(l) }
     | i = INT { PathLiteral (Int i) }
     | f = FLOAT { PathLiteral (Float f) }

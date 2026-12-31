@@ -1718,6 +1718,8 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "x : A(_=1)",
             "x : A(a=1, b=2)",
             "x : A(1, 2)",
+            "x : G((A, 1), h).T",
+            "x : G((1, A), h).T",
             "x : A(a=B.x)",
             "x : A(a=1, b=2).T",
             "x : Int(1)",
@@ -1730,6 +1732,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "let x : Int(1) = 1 in 2",
             "let x : F(A).T = 1 in 2",
             "fun y : F@<B>(A).T -> y",
+          ],
+        ),
+        gives_up_on_each_test(
+          "literal entries outside a path call",
+          [
+            "let x : (1, Int) = ? in x",
+            "let x : [a=1, Int] = ? in x",
+            "f@<Int, 1>",
           ],
         ),
         gives_up_on_each_test(
