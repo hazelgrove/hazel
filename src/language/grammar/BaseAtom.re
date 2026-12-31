@@ -45,5 +45,9 @@ let table: list((string, TermBase.Typ.term)) =
 
 let base_typs: list(string) = List.map(~f=fst, table);
 
-let typ_term_of = (t: string): option(TermBase.Typ.term) =>
-  List.Assoc.find(table, t, ~equal=String.equal);
+/* Both readers also ask about ordinary type variables. Avoid scanning all
+   built-in spellings for each miss. */
+let typ_term_of = {
+  let terms = String.Map.of_alist_exn(table);
+  t => Map.find(terms, t);
+};

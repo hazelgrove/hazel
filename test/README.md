@@ -22,6 +22,10 @@ the type recorded for it.
 
 The specialized generators keep inputs or relationships that these laws need.
 
+- `Test_DynamicType` puts a terminating expression from `QCheck_Util.gen_program`
+  behind a parameter with a type hole. Filling the hole with the dynamic type
+  keeps the marks, result and visible blame for any failed cast. Its printing
+  law asks both readers to recover nested types containing both spellings.
 - `Test_RoundtripFuzz` draws editing actions on segments. `ProgramEdits` works
   on terms.
 - `Test_ImplicitQuantificationLaws` shares `Quantified` with `Programs`.
@@ -49,9 +53,12 @@ The specialized generators keep inputs or relationships that these laws need.
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
-must be a value or have a reason to stop. In a complete program the only
+must be a value or have a reason to stop. In a fully static program the only
 such reason is an undefined operation, as in `1 / 0`, or a proposition,
-which is not computed.
+which is not computed. This stronger guarantee
+requires no errors or holes and no gradual types in the source, elaboration
+or builtins used. A complete program with an explicit dynamic type can still
+fail a cast.
 
 Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
 The laws check the elaboration, the stepper, the evaluator's result and its
@@ -64,7 +71,7 @@ The elaboration checks every argument. After a step a call checked at
 `let x : ? = int_of_string in x(true)`. The call still has to keep its
 result type, and the unsatisfied demand for a string explains the stop.
 A constructor stores its argument as data, so the payload must still
-have the declared type. In a complete call the types must agree too.
+have the declared type. In a fully static call the types must agree too.
 
 [Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
 a static error at the operation, an unbound name or an undefined operation.

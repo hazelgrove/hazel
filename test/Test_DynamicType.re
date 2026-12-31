@@ -10,20 +10,19 @@ let answers = () => {
   let ctx = Ctx.extend_alias(ctx, gap, Id.mk(), hole);
   let alias = Typ.resolve_vars(ctx, Typ.fresh(Var(gap)));
   let list = ty => Typ.fresh(List(ty));
-  List.iter(
-    [(dynamic, alias), (list(dynamic), list(alias))], ~f=((answer, gap)) => {
+  let retained = (answer, gap) =>
     List.iter([(gap, answer), (answer, gap)], ~f=((a, b)) =>
       check(
         bool,
-        "meet through an alias",
+        "meet",
         true,
         Option.exists(Typ.meet(ctx, a, b), ~f=Typ.equal(answer)),
       )
-    )
-  });
+    );
   List.iter(
-    [(dynamic, hole), (list(dynamic), list(hole))],
-    ~f=((answer, gap)) => {
+    [Fn.id, list],
+    ~f=wrap => {
+      let (answer, gap) = (wrap(dynamic), wrap(hole));
       check(bool, "different syntax", false, Typ.equal(answer, gap));
       check(
         bool,
@@ -31,16 +30,17 @@ let answers = () => {
         true,
         Typ.equal_up_to_aliases(ctx, answer, gap),
       );
+      check(
+        bool,
+        "same demands in either direction",
+        true,
+        Typ.is_more_precise(ctx, gap, answer)
+        && Typ.is_more_precise(ctx, answer, gap),
+      );
       check(bool, "complete", false, Typ.has_hole(answer));
       check(bool, "incomplete", true, Typ.has_hole(gap));
-      List.iter([(gap, answer), (answer, gap)], ~f=((a, b)) =>
-        check(
-          bool,
-          "meet",
-          true,
-          Option.exists(Typ.meet(ctx, a, b), ~f=Typ.equal(answer)),
-        )
-      );
+      retained(answer, gap);
+      retained(answer, wrap(alias));
     },
   );
 };
@@ -83,9 +83,10 @@ let programs = {
   QCheck.make(~print=Fn.id, gen);
 };
 
-let fill = e =>
+let fill = (~result=false, e) =>
   Exp.map_term(e, ~f_typ=(continue, ty) =>
     switch (Typ.written_term(ty)) {
+    | Unknown(Internal) when result => Typ.with_term(ty, Unknown(Dynamic))
     | Unknown(Hole(EmptyHole)) => Typ.with_term(ty, Unknown(Dynamic))
     | _ => continue(ty)
     }
@@ -121,15 +122,12 @@ let same_marks = (a, b) => {
   || QCheck.Test.fail_report("same_marks");
 };
 
-/* Keep casts and their operands in the result. */
-let same_result = (v, w) => {
-  let eq =
-    Equality.equality({
-      ...Equality.syntactic_settings,
-      ignore_unknown_provenance: true,
-    });
-  eq.exp(v, w) || QCheck.Test.fail_report("same_result");
-};
+/* Compare the returned syntax, including casts and holes in expressions,
+   after making the same edit to surviving annotations. Elaboration can
+   turn a written type hole into Internal, e.g. the element type of [x]. */
+let same_result = (v, w) =>
+  Equality.syntactic.exp(fill(~result=true, v), fill(~result=true, w))
+  || QCheck.Test.fail_report("same_result");
 
 /* The editor must explain each stop at the same offending operand. */
 let failed_cast_site = (info, v, info', w) =>
@@ -246,6 +244,8 @@ let signatures = () =>
       "snd",
       "zip",
       "unzip",
+      "assoc_opt",
+      "partition_map",
       "to_lvs",
       "from_lvs",
       "group_by_label",
