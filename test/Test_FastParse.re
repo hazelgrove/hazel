@@ -254,6 +254,8 @@ let test_span_is_written = (text, spans, z) => {
   let term =
     switch (term.term) {
     | Seq(test, _) => test
+    /* Only the generated semicolon suffix introduces a sequence. Every
+       other root must itself satisfy the test assertion below. */
     | _ => term
     };
   let id = Language.Exp.rep_id(term);
