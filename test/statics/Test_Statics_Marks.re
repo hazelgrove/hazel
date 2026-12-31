@@ -392,19 +392,24 @@ let empty = (term: Any.t) =>
   | _ => false
   };
 
-/* Whether `mark` says that `token`, read as the invalid `term`, is none. */
+/* A parameter list and parentheses can stand between an alias name
+   and its declaration. Follow only their head, never a parameter. */
+let rec alias_name = (infos, id) =>
+  switch (Statics.Map.parent_term_of(infos, id)) {
+  | Some(
+      Exp({ term: TyAlias(_), _ }) | Mod({ term: ModType(_), _ }) |
+      Sig({ term: SigType(_), _ }),
+    ) =>
+    true
+  | Some(TPat({ term: Parens(head) | Param(head, _), _ } as tp)) =>
+    Id.equal(TPat.rep_id(head), id) && alias_name(infos, TPat.rep_id(tp))
+  /* Only a type declaration can introduce an alias. */
+  | _ => false
+  };
+
 let names_token = (infos, id, term: Any.t, token, mark: Mark.t) =>
   switch (term, mark) {
-  | (TPat(_), TPatNotAVar(NotAParameter)) =>
-    /* An alias name cannot be diagnosed as a parameter. */
-    switch (Statics.Map.parent_term_of(infos, id)) {
-    | Some(
-        Exp({ term: TyAlias(_), _ }) | Mod({ term: ModType(_), _ }) |
-        Sig({ term: SigType(_), _ }),
-      ) =>
-      false
-    | _ => true
-    }
+  | (TPat(_), TPatNotAVar(NotAParameter)) => !alias_name(infos, id)
   /* Other sorts name the token. */
   | _ => equal_mark(mark, BadToken(token))
   };
@@ -434,7 +439,14 @@ let every_invalid_name_has_an_error = (parsed: Haz3lcore.MakeTerm.t, infos) =>
     switch (invalid(term)) {
     | None =>
       !binder_gap(parsed, id, term)
-      || Option.exists(Id.Map.find(infos, id), ~f=Info.is_syntax_error)
+      || Option.exists(Id.Map.find(infos, id), ~f=info =>
+           Info.is_syntax_error(info)
+           && List.mem(
+                Info.marks_of(info),
+                alias_name(infos, id) ? IsMulti : TPatNotAVar(NotAParameter),
+                ~equal=equal_mark,
+              )
+         )
       || wrong_or_missing("tpat", "gap")
     | Some((sort, token)) =>
       Option.exists(Id.Map.find(infos, id), ~f=info =>
