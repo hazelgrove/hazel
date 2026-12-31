@@ -23,6 +23,8 @@ let settle:
     t
   ) =>
   t;
+/* Record delimiter matches, then transfer manuals on the accepted reading. */
+let joining_probes: t => ((Tile.t, Tile.t) => unit, t => t);
 let rescan: t => t;
 let clear_buffer: t => t;
 let clear_unparsed_buffer: t => t;

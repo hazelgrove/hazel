@@ -1015,6 +1015,7 @@ let read_finished =
     (
       ~root,
       ~source=[],
+      ~joined=(_, _) => (),
       ~is_probed=_ => false,
       ~caret=ref({
                index: 0,
@@ -1229,6 +1230,9 @@ let read_finished =
       switch (taken) {
       | None => None
       | Some((shard, place, around, member)) =>
+        if (!Tile.has_end(Left, shard)) {
+          joined(t, shard);
+        };
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
           let member =
@@ -1359,9 +1363,11 @@ let finish = (~join: bool, ~root, z: t) => {
      side of the gap too, as when deleting the 1 in `fun x->1.2`. */
   let pieces = seg =>
     is_changed ? List.filter(seg, ~f=p => !Piece.is_gap(p)) : seg;
+  let (joined, restore) = Zipper.joining_probes(z);
   let finished =
     read_finished(
       ~root,
+      ~joined,
       ~source=is_changed ? apart : [],
       ~is_probed,
       ~caret,
@@ -1369,7 +1375,8 @@ let finish = (~join: bool, ~root, z: t) => {
     )
     |> Option.bind(~f=read =>
          same_forms(pieces(read), pieces(apart))
-           ? Lazy.force(original) : as_program(~root, settled(read))
+           ? Lazy.force(original)
+           : Option.map(as_program(~root, settled(read)), ~f=restore)
        );
   (finished, is_changed, original);
 };
