@@ -4397,6 +4397,13 @@ let label_sort_tests = {
       |> List.map(~f=t => Tile.mold(t).out),
     );
     check_label_tiles_parse_as_labels(z);
+    check(
+      list(sort),
+      token ++ " tile sorts after remolding",
+      expected,
+      find_tiles_by_label([token], Segment.remold_deep(Zipper.zip(z), Exp))
+      |> List.map(~f=t => Tile.mold(t).out),
+    );
   };
   let typed = (~token, ~expected, text) =>
     test_case(text, `Quick, () =>

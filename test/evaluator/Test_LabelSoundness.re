@@ -734,6 +734,7 @@ let ( let* ) = Gen.(>>=);
 let label =
   weighted([(4, "a="), (3, "b="), (2, "_="), (1, "?="), (4, "")]);
 
+let named_fields = ["a=", "b=", "c="];
 /* An entry: the label as written, and a value */
 let entries_of = (sizes: Gen.t(int)): Gen.t(list((string, string))) => {
   let entry = {
@@ -834,7 +835,7 @@ let is_name = (l: string): bool =>
    all have a name, has them in another order */
 let named_by_type =
     (es: list((string, string))): Gen.t(list((string, string))) => {
-  let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+  let* names = Gen.shuffle_list(named_fields);
   Gen.return(
     List.for_all(es, ~f=((l, _)) => is_name(l))
       ? List.rev(es)
@@ -1022,7 +1023,7 @@ let raw_named_by_type: Gen.t((string, string)) = {
   let* n = pick([2, 2, 3]);
   let numbered = ls =>
     List.mapi(ls, ~f=(i, l) => (l, Int.to_string(i + 1)));
-  let names = List.take(["a=", "b=", "c="], n);
+  let names = List.take(named_fields, n);
   let* names_of_type = Gen.shuffle_list(names);
   let* labels =
     weighted([
@@ -3256,19 +3257,22 @@ let casts_after_recursive_type = (name, speed, ~values, ~types) =>
   );
 
 module Projection = {
+  let field_name = l => String.chop_suffix_exn(l, ~suffix="=");
+  let fields_of = row => List.map(row, ~f=((l, _)) => field_name(l));
+
   /* Draw different fields with equal types as well as different types. */
   let inputs = {
     let* n = Gen.int_range(2, 3);
-    let* order = Gen.shuffle_list(List.take(["a", "b", "c"], n));
+    let* order = Gen.shuffle_list(List.take(named_fields, n));
     let* values = entries_of(Gen.return(n));
     let row =
       List.mapi(values, ~f=(i, (_, v)) =>
         (
-          List.nth_exn(order, i) ++ "=",
+          List.nth_exn(order, i),
           String.equal(v, "true") ? v : Int.to_string(i),
         )
       );
-    let* names = Gen.shuffle_list(order);
+    let* names = Gen.shuffle_list(fields_of(row));
     let* size = Gen.int_range(1, n);
     let* missing = Gen.bool;
     let names = List.take(names, size);
@@ -3342,8 +3346,7 @@ module Projection = {
 
   /* Omitting a field keeps exactly the remaining entries in source order. */
   let omit = ((row, _)) => {
-    let names =
-      List.map(row, ~f=((l, _)) => String.chop_suffix_exn(l, ~suffix="="));
+    let names = fields_of(row);
     let bind = "let t=" ++ written(row) ++ " in ";
     agree(
       bind ++ "omit_labels(t," ++ List.hd_exn(names) ++ ")",
@@ -3353,52 +3356,46 @@ module Projection = {
 
   /* A hole in one position cannot change the type or value of its neighbor. */
   let filling = ((row, _)) => {
-    let names =
-      List.map(row, ~f=((l, _)) => String.chop_suffix_exn(l, ~suffix="="));
+    let names = fields_of(row);
     let keep = List.hd_exn(names);
     let bind = "let t=" ++ written(row) ++ " in ";
     let use = label => bind ++ select("t", [label, keep]) ++ "." ++ keep;
     agree(use("?"), use(List.nth_exn(names, 1)));
   };
 
+  let same_when_deferred = (fn, data, name) => {
+    let call = receiver => fn ++ "(" ++ receiver ++ "," ++ name ++ ")";
+    let bind = "let t=" ++ data ++ " in ";
+    let (_, errors, full) = observe(bind ++ call("t"));
+    let (_, deferred_errors, applied) = observe(bind ++ call("_") ++ "(t)");
+    let returned =
+      switch (Exp.strip_wrappers(full).term) {
+      | Tuple(_)
+      | Atom(_) => true
+      | _ => false
+      };
+    returned
+    && List.is_empty(errors)
+    && List.is_empty(deferred_errors)
+    && Exp.fast_equal(full, applied)
+    || QCheck.Test.fail_reportf(
+         "%s gives %s, deferred gives %s",
+         call(data),
+         show(full),
+         show(applied),
+       );
+  };
+
   /* Filling the receiver at a partial call gives the same result as a full call. */
   let deferral = ((row, names)) => {
-    let run = (fn, data, name) => {
-      let call = receiver => fn ++ "(" ++ receiver ++ "," ++ name ++ ")";
-      let bind = "let t=" ++ data ++ " in ";
-      let (_, errors, full) = observe(bind ++ call("t"));
-      let (_, deferred_errors, applied) =
-        observe(bind ++ call("_") ++ "(t)");
-      let returned =
-        switch (Exp.strip_wrappers(full).term) {
-        | Tuple(_)
-        | Atom(_) => true
-        | _ => false
-        };
-      returned
-      && List.is_empty(errors)
-      && List.is_empty(deferred_errors)
-      && Exp.fast_equal(full, applied)
-      || QCheck.Test.fail_reportf(
-           "%s gives %s, deferred gives %s",
-           call(data),
-           show(full),
-           show(applied),
-         );
-    };
     let fields =
       String.concat(
         ~sep=",",
-        List.take(
-          List.map(row, ~f=((l, _)) =>
-            String.chop_suffix_exn(l, ~suffix="=")
-          ),
-          List.length(names),
-        ),
+        List.take(fields_of(row), List.length(names)),
       );
-    run("project_labels", written(row), fields)
-    && run("omit_labels", written(row), fields)
-    && run(
+    same_when_deferred("project_labels", written(row), fields)
+    && same_when_deferred("omit_labels", written(row), fields)
+    && same_when_deferred(
          "group_by_label",
          "[(key=\"p\",row=" ++ written(row) ++ ")]",
          "key",

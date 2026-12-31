@@ -1425,26 +1425,109 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     }
   };
 
+/* What has no part in the molding of others */
+let is_gap = (p: Piece.t) =>
+  switch (p) {
+  | Grout(_)
+  | Secondary(_) => true
+  | Tile(_)
+  | Projector(_) => false
+  };
+/* Inside a call, only a single token after a comma can be a label.
+   Keep compound expressions intact for their error. Run after settling
+   the arguments so an edit to a name cannot reset its sort. */
+let rec label_head = (p: Piece.t) =>
+  switch (p) {
+  | Tile({ form: Tok(name), sort: Exp, _ }) =>
+    Language.LabelArguments.is_head(name)
+  | Tile({ form: Compound(Parens), children: [inside], _ }) =>
+    switch (List.drop_while(inside, ~f=is_gap)) {
+    | [head, ...tl] when List.for_all(tl, ~f=is_gap) => label_head(head)
+    | _ => false
+    }
+  | Projector(p) => label_head(p.syntax)
+  | _ => false
+  };
+let mold_label_arguments = (~head, ~reset, p: Piece.t) => {
+  let labels =
+    switch (p) {
+    | Tile({ form: Compound(Ap), sort: Exp, _ }) =>
+      Option.exists(head, ~f=label_head)
+    | _ => false
+    };
+  switch (p) {
+  | Tile({ form: Compound(Ap), sort: Exp, children: [args], _ } as t)
+      when labels || Lazy.force(reset) =>
+    let rec at_end = (ps: t) =>
+      switch (ps) {
+      | [p, ...tl] when is_gap(p) => at_end(tl)
+      | []
+      | [Tile({ form: Compound(Comma), _ }), ..._] => true
+      | _ => false
+      };
+    let rec mark = (acc, after_comma, ps: t) =>
+      switch (ps) {
+      | [] => List.rev(acc)
+      | [p, ...tl] when is_gap(p) => mark([p, ...acc], after_comma, tl)
+      | [Tile({ form: Tok(_), _ } as name), ...tl]
+          when
+            after_comma
+            && labels != Sort.equal(name.sort, Label)
+            && at_end(tl)
+            && can_be_label(name) =>
+        let name =
+          Option.value(
+            remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name),
+            ~default=name,
+          );
+        mark([Piece.Tile(name), ...acc], false, tl);
+      | [Tile(next) as p, ...tl] =>
+        mark([p, ...acc], Tile.is_comma(next), tl)
+      | [p, ...tl] => mark([p, ...acc], false, tl)
+      };
+    Piece.Tile({
+      ...t,
+      children: [mark([], false, args)],
+    });
+  | _ => p
+  };
+};
+/* A mapper for a single run. An edit can leave a call's arguments
+   intact but replace the name that gave them their sort. */
+let after_call_head = (~reset, head) => {
+  let previous = ref(head);
+  (p: Piece.t) => {
+    let mapped = mold_label_arguments(~head=previous^, ~reset, p);
+    if (!is_gap(p)) {
+      previous := Some(p);
+    };
+    mapped;
+  };
+};
+
 /* The segment with every tile molded again for its place, whether its sort
    changed or not. */
-let rec remold_deep = (seg: t, sort: Sort.t): t =>
+let rec remold_deep = (seg: t, sort: Sort.t): t => {
+  let after = after_call_head(~reset=lazy(false), None);
   remold(seg, sort)
   |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) when !List.is_empty(t.children) =>
-         Piece.Tile({
-           ...t,
-           children:
-             Tile.sorted_children(t)
-             |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
-         })
-       | Tile(_)
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => p
-       }
+       after(
+         switch (p) {
+         | Tile(t) when !List.is_empty(t.children) =>
+           Piece.Tile({
+             ...t,
+             children:
+               Tile.sorted_children(t)
+               |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
+           })
+         | Tile(_)
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => p
+         },
+       )
      );
-
+};
 /* The prefix before the opener is in reverse order. */
 let last_unclosed = (pre: t) => {
   let closed = (p: Piece.t) =>
@@ -2389,66 +2472,6 @@ let settle_reading =
       add(was);
       table;
     });
-  /* What has no part in the molding of others */
-  let is_gap = (p: Piece.t) =>
-    switch (p) {
-    | Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false
-    };
-  /* Inside a call, only a single token after a comma can be a label.
-     Keep compound expressions intact for their error. Run after settling
-     the arguments so an edit to a name cannot reset its sort. */
-  let rec label_head = (p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Tok(name), sort: Exp, _ }) =>
-      Language.LabelArguments.is_head(name)
-    | Tile({ form: Compound(Parens), children: [inside], _ }) =>
-      switch (List.drop_while(inside, ~f=is_gap)) {
-      | [head, ...tl] when List.for_all(tl, ~f=is_gap) => label_head(head)
-      | _ => false
-      }
-    | Projector(p) => label_head(p.syntax)
-    | _ => false
-    };
-  let call = (~labels, ~reset, p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(Ap), sort: Exp, children: [args], _ } as t)
-        when labels || Lazy.force(reset) =>
-      let rec at_end = (ps: t) =>
-        switch (ps) {
-        | [p, ...tl] when is_gap(p) => at_end(tl)
-        | []
-        | [Tile({ form: Compound(Comma), _ }), ..._] => true
-        | _ => false
-        };
-      let rec mark = (acc, after_comma, ps: t) =>
-        switch (ps) {
-        | [] => List.rev(acc)
-        | [p, ...tl] when is_gap(p) => mark([p, ...acc], after_comma, tl)
-        | [Tile({ form: Tok(_), _ } as name), ...tl]
-            when
-              after_comma
-              && labels != Sort.equal(name.sort, Label)
-              && at_end(tl)
-              && can_be_label(name) =>
-          let name =
-            Option.value(
-              remold_tile(labels ? Label : Exp, Nib.Shape.concave(), name),
-              ~default=name,
-            );
-          mark([Piece.Tile(name), ...acc], false, tl);
-        | [Tile(next) as p, ...tl] =>
-          mark([p, ...acc], Tile.is_comma(next), tl)
-        | [p, ...tl] => mark([p, ...acc], false, tl)
-        };
-      Piece.Tile({
-        ...t,
-        children: [mark([], false, args)],
-      });
-    | _ => p
-    };
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
@@ -2631,13 +2654,8 @@ let settle_reading =
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let was = List.map(children(u), ~f=snd);
           let level = lazy(List.rev(pre));
-          let labels =
-            switch (List.drop_while(pre, ~f=is_gap)) {
-            | [head, ..._] when t.form == Compound(Ap) => label_head(head)
-            | _ => false
-            };
-          call(
-            ~labels,
+          mold_label_arguments(
+            ~head=List.hd(List.drop_while(pre, ~f=is_gap)),
             ~reset=lazy(false),
             Piece.Tile({
               ...t,
@@ -2713,19 +2731,11 @@ let settle_reading =
         );
       /* Revisit an unchanged argument list if its head changed. */
       let reset = lazy(List.exists(before, ~f=label_head));
-      let previous = ref(List.hd(List.drop_while(pre_rev, ~f=is_gap)));
-      let after = (p: Piece.t) => {
-        let labels =
-          switch (p) {
-          | Tile({ form: Compound(Ap), _ }) =>
-            Option.exists(previous^, ~f=label_head)
-          | _ => false
-          };
-        if (!is_gap(p)) {
-          previous := Some(p);
-        };
-        call(~labels, ~reset, p);
-      };
+      let after =
+        after_call_head(
+          ~reset,
+          List.hd(List.drop_while(pre_rev, ~f=is_gap)),
+        );
       let changed = List.map(prefix, ~f=p => after(inside(p)));
       let seg =
         changed

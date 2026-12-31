@@ -4263,9 +4263,10 @@ let test_unbound_variable_reuse = () => {
 
 /* Edits the `1` in `src` to `5`, keeping ids, and checks that evaluating with
  * the first run's cache gives what a fresh run gives. */
-let check_builtin_edit = (src, ()) => {
+let check_builtin_edit =
+    (~edit=e => replace_int_lit(~from=1, ~to_=5, e), src, ()) => {
   let exp1 = parse_exp(src);
-  let exp2 = replace_int_lit(~from=1, ~to_=5, exp1);
+  let exp2 = edit(exp1);
   let (r1, _, incr1) = eval_incr(exp1);
   let (fresh, _, _) = eval_incr(exp2);
   let (incr, _, _) = eval_incr(~prev=incr1, exp2);
@@ -5045,6 +5046,27 @@ let tests = (
       "an edit of labels keeps a probe's sample",
       `Quick,
       test_label_edit_keeps_probe_sample,
+    ),
+    test_case(
+      "Reorder projections of equally typed fields with the same syntax IDs",
+      `Quick,
+      check_builtin_edit(
+        ~edit=
+          exp =>
+            Exp.map_term(
+              ~f_label=
+                (go, l) =>
+                  switch (l.term) {
+                  | Many(labels) => {
+                      ...l,
+                      term: Many(List.rev(labels)),
+                    }
+                  | _ => go(l)
+                  },
+              exp,
+            ),
+        "let t=(x=1,y=2) in t.(x,y)",
+      ),
     ),
     test_case(
       "Edit under multi-projection updates the result",
