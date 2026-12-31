@@ -2843,16 +2843,29 @@ M.x + 1|},
   );
 
 let test_error_sig_module_member_roots_path =
-  single_mark_test(
+  Alcotest.test_case(
     "A definition is checked against a path rooted at the signature's own sub-module",
-    {|module P = { type U = Bool } in
+    `Quick,
+    () => {
+      let source = {|module P = { type U = Bool } in
 module M : { module P : { type U = Int }; let x : P.U } = { module P = { type U = Int }; let x = true } in
-M.x|},
-    fun
-    | Language.Mark.ExpectationMismatch({ ana, syn, _ }) =>
-      String.equal(Language.Typ.pretty_print(ana), "P.U")
-      && String.equal(Language.Typ.pretty_print(syn), "Bool")
-    | _ => false,
+M.x|};
+      let infos = statics(parse_exp(source));
+      switch (errors(infos)) {
+      | [(id, [Language.Mark.ExpectationMismatch({ ana, syn, _ })])] =>
+        let ctx = Language.Info.ctx_of(Language.Id.Map.find_exn(infos, id));
+        let show = Language.Typ.pretty_print;
+        Alcotest.(check(string))("expected spelling", "P.U", show(ana));
+        Alcotest.(check(string))(
+          "expected binding",
+          "Int",
+          show(Language.Typ.head(ctx, ana)),
+        );
+        Alcotest.(check(string))("actual", "Bool", show(syn));
+      /* Only a single expectation mismatch can establish the binding. */
+      | _ => Alcotest.fail(source)
+      };
+    },
   );
 
 /* The middle of a path names a sub-module; only its end names a type. */
