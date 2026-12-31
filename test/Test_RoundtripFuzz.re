@@ -1731,7 +1731,8 @@ let misplaced_separator =
              List.concat_map(~f=p =>
                switch (Piece.token_of(p)) {
                | Some("1") => [p, Piece.Tile(semi)]
-               | _ => [p]
+               | Some(_)
+               | None => [p]
                }
              ),
            );
