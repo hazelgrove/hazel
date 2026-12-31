@@ -1,5 +1,4 @@
 open Util;
-open OptUtil.Syntax;
 
 module Model = {
   module UI = {
@@ -182,12 +181,6 @@ module Utils = {
       // Returns a list of all incompleted subtasks in the given task
       ordered_subtasks_of(task)
       |> List.filter(~f=(subtask: subtask) => !is_completed(subtask));
-    };
-
-    let get_next_incomplete_subtask_title = (task: task): option(string) => {
-      // Returns the next incompleted subtask in the given task, if any
-      let* subtask = get_incompleted_subtasks(task) |> List.hd;
-      Some(subtask.title);
     };
 
     let find_task = (model: t, task_name: string): option(task) => {
@@ -533,6 +526,21 @@ module Update = {
       };
     };
 
+    let activate = (~task: task, ~step: subtask, ~at) => {
+      let subtask = {
+        ...step,
+        metadata: {
+          ...step.metadata,
+          began_at: at,
+        },
+      };
+      let task = TaskUtils.write_subtask(~task, ~subtask);
+      {
+        ...task,
+        active_subtask: Some(step.title),
+      };
+    };
+
     let set_active_subtask_dispatch =
         (~model: t, ~subtask_name: option(string)): Action.result => {
       switch (MainUtils.active_task(model)) {
@@ -550,21 +558,11 @@ module Update = {
           switch (SubtaskUtils.find_subtask(active_task, title)) {
           | None => Failure("Unknown subtask: " ++ title)
           | Some(step) =>
-            let subtask = {
-              ...step,
-              metadata: {
-                ...step.metadata,
-                began_at: JsUtil.timestamp(),
-              },
-            };
-            let task = TaskUtils.write_subtask(~task=active_task, ~subtask);
             write_task(
               ~model,
-              ~task={
-                ...task,
-                active_subtask: Some(title),
-              },
-            );
+              ~task=
+                activate(~task=active_task, ~step, ~at=JsUtil.timestamp()),
+            )
           }
         }
       | None => Failure("No active task to select or clear a subtask in")
@@ -599,11 +597,16 @@ module Update = {
             ~task=active_task,
             ~subtask=updated_subtask,
           );
-        /* Choose from the remaining steps after recording this result. */
-        let task = {
-          ...task,
-          active_subtask: TaskUtils.get_next_incomplete_subtask_title(task),
-        };
+        /* A step starts when its predecessor finishes, even if it spent
+           most of the plan waiting to be selected. */
+        let task =
+          switch (TaskUtils.get_incompleted_subtasks(task) |> List.hd) {
+          | Some(step) => UpdateUtils.activate(~task, ~step, ~at=clock_it)
+          | None => {
+              ...task,
+              active_subtask: None,
+            }
+          };
         UpdateUtils.write_task(~model, ~task);
       }
     };
@@ -795,10 +798,7 @@ module Update = {
             );
           let task = {
             ...task_with_subtasks_done,
-            active_subtask:
-              TaskUtils.get_next_incomplete_subtask_title(
-                task_with_subtasks_done,
-              ),
+            active_subtask: None,
             completion_info:
               Some({
                 summary,

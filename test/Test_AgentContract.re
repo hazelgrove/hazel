@@ -671,6 +671,23 @@ let advance = (failed, name, steps) => {
           AgentWorkbench.Utils.SubtaskUtils.find_subtask(active(next), step)
           |> Option.value_exn;
         let info = Option.value_exn(recorded.completion_info);
+        let at = Option.value_exn(recorded.metadata.completed_at);
+        check(
+          float(0.),
+          "elapsed since selection",
+          Float.(at - recorded.metadata.began_at),
+          info.elapsed_time,
+        );
+        Option.iter(
+          AgentWorkbench.Utils.TaskUtils.active_subtask(active(next)),
+          ~f=pending =>
+          check(
+            float(0.),
+            "next step starts at handoff",
+            at,
+            pending.metadata.began_at,
+          )
+        );
         check(string, "recorded on the right step", step, info.summary);
         check(bool, "correct status", true, Poly.equal(info.status, status));
         next;

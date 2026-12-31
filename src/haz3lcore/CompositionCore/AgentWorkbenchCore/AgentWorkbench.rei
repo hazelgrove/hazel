@@ -75,7 +75,6 @@ module Utils: {
     type task = Model.task;
     let ordered_subtasks_of: task => list(Model.subtask);
     let get_incompleted_subtasks: task => list(Model.subtask);
-    let get_next_incomplete_subtask_title: task => option(string);
     let find_task: (Model.t, string) => option(task);
     let is_active: (Model.t, string) => bool;
     let task_to_pretty_string: (Model.t, task) => string;
