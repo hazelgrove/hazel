@@ -310,8 +310,14 @@ let arrow_readers = text => {
   let expected = Test_ModuleDesign.read(text);
   let check = e => Printed.equal.exp(expected, e);
   let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let typed =
+    Test_Editing.perform(
+      Zipper.init(),
+      Test_Editing.string_to_ltr_actions(text),
+    );
   let pasted = Test_Editing.perform(Zipper.init(), [Paste(text)]);
-  check(read(pasted))
+  check(read(typed))
+  && check(read(pasted))
   && Option.exists(Parser.to_term(~root=Exp, text), ~f=check)
   && Option.exists(
        PersistentZipper.parse_text(~source="arrow", ~root=Exp, text), ~f=z =>
@@ -321,7 +327,7 @@ let arrow_readers = text => {
 
 let named_arrows =
   Alcotest.test_case(
-    "a parameter in a type and the other uses of a colon", `Quick, () =>
+    "a parameter in a type and the other uses of a colon", `Slow, () =>
     check_all(
       "all four readers agree",
       arrow_readers,

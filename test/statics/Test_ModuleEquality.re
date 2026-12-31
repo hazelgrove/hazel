@@ -3758,6 +3758,24 @@ let results = (~quick=2, name, property) =>
   );
 let dependent_results =
   List.concat([
+    [
+      Alcotest.test_case(
+        "an unused parameter prints as an ordinary arrow",
+        `Quick,
+        () => {
+          let source =
+            decl_a0
+            ++ fmt("let it:(p:%s) -> Int = fun p -> p.read(p.x) in it", sig0);
+          let (ctx, ty) = Laws.at_it(Laws.clean(source));
+          let ordinary = Laws.Show.read(ctx, sig0 ++ " -> Int");
+          Alcotest.(check(string))(
+            "display",
+            Laws.inspect(ctx, ordinary),
+            Laws.inspect(ctx, ty),
+          );
+        },
+      ),
+    ],
     [returned_member],
     [
       Alcotest.test_case(
