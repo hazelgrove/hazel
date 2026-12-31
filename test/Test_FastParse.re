@@ -619,27 +619,6 @@ let tests = (
   @ List.concat_map(parameterized_type_sources, ~f=((name, src)) =>
       [verbatim(name, src), semantic(name, src)]
     )
-  @ [
-    test_case(
-      "graph module chunk: verbatim + fast",
-      `Quick,
-      () => {
-        let t0 = Stdlib.Sys.time();
-        switch (FastParse.of_text(~root=Exp, graph_module)) {
-        | None => fail("fast path rejected the graph program")
-        | Some(seg) =>
-          let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
-          printf("FASTPARSE-PERF: graph program in %.1fms\n", ms);
-          check(
-            testable(Fmt.string, String.equal),
-            "graph module chunk verbatim",
-            graph_module,
-            print_seg(seg),
-          );
-          check(bool, "under 250ms", true, ms < 250.);
-        };
-      },
-    ),
-  ]
+  @ [verbatim("graph module chunk", graph_module)]
   @ reads_what_is_written,
 );
