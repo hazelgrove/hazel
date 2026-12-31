@@ -571,7 +571,7 @@ and Exp: {
   type t = exp_t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type deferral_position = deferral_position_t;
-  /* For display passes. [enter] can change scope for a line's body
+  /* For passes over a program. [enter] can change scope for a line's body
      and supply its rebuilding function. Otherwise [f_exp] must map
      the line through its continuation, with the body already mapped. */
   let program:
@@ -583,6 +583,12 @@ and Exp: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
       's,t => t,t
     ) => t;
   let map_term:
@@ -886,14 +892,14 @@ and Exp: {
     };
   };
   let map_term=map_node(~line=None);
-  let program=(~enter=(_,_)=>None, ~f_exp, ~f_typ, ~f_pat=?, ~f_mod=?, ~f_sig=?, ~f_hyp=?, scope, descend, root) => {
+  let program=(~enter=(_,_)=>None, ~f_exp, ~f_typ, ~f_pat=?, ~f_mod=?, ~f_sig=?, ~f_hyp=?, ~f_tpat=?,~f_rul=?,~f_mpat=?,~f_label=?,~f_eq=?,~f_any=?, scope, descend, root) => {
     let rec visit=(scope,descend,e)=>
       switch(Grammar.program_body(e)){
       | None => f_exp(scope,descend,e)
       | Some(_) => lines(scope,[],e)
       }
     and lines=(scope,pending,e)=>{
-      let map=map_node(~f_exp=visit(scope),~f_typ=f_typ(scope),~f_pat?,~f_mod?,~f_sig?,~f_hyp?);
+      let map=map_node(~f_exp=visit(scope),~f_typ=f_typ(scope),~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?);
       switch(Grammar.program_body(e)){
       | None =>
         let last=map(~line=None,e);
@@ -2324,7 +2330,7 @@ and StepperFilterKind: {
   };
 };
 
-let map_program=(~f_exp=continue,~f_typ=continue,~f_pat=?,~f_mod=?,~f_sig=?,~f_hyp=?,any)=>
+let map_program=(~f_exp=continue,~f_typ=continue,~f_pat=?,~f_mod=?,~f_sig=?,~f_hyp=?,~f_tpat=?,~f_rul=?,~f_mpat=?,~f_label=?,~f_eq=?,~f_any=?,any)=>
   Any.map_term(
-    ~f_exp=Exp.program(~f_exp=()=>f_exp,~f_typ=()=>f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,()),
-    ~f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,any);
+    ~f_exp=Exp.program(~f_exp=()=>f_exp,~f_typ=()=>f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?,()),
+    ~f_typ,~f_pat?,~f_mod?,~f_sig?,~f_hyp?,~f_tpat?,~f_rul?,~f_mpat?,~f_label?,~f_eq?,~f_any?,any);

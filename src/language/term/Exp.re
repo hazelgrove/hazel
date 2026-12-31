@@ -769,37 +769,19 @@ let (replace_all_ids, replace_all_ids_typ) = {
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
+  let freshen = (~f_typ,~f_mod,~f_sig,any) =>
+    TermBase.map_program(
+      ~f_exp=f,~f_pat=fresh_pat,~f_typ,~f_tpat=f,~f_rul=f,
+      ~f_mod,~f_sig,~f_mpat=fresh_mpat,~f_label=f,~f_hyp=fresh_hyp,~f_eq=fresh,any);
   (
-    e =>
-      map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once_in_term(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=fresh_mod,
-        ~f_sig=fresh_item,
-        ~f_mpat=fresh_mpat,
-        ~f_label=f,
-        ~f_hyp=fresh_hyp,
-        ~f_eq=fresh,
-        e,
-      ),
-    ty =>
-      Typ.map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=fresh_mpat,
-        ~f_label=f,
-        ~f_hyp=fresh_hyp,
-        ~f_eq=fresh,
-        ty,
-      ),
+    e=>switch(freshen(~f_typ=TypWalk.once_in_term(f),~f_mod=fresh_mod,~f_sig=fresh_item,Exp(e))){
+    | Exp(e)=>e
+    | _ => assert(false)
+    },
+    ty=>switch(freshen(~f_typ=TypWalk.once(f),~f_mod=f,~f_sig=f,Typ(ty))){
+    | Typ(ty)=>ty
+    | _ => assert(false)
+    },
   );
 };
 
@@ -1060,7 +1042,21 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       path(members, Option.some_if(free, x));
     };
   };
-  let rec f_exp = (bound: Binding.s, cont, e: t): t => {
+  let rec f_exp = (bound,cont,e)=>program(~enter,~f_exp=ordinary,~f_typ,bound,cont,e)
+  and enter = (bound,e:t)=>{
+    let bind=(p,def)=>{
+      let (p,def) = SugaredLet.desugar(p,def);
+      go_pat(bound,p);
+      go(bound,def);
+      Some((Pat.bindings(p) @ bound,_=>e));
+    };
+    switch(e.term) {
+    | Let(p,def,_)=>bind(p,def)
+    | ModuleExp(mp,def,_)=>bind(MPat.to_pat(mp),def)
+    | _=>None
+    };
+  }
+  and ordinary = (bound:Binding.s,cont,e:t):t=>{
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) => find(bound, x)
@@ -1075,16 +1071,7 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     | FixF(p, body, _) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
-    | Let(p, def, body) =>
-      let (p, def) = SugaredLet.desugar(p, def);
-      go_pat(bound, p);
-      go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
-    | ModuleExp(mp, def, body) =>
-      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
-      go_pat(bound, p);
-      go(bound, def);
-      under(Pat.bindings(p) @ bound, [body]);
+    | Let(_) | ModuleExp(_) => assert(false)
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);

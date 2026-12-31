@@ -191,35 +191,43 @@
 
 (rule
  (alias test-quick)
+ (targets junit_small_quick.xml)
  (deps
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
   (env_var HAZEL_TEST_RERUN))
  (action
-  (run
+  (setenv HAZEL_JUNIT_PATH %{targets} (run
    node
    --stack-size=768
    --require
    ./%{dep:idb_stub.js}
    %{dep:small_stack.bc.js}
    test
-   -q)))
-
-; A fixed small limit makes accidental recursion along a program visible.
+   -q))))
 
 (rule
  (alias test-small-stack)
+ (targets junit_small.xml)
  (deps
   %{bin:node}
   (env_var NODE_OPTIONS)
+  (env_var QCHECK_SEED)
+  (env_var QCHECK_COUNT)
+  (env_var QCHECK_LONG)
+  (env_var QCHECK_LONG_FACTOR)
   (env_var HAZEL_TEST_RERUN))
  (action
-  (run
+  (setenv HAZEL_JUNIT_PATH %{targets} (run
    node
    --stack-size=768
    --require
    ./%{dep:idb_stub.js}
-   %{dep:small_stack.bc.js})))
+   %{dep:small_stack.bc.js}))))
 
 ; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).

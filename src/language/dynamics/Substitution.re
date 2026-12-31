@@ -149,34 +149,10 @@ and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
 }
 
 and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
-  Exp.map_term(
-    ~f_typ=_ => in_typ(avoid, env),
-    ~f_exp=
-      (cont, e) => {
-        let (term, rewrap) = Exp.unwrap(e);
-        switch (term) {
-        // Variables: lookup if bound. `prepare` (or `in_pat`, for a
-        // binder) has already normalised the value.
-        | Var(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          | Some(value) => Exp.replace_all_ids(value)
-          | None => e
-          }
-
-        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
-
-        // Forms with environments: look up in new environment
-        /* A closure can be expanded at several places, as a value used twice
-           is; each expansion gets its own ids, as a substituted variable's
-           copy does, so binders stay distinct (#2493/F32) */
-        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
-        | Fun(p, e, t, n) =>
-          let t' = Option.map(~f=in_typ(avoid, env), t);
-          let (env', p') = in_pat(avoid, env, env, p);
-          Fun(p', go(avoid, env', e), t', n) |> rewrap;
-
+  {
+    let enter=(env,e:Exp.t)=>{
+      let (term,rewrap)=Exp.unwrap(e);
+      switch(term){
         // Cases with binders: remove binder from env
         /* The binder scopes over the body only, so the definition is
            substituted in the OUTER env. In env', a binder that in_pat
@@ -185,10 +161,10 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
            definition's x, which means the outer one, went unbound. A
            recursive let is no exception: its definition is elaborated to a
            FixF, which binds the name itself. */
-        | Let(p, e1, e2) =>
+        | Let(p, e1, _) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
-          Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Some((env',body=>Let(p', go(avoid, env, e1), body) |> rewrap));
         /* In a written module binding the pattern and definition are
            outside the name's scope. */
         | ModuleExp(mp, def, body) =>
@@ -233,8 +209,39 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
               )
             };
           let (inner, mp) = bind(mp);
-          ModuleExp(mp, go(avoid, env, def), go(avoid, inner, body))
-          |> rewrap;
+          Some((inner,body=>ModuleExp(mp, go(avoid, env, def), body) |> rewrap));
+        // A theorem's name is in the theorem namespace and binds no variable
+        | Theorem(p, e1, _) =>
+          Some((env,body=>Theorem(p,go(avoid,env,e1),body) |> rewrap))
+        | _=>None
+      };
+    };
+    let ordinary = (env: Environment.t(Exp.t),cont,e:Exp.t)=>{
+      let (term,rewrap)=Exp.unwrap(e);
+      switch(term) {
+        | Let(_) | ModuleExp(_) | Theorem(_) => assert(false)
+        // Variables: lookup if bound. `prepare` (or `in_pat`, for a
+        // binder) has already normalised the value.
+        | Var(x) =>
+          switch (Environment.lookup(env, x)) {
+          | Some({ term: Var(y), _ }) when String.equal(y, x) => e
+          | Some(value) => Exp.replace_all_ids(value)
+          | None => e
+          }
+
+        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
+        // Forms with environments: look up in new environment
+        /* A closure can be expanded at several places, as a value used twice
+           is; each expansion gets its own ids, as a substituted variable's
+           copy does, so binders stay distinct (#2493/F32) */
+        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
+        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Fun(p, e, t, n) =>
+          let t' = Option.map(~f=in_typ(avoid, env), t);
+          let (env', p') = in_pat(avoid, env, env, p);
+          Fun(p', go(avoid, env', e), t', n) |> rewrap;
+
         | Match(e, cases) =>
           Match(
             go(avoid, env, e),
@@ -248,9 +255,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
-        // A theorem's name is in the theorem namespace and binds no variable
-        | Theorem(p, e1, e2) =>
-          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
@@ -290,9 +294,10 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | LivelitName(_)
         | Undefined => cont(e)
         };
-      },
-    exp,
-  )
+    };
+    let f_typ = (env,_)=>in_typ(avoid,env);
+    Exp.map_term(~f_exp=Exp.program(~enter,~f_exp=ordinary,~f_typ,env),~f_typ=f_typ(env),exp);
+  }
 
 /* A pending item binds over the items after it, so it is renamed as any other
    binder is, but only if it would capture, as it is a name the module shows;

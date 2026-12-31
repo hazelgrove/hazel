@@ -620,12 +620,43 @@ let depth = () => {
   stage(Evaluation,calculate(~queue_worker=Some(_=>fail("retried the same program")),request,failed));
   value(4,calculate(statics("4"),failed));
 };
+/* The usual programs are short. Put an arbitrary one after more
+   definitions than a recursive pass could cross at this limit. */
+let under_lets = e => Fn.apply_n_times(~n=640,body=>F.Exp.let_(F.Pat.wild(),F.Exp.int(0),body),e);
+let programs = Programs.arb({...Programs.running,size:1});
+
+/* Closing a function substitutes through unused bindings and leaves the parameter bound. */
+let closes_under_lets = e => {
+  let close = body => {
+    let fn=F.Exp.fn(F.Pat.var("arg"),body,None,None);
+    let term=F.Exp.let_(F.Pat.var("captured"),F.Exp.int(7),fn);
+    fst(Evaluator.evaluate(~env=Builtins.env_init,term));
+  };
+  let tail=F.Exp.tuple([F.Exp.var("captured"),F.Exp.var("arg"),e]);
+  let expected=switch(close(tail).term){
+    | Fun(p,body,ty,name)=>F.Exp.fn(p,under_lets(body),ty,name)
+    | _=>fail("expected a returned function")
+  };
+  Equality.syntactic.exp(expected,close(under_lets(tail)));
+};
+
+/* Unused bindings preserve both the type at the end and the type of the program. */
+let preserves_type = e => {
+  let typ = (m,e)=> (Statics.Map.lookup_exp(Exp.rep_id(e),m) |> Option.value_exn).elab_syn_ty;
+  let checked=e=>fst(Statics.mk(CoreSettings.on,ctx,e));
+  let expected=typ(checked(e),e);
+  let long=under_lets(e);
+  let m=checked(long);
+  let same = Test_Statics_Prelude.typ_equal(expected);
+  same(typ(m,e)) && same(typ(m,long));
+};
+let laws = ("Long scope",
+  QuickAndSlow.law(~quick=1,~count=10,~parts=1,"closing a function commutes with unused lets", programs,closes_under_lets)
+  @ QuickAndSlow.law(~quick=1,~count=10,~parts=1,"unused lets preserve the inner and outer types",programs,preserves_type)
+);
 let () =
-  Alcotest.run(
-    "Small stack",
-    [
-      tests,worker,("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
+  SuiteRunner.run(SuiteRunner.prepare([
+      tests,worker,laws,("Depth",[test_case("recover after checking and evaluation",`Slow,depth)]),
       Test_LongSegments.tests,
       ("Long prints", [Test_ExpToSegment.strip_long]),
-    ],
-  );
+    ]));
