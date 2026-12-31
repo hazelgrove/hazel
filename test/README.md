@@ -59,8 +59,9 @@ The specialized generators keep inputs or relationships that these laws need.
   [TypeEquality](statics/Test_Statics_TypeEquality.re) counts the pairs
   that met and how many of those changed when parts became holes.
   A definite disagreement after agreement always fails.
-  A stopped comparison passes only if independent unfolding also runs
-  out of room. These cases are counted separately.
+  If the original comparison stops, the test counts the pair separately.
+  If comparison stops after adding holes to a pair that agreed, independent
+  unfolding must also run out of room.
 
 ## Progress and preservation
 
