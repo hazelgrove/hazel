@@ -851,6 +851,15 @@ let tests = (
       ~name=_ => "length",
       "helpers all named length, a builtin",
     ),
+    nested_recursive_lets_are_fast("mixed definitions", (i, inner) =>
+      Printf.sprintf(
+        "let (f%d, y%d) = (fun _ -> 1, (%s)) in y%d",
+        i,
+        i,
+        inner,
+        i,
+      )
+    ),
     nested_recursive_lets_are_fast("recursive functions", (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> if x < 1 then 1 else (%s) + f%d(x - 1) in f%d(1)",

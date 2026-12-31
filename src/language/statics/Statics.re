@@ -1736,10 +1736,16 @@ and uexp_to_info_map_core =
        exactly the infos it added. */
     let may_be_final =
       lazy(
-        !Typ.has_unknown(p_syn_ty)
-        && is_recursive(p_syn_ty)
-        || !Lazy.force(names_binders)
+        !Option.exists(group, ~f=g => !List.is_empty(g.plain))
+        && (
+          !Typ.has_unknown(p_syn_ty)
+          && is_recursive(p_syn_ty)
+          || !Lazy.force(names_binders)
+        )
       );
+    /* An eager entry's outer context lacks the probe binders, so
+       retail cannot replace that tail. A full probe would be thrown
+       away at every level of nested mixed definitions. */
     let probe =
       lazy(
         go_def(
