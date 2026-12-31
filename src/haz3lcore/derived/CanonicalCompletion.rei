@@ -38,6 +38,8 @@ type opener_action =
 let member_lines: (~sort: Sort.t, Segment.t) => list(Segment.t);
 /* The level beside a body's opening brace, shared with indentation. */
 let member_level: int => int;
+/* The continuation boundary of the first unfinished form on a line. */
+let opening_indent: (option(int), int, Tile.t) => int;
 let partition_segment:
   (
     ~use_indent_heuristic: bool=?,

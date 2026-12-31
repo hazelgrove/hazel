@@ -2,8 +2,8 @@ open Haz3lcore;
 open Language;
 module Order = Test_TypingOrder;
 
-/* The value of a later member is unchanged even if the one above it
-   needs an operand, a delimiter, or both. */
+/* All five ways of entering an unfinished module yield the expected
+   value of the selected member. */
 let value = (~speed=`Quick, source, expected) =>
   Alcotest.test_case(
     String.escaped(source),
@@ -648,10 +648,12 @@ let tests = (
       `Quick,
       () => {
         let source = "{let a=if true then\n1}";
-        Alcotest.(check(string))(
-          "indent",
-          source,
-          indented(~root=Exp, source),
+        let actual = indented(~root=Exp, source);
+        Alcotest.(check(string))("indent", source, actual);
+        Test_CompletionBoundaries.placement(
+          ~root=Exp,
+          Test_ItemCompletionLaw.loaded(~root=Exp, actual),
+          "{let a=if true then ? else 1}",
         );
       },
     ),
@@ -727,6 +729,9 @@ let tests = (
       },
     ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
+    value("module M={let a=if true then\n  1} in M.a", "1"),
+    value("module M={let a=(\n  1} in M.a", "1"),
+    value("module M={let a=[\n  1} in M.a", "[1]"),
     value(
       ~speed=`Slow,
       "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after",

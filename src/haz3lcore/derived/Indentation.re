@@ -170,9 +170,14 @@ exception Found_indent(int);
    the spaces on its own first row. */
 let first_row_limit = (start, part: Segment.t): int => {
   let (spaces, rest) = Segment.split_space_run(part);
-  let (row, _) = List.split_while(rest, ~f=p => !Piece.is_linebreak(p));
-  List.for_all(row, ~f=Piece.is_complete)
-    ? Int.max_value : Option.value(start, ~default=List.length(spaces));
+  let rec first =
+    fun
+    | [] => Int.max_value
+    | [p, ..._] when Piece.is_linebreak(p) => Int.max_value
+    | [Piece.Tile(t), ..._] when !Tile.is_complete(t) =>
+      CanonicalCompletion.opening_indent(start, List.length(spaces), t)
+    | [_, ...rest] => first(rest);
+  first(rest);
 };
 
 /* The walk consumes the canonical completion's partitioner — the same

@@ -1266,6 +1266,12 @@ let across_blank = (~indent, incomplete, rest) => {
     ? Some((whitespace, level, next)) : None;
 };
 
+/* A nested body starting beside its parent's brace inherits the
+   member column. An ordinary unfinished operand takes its continuation
+   from the spaces actually written on the first line. */
+let opening_indent = (member, spaces, tile) =>
+  open_body(tile) ? Option.value(member, ~default=spaces) : spaces;
+
 /* Partition each segment before removing its original spaces.
    After the first incomplete tile, a blank line or a line no deeper
    than that tile can start a new partition. */
@@ -1285,6 +1291,7 @@ let partition_segment =
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
+            member: option(int), /* beside a member body's opening brace */
             line_indent: int, /* spaces since last linebreak */
             past_indent: bool, /* have we seen non-space on this line? */
             incomplete_indent: option(int),
@@ -1312,6 +1319,7 @@ let partition_segment =
             next,
             List.rev_append(whitespace, [p, ...acc]),
             incomplete_acc,
+            None,
             level,
             false,
             incomplete_indent,
@@ -1325,6 +1333,7 @@ let partition_segment =
             after_spaces,
             [],
             [],
+            None,
             0,
             false,
             None,
@@ -1342,6 +1351,7 @@ let partition_segment =
           rest,
           [p],
           [],
+          None,
           0,
           false,
           None,
@@ -1353,6 +1363,7 @@ let partition_segment =
           rest,
           [p, ...acc],
           incomplete_acc,
+          None,
           0,
           false,
           incomplete_indent,
@@ -1365,6 +1376,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent + 1,
         false,
         incomplete_indent,
@@ -1376,6 +1388,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent,
         past_indent,
         incomplete_indent,
@@ -1384,7 +1397,7 @@ let partition_segment =
     | [Piece.Tile(t) as p, ...rest] when !Tile.is_complete(t) =>
       let new_incomplete_indent =
         switch (incomplete_indent) {
-        | None => Some(line_indent)
+        | None => Some(opening_indent(member, line_indent, t))
         | some => some
         };
       go(
@@ -1392,6 +1405,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
+        member,
         line_indent,
         true,
         new_incomplete_indent,
@@ -1403,6 +1417,7 @@ let partition_segment =
         rest,
         [p, ...acc],
         incomplete_acc,
+        member,
         line_indent,
         true,
         incomplete_indent,
@@ -1410,16 +1425,7 @@ let partition_segment =
     };
   };
   List.for_all(seg, ~f=Piece.is_complete)
-    ? [(seg, [])]
-    : go(
-        [],
-        seg,
-        [],
-        [],
-        Option.value(first, ~default=0),
-        Option.is_some(first),
-        None,
-      );
+    ? [(seg, [])] : go([], seg, [], [], first, 0, false, None);
 };
 
 /* === Orphaned rule chains ===

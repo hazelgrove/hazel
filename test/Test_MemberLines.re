@@ -570,6 +570,15 @@ let boundaries = [
     Exp,
     "module M = {\n  module N = {let a = 1;\n    let b = 2§}§;\n  let c = 3\n} in M.c",
   ),
+  /* A line beyond the opening row continues an ordinary operand.
+     A member starting on its own line has its own written indentation. */
+  unfinished(Exp, "1:{let a:(\n  Int}", "1:{let a:(Int)}"),
+  unfinished(Exp, "{type A=(\n  Int}", "{type A=(Int)}"),
+  unfinished(
+    Exp,
+    "{\n  let a=if true then\n  1}",
+    "{let a=if true then ? else 1}",
+  ),
   unfinished(
     Mod,
     "module M = {let q = (1\n  let next = 1;\n  let after = 2\n};\nM.next",
