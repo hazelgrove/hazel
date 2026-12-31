@@ -1063,6 +1063,8 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
         Action.Move(Local(Right, ByChar))
       | _ => a
       }
+    /* Advancing replaces only a literal keystroke inside an
+       existing token with no selection to replace. */
     | _ => a
     };
   let apply = () => perform(~settings, ~statics, ~syntax, ~root, a, state);
