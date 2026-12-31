@@ -7674,7 +7674,7 @@ and resolved_utyp_to_info_map_once =
   /* Preserve siblings in the displayed signature. Read the members
      on their own only when a projection asks for one. */
   let path_sig = (m, ty) =>
-    switch (Grammar.written(carrier(m, ty).head).term) {
+    switch (Typ.written_term(carrier(m, ty).head)) {
     | Sig(s) => Some(s)
     | _ => None
     };

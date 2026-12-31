@@ -428,6 +428,24 @@ let law_tests = [
       );
     })
   ),
+  test_case(
+    "a hidden type function keeps its path and its arguments",
+    `Quick,
+    () => {
+      let member = tp(Param(tvar("F"), [tvar("a")]));
+      let typ = signature([sig_item(SigType(member, None))]);
+      let (ctx, m) =
+        Typ.bind_var(Ctx.empty, ~name="m", ~id=Id.mk(), ~typ, ());
+      let path = Typ.project(t(Var(m)), ["F"]);
+      let ctx = Ctx.extend_alias(ctx, name("A"), Id.mk(), path);
+      switch (Typ.view(ctx, t(TypParamAp(var("A"), int_())))) {
+      | Hidden(owner, [arg]) =>
+        same("member", path, owner);
+        same("argument", int_(), arg);
+      | _ => fail("expected m.F applied to Int")
+      };
+    },
+  ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
       let head = Typ.head(ctx(), ty);

@@ -186,8 +186,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     switch (written_term(node)) {
     | Prod(_) =>
       let outer = products^;
-      products :=
-        [(ids(node), IdTagged.ids(Grammar.written(node'))), ...outer];
+      products := [(ids(node), ids(node')), ...outer];
       let node' = cont(node');
       products := outer;
       node';

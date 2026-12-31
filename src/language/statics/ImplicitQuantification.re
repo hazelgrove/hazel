@@ -1217,15 +1217,13 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Sig(_) => None
   };
 
-let rec under_implicit_polys = (ctx: Ctx.t, ty: Typ.t): (Ctx.t, Typ.t) => {
-  let ty = MatchedTyp.head(ctx, ty);
-  switch (split_implicit_poly(ty)) {
-  | Some((tp, body)) =>
+let rec under_implicit_polys = (ctx, ty) =>
+  switch (Typ.view(ctx, ty)) {
+  | Poly(tp, body) when is_implicit_tpat(tp) =>
     let (ctx, _, body) = Typ.under_binder(ctx, tp, body);
     under_implicit_polys(ctx, body);
-  | None => (ctx, ty)
+  | head => head
   };
-};
 
 /* An implicit `poly` nested inside a type is kept, since hiding it would
    show a different type: `(a -> a, Int)` would read as

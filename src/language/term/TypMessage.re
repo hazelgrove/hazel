@@ -687,7 +687,7 @@ let rec diff =
     let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
     let wrapped_replaced =
       ids(t2) |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
-    wrapped_replaced ? IdTagged.ids(Grammar.written(ty')) @ inner : inner;
+    wrapped_replaced ? ids(ty') @ inner : inner;
   /* Runtime knowing less than statics is not something runtime supplied:
      `?` on the right is unmarked whatever stands on the left. */
   | (_, Unknown(_)) => []
