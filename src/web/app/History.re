@@ -54,10 +54,10 @@ module Update = {
       (~import_log, ~get_log_and, ~schedule_action, direction, model: Model.t) =>
     switch (JumpHistory.travel(direction, model.current, model.jumps)) {
     | None => return_quiet(model)
-    | Some(((change, selection, move), jumps)) =>
+    | Some(({change, selection, move}, jumps)) =>
       let page =
         switch (change) {
-        | None => model.current
+        | None => return_quiet(model.current)
         | Some(action) =>
           Page.Update.update_model(
             ~import_log,
@@ -65,8 +65,7 @@ module Update = {
             ~schedule_action,
             Editors(action),
             model.current,
-          ).
-            model
+          )
         };
       let moved =
         Page.Update.update(
@@ -75,7 +74,7 @@ module Update = {
           ~schedule_action,
           Editors(move),
           {
-            ...page,
+            ...page.model,
             selection,
           },
         );
@@ -84,7 +83,7 @@ module Update = {
         ...moved,
         historic: false,
         jump: false,
-        is_edit: moved.is_edit || Option.is_some(change),
+        is_edit: moved.is_edit || page.is_edit,
         scroll: Always,
         model: {
           ...model,

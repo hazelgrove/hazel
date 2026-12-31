@@ -128,6 +128,12 @@ let on_slide =
   };
 };
 
+type navigation = {
+  change: option(Editors.Update.t),
+  selection: Editors.Selection.t,
+  move: Editors.Update.t,
+};
+
 let destination = (page: Page.Model.t, place: entry) => {
   open OptUtil.Syntax;
   let* (editors, change) = on_slide(place.slide, page.editors);
@@ -142,7 +148,7 @@ let destination = (page: Page.Model.t, place: entry) => {
   let+ move = info.editor_action(Move(Goal(goal)));
   let switch_slide =
     Option.some_if(!Poly.equal(slide(page.editors), place.slide), change);
-  (switch_slide, place.selection, move);
+  {change:switch_slide, selection:place.selection, move};
 };
 
 let travel = (direction: Direction.t, page, history) => {

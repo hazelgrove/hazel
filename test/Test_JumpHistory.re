@@ -39,9 +39,17 @@ let jump = (m, i) => {
   apply(m, edit(Move(Goal(TileId(target)))));
 };
 
+/* Page.Update.get_editor always reads user_impl in an exercise, even when
+   the jump actually landed in another cell. Inspect the selected editor. */
+let selected = (m: History.Model.t) => {
+  let cursor = Editors.Selection.get_cursor_info(
+    ~inject=_ => Ui_effect.Ignore, ~selection=m.current.selection, m.current.editors);
+  Option.value_exn(cursor.editor).state.zipper;
+};
+
 let same_place = (name, expected, actual) => {
-  let a = Zipper.unselect(Zipper.clear_buffer(zipper(expected)));
-  let b = Zipper.clear_buffer(zipper(actual));
+  let a = Zipper.unselect(Zipper.clear_buffer(selected(expected)));
+  let b = Zipper.clear_buffer(selected(actual));
   /* Step Into also places a manual probe. Its printed wrapper is not code. */
   let print = (z: Zipper.t) =>
     Test_Editing.printer({
@@ -65,7 +73,7 @@ let same_place = (name, expected, actual) => {
 };
 
 /* Each Back visits the place the jump left, with exactly the current program. */
-let back_preserves_program = (m, expected) => {
+let back_preserves_program = m => {
   let returned = apply(m, back);
   check(
     bool,
@@ -76,6 +84,11 @@ let back_preserves_program = (m, expected) => {
       Segment.sexp_of_t(program(returned)),
     ),
   );
+  returned;
+};
+
+let previous_stop = (m, expected) => {
+  let returned = back_preserves_program(m);
   same_place("Back visits the previous caret", expected, returned);
   returned;
 };
@@ -86,7 +99,7 @@ let round_trip = (initial, targets) => {
     List.fold(targets, ~init=(initial, []), ~f=((m, stops), i) =>
       (jump(m, i), [m, ...stops])
     );
-  let first = List.fold(previous, ~init=last, ~f=back_preserves_program);
+  let first = List.fold(previous, ~init=last, ~f=previous_stop);
   let destinations = List.tl_exn(List.rev([last, ...previous]));
   let again =
     List.fold(
@@ -109,7 +122,7 @@ let follows_edit = (initial, width) => {
   let left = jump(initial, 0);
   let changed =
     go(left, [edit(Move(Start)), edit(Paste(String.make(width, ' ')))]);
-  let returned = apply(changed, back);
+  let returned = back_preserves_program(changed);
   let z = zipper(returned);
   check(
     bool,
@@ -315,7 +328,9 @@ let cells = () => {
   let returned = apply(jumped, back);
   expect(YourImpl, returned);
   same_place("previous cell caret", m, returned);
-  expect(Prelude, apply(returned, forward));
+  let again = apply(returned, forward);
+  expect(Prelude, again);
+  same_place("Forward restores the problem caret", jumped, again);
 };
 
 let step_into = () => {
