@@ -658,31 +658,14 @@ and closed_items =
           ty => closed(called(~written_out, ~definitions, at, ty)),
           item,
         );
-      let shown: Sig.t =
-        switch (shown.term) {
-        | SigType(tp, Some(ty))
-            when
-              !TPat.in_previous_scope(tp, ty)
-              && List.exists(TypWalk.type_dependencies(ty), ~f=x =>
-                   List.exists(all, ~f=({ root, _ }) =>
-                     Grammar.equal_member_root(
-                       root,
-                       TypeRoot(TyVar.written(x)),
-                     )
-                   )
-                 ) => {
-            ...shown,
-            term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
-          }
-        | _ => shown
-        };
       (
         (extend(inside, declared, typ), extend(before, declared, typ)),
         shown,
       );
     },
   )
-  |> ClosedSig.of_items;
+  |> ClosedSig.of_items
+  |> WrittenNames.for_display;
 }
 and written_items = (~written_out, ~definitions, scope, items: list(Sig.t)) => {
   let ahead = Typ.forward_scope(TermBase.signature_heads(items));

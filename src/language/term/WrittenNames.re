@@ -86,6 +86,40 @@ let members =
     | _ => [],
   );
 
+/* Only a member reference names a sibling. A free variable with the
+   same spelling is from outside. Use nonrec if the current or a later
+   declaration would capture it. If the equation also needs a later
+   member, keep the forward scope and name the outer binder apart. */
+let for_display = items => {
+  let name = item =>
+    Sig.declares_type(item)
+      ? Option.map(Sig.declared_by(item), ~f=fst) : None;
+  let later =
+    ref(
+      String.Set.of_list(List.filter_map(ClosedSig.items(items), ~f=name)),
+    );
+  ClosedSig.map(
+    (item: Sig.t): Sig.t => {
+      let future = later^;
+      Option.iter(name(item), ~f=x => later := Set.remove(future, x));
+      switch (item.term) {
+      | SigType(tp, Some(ty))
+          when
+            !TPat.in_previous_scope(tp, ty)
+            && List.exists(TypWalk.type_dependencies(ty), ~f=x =>
+                 Set.mem(future, TyVar.written(x))
+               )
+            && !Set.exists(members(ty), ~f=Set.mem(future)) => {
+          ...item,
+          term: SigType(TPat.temp(Nonrec(tp)), Some(ty)),
+        }
+      | _ => item
+      };
+    },
+    items,
+  );
+};
+
 /* Whether [ty] is written alike in both scopes: all that it looks up is the
    same in them. A type can be in more places than we can afford to visit, and
    under other binders in each, so it is written once for all such scopes. */
@@ -647,6 +681,7 @@ let apart =
                   ...scope,
                   depth,
                 });
+              let items = for_display(items);
               let heads = TermBase.signature_heads(ClosedSig.items(items));
               let future = ahead(~member, ~sibling=depth, local^, heads);
               let items =

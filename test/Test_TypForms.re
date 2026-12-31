@@ -1020,26 +1020,19 @@ let abbreviate_tests =
         );
       },
     ),
-    test_case(
-      "a cut still names an outer type apart",
-      `Quick,
-      () => {
-        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
-        /* In a closed signature only a TypeMember can name a sibling. */
-        let inner =
-          t(
-            Sig(
-              Closed(
-                ClosedSig.of_items([
-                  member("T", int_()),
-                  member("U", var("T")),
-                ]),
-              ),
-            ),
-          );
-        abbreviated_typ(t(Sig(Open([member("T", inner)]))));
-      },
-    ),
+  ]
+  @ at_budgets("a cut still names an outer type apart", (~every) => {
+      let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+      /* In a closed signature only a TypeMember can name a sibling. */
+      let check = items => {
+        let inner = t(Sig(Closed(ClosedSig.of_items(items))));
+        abbreviated_typ(~every, t(Sig(Open([member("T", inner)]))));
+      };
+      let items = [member("T", int_()), member("U", var("T"))];
+      check(items);
+      check(List.rev(items));
+    })
+  @ [
     test_case(
       "a list type applied to unit needs a space",
       `Quick,
