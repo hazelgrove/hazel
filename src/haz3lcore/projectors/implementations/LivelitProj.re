@@ -746,6 +746,16 @@ module M: Projector = {
                        UserLivelitEval.update_effects(value, base, action)
                      }
                    ) {
+                   /* A foreign write already invalidates the view and query.
+                      Only a change to the ref itself needs a syntax edit. */
+                   | Ok((new_model, []))
+                       when
+                         List.is_empty(existing)
+                         && Option.is_some(
+                              UserLivelitEval.of_foreign_ref(base),
+                            )
+                         && Exp.fast_equal(base, new_model) =>
+                     local(None)
                    /* A use with no splices before or after is written as a
                       built-in's is. */
                    | Ok((new_model, [])) when List.is_empty(existing) =>
