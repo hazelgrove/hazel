@@ -1231,6 +1231,8 @@ let variant_arguments = e => {
         | BadEntry(_) => ()
         }
       )
+    /* Only Sum owns variant entries. All other types, including new
+       forms, contribute pairs only through their children. */
     | _ => ()
     };
     continue(ty);
