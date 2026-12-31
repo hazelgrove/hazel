@@ -1,6 +1,5 @@
 open Util;
 open Haz3lcore;
-open AgentResult;
 open AgentModel;
 
 module ToolUtils = AgentToolUtils;
@@ -26,23 +25,67 @@ let update =
     )
     : (Model.t, Updated.t(CellEditor.Model.t)) => {
   switch (action) {
-  | ChatSystemAction(chat_archive_action) =>
-    let chat_system =
-      ChatSystem.Update.update(chat_archive_action, model.chat_system);
-    switch (chat_system) {
-    | Ok(chat_system) => (
-        {
-          ...model,
-          chat_system,
-        },
-        editor |> Updated.return,
-      )
-    | Error(error) =>
-      failwith(
-        switch (error) {
-        | Failure.Info(msg) => msg
-        },
-      )
+  /* A newer send may own the stream by the time a timer or HTTP callback
+     runs. Check before clearing pending text, updating context or flushing. */
+  | RetryApiError(_, _, seq)
+  | DoRetryApiSend(_, _, seq)
+  | RetryEmptyResponse(_, _, seq)
+  | HandleLLMResponse(_, _, seq, _)
+  | ApiErrorResponse(_, _, MainRequest(seq))
+  | StreamDelta(_, seq, _, _) when seq < model.main_llm_seq => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | FlushPendingSend(id)
+  | SendMessage(_, id)
+  | RetryApiError(id, _, _)
+  | StreamDelta(id, _, _, _)
+  | AppendSlashCommandOutput(id, _)
+      when !Id.Map.mem(model.chat_system.chat_map, id) => (
+      model,
+      editor |> Updated.return_quiet,
+    )
+  | ChatSystemAction(chat_system_action) =>
+    let apply = (model: Model.t): Model.t => {
+      ...model,
+      chat_system:
+        ChatSystem.Update.update(chat_system_action, model.chat_system)
+        |> ChatSystem.Update.get,
+    };
+    switch (chat_system_action) {
+    | ChatSystem.Update.Action.DeleteChat(chat_id) =>
+      /* Cancel the chat's in-flight work first, so its late replies are
+         dropped and sends queued in the now-current chat go out. */
+      let model = apply(AgentSend.cancel_work_for_chat(chat_id, model));
+      let model =
+        if (Id.Map.is_empty(model.chat_system.chat_map)) {
+          {
+            ...model,
+            chat_system:
+              ChatSystem.Update.update(
+                NewChat(
+                  model.prompting.system_prompt,
+                  model.prompting.dev_notes,
+                ),
+                model.chat_system,
+              )
+              |> ChatSystem.Update.get,
+          };
+        } else {
+          model;
+        };
+      AgentSend.schedule_flush_pending_if_idle_for_chat(
+        model,
+        model.chat_system.current,
+        schedule_action,
+      );
+      (model, editor |> Updated.return);
+    | SwitchChat(_)
+    | NewChat(_)
+    | SwitchScreen(_)
+    | SaveTextBoxContent(_)
+    | SlashMenuAdjustSelection(_)
+    | ChatAction(_) => (apply(model), editor |> Updated.return)
     };
   | SendMessage(message, chat_id) =>
     AgentSend.send_message(message, chat_id, model, editor, schedule_action)
@@ -203,7 +246,7 @@ let update =
       editor,
       schedule_action,
     )
-  | RetryApiError(chat_id, attempt) =>
+  | RetryApiError(chat_id, attempt, _) =>
     AgentSend.retry_api_error(
       chat_id,
       attempt,
@@ -211,7 +254,7 @@ let update =
       editor,
       schedule_action,
     )
-  | DoRetryApiSend(chat_id, attempt) =>
+  | DoRetryApiSend(chat_id, attempt, _) =>
     AgentSend.do_retry_api_send(
       chat_id,
       attempt,
@@ -220,7 +263,7 @@ let update =
       settings,
       schedule_action,
     )
-  | RetryEmptyResponse(chat_id, attempt) =>
+  | RetryEmptyResponse(chat_id, attempt, _) =>
     AgentSend.retry_empty_response(
       chat_id,
       attempt,

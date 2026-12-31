@@ -77,3 +77,5 @@ let retry_empty_response:
     Action.t => unit
   ) =>
   (AgentModel.Model.t, Updated.t(CellEditor.Model.t));
+let cancel_work_for_chat:
+  (Haz3lcore.Id.t, AgentModel.Model.t) => AgentModel.Model.t;

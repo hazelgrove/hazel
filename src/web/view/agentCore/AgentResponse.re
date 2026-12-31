@@ -43,7 +43,9 @@ let handle_llm_response =
         Option.value(~default=-1, model.last_empty_retry_attempt);
       let next_retry = current_retry + 1;
       if (next_retry < AgentSend.max_empty_retries) {
-        schedule_action(Action.RetryEmptyResponse(chat_id, next_retry));
+        schedule_action(
+          Action.RetryEmptyResponse(chat_id, next_retry, flight_seq),
+        );
         (
           {
             ...model,

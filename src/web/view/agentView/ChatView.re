@@ -330,6 +330,26 @@ let view =
                       [
                         div_c("history-chat-item-title", [text(chat.title)]),
                         div_c("history-chat-item-time", [text(time_ago)]),
+                        Node.button(
+                          ~attrs=[
+                            clss(["history-chat-item-delete"]),
+                            Attr.title("Delete chat"),
+                            Attr.create("aria-label", "Delete chat"),
+                            Attr.on_click(_ =>
+                              Effect.Many([
+                                Effect.Stop_propagation,
+                                agent_inject(
+                                  Agent.Update.Action.ChatSystemAction(
+                                    ChatSystem.Update.Action.DeleteChat(
+                                      chat.id,
+                                    ),
+                                  ),
+                                ),
+                              ])
+                            ),
+                          ],
+                          [text("×")],
+                        ),
                       ],
                     );
                   },
