@@ -3619,6 +3619,10 @@ let tool_json_tests = (
             "mark_active_task_failed",
             "add_new_subtask_to_active_task",
             "reorder_subtasks_in_active_task",
+            "update_active_task",
+            "update_active_subtask",
+            "delete_task",
+            "delete_subtask",
           ],
           ToolUtils.workbench_tool_names,
         );

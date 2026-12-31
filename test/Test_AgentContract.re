@@ -15,7 +15,13 @@ let chat = ((agent: Agent.Model.t, _)) =>
 let zipper = ((_, cell: CellEditor.Model.t)) =>
   cell.editor.editor.state.zipper;
 
-let call = ((model: Agent.Model.t, cell_editor), name, fields) => {
+let call =
+    (
+      ~settings=Settings.Model.init,
+      (model: Agent.Model.t, cell_editor),
+      name,
+      fields,
+    ) => {
   let tool_call =
     Test_AgentMultiTool.tool_call("test", name, `Assoc(fields));
   let (agent, updated, message) =
@@ -24,7 +30,7 @@ let call = ((model: Agent.Model.t, cell_editor), name, fields) => {
         ~tool_call,
         ~model,
         ~cell_editor,
-        ~settings=Settings.Model.init,
+        ~settings,
         ~chat_id=model.chat_system.current,
       )
     );
@@ -44,8 +50,8 @@ let apply = (state, name, args) => {
 
 let title = name => [("title", `String(name))];
 
-let refusal = (state, name, fields, reason) => {
-  let (next, result) = call(state, name, fields);
+let refusal = (~settings=?, state, name, fields, reason) => {
+  let (next, result) = call(~settings?, state, name, fields);
   check(
     bool,
     name ++ " must refuse",
@@ -425,6 +431,120 @@ let bare_body = () => {
   };
 };
 
+let paste_cases = {
+  open QCheck.Gen;
+  let gen = {
+    let* stuck = bool;
+    let* code =
+      Programs.gen(
+        ~one_result=true,
+        {
+          ...Programs.running,
+          size: 3,
+          stuck,
+          shadows: true,
+          quotations: false,
+        },
+      );
+    let+ text = Test_TypingOrder.agent_expression;
+    ("let patch = 0 in\n" ++ code, text, stuck);
+  };
+  QCheck.make(gen, ~print=QCheck.Print.(triple(string, string, bool)));
+};
+
+let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+
+let by_hand = (initial, text) => {
+  let id =
+    switch (Language.Exp.term_of(term(initial))) {
+    | Let(_, rhs, _) => Language.Exp.rep_id(rhs)
+    | _ => fail("missing patch definition")
+    };
+  let selected = Select.tile(id, initial) |> Option.value_exn;
+  switch (
+    Test_Editing.perform_one(
+      ~settings=Settings.Model.init.core,
+      Paste(text),
+      selected,
+    )
+  ) {
+  | Ok(z) => z
+  | Error(e) => fail("hand paste: " ++ Action.Failure.show(e))
+  };
+};
+
+let generated_stuck = QuickAndSlow.aim("stuck forms enabled");
+let generated_module = QuickAndSlow.aim("program with a module");
+
+let spaced = QuickAndSlow.aim("continuations with new spaces");
+
+/* Even if materializing inserts spaces, every old piece must survive in place. */
+let same_continuation = (before, after) => {
+  let rest = z => Zipper.unselect_and_zip(z) |> List.tl_exn;
+  let old = rest(before);
+  let next = rest(after);
+  if (!Poly.equal(old, next)) {
+    let known = EditIdentity.index(old);
+    let existing = p =>
+      !Piece.is_space(p) || Id.Map.mem(known, Piece.id(p));
+    let kept = Segment.map_deep(List.filter(~f=existing), next);
+    if (!Poly.equal(old, kept)
+        || !EditingPrelude.equal_segment(SpaceNormalize.go(old), next)) {
+      QCheck.Test.fail_reportf(
+        "changed continuation or ids: %s",
+        Test_AgentTools.render_zipper(after),
+      );
+    };
+    QuickAndSlow.reach(spaced);
+  };
+};
+
+/* Updating a definition agrees with hand paste and preserves the other pieces. */
+let same_as_paste = ((code, text, stuck)) => {
+  let initial = AtOnce.zipper(code);
+  let manual = by_hand(initial, text);
+  let (next, _) =
+    edit(from_zipper(initial), "update_definition", "patch", Some(text));
+  let actual = zipper(next);
+  if (!Language.Equality.syntactic.exp(term(manual), term(actual))) {
+    QCheck.Test.fail_reportf(
+      "hand paste %s, tool %s",
+      Test_AgentTools.render_zipper(manual),
+      code_of(next),
+    );
+  };
+  same_continuation(initial, actual);
+  if (stuck) {
+    QuickAndSlow.reach(generated_stuck);
+  };
+  if (Programs.has_module(term(initial))) {
+    QuickAndSlow.reach(generated_module);
+  };
+  true;
+};
+
+/* The generated continuations can be large even at size one. Exercise the
+   smallest spacing example in quick runs with a generated replacement. */
+let small_paste =
+  QCheck.make(
+    QCheck.Gen.map(
+      text => ({|let patch = 0 in (a="")|}, text, false),
+      Test_TypingOrder.agent_expression,
+    ),
+    ~print=QCheck.Print.(triple(string, string, bool)),
+  );
+
+let paste_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=24,
+    ~aims=[generated_stuck, generated_module, spaced],
+    ~slow_cases=paste_cases,
+    "definition update agrees with paste and preserves the continuation",
+    small_paste,
+    same_as_paste,
+  );
+
 let edit_tests =
   [test_case("splice separates a bare body", `Quick, bare_body)]
   @ [test_case("malformed paths refuse", `Quick, malformed_path)]
@@ -448,13 +568,100 @@ let edit_tests =
       probes,
     );
 
+/* Finishing or failing a step advances through the displayed order to exhaustion. */
+let advance = (failed, name, steps) => {
+  let (tool, key, status) =
+    AgentWorkbench.Model.(
+      failed
+        ? ("mark_active_subtask_failed", "reason", Failed)
+        : ("mark_active_subtask_complete", "summary", Completed)
+    );
+  let initial = apply(start("1"), "create_new_task", create(name, steps));
+  let active = state =>
+    Option.value_exn(
+      AgentWorkbench.Utils.MainUtils.active_task(board(state)),
+    );
+  let final =
+    List.fold(
+      steps,
+      ~init=initial,
+      ~f=(state, step) => {
+        check(
+          option(string),
+          "next step in order",
+          Some(step),
+          active(state).active_subtask,
+        );
+        let next = apply(state, tool, [(key, `String(step))]);
+        let recorded =
+          AgentWorkbench.Utils.SubtaskUtils.find_subtask(active(next), step)
+          |> Option.value_exn;
+        let info = Option.value_exn(recorded.completion_info);
+        check(string, "recorded on the right step", step, info.summary);
+        check(bool, "correct status", true, Poly.equal(info.status, status));
+        next;
+      },
+    );
+  check(
+    option(string),
+    "no remaining step",
+    None,
+    active(final).active_subtask,
+  );
+};
+
+let in_mode = session_mode => {
+  ...Settings.Model.init,
+  agent_globals: {
+    ...Settings.Model.init.agent_globals,
+    session_mode,
+  },
+};
+
+/* The current mode and individual tool toggles still apply when a reply arrives. */
+let disabled_tools = () => {
+  let state = start("let x = 1 in x");
+  let fields = [("path", `String("x")), ("code", `String("2"))];
+  refusal(
+    ~settings=in_mode(Plan),
+    state,
+    "update_definition",
+    fields,
+    "disabled",
+  );
+  let state = apply(state, "create_new_task", create("t", ["s"]));
+  refusal(
+    ~settings=in_mode(Converse),
+    state,
+    "delete_task",
+    title("t"),
+    "disabled",
+  );
+  let (agent, cell) = state;
+  let disabled = {
+    ...agent,
+    prompting: {
+      ...agent.prompting,
+      disabled_tool_names: ["update_definition"],
+    },
+  };
+  refusal((disabled, cell), "update_definition", fields, "disabled");
+};
+
 let tests = (
   "AgentContract",
   edit_tests
+  @ paste_law
   @ plan_law("missing task and step names are refused", missing_names)
   @ plan_law("duplicate creation preserves the plan", distinct_plans)
   @ plan_law(
       "rename keeps order and deletion clears both pointers",
       rename_then_delete,
-    ),
+    )
+  @ plan_law(
+      "completed steps advance to the next pending step",
+      advance(false),
+    )
+  @ plan_law("failed steps advance to the next pending step", advance(true))
+  @ [test_case("disabled tools refuse on receipt", `Quick, disabled_tools)],
 );
