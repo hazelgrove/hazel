@@ -92,7 +92,17 @@ let keys_of = (text: string): list(string) =>
 /* Read a run of characters together when it can only lengthen a token.
    In a string, comment or quoted label this also avoids walking the
    whole rest of the program for each key after an odd quote. */
-let next_keys = (z: Zipper.t, cs: list(string)) => {
+let next_keys = (~batch_at_end=false, z: Zipper.t, cs: list(string)) => {
+  let at_end =
+    batch_at_end
+    && List.is_empty(z.relatives.ancestors)
+    && (
+      switch (snd(z.relatives.siblings)) {
+      | []
+      | [Grout(_)] => true
+      | _ => false
+      }
+    );
   let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
@@ -107,6 +117,17 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
           '`';
         };
       (c => !String.contains(c, delim));
+    /* The `in` of `ink` would briefly close an enclosing let and bring
+       back all its saved pieces. Stop before ^ so a following trigger
+       gets its own key. */
+    | (Outer, [], None)
+        when
+          at_end
+          && !
+               Option.exists(
+                 Zipper.neighbor_token(Left, z),
+                 ~f=Token.is_potential_operand,
+               ) => Token.is_wordish
     /* Before existing code, a prefix of a pasted name must not claim a
        delimiter to its right (`forall2` before `->`). Where a character
        can join the right token, insertion must still place the caret
@@ -131,12 +152,20 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
     | (Outer | Inner(_), _, _) => (_ => false)
     };
   switch (List.split_while(cs, ~f=continues), cs) {
-  /* A delimiter the surrounding form awaits has to fill the hole at
-     the caret on its first key, before the form closes. */
+  /* At the end only batch whole words. Type a delimiter and any
+     continuation of a left operand key by key: the prefix can set the
+     sort of a new item, as for type after a newline in a module.
+     Before existing code a delimiter the surrounding form awaits has
+     to fill the hole at the caret before the form closes. */
   | (([_, _, ..._] as keys, _), [c, ...rest])
       when
         z.caret == Outer
-        && Option.is_some(Zipper.find_missing_shard(String.concat(keys), z)) => (
+        && {
+          let word = String.concat(keys);
+          at_end
+            ? List.mem(Form.delims, word, ~equal=String.equal)
+            : Option.is_some(Zipper.find_missing_shard(word, z));
+        } => (
       [c],
       rest,
     )
@@ -188,13 +217,14 @@ let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
 let type_keys =
     (
       ~loading,
+      ~batch_at_end,
       ~name: string,
       ~root,
       ~last: string,
       z: Zipper.t,
       cs: list(string),
     ) => {
-  let (keys, rest) = next_keys(z, cs);
+  let (keys, rest) = next_keys(~batch_at_end, z, cs);
   let z =
     try(
       Settle.type_text(
@@ -613,18 +643,21 @@ let read =
     (
       ~loading=false,
       ~name,
-      ~within_budget=() => true,
+      ~within_budget=?,
       ~min_segment_size,
       ~root,
       z,
       str,
     ) => {
+  /* The bounded reader checks its budget after each key of a word. */
+  let batch_at_end = Option.is_none(within_budget);
+  let within_budget = Option.value(within_budget, ~default=() => true);
   let rec go = (~last, settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
     | [_, ..._] =>
-      switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
+      switch (type_keys(~loading, ~batch_at_end, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If

@@ -109,6 +109,18 @@ type reading = {
   child_of: option((string, int)),
 };
 
+/* The prefix of ink can take the in of the enclosing let. */
+let member_calls = lines => {
+  text:
+    "let m = {\n"
+    ++ String.concat(
+         List.map(lines, ~f=e => "let x = f(ink, " ++ e ++ ");\n"),
+       )
+    ++ "} in m",
+  root: Sort.Exp,
+  child_of: None,
+};
+
 /* The surroundings, finished or not, each with one line for each of these
    expressions. */
 let surroundings: list(list(string) => reading) = {
@@ -125,6 +137,7 @@ let surroundings: list(list(string) => reading) = {
   let after = (opening, body) => read(lines => opening ++ body(lines));
   [
     read(lets),
+    member_calls,
     read(lines => "module M = {\n" ++ members(lines) ++ "\n} in M.x"),
     read(lines => "let f = fun x -> (\n" ++ lets(lines) ++ ") in f(1)"),
     read(lines =>
@@ -832,6 +845,7 @@ let after_a_cut =
       "{ let a = b = c = 1 in x; 2 in",
       "{ let a = 1 + 2 + 3 in x }",
       "{let=,)= in",
+      "let m = { let x = f(ink, inside); let y = int_of_float(x) } in m",
       "{ let y = a, x) = 1 in 2}",
     ],
     ~f=text =>
@@ -961,6 +975,20 @@ let tests = (
         [(1, Deferral, IntType), (0, Var("x"), IntType)],
         false,
       )),
+    ),
+    Alcotest.test_case(
+      "type after a newline starts a module item, even across a paste",
+      `Quick,
+      () => {
+        let start = "`l`\nt";
+        let zipper_init = typed_zipper(start, ~root=Mod) |> Option.value_exn;
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          reads_as_typed(start ++ "ype ", ~root=Mod)
+          && reads_as_typed(~zipper_init, "ype ", ~root=Mod),
+        );
+      },
     ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
@@ -1352,6 +1380,12 @@ let tests = (
   @ lines_law
   @ growth_law
   @ [
+    Alcotest.test_case("in inside a call in each module member", `Quick, () =>
+      each_line_costs_the_same(~n=6, n =>
+        member_calls(List.init(n, ~f=_ => "1"))
+      )
+      |> Result.iter_error(~f=Alcotest.fail)
+    ),
     Alcotest.test_case("inner bindings in a module member", `Slow, () =>
       each_line_costs_the_same(~n=64, n =>
         {
