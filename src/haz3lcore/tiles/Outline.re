@@ -264,7 +264,9 @@ let children = (~tile, ~fold, p: Piece.t) =>
   | Projector({ kind: Fold, syntax, _ }) => [
       fold(syntax, Piece.unparenthesize(syntax)),
     ]
-  | _ => []
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => []
   };
 
 /* Only building a new row needs the sorts of the children. Looking
