@@ -8,3 +8,5 @@ let space: unit => Piece.piece;
 let last_token: Piece.t => option(Token.t);
 let first_token: Piece.t => option(Token.t);
 let go: (~canonicalize: bool=?, Segment.t) => Segment.t;
+/* The rows of a comment follow its first one, as in a reindented program. */
+let go_with_comments: (~canonicalize: bool=?, Segment.t) => Segment.t;

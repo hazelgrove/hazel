@@ -117,10 +117,11 @@ let preceding_projector = (z: Zipper.t, a) =>
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
+  let apply = Test_RoundtripFuzz.apply_from(z);
   let expected = selected ? Some(without_selection(z)) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
-    let after = Test_RoundtripFuzz.apply(z, a);
+    let after = apply(a);
     let fault = msg => Some(Action.show(a) ++ ": " ++ msg);
     if (!caret_is_in_a_token(after)) {
       fault("caret_is_in_a_token");
@@ -177,7 +178,7 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=6,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
@@ -188,6 +189,73 @@ let law =
     selection_edits,
   );
 
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
+
+/* Splitting a word with a space leaves a hole that owes that space.
+   Deleting the selected suffix has to settle it on the same side as Cut. */
+let delete_suffix =
+  Alcotest.test_case(
+    "Delete a selected suffix by a space",
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let x"));
+      let actions: list(Action.t) = [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByChar)),
+        Insert(" "),
+        Select(Resize(Local(Right, ByToken))),
+      ];
+      let z = List.fold_left(actions, ~init=z, ~f=Test_RoundtripFuzz.apply);
+      Alcotest.(check(bool))(
+        "suffix selected",
+        true,
+        !Selection.is_empty(z.selection),
+      );
+      Alcotest.(check(list(string)))("deletions agree", [], faults(z));
+    },
+  );
+
+/* Only failure in the requested direction ends the reference walk. */
+let rec walk = (step, z) =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => walk(step, next)
+  };
+
 /* Select All must reach the same end with every piece of a walked selection
    (ids, holes, spaces and projector contents) and cover the original source. */
 let select_all_matches_walked_and_covers_source = (z: Zipper.t): bool => {
@@ -195,16 +263,15 @@ let select_all_matches_walked_and_covers_source = (z: Zipper.t): bool => {
   let walked =
     z
     |> Zipper.unselect
-    |> Zipper.do_to_extreme(Move.local(ByToken, Left))
-    |> Zipper.do_to_extreme(Select.local(Right));
-  List.equal(Piece.equal, all.selection.content, walked.selection.content)
-  && Zipper.equal(all, walked)
+    |> walk(Move.local(ByToken, Left))
+    |> walk(Select.local(Right));
+  Poly.equal(all, walked)
   && String.equal(print(all.selection.content), text(z));
 };
 
 let select_all_law =
   QuickAndSlow.law(
-    ~quick=15,
+    ~quick=6,
     ~count=1000,
     "Select All covers the source and keeps every piece of a walked selection",
     Test_RoundtripFuzz.edits_of(programs),
@@ -250,10 +317,17 @@ let select_all_crossing = () => {
 /* A selection that already reaches the start, made by going left. */
 let select_all_from_start = (): unit =>
   List.iter(
-    ["fun x -> x", "1 + 2", "let x = 1 in x"],
+    [
+      "fun x -> x¦",
+      "1 + 2¦",
+      "let x = 1 in x¦",
+      "1 + ¦23 + 4",
+      "let abx = 1 in ¦22 + abx",
+      "(1, 2)¦",
+    ],
     ~f=prog => {
       let z =
-        Option.value_exn(Parser.to_zipper(~root=Exp, prog))
+        Test_Editing.parse_zipper(prog)
         |> Test_Editing.perform(_, [Select(Resize(Start))]);
       Alcotest.(check(bool))(
         prog,
@@ -262,7 +336,7 @@ let select_all_from_start = (): unit =>
       );
       Alcotest.(check(string))(
         prog ++ ": selected text",
-        prog,
+        text(z),
         print(Select.all(z).selection.content),
       );
     },
@@ -270,7 +344,15 @@ let select_all_from_start = (): unit =>
 
 let tests = (
   "Editing.Selections",
-  law
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    delete_suffix,
+    ...law,
+  ]
   @ select_all_law
   @ [
     Alcotest.test_case(

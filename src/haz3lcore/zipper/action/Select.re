@@ -3,10 +3,32 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
+/* Starting a range inside a token, the first step takes that token into
+   the selection and keeps the starting offset. The unit of movement
+   determines how far the focus goes, never where the anchor was. */
+let start_inside = (d, z: t) => {
+  let anchor_caret = z.caret;
+  let z = Zipper.Caret.set(Outer, z);
+  let* z = d == Direction.Left ? Zipper.move(Right, z) : Some(z);
+  Zipper.grow_selection({
+    ...z,
+    selection: {
+      ...z.selection,
+      focus: d,
+      anchor_caret,
+    },
+  });
+};
+
+/* Smart rounding displays the anchor at the outer edge. Only a
+   visible inner anchor requires its token to stay disassembled. */
+let inner_anchor = (sel: Selection.t) =>
+  !sel.smart_rounded && sel.anchor_caret != Outer;
+
 let local = (d: Direction.t, z: t): option(t) => {
   /* An inner anchor belongs to one token. Keep it separate when growing.
      After formatting, even a single piece can contain several delimiters. */
-  let inner = !z.selection.smart_rounded && z.selection.anchor_caret != Outer;
+  let inner = inner_anchor(z.selection);
   let growing = d == z.selection.focus;
   let one_token =
     fun
@@ -23,13 +45,8 @@ let local = (d: Direction.t, z: t): option(t) => {
        Moving first would collapse the range onto its anchor. */
     let z = Zipper.Caret.set(Outer, z);
     growing ? Some(z) : Zipper.select(d, z);
-  } else if (d == Left) {
-    z
-    |> Zipper.Caret.set(Outer)
-    |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
   } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+    start_inside(d, z);
   };
 };
 
@@ -128,50 +145,14 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
 
   switch (z.caret) {
   | Inner(n) when is_empty =>
-    /* Starting from inside a token: pop it into selection and set
-     * anchor_caret. max_idx must be read post-grow via focus_max_idx;
-     * Siblings.neighbor pre-grow returns the whole multi-shard tile
-     * (token_of=None, defaults to 0), which would force Outer here
-     * and over-select. */
+    let+ z = start_inside(d, z);
+    /* Read the length after the grow, which exposes the actual shard. */
     switch (d) {
-    | Right =>
-      let+ z =
-        Zipper.grow_selection({
-          ...z,
-          caret: Outer,
-        });
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      let max_idx = focus_max_idx(z);
-      n < max_idx
-        ? Zipper.Caret.set(Inner(n + 1), z) : Zipper.Caret.set(Outer, z);
-    | Left =>
-      let+ z =
-        {
-          ...z,
-          caret: Outer,
-          selection: {
-            ...z.selection,
-            focus: Left,
-          },
-        }
-        |> Zipper.move(Right)
-        |> Option.bind(~f=z => Zipper.grow_selection(z));
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      n > 0
-        ? Zipper.Caret.set(Inner(n - 1), z) : Zipper.Caret.set(Outer, z);
-    }
+    | Right when n < focus_max_idx(z) => Zipper.Caret.set(Inner(n + 1), z)
+    | Left when n > 0 => Zipper.Caret.set(Inner(n - 1), z)
+    | Left
+    | Right => z
+    };
 
   | Inner(n) =>
     /* Already have a selection; caret is inside the focus-side
@@ -235,28 +216,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
     };
 
     if (at_crossover) {
-      let anchor_caret = z.selection.anchor_caret;
-      switch (anchor_caret) {
-      | CaretBase.Outer =>
-        let anchor_dir = Direction.toggle(z.selection.focus);
-        Some(
-          Zipper.Caret.set(
-            Outer,
-            Zipper.directional_unselect(anchor_dir, z),
-          ),
-        );
-      | CaretBase.Inner(an) =>
-        let locator =
-          Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-        let z = Zipper.directional_unselect(Left, z);
-        Some(
-          Move.canonicalize_inner_unselect(
-            ~locator,
-            ~target_caret=Inner(an),
-            z,
-          ),
-        );
-      };
+      Some(Zipper.directional_unselect(d, z));
     } else {
       switch (d) {
       | Left when n > 0 => Some(Zipper.Caret.set(Inner(n - 1), z))
@@ -306,16 +266,7 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           | _ => false
           };
         if (crossover_at_edge) {
-          let locator =
-            Move.inner_locator_of_piece(Selection.anchor_piece(z.selection));
-          let z = Zipper.directional_unselect(Left, z);
-          Some(
-            Move.canonicalize_inner_unselect(
-              ~locator,
-              ~target_caret=Inner(entry_idx),
-              z,
-            ),
-          );
+          Some(Zipper.directional_unselect(d, z));
         } else {
           Some(enter_token_edge(d, max_idx, z));
         };
@@ -538,6 +489,10 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
     }
   );
 
+/* A click or term lookup identifies a piece. Its selection starts at
+   the edge even when the caret that identified it was inside. */
+let whole_piece = z => Zipper.select(Right, Zipper.Caret.set(Outer, z));
+
 /* Select the (inclusive) range between two shards */
 let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let pl = neighbors =>
@@ -553,7 +508,7 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let* z =
     pl(Zipper.generalized_neighbors(z))
       ? Some(z) : Zipper.do_until(Move.local(ByToken, Left), pl, z);
-  Zipper.do_until(local(Right), pr, z);
+  Zipper.do_until(whole_piece, pr, z);
 };
 
 /* Select a term by its id using term_data extremes, without
@@ -664,7 +619,7 @@ let containing_secondary_run = (z: t): option(t) => {
     | (Some(piece), _) => not_comment_or_space(piece)
     | (None, _) => true;
   let grow_right_until_not_comment_or_space =
-    Zipper.do_until(local(Right), not_comment_or_space_to_right);
+    Zipper.do_until(whole_piece, not_comment_or_space_to_right);
   let move_left_until_not_comment_or_space = z =>
     not_comment_or_space_to_left(Zipper.generalized_neighbors(z))
       ? Some(z)
@@ -699,25 +654,28 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
-    local(Right, z);
-  | (Some(_), _) => local(Right, z)
+    whole_piece(z);
+  | (Some(_), _) => whole_piece(z)
   | (None, _) => None
   };
 };
 
-/* See `select_as_parent` */
-let def_body_indicated =
-    (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
-  let* id = Indicated.index(z);
-  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
-  let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
+/* Escalation from the body must keep it selected. Both keyboard
+   selection and a click on a one-token body ask the same question. */
+let is_def_body = (id, parent_id, info_map) =>
+  switch (Language.Statics.Map.lookup_exp(parent_id, info_map)) {
+  | Some({
+      user_term:
+        {
+          term:
+            Let(_, _, body) | TyAlias(_, _, body) | ModuleExp(_, _, body),
+          _,
+        },
+      _,
+    }) =>
+    Id.equal(Language.IdTagged.rep_id(body), id)
+  | _ => false
   };
-};
 
 /* Rules aren't treated as terms in the syntax model, but we
  * do want to treat them as possible parents for selection */
@@ -765,53 +723,6 @@ let is_rule_tile =
   | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
   | _ => false;
 
-/* Check if id has a module item cls (ModLet, ModType, etc.).
- * Module items are elaborated as nested Lets, so they need
- * special handling to avoid escalating between siblings. */
-let has_mod_cls = (id, info_map) =>
-  switch (Id.Map.find(info_map, id)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        cls: Mod(ModLet | ModType | ModuleMod | ModExp),
-        _,
-      }),
-    ) =>
-    true
-  | Some(
-      Language.Statics.Info.(
-        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-        InfoMod(_) |
-        InfoSig(_) |
-        InfoMPat(_) |
-        InfoLabel(_) |
-        Secondary(_)
-      ),
-    )
-  | None => false
-  };
-
-/* Check if from_id is the body of the definition at parent_id.
- * Returns false for module items (elaborated as nested Lets
- * where each item appears as the "body" of the previous). */
-let is_def_body = (from_id, parent_id, info_map) =>
-  switch (Language.Statics.Map.lookup(parent_id, info_map)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        cls: Mod(ModLet | ModType | ModuleMod),
-        _,
-      }),
-    ) =>
-    false
-  | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
-  };
-
 /* Select a term as a parent. In general we use
  * defs_exclude_bodies=true so definitions are treated as
  * pseudo-terms (header only). But if the indicated piece
@@ -822,7 +733,11 @@ let is_def_body = (from_id, parent_id, info_map) =>
  * or def terms. */
 let select_as_parent =
     (parent_id: Id.t, z: t, term_data: TermData.t, info_map) => {
-  let defs_exclude_bodies = Option.is_none(def_body_indicated(z, info_map));
+  let defs_exclude_bodies =
+    !
+      Option.exists(Indicated.index(z), ~f=id =>
+        is_def_body(id, parent_id, info_map)
+      );
   term(~defs_exclude_bodies, ~case_rules=true, term_data, parent_id, z);
 };
 
@@ -836,9 +751,8 @@ let parent_of = (id: Id.t, z: t, term_data, info_map) => {
 /* Escalate from a fully-matched selection to its parent.
  * Priority order:
  * 1. Def body → parent def (include body in selection)
- * 2. Module item → enclosing module tile {…}
- * 3. Inside case rule → enclosing rule tile |=>
- * 4. Default → parent term from info_map ancestors */
+ * 2. Inside case rule → enclosing rule tile |=>
+ * 3. Default → parent term from info_map ancestors */
 let escalate_from_term =
     (root_id: Id.t, parent_id: Id.t, z: t, term_data: TermData.t, info_map) =>
   if (is_def_body(root_id, parent_id, info_map)) {
@@ -849,11 +763,6 @@ let escalate_from_term =
       parent_id,
       z,
     );
-  } else if (has_mod_cls(root_id, info_map)
-             || !Id.Map.mem(term_data, parent_id)) {
-    /* A parent without syntax is a let that expanding a module made */
-    let* p = Zipper.parent(z);
-    select_as_parent(Piece.id(p), z, term_data, info_map);
   } else {
     /* Find the closest enclosing rule tile in left siblings.
      * Left siblings are in document order, so reverse to
@@ -1027,127 +936,73 @@ let disassemble_all = (seg: Segment.t): Segment.t => {
   go([seg], []);
 };
 
-/* The selection taken to the start (Left) or end (Right) of the program: the
-   zipper that selecting a token at a time until it gets there ends at, built
-   outright. Walking is worse than quadratic, as each step puts the selection's
-   tiles back together. Test_Move checks the two agree. */
-let rec to_extreme = (d: Direction.t, z: t): t =>
-  switch (z.caret) {
-  /* Leaving a token treats a selection in ways of its own. local(d, z)
-     always lands at Outer (or None), so at most one step is taken here. */
-  | Inner(_) =>
-    switch (local(d, z)) {
-    | None => z
-    | Some(z) => to_extreme(d, z)
-    }
-  | Outer =>
+/* Shrinking across an inner anchor keeps just its shard. Pop it
+   from the anchor side, returning the rest to the old focus side. */
+let release_to_anchor = (z: t) => {
+  let sel = z.selection;
+  let anchor =
+    inner_anchor(sel) ? Selection.pop(Selection.toggle_focus(sel)) : None;
+  let (selection, released) =
+    switch (anchor) {
+    | Some((p, rest)) when Option.is_some(Piece.token_of(p)) => (
+        {
+          ...Selection.toggle_focus(sel),
+          content: [p],
+        },
+        rest.content,
+      )
+    | _ => (Selection.mk(~mode=sel.mode, ~focus=sel.focus, []), sel.content)
+    };
+  let relatives =
+    List.is_empty(released)
+      ? z.relatives
+      : z.relatives
+        |> Relatives.prepend(sel.focus, released)
+        |> Relatives.reassemble;
+  {
+    ...z,
+    selection,
+    relatives,
+  };
+};
+
+/* Add the whole side once. An inner anchor needs the same individual
+   shards as grow_selection_raw. Other selections reassemble once. */
+let extend_side = (d: Direction.t, z: t) => {
+  let (l, r) = out_of_ancestors(z.relatives);
+  let (side, siblings) = d == Left ? (l, ([], r)) : (r, (l, []));
+  if (List.is_empty(side)) {
+    z;
+  } else {
     let sel = z.selection;
-    let inner = !sel.smart_rounded && sel.anchor_caret != Outer;
-    let growing = Selection.is_empty(sel) || sel.focus == d;
-    /* A selection that faces away is first given up back to its anchor.
-       When anchored inside a token (inner), walking stops shrinking once
-       only that anchor token remains, flips focus to d, and keeps growing
-       without reassembling (matching Select.local). */
-    let (relatives, selected, keep_anchor) =
-      if (growing) {
-        (z.relatives, sel.content, true);
-      } else if (inner) {
-        let split_anchor =
-          switch (
-            sel.focus,
-            sel.content,
-            ListUtil.split_last_opt(sel.content),
-          ) {
-          | (Right, [p, ...rest], _) =>
-            let (anchor, after) = Piece.pop_l(p);
-            Some((anchor, after @ rest));
-          | (Left, _, Some((init, p))) =>
-            let (before, anchor) = Piece.pop_r(p);
-            Some((anchor, init @ before));
-          | _ => None
-          };
-        switch (split_anchor) {
-        | Some((anchor, released))
-            when Option.is_some(Piece.token_of(anchor)) =>
-          let relatives =
-            List.is_empty(released)
-              ? z.relatives
-              : z.relatives
-                |> Relatives.prepend(sel.focus, released)
-                |> Relatives.reassemble;
-          (relatives, [anchor], true);
-        | _ => (
-            z.relatives
-            |> Relatives.prepend(sel.focus, sel.content)
-            |> Relatives.reassemble,
-            [],
-            false,
-          )
-        };
-      } else {
-        (
-          z.relatives
-          |> Relatives.prepend(sel.focus, sel.content)
-          |> Relatives.reassemble,
-          [],
-          false,
-        );
-      };
-    let (l, r) = out_of_ancestors(relatives);
-    let nothing_ahead = List.is_empty(d == Left ? l : r);
-    if (nothing_ahead) {
-      if (growing) {
-        z;
-      } else if (keep_anchor) {
-        {
-          ...z,
-          relatives,
-          selection: {
-            ...sel,
-            focus: d,
-            content: selected,
-            smart_rounded: false,
-          },
-        };
-      } else {
-        {
-          ...z,
-          relatives,
-          selection: {
-            ...sel,
-            content: [],
-            anchor_caret: Outer,
-            smart_rounded: false,
-          },
-        };
-      };
-    } else {
-      let keep_raw = inner && keep_anchor;
-      let (content, siblings) =
-        switch (d) {
-        | Left =>
-          let prefix = keep_raw ? disassemble_all(l) : l;
-          (prefix @ selected, ([], r));
-        | Right =>
-          let suffix = keep_raw ? disassemble_all(r) : r;
-          (selected @ suffix, (l, []));
-        };
-      {
-        ...z,
-        selection: {
-          ...sel,
-          focus: d,
-          content: keep_raw ? content : Segment.reassemble(content),
-          anchor_caret: keep_anchor ? sel.anchor_caret : Outer,
-          smart_rounded: growing && sel.smart_rounded,
-        },
-        relatives: {
-          siblings,
-          ancestors: [],
-        },
-      };
+    let raw = inner_anchor(sel);
+    let side = raw ? disassemble_all(side) : side;
+    let content = d == Left ? side @ sel.content : sel.content @ side;
+    {
+      ...z,
+      selection: {
+        ...sel,
+        focus: d,
+        content: raw ? content : Segment.reassemble(content),
+      },
+      relatives: {
+        siblings,
+        ancestors: [],
+      },
     };
   };
+};
+
+/* Let local handle an inner focus once, then extend from the anchor. */
+let to_extreme = (d: Direction.t, z: t) => {
+  let outer = z.caret == Outer ? Some(z) : local(d, z);
+  switch (outer) {
+  | None => z
+  | Some(z) =>
+    let growing = Selection.is_empty(z.selection) || z.selection.focus == d;
+    extend_side(d, growing ? z : release_to_anchor(z));
+  };
+};
 
 let to_start: t => t = to_extreme(Left);
 

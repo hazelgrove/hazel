@@ -1,18 +1,12 @@
 /*
-   Matched type judgements (▷): extract expected shapes from types after WHNF,
-   with a recursive type unfolded until its shape shows (unfold_recursive).
+   Matched type judgements (▷): extract expected shapes from the heads of types.
    Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;
 
-/* A loop has no shape, and stays the type it is. */
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  is_own_head(ty)
-    ? ty
-    : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
-        weak_head_normalize(ctx, ty)
-      );
+  is_own_head(ty) ? ty : Typ.head(ctx, ty);
 
 let rec atom = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
@@ -28,6 +22,7 @@ let rec arrow = (ctx, ty) =>
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of an arrow type. */
   | _ => None
   };
 
@@ -42,6 +37,7 @@ let rec poly_pair = (ctx, ty) =>
   | Parens(ty) => poly_pair(ctx, ty)
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of a polymorphic type. */
   | _ => None
   };
 
@@ -75,6 +71,7 @@ let rec prod_strict
         ),
       ),
     )
+  /* No other head has the form of a tuple type. */
   | _ => (es, None)
   };
 };
@@ -98,6 +95,7 @@ let rec list_strict = (ctx, ty) =>
   | Parens(ty) => list_strict(ctx, ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
+  /* No other head has the form of a list type. */
   | _ => None
   };
 
@@ -116,6 +114,7 @@ let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
     Ok(
       List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
     )
+  /* Any type but a tuple type is one argument. */
   | _ => Error(1)
   };
 };
@@ -129,11 +128,11 @@ type ana_ctr_decl =
    the result of a recursive arrow can itself be an arrow forever. */
 let constructor = (ctx, name, ana) => {
   let exposed = head(ctx, ana);
-  let (takes_arg, result, sums) =
+  let (result, sums) =
     switch (exposed.term) {
-    | Arrow(_, out) => (true, out, get_sum_constructors(ctx, out))
+    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
     /* Only an arrow can supply a separate result type. */
-    | _ => (false, ana, get_sum_constructors(ctx, exposed))
+    | _ => (ana, get_sum_constructors(ctx, ana))
     };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
@@ -146,10 +145,10 @@ let constructor = (ctx, name, ana) => {
         };
       let typ =
         switch (payload) {
-        | Some(ty) => Some(Arrow(ty, result) |> temp)
-        | None => takes_arg ? None : Some(result)
+        | Some(ty) => Arrow(ty, result) |> temp
+        | None => result
         };
-      Some((DeclaredInAna(id), typ));
+      Some((DeclaredInAna(id), Some(typ)));
     | Variant(_)
     | BadEntry(_) => None
     };

@@ -30,8 +30,7 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
-/* caret-to-start via a single structural rebuild: preserves refractors and
-   avoids Move.to_start's slow per-token walk (too slow for many editors). */
+/* Put the caret before the zipped source, clearing the selection. */
 let caret_to_start = (z: t): t => {
   ...unzip(~direction=Left, zip(z)),
   refractors: z.refractors,
@@ -82,7 +81,14 @@ let hole_markers = (~protect, ~added=?, ()) => {
 };
 
 let has_manual = (z: t, id) =>
-  List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+  List.Assoc.mem(
+    z.refractors.manuals,
+    id,
+    ~equal=(a, b) => {
+      TypingWork.add(1);
+      Id.equal(a, b);
+    },
+  );
 
 /* The i in "let x = ^^probe() in x" briefly occupies the same operand
    position as the hole. Leave a missing operator between them until the
@@ -137,12 +143,32 @@ let settle = (~grout_id=?, ~was, ~settled=[], ~root, ~d: Direction.t, z: t): t =
     | Some(freed) =>
       Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
     };
-  {
-    ...z,
-    relatives,
-  }
-  |> regrout(~grout_id?, Direction.toggle(d))
-  |> keep_inside;
+  let d = Direction.toggle(d);
+  let z =
+    regrout(
+      ~grout_id?,
+      d,
+      {
+        ...z,
+        relatives,
+      },
+    );
+  /* At "type T = Int" followed by a line break, the first letter
+     typed can still be a type until regrouting puts a missing
+     operator before it. Only now can remolding see the start of
+     the next item. Removing the line break leaves the same hole
+     but makes the two sides one item again. */
+  let z =
+    switch (Ancestors.sort(root, z.relatives.ancestors)) {
+    | Mod
+    | Sig =>
+      let (l, r) = z.relatives.siblings;
+      List.exists(l, ~f=Segment.item_hole)
+      || List.exists(r, ~f=Segment.item_hole)
+        ? remold_regrout(d, z, ~root) : z;
+    | _ => z
+    };
+  keep_inside(z);
 };
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
@@ -316,22 +342,25 @@ let clear_unparsed_buffer = (z: t) =>
   | Normal => z
   };
 
+/* Put a segment on one side of the caret. An inner offset belongs
+   to the token on the right. Inserting on the left (e.g. expanding
+   a livelit before a comment) does not select the inserted pieces. */
+let put_segment = (~reassemble=true, side, seg, z: t): t => {
+  let relatives = Relatives.prepend(side, seg, z.relatives);
+  {
+    ...z,
+    selection: Selection.empty,
+    relatives: reassemble ? Relatives.reassemble(relatives) : relatives,
+  };
+};
+
 let unselect = (~erase_buffer=false, z: t): t => {
   /* NOTE(andrew): Erase buffer flag only applies to unparsed buffer,
    * that is, the buffer style that just contains a single flat token.
    * Erasing a buffer that contains arbitrary tiles would be more complex
    * as we can't just empty the selection without regrouting */
   let z = erase_buffer ? clear_unparsed_buffer(z) : z;
-  let relatives =
-    z.relatives
-    |> Relatives.prepend(z.selection.focus, z.selection.content)
-    |> Relatives.reassemble;
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
+  put_segment(z.selection.focus, z.selection.content, z);
 };
 
 /* What Form.Expansion.typed asks about the place of the caret: the same as
@@ -354,7 +383,9 @@ let place = (z: t, ~root): Form.Expansion.place => {
 
 /* Typed tokens and the parts of tokens left by a selection have the
    same expansions. Rescan assigns their missing partners at the seam. */
-let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
+let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t => {
+  /* Extending a single name or number reads the growing token again. */
+  TypingWork.add(String.length(t));
   if (Token.is_secondary(t)) {
     Piece.mk_secondary(id, t);
   } else {
@@ -365,6 +396,7 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t =>
       |> (Direction.equal(delim_d, Right) ? List.last_exn : List.hd_exn);
     Tile(shard);
   };
+};
 
 let destroy_selection = (z: t): t =>
   unselect({
@@ -733,49 +765,41 @@ let set_focus = (z: t, d: Direction.t): t => {
   };
 };
 
+/* An Inner offset belongs to the shard immediately to the right of
+   the caret. At the left end the selection already starts there. At
+   the right end put its last shard on the right before reassembling.
+   That shard may become an enclosing delimiter, with no right sibling. */
 let directional_unselect = (d: Direction.t, z: t): t => {
-  let landing_at_anchor = d != z.selection.focus;
-  /* Determine the target caret after unselect.
-   * Both caret and anchor_caret are CaretBase.t so no conversion needed. */
-  let target_caret =
-    if (landing_at_anchor) {
-      z.selection.anchor_caret;
-    } else {
-      z.caret;
+  let caret = d == z.selection.focus ? z.caret : z.selection.anchor_caret;
+  let (selection, relatives) =
+    switch (d, caret) {
+    | (Right, Inner(_)) =>
+      switch (
+        Selection.pop({
+          ...z.selection,
+          focus: Right,
+        })
+      ) {
+      | Some((last, rest)) => (
+          rest,
+          Relatives.push(Right, last, z.relatives),
+        )
+      | None => (z.selection, z.relatives)
+      }
+    | (Left, _)
+    | (Right, Outer) => (z.selection, z.relatives)
     };
-  let selection = {
-    ...z.selection,
-    focus: Direction.toggle(d),
-  };
-  let z =
-    unselect({
-      ...z,
-      selection,
-    });
-  let z = {
+  unselect({
     ...z,
-    caret: target_caret,
-  };
-  /* Inner(n) references the right neighbor. After unselect, if the
-   * referenced piece ended up in left siblings instead, move it right. */
-  switch (target_caret) {
-  | Inner(_)
-      when Option.is_none(Siblings.neighbor(Right, z.relatives.siblings)) =>
-    switch (Relatives.pop(Left, z.relatives)) {
-    | Some((p, relatives)) =>
-      let relatives = Relatives.push(Right, p, relatives);
-      {
-        ...z,
-        relatives,
-      };
-    | None => z
-    }
-  | _ => z
-  };
+    caret,
+    relatives,
+    selection: {
+      ...selection,
+      focus: Direction.toggle(d),
+    },
+  });
 };
 
-/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
-   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
@@ -913,11 +937,6 @@ let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   | _ => false
   };
 
-let do_until_linebreak =
-    (f: t => option(t), d: Direction.t, z: t): option(t) =>
-  linebreak_on(d, generalized_neighbors(z))
-    ? Some(z) : do_until(f, linebreak_on(d), z);
-
 let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
 
@@ -941,17 +960,18 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
 };
 
 /* Put `seg` where the caret is, or in place of what is selected. */
-let insert_segment = (z: t, seg: Segment.t): t =>
-  z |> replace_selection(Right, seg) |> directional_unselect(Right);
+let insert_segment = (z: t, seg: Segment.t): t => put_segment(Left, seg, z);
 
 /* Put `seg` in place of what is selected, with the caret on its `d` side. */
 let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
-  {
-    ...z,
-    caret: Outer,
-  }
-  |> replace_selection(d, seg)
-  |> directional_unselect(d);
+  put_segment(
+    Direction.toggle(d),
+    seg,
+    {
+      ...z,
+      caret: Outer,
+    },
+  );
 
 /* Put `seg` in place of what is selected, selected too. */
 let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
@@ -966,40 +986,13 @@ let adj_pos = (d: Direction.t, z: t): t =>
   | Right => OptUtil.replace(move(Left), z)
   };
 
-/* Unselect with the caret Outer: directional_unselect would step an Inner
- * caret one piece right, and the caller's adj_pos(Right) already does that,
- * leaving Inner(n) indexing the wrong token. */
-let put_down_core = (seg: Segment.t, z: t): t => {
-  ...
-    insert_segment(
-      {
-        ...z,
-        caret: Outer,
-      },
-      seg,
-    ),
-  caret: z.caret,
-};
-
-/* Like put_down_core but skips Relatives.reassemble.
- * Used for Inner-caret edits where the replaced token would
- * otherwise be absorbed back into an ancestor tile during
- * reassembly, leaving the caret pointing at the wrong piece.
- * Settle does so once the caret can stand outside. */
-let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
-  let z = z |> replace_selection(Right, seg);
-  let relatives =
-    z.relatives |> Relatives.prepend(z.selection.focus, z.selection.content);
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
-};
+/* An inner-caret edit must not absorb the replaced token back into
+   an ancestor while it is still being edited. Settle reassembles it. */
+let put_down_no_reassemble = (seg: Segment.t, z: t): t =>
+  put_segment(~reassemble=false, Right, seg, z);
 
 let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
-  z |> put_down_core(seg) |> adj_pos(d);
+  insert_segment(z, seg) |> adj_pos(d);
 
 let can_put_down = z =>
   switch (local_missing_shards(z)) {
@@ -1163,6 +1156,27 @@ module Caret = {
   type t = ZipperBase.caret;
 };
 
+/* Move the caret over `n` characters of the tokens that touch it, to between
+ * two tokens or into one. */
+let rec move_over = (d: Direction.t, n: int, z: t): option(t) =>
+  if (n < 0) {
+    move_over(Direction.toggle(d), - n, z);
+  } else if (n == 0) {
+    Some(z);
+  } else {
+    let length =
+      neighbor_token(d, z) |> Option.value_map(~default=0, ~f=Token.length);
+    if (length <= n) {
+      Option.bind(move(d, z), ~f=move_over(d, n - length));
+    } else {
+      switch (d) {
+      | Right => Some(Caret.set(Inner(n - 1), z))
+      | Left =>
+        move(Left, z) |> Option.map(~f=Caret.set(Inner(length - n - 1)))
+      };
+    };
+  };
+
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
@@ -1187,7 +1201,9 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  /* A linebreak beside this token is still beyond its edge. */
+  | (Inner(_), _) => false
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
 /* Token-wise Home/End remains cheap on code; within multiline tokens

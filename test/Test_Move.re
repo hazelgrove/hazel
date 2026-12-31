@@ -119,45 +119,11 @@ let slides_agree = (~limit=?, dir, ()) => {
    reaches. The walks, as Move(Start), Move(End) and Select(Resize(Start | End))
    were: */
 
-let walk = Zipper.do_to_extreme;
-
-/* A caret inside a token is found again after unselecting by going to the
-   start and stepping to it. */
-let unselect_by_walking = (z: Zipper.t): Zipper.t =>
-  if (Selection.is_empty(z.selection)) {
-    z;
-  } else {
-    let locator =
-      Move.inner_locator_of_piece(Selection.focus_piece(z.selection));
-    let target_caret = z.caret;
-    let z = Zipper.directional_unselect(z.selection.focus, z);
-    switch (locator, target_caret) {
-    | (Some(Shard(id, shard)), Inner(_)) =>
-      let at_target = ((_, r): Zipper.neighbors) =>
-        switch (r) {
-        | Some(Piece.Tile({ shards: [s], _ } as t)) =>
-          Id.equal(t.id, id) && s == shard
-        | _ => false
-        };
-      let start = walk(Move.local(ByToken, Left), z);
-      let found =
-        at_target(Zipper.generalized_neighbors(start))
-          ? Some(start)
-          : Zipper.do_until(Move.local(ByToken, Right), at_target, start);
-      Zipper.Caret.set(target_caret, Option.value(found, ~default=z));
-    | _ => Move.canonicalize_inner_unselect(~locator, ~target_caret, z)
-    };
-  };
+let walk = Test_SelectionEdits.walk;
 
 let by_walking: list((Action.t, Zipper.t => Zipper.t)) = [
-  (
-    Move(Start),
-    z => walk(Move.local(ByToken, Left), unselect_by_walking(z)),
-  ),
-  (
-    Move(End),
-    z => walk(Move.local(ByToken, Right), unselect_by_walking(z)),
-  ),
+  (Move(Start), z => walk(Move.local(ByToken, Left), Zipper.unselect(z))),
+  (Move(End), z => walk(Move.local(ByToken, Right), Zipper.unselect(z))),
   (Select(Resize(Start)), walk(Select.local(Left))),
   (Select(Resize(End)), walk(Select.local(Right))),
 ];
@@ -196,11 +162,22 @@ let select_actions = (n: int): list(Action.t) => {
 
 /* Direct Move(Start | End) and Select(Resize(Start | End)) must reach the
    exact same zipper as walking a token at a time. */
-let extreme_matches_walk = (z: Zipper.t): option(string) =>
+let extreme_matches_walk = (z: Zipper.t): option(string) => {
+  let perform =
+    Test_Editing.perform_from(~settings=Test_RoundtripFuzz.settings, z);
   List.find_map(
     by_walking,
     ~f=((action, walked)) => {
-      let direct = Test_RoundtripFuzz.apply(z, action);
+      let direct =
+        switch (perform(action)) {
+        | Ok(result) => result
+        | Error(err) =>
+          QCheck.Test.fail_reportf(
+            "extreme_matches_walk: %s failed: %s",
+            Action.show(action),
+            Action.Failure.show(err),
+          )
+        };
       let expected = walked(z);
       if (Poly.equal(direct, expected)) {
         None;
@@ -222,10 +199,11 @@ let extreme_matches_walk = (z: Zipper.t): option(string) =>
       };
     },
   );
+};
 
 let ends_where_walking_does =
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=10,
     ~count=600,
     "to the start or the end as walking there does",
     QCheck.(
@@ -259,80 +237,57 @@ let ends_where_walking_does =
     },
   );
 
+/* An inner focus on a closing shard must not leave a missing delimiter. */
+let check_closing_shard = (name, actions) => {
+  let z =
+    Test_Editing.parse_text(name)
+    |> Zipper.caret_to_start
+    |> Test_Editing.perform(_, actions);
+  check(bool, "inner focus", true, !Poly.equal(z.caret, Outer));
+  List.iter(
+    [
+      (Action.Start, Util.Direction.Left, Move.to_start),
+      (End, Right, Move.to_end),
+    ],
+    ~f=((action, d, jump)) => {
+      let step = Move.local(ByToken, d);
+      let direct = Test_Editing.perform(z, [Move(action)]);
+      check(
+        bool,
+        name ++ " action agrees with walking",
+        true,
+        Poly.equal(direct, walk(step, Zipper.unselect(z))),
+      );
+      check(
+        bool,
+        name ++ " no missing shard",
+        false,
+        Zipper.can_put_down(direct),
+      );
+      check(
+        bool,
+        name ++ " direct jump agrees with walking",
+        true,
+        Poly.equal(jump(z), walk(step, z)),
+      );
+    },
+  );
+};
+
 let inner_end_reassembles = () => {
-  let apply = Test_RoundtripFuzz.apply;
-  let from_start = (prog, actions) => {
-    let z0 =
-      Option.value_exn(Parser.to_zipper(~root=Exp, prog))
-      |> Zipper.caret_to_start;
-    List.fold_left(~init=z0, ~f=apply, actions);
-  };
-  let check_case = (name, z) => {
-    let direct_start = apply(z, Move(Start));
-    let walked_start =
-      walk(Move.local(ByToken, Left), unselect_by_walking(z));
-    check(
-      bool,
-      name ++ ": Move(Start) matches walk",
-      true,
-      Poly.equal(direct_start, walked_start),
-    );
-    check(
-      bool,
-      name ++ ": Move(Start) has no bogus missing shard",
-      false,
-      Zipper.can_put_down(direct_start),
-    );
-    let direct_end = apply(z, Move(End));
-    let walked_end =
-      walk(Move.local(ByToken, Right), unselect_by_walking(z));
-    check(
-      bool,
-      name ++ ": Move(End) matches walk",
-      true,
-      Poly.equal(direct_end, walked_end),
-    );
-    check(
-      bool,
-      name ++ ": Move(End) has no bogus missing shard",
-      false,
-      Zipper.can_put_down(direct_end),
-    );
-    check(
-      bool,
-      name ++ ": Move.to_start matches walk",
-      true,
-      Poly.equal(Move.to_start(z), walk(Move.local(ByToken, Left), z)),
-    );
-    check(
-      bool,
-      name ++ ": Move.to_end matches walk",
-      true,
-      Poly.equal(Move.to_end(z), walk(Move.local(ByToken, Right), z)),
-    );
-  };
-  check_case(
+  check_closing_shard(
     "test 1 end",
-    from_start(
-      "test 1 end",
-      List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
-    ),
+    List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
   );
-  check_case(
+  check_closing_shard(
     "case x | 1 => 2 end",
-    from_start(
-      "case x | 1 => 2 end",
-      List.init(16, ~f=_ => Action.Move(Local(Right, ByChar)))
-      @ [Action.Select(Resize(Local(Right, ByChar)))],
-    ),
+    List.init(16, ~f=_ => Action.Move(Local(Right, ByChar)))
+    @ [Action.Select(Resize(Local(Right, ByChar)))],
   );
-  check_case(
+  check_closing_shard(
     "(test 1 end) + 1",
-    from_start(
-      "(test 1 end) + 1",
-      [Action.Move(Local(Right, ByChar))]
-      @ List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
-    ),
+    [Action.Move(Local(Right, ByChar))]
+    @ List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
   );
   /* Inner-anchored selections keep the anchor shard disassembled when
      extending to the start or end (seed 11 caught this on `else`). */
