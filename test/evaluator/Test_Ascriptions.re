@@ -983,6 +983,11 @@ let h1 : ? = (h0 : poly ?, a -> a -> a) in
 let f : poly a, b -> b -> b = h1 in
 f@<Int, String>("hi")|},
     ),
+    cast_case(
+      "joining aliases that name themselves in an unused argument",
+      ~expect="1",
+      {|type F(a) = Int in type A = F(A) in type B = F(B) in if true then (1 : A) else (1 : B)|},
+    ),
     test_case(
       "a value that already has the type is given back, not copied",
       `Quick,

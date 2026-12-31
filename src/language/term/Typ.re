@@ -6877,8 +6877,9 @@ let in_message_order = ty =>
       );
 
 /* [met], the meet of [a] and [b], by the names that both were written by. [args]:
-   what the arguments of names have been found to share, as those of a name are
-   in its type again, with names of their own. */
+   what the arguments of names have been found to share. As in
+   normal_forms.in_names, names inside those arguments keep their own
+   arguments as written. An unused argument can name the type itself. */
 let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* Without how a token was spelled, which `::` does not keep. */
   let written = ty => all_ids_temp(strip_wrappers(ty));
@@ -6942,7 +6943,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
       | Some((shared, y, x)) =>
         let xs = TPat.tyvars_of(shared);
         let visits = TypWalk.under(xs, visits);
-        let args = TypWalk.under(xs, args);
+        let args = Option.map(args, ~f=TypWalk.under(xs));
         let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
         let (term, rewrap) = unwrap(a);
         switch (term) {
@@ -7003,15 +7004,23 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   };
   let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
     let arg = (x, y) =>
-      TypWalk.visit_pair(args, x, y, () =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
-      );
-    switch (List.map2(x.args, y.args, ~f=arg)) {
-    | Ok(args) when fast_equal(x.name, y.name) =>
-      Option.all(args) |> Option.map(~f=called(x.name))
-    | Ok(_)
-    | Unequal_lengths => None
+      switch (args) {
+      | None => meet(ctx, x, y)
+      | Some(visits) =>
+        TypWalk.visit_pair(visits, x, y, () =>
+          meet(ctx, x, y)
+          |> Option.map(~f=met =>
+               shared_names_with(~args=None, ctx, ~met, x, y)
+             )
+        )
+      };
+    if (!fast_equal(x.name, y.name)) {
+      None;
+    } else {
+      switch (List.map2(x.args, y.args, ~f=arg)) {
+      | Ok(args) => Option.all(args) |> Option.map(~f=called(x.name))
+      | Unequal_lengths => None
+      };
     };
   };
   let last = (names: IdTagged.IdTag.names): list(t) =>
@@ -7053,7 +7062,8 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   IdTagged.with_names(names, ty);
 };
 
-let shared_names = shared_names_with(~args=TypWalk.visits());
+let shared_names = (ctx, ~met, a, b) =>
+  shared_names_with(~args=Some(TypWalk.visits()), ctx, ~met, a, b);
 
 /* RULE (the page, §6, branches). The entry of z has the join of the two. Its name
    is made from theirs, so that the same two are the same z. */
