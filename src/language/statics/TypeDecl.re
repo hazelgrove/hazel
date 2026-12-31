@@ -215,6 +215,8 @@ let needs_closing =
     | Sig(Open(_))
     | Path(Call(_))
     | Path(Literal(Int(_))) => true
+    /* Only the forms handled specially by closing need work here. The
+       traversal checks their children independently. */
     | _ => false
     }
   );
