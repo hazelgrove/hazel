@@ -929,16 +929,25 @@ let leave_and_reload = () =>
     (),
   );
 
+let separators = limit =>
+  QCheck.(
+    quad(
+      bool,
+      bool,
+      pair(int_bound(limit), int_bound(limit)),
+      int_bound(9),
+    )
+  );
+
 /* A typed closing brace can move the next member outside the
-   module. Compare at both keys, including the one sent afterwards. */
+   module. Compare there and after each digit sent to the new site. */
 let closer =
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
+    ~slow_cases=separators(6),
     "typing a closer between members and continuing agrees with the whole",
-    QCheck.(
-      quad(bool, bool, pair(int_bound(6), int_bound(6)), int_bound(9))
-    ),
+    separators(1),
     ((mod_root, at_separator, (above, below), n)) => {
       let root = mod_root ? Sort.Mod : Exp;
       let member = i =>
