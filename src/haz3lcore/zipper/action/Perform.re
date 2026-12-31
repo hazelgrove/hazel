@@ -1107,6 +1107,8 @@ let go = (~settings, ~statics, ~syntax, ~root, a: Action.t, state) => {
            }
          )
     };
+  /* Only the two immediate inverses above bypass normal execution.
+     All other commands need their actual result to record history. */
   | _ =>
     apply()
     |> Result.map(~f=(after: Zipper.t) => {
