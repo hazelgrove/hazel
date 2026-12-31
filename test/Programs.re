@@ -520,17 +520,24 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
-/* Equality pairs exports by name even when an operand has type ?.
-   Mismatched names leave the comparison stuck. */
+/* Compare equal payloads by their export names, directly, through
+   casts, or inside a library call. Mismatched names can leave it stuck. */
 let gen_member_comparison = st => {
   let n = digit(st);
-  Printf.sprintf(
-    "let m={let x=%s} in (m:?) %s {let %s=%s}",
-    n,
-    pick(["==", "!="], st),
-    pick(["x", "y"], st),
-    n,
-  );
+  let other = Printf.sprintf("{let %s=%s}", pick(["x", "y"], st), n);
+  let op = pick(["==", "!="], st);
+  "let m={let x="
+  ++ n
+  ++ "} in "
+  ++ pick(
+       [
+         "(m:?) " ++ op ++ " " ++ other,
+         "((m:?):Int) " ++ op ++ " ((" ++ other ++ ":?):Int)",
+         "mem([m], " ++ other ++ ")",
+         "assoc([(m,true)], " ++ other ++ ")",
+       ],
+       st,
+     );
 };
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {

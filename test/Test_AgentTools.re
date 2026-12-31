@@ -4454,6 +4454,28 @@ let rename_and_path_safety_tests = (
       },
     ),
     test_case(
+      "renaming the second x keeps the first x in its definition", `Quick, () =>
+      check_rendered(
+        "shadowed x",
+        "let x = 1 in let y = x + 1 in y * 2",
+        apply_and_render(
+          "let x = 1 in let x = x + 1 in x * 2",
+          Update(Pattern, "x#2", "y"),
+        ),
+      )
+    ),
+    test_case(
+      "renaming an annotated recursive function updates both calls", `Quick, () =>
+      check_rendered(
+        "recursive calls",
+        "let g : Int -> Int = fun x -> if x < 1 then 0 else g(x - 1) in g(3)",
+        apply_and_render(
+          "let f : Int -> Int = fun x -> if x < 1 then 0 else f(x - 1) in f(3)",
+          Update(Pattern, "f", "g : Int -> Int"),
+        ),
+      )
+    ),
+    test_case(
       "a recursive type alias is renamed in its definition too", `Quick, () =>
       check_rendered(
         "rename_recursive_type_alias",
@@ -6125,6 +6147,35 @@ let module_member_tests = (
         );
       },
     ),
+    test_case("a local mem does not use library equality", `Quick, () =>
+      check_rendered(
+        "local mem",
+        "let mem = fun a -> a in let m = { let y = 1 } in mem(m)",
+        apply_and_render(
+          "let mem = fun a -> a in let m = { let x = 1 } in mem(m)",
+          Update(Pattern, "m/x", "y"),
+        ),
+      )
+    ),
+    ...List.map(
+         [
+           "((m:?):Int) == (({let x=1}:?):Int)",
+           "let eq(a : Int, b : Int) = a == b in eq((m:?), ({let x=1}:?))",
+           "mem([m], {let x=1})",
+           "let contains=mem in contains([m], {let x=1})",
+           "assoc([(m,7)], {let x=1})",
+           "unique([m, {let x=1}])",
+         ],
+         ~f=comparison =>
+         test_case("equality through " ++ comparison, `Quick, () =>
+           expect_failure_mentioning(
+             "let m={let x=1} in " ++ comparison,
+             Update(Pattern, "m/x", "y"),
+             ["equality"],
+             comparison,
+           )
+         )
+       ),
   ],
 );
 

@@ -100,26 +100,46 @@ let member_read = (info: Info.t) =>
   | _ => Option.bind(Info.selection_label(info), ~f=Label.name)
   };
 
-/* Equality pairs module members by name, even inside other values.
-   A hole or a type parameter can conceal a module at run time. */
-let compares_modules = (map, info: Info.t) => {
-  let possible = e =>
-    switch (Statics.Map.lookup_exp(Exp.rep_id(e), map)) {
-    | None => true
-    | Some({ typ_ctx, syn_ty, _ }) =>
-      Typ.has_unknown(syn_ty)
-      || !List.is_empty(Typ.free_vars(syn_ty))
-      || Typ.may_have_module(typ_ctx, syn_ty)
+/* Equality looks through casts, even on arguments passed as Int. A
+   literal atom on either side rules out pairing module members by name. */
+let compares_modules = (e: Exp.t) => {
+  let atom = e =>
+    switch (Exp.strip_wrappers(e).term) {
+    | Atom(_) => true
+    | _ => false
     };
-  switch (info) {
-  | InfoExp({
-      user_term: { term: BinOp(Poly(Equals | NotEquals), left, right), _ },
-      _,
-    }) =>
-    possible(left) || possible(right)
+  switch (e.term) {
+  | BinOp(Poly(Equals | NotEquals), left, right) =>
+    !atom(left) && !atom(right)
   | _ => false
   };
 };
+
+/* Builtins.hazel_fns is in declaration order. A definition can compare
+   directly (mem) or use an earlier definition that does (unique). */
+let comparing_builtins =
+  lazy(
+    List.fold(
+      Builtins.hazel_fns,
+      ~init=String.Set.empty,
+      ~f=(names, fn) => {
+        let body = fn.imp.body;
+        Option.is_some(Exp.find_subterm(~f=compares_modules, body))
+        || List.exists(Exp.free_vars(body), ~f=Set.mem(names))
+          ? Set.add(names, fn.name) : names;
+      },
+    )
+  );
+
+/* Check the reference, so passing a builtin as a value also counts. */
+let uses_equality = (info: Info.t) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(name), _ }, _ }) =>
+    Option.is_none(Info.get_binding_site(info))
+    && Set.mem(Lazy.force(comparing_builtins), name)
+  | InfoExp({ user_term, _ }) => compares_modules(user_term)
+  | _ => false
+  };
 
 /* Mod.type_name is for evaluated items. A written member can
    still have parameters and parentheses. */
@@ -168,7 +188,7 @@ let member_refusal = (~before, ~after, (old, by): change) => {
     Some(
       "a selection or signature may refer to this member by its old or new name.",
     );
-  } else if (Id.Map.exists(before, ~f=compares_modules(before))) {
+  } else if (Id.Map.exists(before, ~f=uses_equality)) {
     Some("module equality may depend on this member's name.");
   } else {
     None;
