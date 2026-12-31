@@ -703,6 +703,14 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
+    /* Code results follow their slides. Derivation results use positions
+       within the visible derivation, so drop those on departure. */
+    let retain_code = slides =>
+      WorkerClient.retain(key =>
+        List.exists(slides, ~f=(sp: Scratchpad.t) =>
+          String.equal(key, Id.to_string(sp.id))
+        )
+      );
     let update_code = (i, f) => {
       let sp = List.nth_exn(model.scratchpads, i);
       switch (sp.kind) {
@@ -795,7 +803,7 @@ module Update = {
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
-      WorkerClient.cancel();
+      retain_code(model.scratchpads);
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
@@ -806,7 +814,7 @@ module Update = {
         },
       );
     | AddSlide =>
-      WorkerClient.cancel();
+      retain_code(model.scratchpads);
       Updated.return(
         add_new_slide(
           ~kind=NewCode,
@@ -816,7 +824,7 @@ module Update = {
         ),
       );
     | AddDrvSlide =>
-      WorkerClient.cancel();
+      retain_code(model.scratchpads);
       Updated.return(
         add_new_slide(
           ~kind=NewDrv,
@@ -864,11 +872,11 @@ module Update = {
           "Are you SURE you want to delete this slide? You will lose any existing code that you have written, and course staff have no way to restore it!",
         );
       if (confirmed) {
-        WorkerClient.cancel();
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
 
+        retain_code(new_sp);
         let m: Model.t =
           List.is_empty(new_sp)
             ? add_new_slide(

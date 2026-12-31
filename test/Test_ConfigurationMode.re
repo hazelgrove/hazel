@@ -534,7 +534,19 @@ let background_edit = () => {
   );
 };
 
-let background_worker = (model, ct, segment) => {
+let editor_update = (a, m) => {
+  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
+  Web.Editors.Update.update(
+    ~globals,
+    ~schedule_global=_ => (),
+    ~schedule_action=_ => (),
+    a,
+    m,
+  ).
+    model;
+};
+
+let background_worker = (~navigate=false, model, ct, segment) => {
   let m = ref(model);
   let current = CM.Model.get_current_slide(m^) |> snd;
   let rec send = a => {
@@ -552,6 +564,9 @@ let background_worker = (model, ct, segment) => {
         model;
   };
   send(AgentAction(ct, LoadSegmentIntoEditor(segment)));
+  if (navigate) {
+    ignore(editor_update(ShowConfig(ct), Config(m^)));
+  };
   Test_ScratchAgent.finish_worker();
   check(
     bool,
@@ -587,7 +602,8 @@ let background_result = () => {
     Parser.to_zipper(~root=Exp, "test true end")
     |> Option.value_exn
     |> Zipper.zip;
-  let model = background_worker(config_model(), Shortcuts, segment);
+  let model =
+    background_worker(~navigate=true, config_model(), Shortcuts, segment);
   let ed = CM.Model.get_slide(Shortcuts, model).editor;
   check(
     bool,
@@ -667,18 +683,6 @@ let agent_reply_follows_its_slide = () => {
     switched.current,
     replied.current,
   );
-};
-
-let editor_update = (a, m) => {
-  let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-  Web.Editors.Update.update(
-    ~globals,
-    ~schedule_global=_ => (),
-    ~schedule_action=_ => (),
-    a,
-    m,
-  ).
-    model;
 };
 
 let reply_after_mode_change = () => {

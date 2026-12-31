@@ -402,9 +402,6 @@ module Update = {
       let next =
         ConfigurationMode.Model.switch_config(config_type, m)
         |> ConfigurationMode.AgentStore.activate;
-      if (next.current != m.current) {
-        WorkerClient.cancel();
-      };
       Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();

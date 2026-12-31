@@ -41,3 +41,4 @@ let request:
       (WorkerServer.key, WorkerServer.ServerMessage.stream_update) => unit
   ) =>
   unit;
+let retain: (WorkerServer.key => bool) => unit;
