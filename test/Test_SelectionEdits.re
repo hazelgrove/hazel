@@ -508,6 +508,8 @@ let outside_unchanged = (src, l, r, action, z) => {
         ? text(Test_Editing.parse_text(source)) : source,
       got,
     );
+  /* Every edit must preserve the unselected sides, even when its
+     replacement text depends on pairing or the surrounding code. */
   | _ =>
     if (!(
           String.is_prefix(got, ~prefix)
