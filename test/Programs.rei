@@ -76,9 +76,9 @@ let running: options;
    it shows one of the results, chosen at random. */
 let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
-/* Read a member equal to 7 by its label, by let or by case. */
 /* A test of a given condition, with or without a hint, optionally folded. */
 let gen_test: (~fold: bool=?, string) => QCheck.Gen.t(string);
+/* Read a member equal to 7 by its label, by let or by case. */
 let gen_member_read: QCheck.Gen.t(string);
 
 /* Return an Int after matching a recursive signature projection. */

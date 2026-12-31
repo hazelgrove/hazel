@@ -208,7 +208,6 @@ let reset_opens_the_first_lesson = () => {
   HazelDB.kv_clear();
 };
 
-/* The tests of solutions choose their lessons by this. */
 /* Moving whole sections cannot change the lesson that opens. */
 let sections = {
   let draw = st =>
@@ -228,6 +227,7 @@ let sections = {
     )
     |> String.concat(~sep="\n\n");
   let text = Haz3lcore.MarkerParse.to_text;
+  /* Every field must still carry the value from its own marker. */
   let same_lesson = source => {
     let lesson = TutorialText.lesson_of(0, ("one.hzt", source));
     let spec = Lazy.force(lesson.spec);
@@ -256,6 +256,7 @@ let sections = {
   );
 };
 
+/* The tests of solutions choose their lessons by this. */
 let solution_tests =
   [
     ("a marker", "@code\n1\n@solution\n2\n", true),

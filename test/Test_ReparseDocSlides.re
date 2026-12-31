@@ -1,8 +1,8 @@
 /* Load-path fidelity for every SHIPPED slide, through the real slide
  * registry (Init.startup — Datasheet, persistence wrappers and all,
  * which the raw-file corpus scans can't see): the load path reproduces
- * the committed text byte-for-byte, and when the fast path succeeds it
- * reads the same term as the typing parse. */
+ * the committed text up to one final newline and both parses must
+ * read the same term. */
 
 open Web;
 open Alcotest;
@@ -62,7 +62,8 @@ let doc_slide_reparses = ((name, slide: CellEditor.Model.persistent)) => {
 };
 
 /* Compare with the files, so omitting or duplicating a registry entry fails. */
-let all_sources = () => {
+let sorted = List.sort(~compare=String.compare);
+let documentation_sources = () => {
   let docs = ParsedCorpus.find_hz(SlideChecks.programs("docs"));
   let expected =
     List.map(docs, ~f=file =>
@@ -73,13 +74,21 @@ let all_sources = () => {
       String.equal(name, "B2T2 / Datasheet")
         ? None : Some(slide.editor.zipper.backup_text)
     );
-  let sorted = List.sort(~compare=String.compare);
+  check(
+    int,
+    "one generated Datasheet",
+    1,
+    List.length(doc_slides) - List.length(actual),
+  );
   check(
     bool,
     "each documentation source reaches startup once",
     true,
     List.equal(String.equal, sorted(expected), sorted(actual)),
   );
+};
+
+let tutorial_sources = () => {
   let root = SlideChecks.programs("tutorial");
   let files =
     Stdlib.Sys.readdir(root)
@@ -106,9 +115,14 @@ let tests = [
     "DocSlides.Registry",
     [
       test_case(
-        "all lesson and documentation sources are registered",
+        "all documentation sources are registered",
         `Quick,
-        all_sources,
+        documentation_sources,
+      ),
+      test_case(
+        "all lesson sources are registered",
+        `Quick,
+        tutorial_sources,
       ),
     ],
   ),
