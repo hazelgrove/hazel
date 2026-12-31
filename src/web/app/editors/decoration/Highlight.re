@@ -546,6 +546,7 @@ let sweep_width_ratio = 0.45;
 
 let svg_of_group =
     (
+      ~attr=[],
       ~font_metrics: FontMetrics.t,
       ~clss: list(string),
       ~sweep: bool=false,
@@ -610,24 +611,26 @@ let svg_of_group =
     Some(
       Node.create_svg(
         "svg",
-        ~attrs=[
-          Attr.classes(["shard"] @ clss),
-          Attr.create(
-            "style",
-            sprintf(
-              "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
-              bb.min_col *. font_metrics.col_width,
-              float_of_int(bb.min_row) *. font_metrics.row_height,
-              width_f *. font_metrics.col_width,
-              height_f *. font_metrics.row_height,
+        ~attrs=
+          [
+            Attr.classes(["shard"] @ clss),
+            Attr.create(
+              "style",
+              sprintf(
+                "position: absolute; left: %fpx; top: %fpx; width: %fpx; height: %fpx;",
+                bb.min_col *. font_metrics.col_width,
+                float_of_int(bb.min_row) *. font_metrics.row_height,
+                width_f *. font_metrics.col_width,
+                height_f *. font_metrics.row_height,
+              ),
             ),
-          ),
-          Attr.create(
-            "viewBox",
-            sprintf("%f 0 %f %d", 0.0, width_f, height),
-          ),
-          Attr.create("preserveAspectRatio", "none"),
-        ],
+            Attr.create(
+              "viewBox",
+              sprintf("%f 0 %f %d", 0.0, width_f, height),
+            ),
+            Attr.create("preserveAspectRatio", "none"),
+          ]
+          @ attr,
         [SvgUtil.Path.view(~attrs=[], path_cmds)] @ active_sweep,
       ),
     );
@@ -803,6 +806,7 @@ let selection_rows =
 
 let draw_segment =
     (
+      ~attr=[],
       ~on_projector,
       ~measured: Measured.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -823,7 +827,10 @@ let draw_segment =
     )
     |> List.map(~f=((m, tips)) => row_data_of(m, tips));
   let groups = group_consecutive(rows);
-  List.filter_map(~f=svg_of_group(~font_metrics, ~clss, ~sweep), groups);
+  List.filter_map(
+    ~f=svg_of_group(~attr, ~font_metrics, ~clss, ~sweep),
+    groups,
+  );
 };
 
 let of_segment = draw_segment(~on_projector=ignore);

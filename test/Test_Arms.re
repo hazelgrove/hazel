@@ -660,6 +660,49 @@ let test_issue_3709_examples = () =>
 let tests = (
   "Arms",
   [
+    test_case(
+      "a multiline error follows the selected literal",
+      `Quick,
+      () => {
+        let editor = editor_of_src("let a = 1 + \"red\nblue\" in a");
+        let syntax = editor.syntax;
+        let font_metrics = Web.FontMetrics.init;
+        let tile =
+          EditingPrelude.find_tiles(
+            t => String.contains(Tile.token(t, 0), '\n'),
+            syntax.segment,
+          )
+          |> List.hd_exn;
+        let outline = nodes =>
+          Virtual_dom.Vdom.Node.div(nodes)
+          |> H.unsafe_convert_exn
+          |> H.select(~selector="svg.shard path")
+          |> List.hd_exn
+          |> H.to_string_html;
+        check(
+          string,
+          "same outline in both indication styles",
+          outline(
+            Web.Highlight.of_segment(
+              ~measured=syntax.measured,
+              ~shape_map=syntax.shape_map,
+              ~font_metrics,
+              ~shape_init=Some(Convex),
+              ~clss=[],
+              [Tile(tile)],
+            ),
+          ),
+          outline(
+            Web.Arms.Errors.nodes_of_id(
+              ~font_metrics,
+              ~syntax,
+              ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+              tile.id,
+            ),
+          ),
+        );
+      },
+    ),
     test_case("connectors at every small position", `Quick, test_connectors),
     test_case(
       "issue 3709 projection examples",
