@@ -158,7 +158,9 @@ let chips_at_caret =
     let loose = (p: Piece.t) =>
       switch (p) {
       | Tile(t) => !Tile.has_end(Left, t)
-      | _ => false
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
       };
     let stable = (t: Tile.t) => {
       (
