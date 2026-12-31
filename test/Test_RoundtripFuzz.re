@@ -2373,10 +2373,20 @@ let proof_edits =
        )
      );
 
-/* Site choices follow the source, so a seed does not depend on UUID order.
-   A mask chooses any subset, a separate index chooses a sample to step. */
+/* Choose no probes explicitly. A uniform 30-bit mask almost never
+   leaves a whole program empty. The other masks still cover every subset
+   of the first 30 sites in source order, independent of UUIDs. */
 let drawer_cases =
-  QCheck.(triple(drawer_programs, int_bound(0x3fffffff), int_bound(255)));
+  QCheck.(
+    triple(
+      drawer_programs,
+      oneof_weighted(
+        ~print=Print.int,
+        [(1, always(0)), (4, int_bound(0x3fffffff))],
+      ),
+      int_bound(255),
+    )
+  );
 let drawer_sites = (z: Zipper.t) => {
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info, _) =
