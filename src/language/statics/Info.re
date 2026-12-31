@@ -368,15 +368,14 @@ let builtin_function_type = (~ctx, ~syn_ty: Typ.t, term: Exp.term) =>
   switch (term) {
   | Var(name) =>
     let* entry = Ctx.lookup_var(ctx, name);
-    switch (TyVar.site(entry.name), entry.typ.term) {
-    | (Some(Builtin), Arrow(_)) => Some(entry.typ)
-    | _ => None
+    switch (TyVar.site(entry.name)) {
+    | Some(Builtin) => Typ.is_arrow(entry.typ) ? Some(entry.typ) : None
+    | Some(Binder(_) | PathRoot(_))
+    | None => None
     };
-  | BuiltinFun(_) =>
-    switch (syn_ty.term) {
-    | Arrow(_) => Some(syn_ty)
-    | _ => None
-    }
+  | BuiltinFun(_) => Typ.is_arrow(syn_ty) ? Some(syn_ty) : None
+  /* Only these two references name a primitive. Computing the same value
+     with any other expression does not make that expression a reference. */
   | _ => None
   };
 
@@ -408,6 +407,8 @@ let cls_label = (info: t): string =>
        keeps the class name. */
     | _ => Cls.show(cls)
     }
+  /* Each class supplies its own label. Only a contextual refinement
+     above can replace it, regardless of the accompanying info. */
   | (cls, _) => Cls.show(cls)
   };
 
