@@ -195,12 +195,7 @@ let require_preview = diff =>
   | Some(d) => d
   };
 
-let edit = (state, name, path, replacement) => {
-  let args =
-    [("path", `String(path))]
-    @ Option.to_list(
-        Option.map(replacement, ~f=text => ("code", `String(text))),
-      );
+let edit_with_args = (state, name, args) => {
   let (next, result) = call(state, name, args);
   if (!result.success) {
     fail(name ++ ": " ++ result.content);
@@ -219,6 +214,15 @@ let edit = (state, name, path, replacement) => {
     result.after_text,
   );
   (next, require_preview(result.diff));
+};
+
+let edit = (state, name, path, replacement) => {
+  let args =
+    [("path", `String(path))]
+    @ Option.to_list(
+        Option.map(replacement, ~f=text => ("code", `String(text))),
+      );
+  edit_with_args(state, name, args);
 };
 
 let code_of = state => Test_AgentTools.render_zipper(zipper(state));
@@ -648,6 +652,49 @@ let disabled_tools = () => {
   refusal((disabled, cell), "update_definition", fields, "disabled");
 };
 
+/* Boundary insertion is an edit too. Its preview and the active step must show it. */
+let boundary_result = () => {
+  let state = apply(start("1"), "create_new_task", create("t", ["s"]));
+  let (next, diff) =
+    edit_with_args(
+      state,
+      "insert_before",
+      [("code", `String("let a = 2 in"))],
+    );
+  Test_AgentTools.check_rendered("editor", "let a = 2 in 1", code_of(next));
+  check(string, "before insert", "1", diff.old_text);
+  Test_AgentTools.check_rendered(
+    "after insert",
+    "let a = 2 in 1",
+    Option.value_exn(diff.new_text),
+  );
+  let task =
+    AgentWorkbench.Utils.MainUtils.active_task(board(next))
+    |> Option.value_exn;
+  let step =
+    AgentWorkbench.Utils.TaskUtils.active_subtask(task) |> Option.value_exn;
+  check(
+    list(string),
+    "recorded on the active step",
+    ["insert_before"],
+    List.map(step.tools_used, ~f=(r: AgentToolResult.tool_result) =>
+      r.tool_call.name
+    ),
+  );
+};
+
+/* An empty target list cannot justify changing the program or its selection. */
+let empty_targets = () => {
+  let state = from_zipper(Select.all(AtOnce.zipper("let x = 20+-47 in x")));
+  List.iter(
+    ["remove_syntax_projector", "place_probe", "place_statics"], ~f=name =>
+    refusal(state, name, [("paths", `List([]))], "path")
+  );
+};
+
+let reopen_absent = () =>
+  refusal(start("1"), "mark_active_task_incomplete", [], "incomplete");
+
 let tests = (
   "AgentContract",
   edit_tests
@@ -663,5 +710,10 @@ let tests = (
       advance(false),
     )
   @ plan_law("failed steps advance to the next pending step", advance(true))
-  @ [test_case("disabled tools refuse on receipt", `Quick, disabled_tools)],
+  @ [
+    test_case("disabled tools refuse on receipt", `Quick, disabled_tools),
+    test_case("preview and record boundary edits", `Quick, boundary_result),
+    test_case("overlay tools reject empty targets", `Quick, empty_targets),
+    test_case("refusal names the requested action", `Quick, reopen_absent),
+  ],
 );
