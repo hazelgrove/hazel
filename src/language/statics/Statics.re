@@ -6814,10 +6814,10 @@ let by_key =
     ~is_large=
       (_, result) =>
         switch (result) {
-        | NoSignedZero(m, _) => Map.length(m) > 500
+        | NoSignedZero(m, _) => Id.Map.length(m) > 500
         | SignedZero(cell) =>
           let (_, m, _) = cell^;
-          Map.length(m) > 500;
+          Id.Map.length(m) > 500;
         },
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
