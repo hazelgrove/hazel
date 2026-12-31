@@ -876,14 +876,8 @@ module View = {
       ) => {
     let eds = model.editors;
 
-    /* History snapshots focus at click time. Keep the old editor focused
-       through mousedown so Undo can return the keyboard to it. */
-    let keep_focus =
-      Attr.on_mousedown_js_of_ocaml(evt => {
-        Js_of_ocaml.Dom.preventDefault(evt);
-        Effect.Ignore;
-      });
-
+    /* Each edit button uses WebUtil.keep_focus because history snapshots
+       focus at click time. Undo can then return to the previous editor. */
     let edit_and_select = (~edit, ~select) =>
       Ui_effect.Many([
         inject(MapEditor(edit)),
@@ -896,7 +890,7 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-premise-btn"),
-          keep_focus,
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
             edit_and_select(
               ~edit=DerivationExercise.add_premise(~pos, ~index),
@@ -909,7 +903,7 @@ module View = {
 
     let del_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
-        ~attrs=[keep_focus],
+        ~attrs=[WebUtil.keep_focus],
         Icons.trash,
         _ =>
           edit_and_select(
@@ -925,7 +919,7 @@ module View = {
 
     let pop_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
-        ~attrs=[keep_focus],
+        ~attrs=[WebUtil.keep_focus],
         Icons.export,
         _ =>
           edit_and_select(
@@ -937,7 +931,7 @@ module View = {
 
     let push_premise_btn_view = (~pos: DerivationExercise.pos) =>
       Widgets.button_named(
-        ~attrs=[keep_focus],
+        ~attrs=[WebUtil.keep_focus],
         Icons.import,
         _ =>
           edit_and_select(
@@ -1222,7 +1216,7 @@ module View = {
       div(
         ~attrs=[
           Attr.class_("add-abbr-btn"),
-          keep_focus,
+          WebUtil.keep_focus,
           Attr.on_click_js_of_ocaml(_ =>
             edit_and_select(
               ~edit=DerivationExercise.add_abbr(~index),

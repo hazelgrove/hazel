@@ -376,17 +376,16 @@ let tests = (
               |> H.unsafe_convert_exn
               |> H.select_first_exn(~selector=".drawer-mode-toggle");
             let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
-            let press =
-              H.trigger(
-                chevron,
-                ~extra_fields=[
-                  ("preventDefault", nothing),
-                  ("stopPropagation", nothing),
-                  ("target", Js.Unsafe.get(page, "chevron")),
-                ],
-              );
-            press(~event_name="onmousedown");
-            press(~event_name="onpointerdown");
+            FakePage.check_mousedown_keeps_focus(chevron);
+            H.trigger(
+              chevron,
+              ~event_name="onpointerdown",
+              ~extra_fields=[
+                ("preventDefault", nothing),
+                ("stopPropagation", nothing),
+                ("target", Js.Unsafe.get(page, "chevron")),
+              ],
+            );
           });
           if (dropped) {
             Js.Unsafe.set(page, "active", Js.null);

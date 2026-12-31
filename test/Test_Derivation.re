@@ -1550,18 +1550,7 @@ let click_in_view = (eds, ~button) => {
   let (nodes, actions) = premise_view(eds);
   let button = button(nodes);
   module Js = Js_of_ocaml.Js;
-  let prevented = ref(false);
-  H.trigger(
-    button,
-    ~event_name="onmousedown",
-    ~extra_fields=[
-      (
-        "preventDefault",
-        Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
-      ),
-    ],
-  );
-  check(bool, "preserve focus for Undo", true, prevented^);
+  FakePage.check_mousedown_keeps_focus(button);
   H.User_actions.click_on(button);
   /* The newly selected editor becomes available after the click. */
   let focused = ref(false);
