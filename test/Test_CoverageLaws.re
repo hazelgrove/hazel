@@ -759,12 +759,12 @@ let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
   );
 };
 
-let law = (name, holds) =>
+let law = (~min_arms=1, name, holds) =>
   QuickAndSlow.law(
     ~quick=60,
     ~count=3000,
     name,
-    arb_match(gen_type, gen_arm),
+    arb_match(~min_arms, gen_type, gen_arm),
     holds,
   );
 
@@ -1818,6 +1818,7 @@ let tests = (
     law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
     law("example_can_miss_all_arms", example_can_miss_all_arms),
     law(
+      ~min_arms=0,
       "example_has_the_right_shape_and_labels",
       example_has_the_right_shape_and_labels,
     ),

@@ -318,7 +318,7 @@ module type UnseenPatternList = {
 
   /* A wildcard for each of the given columns */
   let wilds: list(Typ.t) => t;
-  let cons_wild: t => t;
+  let empty_witness: (Ctx.t, Typ.t, Typ.t, Ctr.all_ctrs) => t;
 
   /*
    Generate and prepend the new item to the list based on the type of the column.
@@ -594,6 +594,42 @@ module UnseenPatternList: UnseenPatternList = {
     | Infinite =>
       cons_from_type(seen_in_col, col_type, all_ctrs, Ctr.default_ctr, rest)
     };
+
+  /* The empty matrix starts with one column. Only products need examples
+     for their fields. Share the space equally among siblings and stop on
+     returning to a recursive definition, even with different arguments. */
+  let empty_witness = (ctx, first, head, ctrs) => {
+    let rec column = (sites, space, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
+      switch (ctrs, head.term) {
+      | (Finite(map), _) when Ctr.Map.is_empty(map) => cons_wild(tail)
+      | (Finite(map), Prod(_)) =>
+        let (ctr, fields) = Ctr.Map.min_elt_exn(map);
+        let width = List.length(fields);
+        let site = Typ.recursive_site(ctx, ty);
+        if (width >= space
+            || Option.exists(site, ~f=id =>
+                 List.mem(sites, id, ~equal=Id.equal)
+               )) {
+          cons_wild(tail);
+        } else {
+          let sites = Option.to_list(site) @ sites;
+          let share = (space - 1) / max(1, width);
+          let field = (ty, tail) => {
+            let head = Typ.head(ctx, ty);
+            column(sites, share, ty, head, Ctr.all_ctrs_of_typ(head), tail);
+          };
+          cons_ctr(
+            ctr,
+            head,
+            ctrs,
+            List.fold_right(fields, ~init=tail, ~f=field),
+          );
+        };
+      | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
+      };
+    /* 63 positions fit five complete levels of pairs and their leaves. */
+    column([], 63, first, head, ctrs, empty);
+  };
 
   let cons_type_default =
       (
@@ -1100,44 +1136,6 @@ module CheckMatrix: CheckMatrix = {
       unseen_pattern;
     };
 
-  /* With no rows, choose the first unseen constructor (nullary first).
-     A sum payload stays wild, but a tuple exposes each of its fields.
-     Bound recursive products per path so siblings get the same budget. */
-  let empty_witness = (ctx, first, head, ctrs, rest) => {
-    open UnseenPatternList;
-    let max_unrolls = 3;
-    let rec column = (budget, ty, head: Typ.t, ctrs: Ctr.all_ctrs, tail) =>
-      switch (ctrs, head.term) {
-      | (Finite(map), _) when Ctr.Map.is_empty(map) => cons_wild(tail)
-      | (Finite(map), Prod(_)) =>
-        let budget =
-          Option.is_some(Typ.recursive_site(ctx, ty)) ? budget - 1 : budget;
-        if (budget < 0) {
-          cons_wild(tail);
-        } else {
-          let (ctr, fields) = Ctr.Map.min_elt_exn(map);
-          cons_ctr(
-            ctr,
-            head,
-            ctrs,
-            List.fold_right(fields, ~init=tail, ~f=field(budget)),
-          );
-        };
-      | (Finite(_) | Infinite, _) => cons_unseen(Seen.init, head, ctrs, tail)
-      }
-    and field = (budget, ty, tail) => {
-      let head = Typ.head(ctx, ty);
-      column(budget, ty, head, Ctr.all_ctrs_of_typ(head), tail);
-    };
-    column(
-      max_unrolls,
-      first,
-      head,
-      ctrs,
-      List.fold_right(rest, ~init=empty, ~f=field(max_unrolls)),
-    );
-  };
-
   let rec check_matrix =
           (
             ~concrete,
@@ -1162,12 +1160,6 @@ module CheckMatrix: CheckMatrix = {
           is_exhaustive: true,
           unseen_pattern: UnseenPatternList.wilds(col_tys),
           redundant_rows: List.map(m, ~f=(row: Matrix.row) => row.idx),
-        }
-      | all_ctrs when List.is_empty(m) => {
-          is_exhaustive: false,
-          unseen_pattern:
-            empty_witness(ctx, first, first_col_ty, all_ctrs, rem_col_tys),
-          redundant_rows: [],
         }
       | all_ctrs =>
         let Submatrices.{
@@ -1214,10 +1206,19 @@ module CheckMatrix: CheckMatrix = {
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
               // stays if no row has a constructor of the type
-              Ctr.Map.is_empty(ctrs)
-                ? unnamed_value(UnseenPatternList.wilds(rem_col_tys))
-                  |> Option.value(~default=UnseenPatternList.wilds(col_tys))
-                : UnseenPatternList.wilds(col_tys),
+              if (!Ctr.Map.is_empty(ctrs)) {
+                UnseenPatternList.wilds(col_tys);
+              } else if (List.is_empty(m) && !first_col_exhaustive) {
+                UnseenPatternList.empty_witness(
+                  ctx,
+                  first,
+                  first_col_ty,
+                  all_ctrs,
+                );
+              } else {
+                unnamed_value(UnseenPatternList.wilds(rem_col_tys))
+                |> Option.value(~default=UnseenPatternList.wilds(col_tys));
+              },
               first_col_redundant_rows,
             ),
             ~f=(

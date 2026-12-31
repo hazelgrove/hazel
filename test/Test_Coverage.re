@@ -2432,8 +2432,13 @@ let empty_case_tests = {
   let no = bool(false);
   let pair = (a, b) => tuple([a, b]);
   let a = ap(constructor("A", None), wild());
-  let recursive = x => pair(x, pair(x, pair(x, wild())));
+  let recursive = x => pair(x, wild());
   [
+    (
+      "(a=Int, b=Bool)",
+      tuple_entries([labeled("a", zero), labeled("b", no)]),
+    ),
+    ("+A + ?", constructor("A", None)),
     ("Int", zero),
     ("String", string("")),
     ("Bool", no),
@@ -2462,9 +2467,35 @@ let empty_case_tests = {
      );
 };
 
+/* Each sibling gets the same space, even for the same recursive alias. */
+let empty_case_limits = {
+  open IdTagged.FreshGrammar.Pat;
+  let r = tuple([int(0), wild()]);
+  let double = p => tuple([p, p]);
+  [
+    no_errors("No known tags in an open sum", "fun x : (+ ?) -> case x end"),
+    inexhaustive_witnesses(
+      "Recursive siblings expand independently",
+      "type R = (Int, R) in fun x : (R, R) -> case x end",
+      [double(r)],
+    ),
+    inexhaustive_witnesses(
+      "Stop on the first recursive return",
+      "fun x : rec T -> (T,T,T) -> case x end",
+      [tuple([wild(), wild(), wild()])],
+    ),
+    inexhaustive_witnesses(
+      "Bound the expansion of repeated pairs",
+      "type P(a) = (a,a) in fun x : P(P(P(P(P(P(Int)))))) -> case x end",
+      [Fn.apply_n_times(~n=5, double, wild())],
+    ),
+  ];
+};
+
 let tests = (
   "Pattern Coverage Checker",
-  empty_case_tests
+  empty_case_limits
+  @ empty_case_tests
   @ [
     bare_let,
     bare_fun,
