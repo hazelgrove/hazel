@@ -111,41 +111,6 @@ module Update = {
           },
         };
       }
-    | ReloadAfterImportFailure
-        when
-          !List.is_empty(model.undo_stack)
-          || !List.is_empty(model.redo_stack) =>
-      /* The import cleared history. A new edit has since been made, so
-         leave it on screen for the user to export. */
-      return_quiet(model)
-    /* An undo entry holds the page, not what the store has for the other
-       modes and the slides not opened, all of which an import replaces. So
-       what came before it cannot be brought back. */
-    | Globals(FinishImportAll(Some(_))) =>
-      let current =
-        Page.Update.update(
-          ~import_log,
-          ~get_log_and,
-          ~schedule_action,
-          action,
-          model.current,
-        );
-      if (!current.historic) {
-        /* A rejected file left the page and its history alone. */
-        return_quiet(
-          model,
-        );
-      } else {
-        print_endline("Import All cannot be undone: undo history cleared");
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: [],
-            redo_stack: [],
-          },
-        };
-      };
     | action =>
       let current =
         Page.Update.update(
@@ -155,7 +120,19 @@ module Update = {
           action,
           model.current,
         );
-      if (current.historic) {
+      switch (action) {
+      | Globals(FinishImportAll(_)) => return_quiet(model)
+      /* An undo entry cannot restore other modes or unopened slides. */
+      | ImportFinished(true) when current.historic => {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack: [],
+            redo_stack: [],
+          },
+        }
+      /* Ordinary edits push the previous page. */
+      | _ when current.historic =>
         let new_stack = [
           {
             ...current,
@@ -181,15 +158,14 @@ module Update = {
             redo_stack: [],
           },
         };
-      } else {
-        {
+      /* Non-historic actions preserve both stacks. */
+      | _ => {
           ...current,
           model: {
+            ...model,
             current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
           },
-        };
+        }
       };
     };
   };

@@ -44,11 +44,13 @@ let import = (all: Export.all) => {
       |> TutorialsMode.Store.sexp_of_exercise_export
       |> Sexplib.Sexp.to_string,
   };
-  Export.import_all(
-    ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
-    ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_lessons=TutorialSettings.lessons,
+  Test_HazelDB.commit(() =>
+    Export.import_all(
+      ~import_log=_ => (),
+      all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~tutorial_lessons=TutorialSettings.lessons,
+    )
   );
 };
 

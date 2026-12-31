@@ -42,8 +42,14 @@ module Update = {
         model: Model.t,
       )
       : Updated.t(Model.t) =>
-    switch (action) {
-    | Globals(Log(a)) =>
+    switch (Page.Store.phase^, action) {
+    | (Reading | Saving, Globals(InitImportAll(_)))
+    | (Saving, Globals(FinishImportAll(_))) =>
+      Store.report(
+        "An import is still being saved. Try again when it finishes.",
+      );
+      return_quiet(model);
+    | (Idle, Globals(Log(a))) =>
       switch (a) {
       | InitImport(f) =>
         JsUtil.read_file(f, data =>
@@ -199,7 +205,9 @@ module Update = {
         }
         |> return_quiet;
       }
-    | action =>
+    | (Reading, Globals(FinishImportAll(_)) as action)
+    | (Saving, ImportFinished(_) as action)
+    | (Idle, action) =>
       let current =
         History.Update.update(
           ~import_log,
@@ -219,6 +227,8 @@ module Update = {
           replay_messages: model.replay_messages,
         },
       };
+    /* Hold input, replay and autosave until the page catches up. */
+    | (Reading | Saving, _) => return_quiet(model)
     };
 
   let calculate =

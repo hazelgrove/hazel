@@ -9,14 +9,8 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 let with_clean_store = TestStore.with_clean_store;
 
 let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
-  History.Update.update(
-    ~import_log=_ => (),
-    ~get_log_and=_ => (),
-    ~schedule_action=_ => (),
-    action,
-    m,
-  ).
-    model;
+  Test_HazelDB.update(History.Update.update, action, m);
+
 let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
 
 /* As on a page load: the slide each mode opens at first, unless stored. */

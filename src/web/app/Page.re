@@ -99,8 +99,16 @@ module Model = {
   };
 };
 
-let accept_import = Store.accept_import;
+let commit_import = Store.commit;
+let report = Store.report;
 module Store = {
+  /* Hold the page still from the last save through delivery of the
+     transaction result. A leave in that interval journals the cache. */
+  type phase =
+    | Idle
+    | Reading
+    | Saving;
+  let phase = ref(Idle);
   let load = (): Model.t => {
     let globals = Globals.Model.load();
     let editors =
@@ -117,11 +125,12 @@ module Store = {
     };
   };
 
-  let save = (~autosave=false, m: Model.t): unit => {
-    Editors.Store.save(~autosave, m.editors);
-    Globals.Model.save(m.globals);
-    ExplainThisModel.Store.save(m.explain_this);
-  };
+  let save = (~autosave=false, m: Model.t): unit =>
+    if (phase^ != Saving) {
+      Editors.Store.save(~autosave, m.editors);
+      Globals.Model.save(m.globals);
+      ExplainThisModel.Store.save(m.explain_this);
+    };
 
   /* An export reads the store, so the page is saved first. */
   let export_submission =
@@ -214,19 +223,12 @@ module Update = {
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
-    | ReloadAfterImportFailure
+    | ImportFinished(bool)
     | Refresh
     | Start
     | Save;
 
   let equal = phys_equal;
-
-  /* Both the preview and a rollback change the theme. A shorter program
-     needs its own visible range or its probes can remain hidden. */
-  let load_import = model => {
-    ConfigurationMode.apply_theme_at_startup();
-    Store.load() |> Model.keep_environment(~live_rows=false, ~from=model);
-  };
 
   let update_global =
       (
@@ -354,6 +356,7 @@ module Update = {
         };
       };
     | InitImportAll(file) =>
+      Store.phase := Reading;
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
       );
@@ -385,29 +388,28 @@ module Update = {
         globals: model.globals,
       }
       |> return_quiet
-    | FinishImportAll(None) => model |> return_quiet
+    | FinishImportAll(None) =>
+      Store.phase := Idle;
+      report("Could not read the file. Nothing imported.");
+      model |> return_quiet;
     | FinishImportAll(Some(data)) =>
-      switch (
-        Export.prepare_import(
-          ~import_log,
-          data,
-          ~exercise_specs=ExerciseSettings.exercises,
-          ~tutorial_lessons=TutorialSettings.lessons,
-        )
-        |> accept_import(~on_abort=() =>
-             schedule_action(ReloadAfterImportFailure)
-           )
-      ) {
-      | None => model |> return_quiet
-      | Some(write) =>
-        /* A file need not replace everything that is open. */
-        Store.save(model);
-        write();
-        load_import(model)
-        /* The file supplied the replacement log. Appending this action
-           would also copy the entire file back into its own history. */
-        |> return(~logged=false);
-      }
+      Store.phase := Idle;
+      Export.prepare_import(
+        ~import_log,
+        data,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~tutorial_lessons=TutorialSettings.lessons,
+      )
+      |> commit_import(
+           ~before=
+             () => {
+               /* The file may omit some of the current work. */
+               Store.save(model);
+               Store.phase := Saving;
+             },
+           ~finished=ok => schedule_action(ImportFinished(ok)),
+         );
+      model |> return_quiet;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -568,8 +570,19 @@ module Update = {
     | Benchmark(Finish) =>
       Benchmark.finish();
       model |> Updated.return_quiet;
-    | ReloadAfterImportFailure =>
-      load_import(model) |> return_quiet(~recalculate=true)
+    | ImportFinished(ok) =>
+      let waiting = Store.phase^ == Saving;
+      Store.phase := Idle;
+      if (waiting && ok && ! HazelDB.saves_suspended^) {
+        ConfigurationMode.apply_theme_at_startup();
+        /* The new program may be shorter. Measure its visible rows anew.
+           The file already supplied the log. */
+        Store.load()
+        |> Model.keep_environment(~live_rows=false, ~from=model)
+        |> return(~logged=false);
+      } else {
+        model |> return_quiet;
+      };
     | Refresh => model |> Updated.return_quiet(~recalculate=true)
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
@@ -1210,10 +1223,24 @@ module View = {
       ~overrides=model.globals.settings.shortcut_overrides,
       cursor.contextual_actions,
     );
+    let waiting = Store.phase^ != Idle;
+    let input =
+      waiting ? [Attr.create("inert", "")] : handlers(~inject, model);
+    let status =
+      waiting
+        ? [
+          Node.create(
+            "dialog",
+            ~attrs=[Attr.create("open", "")],
+            [text("Importing…")],
+          ),
+        ]
+        : [];
     div(
-      ~attrs=[Attr.id("page"), ...handlers(~inject, model)],
+      ~attrs=[Attr.id("page"), ...input],
       [FontSpecimen.view]
-      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model),
+      @ main_view(~log_model, ~get_log_and, ~cursor, ~inject, model)
+      @ status,
     );
   };
 };

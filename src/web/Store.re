@@ -124,22 +124,22 @@ let accept = result =>
     None;
   };
 
-let accept_import = (~on_abort=() => (), writes: prepared) =>
-  Option.map(accept(writes), ~f=(write, ()) =>
-    HazelDB.with_import(
-      ~failed=
-        () => {
-          on_abort();
-          report(
-            "Could not save the import. The previous data remains in the database. Export any new edits before reloading.",
-          );
-        },
-      write,
-    )
+let commit = (~before=() => (), ~finished=_ => (), writes: prepared) =>
+  Option.iter(
+    accept(writes),
+    ~f=write => {
+      before();
+      HazelDB.with_import(
+        ~finished=() => finished(true),
+        ~failed=
+          () => {
+            finished(false);
+            report("Could not save the import. Nothing imported.");
+          },
+        write,
+      );
+    },
   );
-
-let commit = writes =>
-  Option.iter(accept_import(writes), ~f=write => write());
 
 let lookup = (specs, id_of, id) =>
   List.find(specs, ~f=spec => Haz3lcore.Id.equal(id_of(spec), id));

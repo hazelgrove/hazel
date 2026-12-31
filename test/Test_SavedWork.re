@@ -103,7 +103,7 @@ let export = prefix =>
 let reimport = () => {
   let data = export("scratch");
   HazelDB.kv_clear();
-  P.import_all("scratch", data);
+  Test_HazelDB.commit(() => P.import_all("scratch", data));
   open_b();
 };
 
@@ -861,7 +861,7 @@ module Law = {
       |> ConfigurationMode.Model.persistent_of_sexp;
     ignore(List.nth_exn(configs, index));
     HazelDB.kv_clear();
-    import(file);
+    Test_HazelDB.commit(() => import(file));
     check(
       bool,
       "import completed",
@@ -897,7 +897,7 @@ module Law = {
     HazelDB.kv_save(P.meta_key("scratch"), "(");
     let data = export("scratch");
     HazelDB.kv_clear();
-    P.import_all("scratch", data);
+    Test_HazelDB.commit(() => P.import_all("scratch", data));
     chat_recovered();
   };
 
@@ -1007,52 +1007,88 @@ let failed_slide = (~fail_open, ()) =>
     check(bool, "can reopen edited A", true, marked(read("scratch", "A")));
   });
 
-let leave_after_refusal = () =>
+/* Exercise the page, including the gap between commit and delivery of
+   the completion action. Leave in both intervals, then cold-start. */
+let page_import = (during, expected, ()) =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
     open Test_SaveLeft;
     let file = Test_LivePage.small_export(Off);
     save("scratch", 0, [("A", "1")]);
-    let page = run(open_in(Scratch), paste);
-    flush();
+    Editors.StoreMode.save(Scratch);
+    let page = ref(Logged.Model.load());
     let scheduled = ref([]);
-    let imported =
-      History.Update.update(
-        ~import_log=Log.import,
-        ~get_log_and=Log.get_and,
-        ~schedule_action=a => scheduled := [a, ...scheduled^],
-        Globals(FinishImportAll(Some(log_file(file, file.log)))),
-        page,
-      ).
-        model;
+    let send = action =>
+      page :=
+        Logged.Update.update(
+          ~import_log=Log.import,
+          ~get_log_and=Log.get_and,
+          ~schedule_action=a => scheduled := [a, ...scheduled^],
+          action,
+          page^,
+        ).
+          model;
+    let leave = () =>
+      HazelDB.kv_journal(() => Page.Store.save(page^.current.current));
     let names = page =>
       ScratchMode.Model.scratchpad_names(scratchpads(page));
-    check(list(string), "opened file", ["empty"], names(imported));
-    reported("Could not save", () => flush(~fail_open=true, ()));
-    let rollback = List.rev(scheduled^);
-    let after = run_all(imported, rollback);
-    let edited = run_all(run(imported, paste), rollback);
-    check(int, "later edit still undoable", 1, Test_Undo.undo_len(edited));
-    check(list(string), "still editing preview", ["empty"], names(edited));
-    HazelDB.kv_journal(() => Page.Store.save(after.current));
-    Test_HazelDB.reload(flush);
-    check(
-      list(string),
-      "previous roster",
-      ["A"],
-      names(History.Model.load()),
-    );
-    check(
-      bool,
-      "previous unsaved edit",
-      true,
-      marked(read("scratch", "A")),
-    );
-    check(
-      option(string),
-      "no refused editor",
-      None,
-      get(P.slide_key("scratch", "empty")),
-    );
+    let key = P.slide_key("scratch", "empty");
+    send(paste);
+    flush();
+    let (log, actions) = mixed_log();
+    let start: Page.Update.t =
+      Globals(FinishImportAll(Some(log_file(file, log))));
+    reported("Left out 1 entry", () => send(start));
+    check(list(string), "still on A", ["A"], names(page^.current));
+    check(option(string), "no preview", None, HazelDB.kv_get(key));
+    leave();
+    switch (during) {
+    | `Commit => stored_actions(~flush, actions)
+    | `Reset =>
+      HazelDB.clear_all();
+      flush();
+    | `Again
+    | `Edit =>
+      if (Poly.equal(during, `Again)) {
+        reported("still being saved", () => send(start));
+      } else {
+        send(paste);
+      };
+      send(Save);
+      check(int, "input paused", 1, Test_Undo.undo_len(page^.current));
+      reported("Could not save", () => flush(~fail_open=true, ()));
+    };
+    leave();
+    check(int, "one reply", 1, List.length(scheduled^));
+    List.iter(scheduled^, ~f=send);
+    check(list(string), "open", expected, names(page^.current));
+    switch (during) {
+    | `Reset =>
+      check(list(string), "empty cache", [], HazelDB.kv_keys());
+      check(
+        option(string),
+        "empty database",
+        None,
+        get(P.meta_key("scratch")),
+      );
+    | `Edit
+    | `Again
+    | `Commit =>
+      if (!Poly.equal(during, `Commit)) {
+        send(Save);
+        flush();
+      };
+      Test_HazelDB.reload(flush);
+      check(
+        list(string),
+        "reloaded",
+        expected,
+        names(History.Model.load()),
+      );
+      if (!Poly.equal(during, `Commit)) {
+        check(bool, "previous edit", true, marked(read("scratch", "A")));
+        check(option(string), "no refused editor", None, get(key));
+      };
+    };
   });
 
 let failed_file = () =>
@@ -1069,19 +1105,14 @@ let failed_file = () =>
     let before = get(key);
     check(
       bool,
-      "file would change settings",
-      false,
-      Option.equal(String.equal, before, Some(file.settings)),
+      "distinct settings",
+      true,
+      !Option.equal(String.equal, before, Some(file.settings)),
     );
     import(~import_log=Log.import, file);
     HazelDB.kv_journal(() => ());
     reported("Could not save", () => flush(~fail_at=2, ()));
-    check(
-      option(string),
-      "rolled back settings",
-      before,
-      HazelDB.kv_get(key),
-    );
+    check(option(string), "same cache", before, HazelDB.kv_get(key));
     check(option(string), "kept settings", before, get(key));
     HazelDB.kv_journal(() => ());
     Test_HazelDB.reload(flush);
@@ -1102,26 +1133,6 @@ let failed_file = () =>
       get(key),
     );
     stored_actions(~flush, []);
-  });
-
-let file_log = () =>
-  Test_HazelDB.with_transactions((~flush, ~get as _) => {
-    let file = Test_LivePage.small_export(Off);
-    Editors.StoreMode.save(Scratch);
-    let (log, actions) = mixed_log();
-    let data = log_file(file, log);
-    ignore(
-      reported("Left out 1 entry", () =>
-        Logged.Update.update(
-          ~import_log=Log.import,
-          ~get_log_and=Log.get_and,
-          ~schedule_action=_ => (),
-          Globals(FinishImportAll(Some(data))),
-          Logged.Model.load(),
-        )
-      ),
-    );
-    stored_actions(~flush, actions);
   });
 
 let replay_copies = () =>
@@ -1224,7 +1235,10 @@ let tests = (
       "an aborted log import keeps the old log and a new import replaces it",
       log_transactions,
     ),
-    row("Import All stores exactly the readable actions", file_log),
+    row(
+      "Import All stores exactly the readable actions",
+      page_import(`Commit, ["empty"]),
+    ),
     row("replay never deletes recovery data", replay_copies),
     row("a failed file write commits neither work nor log", failed_file),
     row(
@@ -1236,9 +1250,14 @@ let tests = (
       failed_slide(~fail_open=false),
     ),
     row(
-      "leaving after a refused file keeps the previous edits",
-      leave_after_refusal,
+      "input and autosave during a failed import",
+      page_import(`Edit, ["A"]),
     ),
+    row(
+      "a second import cannot save the first file",
+      page_import(`Again, ["A"]),
+    ),
+    row("reset during import wins", page_import(`Reset, ["A"])),
     row("conflicting slide keys reject the entire file", conflicting_names),
     row("a rejected file makes no selection announcement", rejected_position),
     row("an empty chat map gets a usable selection", empty_chats),

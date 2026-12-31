@@ -53,31 +53,7 @@ let with_db = (~error=() => print_endline("ERROR: HazelDB.open"), f): unit => {
 
 /* === In-memory cache (private) === */
 
-/* An import shows its values before the database responds. A second
-   import can replace them in the meantime. Its rollback must skip any
-   values from an earlier import that has since failed. Only a pending import
-   holds the previous binding. Ordinary saves need no rollback history. */
-type binding = {
-  value: string,
-  mutable status,
-}
-and status =
-  | Current
-  | Refused(option(binding));
-
-let binding = value => {
-  value,
-  status: Current,
-};
-
-let rec surviving = previous =>
-  switch (previous) {
-  | Some({ status: Refused(older), _ }) => surviving(older)
-  | Some({ status: Current, _ })
-  | None => previous
-  };
-
-let cache: ref(Util.Maps.StringMap.t(binding)) =
+let cache: ref(Util.Maps.StringMap.t(string)) =
   ref(Util.Maps.StringMap.empty);
 
 /* What the database holds, as far as this tab knows: the values loaded,
@@ -136,30 +112,30 @@ type write = {
   table: string,
   queue: IDBStore.store => unit,
   committed: unit => unit,
-  aborted: unit => unit,
 };
 
-let run_writes = (~failed, writes) => {
-  let abort = () => {
-    List.iter(writes, ~f=w => w.aborted());
-    failed();
-  };
+let run_writes = (~failed, ~finished=() => (), writes) => {
   let tables =
     List.map(writes, ~f=w => w.table)
     |> List.dedup_and_sort(~compare=String.compare)
     |> List.map(~f=Js_of_ocaml.Js.string)
     |> Array.of_list
     |> Js_of_ocaml.Js.array;
-  with_db(~error=abort, db =>
+  with_db(~error=failed, db =>
     switch (
       Result.try_with(() =>
         db##transaction(tables, Ezjs_min.AOpt.def(str_of_mode(READWRITE)))
       )
     ) {
-    | Error(_) => abort()
+    | Error(_) => failed()
     | Ok(tx) =>
-      on_settle(tx, ~aborted=abort, () =>
-        List.iter(writes, ~f=w => w.committed())
+      on_settle(
+        tx,
+        ~aborted=failed,
+        () => {
+          List.iter(writes, ~f=w => w.committed());
+          finished();
+        },
       );
       /* A failed request aborts IndexedDB automatically. A synchronous
          exception while queuing requests requires an explicit abort. */
@@ -176,12 +152,11 @@ let run_writes = (~failed, writes) => {
 
 let collecting: ref(option(list(write))) = ref(None);
 
-let schedule = (~failed, ~aborted=() => (), ~committed, table, queue) => {
+let schedule = (~failed, ~committed, table, queue) => {
   let write = {
     table,
     queue,
     committed,
-    aborted,
   };
   switch (collecting^) {
   | None => run_writes(~failed, [write])
@@ -189,7 +164,7 @@ let schedule = (~failed, ~aborted=() => (), ~committed, table, queue) => {
   };
 };
 
-let with_import = (~failed, write) =>
+let with_import = (~failed, ~finished, write) =>
   switch (collecting^) {
   | Some(_) => write() /* Nested sections join the enclosing transaction. */
   | None =>
@@ -197,14 +172,10 @@ let with_import = (~failed, write) =>
     let result = Result.try_with(write);
     let writes = Option.value_exn(collecting^);
     collecting := None;
-    switch (result) {
-    | Error(exn) =>
-      List.iter(writes, ~f=w => w.aborted());
-      raise(exn);
-    | Ok () =>
-      if (!List.is_empty(writes)) {
-        run_writes(~failed, List.rev(writes));
-      }
+    switch (result, writes) {
+    | (Error(_), _) => failed() /* No requests have been submitted yet. */
+    | (Ok (), []) => finished()
+    | (Ok (), writes) => run_writes(~failed, ~finished, List.rev(writes))
     };
   };
 
@@ -295,11 +266,25 @@ let journal_update = (key, value) =>
     journal_set(key, value);
   };
 
+/* An edit is visible immediately, even if its save fails. A file belongs
+   to the store only when the entire transaction has committed. At that
+   point its keys replace any journal entries left by the old page. */
+let publish = (key, value) => {
+  cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
+  journal_drop(key);
+};
+
 /* A write of `key` committed: rebase its journal entry, if any, onto the
    new value, or drop it once the database holds the journaled value and no
    later write or clear can still replace it. */
-let kv_committed = (key: string, value: string): unit => {
-  pend(key, -1);
+let kv_committed = (~importing=false, key: string, value: string): unit => {
+  if (importing) {
+    if (! saves_suspended^) {
+      publish(key, value);
+    };
+  } else {
+    pend(key, -1);
+  };
   committed := Util.Maps.StringMap.set(committed^, ~key, ~data=value);
   Option.iter(
     Util.Maps.StringMap.find(journaled^, key),
@@ -316,48 +301,24 @@ let kv_cleared = (~keep=_ => false, ()) => {
   );
 };
 
-/* Only an import is refused as a whole. Restore its previous value
-   unless a subsequent save or clear has already superseded it. The page
-   may have been hidden while the transaction was still pending. */
-let undo_import = (key, entry, previous) => {
-  entry.status = Refused(previous);
-  if (Option.exists(
-        Util.Maps.StringMap.find(cache^, key),
-        ~f=phys_equal(entry),
-      )) {
-    let previous = surviving(previous);
-    cache := Util.Maps.StringMap.change(cache^, key, ~f=_ => previous);
-    if (Util.Maps.StringMap.mem(journaled^, key)) {
-      switch (previous) {
-      | Some({ value, _ }) => journal_update(key, value)
-      | None => journal_drop(key)
-      };
-    };
-  };
-};
-
-/* === KV operations === */
-
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
   } else if (journaling^) {
     journal_update(key, value);
   } else {
-    let previous =
-      Option.map(collecting^, ~f=_ => Util.Maps.StringMap.find(cache^, key));
-    let entry = binding(value);
-    cache := Util.Maps.StringMap.set(cache^, ~key, ~data=entry);
-    journal_drop(key);
-    pend(key, 1);
+    let importing = Option.is_some(collecting^);
+    if (!importing) {
+      publish(key, value);
+      pend(key, 1);
+    };
+    let failed = () => {
+      pend(key, -1);
+      print_endline("Could not save " ++ key);
+    };
     schedule(
-      ~failed=() => print_endline("Could not save " ++ key),
-      ~aborted=
-        () => {
-          pend(key, -1);
-          Option.iter(previous, ~f=undo_import(key, entry));
-        },
-      ~committed=() => kv_committed(key, value),
+      ~failed,
+      ~committed=() => kv_committed(~importing, key, value),
       kv_table,
       st => IDBStore.put(~key, st, value),
     );
@@ -368,8 +329,8 @@ let kv_save = (key: string, value: string): unit =>
 let kv_journal = (save: unit => unit): unit =>
   if (! saves_suspended^) {
     Util.Maps.StringMap.iteri(cache^, ~f=(~key, ~data) =>
-      if (!known_committed(key, data.value)) {
-        journal_set(key, data.value);
+      if (!known_committed(key, data)) {
+        journal_set(key, data);
       }
     );
     journaling := true;
@@ -413,7 +374,7 @@ let recover_journal = (): unit =>
 let kv_keys = () => Util.Maps.StringMap.keys(cache^);
 
 let kv_get = (key: string): option(string) =>
-  Util.Maps.StringMap.find(cache^, key) |> Option.map(~f=entry => entry.value);
+  Util.Maps.StringMap.find(cache^, key);
 
 let kv_clear =
     (
@@ -435,8 +396,11 @@ let kv_clear =
   cache := Util.Maps.StringMap.filter_keys(cache^, ~f=retained);
   incr(pending_clears);
   schedule(
-    ~failed,
-    ~aborted=() => decr(pending_clears),
+    ~failed=
+      () => {
+        decr(pending_clears);
+        failed();
+      },
     ~committed=
       () => {
         kv_cleared(~keep=retained, ());
@@ -472,15 +436,10 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
       [],
       pairs => {
         committed := Util.Maps.StringMap.of_list(pairs);
-        cache := Util.Maps.StringMap.map(committed^, ~f=binding);
+        cache := committed^;
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(
-          Util.Maps.StringMap.fold_right(
-            cache^, ~init=[], ~f=(~key, ~data, acc) =>
-            [(key, data.value), ...acc]
-          ),
-        );
+        callback(Util.Maps.StringMap.to_alist(cache^));
       },
     );
   });

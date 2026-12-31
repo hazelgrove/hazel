@@ -335,8 +335,7 @@ let kv_load_all: (list((string, string)) => unit) => unit;
    after cached values whose writes failed or could still be lost. */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
-type binding;
-let cache: ref(Util.Maps.StringMap.t(binding));
+let cache: ref(Util.Maps.StringMap.t(string));
 /* What the database holds, as far as this tab knows; exposed so tests can
    reset it. */
 let committed: ref(Util.Maps.StringMap.t(string));
@@ -353,12 +352,13 @@ let journaling: ref(bool);
 let journaled: ref(Util.Maps.StringMap.t(string));
 let journal_entry: (~base: option(string), string) => string;
 /* A write of `key` committed: rebase or drop its journal entry. */
-let kv_committed: (string, string) => unit;
+let kv_committed: (~importing: bool=?, string, string) => unit;
 /* A clear committed: rebase journaled entries onto the remaining keys. */
 let kv_cleared: (~keep: string => bool=?, unit) => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
-let with_import: (~failed: unit => unit, unit => unit) => unit;
+let with_import:
+  (~failed: unit => unit, ~finished: unit => unit, unit => unit) => unit;
 let log_append:
   (~failed: unit => unit, ~committed: unit => unit, string) => unit;
 let log_replace:

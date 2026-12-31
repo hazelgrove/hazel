@@ -162,7 +162,7 @@ let reload = (flush: flush) => {
   check(bool, "read database on reload", true, loaded^);
 };
 
-let with_transactions = f => {
+let in_database = f => {
   open Js_of_ocaml;
   let db = transactions();
   let flush = (~fail_at=0, ~fail_open=false, ()): unit =>
@@ -176,6 +176,12 @@ let with_transactions = f => {
       Js.Unsafe.meth_call(db, "get", [|Js.Unsafe.inject(Js.string(key))|]),
     )
     |> Option.map(~f=Js.to_string);
+  FakePage.with_props(FakePage.window, [("indexedDB", db)], () =>
+    f(~flush, ~get)
+  );
+};
+
+let with_transactions = f => {
   let count = LogCount.get();
   fresh();
   Exn.protect(
@@ -184,12 +190,42 @@ let with_transactions = f => {
         fresh();
         LogCount.set(count);
       },
-    ~f=
-      () =>
-        FakePage.with_props(FakePage.window, [("indexedDB", db)], () =>
-          f(~flush, ~get)
-        ),
+    ~f=() => in_database(f),
   );
+};
+
+/* For round trips starting with a populated cache, finish the import
+   before reading it back. The usual Node stub never answers an open. */
+let commit = f =>
+  in_database((~flush, ~get as _) => {
+    let x = f();
+    flush();
+    x;
+  });
+
+let update = (apply, action: Page.Update.t, model) => {
+  let send = (~schedule_action=_ => (), action, model) => {
+    let result: Updated.t(_) =
+      apply(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action,
+        action,
+        model,
+      );
+    result.model;
+  };
+  switch (action) {
+  | Globals(FinishImportAll(Some(_))) =>
+    let queued = ref([]);
+    let model =
+      commit(() =>
+        send(~schedule_action=a => queued := [a, ...queued^], action, model)
+      );
+    List.fold(List.rev(queued^), ~init=model, ~f=(m, a) => send(a, m));
+  /* Only file imports need a transaction in these page tests. */
+  | other => send(other, model)
+  };
 };
 
 /* (This test library has no js_of_ocaml ppx, so no `##`.) */
@@ -244,29 +280,6 @@ let saved = (k: string, v: string): unit => {
 };
 
 let journal_tests = [
-  test_case(
-    "overlapping refused imports preserve earlier and later edits", `Quick, () =>
-    with_transactions((~flush, ~get) => {
-      let save = HazelDB.kv_save;
-      let load = value =>
-        HazelDB.with_import(
-          ~failed=() => (),
-          () => {
-            save("A", value);
-            save("B", value);
-          },
-        );
-      save("A", "earlier edit");
-      load("first");
-      load("second");
-      save("B", "later edit");
-      flush(~fail_open=true, ());
-      HazelDB.kv_journal(() => ());
-      reload(flush);
-      check(option(string), "before both", Some("earlier edit"), get("A"));
-      check(option(string), "after both", Some("later edit"), get("B"));
-    })
-  ),
   test_case(
     "journal keys are scoped to this build's database",
     `Quick,
