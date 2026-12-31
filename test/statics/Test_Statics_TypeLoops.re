@@ -125,7 +125,10 @@ let seen_through: QCheck.Gen.t(string) = rs => {
     | 1 => pick(["Int", ...vars])
     | 2 => "[" ++ sub() ++ "]"
     | 3 => Printf.sprintf("(l=%s, m=%s)", sub(), sub())
-    | 4 => Printf.sprintf("(%s).%s", sub(), pick(["l", "m"]))
+    | 4 =>
+      /* A type takes two dots. Also try a mistaken module selection. */
+      let dot = pick(["..", "..", "..", "."]);
+      Printf.sprintf("(%s)%s%s", sub(), dot, pick(["l", "m"]));
     | _ => List.is_empty(aliases) ? "Int" : use(pick(aliases), sub, sub)
     };
   };
@@ -175,6 +178,32 @@ let annotation = (src: string): (Ctx.t, Typ.t) => {
   (ctx, ana);
 };
 
+/* Taking the head again leaves it unchanged. */
+let stable_head = (ctx, shape) => Typ.equal(shape, Typ.head(ctx, shape));
+
+/* Matching sees the same head. */
+let same_head = (ctx, ty, shape) =>
+  Typ.fast_equal(shape, MatchedTyp.head(ctx, ty));
+
+/* No unfolding, application or selection remains at the head. */
+let reduced = shape =>
+  switch (Typ.term_of(shape)) {
+  | Rec(_)
+  | TypParamAp(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_) => false
+  | _ => true
+  };
+
+/* There are no module values in these programs, so a single dot at the
+   head of the annotation must give an unknown type. */
+let wrong_dot_is_unknown = (ty, shape) =>
+  switch (Typ.strip_wrappers(ty).term) {
+  | Path(Select(_, TypeStep, _)) => Typ.is_unknown(shape)
+  | _ => true
+  };
+
 let exposed =
   QuickAndSlow.law(
     ~quick=30,
@@ -187,19 +216,16 @@ let exposed =
          the type it projects from. */
       ignore(Typ.normalize(ctx, ty): Typ.t);
       let shape = Typ.head(ctx, ty);
-      Typ.equal(shape, Typ.head(ctx, shape))
-      && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-      && (
-        switch (Typ.term_of(shape)) {
-        | Rec(_)
-        | TypParamAp(_)
-        | Path(_)
-        | ProdProjection(_)
-        | ProdExtension(_) => false
-        /* Any form that does not reduce is a shape. */
-        | _ => true
-        }
-      );
+      let check = (name, ok) =>
+        ok
+        || QCheck.Test.fail_report(name ++ ": " ++ Typ.pretty_print(shape));
+      check("stable head", stable_head(ctx, shape))
+      && check("same head when matching", same_head(ctx, ty, shape))
+      && check("reduced head", reduced(shape))
+      && check(
+           "a single dot gives an unknown type",
+           wrong_dot_is_unknown(ty, shape),
+         );
     },
   );
 

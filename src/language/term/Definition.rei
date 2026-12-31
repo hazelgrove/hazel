@@ -120,17 +120,21 @@ and root =
   | Ended(Grammar.hidden(IdTagged.IdTag.t))
   | The(unknown)
   | Literal(Atom.t)
+  | Tuple(list(TupleEntry.t(path)))
   | Unfinished(TermBase.type_provenance)
   /* The self of a signature that is no module's, as in `S..T`. */
   | Nobody
 and step =
   | Field(string)
-  | Argument(path)
+  | Argument(path, Lazy.t(option(value)))
   | Types(list(value))
 and need = {
   what: needed,
   /* In a path, where a `?` is a constant. */
   exact: bool,
+  /* In a function that is called or in its argument. An argument is told by more than
+     its name: by its type and the input of the function it can be a tuple (Compare). */
+  given: bool,
   /* Of a signature or a module: the type of it that is meant, or the module in
      it, for a message. */
   member: option(string),
@@ -234,6 +238,8 @@ let head_of: (scope, value) => head;
    the types in the body, stay the same objects. So this belongs to the entries of
    these names. */
 let first_names: (scope, Typ.t) => ObjectTable.t(Typ.t, unit);
+/* The argument known at an application, with each tuple's labels. */
+let argument: (Ctx.t, Typ.t, Known.t) => option(Typ.t);
 /* The module that a type names as a path, None if it is no path to one. */
 let path_of_typ: (scope, Typ.t) => option(path);
 /* How many types it takes, by its kind; None if that is not known. */
@@ -349,7 +355,11 @@ let may_have_module: (scope, value) => bool;
    of a type, or in what a path is made with: also in an argument of it, as in
    `F(G@<?>(A)).T`. */
 let is_a_hole: head => bool;
-let has_a_hole: (scope, value) => bool;
+let has_a_hole_or_gap: (scope, value) => bool;
+/* The same of a path: whether [f] holds of a hidden thing in it. */
+let path_speaks_of: (scope, ~f: Thing.t => bool, path) => bool;
+/* Whether it is a type of a thing with a gap ([Thing]), its own type arguments aside. */
+let is_of_a_gap: head => bool;
 /* Whether a path is `•`: which thing is there depends on a hole. Its abstract types are
    `?`. */
 let is_open: (scope, path) => bool;
