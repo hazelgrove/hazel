@@ -971,21 +971,37 @@ and tuple_argument = (entries: list(TupleEntry.t(path))) =>
 /* Only descend into entries that are known. For a tuple with a name
    each labeled entry has a path even if nothing else is known of it.
    These projections are leaves, so recursive tuple types end here too. */
-and as_argument = (s, p: path) =>
+and as_argument = (~seen=lazy(ObjectTable.create()), s, p: path) =>
   switch (type_at(s, p)) {
   | Some(Prod({ entries, _ })) =>
-    let leaf = x =>
-      Option.map(path_of_known(s, ~this=p, x), ~f=as_argument(s));
-    let project = name => field(s, p, name);
-    switch (
-      arguments(s, ~leaf, ~tuple=tuple_argument, ~project, entries, p.about)
-    ) {
-    | Some(tuple) => {
-        ...tuple,
-        called: p.called,
-      }
-    | None => p
-    };
+    ObjectTable.find_or_add(
+      Lazy.force(seen),
+      p,
+      () => {
+        let leaf = x =>
+          Option.map(
+            path_of_known(s, ~this=p, x),
+            ~f=as_argument(~seen, s),
+          );
+        let project = name => field(s, p, name);
+        switch (
+          arguments(
+            s,
+            ~leaf,
+            ~tuple=tuple_argument,
+            ~project,
+            entries,
+            p.about,
+          )
+        ) {
+        | Some(tuple) => {
+            ...tuple,
+            called: p.called,
+          }
+        | None => p
+        };
+      },
+    )
   | _ => p
   }
 and arguments
@@ -1031,9 +1047,10 @@ and path = (s, p: Part.path, env: env): path => {
   let known = typ => lazy(Some(typ));
   let part = part => value(s, part, env);
   let seen = lazy(ObjectTable.create());
+  let expanded = lazy(ObjectTable.create());
   let rec argument = p =>
     ObjectTable.find_or_add(Lazy.force(seen), p, () =>
-      as_argument(s, read(p))
+      as_argument(~seen=expanded, s, read(p))
     )
   and read = (p: Part.path) =>
     switch (p) {

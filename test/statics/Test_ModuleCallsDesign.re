@@ -1216,6 +1216,32 @@ let call_paths = {
       true,
     ),
     check(
+      "a shared chain of named tuple arguments stays linear",
+      {
+        let n = 18;
+        let typs =
+          List.init(n, ~f=i =>
+            Printf.sprintf("type P%d = (P%d, P%d) in ", i + 1, i, i)
+          )
+          |> String.concat;
+        let lets =
+          List.init(n, ~f=i =>
+            Printf.sprintf("let p%d = (p%d, p%d) in ", i + 1, i, i)
+          )
+          |> String.concat;
+        Printf.sprintf(
+          "type P0 = Int in %smodule G(p : P%d) : S = f@<Int>(A) in let p0 = 0 in %slet t : G(p%d).T = G(p%d).v in G(p%d).read(t)",
+          typs,
+          n,
+          lets,
+          n,
+          n,
+          n,
+        );
+      },
+      true,
+    ),
+    check(
       "a hole in either position leaves the result open",
       "module G(x:Arg,y:Arg):S=f@<Int>(x) in let u:G(A,?).T=1 in let v:Int=G(?,B).v in 0",
       true,
