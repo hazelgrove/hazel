@@ -41,6 +41,32 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Checking by definition
+
+After each edit, undo or redo the editor must agree with a whole check of
+the completed term. Run the `Types by definition` group. `WholeCheck`
+fixes the source ids and compares the two answers with one correspondence
+for generated ids. It forces type messages and label offers. It checks
+every Info, including its contexts and ancestors, the ordered errors and
+warnings, probe targets and the elaborated program. The comparison visits
+shared data once per pair of nodes in the JS test bundle.
+
+The histories come from `Test_EditSequence`, neighboring expressions and
+members from `EditorPrograms`, and completion edits from `Test_TypingOrder`.
+`ProgramEdits` also edits `Programs` and the hidden clients of
+`Test_ModuleNameLaws` directly, keeping sites when definitions move.
+Evaluation and probe samples are checked on selected running examples.
+The statics law itself applies to incomplete and ill-typed inputs too.
+
+Start at `CachedStatics.from_term`. Only the last completed walk of the
+live editor is a candidate. `Statics.exp_step` continues a chain and
+`DefinitionWalk.prepare` checks a binding before the rest, then finishes
+it once its uses are known. Module signatures, shadowing and disputes
+remain in the module rule. The next binding can reuse work when the
+input scope is shared. After a changed extension the rest uses the
+ordinary rules. There is no replay of reads across different scopes
+and no worker protocol in this check.
+
 ## Progress and preservation
 
 Every step preserves the program's type. When evaluation stops, the result
