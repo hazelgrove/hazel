@@ -167,6 +167,15 @@ let tests = (
         );
       },
     ),
+    test_case("Written and inferred labels bind the same function", `Quick, () => {
+      let source = "let (f,x) : (a=Int -> Int,b=Int) = (b=9,a=fun n -> f(n)) in f";
+      switch (AtOnce.exp(source).term) {
+      | Let(p,d,_) =>
+        let g = RecursiveBinding.group(p,d);
+        check(list(string),"recursive names",["f"],List.map(g.functions,~f=fst))
+      | _ => fail("expected a let")
+      }
+    }),
     test_case(
       "definition_head selects the projected entry",
       `Quick,

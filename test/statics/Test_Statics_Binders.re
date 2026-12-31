@@ -302,7 +302,9 @@ let case = (~mixed, ~annotate=true, rs): case => {
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
   /* Keep positions flat for the laws that project by position. */
   let nested = !annotate && below(2, rs) == 0;
-  let wildcard = !annotate && below(2, rs) == 0;
+  let plain_pattern = annotate ? "v" : pick(["_", "?", "v"],rs);
+  let singleton = annotate ? 0 : below(3,rs);
+  let wrap = (side,name) => singleton == side ? "(a=" ++ name ++ ")" : name;
   let group = (parts, extra) =>
     nested ? tuple([tuple(parts), extra]) : tuple(parts);
   let binder =
@@ -313,7 +315,7 @@ let case = (~mixed, ~annotate=true, rs): case => {
             List.map2_exn(names, labels, ~f=(name, label) =>
               labeled(
                 label,
-                wildcard && String.equal(name, "v") ? "_" : name,
+                String.equal(name, "v") ? plain_pattern : wrap(1,name),
               )
             ),
             "_",
@@ -349,8 +351,8 @@ let case = (~mixed, ~annotate=true, rs): case => {
     );
 
   let together = defs =>
-    List.map2_exn(labels, defs, ~f=(label, def) =>
-      labeled(has_labels ? label : Unwritten, def)
+    List.map3_exn(names,labels, defs, ~f=(name,label, def) =>
+      labeled(has_labels ? label : Unwritten, String.equal(name,"v") ? def : wrap(2,def))
     )
     |> (parts => group(parts, "0"));
   let calling =
@@ -468,9 +470,9 @@ let separate_groups = ((_, (group, separate), _)) =>
 
 /* The outer f is deliberately different. Both inner functions read outer x. */
 let groups = rs => {
-  let outer = "let x = 7 in let f = fun n -> 42 in ";
+  let outer = "let sibling = 7 in let x = 7 in let f = fun n -> 42 in ";
   let step = Int.to_string(1 + below(5, rs));
-  let f = "fun n -> if n < 1 then x else " ++ step ++ " + g(n - 1)";
+  let f = "fun n -> if n < 1 then x + sibling else " ++ step ++ " + g(n - 1)";
   let g = "fun n -> if n < 1 then x + 1 else f(n - 1)";
   let plain = pick(["x + 1", "f(0)", "x + f(1)"], rs);
   let other = Programs.gen_int(rs);
