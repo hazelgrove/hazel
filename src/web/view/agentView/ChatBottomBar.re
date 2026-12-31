@@ -746,6 +746,7 @@ let view =
           },
           textarea(
             ~attrs=[
+              WebUtil.writing_assistant_opt_out,
               clss(["chat-message-input"]),
               Attr.id("chat-message-input"),
               Attr.placeholder(
