@@ -80,7 +80,7 @@ let fail = (reason: string) => {
 
 /* A program as `analyze` and `test` check it. */
 type checked = {
-  source: string,
+  lines: array(string),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,
   info_map: Language.Statics.Map.t,
@@ -108,10 +108,18 @@ let check_program = (path: string): checked => {
         segment,
       );
     let (info_map, elaborated) = Run.statics_and_elab(term);
+    let lines = Diagnostic.lines_of_string(source);
     let errors =
-      Diagnostic.errors(~source, ~path, ~info_map, measured, segment);
+      Diagnostic.errors(
+        ~lines,
+        ~path,
+        ~unclosed=Haz3lcore.Token.unclosed_at_end(source),
+        ~info_map,
+        measured,
+        segment,
+      );
     {
-      source,
+      lines,
       term,
       elaborated,
       info_map,
@@ -122,32 +130,13 @@ let check_program = (path: string): checked => {
 };
 
 let analyze_hazel = (show_warnings: bool, path: string): unit => {
-  let { source, info_map, measured, errors, _ } = check_program(path);
+  let { lines, info_map, measured, errors, _ } = check_program(path);
   let formatted_errors =
     List.map(~f=(e: Diagnostic.error) => e.report, errors);
 
-  /* A term is in the map under each of its ids, a large tuple under many, and
-     is formatted once, for the one that stands for it (Map.error_ids). Two
-     terms under one fold print the same text, and both are kept. */
   let formatted_warnings =
     show_warnings
-      ? Util.Id.Map.fold(
-          info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-          Util.Id.equal(id, Language.Info.id_of(info))
-            ? Option.to_list(
-                Diagnostic.format_warning_with_location(
-                  ~source,
-                  ~path,
-                  ~info_map,
-                  measured,
-                  info,
-                ),
-              )
-              @ acc
-            : acc
-        )
-        |> List.sort(~compare=String.compare)
-      : [];
+      ? Diagnostic.warnings(~lines, ~path, ~info_map, measured) : [];
 
   let print_diagnostics = (label, items) =>
     switch (items) {
@@ -191,97 +180,23 @@ let analyze_hazel = (show_warnings: bool, path: string): unit => {
   };
 };
 
-/* Extract source text for a given ID from the source file */
-let extract_source_text =
-    (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
-    : option(string) => {
-  switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
-  | Some({ origin, last }) =>
-    let lines = Diagnostic.lines_of_string(source);
-    if (origin.row >= 0 && origin.row < Array.length(lines)) {
-      if (origin.row == last.row) {
-        /* Single line - extract substring */
-        Some(
-          Diagnostic.slice_columns(lines[origin.row], origin.col, last.col),
-        );
-      } else {
-        /* Multi-line - extract from origin to end of first line */
-        Some(
-          Diagnostic.suffix_from_column(lines[origin.row], origin.col)
-          ++ "...",
-        );
-      };
-    } else {
-      None;
-    };
-  | None => None
-  };
-};
-
-/* One line of the test listing. */
-let format_test_line =
-    (
-      ~source: string,
-      ~measured: Haz3lcore.Measured.t,
-      ~status: string,
-      ~hint: option(string)=?,
-      id: Util.Id.t,
-    )
-    : string => {
-  /* Get line number */
-  let location =
+/* One line of the test listing, quoting the first line of a multiline test. */
+let format_test_line = (~lines, ~measured, ~status, ~hint, id) => {
+  let (location, text) =
     switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
-    | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
-    | None => "unknown location"
+    | Some({ origin, last })
+        when origin.row >= 0 && origin.row < Array.length(lines) =>
+      let line = lines[origin.row];
+      let text =
+        origin.row == last.row
+          ? Diagnostic.slice_columns(line, origin.col, last.col)
+          : Diagnostic.suffix_from_column(line, origin.col) ++ "...";
+      ("line " ++ string_of_int(origin.row + 1), text);
+    | Some(_)
+    | None => ("unknown location", "<source unavailable>")
     };
-
-  /* Format hint if present */
-  let hint_str =
-    switch (hint) {
-    | Some(h) => ", \"" ++ h ++ "\""
-    | None => ""
-    };
-
-  /* Get source text */
-  let source_text =
-    extract_source_text(~source, ~measured, id)
-    |> Option.value(~default="<source unavailable>");
-
-  status ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text;
-};
-
-/* Format a single test result for display */
-let format_test_result =
-    (
-      ~source: string,
-      ~measured: Haz3lcore.Measured.t,
-      ~verbose: bool,
-      id: Util.Id.t,
-      reports: list(Language.TestMap.instance_report),
-    )
-    : option(string) => {
-  open Language;
-  let status = TestMap.joint_status(reports);
-  let hint =
-    switch (reports) {
-    | [{ hint, _ }, ..._] => hint
-    | [] => None
-    };
-
-  /* Skip passing tests unless verbose */
-  if (!verbose && status == TestStatus.Pass) {
-    None;
-  } else {
-    let status_str =
-      switch (status) {
-      | Pass => "PASS"
-      | Fail => "FAIL"
-      | Indet => "INDET"
-      };
-    Some(
-      format_test_line(~source, ~measured, ~status=status_str, ~hint?, id),
-    );
-  };
+  let hint = Option.value_map(hint, ~default="", ~f=h => ", \"" ++ h ++ "\"");
+  status ++ " [" ++ location ++ hint ++ "]: " ++ text;
 };
 
 /* The tests written in a program, in no particular order. */
@@ -360,7 +275,7 @@ let and_more = (~one: string, ~many: string, rest: list('a)): string =>
    program has no errors, has a test, and every test ran and passed. */
 let test_hazel = (verbose: bool, path: string): unit => {
   open Language;
-  let { source, term, elaborated, info_map, measured, errors } =
+  let { lines, term, elaborated, info_map, measured, errors } =
     check_program(path);
   let place = (origin: option(Util.Point.t)) =>
     switch (origin) {
@@ -382,70 +297,77 @@ let test_hazel = (verbose: bool, path: string): unit => {
   };
 
   let origin_of = id =>
-    Haz3lcore.ErrorSites.located(~info_map, ~measured, id)
-    |> Option.bind(~f=id => Haz3lcore.Measured.find_by_id(id, measured))
+    Diagnostic.span(~info_map, measured, id)
     |> Option.map(~f=(m: Haz3lcore.Measured.measurement) => m.origin);
 
   let results = Run.test_results(elaborated);
-  let written =
-    List.stable_sort(written_tests(term), ~compare=(a, b) =>
-      compare(origin_of(a), origin_of(b))
-    );
-  let reports_of = id => TestMap.lookup(id, results.test_map);
+  let ran = Id.Set.of_list(List.map(results.test_map, ~f=fst));
   let never_ran =
-    List.filter(~f=id => Option.is_none(reports_of(id)), written);
-
-  /* Print summary */
-  print_endline(
-    "Test Results: "
-    ++ (
-      switch (never_ran) {
-      | [] => TestResults.test_summary_str(results)
-      | _ =>
-        "Tests that never ran: "
-        ++ string_of_int(List.length(never_ran))
-        ++ " of "
-        ++ string_of_int(List.length(written))
-      }
-    ),
-  );
+    List.filter(written_tests(term), ~f=id => !Id.Set.mem(ran, id))
+    |> List.stable_sort(~compare=(a, b) =>
+         compare(origin_of(a), origin_of(b))
+       );
+  let total = results.total + List.length(never_ran);
+  let summary =
+    switch (never_ran) {
+    | [] => TestResults.test_summary_str(results)
+    | _ =>
+      "Tests that never ran: "
+      ++ string_of_int(List.length(never_ran))
+      ++ " of "
+      ++ string_of_int(total)
+    };
+  print_endline("Test Results: " ++ summary);
   print_endline("");
+  if (total == 0) {
+    fail(path ++ ": no tests");
+  };
 
-  /* Print test results */
-  List.filter_map(
-    ~f=
-      ((id, reports)) =>
-        format_test_result(~source, ~measured, ~verbose, id, reports),
-    results.test_map,
-  )
-  @ List.map(
-      ~f=format_test_line(~source, ~measured, ~status="NOT RUN"),
-      never_ran,
-    )
-  |> List.iter(~f=line => print_endline(line));
-
-  /* The tests written, and any that ran without being written here. */
+  /* Each report already has the joint status of all its instances.
+     Include tests that ran even if their source is outside this file. */
   let tests =
-    written
-    @ List.filter(
-        ~f=id => !List.mem(written, id, ~equal=Util.Id.equal),
-        List.map(~f=fst, results.test_map),
-      );
-  let not_passed =
-    List.filter_map(tests, ~f=id =>
-      switch (Option.map(~f=TestMap.joint_status, reports_of(id))) {
-      | None => Some((id, "test never ran"))
-      | Some(Fail) => Some((id, "test failed"))
-      | Some(Indet) => Some((id, "test is indeterminate"))
-      | Some(Pass) => None
-      }
-    );
-  switch (tests, not_passed) {
-  | ([], _) => fail(path ++ ": no tests")
-  | (_, []) => ()
-  | (_, [(id, why), ...rest]) =>
+    List.map2_exn(
+      results.test_map,
+      results.statuses,
+      ~f=((id, reports), status) => {
+        let hint =
+          Option.bind(List.hd(reports), ~f=(report: TestMap.instance_report) =>
+            report.hint
+          );
+        (id, Some(status), hint);
+      },
+    )
+    @ List.map(never_ran, ~f=id => (id, None, None));
+  let failures =
+    List.filter_map(
+      tests,
+      ~f=((id, status, hint)) => {
+        let show = status =>
+          print_endline(
+            format_test_line(~lines, ~measured, ~status, ~hint, id),
+          );
+        let reject = (label, reason) => {
+          show(label);
+          Some((origin_of(id), reason));
+        };
+        switch (status) {
+        | None => reject("NOT RUN", "test never ran")
+        | Some(Fail) => reject("FAIL", "test failed")
+        | Some(Indet) => reject("INDET", "test is indeterminate")
+        | Some(Pass) =>
+          if (verbose) {
+            show("PASS");
+          };
+          None;
+        };
+      },
+    )
+    |> List.stable_sort(~compare=(a, b) => compare(fst(a), fst(b)));
+  switch (failures) {
+  | [] => ()
+  | [(origin, why), ...rest] =>
     fail(
-      place(origin_of(id))
+      place(origin)
       ++ ": "
       ++ why
       ++ and_more(~one="test did not pass", ~many="tests did not pass", rest),

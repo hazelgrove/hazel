@@ -1,45 +1,45 @@
 What `hazel test` and `hazel analyze` exit with, which scripts and graders
-trust. Of standard output only the test listing is kept, and parser notes, which
-loading the tool logs, are left out of standard error.
+trust. Ignore blank lines, trailing spaces in the listing and parser notes on stderr.
 
   $ hazel () { node -r ../src/CLI/polyfill.js ../src/CLI/cli.bc.js "$@"; }
   $ run () {
   >   cmd=$1; printf '%b' "$2" > p.hz
   >   hazel $cmd p.hz > out 2> err; code=$?
-  >   grep -E '^(Test Results|PASS|FAIL|INDET|NOT RUN|No static)' out
-  >   grep -v '^SLOW PARSE' err
+  >   sed '/^$/d; s/ *$//' out
+  >   sed '/^$/d; /^SLOW PARSE/d' err
   >   return $code
   > }
 
 It succeeds if there is a test and every test passes.
 
-  $ run test 'test 1 == 1 end'
-  Test Results: All tests passing! 
+  $ run 'test -v' 'hint "first" test true end'
+  Test Results: All tests passing!
+  PASS [line 1, "first"]: hint "first" test true end
 
 A hole that no test needs is not an error.
 
   $ run test 'let later = ? in test 1 == 1 end'
-  Test Results: All tests passing! 
+  Test Results: All tests passing!
 
 Nor is a warning, here of an unused variable.
 
   $ run test 'let unused = 1 in test true end'
-  Test Results: All tests passing! 
+  Test Results: All tests passing!
 
 A `#` in a string opens no comment.
 
   $ run test 'let s = "#" in test s == "#" end'
-  Test Results: All tests passing! 
+  Test Results: All tests passing!
 
 Nor does one after a string that ends in a backslash, which escapes nothing.
 
   $ run test 'let s = "\\" in let t = "#" in test true end'
-  Test Results: All tests passing! 
+  Test Results: All tests passing!
 
 A filter's pattern is not a test of the program.
 
   $ run test 'hide test $e end in test true end'
-  Test Results: All tests passing! 
+  Test Results: All tests passing!
 
 No tests, or an empty file:
 
@@ -55,12 +55,12 @@ No tests, or an empty file:
 A test that fails, or is indeterminate:
 
   $ run test 'test 1 == 1 end;\ntest 1 == 2 end'
-  Test Results: Out of 2 tests, one is failing 
+  Test Results: Out of 2 tests, one is failing
   FAIL [line 2]: test 1 == 2 end
   hazel: p.hz:2:1: test failed
   [1]
   $ run test 'test ? == 2 end'
-  Test Results: All tests indeterminate 
+  Test Results: All tests indeterminate
   INDET [line 1]: test ? == 2 end
   hazel: p.hz:1:1: test is indeterminate
   [1]
@@ -68,7 +68,7 @@ A test that fails, or is indeterminate:
 A test fails if any run of it does.
 
   $ run test 'let f = fun x -> test x > 0 end in f(1); f(0)'
-  Test Results: All tests failing 
+  Test Results: All tests failing
   FAIL [line 1]: test x > 0 end
   hazel: p.hz:1:18: test failed
   [1]
@@ -80,9 +80,9 @@ A test that never runs, in a function that is not applied or a branch not taken:
   NOT RUN [line 1]: test false end
   hazel: p.hz:1:18: test never ran
   [1]
-  $ run test 'if false then test true end else ()'
+  $ run test 'if false then hint "x" test true end else ()'
   Test Results: Tests that never ran: 1 of 1
-  NOT RUN [line 1]: test true end
+  NOT RUN [line 1]: hint "x" test true end
   hazel: p.hz:1:15: test never ran
   [1]
 
@@ -98,7 +98,7 @@ The tests in a module count too.
 The reason counts the other tests that did not pass.
 
   $ run test 'test false end;\ntest ? end;\ntest false end'
-  Test Results: Out of 3 tests, 2 are failing and one is indeterminate 
+  Test Results: Out of 3 tests, 2 are failing and one is indeterminate
   FAIL [line 1]: test false end
   INDET [line 2]: test ? end
   FAIL [line 3]: test false end
@@ -134,6 +134,12 @@ So would an unterminated string.
 
   $ run test 'test true end; "note; test false end\n'
   hazel: p.hz:1:16: error: Incomplete: missing "
+  [1]
+
+A quoted label must close too.
+
+  $ run test 'test true end; `'
+  hazel: p.hz:1:16: error: Incomplete: missing ` (and 1 more error)
   [1]
 
 A type error:
@@ -175,19 +181,19 @@ then a missing parenthesis.
 Places are those of the program as written, inside and after a fold or a probe.
 
   $ run test 'test true end;\n^^fold(test false end)'
-  Test Results: Out of 2 tests, one is failing 
+  Test Results: Out of 2 tests, one is failing
   FAIL [line 2]: test false end
   hazel: p.hz:2:8: test failed
   [1]
 
   $ run test '^^fold(test true end); test false end'
-  Test Results: Out of 2 tests, one is failing 
+  Test Results: Out of 2 tests, one is failing
   FAIL [line 1]: test false end
   hazel: p.hz:1:24: test failed
   [1]
 
   $ run test '^^probe(test false end); test 1 == 2 end'
-  Test Results: All tests failing 
+  Test Results: All tests failing
   FAIL [line 1]: test false end
   FAIL [line 1]: test 1 == 2 end
   hazel: p.hz:1:9: test failed (and 1 more test did not pass)
@@ -196,7 +202,7 @@ Places are those of the program as written, inside and after a fold or a probe.
 A probe inside another form is counted too.
 
   $ run test 'let x = ^^probe(^^fold(1)) in test false end'
-  Test Results: All tests failing 
+  Test Results: All tests failing
   FAIL [line 1]: test false end
   hazel: p.hz:1:31: test failed
   [1]
@@ -207,13 +213,11 @@ A probe inside another form is counted too.
   No static errors found.
   $ run analyze 'let x = (1 in x'
   Found 1 static error:
-  
   error: Incomplete: missing )
     --> p.hz:1:9
     |
   1 | let x = (1 in x
     |         ^
-  
   hazel: Static errors found
   [1]
 
@@ -221,29 +225,22 @@ A warning is shown, but does not fail it.
 
   $ run 'analyze -W' 'let unused = 1 in 2'
   Found 1 warning:
-  
   warning: unused variable: unused
     --> p.hz:1:5
     |
   1 | let unused = 1 in 2
     |     ^^^^^^
-  
 
 The help lists the statuses.
 
   $ hazel test --help=plain > help 2> notes
-  $ sed -n '/^EXIT STATUS/,/^SEE ALSO/p' help
+  $ sed -n '/^$/d; /^EXIT STATUS/,/^SEE ALSO/p' help
   EXIT STATUS
          hazel test exits with:
-  
          0   on success.
-  
          1   if the program is unreadable, has a syntax or type error, has no
              tests, or has a test that failed, is indeterminate or never ran.
              One line on standard error says which.
-  
          124 on a misused command line.
-  
          125 on an uncaught exception.
-  
   SEE ALSO

@@ -6,6 +6,9 @@ let slice_columns: (string, int, int) => string;
 let suffix_from_column: (string, int) => string;
 /* `path:line:column`, counting from one. */
 let location: (~path: string, Util.Point.t) => string;
+let span:
+  (~info_map: Language.Statics.Map.t, Haz3lcore.Measured.t, Util.Id.t) =>
+  option(Haz3lcore.Measured.measurement);
 type error = {
   message: string,
   /* None if the term has no position in the source. */
@@ -18,19 +21,19 @@ type error = {
    as completed. */
 let errors:
   (
-    ~source: string,
+    ~lines: array(string),
     ~path: string,
+    ~unclosed: option((string, char)),
     ~info_map: Language.Statics.Map.t,
     Haz3lcore.Measured.t,
     Haz3lcore.Segment.t
   ) =>
   list(error);
-let format_warning_with_location:
+let warnings:
   (
-    ~source: string,
+    ~lines: array(string),
     ~path: string,
     ~info_map: Language.Statics.Map.t,
-    Haz3lcore.Measured.t,
-    Language.Info.t
+    Haz3lcore.Measured.t
   ) =>
-  option(string);
+  list(string);

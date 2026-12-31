@@ -81,11 +81,11 @@ No static errors found.
 ```
 
 ### Running a program's tests
-To run the tests in a Hazel program, use the `test` command. Failing and indeterminate tests are listed; `-v` / `--verbose` lists passing ones too.
+To run the tests in a Hazel program, use the `test` command. It lists failed and indeterminate tests and those that never ran. Use `-v` or `--verbose` to list passing tests too.
 
 ```sh
 $ echo "test 1 == 2 end" | ./hazel test -
-Test Results: All tests failing 
+Test Results: All tests failing
 
 FAIL [line 1]: test 1 == 2 end
 hazel: -:1:1: test failed
