@@ -182,9 +182,10 @@ let tests = (
         };
         let source = "(Some(1 + 2), Some(3), 4)";
         let goal = elaborate(source);
-        let selected = (pattern, n, expected) => {
+        let selected = (pattern, expected) => {
           let pat = elaborate(~is_in_filter=true, pattern);
-          let selected = ProofHacks.nth_pattern(pat, n, goal);
+          let selected =
+            Exp.find_subterm(goal, ~f=MatchExp.matches_pattern(pat));
           check(
             bool,
             pattern ++ " picks " ++ expected,
@@ -195,8 +196,8 @@ let tests = (
             ),
           );
         };
-        selected("$e", 0, source);
-        selected("Some($v)", 0, "Some(3)");
+        selected("$e", source);
+        selected("Some($v)", "Some(3)");
         check(
           bool,
           "a hole is literal",

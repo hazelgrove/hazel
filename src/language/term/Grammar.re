@@ -1540,21 +1540,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
   };
 
-  module StepperFilter = {
-    let filter =
-        (pat: exp_t('a), act: FilterAction.t, ids: DefaultAnnotation.t)
-        : stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Filter({
-        pat: map_exp_annotation(x => x, pat),
-        act,
-        ids,
-      });
-    };
-    let residue = (act, i): stepper_filter_kind_t(DefaultAnnotation.t) => {
-      Residue(act, i);
-    };
-  };
-
   module TypeHole = {
     let invalid = (s): type_hole(DefaultAnnotation.t) => {
       Invalid(s);

@@ -629,13 +629,6 @@ module FreshGrammar: {
       Grammar.hyp_t(IdTag.t);
     let var: (~ann: IdTag.t=?, Var.t) => Grammar.hyp_t(IdTag.t);
   };
-  module StepperFilter: {
-    let filter:
-      (Grammar.exp_t(IdTag.t), FilterAction.t, IdTag.t) =>
-      Grammar.stepper_filter_kind_t(IdTag.t);
-    let residue:
-      (FilterAction.action, int) => Grammar.stepper_filter_kind_t(IdTag.t);
-  };
   module TypeHole: {
     let invalid: string => Grammar.type_hole(IdTag.t);
     let empty_hole: unit => Grammar.type_hole(IdTag.t);

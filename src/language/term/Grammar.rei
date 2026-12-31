@@ -1028,14 +1028,6 @@ module Factory:
       let var:
         (~ann: DefaultAnnotation.t=?, Var.t) => hyp_t(DefaultAnnotation.t);
     };
-    module StepperFilter: {
-      let filter:
-        (exp_t(DefaultAnnotation.t), FilterAction.t, DefaultAnnotation.t) =>
-        stepper_filter_kind_t(DefaultAnnotation.t);
-      let residue:
-        (FilterAction.action, int) =>
-        stepper_filter_kind_t(DefaultAnnotation.t);
-    };
     module TypeHole: {
       let invalid: string => type_hole(DefaultAnnotation.t);
       let empty_hole: unit => type_hole(DefaultAnnotation.t);
@@ -1308,11 +1300,6 @@ module UnitGrammar: {
     let empty_hole: (~ann: unit=?, unit) => hyp_t(unit);
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => hyp_t(unit);
     let var: (~ann: unit=?, Var.t) => hyp_t(unit);
-  };
-  module StepperFilter: {
-    let filter:
-      (exp_t(unit), FilterAction.t, unit) => stepper_filter_kind_t(unit);
-    let residue: (FilterAction.action, int) => stepper_filter_kind_t(unit);
   };
   module TypeHole: {
     let invalid: string => type_hole(unit);

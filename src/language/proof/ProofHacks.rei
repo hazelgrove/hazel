@@ -5,9 +5,6 @@ let find_exp_id: (Id.t, Exp.t) => option(Exp.t);
    subterm with [e1]'s id. Fails if [e2] has no such subterm. */
 let exp_idx: (Exp.t, Exp.t) => int;
 let nth_exp: (Exp.t, int, Exp.t) => option(Exp.t);
-/* The zero-based occurrence of a selector in a proof goal. */
-let nth_pattern:
-  (~env: Environment.t(Exp.t)=?, Exp.t, int, Exp.t) => option(Exp.t);
 let replace_exp_id: (Util.Id.t, Exp.t, Exp.t) => Exp.t;
 let exp_to_pat: Grammar.exp_t(IdTagged.IdTag.t) => Pat.t;
 let pat_to_exp: Grammar.pat_t(IdTagged.IdTag.t) => Exp.t;
