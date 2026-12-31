@@ -455,7 +455,7 @@ def review(args, clone):
     run("git", "switch", "-q", "--detach", head)
     hunks = changes(fork, head, args.only, report["skipped_files"])
     if hunks:
-        run("steve", "build", "--mem", "1", "--cpu", "1", "--", "npm", "ci", stdout=sys.stderr)
+        run("npm", "ci", stdout=sys.stderr)
         build(hunks, args.seed)
         edits = manifest(hunks, report["skipped_files"])
         report["generated"] = len(edits)
@@ -501,20 +501,20 @@ def main():
     args = parser.parse_args()
     if args.cap < 0:
         parser.error("--cap must be nonnegative")
-    tmp = Path(os.environ["TMPDIR"]).resolve()
+    tmp = Path(tempfile.gettempdir()).resolve()
     os.environ.update(DUNE_CACHE="enabled", XDG_CONFIG_HOME=str(tmp / "config"),
                       npm_config_cache=str(tmp / "npm"))
     start = time.monotonic()
     original = Path.cwd()
     # Resolve a directory-local switch before leaving the checkout.
     os.environ["OPAMSWITCH"] = subprocess.check_output(["opam", "switch", "show"], text=True).strip()
-    clone = Path(tempfile.mkdtemp(prefix="changed-lines-", dir=tmp))
-    print(f"Review clone {clone}", file=sys.stderr)
-    try:
-        report = review(args, clone)
-    finally:
-        os.chdir(original)
-        run("steve", "trash", "--client", "hazel", clone, stdout=sys.stderr)
+    with tempfile.TemporaryDirectory(prefix="changed-lines-", dir=tmp) as clone:
+        print(f"Review clone {clone}", file=sys.stderr)
+        try:
+            report = review(args, Path(clone))
+        finally:
+            # Leave the clone before it is removed.
+            os.chdir(original)
     report["wall_minutes"] = round((time.monotonic() - start) / 60, 3)
     summarize(report)
     if args.json:
