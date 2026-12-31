@@ -6,6 +6,7 @@ module Types = Test_Statics_ElabTypes;
 
 type decision =
   | Select
+  | ThroughHole
   | Next
   | Blocked;
 
@@ -17,6 +18,8 @@ let together = (a, b) =>
   | (_, Next) => Next
   | (Blocked, _)
   | (_, Blocked) => Blocked
+  | (ThroughHole, _)
+  | (_, ThroughHole) => ThroughHole
   | (Select, Select) => Select
   };
 
@@ -54,7 +57,8 @@ let order = (~open_slot, ps, es) => {
         together(a, fit(~open_slot, ps, es, p, e))
       )
     ) {
-    | Select => Ordered(es)
+    | Select
+    | ThroughHole => Ordered(es)
     | Blocked => Undecided
     | Next =>
       let names = List.filter_map(ps, ~f=name);
@@ -257,7 +261,7 @@ let rec observe =
   | TypeParams(_) => Blocked
   | EmptyHole
   | MultiHole(_)
-  | Invalid(_)
+  | Invalid(_) => ThroughHole
   | Var(_)
   | Wild => Select
   | Parens(p)
@@ -294,21 +298,21 @@ let rec observe =
     }
   | ListLit(ps) =>
     on_list(check => {
-      let rec literal = (ps, v: Exp.t) =>
-        switch (ps, v.term) {
-        | ([], Cons(_)) => Next
-        | ([p, ...ps], Cons(x, tail, _)) =>
-          together(check(p, x), literal(ps, tail))
-        | (_, ListLit((vs, _))) =>
-          List.length(ps) == List.length(vs)
-            ? List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
+      let rec compare_prefix = (ps, v: Exp.t) =>
+        switch (v.term, ps) {
+        | (Cons(_, _, _), []) => Next
+        | (Cons(x, tail, _), [p, ...rest]) =>
+          together(check(p, x), compare_prefix(rest, tail))
+        | (ListLit((vs, _)), _) =>
+          List.length(vs) != List.length(ps)
+            ? Next
+            : List.fold2_exn(ps, vs, ~init=Select, ~f=(a, p, v) =>
                 together(a, check(p, v))
               )
-            : Next
-        /* An unobserved tail can still have the required length. */
+        /* The rest of the length and its elements are unknown. */
         | _ => Blocked
         };
-      literal(ps, v);
+      compare_prefix(ps, v);
     })
   | Cons(h, t) =>
     on_list(check => {
