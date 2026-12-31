@@ -270,7 +270,7 @@ let drv_tests = [
     },
   ),
   test_case(
-    "sort_of is Mod for an expanded module item's InfoExp",
+    "sort_of is Mod for a module item's InfoMod",
     `Quick,
     () => {
       let info =
@@ -278,8 +278,8 @@ let drv_tests = [
           infos("module M = { let a = 1 } in M.a"),
           ~f=
             fun
-            | InfoExp({ cls: Mod(_), _ }) => true
-            /* Intentional: only module-classed expressions qualify. */
+            | InfoMod(_) => true
+            /* Intentional: only the module item qualifies. */
             | _ => false,
         );
       check(sort, "sort", Mod, Info.sort_of(info));
@@ -1016,6 +1016,7 @@ let constructor_decl_has_no_binding_site = (map: Statics.Map.t): bool =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoHyp(_)
     | InfoLabel(_)
     | InfoDrv(_)
     | Secondary(_) => true

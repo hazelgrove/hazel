@@ -77,13 +77,17 @@ let common =
 
 /* Some errors describe a problem with a part of the term and give no
    reading of the term itself. Keep its statics available to the projector. */
+let available = (syn, ana) =>
+  Typ.is_syn(ana)
+    ? Self(own(None, syn))
+    : Typ.fast_equal(syn, ana)
+        ? Equal(syn) : Consistent(own(None, syn), ana);
+
 let marked = (mark: Mark.t, syn, ana) =>
   switch (mark) {
   | ExpectationMismatch({ syn, ana, _ }) => Inconsistent(syn, ana)
   /* Marks other than ExpectationMismatch carry no type pair of their own. */
-  | _ when Typ.is_syn(ana) => Self(own(None, syn))
-  | _ when Typ.fast_equal(syn, ana) => Equal(syn)
-  | _ => Consistent(own(None, syn), ana)
+  | _ => available(syn, ana)
   };
 
 let rec introduced = (next, inference) =>
@@ -187,6 +191,10 @@ let exp = (~with_subject=false, info: Info.exp) => {
         );
       switch (msg) {
       | AnaDeferralConsistent(ana) => Expected(ana)
+      /* The cursor repeats a diagnostic on the label. Keep both
+         readings here just as if the dot had the mark itself. */
+      | ModuleMemberNotFound(_)
+      | ModuleMemberIsType(_) => available(info.syn_ty, info.ana)
       | Default => view(Syn(info.syn_ty))
       | Common(ok) => view(ok)
       };
@@ -219,14 +227,13 @@ let pat = (info: Info.pat) => {
     || !List.is_empty(introduced_labels)
     || reordered;
   /* Redundancy is reported after any error on the pattern. */
-  let (redundants, others) =
-    List.partition_tf(info.marks, ~f=Poly.equal(Mark.Redundant));
-  let mark = Mark.highest(others);
+  let { is_redundant, error: mark }: Mark.on_pattern =
+    Mark.on_pattern(info.marks);
   let types =
-    switch (mark, redundants, info.message) {
-    | (Some(m), _, _) => marked(m, info.syn_ty, info.ana)
-    | (None, [_, ..._], _) => marked(Redundant, info.syn_ty, info.ana)
-    | (None, [], Pat(msg)) =>
+    switch (mark, info.message) {
+    | (Some(m), _) => marked(m, info.syn_ty, info.ana)
+    | (None, _) when is_redundant => marked(Redundant, info.syn_ty, info.ana)
+    | (None, Pat(msg)) =>
       let ok =
         switch (msg) {
         | Default => Message.Syn(info.syn_ty)
@@ -238,7 +245,7 @@ let pat = (info: Info.pat) => {
         ~changed_labels,
         ok,
       );
-    | (None, _, Exp(_) | TypOk(_) | TPatOk(_)) =>
+    | (None, Exp(_) | TypOk(_) | TPatOk(_)) =>
       failwith("expected Message.Pat")
     };
   {

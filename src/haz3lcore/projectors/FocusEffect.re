@@ -63,6 +63,7 @@ type target =
   | Cell
   | Probe(Id.t)
   | TextArea(string, int, int, string)
+  | TextAreaEdge(string, Direction.t)
   | EditorIfMissing(Id.t)
   | Stay(Js.t(Dom_html.element));
 
@@ -83,6 +84,10 @@ let schedule_cell = (): unit => {
 
 let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
+};
+
+let schedule_textarea_edge = (id: Id.t, d: Direction.t): unit => {
+  scheduled := Some(TextAreaEdge(Id.cls(id), d));
 };
 
 let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
@@ -173,11 +178,25 @@ let execute = (): bool =>
       }
     | None => false
     };
+  | Some(TextAreaEdge(id, d)) =>
+    scheduled := None;
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
+    | Some(elem) =>
+      switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
+      | Some(textarea) =>
+        switch (d) {
+        | Left => WebUtil.TextArea.set_caret_to_start(textarea)
+        | Right => WebUtil.TextArea.set_caret_to_end(textarea)
+        };
+        true;
+      | None => false
+      }
+    | None => false
+    };
   | Some(Stay(el)) =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+    if (JsUtil.connected(el) && !Option.exists(active, ~f=phys_equal(el))) {
       focus_no_scroll(el);
       true;
     } else {

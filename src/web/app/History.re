@@ -39,6 +39,7 @@ module Update = {
 
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    SampleAnchor.restore_focus();
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };

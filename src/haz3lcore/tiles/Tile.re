@@ -10,7 +10,10 @@ exception Empty_tile;
 type t = tile;
 
 let label = (t: t): FormLabel.t => Form.label_of(t.form);
-let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
+let mold = (t: t): Mold.t => {
+  TypingWork.add(1);
+  Form.mold_of(t.form, t.sort);
+};
 let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
@@ -37,7 +40,8 @@ let is_case = (t: t): bool => t.form == Form.Compound(Case);
 
 let is_semi = (t: t): bool => t.form == Form.Compound(CellJoin);
 
-let is_dot = (t: t): bool => t.form == Form.Compound(Dot);
+let is_dot = (t: t): bool =>
+  t.form == Form.Compound(Dot) || t.form == Form.Compound(DoubleDot);
 
 let is_tuple_label_eq = (t: t): bool =>
   t.form == Form.Compound(TupleLabeled);
@@ -114,9 +118,13 @@ let has_end = (d: Direction.t, t) =>
 
 let nibs = (t: t) => {
   let mold = mold(t);
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold);
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold);
-  (l, r);
+  switch (t.shards) {
+  | [index] => Mold.nibs(~index, mold)
+  | _ =>
+    let (l, _) = Mold.nibs(~index=l_shard(t), mold);
+    let (_, r) = Mold.nibs(~index=r_shard(t), mold);
+    (l, r);
+  };
 };
 
 let shapes = (t: t) => {

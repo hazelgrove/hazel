@@ -58,6 +58,123 @@ let offside = (~globals, ~model, ~dynamics=?, statics) => {
   view;
 };
 
+/* Draws frames of a page whose cells show type projectors, each with callbacks
+   that hold the page they are made for, as the page's own do. */
+module Frames = () => {
+  module Js = Js_of_ocaml.Js;
+  let _: Js.Unsafe.any =
+    Js.Unsafe.js_expr(
+      "globalThis.DrawnPage = class DrawnPage { constructor(name) { this.name = name } }, undefined",
+    );
+  let globals =
+    Test_ImplicitQuantificationDisplay.mk_globals(
+      ~show_implicit_quantifiers=false,
+      (),
+    );
+  let id = Id.mk();
+  let mk_data = (~statics_map=?, ()): Web.ProjectorView.Model.projector_data => {
+    let (info_map, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        AtOnce.exp("type A = Int in let x : A = 1 in x"),
+      );
+    let info =
+      Id.Map.to_alist(info_map)
+      |> List.map(~f=snd)
+      |> Test_CursorInspector.find(
+           ~f=
+             fun
+             | Info.InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
+             | _ => false,
+         );
+    {
+      p: {
+        id,
+        kind: Statics,
+        syntax: Piece.mk_secondary(id, " "),
+        model: "Self",
+      },
+      info: Test_TypeProjToggle.probe_info(info),
+      measurement: {
+        origin: Util.Point.zero,
+        last: Util.Point.zero,
+      },
+      offside_base: 0,
+      status: {
+        kind: Statics,
+        sort: Exp,
+        indication: None,
+        selected: false,
+        editor_active: true,
+        error: false,
+        warning: false,
+      },
+      statics_map: Option.value(statics_map, ~default=info_map),
+      dynamics_map: Dynamics.Map.empty,
+      sample_focus: Sample.Focus.init,
+      elaborated: None,
+    };
+  };
+  let acted = ref([]);
+  let draw = (page, data) => {
+    let page: Js.Unsafe.any =
+      Js.Unsafe.new_obj(
+        Js.Unsafe.js_expr("DrawnPage"),
+        [|Js.Unsafe.inject(Js.string(page))|],
+      );
+    let act = name =>
+      Ui_effect.of_sync_fun(
+        () => {
+          let page = Js.to_string(Js.Unsafe.get(page, "name"));
+          acted := acted^ @ [page ++ name];
+        },
+        (),
+      );
+    Web.ProjectorView.mk_view(
+      _ => act(" edit"),
+      act(" focus"),
+      ~globals={
+        ...globals,
+        inject_global: _ => act(" jump"),
+        export_submission: (~filename) => ignore(act(filename)),
+      },
+      data,
+      [id],
+    );
+  };
+  let frame = (n, ~hits, ~misses, datas) => {
+    Web.ProjectorView.ViewCache.new_frame();
+    let views =
+      List.mapi(datas, ~f=(i, data) =>
+        draw(sprintf("frame %d, cell %d:", n, i), data)
+      );
+    check(
+      pair(int, int),
+      sprintf("frame %d: hits and misses", n),
+      (hits, misses),
+      Web.ProjectorView.ViewCache.(hits^, misses^),
+    );
+    views;
+  };
+  let click = (view: ProjectorBase.View.t) => {
+    acted := [];
+    let root = view.offside |> Option.value_exn |> H.unsafe_convert_exn;
+    H.trigger(
+      H.select_first_exn(root, ~selector=".binding-link"),
+      ~event_name="onclick",
+      ~extra_fields=[
+        ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+      ],
+    );
+    acted^;
+  };
+  /* The cells of an exercise can draw one projector, with statics of their
+     own, the same, or none. */
+  let (a, b) = (mk_data(), mk_data());
+  let cells = [a, b, a, mk_data(~statics_map=Id.Map.empty, ())];
+};
+
 /* Each example picks a variable that occurs once in the requested role. */
 let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
   /* Lifting a tuple entry also creates a copy with a fresh id. */
@@ -163,7 +280,7 @@ let suggestions =
 /* The first status describes the term. A warning is in a separate line.
    A lifted tuple, if shown, follows the term's types and is not another
    reading of the term as written. */
-let at_cursor = (~globals, read, info) => {
+let cursor_status = (~globals, info) => {
   let bar =
     Web.CursorInspector.view(
       ~globals,
@@ -173,6 +290,14 @@ let at_cursor = (~globals, read, info) => {
       },
     )
     |> H.unsafe_convert_exn;
+  switch (bar) {
+  | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) => first
+  /* Any other outer DOM shape means the inspector did not render. */
+  | _ => fail("missing inspector")
+  };
+};
+
+let at_cursor = (~globals, read, info: Info.t) => {
   let rec status = (node: H.t) =>
     switch (node) {
     | Element({ children: [Element({ children: [nested], _ }), ..._], _ })
@@ -216,15 +341,27 @@ let at_cursor = (~globals, read, info) => {
     /* A status bar entry must be an Element node. */
     | _ => fail("missing inspector status")
     };
-  switch (bar) {
-  | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) =>
-    status(first)
-  /* Any other outer DOM shape means the inspector did not render. */
-  | _ => fail("missing inspector")
-  };
+  status(cursor_status(~globals, info));
 };
 
-let readings_match = (~globals, read, info) => {
+/* A dot reports a failed selection at the label. Its cursor repeats
+   that diagnostic instead of a type, even though only the label is
+   marked. Require the two statuses to agree before using the fallback
+   oracle, which still compares both types with the projector. */
+let repeats_label_error = (~globals, map, info) =>
+  switch (info) {
+  | Info.InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) =>
+    Option.exists(
+      Id.Map.find(map, Label.rep_id(label)),
+      ~f=child => {
+        let text = i => H.inner_text(cursor_status(~globals, i));
+        Info.is_error(child) && String.equal(text(info), text(child));
+      },
+    )
+  | _ => false
+  };
+
+let readings_match = (~globals, ~map, read, info) => {
   let projected = model =>
     switch (offside(~globals, ~model, info)) {
     | Element({ children: [mode, cell], _ })
@@ -263,7 +400,10 @@ let readings_match = (~globals, read, info) => {
       switch (Info.cls_of(info), syn_ty.term) {
       | (Exp(EmptyHole | MultiHole) | Pat(EmptyHole | MultiHole), _)
       | (_, Label(_)) => ()
-      | _ when Info.is_error(info) => ()
+      | _
+          when
+            Info.is_error(info) || repeats_label_error(~globals, map, info) =>
+        ()
       | _ =>
         failf(
           "missing type in cursor bar for %s",
@@ -309,6 +449,7 @@ let readings_match = (~globals, read, info) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => true
@@ -438,7 +579,7 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
   if (Test_ImplicitQuantificationLaws.inserts(elab)) {
     QuickAndSlow.reach(implicit);
   };
-  List.for_all(infos, ~f=readings_match(~globals, read));
+  List.for_all(infos, ~f=readings_match(~globals, ~map, read));
 };
 
 let debug_fields = (~expanded=["InfoExp"], ~inject_global, info) => {
@@ -618,51 +759,60 @@ let sampled_readings =
     ),
     ((left, (arg, ty))) => {
       let tuple = x => left ? "(" ++ x ++ ", 1)" : "(1, " ++ x ++ ")";
-      let (probes, statics) =
-        Test_DynamicTypInfer.evaluate_probes(
-          "let f = fun x -> ^^statics("
-          ++ tuple("x")
-          ++ ") in f("
-          ++ arg
-          ++ ")",
+      let observe_parts = wrap => {
+        let (probes, statics) =
+          Test_DynamicTypInfer.evaluate_probes(
+            "let f = fun x -> ^^statics("
+            ++ wrap("x")
+            ++ ") in f("
+            ++ arg
+            ++ ")",
+          );
+        let (id, samples) =
+          switch (Id.Map.to_alist(probes)) {
+          | [(id, [_] as samples)] => (id, samples)
+          /* Each generated program has one probe evaluated once. */
+          | _ => fail("expected a single probe with one sample")
+          };
+        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+        let term = AtOnce.exp(wrap(arg));
+        let value =
+          Statics.Map.lookup(
+            Exp.rep_id(term),
+            Test_Statics_Prelude.statics(term),
+          )
+          |> Option.value_exn;
+        let (globals, read) = observe(globals);
+        let view =
+          offside(
+            ~globals,
+            ~model="Dynamic",
+            ~dynamics={
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            },
+            info,
+          );
+        let shown = H.select_first_exn(view, ~selector=".type-cell") |> read;
+        let learned =
+          H.select(view, ~selector=".dynamic > .token")
+          |> List.map(~f=H.inner_text);
+        check(
+          list(string),
+          "type of the value",
+          at_cursor(~globals, read, value),
+          [shown],
         );
-      let (id, samples) =
-        switch (Id.Map.to_alist(probes)) {
-        | [(id, [_] as samples)] => (id, samples)
-        /* Each generated program has one probe evaluated once. */
-        | _ => fail("expected a single probe with one sample")
-        };
-      let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
-      let term = AtOnce.exp(tuple(arg));
-      let value =
-        Statics.Map.lookup(
-          Exp.rep_id(term),
-          Test_Statics_Prelude.statics(term),
-        )
-        |> Option.value_exn;
-      let (globals, read) = observe(globals);
-      let view =
-        offside(
-          ~globals,
-          ~model="Dynamic",
-          ~dynamics={
-            samples,
-            sample_focus: Sample.Focus.init,
-            pinned_interval: None,
-          },
-          info,
-        );
-      let shown = H.select_first_exn(view, ~selector=".type-cell") |> read;
-      let learned =
-        H.select(view, ~selector=".dynamic > .token")
-        |> List.map(~f=H.inner_text);
-      check(
-        list(string),
-        "type of the value",
-        at_cursor(~globals, read, value),
-        [shown],
+        check(list(string), "runtime tokens", [ty], learned);
+      };
+      observe_parts(tuple);
+      /* Keep the same single runtime contribution when a module
+         supplies the surrounding structure. */
+      observe_parts(x =>
+        left ? "{let a=" ++ x ++ "; let b=1}" : "{let b=1; let a=" ++ x ++ "}"
       );
-      check(list(string), "runtime tokens", [ty], learned);
+      observe_parts(x => "{module M={let p=" ++ tuple(x) ++ "}; let b=1}");
       true;
     },
   );
@@ -680,8 +830,8 @@ let tests = (
       "⇒(?, Int)",
     ),
     shows(
-      "module M : { type Pair(a) = (a, Int); let p : Pair(?) } = { let p = (1, 2) } in let q = M.p in q",
-      "⇒(?, Int)",
+      "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
+      "⇒M.Pair(?)",
     ),
     shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
@@ -715,7 +865,7 @@ let tests = (
     shows(
       ~show_implicit_quantifiers=false,
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
-      "⇒Int -> Int",
+      "⇒M.Const(Int, a) -> Int",
     ),
     shows("let q = fun (x : Int) -> x in q(1)", "⇒Int -> Int"),
     shows(
@@ -914,6 +1064,30 @@ let tests = (
           )),
         );
       },
+    ),
+    test_case(
+      "a failed selection reports the label and still has both projector readings",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "module M = { let x=1 } in M.y",
+          "module M = { let x=1 } in M.y + 1",
+          "module M = { type T=Int } in (M.T : Int)",
+        ],
+        ~f=src =>
+        List.iter([false, true], ~f=reveal =>
+          check(
+            bool,
+            src,
+            true,
+            projector_shows_what_the_inspector_shows((
+              reveal,
+              Programs.parse(src),
+            )),
+          )
+        )
+      )
     ),
     test_case(
       "shape mismatch under implicit typfun matches in the fallback oracle",
@@ -1133,6 +1307,73 @@ let tests = (
           Editors.Selection.show(after.selection),
         );
         ProjectorView.ViewCache.clear();
+      },
+    ),
+    test_case(
+      "ViewCache reuses the views of the last frame, which act on the page as it is now",
+      `Quick,
+      () => {
+        module Drawn = Frames();
+        open Drawn;
+        let expected = (n, cells) =>
+          List.map(cells, ~f=i =>
+            [
+              sprintf("frame %d, cell %d: focus", n, i),
+              sprintf("frame %d, cell %d: jump", n, i),
+            ]
+          );
+        Web.ProjectorView.ViewCache.clear();
+        let first = frame(1, ~hits=0, ~misses=4, cells);
+        check(
+          list(list(string)),
+          "each acts for its cell",
+          expected(1, [0, 1, 2, 3]),
+          List.map(first, ~f=click),
+        );
+        let second = frame(2, ~hits=4, ~misses=0, cells);
+        check(
+          bool,
+          "the views are reused",
+          true,
+          List.for_all2_exn(first, second, ~f=phys_equal),
+        );
+        check(
+          list(list(string)),
+          "and act on the page as it is now",
+          expected(2, [0, 1, 2, 3]),
+          List.map(second, ~f=click),
+        );
+        ignore(frame(3, ~hits=1, ~misses=0, [a]));
+        ignore(frame(4, ~hits=1, ~misses=1, [a, b]));
+        Web.ProjectorView.ViewCache.clear();
+        ignore(frame(5, ~hits=0, ~misses=2, [a, b]));
+        Web.ProjectorView.ViewCache.clear();
+      },
+    ),
+    /* Node takes seconds to count the pages. */
+    test_case(
+      "ViewCache holds no page but the last",
+      `Slow,
+      () => {
+        module Drawn = Frames();
+        open Drawn;
+        Web.ProjectorView.ViewCache.clear();
+        List.iter(
+          [
+            (1, 0, 4, cells),
+            (2, 4, 0, cells),
+            (3, 1, 0, [a]),
+            (4, 1, 1, [a, b]),
+          ],
+          ~f=((n, hits, misses, cells)) =>
+          ignore(frame(n, ~hits, ~misses, cells))
+        );
+        let pages_held: int =
+          Js.Unsafe.js_expr(
+            "require('v8').queryObjects(DrawnPage, {format: 'count'})",
+          );
+        check(int, "one for each cell of the last frame", 2, pages_held);
+        Web.ProjectorView.ViewCache.clear();
       },
     ),
   ]
