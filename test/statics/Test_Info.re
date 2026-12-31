@@ -995,75 +995,64 @@ let cls_label_tests = [
   ),
 ];
 
-/* A constructor declaration inside a sum type is its own binding site,
-   never a reference to an outer type alias or variable of the same name. */
-let constructor_decl_has_no_binding_site = (map: Statics.Map.t): bool =>
-  Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
-    switch (info) {
-    | Info.InfoTyp(typ_info)
-        when
-          Id.equal(id, Info.id_of(info))
-          && Info.typ_is_constructor_expected(typ_info) =>
-      Option.is_none(Info.get_binding_site(info))
-      || QCheck.Test.fail_reportf(
-           "constructor declaration %s resolved to a binding site",
-           Typ.show(typ_info.user_term),
-         )
-    | InfoExp(_)
-    | InfoPat(_)
-    | InfoTyp(_)
-    | InfoTPat(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoHyp(_)
-    | InfoLabel(_)
-    | InfoDrv(_)
-    | Secondary(_) => true
-    }
-  );
+let name_of = (info: Info.t): option(string) =>
+  switch (info) {
+  | InfoExp({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ })
+  | InfoPat({ user_term: { term: Var(x) | Constructor(x, _), _ }, _ }) =>
+    Some(x)
+  | InfoTyp({ user_term: { term: Var(x), _ }, _ })
+  | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
+    Some(TyVar.written(x))
+  /* Any other term has no name of its own. */
+  | _ => None
+  };
 
-/* Every binding site returned by Info.get_binding_site exists in the info map
-   as a binder of a matching sort. */
-let binding_sites_resolve_to_valid_binders = (map: Statics.Map.t): bool =>
+/* A constructor in a sum type is where it is declared, and leads nowhere, also if
+   something else has its name. */
+let is_declared_here = (info: Info.t) =>
+  switch (info) {
+  | InfoTyp(t) => Info.typ_is_constructor_expected(t)
+  /* Only a type declares constructors. */
+  | _ => false
+  };
+
+/* What a name leads to is a term of the program with the same name, of the sort
+   that binds it. */
+let leads_to_its_binder = (map, info: Info.t, site: Id.t) =>
+  switch (Statics.Map.lookup(site, map)) {
+  | None => false
+  | Some(binder) =>
+    Option.equal(String.equal, name_of(info), name_of(binder))
+    && (
+      switch (info, binder) {
+      | (InfoExp({ user_term: { term: Var(_), _ }, _ }), InfoPat(_))
+      | (InfoTyp(_), InfoTPat(_)) => true
+      | (
+          InfoExp({ user_term: { term: Constructor(_), _ }, _ }) |
+          InfoPat({ user_term: { term: Constructor(_), _ }, _ }),
+          _,
+        ) =>
+        is_declared_here(binder)
+      /* Nothing else binds a name in these programs, which have no modules. */
+      | _ => false
+      }
+    )
+  };
+
+let each_name_leads_to_its_binder = (map: Statics.Map.t): bool =>
   Id.Map.for_alli(map, ~f=(~key as id, ~data as info) =>
-    if (!Id.equal(id, Info.id_of(info))) {
-      true;
-    } else {
-      switch (Info.get_binding_site(info)) {
-      | None => true
-      | Some(target) =>
-        switch (Statics.Map.lookup(target, map)) {
-        | None =>
-          QCheck.Test.fail_reportf(
-            "binding site %s missing from info map",
-            Id.to_string(target),
-          )
-        | Some(target_info) =>
-          let ok =
-            switch (info, target_info) {
-            | (InfoTyp(_), InfoTPat(_)) => true
-            | (
-                InfoExp({ user_term: { term: Constructor(_), _ }, _ }),
-                InfoTyp(_) | InfoMPat(_) | InfoPat(_),
-              ) =>
-              true
-            | (
-                InfoPat({ user_term: { term: Constructor(_), _ }, _ }),
-                InfoTyp(_),
-              ) =>
-              true
-            | (InfoExp(_), InfoPat(_) | InfoMPat(_) | InfoExp(_)) => true
-            | _ => false
-            };
-          ok
-          || QCheck.Test.fail_reportf(
-               "binding site of %s pointed to %s",
-               Sort.show(Info.sort_of(info)),
-               Sort.show(Info.sort_of(target_info)),
-             );
-        }
-      };
+    switch (Info.get_binding_site(info)) {
+    | Some(site) when Id.equal(id, Info.id_of(info)) =>
+      !is_declared_here(info)
+      && leads_to_its_binder(map, info, site)
+      || QCheck.Test.fail_reportf(
+           "%s, a %s, does not lead to its binder",
+           Option.value(name_of(info), ~default="a term without a name"),
+           Cls.show(Info.cls_of(info)),
+         )
+    /* The other ids of a term say the same. */
+    | Some(_)
+    | None => true
     }
   );
 
@@ -1115,13 +1104,10 @@ let binding_site_law =
   QuickAndSlow.law(
     ~quick=30,
     ~count=300,
-    "get_binding_site resolves to a matching binder and skips constructor declarations",
+    "a name leads to its binder, and the declaration of a constructor nowhere",
     QCheck.make(~print=Fn.id, gen_binding_program),
-    src => {
-      let map = statics(AtOnce.exp(src));
-      constructor_decl_has_no_binding_site(map)
-      && binding_sites_resolve_to_valid_binders(map);
-    },
+    src =>
+    each_name_leads_to_its_binder(statics(AtOnce.exp(src)))
   );
 
 let tests = (

@@ -280,7 +280,7 @@ let kinds = [
   ("BadLivelitModel", "^slider(true)"),
   ("ExpectationMismatch", "1 : Bool"),
   /* The pattern is lifted into the tuple. */
-  ("ExpectationMismatch", {|let "a" : (b=Int) = (b=1) in 0|}),
+  ("ExpectationMismatch", {|case (b=1) | "a" => 1 | _ => 0 end|}),
   ("ExpectationMismatch", "{ let f(x) = 1 } : { let f : Int }"),
   ("ModuleTypeMemberMismatch", "{ type T = Int } : { type T = Bool }"),
   ("BadToken", "$"),
