@@ -546,6 +546,25 @@ let random_texts = {
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
   (
+    "a gap separates a trigger from its parentheses or pads its argument",
+    [
+      "^^fold(y )",
+      "^^fold( y)",
+      "^^fold (y)",
+      "^^fold(y#comment#)",
+      "^^fold(#comment#y)",
+      "^^fold(y\n)",
+      "^^slider(1\t)",
+      "^^sliderf(1.0  )",
+      "^^check(true #comment# )",
+      "^^fold(f(y) )",
+      "^^fold(^^fold(y ))",
+      "fun ^^fold(x ) -> x",
+      "x : ^^fold(Int )",
+      "^^probe (y)",
+    ],
+  ),
+  (
     "unfinished fact names",
     [
       "theorem 1 = true in 0",
@@ -834,6 +853,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "only gaps at the edges of a projector argument prevent expansion",
+    ["^^fold(y)", "^^slider(1)", "^^fold((y ))", "^^fold(x #c# + y)"],
+  ),
   (
     "a floating-point comparison keeps a numeric operand",
     ["x >. 1e3", "x@<Int> >. 1.00"],
