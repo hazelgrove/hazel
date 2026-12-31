@@ -520,6 +520,7 @@ let all_that_is_named = (named, result) =>
 let stays_in_hazel = (p: press, named, result) =>
   switch (p.sys, named, name(p)) {
   | (PC, Always, "alt+ArrowLeft" | "alt+ArrowRight") => result.prevented
+  /* Only these two PC chords navigate browser history. */
   | _ => true
   };
 
