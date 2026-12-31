@@ -1,6 +1,6 @@
 /*
    Matched type judgements (▷): extract expected shapes from the heads of types.
-   Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
+   Prefer these over ad hoc `Typ.written_term` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;

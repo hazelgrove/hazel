@@ -23,7 +23,7 @@ let is_free_var_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
 /* Read each root in the namespace chosen at its first selection.
    Arguments of a projected type function must also be readable. */
 let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
-  switch (Typ.term_of(name)) {
+  switch (Typ.written_term(name)) {
   | Var(x) => is_readable(~as_root, ctx, x)
   | Parens(t)
   | Projector(_, t) => can_read(~as_root, ctx, t)
@@ -55,7 +55,7 @@ let same_type = (ctx: Ctx.t, a: Typ.t, b: Typ.t): bool =>
 /* What [ty] is written as, if that is a name, or one applied to arguments. */
 let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
   let rec go = (~args, ty: Typ.t): option(IdTagged.IdTag.called) =>
-    switch (Typ.name_of(ty), Typ.term_of(ty)) {
+    switch (Typ.name_of(ty), Typ.written_term(ty)) {
     | (Some(name), _) =>
       Some({
         name,
@@ -336,7 +336,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         Typ.bind_binders(ctx, TPat.binders_of(tp)),
       ),
     );
-  let (term, rewrap) = Typ.unwrap(ty);
+  let (term, rewrap) = Typ.unwrap_written(ty);
   /* The name of a view or an explicit type argument can be
      shadowed while every value in the path is still in scope. */
   let name_in_scope = (by: IdTagged.IdTag.called) =>
@@ -421,7 +421,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
         Typ.member_definition(ctx, name),
         Some(Typ.head(ctx, name))
         |> Option.filter(~f=ty =>
-             !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
+             !Typ.written_unknown(ty) && !Typ.fast_equal(ty, name)
            ),
       )
     };
@@ -429,7 +429,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
   let defined_as = ({ name, args }: IdTagged.IdTag.called): option(Typ.t) =>
     definition_of(name)
     |> Option.map(~f=definition =>
-         Typ.is_unknown(definition)
+         Typ.written_unknown(definition)
            ? definition
            : List.fold(args, ~init=definition, ~f=(fn, arg) =>
                Typ.beta(fn, arg)
@@ -480,7 +480,7 @@ and called_in_scope = (~written_out, ~definitions, scope, ty) => {
     | Parens(ty) =>
       let shown = go(ty);
       /* An entry `(?)` says that it has no label, and so does a name for it. */
-      Typ.is_unknown(ty) && !Typ.is_unknown(shown)
+      Typ.written_unknown(ty) && !Typ.written_unknown(shown)
         ? shown : Parens(shown) |> rewrap;
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
@@ -672,7 +672,7 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
   let found = ref([]);
   TypWalk.each(
     ty =>
-      switch (Typ.term_of(ty)) {
+      switch (Typ.written_term(ty)) {
       | Sig(_) => found := [ty, ...found^]
       /* No other form is one. */
       | _ => ()

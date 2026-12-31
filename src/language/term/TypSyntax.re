@@ -39,8 +39,8 @@ type cls =
 
 include TermBase.Typ;
 
-let term_of: t => term = IdTagged.term_of;
-let unwrap: t => (term, term => t) = IdTagged.unwrap;
+let written_term: t => term = IdTagged.term_of;
+let unwrap_written: t => (term, term => t) = IdTagged.unwrap;
 let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
@@ -316,35 +316,16 @@ let show_cls: cls => string =
   | Sig => "Signature type"
   | TypeMember => "Type member";
 
-let rec is_arrow = (~under_polys=false, typ: t) => {
-  switch (typ.term) {
-  | Parens(typ)
-  | Projector(_, typ) => is_arrow(~under_polys, typ)
+let rec written_arrow = (typ: t) =>
+  switch (written_term(typ)) {
+  | Parens(ty)
+  | Projector(_, ty) => written_arrow(ty)
   | Arrow(_) => true
-  | Poly(_, typ) => under_polys && is_arrow(~under_polys, typ)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | List(_)
-  | Deferral
-  | Label(_)
-  | Prod(_)
-  | Var(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Rec(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_)
-  | TypeMember(_) => false
+  | _ => false
   };
-};
 
 /* Whether the type is itself a signature (not looking through parens). */
-let is_sig = (typ: t): bool =>
+let written_sig = (typ: t): bool =>
   switch (typ.term) {
   | Sig(_) => true
   | Unknown(_)
@@ -370,7 +351,7 @@ let is_sig = (typ: t): bool =>
   | TypeMember(_) => false
   };
 
-let is_void = (typ: t) =>
+let written_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
   | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
@@ -430,7 +411,7 @@ let meet_type_provenance =
   };
 
 let rec strip_wrappers = (ty: t): t =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => strip_wrappers(ty)
   | Unknown(_)
@@ -479,14 +460,14 @@ let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
   } else {
     let f_typ =
       TypWalk.once((continue, ty: t) => {
-        let (term, wrap) = unwrap(ty);
+        let (term, wrap) = unwrap_written(ty);
         switch (term) {
         | Path(Select(_)) =>
           TypWalk.map_value_path(
             ~written=true,
             ~in_type=below(scope),
             (go, p) => {
-              let (term, rewrap) = unwrap(p);
+              let (term, rewrap) = unwrap_written(p);
               switch (
                 Option.bind(module_root_name(term), ~f=TyVar.as_written)
               ) {
@@ -571,8 +552,8 @@ type tuple_type =
   | Entries(list(TupleEntry.t(t)))
   | MayBeTuple
   | NoTuple;
-let tuple_type = (ty: t): tuple_type =>
-  switch (term_of(ty)) {
+let written_tuple = (ty: t): tuple_type =>
+  switch (written_term(ty)) {
   | Prod(entries) => Entries(entries)
   | Unknown(_) => MayBeTuple
   | Atom(_)
@@ -688,7 +669,7 @@ let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   };
 
 let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
-  switch (IdTagged.names(ty), term_of(ty)) {
+  switch (IdTagged.names(ty), written_term(ty)) {
   | (Names([]), TypParamAp(fn, arg)) =>
     List.map(names_of(fn), ~f=({ args, _ } as called) =>
       {
@@ -712,7 +693,7 @@ let map_names = (~paths=false, ~keep=(_, _) => true, ~f: t => t, ty: t): t => {
       None;
     } else {
       let mapped = f(name);
-      switch (term_of(mapped)) {
+      switch (written_term(mapped)) {
       | Var(_)
       | TypeMember(_)
       | Path(_)
@@ -768,7 +749,7 @@ let nameless = (ty: t): t =>
 /* Whether a signature not closed yet is in [ty]. */
 let has_open_sig: t => bool =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Sig(Open(_)) => true
     /* No other form is one. */
     | _ => false
@@ -779,7 +760,7 @@ let has_open_sig: t => bool =
    without a type has the type `?`. */
 let has_unknown =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Unknown(_) => true
     | Sig(s) =>
       List.exists(Sig.items(s), ~f=item =>
@@ -792,7 +773,7 @@ let has_unknown =
 
 let has_hole_item =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Sig(s) => Sig.has_hole_item(Sig.items(s))
     /* Any other form has one only in its parts. */
     | _ => false
@@ -837,7 +818,7 @@ let hole_signatures_to_unknown = (ty: t): t => {
   let visits = TypWalk.visits();
   let rec go = ty =>
     TypWalk.visit(visits, ty, () =>
-      switch (term_of(ty)) {
+      switch (written_term(ty)) {
       | Sig(s) when Sig.has_hole_item(Sig.items(s)) =>
         Unknown(Internal) |> temp
       /* Any other form has one only in its parts. */
@@ -850,8 +831,8 @@ let hole_signatures_to_unknown = (ty: t): t => {
 let any_module: t =
   Sig(Closed(ClosedSig.of_items([Sig.temp(EmptyHole)]))) |> temp;
 
-let is_any_module = (ty: t): bool =>
-  switch (term_of(strip_wrappers(ty))) {
+let written_any_module = (ty: t): bool =>
+  switch (written_term(strip_wrappers(ty))) {
   | Sig(s) =>
     let items = Sig.items(s);
     !List.is_empty(items) && List.for_all(items, ~f=Sig.is_whole_hole);
@@ -861,8 +842,8 @@ let is_any_module = (ty: t): bool =>
 
 let knows_a_module =
   somewhere(ty =>
-    switch (term_of(ty)) {
-    | Sig(_) => !is_any_module(ty)
+    switch (written_term(ty)) {
+    | Sig(_) => !written_any_module(ty)
     /* Any other form has one only in its parts. */
     | _ => false
     }

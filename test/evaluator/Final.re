@@ -178,7 +178,7 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Fun(_), Arrow(_))
   | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => true
   | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b)) =>
-    Typ.is_unknown(a) && Typ.is_unknown(b)
+    Typ.written_unknown(a) && Typ.written_unknown(b)
   | (TypFun(p, _, _), Poly(q, _)) => accepts_binders(p, q)
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (LabelLit(a), Label(b)) => String.equal(a, b)
@@ -318,7 +318,7 @@ let guard = (t: Typ.t) =>
   | Sig(Closed(s)) =>
     Option.first_some(
       ClosedSig.guard(s),
-      Option.some_if(Typ.is_any_module(t), []),
+      Option.some_if(Typ.written_any_module(t), []),
     )
   | _ => None
   };
@@ -461,7 +461,7 @@ let cast = (~require_mark, e, v: Exp.t, t, reason) => {
       when Option.is_some(guard(ty)) =>
     let assumed = Option.value_exn(guard(ty));
     let known = Typ.sig_members(first);
-    Typ.is_any_module(t) || fits_signature(~known, ~assumed, items, s)
+    Typ.written_any_module(t) || fits_signature(~known, ~assumed, items, s)
       ? steps() : blocked();
   | (Asc(_, first), _)
       when !Typ.has_hole_item(first) && composes(v, first, t) =>

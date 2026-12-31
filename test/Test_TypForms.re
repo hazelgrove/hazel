@@ -251,9 +251,9 @@ let classification_tests = [
     "which forms each predicate accepts",
     `Quick,
     () => {
-      check_holding("is_arrow", ["arrow"], Typ.is_arrow);
-      check_holding("is_sig", ["signature"], Typ.is_sig);
-      check_holding("is_void", ["bad sum", "void"], Typ.is_void);
+      check_holding("is_arrow", ["arrow"], Typ.written_arrow);
+      check_holding("is_sig", ["signature"], Typ.written_sig);
+      check_holding("is_void", ["bad sum", "void"], Typ.written_void);
       check_holding("is_syn", ["synswitch"], Typ.is_syn);
       check_holding("is_syn_switch", ["synswitch"], Typ.is_syn_switch);
       check_holding("is_syn_plus", ["synswitch"], Typ.is_syn_plus);

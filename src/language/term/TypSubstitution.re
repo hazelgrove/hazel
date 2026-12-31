@@ -99,7 +99,7 @@ let map_refs_out =
                     ty;
                   } else {
                     let ty = map_names(~paths=true, ~f=go, ty);
-                    let (term, rewrap) = unwrap(ty);
+                    let (term, rewrap) = unwrap_written(ty);
                     switch (term) {
                     | TypeMember(member) =>
                       member.up >= up
@@ -158,7 +158,7 @@ let map_member_refs = (~f: (Grammar.member_ref, t) => t): (t => t) =>
    selection, never as a substitution for B's type. */
 let map_dependencies_at = (~f) => {
   let rec owner = (~call=false, up, sel, labels) =>
-    switch (term_of(sel)) {
+    switch (written_term(sel)) {
     | TypeMember({ up: depth, root: ValueRoot(name) }) when depth >= up =>
       Some((depth - up, call, [name, ...labels]))
     | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
@@ -183,7 +183,7 @@ let map_dependencies_at = (~f) => {
         },
     ~after=
       (up, ty) =>
-        switch (term_of(ty)) {
+        switch (written_term(ty)) {
         | Path(Select(sel, TypeStep, { term: Label(name), _ })) =>
           switch (owner(up, sel, [name])) {
           | Some((out, call, path)) => f(~up, ~out, ~call, path, ty)
@@ -230,7 +230,7 @@ let further_in = (~by: int): (t => t) =>
     ~after=(_, ty) => ty,
     ~f=
       (~out as _, member, ty) => {
-        let (_, rewrap) = unwrap(ty);
+        let (_, rewrap) = unwrap_written(ty);
         TypeMember({
           ...member,
           up: member.up + by,
@@ -269,7 +269,7 @@ let rec subst = (s: t, x: TPat.t): (t => t) => {
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
         | [_, ..._] =>
           let ty = map_names(~f=go, ty);
-          switch (term_of(ty)) {
+          switch (written_term(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
             also_called(IdTagged.called(ty), s)
           | _ => within(ty)
@@ -457,7 +457,7 @@ let rec bind_members =
                   ty;
                 } else {
                   let ty = map_names(~paths=true, ~f=go, ty);
-                  let (term, rewrap) = unwrap(ty);
+                  let (term, rewrap) = unwrap_written(ty);
                   switch (term) {
                   | Var(x) =>
                     switch (Ctx.TyVarMap.find(siblings, x)) {
@@ -542,7 +542,7 @@ let of_member_refs =
     Hashtbl.set(names, ~key=root, ~data=x)
   );
   map_member_refs(~f=({ root, _ }, ty) => {
-    let (_, rewrap) = unwrap(ty);
+    let (_, rewrap) = unwrap_written(ty);
     Hashtbl.find(names, root)
     |> Option.value_map(~default=ty, ~f=x => Var(x) |> rewrap);
   });

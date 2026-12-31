@@ -1228,10 +1228,10 @@ let constructors: Ctx.t = {
     ~f=
       (ctx, (name, params, _typ, body)) => {
         let cons_map =
-          switch (Typ.term_of(body)) {
+          switch (Typ.written_term(body)) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
-            switch (Typ.term_of(tbody)) {
+            switch (Typ.written_term(tbody)) {
             | Sum(cons_map) => cons_map
             /* Builtin ADTs are all sum types, so any other body under `rec` is
                a mistake in the builtin's definition. */

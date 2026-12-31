@@ -190,7 +190,7 @@ let exposed =
       Typ.equal(shape, Typ.head(ctx, shape))
       && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
       && (
-        switch (Typ.term_of(shape)) {
+        switch (Typ.written_term(shape)) {
         | Rec(_)
         | TypParamAp(_)
         | Path(_)
@@ -523,7 +523,7 @@ let tests = (
             Alcotest.(check(bool))(
               src,
               true,
-              Typ.is_unknown(Typ.normalize(ctx, ty)),
+              Typ.written_unknown(Typ.normalize(ctx, ty)),
             );
           },
         );

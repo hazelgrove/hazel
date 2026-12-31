@@ -751,7 +751,7 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
         : None
     )
   and parts = (visits, expected, ty) =>
-    switch (Typ.term_of(expected), Typ.term_of(ty)) {
+    switch (Typ.written_term(expected), Typ.written_term(ty)) {
     | (Sig(declared), Sig(provided)) =>
       let want = Sig.items(declared);
       let own = Typ.resolved_items(~ctx, provided);
@@ -843,7 +843,7 @@ let join_disputes = (ctx, ds, ty) => {
             Option.both(project(a), project(b))
           ),
         );
-      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
+      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.written_unknown(b))) {
         let actual =
           Typ.meet_all(
             ~empty=Typ.temp(Unknown(Internal)),
@@ -862,7 +862,7 @@ let join_disputes = (ctx, ds, ty) => {
         | Sig(s) =>
           at_members(Sig.items(s), ~below=(~is_value, declared, find) =>
             below(~is_value, declared, t =>
-              switch (Typ.term_of(t)) {
+              switch (Typ.written_term(t)) {
               | Sig(s) => find(Sig.members(Sig.items(s)))
               | _ => None
               }
@@ -872,7 +872,7 @@ let join_disputes = (ctx, ds, ty) => {
           let parts =
             List.mapi(ts, ~f=(i, entry) =>
               below(TupleEntry.value(entry), t =>
-                switch (Typ.term_of(t)) {
+                switch (Typ.written_term(t)) {
                 | Prod(es) =>
                   Option.map(List.nth(es, i), ~f=TupleEntry.value)
                 | _ => None
@@ -883,7 +883,7 @@ let join_disputes = (ctx, ds, ty) => {
         | List(t) =>
           let (a, b) =
             below(t, t =>
-              switch (Typ.term_of(t)) {
+              switch (Typ.written_term(t)) {
               | List(elem) => Some(elem)
               | _ => None
               }

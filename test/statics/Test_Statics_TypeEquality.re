@@ -390,7 +390,7 @@ let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let ctx = ref(ctx);
-  let expose = ty => Typ.term_of(Typ.head(ctx^, ty));
+  let expose = ty => Typ.written_term(Typ.head(ctx^, ty));
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {

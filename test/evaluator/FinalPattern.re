@@ -210,7 +210,7 @@ let rec observe =
   let observe = observe(~tuple_fields);
   /* A cast to ? asks nothing, including inside an annotated field. */
   let annotations =
-    List.filter(annotations, ~f=t => !Typ.is_unknown(Typ.strip_wrappers(t)));
+    List.filter(annotations, ~f=t => !Typ.written_unknown(Typ.strip_wrappers(t)));
   let accepts = f => List.for_all(annotations, ~f=t => f(Types.head(t)));
   let element = t =>
     switch (Types.head(t)) {

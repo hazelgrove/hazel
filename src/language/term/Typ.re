@@ -28,7 +28,7 @@ module View = {
 
 /* A concrete head keeps its binders, labels and source locations. */
 let concrete = (ty: t): View.t =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Unknown(p) => Unknown(p)
   | Atom(cls) => Atom(cls)
   | DrvQuoteTy(sort) => DrvQuoteTy(sort)
@@ -57,7 +57,7 @@ let rec rigid = (s, args, h: Definition.head): View.t =>
   };
 
 let view = (ctx, ty): View.t =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Var(x) when !is_bound(ctx, x) => Variable(x, [])
   | Deferral => Unknown(Hole(EmptyHole))
   | _ when is_own_head(ty) => concrete(ty)
@@ -79,4 +79,23 @@ let view = (ctx, ty): View.t =>
     | Poly(_)
     | Sig(_) => concrete(read_head(s, seen))
     };
+  };
+
+let is_unknown = (ctx, ty) =>
+  switch (view(ctx, ty)) {
+  | Unknown(_) => true
+  | _ => false
+  };
+
+let is_arrow = (ctx, ty) =>
+  switch (view(ctx, ty)) {
+  | Arrow(_) => true
+  | _ => false
+  };
+
+let tuple_type = (ctx, ty) =>
+  switch (view(ctx, ty)) {
+  | Prod(entries) => Entries(entries)
+  | Unknown(_) => MayBeTuple
+  | _ => NoTuple
   };

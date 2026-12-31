@@ -10,7 +10,7 @@ open TypMeet;
 
 /* Does the type require parentheses when on the left of an arrow for printing? */
 let rec needs_parens = (ty: t): bool =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => needs_parens(ty)
   | Unknown(_)
@@ -55,7 +55,7 @@ let rec pretty_print_tvar = (tv: TPat.t): string =>
 
 /* [ty] printed with each type variable as written. */
 let rec print_written = (ty: t): string =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => print_written(ty)
   | Unknown(_) => "?"
@@ -161,7 +161,7 @@ and paren_pretty_print = typ =>
    a type in its own brackets as is, any other compound type in parentheses,
    as `(abs a -> a)(Int)` is not `abs a -> a(Int)`. */
 and print_head = (ty: t): string =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Parens(ty)
   | Projector(_, ty) => print_head(ty)
   | TypParamAp(_)
@@ -198,7 +198,7 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Labeled(_, l, t) => print_written_label(l) ++ "=" ++ print_written(t)
   /* `(?)` takes no label, and `?` may. */
   | Unlabeled(t)
-      when is_unknown(strip_wrappers(t)) && TupleEntry.type_is_closed(entry) => "(?)"
+      when written_unknown(strip_wrappers(t)) && TupleEntry.type_is_closed(entry) => "(?)"
   | Unlabeled(t) => print_written(t)
   };
 
@@ -276,7 +276,7 @@ let ordered_signature = s => {
 
 /* Also for a comparison that failed before the two types could
    meet. Written (open) signatures still use their source order. */
-let contains_signature = somewhere(is_sig);
+let contains_signature = somewhere(written_sig);
 let in_message_order = ty =>
   !contains_signature(ty)
     ? ty
@@ -284,7 +284,7 @@ let in_message_order = ty =>
         ~f_typ=
           TypWalk.once((go, t) => {
             let t: t = go(t);
-            switch (term_of(t)) {
+            switch (written_term(t)) {
             | Sig(Closed(s)) => {
                 ...t,
                 term: Sig(Closed(ordered_signature(s))),
@@ -302,8 +302,8 @@ let in_message_order = ty =>
 let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* Without how a token was spelled, which `::` does not keep. */
   let written = ty => all_ids_temp(strip_wrappers(ty));
-  if (is_unknown(a)
-      || is_unknown(b)
+  if (written_unknown(a)
+      || written_unknown(b)
       || equal_with_annotations(written(a), written(b))) {
     met;
   } else {
@@ -345,7 +345,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
   let (a, b) = (strip_wrappers(a), strip_wrappers(b));
   let shorter = lazy(fast_equal(a, b) ? None : written_shorter(ctx, a, b));
   let find = () =>
-    switch (term_of(a), term_of(b)) {
+    switch (written_term(a), written_term(b)) {
     | (Unknown(_), _) => b
     | (_, Unknown(_)) => a
     /* One can be unfolded further, its parts elsewhere than in the other. */
@@ -364,7 +364,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         let visits = TypWalk.under(xs, visits);
         let args = Option.map(args, ~f=TypWalk.under(xs));
         let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
-        let (term, rewrap) = unwrap(a);
+        let (term, rewrap) = unwrap_written(a);
         switch (term) {
         | Rec(_) => rewrap(Rec(shared, body))
         /* The only other form with a binder here. */
@@ -460,7 +460,7 @@ and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
   let key = path => (
     print_written(path),
     long_path_root(path),
-    switch (term_of(path)) {
+    switch (written_term(path)) {
     | TypeMember(r) => Some(r)
     | _ => None
     },
@@ -562,7 +562,7 @@ let as_shown = (ty: t): t =>
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let ty = continue(ty);
-        switch (term_of(ty)) {
+        switch (written_term(ty)) {
         | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
         | _ => ty
         };
@@ -588,7 +588,7 @@ let all_ids = (ty: t): list(Id.t) => {
     map_term(
       ~f_typ=
         (continue, t) => {
-          switch (term_of(t)) {
+          switch (written_term(t)) {
           | Sum(variants) =>
             List.iter(
               ~f=
@@ -634,7 +634,7 @@ let rec diff =
      abstract type variable, an unknown, or an alias that expands to one. */
   let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
     let ty = strip_wrappers(ty);
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Unknown(_)
     | TypeMember(_) => true
     | Var(name) =>
@@ -670,7 +670,7 @@ let rec diff =
   };
   /* A tagged view has already written its projections. Its static
      counterpart still has the selection that opened to a type. */
-  let printed = t => term_of(WrittenNames.projection(t));
+  let printed = t => written_term(WrittenNames.projection(t));
   switch (printed(ty), printed(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)

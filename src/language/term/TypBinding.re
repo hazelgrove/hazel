@@ -70,7 +70,7 @@ let forget_projectors = (ty: t): t =>
     ~f_typ=
       TypWalk.once((continue, ty: t) => {
         let ty = continue(ty);
-        switch (term_of(ty)) {
+        switch (written_term(ty)) {
         | Projector(_, inner) => inner
         /* Any other form stays. */
         | _ => ty
@@ -622,7 +622,7 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   };
 
 let rec is_syn = (ty: t): bool =>
-  switch (ty |> term_of) {
+  switch (ty |> written_term) {
   | Parens(x)
   | Projector(_, x) => is_syn(x)
   | Unknown(SynSwitch) => true
@@ -902,7 +902,7 @@ let type_function = (params: list(TPat.t), body: t): t =>
    hiding earlier module names. Only their names are needed here.
    Keep the sum in scope in case a later alias reintroduces them. */
 let rec declared_sum = (ctx, ty) =>
-  switch (term_of(strip_wrappers(ty))) {
+  switch (written_term(strip_wrappers(ty))) {
   | Sum(ctrs) => Some(ctrs)
   | TypAbs(tp, body)
   | Rec(tp, body) => declared_sum(keep_written(ctx, tp), body)
@@ -912,7 +912,7 @@ let rec declared_sum = (ctx, ty) =>
 
 /* The variable a selection (`m.T`, `m.P.T`, `S(Int)..T`) is rooted at. */
 let rec long_path_root = (ty: t): option(TyVar.t) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Var(root) => Some(root)
   /* What has ended is no name in a context. */
   | Path(Literal(_) | Hidden(_) | This) => None

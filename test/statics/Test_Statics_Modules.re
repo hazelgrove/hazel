@@ -157,7 +157,7 @@ let test_member_label_is_the_member =
       let projection =
         exp_infos_at(src, is_dot)
         |> List.for_all(~f=(info: Language.Info.exp) =>
-             switch (info.cls, Language.Typ.term_of(info.elab_syn_ty)) {
+             switch (info.cls, Language.Typ.written_term(info.elab_syn_ty)) {
              | (Exp(ModuleProjection), Atom(Int)) => true
              | _ => false
              }
@@ -882,7 +882,7 @@ let test_error_shorthand_parameter_hole_does_not_assume =
 let is_atom_vs = (ana_cls, syn_cls, m: Language.Mark.t) =>
   switch (m) {
   | ExpectationMismatch({ ana, syn, _ }) =>
-    switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+    switch (Language.Typ.written_term(ana), Language.Typ.written_term(syn)) {
     | (Atom(a), Atom(s)) =>
       Language.Atom.equal_cls(a, ana_cls)
       && Language.Atom.equal_cls(s, syn_cls)
@@ -2774,7 +2774,7 @@ let test_member_before_type_member_mismatch =
     fun
     | ExpectationMismatch({ ana, syn, _ }) =>
       /* The outer `T`, by its name. */
-      switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
+      switch (Language.Typ.written_term(ana), Language.Typ.written_term(syn)) {
       | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
       | _ => false
       }
@@ -3593,7 +3593,7 @@ let test_duplicate_value_member_on_later_item =
           |> Option.map(~f=Language.Sig.member_of_item)
         ) {
         | Some(Some(Val("x", ty))) =>
-          switch (Language.Typ.term_of(ty)) {
+          switch (Language.Typ.written_term(ty)) {
           | Atom(Bool) => true
           | _ => false
           }

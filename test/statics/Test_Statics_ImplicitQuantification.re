@@ -484,7 +484,7 @@ let tests = (
         ~f=((name, first_uses, t)) => {
           let expected =
             List.map(first_uses, ~f=use =>
-              switch (Typ.term_of(use)) {
+              switch (Typ.written_term(use)) {
               | Var(x) => TyVar.written(x)
               /* The first use of a variable is one. */
               | _ => fail("no variable")

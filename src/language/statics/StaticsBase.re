@@ -181,7 +181,7 @@ module Map = {
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
-        switch (Typ.tuple_type(head)) {
+        switch (Typ.written_tuple(head)) {
         | Entries(ts) =>
           switch (Typ.project_entry(ts, name)) {
           | Some(Labeled(_, { annotation: { ids: [id, ..._], _ }, _ }, _)) =>
@@ -1474,7 +1474,7 @@ let module_depth = {
           List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
         switch (ty.term) {
         | Sig(s) =>
-          (argument || Typ.is_any_module(ty) ? 0 : 1)
+          (argument || Typ.written_any_module(ty) ? 0 : 1)
           + deepest(
               List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
                 switch (m) {
@@ -1510,7 +1510,7 @@ let without_modules = () => {
       if (module_depth(~argument, ty) == 0) {
         ty;
       } else {
-        switch (Typ.term_of(ty)) {
+        switch (Typ.written_term(ty)) {
         | Arrow(param, body) =>
           Arrow(
             go(~argument=!argument, ~level, param),
@@ -1600,8 +1600,8 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
         go(~visits=(snd(visits), fst(visits)), ~level=reverse(level));
       let go = go(~visits, ~level);
       switch (
-        Typ.term_of(Typ.strip_wrappers(ty)),
-        Typ.term_of(Typ.strip_wrappers(ana)),
+        Typ.written_term(Typ.strip_wrappers(ty)),
+        Typ.written_term(Typ.strip_wrappers(ana)),
       ) {
       | (Unknown(SynSwitch), _)
       | (_, Unknown(SynSwitch)) => None
@@ -1814,7 +1814,7 @@ let rec ascribe_parts =
         : ((Exp.t, Typ.t) => Exp.t) => {
   let whole = ascribe(ctx, Some(ty));
   let entries = ty =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    switch (Typ.tuple_type(ctx, ty)) {
     | Entries(tys) => Some(tys)
     | MayBeTuple
     | NoTuple => None

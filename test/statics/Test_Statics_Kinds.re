@@ -1531,7 +1531,7 @@ let qcheck_recorded =
             | [parent, ..._] =>
               Option.value_map(
                 Statics.Map.lookup_typ(parent, m), ~default=true, ~f=parent =>
-                Typ.is_sig(parent.user_term)
+                Typ.written_sig(parent.user_term)
               )
             | [] => true
             };

@@ -11,7 +11,7 @@ open TypDisplay;
    own head. Parentheses and folds around a callee are looked through. */
 let head_and_args = (ty: t): (t, list(t)) => {
   let rec go = (ty, args) =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
     | Parens(ty)
     | Projector(_, ty) => go(ty, args)
@@ -63,7 +63,7 @@ let same_path = (~same_type, a, b) => {
   let rec same = (a, b) =>
     phys_equal(a, b)
     || (
-      switch (term_of(a), term_of(b)) {
+      switch (written_term(a), written_term(b)) {
       | (Path(Select(p, k, l)), Path(Select(q, j, r))) =>
         Grammar.equal_selection(k, j) && Label.equal(l, r) && same(p, q)
       | (Path(Call(f, x)), Path(Call(g, y))) =>
@@ -182,7 +182,7 @@ let names_beside = (ctx: Ctx.t, tys: list(t)): names =>
 /* A name or a path as written (`T`, `M.T`), for what it stands for to be called
    by; None for any other type. */
 let rec name_of = (ty: t): option(t) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Var(x) => Some(Var(x) |> temp)
   | Parens(ty)
   | Projector(_, ty) => name_of(ty)
@@ -200,7 +200,7 @@ let rec name_of = (ty: t): option(t) =>
 /* A final application has its arguments recorded separately. One below
    a projection, as in F(Int).T, is part of the name itself. */
 and prefix_name = (ty: t): option(t) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Path(Call(_) | Instantiate(_) | Narrow(_)) => Some(ty)
   /* Nobody can read it: a place in scope is shown for it (spelled_path). */
   | Path(Hidden(_)) => Some(ty)
@@ -443,7 +443,7 @@ and typ_of_head = (s, head: Definition.head): t => {
 
 /* A call can need the view that was written on an argument to be read back. */
 let has_arguments_or_view = ty =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Path(Call(_) | Instantiate(_) | Narrow(_)) => true
   /* A root or a selection has no arguments of its own. */
   | _ => false
@@ -515,7 +515,7 @@ let look = (ctx: Ctx.t, ty: t): (Definition.scope, Definition.seen) => {
 
 let read_head = (s, seen: Definition.seen): t => {
   let head = typ_of(s, seen.at);
-  switch (term_of(head)) {
+  switch (written_term(head)) {
   /* What is read as `?`, as an entry by a label that is a hole. */
   | ProdProjection(_)
   | ProdExtension(_)
@@ -543,7 +543,7 @@ let read_head = (s, seen: Definition.seen): t => {
    not contractive, or an operand of `..l` that is no tuple and no signature, is
    an error where it is written, and `?`. */
 let head = (ctx: Ctx.t, ty: t): t =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   /* A program that runs has type variables that no context binds. */
   | Var(x) when !is_bound(ctx, x) => ty
   | _ =>

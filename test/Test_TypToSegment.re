@@ -615,12 +615,12 @@ let every_tile_is_green = (dynamic_typ: Typ.t): bool => {
    one, `(abs t -> ?)(Int)`: nothing there should be green. */
 let rec says_nothing = (typ: Typ.t): bool => {
   let is_unknown = (typ: Typ.t) =>
-    switch (Typ.term_of(typ)) {
+    switch (Typ.written_term(typ)) {
     | Unknown(_) => true
     /* A name or a projection says something, whatever it stands for. */
     | _ => false
     };
-  switch (Typ.term_of(typ)) {
+  switch (Typ.written_term(typ)) {
   | TypParamAp(_) => is_unknown(Typ.head(Ctx.empty, typ))
   | Parens(typ) => says_nothing(typ)
   /* As above. */

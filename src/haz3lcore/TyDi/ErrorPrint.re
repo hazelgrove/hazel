@@ -460,7 +460,7 @@ let expectation_message =
        Against a signature, keep the order in which the user supplied
        its members. Other displays retain their own order too. */
     let syn =
-      Typ.is_sig(syn) && !Typ.is_module(ctx, ana)
+      Typ.written_sig(syn) && !Typ.is_module(ctx, ana)
         ? Typ.in_message_order(syn) : syn;
     let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
@@ -647,7 +647,7 @@ let exp_mark_to_string =
     : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
+  | Free("abs") when Typ.is_arrow(ctx, ana) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"

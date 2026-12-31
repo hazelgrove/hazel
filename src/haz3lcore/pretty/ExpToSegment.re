@@ -2087,7 +2087,7 @@ and parenthesize_typ =
   let enclosed = (inner: Typ.t) =>
     already_paren || !should_auto_wrap_tuple || holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
-  let (term, rewrap) = Typ.unwrap(typ);
+  let (term, rewrap) = Typ.unwrap_written(typ);
   switch (term) {
   // Indivisible forms dont' change
   | TypeMember(_)
@@ -5017,7 +5017,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         );
       }
     | BadEntry(x) => go(x);
-  switch (typ |> Typ.term_of) {
+  switch (typ |> Typ.written_term) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>

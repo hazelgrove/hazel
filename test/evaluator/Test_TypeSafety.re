@@ -279,7 +279,7 @@ type gaps = {
    Unknown arguments of that selection still count. */
 let has_gap =
   Typ.somewhere(t =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Unknown(Erased(path)) => Typ.has_unknown(path)
     | Unknown(_) => true
     | Sig(s) =>
@@ -759,7 +759,7 @@ let applied = (elab: Exp.t): applied => {
   };
   ignore(Exp.map_term(~f_exp, elab));
   let has_label = (t: Typ.t) =>
-    switch (Typ.term_of(t)) {
+    switch (Typ.written_term(t)) {
     | Prod(entries) =>
       List.exists(entries, ~f=entry =>
         Option.is_some(TupleEntry.known_label_name(entry))

@@ -1611,7 +1611,7 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
     switch (synthesized_type(~normalize=true, map, exp)) {
     | None => Alcotest.failf("no type for `%s`", src)
     | Some(ty) =>
-      switch (Typ.tuple_type(ty)) {
+      switch (Typ.written_tuple(ty)) {
       | Entries(tys) =>
         List.exists(tys, ~f=Typ.is_open_entry)
           ? Fails(
@@ -1747,7 +1747,7 @@ let cast_chain: Gen.t(string) = {
 /* Whether a part of a result is a value of another type than it says: one with
    a cast on it is not, as that shows. */
 let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
-  switch (Exp.strip_wrappers(v).term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (Exp.strip_wrappers(v).term, Typ.written_term(Typ.head(Ctx.empty, ty))) {
   | (_, Parens(ty)) => is_of_another_type(v, ty)
   | (Atom(_), Atom(_)) => !has_type(v, ty)
   | (Atom(_), Prod(_))
@@ -2109,7 +2109,7 @@ let tuples_written = (e: Exp.t): list((Id.t, bool)) => {
 let errors_beside_labels =
     (~repeating: list(Id.t), map: Statics.Map.t): list(string) => {
   let is_tuple = (info, ty) =>
-    switch (Typ.tuple_type(MatchedTyp.head(Info.ctx_of(info), ty))) {
+    switch (Typ.tuple_type(Info.ctx_of(info), ty)) {
     | Entries(_) => true
     | MayBeTuple
     | NoTuple => false

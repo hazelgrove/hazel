@@ -51,8 +51,8 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool =>
 
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
-let is_unknown = (ty: t): bool =>
-  switch (term_of(ty)) {
+let written_unknown = (ty: t): bool =>
+  switch (written_term(ty)) {
   | Unknown(_) => true
   /* Only a hole is unknown. */
   | _ => false
@@ -60,7 +60,7 @@ let is_unknown = (ty: t): bool =>
 
 /* Whether [ty] is its own [head] whatever the ctx. */
 let is_own_head = (ty: t): bool =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -103,7 +103,7 @@ type making = {
 
 let member_application = ty => {
   let (head, _) = head_and_args(ty);
-  switch (term_of(head)) {
+  switch (written_term(head)) {
   | TypeMember(_) => true
   | Path(Select(_, TypeStep, _)) => Option.is_some(dependency(head))
   | _ => false
@@ -112,7 +112,7 @@ let member_application = ty => {
 
 let has_synswitch =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Unknown(SynSwitch) => true
     /* Any other form is what it says. */
     | _ => false
@@ -206,7 +206,7 @@ let meet_of =
     | Stopped => false
     };
   let rec without_parens = ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Parens(ty)
     | Projector(_, ty) => without_parens(ty)
     | _ => ty
@@ -228,7 +228,7 @@ let meet_of =
       | Stopped => false
       };
     let (a, b) = (without_parens(a), without_parens(b));
-    switch (term_of(a), term_of(b)) {
+    switch (written_term(a), written_term(b)) {
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       equal(ty, a) ? a : equal(ty, b) ? b : ty;
@@ -260,7 +260,7 @@ let meet_of =
   /* `D(σ̄) ⊓ D(τ̄)` is `D(σ̄ ⊓ τ̄)`, unless an argument that goes into a path is
      not the same. */
   and by_arguments = (~making, ~bound, ~through=true, ctx, a, b) =>
-    switch (term_of(a), term_of(b)) {
+    switch (written_term(a), written_term(b)) {
     | (TypParamAp(f, xs), TypParamAp(g, ys)) when is(Equal, ctx, f, g) =>
       let s = Definition.scope(~casts=labels_known, ctx);
       let uses =
@@ -303,7 +303,7 @@ let meet_of =
      there are none. */
   and definitions = (ctx, a, b) => {
     let rec without_arguments = (~labels=[], ~applied=false, ty) =>
-      switch (term_of(ty)) {
+      switch (written_term(ty)) {
       | TypParamAp(f, _) => without_arguments(~labels, ~applied=true, f)
       | ProdProjection(ty, label) =>
         without_arguments(
@@ -387,7 +387,7 @@ let meet_of =
       };
       let own_name =
         List.find_map([a, b], ~f=ty =>
-          switch (term_of(fst(head_and_args(ty)))) {
+          switch (written_term(fst(head_and_args(ty)))) {
           | Rec(tp, _) => TPat.tyvar_of_utpat(tp)
           /* It has another name, or none. */
           | _ => None
@@ -439,7 +439,7 @@ let meet_of =
     let part_under = tp =>
       meet(~making, ~bound=TPat.tyvars_of(tp) @ bound, bind_apart(ctx, tp));
     let made = (term: term) => temp(term);
-    switch (term_of(a), term_of(b)) {
+    switch (written_term(a), written_term(b)) {
     | (Unknown(_), _) => with_a_hole(b)
     | (_, Unknown(_)) => with_a_hole(a)
     | (List(x), List(y)) => made(List(part(x, y)))
@@ -636,7 +636,7 @@ let synswitch_to_internal = (ty: t): t =>
    tuple's entry leaves open of its label. */
 let is_to_fill =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Unknown(SynSwitch) => true
     | Prod(entries) => List.exists(entries, ~f=is_open_entry)
     /* Any other form is what it says. */
@@ -654,8 +654,8 @@ let rec match_with =
   }
 and match_within = (~filled, t1, t2) => {
   let match_synswitch = match_with(~filled);
-  let (term1, rewrap1) = unwrap(t1);
-  switch (term1, term_of(t2)) {
+  let (term1, rewrap1) = unwrap_written(t1);
+  switch (term1, written_term(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
   | (Projector(data, t1), _) =>
     Projector(data, match_synswitch(t1, t2)) |> rewrap1
@@ -842,7 +842,7 @@ let find_family = (ctx, ty, ~f) => {
    type member holds its constructors in the same way. Only once, as
    `type T(a) = T(a, a)` holds itself. */
 let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
-  switch (term_of(unfold_sum(ctx, ty))) {
+  switch (written_term(unfold_sum(ctx, ty))) {
   | Sum(sm) => Some(sm)
   | Unknown(_)
   | Atom(_)
@@ -869,7 +869,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) =>
 
 /* Exactly a synthetic unknown, with no look-through (cf. is_syn). */
 let is_syn_switch = (ty: t): bool =>
-  switch (ty |> term_of) {
+  switch (ty |> written_term) {
   | Unknown(SynSwitch) => true
   | Unknown(Hole(_) | Internal | Erased(_))
   | Parens(_)
@@ -896,7 +896,7 @@ let is_syn_switch = (ty: t): bool =>
   };
 
 let rec is_syn_plus = (ty: t): bool =>
-  switch (ty |> term_of) {
+  switch (ty |> written_term) {
   | Parens(x)
   | Projector(_, x) => is_syn_plus(x)
   | Unknown(SynSwitch) => true
@@ -926,7 +926,7 @@ let rec is_syn_plus = (ty: t): bool =>
    `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Prod([_, _, ..._] as ts) => Some(ts)
   | Prod([] | [_])
   | Unknown(_)

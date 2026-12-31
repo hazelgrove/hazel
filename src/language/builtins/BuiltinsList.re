@@ -182,7 +182,7 @@ let builtins =
           ),
           Unlabeled(unknown(Internal)),
         ]),
-      ret: Typ.term_of(unknown(Internal)),
+      ret: Typ.written_term(unknown(Internal)),
       imp: {
         Fresh.(
           Exp.(

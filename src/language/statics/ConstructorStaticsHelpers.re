@@ -172,7 +172,7 @@ let constructors =
   open Util.OptUtil.Syntax;
   let rec go = (ctx: Ctx.t, ty: Typ.t) => {
     let* ty = Typ.written_head(ctx, ty);
-    switch (Typ.term_of(ty)) {
+    switch (Typ.written_term(ty)) {
     | Sum(ctrs) => Some(([], ctrs))
     /* A disputed member keeps its variants under its parameters. */
     | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
@@ -472,7 +472,7 @@ let resolve =
 let declaration_if_unsaid = (ctx, name, ana) =>
   switch (resolve(ctx, name, ana, None)) {
   | { annotation, type_args: [_, ..._] as args, _ }
-      when List.for_all(args, ~f=Typ.is_unknown) =>
+      when List.for_all(args, ~f=Typ.written_unknown) =>
     Some(annotation)
   | { type_args: _, _ } => None
   };
@@ -513,6 +513,6 @@ let pat_typ = (~is_ap_head, ~qualified=?, ctx, name, ana, ty) => {
      constructor that takes an argument needs one here, even when the
      scrutinee is itself a function (issue 1547). */
   let missing_arg =
-    !is_ap_head && List.is_empty(marks) && Typ.is_arrow(Typ.head(ctx, syn));
+    !is_ap_head && List.is_empty(marks) && Typ.is_arrow(ctx, syn);
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };

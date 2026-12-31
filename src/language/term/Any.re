@@ -75,7 +75,7 @@ let is_label: t => option(TermBase.Label.t) =
 let is_module_or_sig: t => bool =
   fun
   | Exp(e) => Exp.is_module(e)
-  | Typ(t) => Typ.is_sig(t)
+  | Typ(t) => Typ.written_sig(t)
   | Pat(_)
   | TPat(_)
   | Rul(_)

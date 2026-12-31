@@ -48,7 +48,7 @@ let members_as_vars =
                 visits,
                 ty,
                 () => {
-                  let (term, rewrap) = unwrap(ty);
+                  let (term, rewrap) = unwrap_written(ty);
                   switch (term) {
                   | TypeMember({ up, root } as member) =>
                     let mention =
@@ -62,7 +62,7 @@ let members_as_vars =
                              ),
                          )
                       |> Option.map(~f=x => Var(x) |> temp);
-                    term_of(
+                    written_term(
                       Option.value_or_thunk(mention, ~default=() =>
                         member_as_written(~id=rep_id(ty), member)
                       ),
@@ -226,7 +226,7 @@ let occurrences_among =
           : list(var_occurrence) => {
     let occurrences = occurrences(~unbound);
     let in_decl = in_decl(~unbound);
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Var(var) =>
       let (bound_at, written_at, from_outside) =
         switch (Ctx.newest_tvar_or_var(ctx, var)) {
@@ -655,7 +655,7 @@ let show_vars_in_displayed =
 
 /* The variable a type is, if it is one. */
 let var_of = (ty: t): option(TyVar.t) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Var(x) => Some(x)
   | TypeMember(_)
   | Unknown(_)
@@ -696,7 +696,7 @@ let written_apart = WrittenNames.typ;
    as that function, so `Either(Int, _)(Bool)` steps to
    `Either(Int, Bool)`. */
 let rec beta = (fn: t, arg: t): option(t) =>
-  switch (term_of(fn)) {
+  switch (written_term(fn)) {
   | Parens(fn)
   | Projector(_, fn) => beta(fn, arg)
   | Unknown(_) => Some(fn)
@@ -736,7 +736,7 @@ let rec beta = (fn: t, arg: t): option(t) =>
 
 /* Whether [ty] is a written `abs`, or one applied to arguments. */
 let rec headed_by_abs = (ty: t): bool =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | TypAbs(_) => true
   | Parens(ty)
   | Projector(_, ty)
@@ -763,7 +763,7 @@ let rec headed_by_abs = (ty: t): bool =>
 
 let has_written_application: t => bool =
   somewhere(ty =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | TypParamAp(fn, _) => headed_by_abs(fn)
     /* No other form is an application. */
     | _ => false
@@ -781,7 +781,7 @@ and apply_written_abs_in = (ty: t): t =>
   map_term(
     ~f_typ=
       TypWalk.once((continue, ty) => {
-        let (term, rewrap) = unwrap(ty);
+        let (term, rewrap) = unwrap_written(ty);
         switch (term) {
         | TypParamAp(fn, arg) when headed_by_abs(fn) =>
           switch (TypDeferral.expand(~annotation=ty.annotation, fn, arg)) {
@@ -801,7 +801,7 @@ and apply_written_abs_in = (ty: t): t =>
            (map_entries, but with each part done once). */
         | Prod(entries) =>
           let done_ = continue(ty);
-          switch (tuple_type(done_)) {
+          switch (written_tuple(done_)) {
           | Entries(reduced) =>
             Prod(TupleEntry.close_types_as(entries, reduced)) |> rewrap
           /* Its parts are mapped, and it is what it was. */
@@ -846,7 +846,7 @@ let max_unfolding = 4;
 /* A multi-argument list `TypTuple` is part of its enclosing `TypParamAp`,
    not a type of its own: cutting it to a single `…` changes the arity. */
 let is_arg_bundle = (ty: t): bool =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | TypTuple(_) => true
   | Unknown(_)
   | TypeMember(_)

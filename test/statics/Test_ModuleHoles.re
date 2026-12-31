@@ -540,7 +540,7 @@ let with_holes = (places, e: Exp.t): (Exp.t, list(Any.t)) => {
 let is_of_what_went = (infos, gone: list(Any.t)) => {
   let undefined = ref([]);
   let rec is_open = (ctx, ana) =>
-    switch (Typ.term_of(Typ.head(ctx, ana))) {
+    switch (Typ.written_term(Typ.head(ctx, ana))) {
     | Unknown(_) => true
     /* It is applied. */
     | Arrow(_, sum) => is_open(ctx, sum)

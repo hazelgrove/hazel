@@ -939,7 +939,7 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
-  | Free("abs") when Typ.is_arrow(Typ.head(ctx, ana)) =>
+  | Free("abs") when Typ.is_arrow(ctx, ana) =>
     div_err([
       code("abs"),
       text("not found; for integer absolute value, use"),

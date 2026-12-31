@@ -207,7 +207,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
 let sole_labeled_field =
     (ctx: Ctx.t, ana: Typ.t)
     : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  switch (Typ.tuple_type(ctx, ana)) {
   | Entries([entry]) =>
     Typ.match_tup_label(entry)
     |> Option.filter(~f=((_, ty)) => Typ.labels_end(ctx, ty))
@@ -506,7 +506,7 @@ let rec labels_missing_around =
     |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
   | None =>
     let may_be_read =
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
+      switch (Typ.tuple_type(ctx, ana), entries) {
       | (NoTuple, _) => false
       | (MayBeTuple, _) => true
       | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
@@ -626,7 +626,7 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
   let names = ref([]);
   TypWalk.each(
     ty =>
-      switch (Typ.term_of(ty)) {
+      switch (Typ.written_term(ty)) {
       | Prod(entries) =>
         List.iter(entries, ~f=entry =>
           switch (TupleEntry.known_label_name(entry)) {
@@ -742,7 +742,7 @@ type partial_application = {
    without labels. An open entry may have one. */
 let expects_no_labels = (ctx: Ctx.t, ~ana: Typ.t, ~is_only: bool): bool => {
   let (input, _) = MatchedTyp.arrow_tolerant(ctx, ana);
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, input))) {
+  switch (Typ.tuple_type(ctx, input)) {
   | NoTuple => true
   | MayBeTuple => false
   | Entries([] | [_, _, ..._]) when is_only => true

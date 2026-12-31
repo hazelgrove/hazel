@@ -115,7 +115,7 @@ let note =
    the type it supplies in scope, e.g. A.T where M is another A. */
 let checked_exports = (~ctx, ~known: Known.t, closed, items) => {
   let signature =
-    switch (Typ.term_of(closed)) {
+    switch (Typ.written_term(closed)) {
     | Sig(s) => s
     | _ => assert(false)
     };

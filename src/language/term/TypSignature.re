@@ -34,7 +34,7 @@ let signature_head =
     let (s, seen) = look(ctx, ty);
     switch (seen.head) {
     | Sig(_) =>
-      switch (term_of(typ_of(s, seen.at))) {
+      switch (written_term(typ_of(s, seen.at))) {
       | Sig(signature) =>
         Some((Option.is_some(recursive_call(s, seen)), signature))
       | _ => None
@@ -307,7 +307,7 @@ let type_member = (ctx: Ctx.t, ty: t) => {
     | Some(items) => member_at(~owner?, ctx, TypeStep, Closed(items), label)
     | None => Sig.Missing
     };
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
     read(~owner, path_sig(ctx, owner), label)
   | ProdProjection(path, { term: Label(label), _ }) =>
@@ -319,7 +319,7 @@ let type_member = (ctx: Ctx.t, ty: t) => {
 /* An abstract type function has an arity, and its parameters have no names
    outside of the signature. */
 let hidden_path = (ctx, ty): option((t, string, int)) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Path(Select(_, TypeStep, _)) =>
     switch (type_member(ctx, ty)) {
     | Abstract(Some(owner), label, params) =>
@@ -336,7 +336,7 @@ let hidden_path = (ctx, ty): option((t, string, int)) =>
    `type R = {type U; module N : R; type T = (U, [N.T])}`: the module, its
    signature and the name. */
 let folded_member = (ctx, ty): option((t, t, string)) =>
-  switch (term_of(ty)) {
+  switch (written_term(ty)) {
   | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
     let (s, seen) = look(ctx, ty);
     let is_of_owner = ({ what, _ }: Definition.need) =>
@@ -416,7 +416,7 @@ let rec resolve_vars =
       ~written=true,
       ~in_type=resolve_vars(~in_hole, ~on_line, ctx),
       (go, p) => {
-        let (term, wrap) = unwrap(p);
+        let (term, wrap) = unwrap_written(p);
         switch (term) {
         | Path(Select(q, _, l)) =>
           go(Path(Select(q, ModuleStep, l)) |> wrap)
@@ -447,7 +447,7 @@ let rec resolve_vars =
     visit_in_steps(visits, ty, () => step(ty))
   and step = (ty: t): Trampoline.t(t) => {
     let return = (ty: t) => Trampoline.return(ty);
-    let (term, rewrap) = unwrap(ty);
+    let (term, rewrap) = unwrap_written(ty);
     switch (term) {
     /* An elaborated part can be checked again in its own context.
        A value outside that scope has only the erased type. */
@@ -678,7 +678,7 @@ let is_module = (ctx, ty) => Option.is_some(signature_head(ctx, ty));
    the call and close relative to the same signature. */
 let has_call =
   TypWalk.somewhere(t =>
-    switch (term_of(t)) {
+    switch (written_term(t)) {
     | Path(Call(_)) => true
     | _ => false
     }

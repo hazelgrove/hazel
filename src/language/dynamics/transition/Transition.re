@@ -1428,7 +1428,7 @@ module Transition = (EV: EV_MODE) => {
             List.map(~f=d => generated(Dot(d, copy_label())), ds);
           let ty =
             (
-              switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
+              switch (Typ.tuple_type(Ctx.empty, row)) {
               | Entries(entries) => TupleEntry.find(name, entries)
               | MayBeTuple
               | NoTuple => None

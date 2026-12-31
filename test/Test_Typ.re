@@ -315,7 +315,7 @@ let meet_tests = (
                 Alcotest.bool,
                 "Unknown(Hole(Invalid(\"T\")))",
                 true,
-                switch (Option.map(~f=Typ.term_of, met)) {
+                switch (Option.map(~f=Typ.written_term, met)) {
                 | Some(Unknown(Hole(Invalid("T")))) => true
                 | _ => false
                 },
@@ -1051,7 +1051,7 @@ let bind_tvar_tests = {
               Var(written("A")) |> TPat.temp,
               poly_at(binder, written("B"), var(written("A"))),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -1150,7 +1150,7 @@ let bind_tvar_tests = {
             "T -> [T], with T unbound, is ? -> [?]",
             true,
             switch (
-              Typ.term_of(
+              Typ.written_term(
                 Typ.forget_tokens(arrow(token, Typ.temp(List(token)))),
               )
             ) {
@@ -1777,7 +1777,7 @@ let bind_tvar_tests = {
                 poly_at(binder, b, arrow(var(b), var(a))),
               ),
             );
-          switch (Typ.term_of(renamed)) {
+          switch (Typ.written_term(renamed)) {
           | Poly(tp, _) =>
             check(testable_id, "binder id", binder, TPat.rep_id(tp));
             check(
@@ -3101,7 +3101,7 @@ let sig_tests = {
             option(typ),
             "x projects to Int",
             Some(ti),
-            switch (Option.map(~f=Typ.term_of, Typ.meet(ctx, s, s))) {
+            switch (Option.map(~f=Typ.written_term, Typ.meet(ctx, s, s))) {
             | Some(Sig(s)) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -3277,7 +3277,7 @@ let sig_tests = {
             option(typ),
             "read independently, x is Int",
             Some(ti),
-            switch (Typ.term_of(closed)) {
+            switch (Typ.written_term(closed)) {
             | Sig(s) => Sig.find_value(Typ.sig_members(s), "x")
             | _ => None
             },
@@ -4312,7 +4312,7 @@ let type_function_tests = {
           bool,
           "an error, which is `?`",
           true,
-          Typ.is_unknown(
+          Typ.written_unknown(
             Typ.head(ctx, parse("(abs a, b -> (a, b))((Int, Bool))")),
           ),
         )
@@ -5165,7 +5165,7 @@ let binder_property_tests = {
       )
     );
   let rec shrink = (ty: Typ.t): list(Typ.t) => {
-    let (_, rewrap) = Typ.unwrap(ty);
+    let (_, rewrap) = Typ.unwrap_written(ty);
     let under =
       switch (ty.term) {
       | Poly(tp, body) =>

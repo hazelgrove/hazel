@@ -1234,7 +1234,7 @@ let leave_out_poly =
     : option((list(TyVar.t), Typ.t)) => {
   let ty = Typ.as_displayed(ty);
   let split =
-    switch (Typ.term_of(ty)) {
+    switch (Typ.written_term(ty)) {
     | Poly(tp, body) when of_constructor => Some((tp, body))
     /* All others have only an inserted one to leave out. */
     | _ => split_implicit_poly(ty)

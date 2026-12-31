@@ -269,7 +269,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(d);
   let of_entry = (entry, ty) =>
     TupleEntry.map(cast_each_part(_, TupleEntry.value(ty)), entry);
-  switch (term, Typ.term_of(Ascriptions.head_of(ty))) {
+  switch (term, Typ.written_term(Ascriptions.head_of(ty))) {
   | (
       Ap(
         dir,

@@ -52,7 +52,7 @@ type sig_item_closed =
 let needs_entries_of_itself = (ctx, name, body) => {
   let rec go = (ctx, ty) => {
     let (operands, head) = Typ.operands_of_variable(ctx, name, ty);
-    switch (Typ.term_of(head)) {
+    switch (Typ.written_term(head)) {
     | TypAbs(params, body) =>
       let (ctx, _, body) = Typ.under_binder(ctx, params, body);
       operands @ go(ctx, body);
@@ -218,7 +218,7 @@ let needs_closing =
     }
   );
 let rec argument = (ctx: Ctx.t, f, x) => {
-  let (term, wrap) = Typ.unwrap(x);
+  let (term, wrap) = Typ.unwrap_written(x);
   switch (term) {
   | Parens(a) => wrap(Parens(argument(ctx, f, a)))
   | Projector(d, a) => wrap(Projector(d, argument(ctx, f, a)))
@@ -334,7 +334,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
     Typ.map_term(
       ~f_typ=
         TypWalk.once((continue, ty) => {
-          let (term, rewrap) = Typ.unwrap(ty);
+          let (term, rewrap) = Typ.unwrap_written(ty);
           switch (term) {
           | Sig(Open(items)) =>
             Sig(
@@ -347,7 +347,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             |> rewrap
           | Path(Call(_)) =>
             let call = continue(ty);
-            switch (Typ.term_of(call)) {
+            switch (Typ.written_term(call)) {
             | Path(Call(f, x)) =>
               rewrap(Path(Call(f, argument(ctx, f, x))))
             | _ => call

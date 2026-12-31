@@ -35,7 +35,7 @@ type said =
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
 
-let head = (ty: Typ.t): Typ.term => Typ.term_of(Typ.head(Ctx.empty, ty));
+let head = (ty: Typ.t): Typ.term => Typ.written_term(Typ.head(Ctx.empty, ty));
 
 /* A definition that depends on a hidden sibling can be checked
    against this module's choice of representation. References to an
@@ -72,7 +72,7 @@ let published = ty =>
 let as_written = t => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
-    Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
+    Typ.written_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
       ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
@@ -692,7 +692,7 @@ let rec type_of =
         | _ => None
         };
       switch (arrow) {
-      | None => Typ.is_unknown(fn_ty) ? Some(unknown) : None
+      | None => Typ.written_unknown(fn_ty) ? Some(unknown) : None
       | Some((ty_in, out)) =>
         switch (MatchedTyp.args(Ctx.empty, ty_in, List.length(args))) {
         | Error(_) => indet

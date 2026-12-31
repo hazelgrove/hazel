@@ -13,7 +13,7 @@ open TypSignature;
 let has_projection: t => bool = {
   let anywhere =
     TypWalk.somewhere(~in_names=true, ty =>
-      switch (term_of(ty)) {
+      switch (written_term(ty)) {
       | Path(_)
       | ProdProjection(_) => true
       /* No other form is one. */
@@ -49,7 +49,7 @@ let erased_member = (ctx, signature, name, args) => {
     map_term(
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          switch (term_of(ty)) {
+          switch (written_term(ty)) {
           | Sig(Closed(items)) =>
             let items =
               Sig.realize(ClosedSig.items(items), ~by=(name, params) =>
@@ -81,13 +81,13 @@ let erase_hidden = {
   let by_scope = ObjectTable.create();
   let has_selection =
     TypWalk.somewhere(ty =>
-      switch (term_of(ty)) {
+      switch (written_term(ty)) {
       | Path(Select(_, TypeStep, _)) => true
       | _ => false
       }
     );
   (ctx, ty) =>
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Atom(_)
     | Unknown(_)
     | Var(_)
@@ -107,7 +107,7 @@ let erase_hidden = {
             !has_selection(t)
               ? t
               : ObjectTable.find_or_add(erased, t, () =>
-                  switch (term_of(t)) {
+                  switch (written_term(t)) {
                   | Path(Select(_, TypeStep, _))
                   | TypParamAp(_) =>
                     let (head, args) = head_and_args(t);
@@ -151,7 +151,7 @@ let sig_module_member_names =
   let members = Sig.members(items);
   List.filter(Sig.value_names(members), ~f=name =>
     Option.exists(Sig.find_value(members, name), ~f=ty =>
-      switch (term_of(head(ctx, ty))) {
+      switch (written_term(head(ctx, ty))) {
       | Sig(_) => true
       | Unknown(_) => allow_unknown
       | _ => false
@@ -214,7 +214,7 @@ let leave_scope =
              Option.is_none(folded(inner, definition))
            )
       );
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Path(Select(_, TypeStep, _))
     | ProdProjection(_) =>
       Option.is_some(TypWalk.find_root(~f=is_root, ty)) && !needs_owner(ty)
@@ -238,7 +238,7 @@ let leave_scope =
       ...ty,
       term,
     };
-    switch (term_of(ty)) {
+    switch (written_term(ty)) {
     | Path(Select(owner, TypeStep, name)) =>
       let owner = canonical_path(inner, owner);
       /* `(Σ@•).T(τ̄) = ?` */
@@ -301,7 +301,7 @@ let leave_scope =
         );
       let written_out = (ty, definition) =>
         fast_equal(definition, ty) ? continue(ty) : go(definition);
-      switch (term_of(ty)) {
+      switch (written_term(ty)) {
       | Var(x) =>
         switch (ended_value(x)) {
         | Some({ id, known: { at: Some(_), _ }, _ }) =>
@@ -342,7 +342,7 @@ let leave_scope =
         } else if (List.is_empty(args)) {
           let it = head(inner, ty);
           let definition = path_definition(inner, ty);
-          switch (term_of(it), term_of(definition), folded(inner, ty)) {
+          switch (written_term(it), written_term(definition), folded(inner, ty)) {
           /* It is asked of a variable, as `S(Q)..J..F` is in `rec Q -> …` for
              `type S(a) = {module J : a; …}`: it is what the
              last call asks, `Q..F`, and not `?`. */

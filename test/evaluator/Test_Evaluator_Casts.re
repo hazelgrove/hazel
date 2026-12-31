@@ -515,7 +515,7 @@ let rec same_value = (v1: value, v2: value): bool =>
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
-  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
+  switch (e.term, Typ.written_term(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
   | (
