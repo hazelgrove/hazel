@@ -791,6 +791,16 @@ and partitions_doc = (s: doc_context, child: Segment.t): doc => {
   };
 }
 
+/* As in #3959, a rule starts a line regardless of how the scrutinee
+   ends. An unfinished case has a bare opener in an existing partition. */
+and case_body_doc = (render, s, pieces) =>
+  switch (split_at_next_rule(pieces)) {
+  | ([], _) => render(s, pieces)
+  | (before, []) => Group(render(s, before))
+  | (before, rules) =>
+    cats([Group(render(s, before)), HardBreak, render(s, rules)])
+  }
+
 /* On-demand tile decomposition: when segment_to_doc encounters a tile
    with children, decompose it into shards + child segments and build
    a doc that interleaves keyword doc nodes with child docs. This lets
@@ -1138,7 +1148,7 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Case) =>
     switch (triples) {
     | [(_, body_child, _)] =>
-      let inner = child_doc(s, body_child);
+      let inner = case_body_doc(child_doc, s, body_child);
       let tile_doc =
         Group(
           cats([shard(0), Space, inner, Break, shard(last_shard_idx)]),
@@ -1519,10 +1529,13 @@ and seg_loop =
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
       seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
-      seg_finish(
-        acc_rev,
-        cats([p_doc, following(p, segment_to_doc(s, rest_after))]),
-      )
+      let tail =
+        switch (p) {
+        | Tile({ form: Compound(Case), shards: [0], _ }) =>
+          case_body_doc(segment_to_doc, s, rest_after)
+        | _ => segment_to_doc(s, rest_after)
+        };
+      seg_finish(acc_rev, Cat(p_doc, following(p, tail)));
     };
   }
 

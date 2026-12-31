@@ -479,6 +479,43 @@ let delimiter_tests = [
 /* === Case expressions === */
 
 let case_tests = [
+  test_format_seg(
+    ~name="Quoted case",
+    ~input="of_alfa_exp case a + b | x => x end end",
+    ~expected="of_alfa_exp case a + b\n| x => x\nend\nend",
+    (),
+  ),
+  test_format(
+    ~name="Short infix scrutinee",
+    ~input="case 85 + 5 | total => (total, total) end",
+    ~expected="case 85 + 5\n| total => (total, total)\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Scrutinee wider than the line after case",
+    ~width=16,
+    ~input="case alpha + beta | x => x end",
+    ~expected="case alpha\n  + beta\n| x => x\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Nested case",
+    ~input="case a + b | x => case x + c | y => y end end",
+    ~expected="case a + b\n| x =>\n  case x + c\n  | y => y\n  end\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Comment on the scrutinee",
+    ~input="case x + y # sum # | n => n end",
+    ~expected="case x + y # sum #\n| n => n\nend",
+    (),
+  ),
+  test_format_seg(
+    ~name="Unfinished case",
+    ~input="case a+b | x => x",
+    ~expected="case a + b\n| x => x",
+    (),
+  ),
   test_format(
     ~name="Case always breaks rules",
     ~input={|case x | 0 => "zero" | 1 => "one" end|},
