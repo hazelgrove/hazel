@@ -2,7 +2,7 @@ open Haz3lcore;
 let settings: Language.CoreSettings.t;
 let open_forms: list((string, string));
 let let_chain: int => string;
-let items: (string, string, int) => string;
+let items: (~sep: string=?, string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 let zipper_of: string => Zipper.t;
 let fresh_copy:

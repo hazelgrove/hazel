@@ -131,22 +131,23 @@ let tests = (
 
 let clicks = {
   open QCheck.Gen;
-  let lists =
-    map(
-      n => EditorWork.items("let xs = [", "] in\nxs", n),
-      int_range(1, 16),
-    );
+  let lists = {
+    let* sep = oneof_list([", ", ",\n", ", , ", ", ?, "]);
+    let+ n = int_range(1, 16);
+    EditorWork.items(~sep, "let xs = [", "] in\nxs", n);
+  };
   let* text = Test_EditSequence.source(~slide=lists, ());
+  let* select = bool;
   let* first = Test_EditSequence.point(text);
   let+ second = Test_EditSequence.point(text);
-  (text, first, second);
+  (text, select, first, second);
 };
 
 /* Each click leaves exactly the zipper reached by walking character by character. */
-let clicks_agree = ((text, first, second)) => {
+let clicks_agree = ((text, select, first, second)) => {
   let z = Parser.to_zipper(~root=Exp, text) |> Option.value_exn;
-  let measured =
-    Measured.of_segment(Zipper.zip(z), Id.Map.empty, Id.Map.empty);
+  let measured = CachedSyntax.init(z).measured;
+  let z = select ? Select.local(Left, z) |> Option.value(~default=z) : z;
   let agrees = (z, goal) => {
     let walked =
       Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)
@@ -161,10 +162,11 @@ let clicks_agree = ((text, first, second)) => {
   true;
 };
 
-let show_clicks = ((text, first, second)) =>
+let show_clicks = ((text, select, first, second)) =>
   sprintf(
-    "%S at %s then %s",
+    "%S%s at %s then %s",
     text,
+    select ? " after selecting left" : "",
     Util.Point.show(first),
     Util.Point.show(second),
   );
