@@ -959,47 +959,52 @@ let map_refs_out =
         map_term(
           ~f_typ=
             (continue, ty) =>
-              TypWalk.visit(
-                visits,
-                ty,
-                () => {
-                  let ty = map_names(~paths=true, ~f=go, ty);
-                  let (term, rewrap) = unwrap(ty);
-                  switch (term) {
-                  | TypeMember(member) =>
-                    member.up >= up ? f(~out=member.up - up, member, ty) : ty
-                  | Sig(Closed(items)) =>
-                    let inside = at_depth(~up=up + 1);
-                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                    |> rewrap;
-                  /* A sibling's name closes a tuple entry even when its
-                     definition is a hole. As in substitution, keep it
-                     closed when replacing the reference by the definition. */
-                  | Prod(entries) =>
-                    Prod(map_entries(go, entries)) |> rewrap
-                  | Sig(Open(_))
-                  | Unknown(_)
-                  | Atom(_)
-                  | DrvQuoteTy(_)
-                  | Deferral
-                  | Label(_)
-                  | Var(_)
-                  | Parens(_)
-                  | Projector(_)
-                  | List(_)
-                  | Arrow(_)
-                  | Sum(_)
-                  | Rec(_)
-                  | Poly(_)
-                  | TypAbs(_)
-                  | TypParamAp(_)
-                  | TypTuple(_)
-                  | ProdExtension(_) => continue(ty)
-                  | Path(_)
-                  | ProdProjection(_) => after(up, continue(ty))
-                  };
-                },
-              ),
+              TypWalk.visit(visits, ty, ()
+                /* One object stays one where no reference leads out. */
+                =>
+                  if (TypWalk.member_depth(ty) <= up) {
+                    ty;
+                  } else {
+                    let ty = map_names(~paths=true, ~f=go, ty);
+                    let (term, rewrap) = unwrap(ty);
+                    switch (term) {
+                    | TypeMember(member) =>
+                      member.up >= up
+                        ? f(~out=member.up - up, member, ty) : ty
+                    | Sig(Closed(items)) =>
+                      let inside = at_depth(~up=up + 1);
+                      Sig(
+                        Closed(ClosedSig.map(Sig.map_typ(inside), items)),
+                      )
+                      |> rewrap;
+                    /* A sibling's name closes a tuple entry even when its
+                       definition is a hole. As in substitution, keep it
+                       closed when replacing the reference by the definition. */
+                    | Prod(entries) =>
+                      Prod(map_entries(go, entries)) |> rewrap
+                    | Sig(Open(_))
+                    | Unknown(_)
+                    | Atom(_)
+                    | DrvQuoteTy(_)
+                    | Deferral
+                    | Label(_)
+                    | Var(_)
+                    | Parens(_)
+                    | Projector(_)
+                    | List(_)
+                    | Arrow(_)
+                    | Sum(_)
+                    | Rec(_)
+                    | Poly(_)
+                    | TypAbs(_)
+                    | TypParamAp(_)
+                    | TypTuple(_)
+                    | ProdExtension(_) => continue(ty)
+                    | Path(_)
+                    | ProdProjection(_) => after(up, continue(ty))
+                    };
+                  }
+                ),
           ty,
         );
       };
@@ -1312,67 +1317,69 @@ let rec bind_members =
       map_term(
         ~f_typ=
           (continue, ty) =>
-            TypWalk.visit(
-              visits,
-              ty,
-              () => {
-                let ty = map_names(~paths=true, ~f=go, ty);
-                let (term, rewrap) = unwrap(ty);
-                switch (term) {
-                | Var(x) =>
-                  switch (Ctx.TyVarMap.find(siblings, x)) {
-                  | Some(root) =>
-                    TypeMember({
-                      up,
-                      root,
-                    })
-                    |> rewrap
-                  | None => ty
-                  }
-                | Sig(Closed(items)) =>
-                  let inside = at_depth(~up=up + 1);
-                  Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                  |> rewrap;
-                /* Inside the definition of a recursive member, its
-                   own name refers to the rec binder at that same site. */
-                | Rec(tp, body) =>
-                  switch (TPat.tyvar_of_utpat(tp)) {
-                  | Some(x) when Ctx.TyVarMap.mem(siblings, x) =>
-                    let close =
-                      bind_members(
-                        ~up,
-                        ~siblings=Ctx.TyVarMap.remove(siblings, x),
-                        (),
-                      );
-                    Rec(tp, close(body)) |> rewrap;
-                  | _ => continue(ty)
-                  }
-                /* A constructor is no type variable, though map_term walks it as
-                   one. */
-                | Sum(sm) =>
-                  Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-                | Path(_)
-                | ProdProjection(_)
-                | Sig(Open(_))
-                | TypeMember(_)
-                | Unknown(_)
-                | Atom(_)
-                | DrvQuoteTy(_)
-                | Deferral
-                | Label(_)
-                | Parens(_)
-                | List(_)
-                | Projector(_)
-                | Arrow(_)
-                | Prod(_)
-                | Poly(_)
-                | TypAbs(_)
-                | TypParamAp(_)
-                | TypTuple(_)
-                | ProdExtension(_) => continue(ty)
-                };
-              },
-            ),
+            TypWalk.visit(visits, ty, ()
+              /* One object stays one where no member is mentioned. */
+              =>
+                if (!mentions_one(ty)) {
+                  ty;
+                } else {
+                  let ty = map_names(~paths=true, ~f=go, ty);
+                  let (term, rewrap) = unwrap(ty);
+                  switch (term) {
+                  | Var(x) =>
+                    switch (Ctx.TyVarMap.find(siblings, x)) {
+                    | Some(root) =>
+                      TypeMember({
+                        up,
+                        root,
+                      })
+                      |> rewrap
+                    | None => ty
+                    }
+                  | Sig(Closed(items)) =>
+                    let inside = at_depth(~up=up + 1);
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    |> rewrap;
+                  /* Inside the definition of a recursive member, its
+                     own name refers to the rec binder at that same site. */
+                  | Rec(tp, body) =>
+                    switch (TPat.tyvar_of_utpat(tp)) {
+                    | Some(x) when Ctx.TyVarMap.mem(siblings, x) =>
+                      let close =
+                        bind_members(
+                          ~up,
+                          ~siblings=Ctx.TyVarMap.remove(siblings, x),
+                          (),
+                        );
+                      Rec(tp, close(body)) |> rewrap;
+                    | _ => continue(ty)
+                    }
+                  /* A constructor is no type variable, though map_term walks it as
+                     one. */
+                  | Sum(sm) =>
+                    Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
+                  | Path(_)
+                  | ProdProjection(_)
+                  | Sig(Open(_))
+                  | TypeMember(_)
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Deferral
+                  | Label(_)
+                  | Parens(_)
+                  | List(_)
+                  | Projector(_)
+                  | Arrow(_)
+                  | Prod(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdExtension(_) => continue(ty)
+                  };
+                }
+              ),
         ty,
       );
     go;
