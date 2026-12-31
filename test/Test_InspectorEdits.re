@@ -61,12 +61,22 @@ let explains_subject = (cursor: Web.Cursor.cursor(_)) => {
     |> H.inner_text;
   let section =
     H.inner_text(H.select_first_exn(view, ~selector=".syntactic-form"));
+  let has_body =
+    !String.equal(section, title ++ " No docs available")
+    && !String.equal(section, title);
   switch (cursor.info) {
-  | None => names_syntax(cursor.indicated_piece, title)
+  | None =>
+    names_syntax(cursor.indicated_piece, title)
+    && (
+      switch (cursor.indicated_piece) {
+      | None
+      | Some(Secondary(_)) => true
+      | Some(Grout(_) | Projector(_) | Tile(_)) => has_body
+      }
+    )
   | Some(info) =>
     String.equal(title, Info.cls_label(Info.pre_labeled_info(info)))
-    && !String.equal(section, title ++ " No docs available")
-    && !String.equal(section, title)
+    && has_body
   };
 };
 
