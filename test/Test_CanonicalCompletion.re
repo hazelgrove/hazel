@@ -1868,6 +1868,67 @@ let definition_openers =
         );
       },
     ),
+    test_case(
+      "preceding expression ops and adjacent empty definitions stay empty",
+      `Quick,
+      () => {
+        let complete = acts =>
+          Test_Editing.perform(Zipper.init(), acts)
+          |> Zipper.unselect_and_zip(~erase_buffer=true)
+          |> CanonicalCompletion.for_editor;
+        let visible = seg => print_seg(EditingPrelude.holes_first(seg));
+        /* `1 + let = in` -> `1 + = in`: `+` cannot belong to a pattern. */
+        let deleted =
+          complete([
+            Action.Paste("1 + let = in"),
+            Select(
+              PointToPoint((
+                Util.Point.mk(~row=0, ~col=4),
+                Util.Point.mk(~row=0, ~col=7),
+              )),
+            ),
+            Destruct(Local(Left, ByChar)),
+          ]);
+        let fresh =
+          complete(Test_Editing.string_to_ltr_actions("1 +  = in"));
+        check(
+          int,
+          "1 + = in has no insertions",
+          0,
+          List.length(deleted.insertions),
+        );
+        check(
+          string_testable,
+          "1 + = in matches fresh",
+          visible(fresh.completed_seg),
+          visible(deleted.completed_seg),
+        );
+        /* Pattern-valid operators before `=` still recover `let`. */
+        List.iter(
+          [" x : ? = in", " x : Int -> ? = in", " : rec t -> ? = in"], ~f=rest =>
+          check(
+            string_testable,
+            "let" ++ rest,
+            "let",
+            probe_ins(delete_keyword("let", rest)),
+          )
+        );
+        /* Two adjacent empty deleted definitions (`= in = in`): freeing the
+           second `in` to `Tok("in")` must not make the first look occupied. */
+        let one_empty =
+          Test_Editing.perform(Zipper.init(), delete_keyword("let", " = in"))
+          |> Zipper.unselect_and_zip(~erase_buffer=true);
+        let (second_empty, _) = Segment.IDs.replace(one_empty);
+        let two_empty =
+          CanonicalCompletion.for_editor(one_empty @ second_empty);
+        check(
+          int,
+          "two adjacent empty definitions offer no insertions",
+          0,
+          List.length(two_empty.insertions),
+        );
+      },
+    ),
   ];
 
 let ordering_tests = [
