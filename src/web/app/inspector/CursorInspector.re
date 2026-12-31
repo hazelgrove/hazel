@@ -90,13 +90,13 @@ let parts_view =
 };
 
 /* Keep the punctuation in the same span as the message. */
-let not_found = (~view_type, ~ctx, cls, name, token) => [
+let not_found = (~view_type, ~ctx, ~ana=?, cls, name, token) => [
   token,
   ...parts_view(
        ~view_type,
        [
          Text("not found"),
-         ...Haz3lcore.ErrorPrint.correction(~ctx, cls, name),
+         ...Haz3lcore.ErrorPrint.correction(~ctx, ~ana?, cls, name),
        ],
      ),
 ];
@@ -353,7 +353,7 @@ let core_mark_err_view =
       }
     | BadLabel(label) => [text("Malformed label: "), view_any(label)]
     | FreeConstructor(name) =>
-      not_found(~view_type, ~ctx, cls, name, code(name))
+      not_found(~view_type, ~ctx, ~ana, cls, name, code(name))
     | CtrPatMissingArg(name) => [
         code(name),
         text("needs an argument in a pattern"),
@@ -975,7 +975,7 @@ let exp_mark_err_view =
       code("abs_int"),
     ])
   | Free(name) =>
-    div_err(not_found(~view_type, ~ctx, cls, name, code(name)))
+    div_err(not_found(~view_type, ~ctx, ~ana, cls, name, code(name)))
   | InexhaustiveMatch(inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =

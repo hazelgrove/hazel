@@ -499,6 +499,18 @@ let tests = [
         },
       ),
       test_case(
+        "only candidates that fit the expected type compete",
+        `Quick,
+        () => {
+          says("let foo = true in fo + 1", "Variable fo is not bound");
+          check_has(
+            "let foo = true in let fog = 1 in fo + 1",
+            "Did you mean fog?",
+          );
+          check_has("type A = + Trus in true && True", "Did you mean true?");
+        },
+      ),
+      test_case(
         "the reported term keeps its type annotation",
         `Quick,
         () => {

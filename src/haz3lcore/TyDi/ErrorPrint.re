@@ -267,7 +267,7 @@ let dot_requires_module_or_tuple_parts: list(part) = [
 
 /* Prefer a change of case to a single edit. Never break a tie by
    context order, or run a quadratic comparison on unbounded input. */
-let closest = (name, candidates) => {
+let closest = (~accept, name, candidates) => {
   let lower = String.lowercase(name);
   let length = Token.length(name);
   let letters = lazy(Token.to_list(name));
@@ -290,6 +290,7 @@ let closest = (name, candidates) => {
     List.fold(
       candidates, ~init=(2, None), ~f=((distance, _) as best, candidate) =>
       switch (score(candidate)) {
+      | Some(d) when d <= distance && !accept(candidate) => best
       | Some(d) when d < distance => (d, Some(candidate))
       | Some(d) when d == distance => (d, None)
       | _ => best
@@ -314,7 +315,15 @@ let spellings = (cls: Cls.t, ctx) =>
     }
   );
 
-let correction = (~ctx, cls: Cls.t, name): list(part) => {
+let correction = (~ctx, ~ana=?, cls: Cls.t, name): list(part) => {
+  let accept = candidate =>
+    switch (ana, cls) {
+    | (Some(ty), Exp(_)) =>
+      TyDiCtx.accepts_name(~pattern=false, ctx, candidate, ty)
+    | (Some(ty), Pat(_)) =>
+      TyDiCtx.accepts_name(~pattern=true, ctx, candidate, ty)
+    | _ => true
+    };
   let literals =
     switch (cls) {
     | Typ(_) => Token.base_typs
@@ -322,7 +331,7 @@ let correction = (~ctx, cls: Cls.t, name): list(part) => {
     | Pat(_) => Token.bools
     | _ => []
     };
-  switch (closest(name, literals @ spellings(cls, ctx))) {
+  switch (closest(~accept, name, literals @ spellings(cls, ctx))) {
   | Some(found) => [Text(". Did you mean "), Code(found), Text("?")]
   | None => []
   };
@@ -612,7 +621,7 @@ let core_mark_string =
   | CompareFun(c) => string_of_parts(ctx, compare_fun_parts(c))
   | FreeConstructor(name) =>
     "Constructor is not defined"
-    ++ string_of_parts(ctx, correction(~ctx, cls, name))
+    ++ string_of_parts(ctx, correction(~ctx, ~ana, cls, name))
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size, is_undecided }) =>
@@ -717,7 +726,7 @@ let exp_mark_to_string =
     "Variable "
     ++ name
     ++ " is not bound"
-    ++ string_of_parts(ctx, correction(~ctx, cls, name))
+    ++ string_of_parts(ctx, correction(~ctx, ~ana, cls, name))
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp | InApNth(_)) => "(internal)"
   | IsDeferral(OutsideAp) => "Unused deferral"
