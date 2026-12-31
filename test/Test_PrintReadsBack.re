@@ -357,6 +357,8 @@ let marked = infos =>
   List.exists(Statics.Map.error_ids(infos), ~f=id =>
     switch (Statics.Map.lookup(id, infos)) {
     | Some(InfoDrv(_)) => true
+    /* Only a derivation entry at this error id witnesses the law.
+       An absent entry or an error in a surrounding sort cannot. */
     | _ => false
     }
   );
