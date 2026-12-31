@@ -27,6 +27,7 @@ type answer =
    one of the second then, if their own types are joined. */
 let types:
   (
+    ~on_misfit: TupleEntry.on_misfit=?,
     ~casts: bool=?,
     ~of_branches: TyVar.t => bool=?,
     judgment,
