@@ -494,6 +494,9 @@ let typed_regressions = (
     typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
+    typed_case("two leading pluses in an unfinished sum", ":(+ +"),
+    typed_case("a sum with a leading plus as a bad entry", ":(+ +A+B)"),
+    typed_case("comments between leading pluses", ":(+ #c# + +A)"),
     typed_case("stranded prefix minus on typ side", ": -"),
     typed_case("keyword prefix in op position", "?]l"),
     typed_case("singleton labeled list element", "=]"),
@@ -1156,6 +1159,7 @@ module Written = {
    those that are open or that end something unfinished, nor those that apply a
    hole (IdTag.hole_parens), nor those of a label, which is a name without them,
    nor those around code of another sort, which are what is read at that sort,
+   nor those that keep a sum entry from declaring a constructor,
    nor those around a tuple with a `_`, which without them makes a call a partial
    one (`f((_, 1))`), nor those around nothing, `(  )`, whose text without them
    is a space. Patterns keep theirs: without them some have no spelling
@@ -1176,6 +1180,23 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   let kept = ref(Id.Set.empty);
   let keep = id => kept := Id.Set.add(kept^, id);
   let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  /* In + (A), + (A(t)) and + (A)(t), parentheses on the entry
+     or its head keep it from declaring a constructor. Only the
+     remaining parentheses group the types inside that entry. */
+  let keep_entry = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | Variant(_) => ()
+    | BadEntry(t) =>
+      let head =
+        switch (Typ.strip_wrappers(t).term) {
+        | TypParamAp(head, _) => head
+        | _ => t
+        };
+      if (Option.is_some(Typ.var_of(Typ.strip_wrappers(head)))) {
+        keep(Typ.rep_id(t));
+        keep(Typ.rep_id(head));
+      };
+    };
   Exp.map_term(
     /* what stands where a label should be shares its ids */
     ~f_label=
@@ -1196,7 +1217,11 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
         | e => e
         },
     ~f_typ=
-      (continue, t) =>
+      (continue, t) => {
+        switch (t.term) {
+        | Sum(entries) => List.iter(entries, ~f=keep_entry)
+        | _ => ()
+        };
         switch (continue(t)) {
         /* In `typfun : (A) -> 1`, the parentheses make A a type
            pattern inside the type's hole. Bare, it would be a type. */
@@ -1210,7 +1235,8 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
           } as t => t
         | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
         | t => t
-        },
+        };
+      },
     e,
   );
 };
@@ -1833,6 +1859,18 @@ let kept_promises =
       "{ module M = (a => ?) }",
       "1 : { let x; -> ? }",
       "{ ?; ? }",
+      /* A parenthesized name is a bad sum entry. */
+      ":(+(a))",
+      "type t = (A(Int)) + B in 1",
+      "{ type t = + (A)(Int) }",
+      /* The last = belongs to a piece read outside the type. */
+      "{ type == && = () }",
+      "{ type t = a = && = () }",
+      "x:{ type t = = :: = () }",
+      "{ type == = && = () }",
+      /* The field now has parentheses of its own on the first print. */
+      ":[a=debug in]",
+      ":[a=,b=theorem = in]",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       "{ type u = a |> rec u -> a; let x = 1 }",
