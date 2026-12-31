@@ -5411,15 +5411,13 @@ let tests = [
       paste_examples,
       joined_names,
       Alcotest.test_case(
-        "the pasted let and the loose equals have distinct IDs",
-        `Quick,
-        () =>
-          ignore(
-            paste_preserves_tiles(
-              ~observe=() => (),
-              ("?=", Over(Pasted, 0, 0, "let[")),
-            ),
+        "the pasted let and the loose equals have distinct IDs", `Quick, () =>
+        ignore(
+          paste_preserves_tiles(
+            ~observe=() => (),
+            ("?=", Over(Pasted, 0, 0, "let[")),
           ),
+        )
       ),
       Alcotest.test_case(
         "a stray let stays a keyword in a signature", `Quick, () =>
@@ -5878,9 +5876,12 @@ let tests = [
           },
         )
       ),
+      /* Try a second bar in quick. All 52 symbol and rule placements
+         run together in the slow group. */
+      no_fault_case(~speed=`Quick, "case 1 | x => x + 1 end", Type(7, "|")),
       Alcotest.test_case(
         "typing a symbol before a rule keeps its bar, arrow and id",
-        `Quick,
+        `Slow,
         () => {
           let check = text =>
             String.iteri(text, ~f=(i, c) =>
