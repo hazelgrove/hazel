@@ -929,9 +929,8 @@ let has_label_hole: Typ.t => bool =
     }
   );
 
-/* Whether a constructor in a value has a type with a label still to be filled
-   in, on which it can depend what the value may be compared with. A function
-   cannot be compared, whatever its body is or its result would be. */
+/* Equality checks constructor types and retained module definitions.
+   A label in either may still change which values can be compared. */
 let rec contains_open_label = (d: DHExp.t): bool => {
   let own =
     switch (DHExp.term_of(d)) {
@@ -939,6 +938,10 @@ let rec contains_open_label = (d: DHExp.t): bool => {
     | Constructor(_, Some(Some(ty)))
     | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, _) =>
       has_label_hole(ty)
+    | Module(items) =>
+      Map.exists(Mod.type_bindings(items), ~f=((_, ty)) =>
+        has_label_hole(ty)
+      )
     /* No other data has a type that counts for [==]. */
     | _ => false
     };

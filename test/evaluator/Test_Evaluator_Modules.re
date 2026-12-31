@@ -1797,6 +1797,19 @@ let test_type_member_equality =
     "Module equality needs matching type members, also through ?",
     `Quick,
     () => {
+      /* The two completions of this label give different answers. */
+      check_incomparable(
+        ~blocked=true,
+        {|({type T=(?=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
+      check_results(
+        ~expected="true",
+        {|({type T=(a=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
+      check_incomparable(
+        ~blocked=false,
+        {|({type T=(b=Int)}:?) == ({type T=(a=Int)}:?)|},
+      );
       /* A failed cast blocks the comparison itself. */
       List.iter(
         [

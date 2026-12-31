@@ -2915,6 +2915,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of("type T = + B(?) in B(1) == B(true)"),
     holds_of("type T = + A + B((?=Int)) in (fun x -> A) == (fun x -> A)"),
     /* The label can still turn out to be a. */
+    holds_of(~speed=`Quick, "({type T=(?=Int)}:?) == ({type T=(a=Int)}:?)"),
     holds_of(
       ~speed=`Quick,
       "let x : + A + B((?=Int)) = A in let y : + A + B((a=Int)) = A in { let v = (x : ?) } == { let v = (y : ?) }",
