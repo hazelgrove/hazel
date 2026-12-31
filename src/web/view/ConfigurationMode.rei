@@ -79,8 +79,6 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
-  let reconcile_colors:
-    (Model.config_type, Model.t, CellEditor.Model.t) => unit;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

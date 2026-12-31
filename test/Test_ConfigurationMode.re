@@ -584,6 +584,55 @@ let background_worker = (~navigate=false, ~undo=false, model, ct, segment) => {
   m^;
 };
 
+/* Restoring a snapshot does not deliver a fresh result for its hidden theme. */
+let restore_hidden_colors = () => {
+  Test_HazelDB.fake_storage();
+  let paint = dark => {
+    let result =
+      Test_ColorConfiguration.uniform_value(
+        ~dark,
+        Web.ColorConfiguration.CS.palette,
+      );
+    update(
+      CellAction(
+        ResultAction(
+          UpdateResult(
+            ResultOk({
+              result,
+              state: Language.EvaluatorState.empty,
+            }),
+          ),
+        ),
+      ),
+      config_model(),
+    );
+  };
+  let cache = () =>
+    Util.JsUtil.get_local_storage("HAZEL_THEME") |> Option.value_exn;
+  let restored = update(SwitchConfig(1), paint(false));
+  let original = cache();
+  ignore(paint(true));
+  check(
+    bool,
+    "different theme painted",
+    false,
+    String.equal(original, cache()),
+  );
+  ignore(
+    CM.Update.calculate(
+      ~settings={
+        ...Language.CoreSettings.on,
+        dynamics: false,
+      },
+      ~autoprobe_mode=Off,
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      restored,
+    ),
+  );
+  check(string, "restored theme applied from Shortcuts", original, cache());
+};
+
 let hidden_colors = () => {
   Test_HazelDB.fake_storage();
   Util.JsUtil.set_local_storage("HAZEL_THEME", "");
@@ -786,6 +835,7 @@ let tests = [
     "ConfigurationMode.agent",
     [
       test_case("reply after mode change", `Quick, reply_after_mode_change),
+      test_case("restore hidden Colors", `Quick, restore_hidden_colors),
       test_case("hidden Colors repaints", `Slow, hidden_colors),
       test_case("title after undo", `Quick, undo_title),
       test_case(

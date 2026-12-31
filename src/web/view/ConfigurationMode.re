@@ -639,21 +639,14 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     };
   };
-  let reconcile_colors =
-      (config_type: Model.config_type, model: Model.t, ed: CellEditor.Model.t)
-      : unit =>
-    switch (
-      config_type,
-      EvalResult.Model.get_value(ed.result),
-      applied_theme^,
-    ) {
-    | (ColorScheme, Some(value), Some(painted))
-        when phys_equal(value, painted) =>
-      ()
-    | (ColorScheme, Some(value), _) => apply_color_theme(model, value)
-    | (ColorScheme, None, _)
-    | (Shortcuts, _, _) => ()
+  let reconcile_colors = (model: Model.t) => {
+    let colors = Model.get_slide(ColorScheme, model);
+    switch (EvalResult.Model.get_value(colors.editor.result), applied_theme^) {
+    | (Some(value), Some(painted)) when phys_equal(value, painted) => ()
+    | (Some(value), _) => apply_color_theme(model, value)
+    | (None, _) => ()
     };
+  };
 
   let calculate =
       (
@@ -687,7 +680,7 @@ module Update = {
        printed result go back while the document keeps the colors of a future
        that was undone. Reconciling here, against whatever model is current,
        covers undo and every other path that swaps a model in wholesale. */
-    reconcile_colors(config_type, model, new_ed);
+    reconcile_colors(model);
     model;
   };
 };
