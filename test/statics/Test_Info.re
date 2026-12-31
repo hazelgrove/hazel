@@ -370,6 +370,28 @@ let structure_tests = [
 
 let error_tests = [
   test_case(
+    "A number in a malformed pattern of a derivation is a part of it",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "of_alfa_exp fun x - 1 -> x end",
+        "of_alfa_exp fun 1 - x -> x end",
+        "of_alfa_exp fun x - y - 1 -> x end",
+        "of_alfa_typ rec a - 1 -> Num end",
+      ],
+      ~f=code => {
+        let is_number = (info: Info.t) =>
+          switch (info) {
+          | InfoDrv({ term: Exp({ term: NumLit(_), _ }), _ }) => true
+          /* Intentional: only the number is of interest. */
+          | _ => false
+          };
+        check(int, code, 1, List.count(infos(code), ~f=is_number));
+      },
+    )
+  ),
+  test_case(
     "A free variable is an error with a Free mark",
     `Quick,
     () => {
@@ -426,6 +448,89 @@ let error_tests = [
       check(bool, "is_warning", true, Info.is_warning(x));
       let body = exp_where(is, is_int_atom(2));
       check(bool, "body has no warning", false, Info.is_warning(body));
+    },
+  ),
+  test_case(
+    "A quoted name in a malformed type still uses its binding",
+    `Quick,
+    () => {
+      let term =
+        infos("let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end");
+      let binder = pat_where(term, is_pat_var("$a"));
+      check(bool, "unused $a", false, Info.is_warning(binder));
+    },
+  ),
+  test_case(
+    "A part of a malformed derivation term has the sort of its place",
+    `Quick,
+    () => {
+      let errors = code =>
+        infos(code)
+        |> List.filter_map(
+             ~f=
+               fun
+               | Info.InfoDrv(info) => DrvInfo.error_of(info)
+               /* Intentional: only the derivation terms are of interest. */
+               | _ => None,
+           )
+        |> List.map(
+             ~f=
+               fun
+               | DrvInfo.MultiHole => "malformed"
+               | VarNoJoin(sort, _) => "no " ++ DrvSort.show(sort)
+               | (BadToken(_) | FreeVar | NoJoin(_)) as error =>
+                 DrvInfo.show_error(error),
+           )
+        |> List.sort(~compare=String.compare);
+      List.iter(
+        [
+          ("let $p = of_prop Truth end in of_prop $p $p end", ["malformed"]),
+          ("of_prop case Truth end end", ["malformed"]),
+          (
+            "let $c = of_ctx [] end in of_ctx case $c end end",
+            ["malformed"],
+          ),
+          (
+            "let $j = of_jdmt [] |- Truth end in of_jdmt case $j end end",
+            ["malformed"],
+          ),
+          (
+            "let $p = of_prop Truth end in of_jdmt [] |- case $p end end",
+            ["malformed"],
+          ),
+          (
+            "let $t = of_alfa_typ Num end in of_alfa_typ $t $t end",
+            ["malformed"],
+          ),
+          (
+            "let $e = of_alfa_exp 1 end in of_prop $e $e end",
+            ["malformed", "no Prop", "no Prop"],
+          ),
+          /* No expression has the sort of a pattern: there it is one of ALFA. */
+          ("of_alfa_exp fun x - 1 -> x end", ["malformed"]),
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp fun $e + $e -> x end",
+            ["malformed"],
+          ),
+          /* What follows a `->` is still in the pattern of the rule, where the
+             second `$e` is read as a pattern. */
+          (
+            "let $e = of_alfa_exp 1 end in of_alfa_exp case $e | L(x) -> $e end end",
+            ["malformed", "malformed", "malformed", "no Pat"],
+          ),
+          /* So are type patterns in a binder, but not beside an operator that
+             only expressions have. */
+          (
+            "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
+            ["malformed"],
+          ),
+          ("of_alfa_typ rec a + b -> Num end", ["malformed"]),
+          ("of_alfa_exp fun (x + y) -> x end", ["malformed"]),
+          ("of_alfa_exp fun case 1 end -> 2 end", ["malformed"]),
+        ],
+        ~f=((code, expected)) =>
+        check(list(string), code, expected, errors(code))
+      );
     },
   ),
 ];

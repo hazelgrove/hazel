@@ -39,10 +39,10 @@ let show_cls: cls => string =
   | Invalid => "Invalid module"
   | MultiHole => "Broken module"
   | EmptyHole => "Module hole"
-  | ModLet => "Let declaration"
-  | ModType => "Type declaration"
+  | ModLet => "Let definition"
+  | ModType => "Type definition"
   | ModExp => "Module expression"
-  | ModuleMod => "Module declaration";
+  | ModuleMod => "Module definition";
 
 let temp: term => t = term => {
   term,

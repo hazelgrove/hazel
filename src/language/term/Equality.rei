@@ -35,10 +35,17 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  ignore_list_types: bool,
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
+  /* Compare a type application with deferred slots (`T(String, _)`) as
+     the type function it is (`abs d -> T(String, d)`). Only meaningful
+     with [type_alpha]. */
+  expand_deferred_type_args: bool,
   closures_by_id: bool,
   ignore_filters: bool,
+  compare_annotations: bool,
   ignore_unknown_provenance: bool,
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool),
   ignore_fixpoints: bool,
@@ -52,13 +59,13 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+let annotation_trace: Any.t => IdTagged.annotation_trace;
 let with_annotations: equality => equality;
-/* As with_annotations(equality(settings)).exp, but keeping what it finds:
-   comparing two expressions, and then parts of them with one another, compares
-   each part once. It holds on to all it has compared, so make one for each
-   batch of comparisons that overlap. Raises on settings under which an answer
-   depends on where the expressions occur, such as alpha-equivalence. */
-let exp_with_annotations_remembering: (settings, Exp.t, Exp.t) => bool;
 let syntactic_with_annotations: equality;
+/* The same, but each two expressions or types are compared only once, also as
+   parts of others. Make one for each batch of comparisons that overlap: it
+   holds on to its answers. */
+let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;
+/* Whether the type is a sum written with a plus before its first entry. */
+let has_leading_plus: Typ.t => bool;

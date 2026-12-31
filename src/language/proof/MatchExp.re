@@ -130,7 +130,8 @@ let rec match_exp =
   | (Undefined, _) => None
   | (Atom(a1), Atom(a2)) when Atom.equal(a1, a2) => Some(ctx)
   | (Atom(_), _) => None
-  | (ListLit(xs), ListLit(ys)) when List.length(xs) == List.length(ys) =>
+  | (ListLit((xs, _)), ListLit((ys, _)))
+      when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
       (ctx, (x, y)) => match_exp(alphas, ctx, x, y),
       List.zip_exn(xs, ys),
@@ -161,17 +162,17 @@ let rec match_exp =
     match_exp(alphas, ctx, ys1, ys2);
   | (TupleExtension(_, _), _) => None
   | (Let(p1, d1, e1), Let(p2, d2, e2)) =>
+    let (p1, d1) = SugaredLet.desugar(p1, d1);
+    let (p2, d2) = SugaredLet.desugar(p2, d2);
     let* alphas' = match_pat(p1, p2);
     let* ctx = match_exp(alphas, ctx, d1, d2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
   | (Let(_, _, _), _) => None
-  | (Theorem(p1, e3, e1), Theorem(p2, e4, e2)) =>
-    let* alphas' = match_pat(p1, p2);
+  | (Theorem(h1, e3, e1), Theorem(h2, e4, e2))
+      when Option.equal(String.equal, Hyp.name(h1), Hyp.name(h2)) =>
     let* ctx = match_exp(alphas, ctx, e3, e4);
-    match_exp(alphas' @ alphas, ctx, e1, e2);
+    match_exp(alphas, ctx, e1, e2);
   | (Theorem(_), _) => None
-  | (ProofObject(e1), ProofObject(e2)) => match_exp(alphas, ctx, e1, e2)
-  | (ProofObject(_), _) => None
   | (FixF(p1, e1, _), FixF(p2, e2, _)) =>
     let* alphas' = match_pat(p1, p2);
     match_exp(alphas' @ alphas, ctx, e1, e2);
@@ -220,14 +221,14 @@ let rec match_exp =
   // Note: This code should never be called with closures
   | (Closure(_, e1), Closure(_, e2)) => match_exp(alphas, ctx, e1, e2)
   | (Closure(_, _), _) => None
-  | (Cons(e1, e2), Cons(e3, e4)) =>
+  | (Cons(e1, e2, _), Cons(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (Cons(_, _), _) => None
-  | (ListConcat(e1, e2), ListConcat(e3, e4)) =>
+  | (Cons(_), _) => None
+  | (ListConcat(e1, e2, _), ListConcat(e3, e4, _)) =>
     let* ctx = match_exp(alphas, ctx, e1, e3);
     match_exp(alphas, ctx, e2, e4);
-  | (ListConcat(_, _), _) => None
+  | (ListConcat(_), _) => None
   | (UnOp(op1, e1), UnOp(op2, e2)) when op1 == op2 =>
     match_exp(alphas, ctx, e1, e2)
   | (UnOp(_, _), _) => None
@@ -311,7 +312,7 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
     let* alphas1 = match_pat(x1, y1);
     let* alphas2 = match_pat(x2, y2);
     Some(alphas1 @ alphas2);
-  | (Cons(_, _), _) => None
+  | (Cons(_), _) => None
   | (Tuple(xs), Tuple(ys)) when List.length(xs) == List.length(ys) =>
     OptUtil.fold_left_opt(
       (alphas, (x, y)) =>

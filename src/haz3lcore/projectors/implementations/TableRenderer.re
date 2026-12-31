@@ -33,7 +33,13 @@ type columns = {
 let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
 /* By row: `parse` makes a list for each, so none is in two tables. */
 let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
-let forget_cells = () => PhysMemo.clear(cells);
+/* By header list, which `parse` makes once for a table */
+let headings: PhysMemo.t(list(option(string)), list(option(Node.t))) =
+  PhysMemo.create();
+let forget_cells = () => {
+  PhysMemo.clear(cells);
+  PhysMemo.clear(headings);
+};
 
 /* Parse an expression into table structure */
 let parse = (_sort: Sort.t, exp: Exp.t) =>
@@ -376,19 +382,20 @@ let render =
       [Node.text("⋮")],
     );
 
+  let heading_views =
+    PhysMemo.find_or_add(headings, headers, ~compute=() =>
+      List.map(
+        ~f=Option.map(~f=heading_view(info.utility, view_seg)),
+        headers,
+      )
+    );
   let header_cells =
     List.mapi(
       ~f=
         (i, h) => {
           let (label_node, has_name) =
-            switch (h) {
-            | Some(name) => (
-                Node.span(
-                  ~attrs=[Attr.classes(["column-label"])],
-                  [Node.text(name)],
-                ),
-                true,
-              )
+            switch (List.nth_exn(heading_views, i)) {
+            | Some(view) => (view, true)
             | None => (WebUtil.empty_hole_svg(), false)
             };
           let menu_button = make_menu_button(i);

@@ -33,17 +33,9 @@ module ClientMessage: {
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
-  type reuse_predictions =
-    list((key, Language.IncrEval.t(Language.EvaluatorState.t)));
-  [@deriving (show, sexp, yojson)]
   type stream_update = Language.IncrEval.outbox(Language.EvaluatorState.t);
   [@deriving (show, sexp, yojson)]
   type ack = {request_id: int};
-  [@deriving (show, sexp, yojson)]
-  type reuse_plan = {
-    request_id: int,
-    initial: reuse_predictions,
-  };
   [@deriving (show, sexp, yojson)]
   type stream = {
     request_id: int,
@@ -59,7 +51,6 @@ module ServerMessage: {
   [@deriving (show, sexp, yojson)]
   type t =
     | Ack(ack)
-    | ReusePlan(reuse_plan)
     | Stream(stream)
     | Result(result)
     | Coverage(string);
@@ -99,7 +90,6 @@ type running = {
 };
 type runtime =
   | Idle
-  | Planning
   | Starting
   | Running(running);
 type model = {
@@ -117,9 +107,7 @@ let without_unused_cache: Request.value => Request.value;
    stream update, given the time spent on it and on sending that one. */
 let stream_is_due:
   (~unsent: Core.Time_ns.Span.t, ~last_send: Core.Time_ns.Span.t) => bool;
-let predict_reuse_for_request:
-  ((key, Request.value)) =>
-  (key, Language.IncrEval.t(Language.EvaluatorState.t));
+let start_evaluation: Request.value => evaluation_start;
 let run_scheduled_slice:
   (
     ~post: ServerMessage.t => unit=?,

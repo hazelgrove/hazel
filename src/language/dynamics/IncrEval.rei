@@ -6,9 +6,8 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  /* A value takes the type it is ascribed (Ascriptions). A reference, so that
-     types found equal can become one object (equal_reuse_map). */
-  | Ascribed(ref(Typ.t));
+  /* A value takes the type it is ascribed (Ascriptions). */
+  | Ascribed(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
@@ -24,10 +23,10 @@ type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -37,6 +36,10 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
+  /* The expressions whose entries that evaluation took from the cache before
+     it instead of evaluating them. What is inside one of them is not named
+     here, though its own entry is kept. */
+  reused: Util.Id.Map.t(unit),
   steps: int,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -51,13 +54,13 @@ type outbox('state) = {
 };
 let empty: t('state);
 let empty_outbox: outbox('state);
-let outbox_of_completed: t('state) => outbox('state);
 let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
+let add_reused: (Util.Id.t, entry('state), t('state)) => t('state);
 /* `steps`: those of the evaluation so far. */
 let add_outbox_entry:
-  (~steps: int, Util.Id.t, entry('state), outbox('state)) => outbox('state);
+  (~reused: bool, ~steps: int, Util.Id.t, entry('state), outbox('state)) => outbox('state);
 let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);
@@ -65,45 +68,44 @@ let merge_outbox: (outbox('state), outbox('state)) => outbox('state);
 let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
-let visible_ids: t('state) => list(Util.Id.t);
-let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
-let equal_provenance: (provenance, provenance) => bool;
-let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. Types
-   of the second that are equal to the entry's are replaced by those, so that
-   comparing them again costs nothing. */
-let equal_reuse_map: (reuse_map, reuse_map) => bool;
-let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
+let visible_ids: (~finished: t('state), t('state)) => list(Util.Id.t);
+let frozen_ids: t('state) => list(Util.Id.t);
+/* Whether two reuse maps bind the same names in the same way. */
+let equal_reuse_map:
+  (~same_typ: (Typ.t, Typ.t) => bool, reuse_map, reuse_map) => bool;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
   (~rhs_reused: bool, ~source_id: Util.Id.t, Pat.t, ~reuse_map: reuse_map) =>
   reuse_map;
-/* Whether an expression's elaboration is what it was. The elaboration of a
-   program contains that of every expression in it, and on the way to an edit
-   each of them is asked about, so what was compared for one is remembered for
-   those inside it. */
-type same_elab = (Exp.t, Exp.t) => bool;
+/* A projection is local to evaluation. Only its clean bindings go into
+   the cache. A parent's projection may save work, never change the result. */
+type projected;
+let project: (~parent: option(projected), reuse_map, CoCtx.t) => projected;
+let bindings: projected => reuse_map;
+let is_dirty: projected => bool;
 
-/* A new one, that remembers nothing yet: for one evaluation and the reuse pass
-   before it. */
-let same_elab: unit => same_elab;
+/* The previous run's entry for an expression, if it still holds. `program` is
+   what the program has there now, and `ascribed` the type of the ascription
+   pushed into it, if one was. `same` says whether terms are what they were. The
+   program at an expression has in it that at each expression inside, all asked
+   about on the way to an edit, and the type of a variable is asked about at
+   each read. So `same` is Equality.syntactic_with_annotations_remembering, one
+   for each evaluation.
 
-/* The previous run's entry for an expression, if it still holds. `ascribed` is
-   the type of the ascription pushed into it, if one was. To be asked
-   only of an expression evaluated in its place (Transition.stays_in_place):
-   what is checked is the program there, so an entry must not depend on
-   anything else, such as an argument. Evaluator (`in_place`) and ReusePass
-   keep to that: elsewhere no entry is recorded or reused, and the reuse map
-   is not kept up. And the term that is checked at an id is the one evaluated
-   there, with the names that one depends on: EvalInfo takes both from the
-   elaborated program. */
+   To be asked only of an expression evaluated in its place
+   (Transition.stays_in_place): what is checked is the program there, so an
+   entry must not depend on anything else, such as an argument. Evaluator
+   (`in_place`) keeps to that: elsewhere no entry is recorded or reused, and
+   the reuse map is not kept up. And the term that is checked at an id is the
+   one evaluated there, with the names that one depends on: EvalInfo takes both
+   from the Info at the id, where statics keeps to that (Statics.in_program). */
 let reuse_check:
   (
-    ~same_elab: same_elab,
+    ~same: Equality.equality,
     ~prev: t('state),
-    ~reuse_map: reuse_map,
-    ~eval_info: EvalInfo.t,
+    ~projected: projected,
+    ~program: EvalInfo.entry,
     ~ascribed: option(Typ.t),
     ~id: Util.Id.t
   ) =>

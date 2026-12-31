@@ -29,13 +29,3 @@ let title_of = (e: t): string =>
   | Derivation(s) => s.title
   | Theorem(s) => s.title
   };
-
-let max_points_of = (e: t): int =>
-  switch (e) {
-  | Code(s) =>
-    let { test_validation, mutation_testing, impl_grading }: CodeExercise.point_distribution =
-      s.point_distribution;
-    test_validation + mutation_testing + impl_grading;
-  | Derivation(s) => s.max_points
-  | Theorem(s) => s.max_points
-  };

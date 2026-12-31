@@ -17,8 +17,8 @@ let info_map = (code: string): Statics.Map.t =>
     )
   };
 
-/* Programs where statics renames a shadowing type binder (Typ.unshadow),
-   each with an error mentioning a type it renamed. */
+/* Programs where a type binder shadows another, each with an error mentioning
+   a type one of the two is in. */
 let shadowing = [
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",
@@ -48,6 +48,63 @@ let reports = (code: string, pattern: string) => {
   );
 };
 
+/* That [code] has one error, and [expected] is what it says. */
+let says = (code, expected) =>
+  check(
+    list(string),
+    code,
+    [expected],
+    List.map(errors_of(code), ~f=message =>
+      snd(String.lsplit2_exn(message, ~on='\n'))
+      |> String.split_lines
+      |> List.last_exn
+      |> String.chop_prefix_exn(~prefix="Nature of error: ")
+    ),
+  );
+
+/* One body under two `poly`s of its variables, which may bind more, in any order;
+   the first can be a written one. The second type can have a `?` for what follows
+   the variables. */
+let gen_reading_the_same: QCheck.Gen.t((Typ.t, Typ.t)) =
+  QCheck.Gen.(
+    let var = x => Typ.temp(Var(TyVar.of_written(x)));
+    let arrow = (t1, t2) => Typ.temp(Arrow(t1, t2));
+    let* used = map(List.take(["a", "b", "c"]), int_range(0, 3));
+    let* used = shuffle_list(used);
+    let* last =
+      oneof_list([Typ.temp(Atom(Int)), ...List.map(used, ~f=var)]);
+    let poly = (~written, end_) => {
+      let+ unused = map(List.take(["u", "v"]), int_range(0, 2))
+      and+ order = shuffle_list(used)
+      and+ first = bool;
+      let binder = x =>
+        IdTagged.mk_internal(
+          [written ? Id.mk() : Id.mk_implicit()],
+          Var(TyVar.of_written(x)): TPat.term,
+        );
+      let body =
+        List.fold_right(used, ~init=end_, ~f=(x, ty) => arrow(var(x), ty));
+      let names = written ? used : first ? unused @ order : order @ unused;
+      switch (List.map(names, ~f=binder)) {
+      | [] => body
+      | [tp] => Typ.temp(Poly(tp, body))
+      | tps => Typ.temp(Poly(TPat.temp(Tuple(tps)), body))
+      };
+    };
+    let* written = bool;
+    let* t1 = poly(~written, last);
+    let* unknown = bool;
+    let+ t2 =
+      poly(~written=false, unknown ? Typ.temp(Unknown(Internal)) : last);
+    (t1, t2)
+  );
+
+/* Two different types in one message never have the same text. */
+let have_different_texts = ((t1: Typ.t, t2: Typ.t)): bool => {
+  let text = ErrorPrint.Print.typ_among(Ctx.empty, [t1, t2]);
+  Typ.fast_equal(t1, t2) || !String.equal(text(t1), text(t2));
+};
+
 /* A tag naming the site of a binding, as a pattern for [reports]. */
 let tag = "~[0-9a-f][0-9a-f][0-9a-f]";
 
@@ -67,11 +124,110 @@ let check_has = (code: string, expected: string) => {
   };
 };
 
+/* What is said of a program whose signature declares a module, `%` in it: the
+   same whether by `module` or by `let`. */
+let module_in_signature = (name, program, expected) =>
+  test_case(name, `Quick, () =>
+    List.iter(["module", "let"], ~f=keyword =>
+      check(
+        list(string),
+        keyword,
+        expected,
+        errors_of(
+          String.substr_replace_all(program, ~pattern="%", ~with_=keyword),
+        ),
+      )
+    )
+  );
+
 let marked = (code: string): list(string) =>
   errors_of(code) |> List.sort(~compare=String.compare);
 
 let error_on = (term: string, message: string): string =>
   "Error in term:\n  " ++ term ++ "\nNature of error: " ++ message;
+
+/* An entry that takes no label shows as `?`, so a message says where a label
+   does not fit it */
+let unknown_entry_tests = (
+  "ErrorPrint.UnknownEntries",
+  [
+    test_case("types that look the same", `Quick, () =>
+      check_has(
+        "let x : ((?), Int) = ? in let y : (?, Int) = ? in "
+        ++ "let z : (a=Int, Int) = ? in [x, y, z]",
+        "Expecting elements to have consistent types but got types: "
+        ++ "(?, Int), (?, Int), (a=Int, Int); missing label a",
+      )
+    ),
+    test_case("an expected label", `Quick, () =>
+      check_has(
+        "let x : ((?), (?)) = ? in let z : (a=Int, b=Int) = x in z",
+        "Expecting type (a=Int, b=Int) but got inconsistent type (?, ?); "
+        ++ "missing labels a, b",
+      )
+    ),
+    test_case("an unexpected label", `Quick, () =>
+      check_has(
+        "let x : (a=Int, Int) = ? in let z : [((?), Int)] = [x] in z",
+        "Expecting type (?, Int) but got inconsistent type (a=Int, Int); "
+        ++ "unexpected label a; no labels were expected",
+      )
+    ),
+    test_case("types with parameters", `Quick, () =>
+      List.iter(
+        ~f=((src, message)) => check_has(src, message),
+        [
+          (
+            "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
+            ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
+            "Expecting type S(Int) but got inconsistent type R(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let x : Option(((?), Int)) = None in "
+            ++ "let y : Option((l=Int, Int)) = x in y",
+            "Expecting type Option((l=Int, Int)) but got inconsistent type "
+            ++ "Option((?, Int)); missing label l",
+          ),
+          /* A recursive family, at an argument and in its definition */
+          (
+            "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
+            ++ "let y : L((l=?, Int)) = N in [x, y]",
+            "Expecting elements to have consistent types but got types: "
+            ++ "L((?, Int)), L((l=?, Int)); missing label l",
+          ),
+          (
+            "type L(a) = + N + C((?), a, L(a)) in "
+            ++ "type K(a) = + N + C(l=?, a, K(a)) in "
+            ++ "let x : L(Int) = N in let y : K(Int) = x in y",
+            "Expecting type K(Int) but got inconsistent type L(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let f : poly a -> ((?), a) -> a = ? in "
+            ++ "let g : poly b -> (l=Int, b) -> b = f in g",
+            "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
+            ++ "type poly a -> (?, a) -> a; missing label l",
+          ),
+        ],
+      )
+    ),
+    test_case(
+      "a mismatch of the types themselves says nothing more", `Quick, () =>
+      check(
+        list(string),
+        "messages",
+        [
+          error_on(
+            "x",
+            "Expecting type (a=Int, Int) but got inconsistent type (?, Bool)",
+          ),
+        ],
+        marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
+      )
+    ),
+  ],
+);
 
 let hint_case = (name, code, expected) =>
   test_case(name, `Quick, () =>
@@ -83,6 +239,21 @@ let not_a_literal = term => error_on(term, "Expected a string literal");
 let hint_tests = (
   "ErrorPrint.HintedTest",
   [
+    hint_case(
+      "a filter around a literal",
+      {|hint pause true in "ok" test true end|},
+      [not_a_literal({|pause true in "ok"|})],
+    ),
+    hint_case(
+      "an explicit fixpoint",
+      "hint let f = fix f -> f in f test true end",
+      [not_a_literal("let f = fix f -> f in\nf")],
+    ),
+    hint_case(
+      "a function without parentheses",
+      "hint fun x -> x test true end",
+      [not_a_literal("fun x -> x")],
+    ),
     hint_case(
       "an expression of type String",
       {|hint "a" ++ "b" test false end|},
@@ -179,11 +350,47 @@ let hint_tests = (
   ],
 );
 
+/* A list or a tuple has several ids, with an Info at each. Statics says after
+   that Info what the program has there (Statics.in_program), at all of them:
+   else the errors at each would count as others. */
+let repeated_error_tests = (
+  "ErrorPrint.RepeatedErrors",
+  List.map(
+    ~f=
+      code =>
+        test_case(code, `Quick, () =>
+          check(int, "errors", 1, List.length(errors_of(code)))
+        ),
+    [
+      "let l = [1, true, 2] in l",
+      "let m : (a=Int, b=Int, c=Int) = { let a = 1; let b = 2 } in m",
+      "let f = fun (x : Int, y : Int) -> x in f(1, 2, 3)",
+    ],
+  ),
+);
+
 let tests = [
+  unknown_entry_tests,
   hint_tests,
+  repeated_error_tests,
   (
     "ErrorPrint.TypeNames",
     [
+      test_case(
+        "the reported term keeps its type annotation",
+        `Quick,
+        () => {
+          module Fresh = IdTagged.FreshGrammar;
+          check(
+            string,
+            "expression",
+            "1:Bool",
+            ErrorPrint.Print.term(
+              Exp(Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.bool())),
+            ),
+          );
+        },
+      ),
       test_case("a renamed binder's own info shows it as written", `Quick, () =>
         List.iter(shadowing, ~f=code =>
           check(
@@ -238,16 +445,21 @@ let tests = [
         )
       ),
       test_case(
-        "each binding shadowed inside a type is tagged where it is shadowed",
+        "each binding shadowed inside a type has primes where it is shadowed",
         `Quick,
         () =>
         reports(
           "(typfun T -> fun (a : T) -> typfun T -> fun (b : T) -> typfun T -> fun (c : T) -> (a, b, c)) : Int",
-          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T"
-          ++ tag
-          ++ ", T"
-          ++ tag
-          ++ ", T)))$",
+          "inconsistent type poly T -> T -> (poly T -> T -> (poly T -> T -> (T', T'', T)))$",
+        )
+      ),
+      test_case(
+        "a binding is tagged also in a sum's entry that is no constructor",
+        `Quick,
+        () =>
+        reports(
+          "typfun T -> fun (x : (+ [T] + N)) -> typfun T -> fun (y : T) -> (x : Int)",
+          "inconsistent type \\+ \\[T" ++ tag ++ "\\] \\+ N$",
         )
       ),
       /* The instances of a polymorphic type share the ids of its
@@ -260,15 +472,15 @@ let tests = [
           let f = "let f : poly A -> poly X -> (A, X) = ? in typfun X -> ";
           reports(
             f ++ "((f@<X>, f@<Int>) : Bool)",
-            "inconsistent type ((poly X -> (X"
+            "inconsistent type (poly X -> (X"
             ++ tag
-            ++ ", X)), (poly X -> (Int, X)))$",
+            ++ ", X), poly X -> (Int, X))$",
           );
           reports(
             f ++ "((f@<Int>, f@<X>) : Bool)",
-            "inconsistent type ((poly X -> (Int, X)), (poly X -> (X"
+            "inconsistent type (poly X -> (Int, X), poly X -> (X"
             ++ tag
-            ++ ", X)))$",
+            ++ ", X))$",
           );
         },
       ),
@@ -276,9 +488,9 @@ let tests = [
         "a binding shadowed in several instances has one tag", `Quick, () =>
         reports(
           "let f : poly A -> poly X -> (A, X) = ? in typfun X -> typfun Y -> ((f@<X>, f@<Y>, f@<(X, Y)>) : Int)",
-          "inconsistent type ((poly X -> (X\\("
+          "inconsistent type (poly X -> (X\\("
           ++ tag
-          ++ "\\), X)), (poly X -> (Y, X)), (poly X -> ((X\\1, Y), X)))$",
+          ++ "\\), X), poly X -> (Y, X), poly X -> ((X\\1, Y), X))$",
         )
       ),
       test_case(
@@ -287,7 +499,7 @@ let tests = [
         () =>
         reports(
           "let f : poly A -> (A, poly X -> (A, X)) = ? in typfun X -> (f@<X> : Int)",
-          "inconsistent type (X, (poly X -> (X" ++ tag ++ ", X)))$",
+          "inconsistent type (X, poly X -> (X" ++ tag ++ ", X))$",
         )
       ),
       /* https://github.com/hazelgrove/hazel/issues/2478 */
@@ -352,7 +564,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
+          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
         )
       ),
       test_case(
@@ -363,6 +575,66 @@ let tests = [
           "let xs : [T] = [] in type T = Int in let ys : [T] = [1] in ((xs, ys) : Bool)",
           "Expecting type Bool but got inconsistent type (\\[\\?\\], \\[T\\])$",
         )
+      ),
+      test_case(
+        "a payload of a recursive type has the type's name",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          let expects = (expected, code) =>
+            reports(code, "Expecting type " ++ expected ++ " but got ");
+          expects(
+            "Tree(Int)",
+            tree ++ "let t : Tree(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects(
+            "Tree(Int)",
+            tree
+            ++ "type IntTree = Tree(Int) in let t : IntTree = Node(Leaf, 1, 5) in t",
+          );
+          /* The name written, where it is another alias for the family. */
+          expects(
+            "T(Int)",
+            tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects("T", "type T = + A(T) + B in let t : T = A(5) in t");
+          /* Any shape, not only a sum's. */
+          expects(
+            "S(Bool)",
+            "type S(a) = Int -> (a, S(a)) in let s : S(Bool) = fun x -> (true, 2) in s",
+          );
+          expects(
+            "P((Int, Int))",
+            "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, 2) in p",
+          );
+        },
+      ),
+      test_case(
+        "a payload's type is not called by a name that means another type",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          /* Shadowed where the payload is used: tagged, as any such type. */
+          reports(
+            tree
+            ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
+            "Expecting type Bool but got inconsistent type Tree"
+            ++ tag
+            ++ "(Int)$",
+          );
+          /* Out of its scope: the type itself. */
+          reports(
+            "let f = "
+            ++ tree
+            ++ "fun (t : Tree(Int)) -> case t | Node(l, _, _) => l | _ => t end in (f : Int)",
+            "got inconsistent type (rec Tree -> .*)(Int) -> (rec Tree -> .*)(Int)$",
+          );
+          /* A module's name can come to mean another module. */
+          reports(
+            "module M = { type Tree(a) = + Leaf + Node(Tree(a), a) } in let t : M.Tree(Int) = Node(5, 1) in t",
+            "Expecting type (rec Tree -> .*)(Int) but got inconsistent type Int$",
+          );
+        },
       ),
     ],
   ),
@@ -391,6 +663,298 @@ let tests = [
       ),
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
+      ),
+      test_case(
+        "abs( function call suggests abs_int",
+        `Quick,
+        () => {
+          check_has("abs(0 - 3)", "abs_int");
+          check_has("type F = Int -> Int in let f : F = abs in f", "abs_int");
+          /* Bare `abs` not in call position reports the plain free-var error. */
+          let errs = errors_of("let x = abs in x");
+          check(
+            bool,
+            "no abs_int hint on non-call abs",
+            false,
+            List.exists(errs, ~f=contains("abs_int")),
+          );
+          /* Bound `abs` is not an error. */
+          check(
+            list(string),
+            "bound abs has no error",
+            [],
+            errors_of("let abs = fun x -> x in abs(3)"),
+          );
+        },
+      ),
+      test_case(
+        "shadowed parameterized alias is tagged in mismatch", `Quick, () =>
+        reports(
+          "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
+          "Expecting type Box(Int) but got inconsistent type Box"
+          ++ tag
+          ++ "(Int)$",
+        )
+      ),
+      test_case(
+        "missing type arguments are said, and no implicit poly is shown",
+        `Quick,
+        () => {
+          let id = "let id : a -> a = fun x -> x in ";
+          says(
+            id ++ "id(1)",
+            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            "let swap : (a, b) -> (b, a) = fun (x, y) -> (y, x) in swap((1, 2))",
+            "swap has type (a, b) -> (b, a); it needs type arguments, e.g. swap@<Int, Int>",
+          );
+          says(
+            "let id : poly a -> a -> a = fun x -> x in id(1)",
+            "id has type poly a -> a -> a; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            id ++ "type a = Int in id(1)",
+            "id has type a' -> a'; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            id ++ "(fun (x : Int) -> id)(3)(1)",
+            "This has type a -> a; it needs a type argument, e.g. e@<Int>",
+          );
+          says(
+            id ++ "let g : Int -> Int = id in g",
+            "id has type a -> a; it needs a type argument, e.g. id@<Int>",
+          );
+          says(
+            "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> case xs | [] => [] | x :: rest => f(x) :: map(f, rest) end in 1",
+            "map has type (a' -> b', [a']) -> [b']; it needs type arguments, e.g. map@<a, b>",
+          );
+          says(
+            id ++ "let n : Int = id in n",
+            "Expecting type Int but got inconsistent type a -> a",
+          );
+          says(
+            id ++ "type a = Int in let n : Int = id in n",
+            "Expecting type Int but got inconsistent type a' -> a'",
+          );
+          says(
+            "let id : poly a -> a -> a = fun x -> x in let n : Int = id in n",
+            "Expecting type Int but got inconsistent type poly a -> a -> a",
+          );
+          says(
+            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
+            "Expecting elements to have consistent types but got types: a -> a, ? -> ?",
+          );
+          says(
+            "(typfun a -> fun (x : a) -> x)(1)",
+            "This has type poly a -> a -> a; it needs a type argument, e.g. e@<Int>",
+          );
+          /* Of a recursive type, which is unfolded for its type argument, and
+             not for ever. */
+          says(
+            "type R = poly a -> a -> R in let r : R = ? in r(1)",
+            "r has type R; it needs a type argument, e.g. r@<Int>",
+          );
+          says(
+            "type R = poly a -> R in let r : R = ? in r(1)",
+            "Expecting type ? -> ? but got inconsistent type R",
+          );
+          says(
+            "type R = poly a -> a -> R in let x : a = ? in let r : R = x in r",
+            "Expecting type R but got inconsistent type a",
+          );
+          /* Of a module's item, whose type is read outside of its own `poly`. */
+          says(
+            "module M : { let f : a -> a } = { let f(x : a, y : b) = x } in M",
+            "Expecting type a -> a but got inconsistent type (a, b) -> a",
+          );
+          says(
+            "module M : { let f : poly a, b -> a -> a } = { let f = fun (x : a) -> x } in M",
+            "Expecting type poly a, b -> a -> a but got inconsistent type poly a -> a -> a",
+          );
+          /* Not of an item: here `a` is the one that the value's `typfun` binds. */
+          says(
+            "type a = Int in let f : poly a -> a -> a = 1 in f",
+            "Expecting type a -> a but got inconsistent type Int",
+          );
+          /* One variable has one name, also under a binder of that name. */
+          says(
+            "let mk : poly x -> poly a -> (x, a) = ? in let f(x : a) = mk@<a> in (f : Int)",
+            "Expecting type Int but got inconsistent type a' -> (poly a -> (a', a))",
+          );
+        },
+      ),
+      test_case(
+        "types that would read the same without their implicit polys show them",
+        `Quick,
+        () => {
+          let f = "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in ";
+          says(
+            "let f : (a, b) -> (b, a) -> a = ? in let g : (b, a) -> (a, b) -> a = f in g",
+            "Expecting type (b, a) -> (a, b) -> a but got inconsistent type (a, b) -> (b, a) -> a",
+          );
+          says(
+            f ++ "let h : (b, a) -> (a, b) = f in h",
+            "Expecting type poly b, a -> (b, a) -> (a, b) but got inconsistent type poly a, b -> (b, a) -> (a, b)",
+          );
+          let swapped = "let f = (type Swap(x, y) = (y, x) in let g : Swap(a, b) -> (a, b) = ? in g) in ";
+          says(
+            swapped ++ "let h : (b, a) -> (a, b) = f in h",
+            "Expecting type poly b, a -> (b, a) -> (a, b) but got inconsistent type poly a, b -> (b, a) -> (a, b)",
+          );
+          says(
+            swapped ++ "let k : (b, a) -> (a, b) = ? in [f, 1, k]",
+            "Expecting elements to have consistent types but got types: poly a, b -> (b, a) -> (a, b), Int, poly b, a -> (b, a) -> (a, b)",
+          );
+          says(
+            "let f = (type Const(x, y) = x in let g : Const(Int, a) -> Int = ? in g) in let w : poly t -> t -> t = ? in [f, fun (x : Int) -> x, w]",
+            "Expecting elements to have consistent types but got types: poly a -> Int -> Int, Int -> Int, poly t -> t -> t",
+          );
+          says(
+            "let g : Int -> Int = ? in module N : { type Const(x, y) = x; let f : Const(Int, a) -> Int } = { type Const(x, y) = x; let f = g } in N",
+            "Expecting type poly a -> Int -> Int but got inconsistent type Int -> Int",
+          );
+          /* Nothing quantifies the variables of an annotation in a pattern. */
+          check_has(
+            "let id : a -> a = fun x -> x in case id | (k : a -> a) => 1 end",
+            "Expecting type poly a -> a -> a but got inconsistent type a -> a",
+          );
+        },
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        QCheck.Test.make(
+          ~name="two different types in one message never have the same text",
+          ~count=300,
+          QCheck.make(
+            ~print=((t1, t2)) => Typ.show(t1) ++ "\n" ++ Typ.show(t2),
+            gen_reading_the_same,
+          ),
+          have_different_texts,
+        ),
+      ),
+      test_case(
+        "variables of the definitions around have tags, and no primes",
+        `Quick,
+        () => {
+          reports(
+            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            "Expecting type a"
+            ++ tag
+            ++ " but got inconsistent type a"
+            ++ tag
+            ++ "$",
+          );
+          /* One place, and two variables. */
+          reports(
+            "type P = poly a -> (a, a -> Int) -> Int in let f : P = fun (x, k) -> let g : P = fun (y, h) -> type a = Bool in h(x) in 1 in f",
+            {|Expecting type a\(~[0-9a-f]+\) but got inconsistent type a\1/2$|},
+          );
+          reports(
+            "let f = fun (x : a) -> type a = Bool in let n : Int = x in n in f",
+            "Expecting type Int but got inconsistent type a" ++ tag ++ "$",
+          );
+        },
+      ),
+      test_case(
+        "variables of three definitions have tags of three characters",
+        `Quick,
+        () =>
+        reports(
+          "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> let h : poly b -> b -> Int = typfun b -> fun u -> type a = Bool in type b = Bool in let z : Int = (x, y, u) in z in 1 in 1 in f",
+          "(a~[0-9a-f][0-9a-f][0-9a-f], a~[0-9a-f][0-9a-f][0-9a-f], b~[0-9a-f][0-9a-f][0-9a-f])$",
+        )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint type application",
+    [
+      test_case(
+        "a value of a module's type shows with its type functions applied",
+        `Quick,
+        () =>
+        check_has(
+          "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
+          "got inconsistent type (+ N + C(Int)) -> T",
+        )
+      ),
+      /* Matches the cursor inspector's message, without the dropped
+         `poly` / `e@<T>` hint. */
+      test_case(
+        "applying a non-function type prints only the short diagnostic",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "errors of let x : Int(Bool) = 1 in x",
+          [
+            "Error in term:\n  Int(Bool)\nNature of error: Only type functions take type arguments",
+          ],
+          errors_of("let x : Int(Bool) = 1 in x"),
+        )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint module in a signature",
+    [
+      test_case("a wildcard declares no field", `Quick, () =>
+        check_has(
+          "type S = { let _ : Int } in 1",
+          "Expected a variable name in a signature",
+        )
+      ),
+      module_in_signature(
+        "a definition of another type",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = true; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  true\nNature of error: Expecting type Int but got inconsistent type Bool",
+        ],
+      ),
+      module_in_signature(
+        "a missing definition",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = 1 }; let y = 1 } in M",
+        [
+          "Error in term:\n  { let x = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label z",
+        ],
+      ),
+      module_in_signature(
+        "a missing module",
+        "module M : { % n : { let x : Int }; let y : Int } = { let y = 1 } in M",
+        [
+          "Error in term:\n  { let y = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label n",
+        ],
+      ),
+      module_in_signature(
+        "an unbound type",
+        "module M : { % n : { let x : T; let z : Bool }; let y : Int } = { % n = { let x = 1; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  T\nNature of error: Type variable T is not bound",
+        ],
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint shadowed types",
+    [
+      test_case(
+        "a shadowed type is told apart in a message of one type, and in a proposition",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in theorem t = f == f in ()",
+            "values of type T~",
+          );
+        },
       ),
     ],
   ),
@@ -424,6 +988,7 @@ let tests = [
               ancestors: [],
               marks: [IsMulti],
               dot_labels: [],
+              labels_to_apply: [],
             });
           check(
             string,

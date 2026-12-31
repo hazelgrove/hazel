@@ -46,9 +46,11 @@ module Update = {
       model.all_rules
       |> {
         let.calc ctx = ctx;
-        let env = SemanticCtx.get_env(ctx);
-        let ctx = SemanticCtx.get_ctx(ctx);
-        ProofCtx.of_env(~builtins=Axioms.v, ~ctx, env);
+        ProofCtx.of_ctx(
+          ~builtins=Axioms.v,
+          ~env=SemanticCtx.get_env(ctx),
+          SemanticCtx.get_ctx(ctx),
+        );
       };
 
     let filtered_rewrites =
@@ -118,7 +120,7 @@ module View = {
         ~info_map,
         ~env,
         ~full_exp,
-        ~selected_exp,
+        ~selected_exp: option(Exp.t),
         ~inject: Update.t => Ui_effect.t(unit),
         ~take_focus: Selection.t => Ui_effect.t(unit),
         ~add_axiom_step:
@@ -147,32 +149,24 @@ module View = {
               ~info_map,
               ~env,
               ~active_selection=
-                Some((
-                  selected_exp,
-                  [],
-                  fun
-                  | AssumptionBox.EqualityLeft(e) => {
-                      add_axiom_step(
-                        am.ctx_entry.name,
-                        try(ProofHacks.exp_idx(selected_exp, full_exp)) {
-                        | _ => 0
-                        },
-                        selected_exp,
-                        Left,
-                        e,
-                      );
-                    }
-                  | AssumptionBox.EqualityRight(e) =>
-                    add_axiom_step(
-                      am.ctx_entry.name,
-                      try(ProofHacks.exp_idx(selected_exp, full_exp)) {
-                      | _ => 0
-                      },
-                      selected_exp,
-                      Right,
-                      e,
-                    ),
-                )),
+                selected_exp
+                |> Option.map(~f=selected_exp => {
+                     let add = (direction, equality) =>
+                       add_axiom_step(
+                         am.ctx_entry.name,
+                         ProofHacks.exp_idx(selected_exp, full_exp),
+                         selected_exp,
+                         direction,
+                         equality,
+                       );
+                     (
+                       selected_exp,
+                       [],
+                       fun
+                       | AssumptionBox.EqualityLeft(e) => add(Left, e)
+                       | AssumptionBox.EqualityRight(e) => add(Right, e),
+                     );
+                   }),
               am,
             ),
         unpacked_rewrites,

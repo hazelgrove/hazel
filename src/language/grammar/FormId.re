@@ -95,12 +95,11 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | ProofOf
-  | ProofObject
   | HintedTest
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -141,7 +140,8 @@ type family =
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -212,12 +212,11 @@ let label_of_family: family => FormLabel.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | ProofOf => ["proof_of", "end"]
-  | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
   | TypFun => ["typfun", "->"]
+  | TypAbs => ["abs", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
   | Rec => ["rec", "->"]
@@ -258,7 +257,8 @@ let label_of_family: family => FormLabel.t =
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
-  | SigLet => ["let"];
+  | SigLet => ["let"]
+  | SigModule => ["module"];
 
 let label_of: t => FormLabel.t =
   fun

@@ -78,6 +78,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           | None => e
           }
 
+        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
         // Forms with environments: look up in new environment
         | Closure(env, e) => in_exp(env, e)
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
@@ -95,6 +97,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
            recursive let is no exception: its definition is elaborated to a
            FixF, which binds the name itself. */
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
         | Match(e, cases) =>
@@ -110,9 +113,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
@@ -124,7 +127,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | DynamicErrorHole(_)
         | Deferral(_)
         | Atom(_)
-        | DrvQuote(_)
         | ListLit(_)
         | Constructor(_)
         | TypFun(_)
@@ -151,7 +153,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined
         | Module(_)
         | ModuleExp(_) => cont(e)
@@ -160,11 +161,47 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
     exp,
   )
 
+/* The derivation terms that `drv` quotes by name, put in place of the names,
+ * for the evaluator (in Transition) and the stepper alike. A name that the
+ * environment does not have stays: for the stepper it can still be bound
+ * further out. One that stands for a variable that can be quoted (`$y`) takes
+ * the name of that: a renamed binder, or a variable without a definition, which
+ * then is what is not found. One that stands for any other variable is not
+ * found: that has no definition, and its name would look like a variable of the
+ * derivation, or keep the quoted one, which the stepper may have renamed. */
+and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
+  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
+    switch (d.term) {
+    | DrvQuote(drv, _) => Term(drv)
+    | Var(y) =>
+      String.is_prefix(y, ~prefix="$") ? Name(y) : NoTerm(AbbrNotFound)
+    /* The evaluator has one around a variable without a definition. */
+    | Closure(_, d) => unquoted(d)
+    /* Such a variable keeps the annotation of the name. A derivation term does
+       so only where it is not of that type. */
+    | Asc(d, _) =>
+      switch (unquoted(d)) {
+      | Term(_) => NoTerm(AbbrNotDrvTerm)
+      | (Name(_) | NoTerm(_)) as variable => variable
+      }
+    /* Only what is final comes here, as the stepper does not offer to bind a
+       quoted name before that (EvaluatorStep.binds_quoted). So any other form
+       is no derivation term and does not become one. */
+    | _ => NoTerm(AbbrNotDrvTerm)
+    };
+  Drv.Any.map_quoted(
+    x =>
+      Environment.lookup(env, x)
+      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=unquoted),
+    drv,
+  );
+}
+
 // Updates a pattern to avoid variable capture
 and in_pat =
     (
       avoid: avoid,
-      env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
+      env_outer: Environment.t(Exp.t), // The environment outside the binding form, for ascribed types
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )
@@ -231,39 +268,16 @@ and in_pat =
   | Asc(p1, t) =>
     let t' = in_typ(avoid, env_outer, t);
     let (env', p1') = in_pat(avoid, env_outer, env_acc, p1);
-    (env', Asc(p1', t') |> Pat.fresh);
+    (
+      env',
+      Asc(p1', t') |> Pat.fresh |> Pat.keep_inserted_cast(~original=p),
+    );
   };
 }
 
+/* Only an expression in the type has anything to substitute for. Patterns
+   embedded in a type (a signature's SigLet or a malformed MultiHole) do not
+   scope over an outer body, so continue into them to substitute their
+   embedded expressions without renaming their names. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(
-    ~f_exp=_ => go(avoid, env),
-    ~f_pat=
-      (_, _) =>
-        failwith("patterns should be handled separately in substitution"),
-    ~f_typ=
-      (cont, t) => {
-        let (term, _rewrap) = Typ.unwrap(t);
-        switch (term) {
-        // Cases without patterns: recurse
-        | Unknown(_)
-        | Atom(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_, _)
-        | Sum(_)
-        | Prod(_)
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_, _)
-        | Poly(_, _)
-        | ProdProjection(_, _)
-        | ProdExtension(_, _)
-        | ProofOf(_)
-        | Sig(_)
-        | DrvQuoteTy(_) => cont(t)
-        };
-      },
-    typ,
-  );
+  Typ.map_term(~f_exp=_ => go(avoid, env), typ);

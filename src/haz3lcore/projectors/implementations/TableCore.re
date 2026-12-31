@@ -16,6 +16,27 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, printed and drawn as a label in
+ * the editor is: the style sheets for code give it its font and color, and a
+ * name that needs backticks has them. */
+let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
+
+/* In code columns */
+let heading_width = (utility: utility, name: LabeledTuple.label): int =>
+  heading_seg(utility, name)
+  |> utility.seg_to_string
+  |> Unicode.Width.columns_of_string;
+
+let heading_view =
+    (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
+  Node.span(
+    ~attrs=[Attr.classes(["column-label"])],
+    [view_seg(Sort.Label, heading_seg(utility, name))],
+  );
+
 /* A column is numeric when every cell is printed as a number: a literal,
  * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can
@@ -98,38 +119,11 @@ let table_view =
     ],
   );
 
-/* What a printed value has beyond the length its abbreviation counted: the
- * parentheses around a tuple. None if that length says nothing of it, as what
- * stands for a value that can't be shown (`<function>`) isn't counted. */
-let rec uncounted = (abbreviated: Exp.t): option(int) => {
-  let all = (es: list(Exp.t)): option(int) =>
-    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
-      Option.map2(sum, uncounted(e), ~f=(+))
-    );
-  switch (abbreviated.term) {
-  | Atom(_)
-  | LabelLit(_) => Some(0)
-  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
-    Some(0)
-  | Parens(e) => uncounted(e)
-  | ListLit(es) => all(es)
-  | Tuple(es) =>
-    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
-  | _ => None
-  };
-};
-
-/* Printing every cell to measure it would cost as much as drawing them all, so
- * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
-  let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
-    switch (uncounted(abbreviated)) {
-    | Some(more) when counted + more <= width => width
-    | Some(_)
-    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
-    };
-  };
+  let widest = (width: int, e: Exp.t): int =>
+    width >= max_column_length
+      ? width
+      : max(width, snd(ProbeUtil.abbreviate(utility, max_column_length, e)));
   switch (rows) {
   | [] => []
   | [first, ..._] =>
@@ -228,7 +222,7 @@ let rec normalize_row = (e: Exp.t): Exp.t =>
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=

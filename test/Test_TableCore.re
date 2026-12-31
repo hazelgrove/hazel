@@ -275,7 +275,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
-          utility: ProjectorInfo.utility,
+          utility: ProjectorInfo.utility_shown,
         };
         let table =
           TableProj.M.view({
@@ -283,15 +283,8 @@ let tests = (
             info,
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -318,11 +311,90 @@ let tests = (
       },
     ),
     test_case(
+      "a heading is drawn and counted as code writes its label",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            "let t = [(total=1, `unit price`=2, `let`=3)] in t",
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility_shown,
+        };
+        let model = TableProj.M.init(Exp(exp)) |> Option.value_exn;
+        /* what is drawn as a label */
+        let drawn = ref([]);
+        let _ =
+          TableProj.M.view({
+            model,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                sort,
+                seg,
+              ) => {
+              if (Language.Sort.equal(sort, Label)) {
+                drawn :=
+                  drawn^ @ [ProjectorInfo.utility_shown.seg_to_string(seg)];
+              };
+              Virtual_dom.Vdom.Node.none;
+            },
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          });
+        let headings = ["total", "`unit price`", "`let`"];
+        check(list(string), "drawn", headings, drawn^);
+        /* Each column is as wide as its heading here, and has 3 of padding;
+           the frame has 4 */
+        let columns =
+          List.fold(headings, ~init=0, ~f=(n, h) =>
+            n + String.length(h) + 3
+          );
+        check(
+          int,
+          "reserved width",
+          columns + 4,
+          TableProj.M.placeholder(model, info).horizontal,
+        );
+      },
+    ),
+    test_case("unequal row lengths cannot reach table sizing", `Quick, () =>
+      check(
+        bool,
+        "ragged table",
+        true,
+        Option.is_none(
+          TableCore.parse_table(parse_exp("[(a=1, b=2), (a=3)]")),
+        ),
+      )
+    ),
+    test_case(
       "a column is as wide as its widest cell is when printed",
       `Quick,
       () => {
         let columns = [
           "[1, 22, 333]",
+          "[1234, x |> f]",
           "[(1, 2), (-17, 30), (100, 30)]",
           {|["a", "abcdefghijklmnopqrstuvwxyz", "abc"]|},
           "[[1], [1, 2, 3, 4, 5, 6, 7, 8, 9], [77]]",
@@ -344,7 +416,7 @@ let tests = (
         let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
         let parsed = column =>
           switch (parse_exp(column).term) {
-          | ListLit(cells) => (column, cells)
+          | ListLit((cells, _)) => (column, cells)
           | _ => fail("not a list: " ++ column)
           };
         List.iter(
@@ -352,7 +424,7 @@ let tests = (
           ~f=((column, cells)) => {
             let printed =
               List.map(cells, ~f=e =>
-                ProjectorInfo.utility
+                ProjectorInfo.utility_shown
                 |> ProbeUtil.abbreviated_seg_of(
                      _,
                      TableCore.max_column_length,
@@ -362,7 +434,7 @@ let tests = (
               );
             let widths = order =>
               TableCore.column_widths(
-                ProjectorInfo.utility,
+                ProjectorInfo.utility_shown,
                 List.map(order(cells), ~f=e => [e]),
               );
             let widest = [List.fold(printed, ~init=0, ~f=max)];
