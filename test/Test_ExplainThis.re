@@ -2032,7 +2032,7 @@ let reference = src =>
 /* The name of a primitive is ordinary inside a local definition. */
 let shadowed_builtin = () => {
   let source = reference("string_compare(\"a\", \"b\")");
-  let local = reference("let string_compare = 4 in string_compare");
+  let local = reference("let string_compare = fun x -> x in string_compare");
   Alcotest.(check(string))(
     "builtin",
     "Built-in Function",
