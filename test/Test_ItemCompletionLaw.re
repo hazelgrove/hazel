@@ -416,7 +416,9 @@ let backward = QuickAndSlow.aim(~minimum=175, "Backspaces that changed text");
 let forward = QuickAndSlow.aim(~minimum=175, "Deletes that changed text");
 
 let delete_delimiter = ((root, text, index, side)) => {
-  let z = loaded(~root, text);
+  /* Load the program at once. Here the edit starts with the move to
+     a delimiter. [entry_law] checks typing from the empty editor. */
+  let z = AtOnce.zipper_at(~root, text);
   after_key(~root, z);
   let measured = CachedSyntax.init(z).measured;
   let targets =
@@ -461,8 +463,11 @@ let deletion_law = {
       )
     );
   QuickAndSlow.law(
-    ~quick=6,
+    /* Six deletions exceeded half a processor second even with a bulk
+       load. Keep the full run's 34 batches and their draws. */
+    ~quick=3,
     ~count=1000,
+    ~parts=34,
     ~slow_cases=cases(6),
     ~aims=[backward, forward],
     "deleting into a delimiter from either side agrees with a full read",
