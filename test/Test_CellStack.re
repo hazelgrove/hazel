@@ -1465,7 +1465,33 @@ module Mixed = {
         across(~col, v, hidden, Right)
       | _ => None
       };
-    | _ => None
+    | (None, _)
+    | (
+        Some(_),
+        Move(
+          Start | End | Line(_) | Point(_) | Goal(_) |
+          Vertical(_, BySmart | ByToken),
+        ) |
+        Reparse |
+        Buffer(_) |
+        Paste(_) |
+        Copy |
+        Cut |
+        Project(_) |
+        Select(_) |
+        Unselect |
+        Destruct(_) |
+        Insert(_) |
+        Put_down |
+        ApplyCompletion(_) |
+        Introduce |
+        Probe(_) |
+        Format(_) |
+        AdjustIndent(_) |
+        ToggleLineComment |
+        Structural(_),
+      ) =>
+      None
     };
 
   type state = {
