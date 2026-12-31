@@ -1872,101 +1872,115 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* Property: no type embedded in an elaborated term leaves an alias name
-     unresolved (builtin, user, recursive, or module type alias). */
-  let elaboration_has_no_unresolved_type_names = (program: Exp.t): unit =>
-    switch (unresolved_type_names(dhexp_of_uexp(program))) {
+  /* Every type in an elaboration is closed under the binders around it. */
+  let elaboration_has_no_unresolved_type_names = elab =>
+    switch (unresolved_type_names(elab)) {
     | [] => ()
     | names =>
       QCheck.Test.fail_reportf(
         "[elaboration_has_no_unresolved_type_names] unresolved names {%s} in:\n%s",
         String.concat(~sep=", ", names),
-        QCheck_Util.show_core_exp(program),
+        QCheck_Util.show_core_exp(elab),
       )
     };
 
-  /* The same of any program. A random one hardly ever uses a name it
-     declares, so each drawn program replaces concrete types and constructors
-     with user, builtin (`Option`, `Ord`, `JSON`, `Either`), recursive, and
-     module type aliases. */
+  /* A functor cast can have a guard between it and its source operand.
+     Look for the cast of that operand, wherever it occurs in the result. */
+  let has_branch_cast = (operand, elab) =>
+    Option.is_some(
+      Exp.find_subterm(elab, ~f=e =>
+        switch (e.term) {
+        | Asc(_) => IdTagged.is_elab_ascription(e, operand)
+        /* Only expression ascriptions are casts. */
+        | _ => false
+        }
+      ),
+    );
+
+  /* Replace names throughout the drawn term and also use one in a branch
+     opposite an unknown value. Even a draw with no type in it needs a cast. */
   let no_alias_in_any_elaboration = {
     module T = IdTagged.FreshGrammar.Typ;
     module TP = IdTagged.FreshGrammar.TPat;
     module P = IdTagged.FreshGrammar.Pat;
     module M = IdTagged.FreshGrammar.Mod;
     module MP = IdTagged.FreshGrammar.MPat;
-    module L = IdTagged.FreshGrammar.Label;
-    let alias_path = (m, t) =>
-      Typ.fresh(Path(Select(T.var(m), ModuleStep, L.label(t))));
-    let option_of = ty => Typ.fresh(TypParamAp(T.var("Option"), ty));
-    let either_of = (a, b) =>
-      Typ.fresh(TypParamAp(T.var("Either"), Typ.fresh(TypTuple([a, b]))));
-    let with_aliases = (~variant: int, e: Exp.t) => {
-      let use_builtin = variant mod 4 == 1;
-      let use_rec = variant mod 4 == 2;
-      let use_mod = variant mod 4 == 3;
+    let alias_path = t => Test_Statics_Prelude.parse_typ("AliasMod." ++ t);
+    let option_of = ty => T.typ_param_ap(T.var("Option"), ty);
+    let either = () =>
+      T.typ_param_ap(
+        T.var("Either"),
+        T.typ_tuple([T.var("Number"), T.var("Choice")]),
+      );
+    let signature = () =>
+      Test_Statics_Prelude.parse_typ(
+        "{ type U; let x : U; let opt : Option(U); let j : JSON }",
+      );
+    let functor_type = () => T.arrow(signature(), signature());
+    let named = (variant, ty: Typ.t, continue) =>
+      switch (variant, ty.term) {
+      | (`Builtin, Atom(Int)) => T.var("Ord")
+      | (`Recursive, Atom(Int)) => T.var("Rec")
+      | (`Module, Atom(Int)) => alias_path("T")
+      | (`Abstract, Atom(Int)) => signature()
+      | (`Functor, Atom(Int)) => functor_type()
+      | (`User, Atom(Int)) => T.var("Number")
+      | (`Builtin, Atom(Bool)) => option_of(T.var("Number"))
+      | (`Module, Atom(Bool)) => alias_path("Opt")
+      /* All remaining families share Choice and Either for these atoms. */
+      | (_, Atom(Bool)) => T.var("Choice")
+      | (`Builtin, Atom(String)) => T.var("JSON")
+      | (`Module, Atom(String)) => alias_path("J")
+      /* Either combines the two local names in each remaining family. */
+      | (_, Atom(String)) => either()
+      /* Other forms can contain these atoms at any depth. */
+      | _ => continue(ty)
+      };
+    let with_aliases = (variant, e: Exp.t) => {
       let ctr_name =
-        if (use_builtin) {
-          "Some";
-        } else if (use_rec) {
-          "RecNil";
-        } else {
-          "Yes";
+        switch (variant) {
+        | `Builtin => "Some"
+        | `Recursive => "RecNil"
+        | `Module
+        | `User
+        | `Abstract
+        | `Functor => "Yes"
         };
       Exp.map_term(
         ~f_exp=
           (continue, e) =>
             switch (e.term) {
             | Constructor(_) => E.constructor(ctr_name, None)
-            /* Any other expression is kept. */
+            /* Recurse to constructors under any other expression. */
             | _ => continue(e)
             },
         ~f_pat=
           (continue, p) =>
             switch (p.term) {
             | Constructor(_) => P.constructor(ctr_name, None)
-            /* Any other pattern is kept. */
+            /* Recurse to constructors under any other pattern. */
             | _ => continue(p)
             },
-        ~f_typ=
-          (continue, ty) =>
-            switch (ty.term) {
-            | Atom(Int) =>
-              if (use_builtin) {
-                T.var("Ord");
-              } else if (use_rec) {
-                T.var("Rec");
-              } else if (use_mod) {
-                alias_path("AliasMod", "T");
-              } else {
-                T.var("Number");
-              }
-            | Atom(Bool) =>
-              if (use_builtin) {
-                option_of(T.var("Number"));
-              } else if (use_mod) {
-                alias_path("AliasMod", "Opt");
-              } else {
-                T.var("Choice");
-              }
-            | Atom(String) =>
-              if (use_builtin) {
-                T.var("JSON");
-              } else if (use_mod) {
-                alias_path("AliasMod", "J");
-              } else {
-                either_of(T.var("Number"), T.var("Choice"));
-              }
-            /* Any other type is kept, with aliases injected inside it. */
-            | _ => continue(ty)
-            },
+        ~f_typ=(continue, ty) => named(variant, ty, continue),
         e,
       );
+    };
+    let branch = (variant, operand) => {
+      let other =
+        switch (variant) {
+        | `Builtin => E.constructor("None", None)
+        | `User => E.asc(E.empty_hole(), T.var("Choice"))
+        | `Recursive => E.asc(E.empty_hole(), T.var("Rec"))
+        | `Module => E.asc(E.empty_hole(), alias_path("Opt"))
+        | `Abstract => E.asc(E.empty_hole(), signature())
+        | `Functor => E.asc(E.empty_hole(), functor_type())
+        };
+      E.if_(E.bool(true), operand, other);
     };
     let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
     let rec_def =
       Test_Statics_Prelude.parse_typ("+ RecNil + RecCons(Number, Rec)");
-    let wrap_program = (~variant: int, e: Exp.t): Exp.t =>
+    let wrap_program = body =>
       E.ty_alias(
         TP.var("Number"),
         T.int(),
@@ -1983,7 +1997,7 @@ module RuntimeSafeElaboration = {
                 M.mod_type(TP.var("Opt"), option_of(T.var("Choice"))),
                 M.mod_type(TP.var("J"), T.var("JSON")),
               ]),
-              with_aliases(~variant, e),
+              body,
             ),
           ),
         ),
@@ -2006,17 +2020,28 @@ module RuntimeSafeElaboration = {
         ]),
       );
     };
+    let aim = name => QuickAndSlow.aim(~minimum=40, "branches with " ++ name);
+    let inserted =
+      QuickAndSlow.aim(~minimum=500, "branches with an inserted cast");
+    let variants = [
+      (`Builtin, aim("Option")),
+      (`User, aim("a user alias")),
+      (`Recursive, aim("a recursive alias")),
+      (`Module, aim("a module type path")),
+      (`Abstract, aim("an abstract type")),
+      (`Functor, aim("a functor type")),
+    ];
     let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
       QCheck.make(
-        ~print=((_, e)) => QCheck_Util.show_core_exp(e),
-        QCheck.Gen.pair(QCheck.Gen.int_bound(3), exp_arb.gen),
+        ~print=((_, _, e)) => QCheck_Util.show_core_exp(e),
+        QCheck.Gen.(
+          pair(oneof_list(variants), exp_arb.gen)
+          |> map((((variant, aim), e)) => {
+               let operand = E.asc(with_aliases(variant, e), T.empty_hole());
+               (aim, operand, wrap_program(branch(variant, operand)));
+             })
+        ),
       );
-    let used_builtin =
-      QuickAndSlow.aim(~minimum=80, "checked with builtin aliases");
-    let used_module =
-      QuickAndSlow.aim(~minimum=80, "checked with module type aliases");
-    let used_rec =
-      QuickAndSlow.aim(~minimum=80, "checked with recursive aliases");
     let quick_cases =
       case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
     let slow_cases =
@@ -2025,18 +2050,16 @@ module RuntimeSafeElaboration = {
       ~quick=25,
       ~count=500,
       ~slow_cases,
-      ~aims=[used_builtin, used_module, used_rec],
-      "No type in an elaborated term names an alias (builtin, user, recursive, or module)",
+      ~aims=[inserted, ...List.map(variants, ~f=snd)],
+      "Types in elaborated terms have no free alias names",
       quick_cases,
-      ((variant, e)) => {
-        if (variant mod 4 == 1) {
-          QuickAndSlow.reach(used_builtin);
-        } else if (variant mod 4 == 2) {
-          QuickAndSlow.reach(used_rec);
-        } else if (variant mod 4 == 3) {
-          QuickAndSlow.reach(used_module);
+      ((aim, operand, program)) => {
+        let elab = dhexp_of_uexp(program);
+        elaboration_has_no_unresolved_type_names(elab);
+        if (has_branch_cast(operand, elab)) {
+          QuickAndSlow.reach(inserted);
         };
-        elaboration_has_no_unresolved_type_names(wrap_program(~variant, e));
+        QuickAndSlow.reach(aim);
         true;
       },
     );
@@ -2135,8 +2158,7 @@ module RuntimeSafeElaboration = {
       "a fixpoint",
       "type T = Int in fix x : T -> (1 : ?)",
     ),
-    /* Builtin aliases (`Option`, `Ord`, `JSON`, `Either`) and recursive/module
-       aliases expand at every elaboration insertion site (#2913). */
+    /* The type in a branch, a list or a type application reaches runtime. */
     names_no_alias(
       "a list with builtin Option alias",
       "let v : ? = Some(3) in [v, None]",
@@ -2172,6 +2194,14 @@ module RuntimeSafeElaboration = {
     names_no_alias(
       "a module with builtin aliases cast through ?",
       "let m : { let o : Option(Int); let j : JSON; let r : Ord } = ({ let o = Some(1); let j = Null; let r = Lt } : ?) in (m.o, m.j, m.r)",
+    ),
+    names_no_alias(
+      "a signature with a hidden type inside Option",
+      "type S = { type U; let opt : Option(U) } in fun (m : S) -> m",
+    ),
+    names_no_alias(
+      "a functor over a signature with a hidden type",
+      "type S = { type U; let opt : Option(U) } in module F(X : S) : S = X in (F : S -> S)",
     ),
   ];
 
