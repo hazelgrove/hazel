@@ -30,12 +30,11 @@ Verbose output quotes the passing test too. A failure makes the command fail.
   PASS [line 1]: test true end
   FAIL [line 2]: test false end
 
-KNOWN FAILURE #3950 (literal space). Formatting must preserve the space before
-the newline inside the string, just as running the original does.
+Formatting preserves the space before a newline inside a string.
 
-  $ printf '" \n"' | hazel format
-  "
-  "
+  $ printf '" \n"\n' >literal
+  $ hazel format <literal >formatted
+  $ diff -u literal formatted
 
 KNOWN FAILURE #3953 (probe excerpt). The failing test is "test false end".
 
