@@ -115,6 +115,9 @@ def measure_blocks(js, scratch, side, timeout, eval_bench=None, families=FAMILIE
         if "blocks" not in data and side == "base":
             return {"status": "unsupported"}
         counts, errors = data.get("blocks"), data.get("skipped", {})
+        # A base measured with its own harness may predate this family.
+        if side == "base" and counts == {} and errors == {}:
+            continue
         if (not isinstance(counts, dict) or not isinstance(errors, dict)
                 or not (counts or errors) or not all(
                     type(n) in (int, float) and 0 < n < 2**53 and n == int(n)
