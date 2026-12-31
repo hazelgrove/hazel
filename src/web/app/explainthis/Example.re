@@ -123,22 +123,8 @@ let abbreviate = Token.abbreviate(20);
    backtick fence longer than any run of backticks inside [s]. */
 let code_string_lit = (s: string): string => {
   let quoted = Token.string_quote(s);
-  let max_run = {
-    let best = ref(0);
-    let cur = ref(0);
-    String.iter(quoted, ~f=c =>
-      if (Char.equal(c, '`')) {
-        incr(cur);
-        if (cur^ > best^) {
-          best := cur^;
-        };
-      } else {
-        cur := 0;
-      }
-    );
-    best^;
-  };
-  let fence = String.make(max_run + 1, '`');
+  let ticks = String.count(quoted, ~f=Char.equal('`'));
+  let fence = String.make(ticks + 1, '`');
   fence ++ quoted ++ fence;
 };
 

@@ -18,13 +18,10 @@ let single = (~pat_id: Id.t, ~body_id: Id.t): Simple.t => {
    * representing your abstract. This is done in this indirect way so
    * as to associate representative and concrete subterms ids for
    * syntax highlighting purposes. */
-  abstract: {
-    let (p, e) = (pat("p"), exp("e"));
-    (
-      [mk_fix([[space(), p, space()]]), space(), e],
-      [(Piece.id(p), pat_id), (Piece.id(e), body_id)],
-    );
-  },
+  abstract:
+    Simple.mk_2(~first=pat, ("p", pat_id), ("e_body", body_id), (p, body) =>
+      [mk_fix([[space(), p, space()]]), space(), body]
+    ),
   /* (D) The explanation which will appear in the sidebar below the abstract */
   explanation:
     sprintf(

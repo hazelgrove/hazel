@@ -522,14 +522,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
        )
      );
 
-let rec bypass_parens_typ = (typ: Typ.t) => {
-  switch (typ.term) {
-  | Parens(t) => bypass_parens_typ(t)
-  /* Any form but parentheses is what they would be around. */
-  | _ => typ
-  };
-};
-
 /* The doc decision for one term: which group the cursor dispatched to, which of
    its forms is selected, that form's filled explanation, and the
    syntactic-form-piece -> user-term-id pairs used to highlight.
