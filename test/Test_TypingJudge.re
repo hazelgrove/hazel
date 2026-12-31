@@ -606,6 +606,9 @@ let rec tab_steps = (~tries=30, z) =>
   switch (CompletionQuery.tab_action(z)) {
   | Some(a) when tries > 0 =>
     let next = Order.perform(z, a);
+    if (phys_equal(z, next)) {
+      Alcotest.fail("Tab did not apply the offer in " ++ text_in(z));
+    };
     [next, ...tab_steps(~tries=tries - 1, next)];
   | Some(_)
   | None => []

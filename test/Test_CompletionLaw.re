@@ -156,23 +156,26 @@ let program_without_spaces = z => {
   );
 };
 
-let has_shard = (seg, id, shard) =>
-  switch (Segment.find_ctx(seg, id)) {
-  | Some((_, _, Piece.Tile(t))) =>
-    List.mem(t.shards, shard, ~equal=Int.equal)
-  | Some((_, _, Piece.Grout(_) | Secondary(_) | Projector(_)))
-  | None => false
+/* The shown closer gains its opener. If fusion consumes the tile,
+   there must be a new empty pair of the matching kind. */
+let paired_with = (~before, ~offered, seg, tid) =>
+  switch (Segment.find_ctx(seg, tid)) {
+  | Some((_, _, Piece.Tile(t))) => List.mem(t.shards, 0, ~equal=Int.equal)
+  | Some((_, _, Piece.Grout(_) | Secondary(_) | Projector(_))) => false
+  | None =>
+    Option.exists(
+      Token.label_of_opening_bracket(offered),
+      ~f=label => {
+        let pair = String.concat(label);
+        let count = seg =>
+          List.count(
+            Test_CompletionScoreboard.tokens(seg),
+            ~f=String.equal(pair),
+          );
+        count(seg) > count(before);
+      },
+    )
   };
-
-/* An offered opening delimiter paired with `tid` either added shard 0 to
-   `tid`, or collapsed the sole closing shard `tid` into an empty pair
-   (`()`, `[]`, `{}`). */
-let paired_with = (seg, tid) =>
-  has_shard(seg, tid, 0)
-  || !
-       List.exists(Segment.incomplete_tiles_deep(seg), ~f=(t: Tile.t) =>
-         Util.Id.equal(t.id, tid)
-       );
 
 let type_at_focus =
     (~put_down=false, ~before_space="", ~after_space="", model, offered) => {
@@ -235,7 +238,7 @@ let pairs_with_shown_partner = (~partner, model, seg, name, offered, after) => {
         List.exists(Segment.incomplete_tiles_deep(seg), ~f=(t: Tile.t) =>
           Util.Id.equal(t.id, tid)
         );
-      if (existed && !paired_with(actual, tid)) {
+      if (existed && !paired_with(~before=seg, ~offered, actual, tid)) {
         wrong(
           "partner",
           name,
@@ -261,7 +264,8 @@ let tab_agrees_with_typing =
   let different_partner =
     !Segment.deep_tile_complete(actual)
     && Option.exists(partner, ~f=tid =>
-         paired_with(actual, tid) && !paired_with(segment(typed), tid)
+         paired_with(~before=seg, ~offered, actual, tid)
+         && !paired_with(~before=seg, ~offered, segment(typed), tid)
        );
   if (!different_partner
       && program_without_spaces(typed) != program_without_spaces(after)) {

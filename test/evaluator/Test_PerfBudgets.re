@@ -1106,8 +1106,16 @@ let moved_signature = () => {
   let before = Segment.tiles_remolded^;
   ignore(CanonicalCompletion.for_make_term(seg));
   let after = Segment.tiles_remolded^;
-  ignore(CanonicalCompletion.for_editor(seg));
+  let offer = CanonicalCompletion.for_editor(seg);
   ignore(CanonicalCompletion.materialize_all(~sort=Exp, seg));
+  let equals =
+    List.sum(
+      (module Int), offer.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+      List.count(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+        String.equal(d.text, "=")
+      )
+    );
+  check(int, "the module and each member need an equals sign", n + 1, equals);
   check(
     int,
     "view and All reuse the plan",

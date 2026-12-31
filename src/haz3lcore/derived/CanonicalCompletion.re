@@ -393,6 +393,9 @@ let has_completed = (completed, seg) => {
      );
 };
 
+let open_bracket = (t: Tile.t) =>
+  !Tile.has_end(Right, t) && Token.is_opening_bracket(Tile.token(t, 0));
+
 /* Would the brackets that change sort across this split still read
    the way completion uses them? In a type the `let` of `type{let`
    no longer opens a definition. In a module the `let` of
@@ -490,8 +493,6 @@ let keeps_forms =
          );
     | [piece, ...rest] => check(owner, place, [piece, ...before], rest)
     };
-  let open_bracket = (t: Tile.t) =>
-    !Tile.has_end(Right, t) && Token.is_opening_bracket(Tile.token(t, 0));
   let rec fits = (before: Segment.t, after: Segment.t) =>
     switch (before, after) {
     | ([Tile(t), ...rest], [Tile(u), ...tail])
@@ -2873,9 +2874,7 @@ and complete_deep =
                     child,
                     ~f=
                       fun
-                      | Tile(t) =>
-                        !Tile.has_end(Right, t)
-                        && Token.is_opening_bracket(Tile.token(t, 0))
+                      | Tile(t) => open_bracket(t)
                       | _ => false,
                   )) {
            {
