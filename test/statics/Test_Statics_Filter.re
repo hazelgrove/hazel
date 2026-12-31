@@ -101,6 +101,14 @@ let tests = (
   "Statics.Filter",
   [
     no_static_errors(
+      "a filtered result keeps its implicit type parameter",
+      "let f = fun x -> debug hide($e) in (x : a) in f@<Int>(1)",
+    ),
+    no_static_errors(
+      "a filtered definition keeps its implicit type parameter",
+      "let id = debug hide($e) in fun (x : a) -> x in id@<Int>(1)",
+    ),
+    no_static_errors(
       "a filtered function binds its recursive name",
       "let f = debug hide($e) in fun n -> if n < 1 then 1 else n * f(n-1) in f(3)",
     ),
