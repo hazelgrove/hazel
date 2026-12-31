@@ -598,13 +598,16 @@ let normalize_char_selection = (z: t, ~root): t =>
         );
       };
 
-    let remainder_id = edge =>
-      Option.value_or_thunk(monotile_id(edge(content)), ~default=Id.mk);
-    let mk_remainder_piece = tok =>
-      typed_piece(~id=remainder_id(List.hd), tok, z, ~root);
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
+    /* Within one token the same term survives. A cut across terms can
+       carry the probe away with the copied fragment. */
+    let mk_remainder_piece = tok => {
+      let old = is_single_piece ? monotile_id(List.hd(content)) : None;
+      let id = Option.value_or_thunk(old, ~default=Id.mk);
+      typed_piece(~id, tok, z, ~root);
+    };
 
     let (left, right, caret): (Segment.t, Segment.t, caret) =
       if (is_single_piece) {
@@ -650,7 +653,7 @@ let normalize_char_selection = (z: t, ~root): t =>
           Option.to_list(right_remainder)
           |> List.map(~f=tok =>
                typed_piece(
-                 ~id=remainder_id(List.last),
+                 ~id=Id.mk(),
                  tok,
                  {
                    ...z,
