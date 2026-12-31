@@ -135,7 +135,7 @@ module Page = {
         const code = at(() => page.cell - page.scroll);
         const projector = at(() => page.cell + page.probe - page.scroll);
         const live = {closest: s => s === ".projector" ? projector : null};
-        page.focused = {closest: s => s.includes("data-probe-id") ? live : null};
+        page.focused = {closest: s => s === ".live-offside[tabindex]" ? live : null};
         page.caret = {closest: s => s === ".code-container" ? code : null};
         return page;
       })|},
