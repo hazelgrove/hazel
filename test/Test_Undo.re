@@ -250,8 +250,14 @@ let empty_cut =
           verify(empty, Local(Left, ByToken));
           verify(empty, Local(Right, ByToken));
           verify(empty, Line(Right));
-          verify([insert(q), insert("a"), backspace, undo], Local(Right, ByToken));
-          verify([insert(q), insert("a"), back, insert("b"), undo], Local(Left, ByToken));
+          verify(
+            [insert(q), insert("a"), backspace, undo],
+            Local(Right, ByToken),
+          );
+          verify(
+            [insert(q), insert("a"), back, insert("b"), undo],
+            Local(Left, ByToken),
+          );
         },
       );
     },

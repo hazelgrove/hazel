@@ -1583,7 +1583,12 @@ let tests = (
          ~quick=1,
          ~parts=20,
          ~cases=
-           histories_of(~paste_start=true, ~max_blocks=10, ~slide=slide_slice(~max_lines=6), ())
+           histories_of(
+             ~paste_start=true,
+             ~max_blocks=10,
+             ~slide=slide_slice(~max_lines=6),
+             (),
+           )
            /* Paste in one step so the short prefix includes edits after setup. */
            |> QCheck.Gen.map(keys => List.take(keys, 6)),
          ~slow_cases=histories_of(~slide=slide_source, ()),

@@ -79,7 +79,8 @@ let insert_shard =
 let sole_probed_id = (d, z: t) =>
   switch (Siblings.neighbor(d, z.relatives.siblings)) {
   | Some(Tile(old))
-      when Zipper.has_manual(z, old.id)
+      when
+        Zipper.has_manual(z, old.id)
         && List.count(Segment.ids(Zipper.zip(z)), ~f=Id.equal(old.id)) == 1 =>
     Some(old.id)
   | _ => None
@@ -96,7 +97,8 @@ let replace_shard =
     | Some(id) => id
     | None when Token.is_empty_pair(t) =>
       Option.value_or_thunk(sole_probed_id(d, z), ~default=() =>
-        Zipper.adjacent_monotile_or_new_id(d, z));
+        Zipper.adjacent_monotile_or_new_id(d, z)
+      )
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
   let+ z = delete(d, z);

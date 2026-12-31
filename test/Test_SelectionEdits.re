@@ -63,7 +63,11 @@ let deletions = [
   ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
-let selection_deletions = [Action.Destruct(Line(Left)), Destruct(Line(Right)), ...deletions];
+let selection_deletions = [
+  Action.Destruct(Line(Left)),
+  Destruct(Line(Right)),
+  ...deletions,
+];
 let unselecting: list(Action.t) = [
   Unselect,
   Project(SetIndicated(Specific(Fold))),

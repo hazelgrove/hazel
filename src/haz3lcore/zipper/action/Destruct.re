@@ -276,7 +276,8 @@ let delete_to_line_end = (z: t, ~root) => {
      this into a multi-piece selection whose repaired caret is Outer. */
   switch (z.caret, Zipper.caret_token(z), selected.selection.content) {
   | (Inner(i), Some(t), [_, ...rest])
-      when Token.is_string_or_comment(t)
+      when
+        Token.is_string_or_comment(t)
         && List.for_all(rest, ~f=Piece.is_gap)
         && snd(Token.split_nth(t, i + 1)) == snd(Token.delims(t)) =>
     None
@@ -321,17 +322,11 @@ let char_on = (d: Direction.t, z: t): option(string) => {
 
 /* Retype across a token boundary, or when swapping changes tokenization. */
 let transpose_across = (z, ~root) => {
-      let* left_c = char_on(Left, z);
-      let* right_c = char_on(Right, z);
-      let* (z1, _) = destruct(Left, z, ~root);
-      let* (z2, _) = destruct(Right, z1, ~root);
-      Settle.type_text(
-        ~auto_indent=false,
-        ~was=z,
-        [right_c, left_c],
-        z2,
-        ~root,
-      );
+  let* left_c = char_on(Left, z);
+  let* right_c = char_on(Right, z);
+  let* (z1, _) = destruct(Left, z, ~root);
+  let* (z2, _) = destruct(Right, z1, ~root);
+  Settle.type_text(~auto_indent=false, ~was=z, [right_c, left_c], z2, ~root);
 };
 
 let transpose = (z: t, ~root): option(t) =>
@@ -355,12 +350,19 @@ let transpose = (z: t, ~root): option(t) =>
         let (c2, post) = Token.split_nth(rest, 1);
         let prefix = pre ++ c2 ++ c1;
         let next = prefix ++ post;
-        if (c1 == Token.linebreak || c2 == Token.linebreak
-            || quoted && !Token.is_string_or_comment(next)) {
+        if (c1 == Token.linebreak
+            || c2 == Token.linebreak
+            || quoted
+            && !Token.is_string_or_comment(next)) {
           None;
-        } else if (!quoted && (!Form.is_potential_token(next)
-                 || Option.is_none(Zipper.adjacent_monotile_id(Right, z))
-                 || List.mem(Form.delims, next, ~equal=String.equal))) {
+        } else if (!quoted
+                   && (
+                     !Form.is_potential_token(next)
+                     || Option.is_none(
+                          Zipper.adjacent_monotile_id(Right, z),
+                        )
+                     || List.mem(Form.delims, next, ~equal=String.equal)
+                   )) {
           transpose_across(z, ~root);
         } else {
           let* z = Insert.replace_shard_inplace(Right, next, z, ~root);
@@ -369,7 +371,7 @@ let transpose = (z: t, ~root): option(t) =>
           let pos = quoted ? min(pos, Token.length(next) - 1) : pos;
           Zipper.move_over(Right, pos, Caret.set(Outer, z));
         };
-      }
+      };
     | (Inner(_), None)
     | (Outer, _) => transpose_across(z, ~root)
     };

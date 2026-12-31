@@ -225,11 +225,14 @@ module Field = {
         && in_comment(s, i)
         && String.contains(selected(span), '#')) {
       /* A partial cut keeps the comment closed at the caret. */
-      at(replace(span, "#").text, i);
+      at(
+        replace(span, "#").text,
+        i,
+      );
     } else if (a == Line(Left)
-        && f.anchor == i
-        && String.contains(selected(span), '#')
-        && in_comment(s, lo)) {
+               && f.anchor == i
+               && String.contains(selected(span), '#')
+               && in_comment(s, lo)) {
       let kept = replace(span, "#");
       at(kept.text, s.[lo] == '#' ? lo + 1 : lo);
     } else {
@@ -787,7 +790,8 @@ let comment_redo = {
   open QCheck.Gen;
   let* body = oneof_list(["", "a", "a b"]);
   let+ c = oneof_list(["z", " ", "!"]);
-  type_keys("#" ++ body) @ [Edit(Insert(c)), Undo, Edit(Destruct(Line(Right))), Redo];
+  type_keys("#" ++ body)
+  @ [Edit(Insert(c)), Undo, Edit(Destruct(Line(Right))), Redo];
 };
 
 let comment_lines = {

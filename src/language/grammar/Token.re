@@ -610,7 +610,8 @@ let mod_end = "}";
 let mod_lbl = [mod_start, mod_end];
 let empty_module = append(mod_start, mod_end);
 let is_empty_module = equal(empty_module);
-let is_empty_pair = t => is_empty_tuple(t) || is_empty_list(t) || is_empty_module(t);
+let is_empty_pair = t =>
+  is_empty_tuple(t) || is_empty_list(t) || is_empty_module(t);
 
 /* Bracket pairs: the single home for the open/close/label
  * correspondence of the paired bracket delimiters */
