@@ -545,6 +545,7 @@ let module_interface_preservation =
           "type A = Int in {type T = A; let x : T = 1}",
           "{type T = Int; type U = T; type T = Bool; let x : U = 1}",
           "{module N = {type T = Int; let x : T = 1}}",
+          "{ module N : { let x : Int } = ? }",
           "{ module y = (y=1) }",
           "{ let y = (y=1) }",
         ],

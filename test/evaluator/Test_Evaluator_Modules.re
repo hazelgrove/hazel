@@ -2029,28 +2029,22 @@ in f(y)|};
 /* A member's written type is checked when the program runs, as any annotation
    is: a value of unknown type that is not of it stops where it is given, by both
    the evaluator and the stepper. */
+let check_member_annotation = code => {
+  let e = elaborate(parse_exp(code));
+  let check_result = (label, result) =>
+    check(string, label, "true:Int + 1", printed_with_ascriptions(result));
+  check_result(code, evaluate(e));
+  switch (full_small_step_reduction(e)) {
+  | LimitedCompleted((result, _)) =>
+    check_result("step by step, " ++ code, result)
+  | StepLimitExceeded => fail("step limit exceeded for " ++ code)
+  };
+};
+
 let test_member_annotation_is_checked =
   test_case("A member's annotation is checked at run time", `Quick, () =>
     List.iter(
-      ~f=
-        code => {
-          check(
-            string,
-            code,
-            "true:Int + 1",
-            printed_with_ascriptions(parse_and_evaluate(code)),
-          );
-          switch (full_small_step_reduction(elaborate(parse_exp(code)))) {
-          | LimitedCompleted((result, _)) =>
-            check(
-              string,
-              "step by step, " ++ code,
-              "true:Int + 1",
-              printed_with_ascriptions(result),
-            )
-          | StepLimitExceeded => Alcotest.fail("step limit exceeded")
-          };
-        },
+      ~f=check_member_annotation,
       [
         {|module M = { let x : Int = (true : ?) } in M.x + 1|},
         {|let m = { let x : Int = (true : ?) } in m.x + 1|},
@@ -2063,8 +2057,18 @@ let test_member_annotation_is_checked =
         {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
         {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
         {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
-        /* Written types on module bindings stay under wider signatures,
-           parentheses, shadowing, and recursion (#2912). */
+      ],
+    )
+  );
+
+let test_member_annotation_under_wrappers =
+  test_case(
+    "Member annotations survive wider signatures, shadowing and recursion",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=check_member_annotation,
+      [
         {|module M : { let x : ? } = { let x : Int = (true : ?) } in M.x + 1|},
         {|{ let x : Int = (true : ?); let y = x + 1; let x = 2 }.y|},
         {|module M = { let (x : Int) = (true : ?) } in M.x + 1|},
@@ -2128,14 +2132,14 @@ let test_module_bindings_keep_written_types =
       parse_and_evaluate_test("2", {|{ let a = 1 x let b = 2 }.b|});
       parse_and_evaluate_test("1", {|{ let a = 1; x; let b = 2 }.a|});
       parse_and_evaluate_test("2", {|{ let a = 1; x; let b = 2 }.b|});
+      /* The last expression in the broken definition supplies x. */
       check(
-        bool,
-        "{ module x = ? x + x } evaluates without crashing",
-        true,
-        {
-          let _ = parse_and_evaluate({|{ module x = ? x + x }|});
-          true;
-        },
+        string,
+        "incomplete module",
+        "{ let x = x + x }",
+        printed_with_ascriptions(
+          parse_and_evaluate({|{ module x = ? x + x }|}),
+        ),
       );
     },
   );
@@ -2517,6 +2521,7 @@ let tests = (
     repeated_signature_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
+    test_member_annotation_under_wrappers,
     test_module_bindings_keep_written_types,
     retained_type_stepper_regression,
     retained_type_visibility,
