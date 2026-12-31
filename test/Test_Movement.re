@@ -292,23 +292,10 @@ let examples = {
       ~acts=mk("a¦b ") @ sel_smart_r(2) @ sel_l(1),
       ~goal="a§b¦ ",
     ),
-    test_case(
-      "Known fault #3949: Shift+Left after Select All drops all of end",
-      `Quick,
-      () => {
-        let z =
-          perform(
-            Test_MultilineComments.parse("test 1 end"),
-            [Select(All)],
-          );
-        check(string, "before", "test 1 end", copied_text(z));
-        check(
-          string,
-          "should keep test 1 en",
-          "test 1 ",
-          copied_text(perform(z, sel_l(1))),
-        );
-      },
+    test(
+      ~name="Shift+Left after Select All removes one letter of end",
+      ~acts=mk("test 1 end¦") @ [Action.Select(All)] @ sel_l(1),
+      ~goal="§test 1 en¦d",
     ),
     test(
       ~name="The enclosing term of the first letter is the word",

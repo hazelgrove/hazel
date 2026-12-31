@@ -242,6 +242,13 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           selection,
         },
       );
+    | Some(Tile({ shards: [_, _, ..._], _ })) =>
+      /* Select All can reassemble several delimiters. Expose the one
+         under the focus before entering it, as grow_by_char does. */
+      let* (edge, rest) = Selection.pop(z.selection);
+      let content = Selection.push_raw(edge, rest).content;
+      let selection = { ...z.selection, content };
+      shrink_by_char(d, { ...z, selection });
     | Some(p) =>
       switch (piece_max_idx(p)) {
       | None =>
