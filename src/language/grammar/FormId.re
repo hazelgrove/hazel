@@ -277,6 +277,8 @@ let label_of: t => FormLabel.t =
 let is_semi: t => bool =
   fun
   | Compound(CellJoin | CellEnd) => true
+  /* Only these compound forms separate items. A token with the same spelling
+     cannot act as a separator. */
   | _ => false;
 
 /* Does this form spell the same label as family fam?
