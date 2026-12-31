@@ -29,6 +29,7 @@ module Model = {
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
     display,
+    expanded: bool,
     theorems: Theorems.Model.t,
   };
 
@@ -49,6 +50,7 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
     display: Evaluation(Calc.Pending),
+    expanded: false,
     theorems: Theorems.Model.init,
   };
 
@@ -65,15 +67,7 @@ module Model = {
     let theorems = Theorems.Model.unpersist(p.theorems);
     switch (p.stepper) {
     | Some(stepper) => {
-        cached_settings: Calc.Pending,
-        elab: Calc.Pending,
-        cached_targets: Calc.Pending,
-        result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
-        dynamics: Calc.Pending,
-        incr_eval: Calc.Pending,
-        streaming_outbox: Calc.Pending,
-        streaming_state: Calc.Pending,
-        pending_eval_ids: Id.Map.empty,
+        ...init,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -158,6 +152,7 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
+    | ToggleExpanded
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
@@ -175,6 +170,7 @@ module Update = {
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
+    | ToggleExpanded
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -184,6 +180,11 @@ module Update = {
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
+    | (ToggleExpanded, _) =>
+      Updated.return_quiet({
+        ...model,
+        expanded: !model.expanded,
+      })
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
@@ -278,6 +279,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           display,
+          expanded,
           theorems,
         }: Model.t,
       ) => {
@@ -524,6 +526,7 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         display,
+        expanded,
         theorems,
       }: Model.t
     );
@@ -658,6 +661,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected,
         ~locked,
+        ~expanded,
         result: ProgramResult.t(ProgramResult.inner),
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
@@ -687,12 +691,24 @@ module View = {
       );
     Node.(
       div(
-        ~attrs=[Attr.classes(["cell-item", "cell-result"])],
+        ~attrs=[
+          Attr.classes(
+            ["cell-item", "cell-result"]
+            @ (locked || expanded ? [] : ["compact-result"]),
+          ),
+        ],
         result_bar(~code_view, result)
         @ (
           locked
             ? []
             : [
+              Widgets.toggle(
+                ~tooltip=expanded ? "Collapse result" : "Expand result",
+                "↕",
+                expanded,
+                _ =>
+                inject(ToggleExpanded)
+              ),
               Widgets.toggle(~tooltip="Show Stepper", "s", false, _ =>
                 inject(ToggleStepper)
               ),
@@ -727,6 +743,7 @@ module View = {
           ~inject,
           ~selected=selected == Some(Evaluation()),
           ~locked,
+          ~expanded=model.expanded,
           model.result |> Calc.get_value,
           editor |> Calc.get_saved_exc(~print="result editor missing"),
         ),

@@ -489,9 +489,37 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* Expanding a result belongs to this cell and survives an evaluation. */
+let result_expansion = () => {
+  let cell = cached_result_cell();
+  let toggle = cell =>
+    Web.CellEditor.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ResultAction(ToggleExpanded),
+      cell,
+    ).
+      model;
+  let expanded = toggle(cell);
+  let pending = with_result(Language.ProgramResult.evaluating, expanded);
+  check(
+    bool,
+    "pending refresh retains expansion",
+    true,
+    pending.result.expanded,
+  );
+  check(bool, "collapse", false, toggle(pending).result.expanded);
+  check(
+    bool,
+    "other cells start compact",
+    false,
+    cached_result_cell().result.expanded,
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case("expansion belongs to a cell", `Quick, result_expansion),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(
