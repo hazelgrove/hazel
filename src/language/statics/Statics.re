@@ -8414,21 +8414,9 @@ and resolved_utyp_to_info_map_once =
       switch (term) {
       | ProdProjection(_) => (EntryExpected, false, t)
       | _ =>
-        switch (Typ.strip_wrappers(t).term) {
-        | Path(_)
-        | Unknown(_)
-        | TypeMember(_) => (ProjectionExpected, false, t)
-        | Var(x) when Option.is_some(Ctx.lookup_var_named(ctx, x)) => (
-            ProjectionExpected,
-            false,
-            t,
-          )
-        | Var(x) =>
-          switch (Ctx.lookup_tvar_as_written(ctx, TyVar.written(x))) {
-          | None => (ProjectionExpected, false, t)
-          | Some(_) => (TypeExpected, true, Typ.resolve_vars(ctx, t))
-          }
-        | _ => (TypeExpected, true, t)
+        switch (TypeDecl.type_before_dot(ctx, t)) {
+        | Some(ty) => (TypeExpected, true, ty)
+        | None => (ProjectionExpected, false, t)
         }
       };
     let (t, m) = go(~expects=receiver, t, m);

@@ -206,6 +206,24 @@ let close_recursive =
   };
 };
 
+/* The single dot of a path needs a value. Keep the type it was
+   written on for the diagnostic, never for selecting a field. */
+let type_before_dot = (ctx, t) =>
+  switch (Typ.strip_wrappers(t).term) {
+  | Path(_)
+  | Unknown(_)
+  | TypeMember(_) => None
+  | Var(x) =>
+    if (Option.is_some(Ctx.lookup_var_named(ctx, x))) {
+      None;
+    } else {
+      Option.map(Ctx.lookup_tvar_as_written(ctx, TyVar.written(x)), ~f=_ =>
+        Typ.resolve_vars(ctx, t)
+      );
+    }
+  | _ => Some(t)
+  };
+
 /* An integer in a path is read at the parameter type, just as in
    an expression. Wait for closing so the maker can be an earlier
    member of this signature. Name resolution only binds its site. */
@@ -213,6 +231,7 @@ let needs_closing =
   TypWalk.somewhere(t =>
     switch (t.term) {
     | Sig(Open(_))
+    | Path(Select(_))
     | Path(Literal(Int(_))) => true
     | _ => false
     }
@@ -345,6 +364,9 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
               ),
             )
             |> rewrap
+          | Path(Select(t, _, _))
+              when Option.is_some(type_before_dot(ctx, t)) =>
+            rewrap(Unknown(Internal))
           | Path(Call(_)) =>
             let call = continue(ty);
             switch (Typ.term_of(call)) {

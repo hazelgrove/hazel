@@ -1465,6 +1465,14 @@ let tests = (
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
+    test_case(
+      "A single dot on a tuple type cannot introduce a typfun", `Quick, () =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("()"),
+        Test_Statics_Prelude.parse_typ("(x=(poly x, y -> ())).x"),
+      )
+    ),
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,

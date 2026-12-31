@@ -2446,5 +2446,21 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
     ),
   ]
   @ elaborations
-  @ recursive_functions,
+  @ recursive_functions
+  @ [
+    Alcotest.test_case(
+      "A type projected in a constructor argument agrees with its binding",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          /* #3571. The type argument supplies both the label and the cast. */
+          "type T(a) = + D((poly p -> a)) in let v : T((x=(x=Int), y=Bool).x) = D(true) in v",
+          "type T(a) = + D((poly p -> a)) in let v : T((x=(x=Int), y=Bool)..x) = D(true) in v",
+        ],
+        ~f=src =>
+        Alcotest.(check(bool))(src, true, holds(src))
+      )
+    ),
+  ],
 );
