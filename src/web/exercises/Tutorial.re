@@ -83,9 +83,6 @@ type pos =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Zipper.t);
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type transitionary_spec = p(string);
-
 let map = (p: p('a), f: 'a => 'b, f_hidden: 'a => 'b): p('b) => {
   {
     id: p.id,
@@ -142,16 +139,6 @@ let editor_positions = [YourImpl, HiddenTests];
 
 let positioned_editors = state =>
   List.zip_exn(editor_positions, editors(state));
-
-/* Fast-first: FastParse with pin collection; the fallback inside
-   from_backup_text logs itself (SLOW PARSE ...). */
-let zipper_of_code = code =>
-  PersistentZipper.from_backup_text(code, ~root=Exp);
-
-/* Counterpart to [export_transitionary_module] below: rebuild a spec from
- * a transitionary (string-based) module at load time. */
-let transition: transitionary_spec => spec = p =>
-  map(p, zipper_of_code, zipper_of_code);
 
 let is_editable = (pos, ~instructor_mode) => {
   switch (pos) {
@@ -262,34 +249,6 @@ let pos_of_key = (key: string): pos =>
   | _ when String.equal(key, hidden_tests_key) => HiddenTests
   | _ => failwith("invalid key")
   };
-
-// Module Export
-
-let editor_pp = (fmt, editor: Editor.t) => {
-  let zipper = editor.state.zipper;
-  let serialization = Zipper.show(zipper);
-  Format.pp_print_string(fmt, serialization);
-};
-
-let export_module = (_module_name, { eds, _ }: state) => {
-  let prefix = "let exercise: Tutorial.spec = ";
-  let record = show_p(editor_pp, eds);
-  let data = prefix ++ record ++ "\n";
-  data;
-};
-
-let transitionary_editor_pp = (fmt, editor: Editor.t) => {
-  let zipper = editor.state.zipper;
-  let code = PersistentZipper.to_string(zipper);
-  Format.pp_print_string(fmt, "\"" ++ String.escaped(code) ++ "\"");
-};
-
-let export_transitionary_module = (_module_name, { eds, _ }: state) => {
-  let prefix = "let exercise: Tutorial.spec = Tutorial.transition(";
-  let record = show_p(transitionary_editor_pp, eds);
-  let data = prefix ++ record ++ ")\n";
-  data;
-};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, PersistentZipper.t));
