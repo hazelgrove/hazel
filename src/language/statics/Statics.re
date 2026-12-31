@@ -4865,7 +4865,8 @@ and uexp_to_info_map_core =
               ...t,
               term: Var(x),
             }
-          | _ => t
+          | Some(_)
+          | None => t
           };
         };
         Typ.needs_owner(ty) ? Typ.map_member_refs(~f=from_sibling, ty) : ty;
@@ -4987,7 +4988,8 @@ and uexp_to_info_map_core =
                 && Typ.equal_up_to_aliases(ctx, local, resolved)
                   ? local : resolved,
               );
-            | _ => Some(resolved)
+            | Some(_)
+            | None => Some(resolved)
             };
           };
         };

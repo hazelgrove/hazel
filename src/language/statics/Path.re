@@ -1226,6 +1226,7 @@ let naming = (ctx, ~own, ~thing=Fun.id, ()) => {
                 List.exists(xs, ~f=Known.is_a_hole)
                   ? hole : Typ.temp(Prod(TupleEntry.with_values(es, xs))),
               );
+            /* Any non-tuple argument is a single path resolved at this slot. */
             | _ => go(~takes=Some(takes_argument(f, indices)), x)
             };
           let (near_x, x) = argument([], x);
