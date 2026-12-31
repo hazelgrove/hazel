@@ -15,6 +15,25 @@ let signatures_are_closed = exp =>
     )
   };
 
+/* An alias of a sum with a signature as payload, or of a recursive type with
+   one in its body. A random program seldom has a signature there, and each of
+   the two types is closed in a place of its own. */
+let signature_inside_type = {
+  open MenhirParser.AST;
+  let program = {
+    open QCheck.Gen;
+    let* signature = gen_signature_member(~size=2, ~fuel=2, ());
+    let+ ty =
+      oneof_list([
+        SumTyp([Variant("C", Some(signature))]),
+        RecType(VarTPat("T"), signature),
+        RecType(VarTPat("T"), ArrayType(signature)),
+      ]);
+    TyAlias(VarTPat("T"), ty, EmptyHole);
+  };
+  QCheck_Util.core_exps(QCheck.make(program));
+};
+
 /* Statics must succeed before the assertion about its map can hold. */
 let check_no_violations =
     (
@@ -850,7 +869,7 @@ let undeclared_constructors_are_marked = (~parameter, ~checked, exp) => {
 let statics_laws = {
   let parameter = QuickAndSlow.aim("capitalized module parameters");
   let checked =
-    QuickAndSlow.aim(~minimum=1, "undeclared constructors checked");
+    QuickAndSlow.aim(~minimum=50, "undeclared constructors checked");
   let law = (~quick, ~aims=[], name, holds) =>
     QuickAndSlow.law(
       ~aims,
@@ -881,6 +900,13 @@ let statics_laws = {
   @ law(
       ~quick=10,
       "Statics leaves no open signature where a type is well formed",
+      signatures_are_closed,
+    )
+  @ QuickAndSlow.law(
+      ~quick=40,
+      ~count=500,
+      "Statics leaves no open signature inside a sum or a recursive type",
+      signature_inside_type,
       signatures_are_closed,
     );
 };
