@@ -1,0 +1,18 @@
+; Copy the first study's traversal but run it over the real parser and AST.
+(rule
+ (alias default)
+ (action (progn)))
+
+(copy_files ../native-core-study/depth.ml)
+
+(executable
+ (name stack_probe)
+ (modules stack_probe depth parser_work)
+ (flags
+  (:standard -open Core -open Language -open MenhirParser))
+ (libraries core language menhirParser)
+ (modes js wasm)
+ (wasm_of_ocaml
+  (compilation_mode whole_program)
+  (flags
+   (:standard -w no-overriding-primitive))))
