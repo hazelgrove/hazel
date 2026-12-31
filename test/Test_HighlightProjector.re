@@ -62,20 +62,29 @@ let explain = (~caret_on=shown_projector, source: string) => {
     );
   fst(Web.ExplainThis.color_map_of(~globals, decision))
   |> Id.Map.keys
-  |> List.map(~f=id =>
-       (
-         Test_ExplainThis.canonical_id(statics.info_map, id),
-         !
-           List.is_empty(
-             Web.Highlight.color(
-               ~syntax,
-               ~font_metrics=Web.FontMetrics.init,
-               ["highlight"],
-               id,
-             ),
-           ),
-       )
-     )
+  |> List.map(~f=id => {
+       let nodes =
+         Web.Highlight.color(
+           ~syntax,
+           ~font_metrics=Web.FontMetrics.init,
+           ["highlight"],
+           id,
+         );
+       let term = Test_ExplainThis.canonical_id(statics.info_map, id);
+       let visible =
+         if (String.is_prefix(term, ~prefix="^^")) {
+           module H = Virtual_dom_test_helpers.Node_helpers;
+           let view =
+             H.unsafe_convert_exn(Virtual_dom.Vdom.Node.span(nodes));
+           !
+             List.is_empty(
+               H.select(view, ~selector=".projector-highlight.highlight"),
+             );
+         } else {
+           !List.is_empty(nodes);
+         };
+       (term, visible);
+     })
   |> List.sort(~compare=Poly.compare);
 };
 

@@ -54,7 +54,9 @@ let literal_columns = lines => {
 
 let literals = {
   open QCheck.Gen;
-  let line = string_size(~gen=oneof_list(['r', ' ', 'x']), int_bound(12));
+  let line =
+    list_size(int_bound(12), oneof_list(["r", " ", "x", "日"]))
+    |> map(String.concat(~sep=""));
   QCheck.make(
     ~print=QCheck.Print.list(QCheck.Print.string),
     list_size(int_range(2, 5), line),
