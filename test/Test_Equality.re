@@ -36,6 +36,21 @@ let tests = (
           check_both("written ", parse);
           check_both("resolved ", text => resolve(parse(text)));
         };
+        compare(
+          true,
+          "fun (m,n) -> (x:f(m,n).T)",
+          "fun (a,b) -> (x:f(a,b).T)",
+        );
+        compare(
+          true,
+          "fun (m,n) -> (x:f((m,n)).T)",
+          "fun (a,b) -> (x:f((a,b)).T)",
+        );
+        compare(
+          false,
+          "fun (m,n) -> (x:f((m,n)).T)",
+          "fun (a,b) -> (x:f((b,a)).T)",
+        );
         compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
         compare(
           true,

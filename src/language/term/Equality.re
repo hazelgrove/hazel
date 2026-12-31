@@ -1080,6 +1080,11 @@ let equality_with =
       };
     let rec receiver = (p: Typ.t, q: Typ.t) =>
       switch (p.term, q.term) {
+      /* An ignored wrapper does not turn a value argument into a type. */
+      | (Parens(x), _) when ignore_parens => receiver(x, q)
+      | (_, Parens(y)) when ignore_parens => receiver(p, y)
+      | (Projector(_, x), _) when ignore_projectors => receiver(x, q)
+      | (_, Projector(_, y)) when ignore_projectors => receiver(p, y)
       | (Prod(xs), Prod(ys)) when exp_alpha || type_alpha =>
         List.equal(tuple_entry(alphas_exp, alphas_typ, receiver), xs, ys)
       | (TypTuple(xs), TypTuple(ys)) when exp_alpha || type_alpha =>
