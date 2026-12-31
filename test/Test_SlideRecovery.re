@@ -160,35 +160,14 @@ let retired_lesson = () => {
 };
 
 let cut_link = () => {
-  let pad =
-    ScratchMode.Scratchpad.mk_code(
-      ~name="A",
-      ~editor=
-        CellEditor.Model.mk(
-          Haz3lcore.Editor.Model.mk(
-            Test_ProjectorEdits.parse("12"),
-            ~root=Exp,
-          ),
-        ),
-      (),
-    );
-  let args =
-    ScratchMode.Update.share_params(pad)
-    |> List.filter_map(~f=((k, v)) =>
-         Option.map(v, ~f=v =>
-           (k, String.equal(k, "share") ? String.drop_suffix(v, 1) : v)
-         )
-       )
-    |> Js_of_ocaml.Url.encode_arguments;
   let opened =
-    Test_ExportAll.with_query(args, () =>
-      ScratchMode.integrate_share(
-        ~settings,
-        {
-          current: 0,
-          scratchpads: [],
-        },
-      )
+    Test_ExportAll.follow_share(
+      ~edit_share=value => String.drop_suffix(value, 1),
+      Test_ExportAll.selected_pad("12"),
+      {
+        current: 0,
+        scratchpads: [],
+      },
     );
   check(
     string,
