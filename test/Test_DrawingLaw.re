@@ -205,8 +205,11 @@ let edits = size =>
   QCheck.make(Order.gen_actions(~size), ~print=Edit.show_edit);
 let law =
   QuickAndSlow.law(
-    ~quick=3,
+    /* Each move and edit draws a reference frame. Try two sequences
+       in quick and keep all ten batches of longer sequences in full. */
+    ~quick=2,
     ~count=150,
+    ~parts=10,
     ~slow_cases=edits(5),
     ~aims=[observations],
     "each edited layout and picture agree with drawing the whole program",

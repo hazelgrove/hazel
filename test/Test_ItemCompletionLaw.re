@@ -232,7 +232,9 @@ let edit_law = {
   let cases = size =>
     QCheck.make(Order.gen_actions(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=3,
+    /* A sequence can include twelve moves before its edits. Compare
+       every state in two quick sequences and all 1,000 in full. */
+    ~quick=2,
     ~count=1000,
     ~slow_cases=cases(6),
     ~aims=[keys, changes, repairs],
@@ -250,9 +252,11 @@ let entered = size => {
   open QCheck.Gen;
   let* (kind, root) = roots;
   let+ tree = Order.gen_tree(kind, size);
-  let actions =
-    Language.Token.to_list(Order.text_of(tree))
-    |> List.map(~f=key => Action.Insert(key));
+  /* Even a size-one module can take 32 keys. Check every prefix of
+     the first 20 keys in quick, and the entire text in full. */
+  let keys = Language.Token.to_list(Order.text_of(tree));
+  let keys = QuickAndSlow.is_quick_run ? List.take(keys, 20) : keys;
+  let actions = List.map(keys, ~f=key => Action.Insert(key));
   (root, "", actions);
 };
 
