@@ -398,17 +398,19 @@ let probe_parts = (~grouped=false, text) => {
   let bare =
     List.fold(omit, ~init=text, ~f=(s, (at, token)) =>
       String.prefix(s, at)
+      ++ (grouped ? "^^fold" : "")
       ++ String.drop_prefix(s, at + String.length(token))
     );
   (probes, bare);
 };
 
-/* Menhir groups the operand. Typing expands the probe before its
-   neighbours arrive. Check each against the corresponding plain text. */
+/* A fold groups the operand as Menhir does and same_term ignores its
+   wrapper, leaving ordinary parentheses visible. Typing expands the
+   probe before its neighbours arrive, so check that reading bare. */
 let only_probe_grouping = (text, term, typed) => {
   let agrees = (expected, grouped) =>
     Option.exists(editor_zipper(snd(probe_parts(~grouped, text))), ~f=z =>
-      Test_MenhirFuzz.equal_terms(expected, read(segment(z)))
+      same_term(expected, read(segment(z)))
     );
   agrees(term, true) && agrees(typed, false);
 };
@@ -1326,6 +1328,9 @@ let probe_neighbours =
     "moving a probe keeps adjacent operands and grouping",
     `Quick,
     () => {
+      let grouped = "^^probe(x + 1) * (2)";
+      check_disagreement(~allowed=true, grouped, grouped);
+      check_disagreement(grouped, "^^probe(x + 1) * 2");
       check_disagreement("1 + ^^probe(x + 1) * ()", "1 + ^^probe(x + 1) * ?");
       check_disagreement("^^probe(x + 1) * ()", "^^probe(x + 1) * ?");
       check_disagreement(

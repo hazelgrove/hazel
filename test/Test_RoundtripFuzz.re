@@ -1631,7 +1631,27 @@ let exact_neighbours =
         true,
         Promise.exact_print_is_the_text(normalized, exact),
       );
-      let changed = typed({|("ab", 1 : (+ A(Int)), 5)|});
+      /* Keep every ID so the lost blank alone breaks the exact print. */
+      let changed =
+        Segment.map_deep(
+          List.map(~f=(p: Piece.t) =>
+            switch (p) {
+            | Tile({ form: Tok({|"a b"|}), _ } as t) =>
+              Piece.Tile({
+                ...t,
+                form: Tok({|"ab"|}),
+              })
+            /* Only the selected literal changes. */
+            | _ => p
+            }
+          ),
+          exact,
+        );
+      Alcotest.(check(bool))(
+        "the change preserves every piece ID",
+        true,
+        List.equal(Id.equal, Segment.ids(exact), Segment.ids(changed)),
+      );
       Alcotest.(check(bool))(
         "a string keeps its blanks",
         false,
