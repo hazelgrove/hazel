@@ -250,5 +250,7 @@ and equal_piece = (a: Base.piece, b: Base.piece) =>
     ProjectorCore.Kind.equal(p1.kind, p2.kind)
     && String.equal(p1.model, p2.model)
     && equal_piece(p1.syntax, p2.syntax)
+  /* Each constructor matches itself above. Any remaining pair has
+     different constructors, and a new left constructor must be handled. */
   | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
   };
