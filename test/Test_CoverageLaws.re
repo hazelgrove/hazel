@@ -2130,6 +2130,21 @@ module Said = {
     QCheck.Gen.(list_size(int_range(1, 5), gen_at(~stray, shape), rs));
   };
 
+  /* Arms that leave nothing out at either of two types, so that only values
+     of neither are missed. The draws above seldom make such a case. */
+  let gen_complete_at_two = rs => {
+    open QCheck.Gen;
+    let any = Silent("_");
+    let whole = [
+      [Leaf("Bool", "(_ : Bool)")],
+      [Nil, Cons(any, any)],
+      [Tuple([(None, any), (None, any)])],
+      [Ctr("Box", "K", Some(any)), Ctr("Box", "M", None)],
+    ];
+    let types = List.take(shuffle_list(whole, rs), 2);
+    shuffle_list(List.concat(types), rs);
+  };
+
   /* The missing case, whatever other marks there are */
   let missing_case = src => {
     let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
@@ -2210,7 +2225,7 @@ module Said = {
 
   let first = QuickAndSlow.aim(~minimum=100, "of what the first arm says");
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
-  let none = QuickAndSlow.aim(~minimum=1, "of no arm's type");
+  let none = QuickAndSlow.aim(~minimum=5, "of no arm's type");
 
   let is_matched_by_none = (~some=true, ps, shown) =>
     switch (List.find(ps, ~f=can_match(~some, _, shown))) {
@@ -2233,7 +2248,10 @@ module Said = {
       QCheck.make(
         ~print=on_unknown,
         ~shrink=QCheck.Shrink.list,
-        gen(~stray=4),
+        QCheck.Gen.oneof_weighted([
+          (19, gen(~stray=4)),
+          (1, gen_complete_at_two),
+        ]),
       ),
       ps =>
       switch (missing_case(on_unknown(ps))) {
