@@ -62,28 +62,41 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
   go(before, after);
 };
 
-/* The only extra edit permitted away from the original insertion is
-   one separator on each side of the operand where Tab landed. */
-let with_operand_padding = (after, matches) => {
+/* Only a chip may add a separator on either side of its landing
+   point. Outside an operand gap it must separate a word from the
+   next letter, as after the closing 'end' of a filled case. */
+let with_operand_padding = (~chip, after, matches) => {
   let f = read(after);
-  matches(f.text)
-  || (
-    switch (Zipper.generalized_neighbor(Right, after)) {
-    | Some(Grout({ shape: Convex, _ })) =>
-      let l = String.prefix(f.text, f.focus);
-      let r = String.drop_prefix(f.text, f.focus);
-      let left = String.is_suffix(l, ~suffix=" ");
-      let right = String.is_prefix(r, ~prefix=" ");
-      left
-      && matches(String.drop_suffix(l, 1) ++ r)
-      || right
-      && matches(l ++ String.drop_prefix(r, 1))
-      || left
-      && right
-      && matches(String.drop_suffix(l, 1) ++ String.drop_prefix(r, 1));
-    | _ => false
-    }
-  );
+  if (matches(f.text)) {
+    true;
+  } else if (!chip) {
+    false;
+  } else {
+    let hole =
+      switch (Zipper.generalized_neighbor(Right, after)) {
+      | Some(Grout({ shape: Convex, _ })) => true
+      | _ => false
+      };
+    let l = String.prefix(f.text, f.focus);
+    let r = String.drop_prefix(f.text, f.focus);
+    let left =
+      String.is_suffix(l, ~suffix=" ")
+      && (
+        hole
+        || String.length(l) > 1
+        && Char.is_alpha(l.[String.length(l) - 2])
+      );
+    let right =
+      String.is_prefix(r, ~prefix=" ")
+      && (hole || String.length(r) > 1 && Char.is_alpha(r.[1]));
+    left
+    && matches(String.drop_suffix(l, 1) ++ r)
+    || right
+    && matches(l ++ String.drop_prefix(r, 1))
+    || left
+    && right
+    && matches(String.drop_suffix(l, 1) ++ String.drop_prefix(r, 1));
+  };
 };
 
 /* Completing a form can reindent its body, even on an earlier line.
@@ -102,7 +115,7 @@ let insert_at = (key, before: Field.t, offered, after) => {
     && unpad(String.sub(actual, ~pos=i, ~len=n))
     == unpad(unindent(offered));
   };
-  if (!with_operand_padding(after, matches)) {
+  if (!with_operand_padding(~chip=key == "chip", after, matches)) {
     wrong(
       "offer",
       key,
