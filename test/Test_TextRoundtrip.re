@@ -219,6 +219,7 @@ let quote_cases = [
     "let s = \"\"\nin s",
   ),
   quote_case("multiline string", "\"a\nb\"", "\"a\nb\""),
+  quote_case("unclosed comment keeps the next line", "1 #a\n1", "1 #a\n1#"),
   quote_case("multiline comment", "#a\nb# 1", "#a\nb# 1"),
   quote_case("multiline label", "`a\nb`", "`a\nb`"),
 ];
@@ -239,13 +240,10 @@ let quote_law =
     QCheck.(
       triple(
         oneof_list(["\"", Token.label_delim]),
-        make(
-          ~print=String.escaped,
-          Gen.string_size(
-            ~gen=Gen.char_range('a', 'z'),
-            Gen.int_range(0, 12),
-          ),
-        ),
+        oneof([
+          string_size_of(Gen.int_range(0, 12), Gen.char_range('a', 'z')),
+          oneof_list(["é👍", "¿", "⧖", "á"]),
+        ]),
         int_range(0, 100),
       )
     ),
