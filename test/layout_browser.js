@@ -531,33 +531,51 @@ async function undoDrawer({page, check}) {
   }
 }
 
-// The end of the program can reach the middle of the pane. Short programs
-// and results already taller than half a pane need no extra scroll range.
-async function pageEnd(page) {
-  await page.setViewportSize({width: 820, height: 600});
-  await scratch(page, "42", "42");
-  const main = page.locator("#main");
-  assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0);
-  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
-  for (const height of [600, 400]) {
-    await page.setViewportSize({width: 820, height});
-    await settle(page);
-    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
-    await settle(page);
-    const {middle, caret} = await main.evaluate(m => {
-      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
-      return {middle: m.getBoundingClientRect().top + m.clientHeight / 2,
-        caret: row.top + row.height / 2};
-    });
-    assert(caret <= middle && (await position(page)).visible,
-      "last row can reach the middle of the pane");
-  }
+// Results stay flush with the code and supply any space they already occupy.
+async function resultSpace(page, main) {
   const result = main.locator(".cell-result").first();
   await result.evaluate(el => { el.style.minHeight = "400px"; });
   await settle(page);
-  near(await main.evaluate(m => m.scrollHeight - m.querySelector(".cell").offsetHeight),
-    0, "tall result supplies the scroll range");
+  const bounds = await main.evaluate(m => {
+    const code = m.querySelector(".code-scroll").getBoundingClientRect();
+    const result = m.querySelector(".cell-result").getBoundingClientRect();
+    return {gap: result.top - code.bottom, height: m.scrollHeight,
+      content: code.height + result.height};
+  });
+  near(bounds.gap, 0, "result follows the code");
+  near(bounds.height, bounds.content, "tall result supplies the scroll range");
+  await result.click({position: {x: 8, y: 8}});
   await result.evaluate(el => el.style.removeProperty("min-height"));
+}
+
+// Programs whose last line already fits above the middle need no extra scroll.
+async function pageEnd(page) {
+  const main = page.locator("#main");
+  for (const [height, source, token] of [[170, "1", "1"], [400, "1+\n".repeat(5) + "42", "42"]]) {
+    await page.setViewportSize({width: 820, height});
+    await scratch(page, source, token);
+    assert.equal(await main.evaluate(m => m.scrollHeight - m.clientHeight), 0, "fits at " + height);
+  }
+  await scratch(page, "let x = 1 in\n".repeat(28) + "43", "43");
+  const bar = page.locator("#sample-focus-bar");
+  for (const height of [600, 400]) {
+    await page.setViewportSize({width: 820, height});
+    if (height === 400) await bar.evaluate(el => { el.style.height = "100px"; });
+    await settle(page);
+    await main.evaluate(m => { m.scrollTop = m.scrollHeight; });
+    await settle(page);
+    const {middle, caret, target} = await main.evaluate(m => {
+      const row = m.querySelector(".code-editor.selected #caret").getBoundingClientRect();
+      const box = m.getBoundingClientRect();
+      return {middle: box.top + m.clientHeight / 2, caret: row.top + row.height / 2,
+        target: document.elementFromPoint(box.left + 8, box.bottom - 8).id};
+    });
+    near(caret, middle, "last caret at maximum scroll");
+    assert((await position(page)).visible);
+    assert.equal(target, "main", "empty space lets pointer events through");
+  }
+  await bar.evaluate(el => el.style.removeProperty("height"));
+  await resultSpace(page, main);
 }
 
 /* Left and Right on one line never alternate which edge is clipped.
