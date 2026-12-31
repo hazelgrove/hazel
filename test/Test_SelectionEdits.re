@@ -246,16 +246,29 @@ let delete_suffix =
   );
 
 let select_digit = (z, col, d) => {
-  let point: Util.Point.t = {row: 0, col};
-  Test_Editing.perform(z, [
-    Select(All), Probe(ToggleManual), Move(Point(point, None)),
-    Select(Resize(Local(d, ByChar))),
-  ]);
+  let point: Util.Point.t = {
+    row: 0,
+    col,
+  };
+  Test_Editing.perform(
+    z,
+    [
+      Select(All),
+      Probe(ToggleManual),
+      Move(Point(point, None)),
+      Select(Resize(Local(d, ByChar))),
+    ],
+  );
 };
 
 /* Editing part of a probed number keeps the probe on the remaining number. */
 let keeps_probe = ((n, left)) => {
-  let z = select_digit(AtOnce.zipper(string_of_int(11 + n)), 1, left ? Left : Right);
+  let z =
+    select_digit(
+      AtOnce.zipper(string_of_int(11 + n)),
+      1,
+      left ? Left : Right,
+    );
   let id = Piece.id(List.hd_exn(Zipper.zip(z)));
   let probed = z =>
     Zipper.has_manual(z, id)
@@ -294,6 +307,29 @@ let probe_law =
     keeps_probe,
   );
 
+let sum_probe =
+  Alcotest.test_case(
+    "retyping a selected digit preserves the sum probe",
+    `Quick,
+    () => {
+      let start = select_digit(AtOnce.zipper("1.+.1.2"), 5, Left);
+      let (id, _) = List.hd_exn(start.refractors.manuals);
+      let cut =
+        Test_Editing.perform(start, [Destruct(Local(Left, ByChar))]);
+      Alcotest.(check(string))("cut", "1.+..2", text(cut));
+      let after = Test_Editing.perform(cut, [Insert("1")]);
+      Alcotest.(check(bool))("probe", true, Zipper.has_manual(after, id));
+      Alcotest.(check(option(string)))(
+        "probed term",
+        Some("1.+.1.2"),
+        Option.map(
+          TermData.segment(id, CachedSyntax.init(after).term_data),
+          ~f=print,
+        ),
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -303,6 +339,7 @@ let tests = (
       probe_follows_projector,
     ),
     delete_suffix,
+    sum_probe,
     ...probe_law @ law,
   ]
   @ [
