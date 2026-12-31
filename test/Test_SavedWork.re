@@ -456,6 +456,37 @@ let stored_actions = (~flush: Test_HazelDB.flush, expected) => {
   check(int, "committed count", List.length(expected), LogCount.get());
 };
 
+/* Pre-section rows left in IndexedDB must not poison newly exported logs. */
+let log_ignores_legacy_rows = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    open Js_of_ocaml;
+    let db = Js.Unsafe.get(FakePage.window, "indexedDB");
+    let seed = (k, v) =>
+      ignore(
+        Js.Unsafe.meth_call(
+          db,
+          "seedLog",
+          [|
+            Js.Unsafe.inject(Js.string(k)),
+            Js.Unsafe.inject(Js.string(v)),
+          |],
+        ),
+      );
+    seed("1735000000001", "(1735000000001. (Globals Undo))");
+    seed("!0000000000", "(1735000000002. (Globals Redo))");
+    save("scratch", 0, [("A", "1")]);
+    let editors = Test_SaveLeft.open_in(Scratch).current.editors;
+    let action: Log.Entry.t = (3., Globals(Undo));
+    Log.Entry.save(~editors, action);
+    let log = exported_log(~flush);
+    check_actions([action], Log.read(log) |> Result.ok_or_failwith);
+    Log.sync_count();
+    flush();
+    check(int, "legacy rows excluded from count", 1, LogCount.get());
+    Log.import(log);
+    stored_actions(~flush, [action]);
+  });
+
 let section =
   Sexplib.Sexp.of_string(
     "(Section (build demo) (mode Scratch) (assignment (A)))",
@@ -1540,6 +1571,10 @@ let tests = (
   "Saved work",
   [
     row("tag each build and assignment run once", log_sections),
+    row(
+      "pre-section rows do not poison exported logs",
+      log_ignores_legacy_rows,
+    ),
     row("clearing starts a new run on the current exercise", log_clear),
     row(
       ~speed=`Slow,

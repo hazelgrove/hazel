@@ -98,7 +98,15 @@ let transactions = () =>
               transaction: tx,
               get: k => request(() => rows.get(k)),
               count: () => request(() => rows.size),
-              getAll: () => request(() => keys().map(k => rows.get(k))),
+              getAll: range =>
+                request(() =>
+                  keys()
+                    .filter(k =>
+                      (!range || range.lower === undefined || (range.openLower ? k > range.lower : k >= range.lower)) &&
+                      (!range || range.upper === undefined || (range.openUpper ? k < range.upper : k <= range.upper))
+                    )
+                    .map(k => rows.get(k))
+                ),
               getAllKeys: () => request(keys),
               openCursor() {
                 const r = {}, iterator = keys().values();
@@ -147,6 +155,7 @@ let transactions = () =>
           return r;
         },
         get(k) { return tables.kv.get(k); },
+        seedLog(k, v) { tables.log.set(k, v); },
         flush(n, failOpen) { fail = n; while (opens.length) opens.shift()(failOpen); }
       };
     })()

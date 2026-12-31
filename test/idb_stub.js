@@ -52,10 +52,10 @@ if (typeof document === "undefined") {
 globalThis.Worker ??= class Worker { postMessage() {} terminate() {} };
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
-    only: () => ({}),
-    bound: () => ({}),
-    lowerBound: () => ({}),
-    upperBound: () => ({}),
+    only: v => ({lower: v, upper: v}),
+    bound: (lower, upper, openLower, openUpper) => ({lower, upper, openLower: !!openLower, openUpper: !!openUpper}),
+    lowerBound: (lower, openLower) => ({lower, openLower: !!openLower}),
+    upperBound: (upper, openUpper) => ({upper, openUpper: !!openUpper}),
   };
 }
 if (typeof indexedDB === "undefined") {
