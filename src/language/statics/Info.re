@@ -663,9 +663,7 @@ let exp_probe_targets: exp => SubexpProbeTargets.t = ({ probe_targets, _ }) => p
 let pat_probe_targets: pat => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
 let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => constraint_;
 
-/* Thin dispatcher; detection logic lives in Mark.is_syntax_error. */
-let is_syntax_error = (ci: t): bool =>
-  Mark.is_syntax_error(sort_of(ci), marks_of(ci));
+let is_syntax_error = (ci: t): bool => Mark.is_syntax_error(marks_of(ci));
 
 let is_label = (info: t): bool =>
   switch (info) {

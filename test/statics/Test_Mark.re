@@ -1,7 +1,5 @@
-/* Mark.t's declaration order is its priority order (see the NOTE in
-   Mark.re): compare and highest rank marks by constructor position, and
-   is_syntax_error builds on highest for expressions and patterns. These
-   tests pin that ordering down, plus the serializers that persist marks. */
+/* Mark.t's declaration order determines message priority. The Problems
+   panel classifies syntax independently of that order. */
 open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
@@ -162,88 +160,44 @@ let highest_tests = [
   ),
 ];
 
+/* A higher-priority message such as Redundant cannot hide broken
+   syntax in the Problems panel, whichever mark comes first. */
+let syntax_survives_another_mark = (a, b) => {
+  let syntax = Mark.is_syntax_error;
+  Bool.equal(syntax([a, b]), syntax([a]) || syntax([b]));
+};
+
 let syntax_error_tests = [
-  test_case("A bad token or multi-hole on top is a syntax error", `Quick, () => {
-    List.iter(
-      [Sort.Exp, Sort.Pat, Sort.Label, Sort.Sig, Sort.MPat],
-      ~f=sort => {
-        let s = Sort.show(sort);
-        check(
-          bool,
-          s ++ " BadToken",
-          true,
-          Mark.is_syntax_error(sort, [BadToken("@")]),
-        );
-        check(
-          bool,
-          s ++ " IsMulti",
-          true,
-          Mark.is_syntax_error(
-            sort,
-            [DuplicateVar("x", Typ.int()), IsMulti],
-          ),
-        );
-        check(bool, s ++ " no marks", false, Mark.is_syntax_error(sort, []));
-        check(
-          bool,
-          s ++ " type error only",
-          false,
-          Mark.is_syntax_error(sort, [Free("x")]),
-        );
-      },
-    )
-  }),
   test_case(
-    "Exp: TypParseFailure is not an expression syntax error", `Quick, () =>
-    check(
-      bool,
-      "TypParseFailure",
-      false,
-      Mark.is_syntax_error(Exp, [TypParseFailure]),
-    )
-  ),
-  test_case(
-    "Typ: any bad token or parse failure counts",
+    "Which marks report broken syntax",
     `Quick,
     () => {
+      check(bool, "no marks", false, Mark.is_syntax_error([]));
       check(
-        bool,
-        "BadToken under Free",
-        true,
-        Mark.is_syntax_error(Typ, [Free("x"), BadToken("@")]),
+        list(mark),
+        "syntax marks",
+        [BadToken("@"), TypParseFailure, IsMulti],
+        List.filter(ordered(), ~f=m => Mark.is_syntax_error([m])),
       );
-      check(
-        bool,
-        "TypParseFailure",
-        true,
-        Mark.is_syntax_error(
-          Typ,
-          [TypFreeTypeVariable("a"), TypParseFailure],
-        ),
-      );
-      check(bool, "IsMulti", false, Mark.is_syntax_error(Typ, [IsMulti]));
-      check(bool, "no marks", false, Mark.is_syntax_error(Typ, []));
     },
   ),
-  test_case("Other sorts never report syntax errors", `Quick, () =>
-    List.iter(
-      [
-        Sort.Drv(Jdmt),
-        Sort.Any,
-        /* TPat -> false is current behavior, tracked as a potential bug in
-           #3336; not enshrined as permanent spec. */
-        Sort.TPat,
-        Sort.Rul,
-        Sort.Mod,
-      ],
-      ~f=sort =>
-      check(
-        bool,
-        Sort.show(sort),
-        false,
-        Mark.is_syntax_error(sort, [BadToken("@"), TypParseFailure]),
-      )
-    )
+  test_case(
+    "Any syntax mark decides the category",
+    `Quick,
+    () => {
+      let marks = ordered();
+      List.iter(marks, ~f=a =>
+        List.iter(marks, ~f=b =>
+          if (!syntax_survives_another_mark(a, b)) {
+            failf(
+              "syntax_survives_another_mark: %s and %s",
+              Mark.show(a),
+              Mark.show(b),
+            );
+          }
+        )
+      );
+    },
   ),
 ];
 
