@@ -803,7 +803,7 @@ let tests = [
          committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
-        `Quick,
+        `Slow,
         slide_takes_the_fast_parse_path,
       ),
       test_case(

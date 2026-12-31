@@ -492,19 +492,24 @@ let example_view =
     ];
 };
 
-/* Curried function-definition sugar `f(x)(y)…` as `(f, [x, y, …])`: Some only
-   when there are at least two argument groups. */
-let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
-  let rec go = (p: Pat.t, args) =>
-    switch (p.term) {
-    | Ap(fn, arg) => go(fn, [arg, ...args])
-    | _ => (p, args)
+/* Statics recognizes the whole written header, including type parameters
+   between value arguments. Both sidebar views show its value slots in order. */
+let definition_header = (written: Pat.t) =>
+  switch (SugaredLet.detect(written)) {
+  | Some((head, parameters, _)) =>
+    let x_id = Pat.rep_id(head);
+    switch (List.map(SugaredLet.value_params(parameters), ~f=Pat.rep_id)) {
+    | [] => `Types(x_id)
+    | [arg_id] => `Function((x_id, arg_id))
+    | args => `Curried((x_id, args))
     };
-  switch (go(pat, [])) {
-  | (head, [_, _, ..._] as args) => Some((head, args))
-  | _ => None
+  | None =>
+    switch (Pat.unannotated(written).term) {
+    | Ap(x, arg) when Option.is_some(Pat.ctr_name(x)) =>
+      `Constructor((Pat.rep_id(x), Pat.rep_id(arg)))
+    | _ => `Invalid
+    }
   };
-};
 
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
@@ -1209,8 +1214,8 @@ let decide =
           };
         }
       | Var(n) => get_message(TerminalExp.var_exps(n))
-      | Let(pat, def, body) =>
-        let pat = Pat.unannotated(pat);
+      | Let(written, def, body) =>
+        let pat = Pat.unannotated(written);
         let pat_id = IdTagged.rep_id(pat);
         let def_id = IdTagged.rep_id(def);
         let body_id = IdTagged.rep_id(body);
@@ -1295,48 +1300,30 @@ let decide =
             let group = LetExp.lets_tuple(~def_id, ~pat_id, ~n, ~body_id);
             get_message(group);
           };
-        | Ap(x, arg) =>
-          let x_id = IdTagged.rep_id(x);
-          let arg_id = IdTagged.rep_id(arg);
-          let lets_ap =
-            switch (Pat.ctr_name(x), curried_spine(pat)) {
-            | (Some(_), _) =>
+        | Ap(_)
+        | TypeParams(_) =>
+          get_message(
+            switch (definition_header(written)) {
+            | `Constructor(x_id, arg_id) =>
               LetExp.lets_conap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
-            | (None, Some((head, args))) =>
+            | `Function(x_id, arg_id) =>
+              LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id, ~body_id)
+            | `Curried(x_id, arg_ids) =>
               LetExp.lets_curried_funap(
                 ~def_id,
-                ~x_id=Pat.rep_id(SugaredLet.binder(head)),
-                ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
+                ~x_id,
+                ~arg_ids,
                 ~pat_id,
                 ~body_id,
               )
-            | (None, None) =>
-              LetExp.lets_funap(
-                ~def_id,
-                ~x_id=Pat.rep_id(SugaredLet.binder(x)),
-                ~arg_id,
-                ~pat_id,
-                ~body_id,
-              )
-            };
-          get_message(lets_ap);
+            | `Types(x_id) =>
+              LetExp.lets_type_params(~def_id, ~pat_id, ~x_id, ~body_id)
+            | `Invalid => LetExp.lets_multihole(~def_id, ~pat_id, ~body_id)
+            },
+          )
         | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           get_message(LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id))
-        | TypeParams(_) =>
-          switch (SugaredLet.detect(pat)) {
-          | Some((head, _, _)) =>
-            get_message(
-              LetExp.lets_type_params(
-                ~def_id,
-                ~pat_id,
-                ~x_id=Pat.rep_id(head),
-                ~body_id,
-              ),
-            )
-          | None =>
-            get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
-          }
         | Qualified(_) =>
           get_message(LetExp.lets_multihole(~def_id, ~pat_id, ~body_id))
         | Parens(_)
@@ -1646,21 +1633,18 @@ let decide =
         | _ => basic(TuplePat.tuple(~n))
         };
       }
-    | TypeParams(_) => Prose("Type parameters of a definition")
-    | Ap(x, arg) =>
-      let x_id = IdTagged.rep_id(x);
-      let arg_id = IdTagged.rep_id(arg);
-      switch (Pat.ctr_name(x), curried_spine(pat)) {
-      | (Some(_), _) => get_message(AppPat.conaps(~x_id, ~arg_id))
-      | (None, Some((head, args))) =>
-        get_message(
-          AppPat.curried_funaps(
-            ~x_id=IdTagged.rep_id(head),
-            ~arg_ids=List.map(args, ~f=IdTagged.rep_id),
-          ),
-        )
-      | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
-      };
+    | TypeParams(_)
+    | Ap(_) =>
+      switch (definition_header(term)) {
+      | `Constructor(x_id, arg_id) =>
+        get_message(AppPat.conaps(~x_id, ~arg_id))
+      | `Function(x_id, arg_id) =>
+        get_message(AppPat.funaps(~x_id, ~arg_id))
+      | `Curried(x_id, arg_ids) =>
+        get_message(AppPat.curried_funaps(~x_id, ~arg_ids))
+      | `Types(_) => Prose("Type parameters of a definition")
+      | `Invalid => Prose("Not a valid pattern")
+      }
     | Qualified(_, { term: Label(con), _ })
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
     | Qualified(_) => NoDoc

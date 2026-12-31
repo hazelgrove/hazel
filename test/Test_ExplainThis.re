@@ -175,13 +175,33 @@ let links_body = (body_id, d: ET.doc) => {
   && Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), body_id);
 };
 
-/* A function link refers to the name that is in scope after in. */
-let links_function_name = (pat, d: ET.doc) =>
-  switch (SugaredLet.detect(Pat.unannotated(pat))) {
-  | None => true
+/* The scope sentence itself must point to the name bound by statics. */
+let links_function_name = (pat, d: ET.doc) => {
+  let function_group =
+    Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc));
+  let mentions = substring => String.is_substring(d.explanation, ~substring);
+  switch (SugaredLet.detect(pat)) {
+  | None => !function_group && !mentions("The [*function*]")
   | Some((head, _, _)) =>
-    Id.Map.mem(fst(ET.color_map_of(~globals, Doc(d))), Pat.rep_id(head))
+    function_group
+    && mentions(
+         "The [*function*](" ++ Id.to_string(Pat.rep_id(head)) ++ ")",
+       )
+    && !mentions("Any variables bound")
   };
+};
+
+/* At the most specific level, every value argument is paired and linked. */
+let shows_arguments = (args, d: ET.doc) => {
+  let colors = fst(ET.color_map_of(~globals, Doc(d)));
+  let expected = List.map(args, ~f=Pat.rep_id);
+  let actual =
+    List.filter_map(d.colorings, ~f=((_, id)) =>
+      List.mem(expected, id, ~equal=Id.equal) ? Some(id) : None
+    );
+  List.equal(Id.equal, expected, actual)
+  && List.for_all(expected, ~f=Id.Map.mem(colors));
+};
 
 /* Check the let at the same time as its per-program fingerprint. */
 let check_let_level = (info: Info.t, d: ET.doc) =>
@@ -193,19 +213,11 @@ let check_let_level = (info: Info.t, d: ET.doc) =>
       true,
       links_body(Exp.rep_id(body), d),
     );
-    if (Poly.equal(d.group.id, Web.ExplainThisForm.LetExp(ApFunc))) {
-      Alcotest.(check(bool))(
-        form ++ " binds only the function in the body",
-        true,
-        links_function_name(pat, d)
-        && String.is_substring(d.explanation, ~substring="The [*function*]")
-        && !
-             String.is_substring(
-               d.explanation,
-               ~substring="Any variables bound",
-             ),
-      );
-    };
+    Alcotest.(check(bool))(
+      form ++ " describes the function binding",
+      true,
+      links_function_name(pat, d),
+    );
   | _ => ()
   };
 
@@ -1205,7 +1217,8 @@ let signature_module_item =
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
    distinguishable from "not reachable at all". */
-/* Share the sweep across the checks. */
+/* These three slow checks share the whole sweep. In quick shards each
+   would have to analyze the entire corpus on its own. */
 let corpus_docs =
   lazy(
     corpus
@@ -1374,7 +1387,7 @@ let known_unreachable = [
 let coverage_case =
   Alcotest.test_case(
     "group coverage",
-    `Quick,
+    `Slow,
     () => {
       let reached = reached_groups();
       Alcotest.check(
@@ -1423,7 +1436,7 @@ let stray_colorings = (info_map, d: ET.doc): list(string) => {
 };
 
 let pairing_case =
-  Alcotest.test_case("colorings name the form's own pieces", `Quick, () =>
+  Alcotest.test_case("colorings name the form's own pieces", `Slow, () =>
     Alcotest.check(
       Alcotest.list(Alcotest.string),
       "colorings referring to a piece outside the form",
@@ -1478,7 +1491,7 @@ let multi_form_groups_have_anchored_expanders =
 let form_integrity_cases = [
   Alcotest.test_case(
     "form integrity (distinct piece IDs, linked colorings, anchored expanders)",
-    `Quick,
+    `Slow,
     () => {
       let check_all = (info_map, d) =>
         syntactic_form_ids_are_distinct(info_map, d)
@@ -1555,10 +1568,16 @@ let all_levels_link_body = (e: Exp.t) => {
       InfoExp({ user_term: { term: Let(pat, _, body), _ }, _ }),
       [first, ..._] as levels,
     ) =>
-    List.length(levels) == List.length(first.group.forms)
+    let args =
+      switch (SugaredLet.detect(pat)) {
+      | None => []
+      | Some((_, params, _)) => SugaredLet.value_params(params)
+      };
+    shows_arguments(args, first)
+    && List.length(levels) == List.length(first.group.forms)
     && List.for_all(levels, ~f=d =>
          links_body(Exp.rep_id(body), d) && links_function_name(pat, d)
-       )
+       );
   | _ => false
   };
 };
@@ -1573,6 +1592,13 @@ let let_programs = {
   let header =
     oneof([
       return(typed),
+      map(p => ApPat(EmptyHolePat, p), pat),
+      map2(
+        (p, q) =>
+          ApPat(TypeParamsPat(ApPat(VarPat("f"), p), VarTPat("a")), q),
+        pat,
+        pat,
+      ),
       map(p => ApPat(typed, p), pat),
       map2((p, q) => ApPat(ApPat(VarPat("f"), p), q), pat, pat),
     ]);
@@ -1590,9 +1616,53 @@ let body_law =
   QuickAndSlow.law(
     ~quick=12,
     ~count=200,
-    "Every let level links its body",
+    "Let levels link the body and respect function scope",
     let_programs,
     all_levels_link_body,
+  );
+
+let invalid_heads =
+  Alcotest.test_case("invalid heads bind no function", `Quick, () =>
+    List.iter(
+      ["1", "_", "?"],
+      ~f=head => {
+        let src = "let " ++ head ++ "(x) = x in x";
+        Alcotest.(check(bool))(
+          src,
+          true,
+          all_levels_link_body(AtOnce.exp(src)),
+        );
+      },
+    )
+  );
+
+let mixed_header =
+  Alcotest.test_case(
+    "mixed headers keep both value arguments",
+    `Quick,
+    () => {
+      let e = AtOnce.exp("let f(x)@<a>(y) = x in f");
+      let m = statics(e);
+      let pat =
+        switch (e.term) {
+        | Let(pat, _, _) => pat
+        | _ => Alcotest.fail("expected let")
+        };
+      let (_, params, _) = Option.value_exn(SugaredLet.detect(pat));
+      let args = SugaredLet.value_params(params);
+      Alcotest.(check(int))("two value parameters", 2, List.length(args));
+      List.iter(
+        [Exp.rep_id(e), Pat.rep_id(pat)],
+        ~f=id => {
+          let d = Option.value_exn(doc_of(~docs, Id.Map.find_exn(m, id)));
+          Alcotest.(check(bool))(
+            Web.ExplainThisForm.show_form_id(d.form.id),
+            true,
+            shows_arguments(args, d),
+          );
+        },
+      );
+    },
   );
 
 let header_case =
@@ -1663,7 +1733,7 @@ let find_info = (src: string, pred: Info.t => bool): Info.t => {
 let parameterized_types_vdom_case =
   Alcotest.test_case(
     "ExplainThis Vdom renders typfun, abs, and poly entries cleanly",
-    `Quick,
+    `Slow,
     () => {
       let typfun_text =
         render_info(
@@ -3086,6 +3156,8 @@ let tests = (
     ),
     coverage_case,
     pairing_case,
+    invalid_heads,
+    mixed_header,
     header_case,
     ...body_law
        @ literal_laws
