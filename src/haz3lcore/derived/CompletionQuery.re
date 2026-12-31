@@ -147,7 +147,8 @@ let chips_at_caret =
           let slot = Mold.child_sort(Tile.mold(u), 0);
           !CanonicalCompletion.clippable_sort(slot)
           && List.exists(List.drop(seg, i + 1), ~f=is_content);
-        | _ => false
+        | Some((_, _, Grout(_) | Secondary(_) | Projector(_)))
+        | None => false
         }
       | _ => false
       };
