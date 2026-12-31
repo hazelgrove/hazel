@@ -5,7 +5,7 @@
    2. In docs/overview.md: every backticked directory, file, module, constructor
       or function exists; every top-level src/ directory is mentioned; every
       other file in docs/ is linked; the library dependency diagram matches the
-      (libraries ...) fields of src/*/dune. *)
+      libraries and implements fields in src/ dune files. *)
 
 module StringSet = Set.Make (String)
 module StringMap = Map.Make (String)
@@ -84,83 +84,7 @@ let read_lines root rel =
       if n > 0 && l.[n - 1] = '\r' then String.sub l 0 (n - 1) else l)
     lines
 
-(* ---------- Minimal dune s-expression parser ---------- *)
-
-type sexp = Atom of string | List of sexp list
-
-let parse_sexps text =
-  let len = String.length text in
-  let rec skip_ws i =
-    if i >= len then len
-    else
-      match text.[i] with
-      | ' ' | '\t' | '\r' | '\n' -> skip_ws (i + 1)
-      | ';' ->
-          let j =
-            match String.index_from_opt text i '\n' with
-            | Some nl -> nl + 1
-            | None -> len
-          in
-          skip_ws j
-      | _ (* non-whitespace, non-comment *) -> i
-  in
-  let parse_string i =
-    let buf = Buffer.create 16 in
-    let rec loop j =
-      if j >= len then (Buffer.contents buf, len)
-      else
-        match text.[j] with
-        | '"' -> (Buffer.contents buf, j + 1)
-        | '\\' when j + 1 < len ->
-            Buffer.add_char buf text.[j + 1];
-            loop (j + 2)
-        | c ->
-            Buffer.add_char buf c;
-            loop (j + 1)
-    in
-    loop (i + 1)
-  in
-  let parse_atom i =
-    let rec loop j =
-      if j >= len then j
-      else
-        match text.[j] with
-        | ' ' | '\t' | '\r' | '\n' | '(' | ')' | ';' | '"' -> j
-        | _ (* atom character *) -> loop (j + 1)
-    in
-    let j = loop i in
-    (String.sub text i (j - i), j)
-  in
-  let rec parse_one i =
-    let i = skip_ws i in
-    if i >= len then None
-    else
-      match text.[i] with
-      | '(' ->
-          let rec elems j acc =
-            let j = skip_ws j in
-            if j >= len then (List (List.rev acc), len)
-            else if text.[j] = ')' then (List (List.rev acc), j + 1)
-            else
-              match parse_one j with
-              | None -> (List (List.rev acc), len)
-              | Some (e, j') -> elems j' (e :: acc)
-          in
-          Some (elems (i + 1) [])
-      | ')' -> None
-      | '"' ->
-          let s, j = parse_string i in
-          Some (Atom s, j)
-      | _ (* atom start *) ->
-          let a, j = parse_atom i in
-          Some (Atom a, j)
-  in
-  let rec all i acc =
-    match parse_one i with
-    | None -> List.rev acc
-    | Some (e, j) -> all j (e :: acc)
-  in
-  all 0 []
+open Sexplib.Sexp
 
 let rec collect_atoms = function
   | Atom s -> [ s ]
@@ -172,6 +96,11 @@ let find_field key fields =
       | List (Atom k :: rest) when k = key -> Some rest
       | Atom _ | List _ -> None)
     fields
+
+let dependencies fields =
+  [ "libraries"; "implements" ]
+  |> List.filter_map (fun key -> find_field key fields)
+  |> List.concat_map (List.concat_map collect_atoms)
 
 type dune_node = { dune_file : string; deps : StringSet.t }
 
@@ -210,7 +139,7 @@ let parse_src_dunes root all_files =
     (fun f ->
       if starts_with ~prefix:"src/" f && Filename.basename f = "dune" then (
         let dir = Filename.dirname f in
-        let sexps = parse_sexps (read_file root f) in
+        let sexps = of_string_many (read_file root f) in
         let has_library = ref false in
         let has_exe = ref false in
         let exe_deps = ref StringSet.empty in
@@ -231,11 +160,7 @@ let parse_src_dunes root all_files =
                       | Some [ Atom "false" ] -> false
                       | Some _ | None -> true
                     in
-                    let libs =
-                      match find_field "libraries" fields with
-                      | Some xs -> List.concat_map collect_atoms xs
-                      | None -> []
-                    in
+                    let libs = dependencies fields in
                     add_deps libs;
                     if not is_ppx then (
                       nodes :=
@@ -259,11 +184,7 @@ let parse_src_dunes root all_files =
                       (fun name -> all_exes := StringSet.add name !all_exes)
                       (List.concat_map collect_atoms xs)
                 | None -> ());
-                let libs =
-                  match find_field "libraries" fields with
-                  | Some xs -> List.concat_map collect_atoms xs
-                  | None -> []
-                in
+                let libs = dependencies fields in
                 add_deps libs;
                 List.iter (fun d -> exe_deps := StringSet.add d !exe_deps) libs
             | List (Atom "rule" :: fields) ->
@@ -1210,7 +1131,7 @@ let check_repo root =
          if
            (not (StringSet.mem d backtick_set))
            && not (StringSet.mem (d ^ "/") backtick_set)
-         then err overview 1 "top-level directory `%s` is not mentioned" d)
+         then err overview 1 "add `%s` to the Libraries table" d)
        src_top_dirs;
      (* 2b. Every other file in docs/ is linked. *)
      let docs_files =
@@ -1220,7 +1141,7 @@ let check_repo root =
      List.iter
        (fun f ->
          if not (StringSet.mem f !overview_link_targets) then
-           err overview 1 "doc file `%s` is not linked" f)
+           err overview 1 "link `%s` from Topic docs" f)
        docs_files;
      (* 2c. Every backticked directory, file, module or function exists. *)
      let src_dirs = StringSet.filter (starts_with ~prefix:"src/") all_dirs in
@@ -1544,4 +1465,6 @@ let () =
   | [] -> ()
   | errs ->
       List.iter prerr_endline errs;
+      prerr_endline
+        "Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.";
       exit 1

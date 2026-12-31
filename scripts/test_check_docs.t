@@ -126,6 +126,7 @@ A broken relative link and a broken heading anchor are reported with file and li
   README.md:3: broken link `no-such-file.md` (`no-such-file.md` does not exist)
   README.md:4: broken anchor `docs/topic.md#no-such-heading` (`#no-such-heading` not found in `docs/topic.md`)
   README.md:5: broken anchor `#nope` (heading not found in `README.md`)
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
 Restore README.md.
@@ -159,6 +160,7 @@ function name.
   docs/overview.md:26: module `Ghost` in `Language.Ghost` not found in `src/language`
   docs/overview.md:27: no module in src/ matches `GhostPrefix*`
   docs/overview.md:28: name `no_such_lower_fn` not found in src/
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ mv overview.md.bak docs/overview.md
 
@@ -167,8 +169,9 @@ An unmentioned top-level src/ directory and an unlinked file in docs/ are caught
   $ mkdir src/extra
   $ echo "# Extra" > docs/unlinked.md
   $ ./check_docs.exe .
-  docs/overview.md:1: top-level directory `src/extra` is not mentioned
-  docs/overview.md:1: doc file `docs/unlinked.md` is not linked
+  docs/overview.md:1: add `src/extra` to the Libraries table
+  docs/overview.md:1: link `docs/unlinked.md` from Topic docs
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
   $ rmdir src/extra
   $ unlink docs/unlinked.md
@@ -202,6 +205,7 @@ with their line numbers.
   docs/overview.md:11: unknown library `bogus` in dependency diagram
   docs/overview.md:3: dependency `language --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
   docs/overview.md:3: dependency `web --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
 A missing non-transitive dependency in the diagram is caught (whereas a
@@ -226,9 +230,20 @@ allowed to be omitted, as in the valid fixture above).
   $ ./check_docs.exe .
   docs/overview.md:3: dependency `slides_a --> web` (from `src/web/dune`) is missing from dependency diagram
   docs/overview.md:3: dependency `slides_b --> web` (from `src/web/dune`) is missing from dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
   [1]
 
 Restore and confirm passing again.
 
   $ mv overview.md.bak docs/overview.md
   $ ./check_docs.exe .
+
+A virtual library is a dependency of its implementation, even without a
+libraries field. Both ends of the arrow already occur in the diagram.
+
+  $ echo '(library (name slides_a) (implements slides_b))' > src/slides_a/dune
+  $ ./check_docs.exe .
+  docs/overview.md:6: `slides_a` does not depend on `language` in `src/slides_a/dune`
+  docs/overview.md:3: dependency `slides_b --> slides_a` (from `src/slides_a/dune`) is missing from dependency diagram
+  Update the listed links, names or diagram to match the tree, then run `dune exec scripts/check_docs.exe`.
+  [1]
