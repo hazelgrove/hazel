@@ -2,7 +2,7 @@
 let track_cursor:
   (
     unit,
-    ~edited: bool,
+    ~last_edit: option((string, option(Haz3lcore.Editor.t))),
     ~pending: bool,
     ~editor_key: string,
     Cursor.cursor('a)

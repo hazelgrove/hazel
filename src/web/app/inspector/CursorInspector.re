@@ -25,32 +25,50 @@ let status =
 
 let write_status = message => {
   Js_of_ocaml.(
-    Option.iter(
-      Util.JsUtil.get_elem_by_id_opt(status_id),
-      ~f=el => {
-        /* Several character positions can indicate the very same term. */
-        let old = Js.Opt.get(el##.textContent, () => Js.string(""));
-        if (!String.equal(Js.to_string(old), message)) {
-          el##.textContent := Js.some(Js.string(message));
-        };
-      },
+    Option.iter(Util.JsUtil.get_elem_by_id_opt(status_id), ~f=el =>
+      el##.textContent := Js.some(Js.string(message))
     )
   );
 };
 
-let clear_status = () => write_status("");
-
 /* innerText preserves the gaps between flex items and skips hidden content.
    Read it with the other layout reads, only on navigation. */
-let announce = (piece, ()) => {
+let status_text = piece => {
   open Js_of_ocaml;
   let token = Option.bind(piece, ~f=Haz3lcore.Piece.token_of);
   let summary =
     Util.JsUtil.get_elem_by_id_opt("cursor-inspector")
     |> Option.map(~f=el => Js.to_string(el##.innerText));
-  let message =
-    List.filter_opt([token, summary]) |> String.concat(~sep=", ");
-  () => write_status(message);
+  List.filter_opt([token, summary]) |> String.concat(~sep=", ");
+};
+
+/* Moving within one token can repeat a message. Tab between the two errors
+   in true + true must still publish the second, identically worded error.
+   Remember only what made it to the page, not intermediate moves. */
+let announcer = () => {
+  let last = ref(None: option(_));
+  let announce = (~editor_key, cursor: Cursor.cursor(_), ()) => {
+    let id = Cursor.indicated_id(cursor);
+    let text = status_text(cursor.indicated_piece);
+    () =>
+      switch (last^) {
+      | Some((key, term, message))
+          when
+            String.equal(key, editor_key)
+            && Option.equal(Util.Id.equal, term, id)
+            && String.equal(message, text) =>
+        ()
+      | _ =>
+        write_status(text);
+        last := Some((editor_key, id, text));
+      };
+  };
+  let clear = () =>
+    if (Option.is_some(last^)) {
+      write_status("");
+      last := None;
+    };
+  (announce, clear);
 };
 
 let div_err = div(~attrs=[clss(["status", errc])]);

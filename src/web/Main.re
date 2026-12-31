@@ -43,12 +43,9 @@ let restart_caret_animation = {
     );
 };
 
-/* The editor that RefractorShift keeps in place, a key for it, and the drawer
-   rows of every cell on the page, as a drawer in one moves those below it.
-   In multi-cell views (tutorials, exercises) the cell being worked in need
-   not be get_editor's fixed one; the key names the cell so switching cells
-   rebaselines. */
-let shift_editor = (page: Page.Model.t) => {
+/* In tutorials and exercises the selection can be in another cell than
+   Page.Update.get_editor's fixed one. Include that cell in the key. */
+let selected_cursor = (page: Page.Model.t) => {
   let key = Editors.Model.editor_key(page.editors);
   let cursor =
     Editors.Selection.get_cursor_info(
@@ -56,11 +53,22 @@ let shift_editor = (page: Page.Model.t) => {
       ~selection=page.selection,
       page.editors,
     );
-  let (key, editor) =
+  let key =
     switch (cursor.editor) {
-    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
-    | None => (key, Page.Update.get_editor(page).editor)
+    | Some(_) => key ++ "/" ++ Editors.Selection.show(page.selection)
+    | None => key
     };
+  (key, cursor);
+};
+
+/* The editor that RefractorShift keeps in place and the drawer rows of
+   every cell on the page, as a drawer in one moves those below it. */
+let shift_editor = (page: Page.Model.t) => {
+  let (key, cursor) = selected_cursor(page);
+  let editor =
+    Option.value_or_thunk(cursor.editor, ~default=() =>
+      Page.Update.get_editor(page).editor
+    );
   let cells =
     Page.Update.get_problem_editors(page)
     |> List.concat_map(~f=snd)
@@ -74,7 +82,7 @@ let apply =
     (
       model: CrashHandling.Model.t,
       action: CrashHandling.Update.t,
-      ~edited,
+      ~last_edit,
       ~schedule_action,
       ~schedule_autosave,
     )
@@ -105,7 +113,7 @@ let apply =
 
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
-    edited := true;
+    last_edit := latest_page^;
     schedule_autosave(
       BonsaiUtil.Alarm.Action.SetAlarm(
         Core.Time_ns.add(Core.Time_ns.now(), Core.Time_ns.Span.of_sec(1.0)),
@@ -161,8 +169,9 @@ let apply =
 };
 
 let start = default_model => {
-  /* Several actions, including worker replies, may share one display. */
-  let edited = ref(false);
+  /* An arrow can follow typing before the next display. Remember where the
+     last edit left the caret so the arrow still counts as movement. */
+  let last_edit = ref(None);
   let track_cursor = EditorLayout.track_cursor();
   let%sub save_scheduler = BonsaiUtil.Alarm.alarm;
   let%sub (app_model, app_inject) =
@@ -182,7 +191,7 @@ let start = default_model => {
               schedule_event(alarm_inject(action))
             | Inactive => ()
             };
-          apply(~edited, ~schedule_action, ~schedule_autosave);
+          apply(~last_edit, ~schedule_action, ~schedule_autosave);
         },
       ~default_model,
       save_scheduler,
@@ -322,13 +331,23 @@ let start = default_model => {
               );
           },
         );
+        let baseline =
+          Option.map(
+            last_edit^,
+            ~f=page => {
+              let (key, at_edit) =
+                phys_equal(page, model.model.current.current)
+                  ? (shift_key, cursor) : selected_cursor(page);
+              (key, at_edit.editor);
+            },
+          );
+        last_edit := None;
         track_cursor(
-          ~edited=edited^,
+          ~last_edit=baseline,
           ~pending=CodeWithStatics.StaticsDebounce.pending(),
           ~editor_key=shift_key,
           cursor,
         );
-        edited := false;
         scroll_to_caret := false;
       },
       (),

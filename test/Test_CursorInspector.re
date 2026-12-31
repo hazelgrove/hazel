@@ -1167,7 +1167,6 @@ let with_status = f => {
         const page = {reads: 0, writes: 0, message: ""};
         const bar = {get innerText(){page.reads++; return "inspector text"}};
         const live = {
-          get textContent(){return page.message},
           set textContent(s){page.writes++; page.message = s}
         };
         page.find = id => id === "cursor-status" ? live :
@@ -1188,17 +1187,68 @@ let with_status = f => {
   );
 };
 
-/* One navigation reads the displayed inspector. Redraws and typing don't. */
-let navigation = observed => {
+let draw_cursor = () => {
   let track = Web.EditorLayout.track_cursor();
-  let draw = (~edited=false, ~pending=false, ~editor_key="scratch", code) => {
+  let editor = z => Haz3lcore.Editor.Model.mk(~root=Exp, z);
+  (~last_edit=?, ~pending=false, ~editor_key="scratch", z) => {
     let cursor =
-      Test_Editing.parse_zipper(code)
-      |> Haz3lcore.Editor.Model.mk(~root=Exp)
+      editor(z)
       |> Web.CodeWithStatics.Model.mk
       |> Web.CodeWithStatics.Model.get_cursor_info;
-    track(~edited, ~pending, ~editor_key, cursor);
+    let last_edit =
+      Option.map(last_edit, ~f=z => (editor_key, Some(editor(z))));
+    track(~last_edit, ~pending, ~editor_key, cursor);
     FakePage.layout();
+  };
+};
+
+/* Two errors with identical text still need separate announcements. */
+let same_error = observed => {
+  let draw = draw_cursor();
+  let right = Test_Editing.parse_zipper("true + ¦true");
+  let left = Test_Editing.perform(right, [Move(Start)]);
+  draw(Test_Editing.perform(right, [Move(Local(Left, ByChar))]));
+  draw(right);
+  draw(Test_Editing.perform(right, [Move(Local(Right, ByChar))]));
+  let writes = () => {
+    let (_, count, _) = observed();
+    count;
+  };
+  check(int, "same token", 1, writes());
+  draw(left);
+  check(int, "different token", 2, writes());
+  draw(~editor_key="result", left);
+  check(int, "different editor", 3, writes());
+};
+
+/* If an edit and a move share a display, use the post-edit caret as the baseline. */
+let move_after_edit = observed => {
+  let draw = draw_cursor();
+  let end_ = Test_Editing.parse_zipper("1 + 2¦");
+  let left = Test_Editing.perform(end_, [Move(Local(Left, ByChar))]);
+  draw(left);
+  draw(~last_edit=end_, ~pending=true, left);
+  check(
+    triple(int, int, string),
+    "stale inspector",
+    (0, 0, ""),
+    observed(),
+  );
+  draw(left);
+  check(
+    triple(int, int, string),
+    "refreshed inspector",
+    (1, 1, "2, inspector text"),
+    observed(),
+  );
+};
+
+/* One navigation reads the displayed inspector. Redraws and typing don't. */
+let navigation = observed => {
+  let draw = draw_cursor();
+  let draw = (~edited=false, ~pending=?, ~editor_key=?, code) => {
+    let z = Test_Editing.parse_zipper(code);
+    draw(~last_edit=?edited ? Some(z) : None, ~pending?, ~editor_key?, z);
   };
   let expect = (name, expected) =>
     check(triple(int, int, string), name, expected, observed());
@@ -1209,21 +1259,25 @@ let navigation = observed => {
   expect("term and inspector", (1, 1, "true, inspector text"));
   draw("1 + ¦true");
   expect("redraw", (1, 1, "true, inspector text"));
-  draw("1 + t¦rue");
-  expect("same message", (2, 1, "true, inspector text"));
   draw(~edited=true, "1 + tx¦rue");
   draw(~pending=true, "¦1 + txrue");
   draw(~edited=true, "1 + txy¦rue");
   draw("1 + txy¦rue");
-  expect("typing only clears the old message", (2, 2, ""));
+  expect("typing only clears the old message", (1, 2, ""));
   draw(~editor_key="result", "1234567¦");
-  expect("new cell at the same column", (3, 3, "1234567, inspector text"));
+  expect("new cell at the same column", (2, 3, "1234567, inspector text"));
 };
 
 let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case("move in the same frame as an edit", `Quick, () =>
+      with_status(move_after_edit)
+    ),
+    test_case("equal errors on different terms", `Quick, () =>
+      with_status(same_error)
+    ),
     test_case("only movement reads the inspector", `Quick, () =>
       with_status(navigation)
     ),

@@ -3,8 +3,12 @@
    description for a given info on its own. */
 
 let status: Virtual_dom.Vdom.Node.t;
-let announce: (option(Haz3lcore.Piece.t), unit) => Util.AfterLayout.write;
-let clear_status: unit => unit;
+let announcer:
+  unit =>
+  (
+    (~editor_key: string, Cursor.cursor('a)) => Util.AfterLayout.read,
+    Util.AfterLayout.write,
+  );
 
 /* One type in an inspector message, without the surrounding prose. */
 let view_type:

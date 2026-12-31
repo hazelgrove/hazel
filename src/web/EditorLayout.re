@@ -46,35 +46,39 @@ let moved = (before: Haz3lcore.Editor.t, after: Haz3lcore.Editor.t) => {
    Leave the baseline in place for a move until the refresh arrives. */
 let track_cursor = () => {
   let schedule = in_editor(AfterLayout.once, () => ());
+  let (announce, clear_status) = CursorInspector.announcer();
   let previous = ref(None);
   let announced = ref(false);
   let clear = () => {
     announced := false;
-    CursorInspector.clear_status;
+    clear_status;
   };
-  (~edited, ~pending, ~editor_key, cursor: Cursor.cursor(_)) => {
-    let old = previous^;
-    if (edited
-        || !pending
-        || Option.is_none(old)
-        || Option.is_none(cursor.editor)) {
-      previous := Some((editor_key, cursor.editor));
-      let request =
-        switch (old, cursor.editor) {
-        | (None, _) => None
-        | (Some((key, Some(before))), Some(editor))
-            when
-              !edited
-              && String.equal(key, editor_key)
-              && !moved(before, editor) =>
-          None
-        | (_, Some(_)) when !edited =>
-          announced := true;
-          Some(CursorInspector.announce(cursor.indicated_piece));
-        | _ => announced^ ? Some(clear) : None
-        };
-      schedule(editor_key, request);
-    };
+  (~last_edit, ~pending, ~editor_key, cursor: Cursor.cursor(_)) => {
+    let old = Option.first_some(last_edit, previous^);
+    let waiting =
+      pending && Option.is_some(old) && Option.is_some(cursor.editor);
+    previous := waiting ? old : Some((editor_key, cursor.editor));
+    let request =
+      switch (old, cursor.editor) {
+      | (Some((key, before)), Some(editor))
+          when
+            !waiting
+            && (
+              !String.equal(key, editor_key)
+              || Option.value_map(before, ~default=true, ~f=prev =>
+                   moved(prev, editor)
+                 )
+            ) =>
+        announced := true;
+        Some(announce(~editor_key, cursor));
+      | _
+          when
+            announced^
+            && (Option.is_some(last_edit) || Option.is_none(cursor.editor)) =>
+        Some(clear)
+      | _ => None
+      };
+    schedule(editor_key, request);
   };
 };
 
