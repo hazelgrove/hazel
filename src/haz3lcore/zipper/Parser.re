@@ -163,7 +163,7 @@ let file_keys = (z: Zipper.t, cs) =>
         List.is_empty(before)
           ? ([quote], lines) : (before, [quote, ...lines]);
       }
-    | _ => run
+    | (Outer | Inner(_), None | Some(_)) => run
     }
   | run => run
   };
