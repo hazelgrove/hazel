@@ -20,7 +20,8 @@ let key_output: Sexp.t => bool =
       ]),
     ]) =>
     true
-  | _ => false;
+  | Atom(_)
+  | List(_) => false;
 let key_message = "OpenRouter API key: ";
 
 /* The fields of an exported file (Export.all) */
