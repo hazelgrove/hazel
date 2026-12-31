@@ -1511,6 +1511,7 @@ let both_sites_report = (((left, first), (right, second))) => {
         (Exp.rep_id(b), second),
       ]);
     Id.Map.equal(InvalidOperationError.equal, expected, errors_of(statics));
+  /* Only the two generated let bindings supply the two source sites. */
   | _ => fail(src)
   };
 };
