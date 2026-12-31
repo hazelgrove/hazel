@@ -1831,9 +1831,11 @@ let decide =
         | _ => basic(TupleTyp.tuple(~n))
         };
       }
-    | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
+    /* A wrapper passes a projection expectation to its child, but only a
+       bare name can be classified as a constructor (Statics.wrapping). */
+    | Var(c) when Cls.equal(cls, Typ(Constructor)) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
+    | Var(v) when TypExpectation.equal(typ_info.expects, ProjectionExpected) =>
       get_message(ModulePathTyp.module_ref(TyVar.written(v)))
     | Var(v) =>
       get_message(
