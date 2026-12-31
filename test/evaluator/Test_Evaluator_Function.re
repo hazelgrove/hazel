@@ -112,6 +112,7 @@ let tests = (
             parse_exp("[1.0, 2.0] : [Int]"),
             v,
           )
+        /* Any other form means map did not wait for its input. */
         | _ => fail("map must wait for its input")
         };
         parse_and_evaluate_test(

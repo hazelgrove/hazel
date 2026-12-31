@@ -849,13 +849,15 @@ let hash_for_cast = {
                   switch (entry) {
                   | Labeled(_, l, _) when TupleEntry.label_unknown(entry) =>
                     Some(TypHash.of_string(Id.to_string(Label.site(l))))
-                  | _ => None
+                  | Labeled(_)
+                  | Unlabeled(_) => None
                   }
                 )
               | Sig(s) =>
                 List.map(item_holes(Sig.items(s)), ~f=item =>
                   TypHash.of_string(Id.to_string(hole_site(item)))
                 )
+              /* Only Prod and Sig hold hole sites directly; nested sites are hashed via TypWalk.parts. */
               | _ => []
               };
             let+ parts = Option.all(List.map(TypWalk.parts(ty), ~f=go));

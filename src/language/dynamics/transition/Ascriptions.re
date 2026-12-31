@@ -1018,6 +1018,7 @@ let rec list_element_type = (ds, from, ty) => {
           d =>
             switch (DHExp.term_of(d)) {
             | ListLit(([_, ..._] as vs, _)) => Some(vs)
+            /* Empty or non-literal inner lists have no elements to transform. */
             | _ => None
             },
           ds,
@@ -1044,6 +1045,7 @@ let rec list_element_type = (ds, from, ty) => {
                 TupleEntry.map(v => (v, own), e)
               )
               |> field_order(TupleEntry.value_claim, fields)
+            /* Only finished tuples of the expected arity can reorder here. */
             | _ => None
             },
           ds,
@@ -1073,6 +1075,7 @@ let rec list_element_type = (ds, from, ty) => {
         List.map2_exn(fields, List.transpose_exn(rows), ~f=refine)
         |> Option.all;
       at(Typ.temp(Prod(refined)));
+    /* Any other pair can only step by lifting each element into a sole labeled field. */
     | _ =>
       let* (field, _, inner) =
         LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty);

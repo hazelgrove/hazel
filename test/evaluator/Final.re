@@ -193,6 +193,7 @@ let rec supplies = (v: Exp.t, t) =>
     | Different => false
     }
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
+  /* Other forms are not required to step under a conflicting stored list type. */
   | _ => false
   };
 

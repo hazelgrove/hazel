@@ -51,7 +51,8 @@ let by_name = (~place, ~entry, ps, es) => {
     List.filter_map(ps, ~f=p =>
       switch ((place(p): Label.status)) {
       | Named(n) => Some(n)
-      | _ => None
+      | NoLabel
+      | UnknownLabel => None
       }
     );
   if (List.contains_dup(names, ~compare=String.compare)) {
@@ -63,7 +64,9 @@ let by_name = (~place, ~entry, ps, es) => {
         | (Named(n), Named(_)) =>
           List.find(es, ~f=e => Poly.equal(entry(e), Label.Named(n)))
         | (NoLabel, NoLabel) => Some(e)
-        | _ => None
+        | (Named(_), NoLabel | UnknownLabel)
+        | (NoLabel, Named(_) | UnknownLabel)
+        | (UnknownLabel, Named(_) | NoLabel | UnknownLabel) => None
         }
       );
     Option.value_map(Option.all(picked), ~default=Different, ~f=es =>
