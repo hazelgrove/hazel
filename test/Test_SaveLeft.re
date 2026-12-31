@@ -384,14 +384,12 @@ let instructor_edits = () => {
     ("derivation's prelude", `Derivation, in_derivation(Prelude)),
     ("derivation's goal", `Derivation, in_derivation(goal)),
     ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
-  ]
-  @ QuickAndSlow.in_full_run([
-      ("theorem's prelude", `Theorem, in_theorem(Prelude(MainEditor))),
-      ("statement", `Theorem, in_theorem(Theorem(MainEditor))),
-      ("theorem's title", `Theorem, theorem(UpdateTitle(mark))),
-      ("theorem's module", `Theorem, theorem(UpdateModuleName(mark))),
-      ("theorem's prompt", `Theorem, theorem(UpdatePrompt(mark))),
-    ]);
+    ("theorem's prelude", `Theorem, in_theorem(Prelude(MainEditor))),
+    ("statement", `Theorem, in_theorem(Theorem(MainEditor))),
+    ("theorem's title", `Theorem, theorem(UpdateTitle(mark))),
+    ("theorem's module", `Theorem, theorem(UpdateModuleName(mark))),
+    ("theorem's prompt", `Theorem, theorem(UpdatePrompt(mark))),
+  ];
 };
 
 /* Passing through an exercise with instructor mode off keeps the instructor's
@@ -617,7 +615,7 @@ let file_without_documentation = () => {
       ...Test_LivePage.small_export(Off),
       documentation: "",
     }
-    |> Export.yojson_of_all
+    |> Export.to_json
     |> Yojson.Safe.to_string;
   /* Not a color scheme, so the import applies no theme: that needs a
      document, which Node has not. */
@@ -1506,15 +1504,21 @@ let corrected_premise = () => {
 module Corrections = {
   open Haz3lcore;
   let cases = {
+    let exp =
+      QCheck.Gen.map(
+        QCheck_Util.show_core_exp,
+        QCheck_Util.arb_exp(~minimal_idents=false, 4).gen,
+      );
     QCheck.Gen.(
       QCheck.make(
-        ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.bool),
-        pair(
-          map(
-            QCheck_Util.show_core_exp,
-            QCheck_Util.arb_exp(~minimal_idents=false, 4).gen,
+        ~print=
+          QCheck.Print.(
+            let two = pair(bool, bool);
+            pair(triple(string, string, string), triple(two, two, two))
           ),
-          bool,
+        pair(
+          triple(exp, exp, exp),
+          triple(pair(bool, bool), pair(bool, bool), pair(bool, bool)),
         ),
       )
     );
@@ -1662,22 +1666,20 @@ module Corrections = {
     };
   };
 
-  let edit_theorem = (spec, answer, edit) => {
+  let edit_theorem = (spec, (setup, answer, goal), edits) => {
+    let ((title, module_name), (prompt, prelude), (lemmas, statement)) = edits;
     let start = TheoremExerciseMode.Model.of_spec(spec);
     let cell = zipper => CellEditor.Model.mk(editor(zipper));
     saved(
       Theorem({
         ...start,
-        title: edit ? "Local title" : start.title,
-        prompt: edit ? start.prompt : "Local prompt",
-        module_name: edit ? "Local" : start.module_name,
+        title: title ? "Local title" : start.title,
+        prompt: prompt ? "Local prompt" : start.prompt,
+        module_name: module_name ? "Local" : start.module_name,
         cells: {
-          prelude:
-            edit
-              ? cell(DerivationExercise.zipper_of_code("111", ~root=Exp))
-              : start.cells.prelude,
-          lemmas: edit ? cell(answer) : start.cells.lemmas,
-          theorem: edit ? start.cells.theorem : cell(answer),
+          prelude: prelude ? cell(setup) : start.cells.prelude,
+          lemmas: lemmas ? cell(answer) : start.cells.lemmas,
+          theorem: statement ? cell(goal) : start.cells.theorem,
         },
       }),
     );
@@ -1697,37 +1699,40 @@ module Corrections = {
   };
 
   /* After two saves each edited theorem field survives and the others follow corrections. */
-  let theorem = (answer, edit) => {
+  let theorem = ((setup, answer, goal) as cells, edits) => {
+    let ((title, module_name), (prompt, prelude), (lemmas, statement)) = edits;
     let spec = TheoremExercise.blank_spec(~title="T", ~module_name="T");
-    let work = edit_theorem(spec, answer, edit);
+    let work = edit_theorem(spec, cells, edits);
     let load = reopen(Exercise.Theorem(corrected_theorem(spec)));
     let again = load(work) |> saved;
     switch (load(again)) {
     | Theorem(m) =>
       let t = TheoremExerciseMode.Model.spec_of_t(m);
       let expect = check(string);
-      expect("Prelude", edit ? "111" : "444", text(t.prelude));
-      expect("lemmas", edit ? text(answer) : "555", text(t.lemmas));
-      expect("statement", edit ? "666" : text(answer), text(t.theorem));
-      expect("title", edit ? "Local title" : "New title", t.title);
-      expect("module", edit ? "Local" : "New", t.module_name);
-      expect("prompt", edit ? "New prompt" : "Local prompt", t.prompt);
+      expect("Prelude", prelude ? text(setup) : "444", text(t.prelude));
+      expect("lemmas", lemmas ? text(answer) : "555", text(t.lemmas));
+      expect("statement", statement ? text(goal) : "666", text(t.theorem));
+      expect("title", title ? "Local title" : "New title", t.title);
+      expect("module", module_name ? "Local" : "New", t.module_name);
+      expect("prompt", prompt ? "Local prompt" : "New prompt", t.prompt);
     | Code(_)
     | Derivation(_) => fail("expected theorem")
     };
   };
 
-  let holds = ((source, edit)) => {
-    let answer =
-      PersistentZipper.parse_text(
-        ~source="student answer",
-        "let answer = (" ++ source ++ ") in answer",
-        ~root=Exp,
-      )
-      |> Option.value_exn;
-    code(answer, edit);
-    derivation(answer, edit);
-    theorem(answer, edit);
+  let program = source =>
+    PersistentZipper.parse_text(
+      ~source="student answer",
+      "let answer = (" ++ source ++ ") in answer",
+      ~root=Exp,
+    )
+    |> Option.value_exn;
+  let holds = (((prelude, source, goal), edits)) => {
+    let ((impl, setup), _, _) = edits;
+    let answer = program(source);
+    code(answer, impl);
+    derivation(answer, setup);
+    theorem((program(prelude), answer, program(goal)), edits);
     true;
   };
   let tests =
@@ -1739,6 +1744,90 @@ module Corrections = {
       holds,
     );
 };
+
+/* The unversioned parent encoded an untouched theorem exactly like this. */
+let old_theorem =
+  with_clean_store(() => {
+    let spec = spec_of(`Theorem);
+    let id = Exercise.id_of(spec);
+    let exercise =
+      switch (spec) {
+      | Theorem(s) => TheoremExerciseMode.Model.of_spec(s)
+      | _ => fail("expected theorem")
+      };
+    let untouched = ExercisesMode.Model.persist_exercise(Theorem(exercise));
+    let data =
+      ExercisesMode.Model.sexp_of_persistent({
+        cur_exercise: id,
+        exercise_data: [(id, untouched)],
+      })
+      |> Sexplib.Sexp.to_string;
+    ExercisesMode.Store.save_exercise(
+      Theorem({
+        ...exercise,
+        title: mark,
+      }),
+    );
+    let before = stored_exercise(`Theorem);
+    let import = file =>
+      ExercisesMode.Store.import(
+        file,
+        ~exercise_specs=ExerciseSettings.exercises,
+        ~settings=Language.CoreSettings.on,
+        ~instructor_mode=true,
+      );
+    List.iter(
+      [data, "((format 0)(data " ++ data ++ "))"],
+      ~f=file => {
+        check_raises("refuse incompatible exercises", ExportFormat.Refused, () =>
+          import(file)
+        );
+        check(
+          string,
+          "title survives old import",
+          before,
+          stored_exercise(`Theorem),
+        );
+        check(
+          option(string),
+          "selection untouched",
+          None,
+          HazelDB.kv_get(Store.key_to_string(CurrentExercise)),
+        );
+      },
+    );
+    let title = () =>
+      switch (
+        ExercisesMode.Store.load_exercise(
+          ~settings=Language.CoreSettings.on,
+          id,
+          spec,
+          ~instructor_mode=true,
+        )
+      ) {
+      | PTheorem(t) => t.title
+      | _ => fail("expected theorem")
+      };
+    check(option(string), "versioned local entry", Some(mark), title());
+    let raw =
+      before
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.read_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
+    List.iter(
+      [raw, "((format 0)(data " ++ raw ++ "))"],
+      ~f=entry => {
+        HazelDB.kv_save(Store.key_to_string(Exercise(id)), entry);
+        check(option(string), "use the assignment", None, title());
+        check(
+          string,
+          "leave stored bytes alone",
+          entry,
+          stored_exercise(`Theorem),
+        );
+      },
+    );
+  });
 
 let import_independent_exercises =
   with_clean_store(() => {
@@ -1755,7 +1844,10 @@ let import_independent_exercises =
         proof,
         code,
         mark,
-      );
+      )
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.write_sexp(Fn.id)
+      |> Sexplib.Sexp.to_string;
     ExercisesMode.Store.import(
       data,
       ~exercise_specs=ExerciseSettings.exercises,
@@ -1874,8 +1966,9 @@ let tests = (
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,
     ),
-    quick(
+    test_case(
       "instructor edits survive student mode",
+      `Slow,
       instructor_edits_survive_student_mode,
     ),
     quick("entries hold only changes", entries_hold_only_changes),
@@ -1898,6 +1991,7 @@ let tests = (
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
     quick("corrected premise after adding a tree", corrected_premise),
+    quick("old theorem import leaves edits intact", old_theorem),
   ]
   @ Corrections.tests
   @ Law.tests

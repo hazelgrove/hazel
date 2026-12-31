@@ -192,13 +192,19 @@ module StoreExerciseKey =
   });
 
 module Store = {
+  module Entry = {
+    [@deriving (show({ with_path: false }), sexp, yojson)]
+    type t = Model.persistent_exercise;
+    let sexp_of_t = ExportFormat.write_sexp(sexp_of_t);
+    let t_of_sexp = ExportFormat.read_sexp(t_of_sexp);
+  };
+
   let save_exercise = (exercise: Model.exercise) => {
     let key = Model.get_exercise_id(exercise);
     let value = Model.persist_exercise(exercise);
     module S =
       Store.F({
-        [@deriving (show({ with_path: false }), sexp, yojson)]
-        type t = Model.persistent_exercise;
+        include Entry;
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
       });
@@ -217,8 +223,7 @@ module Store = {
       (~settings, key, spec, ~instructor_mode): Model.persistent_exercise => {
     module S =
       Store.F({
-        [@deriving (show({ with_path: false }), sexp, yojson)]
-        type t = Model.persistent_exercise;
+        include Entry;
         let default = () =>
           spec
           |> Model.exercise_of_spec(~settings, ~instructor_mode)
@@ -244,6 +249,10 @@ module Store = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
+  let sexp_of_exercise_export =
+    ExportFormat.write_sexp(sexp_of_exercise_export);
+  let exercise_export_of_sexp =
+    ExportFormat.read_sexp(exercise_export_of_sexp);
 
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreExerciseKey.load();
@@ -301,7 +310,7 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
+  let prepare_import = (data, ~exercise_specs) => {
     /* Each exercise has its own store entry. A value that no longer
        decodes must leave the other exercises and modes importable. */
     let decode = sexp =>
@@ -309,28 +318,35 @@ module Store = {
       | Sexplib.Conv.Of_sexp_error(_) => None
       };
     let exercise_export =
-      data |> Sexplib.Sexp.of_string |> Model.entries_of_sexp(decode);
-    StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        },
-      List.filter_map(exercise_export.exercise_data, ~f=((key, value)) =>
-        Option.map(value, ~f=v => (key, v))
-      ),
-    );
+      data
+      |> Sexplib.Sexp.of_string
+      |> ExportFormat.read_sexp(Model.entries_of_sexp(decode));
+    (~settings, ~instructor_mode) => {
+      StoreExerciseKey.save(exercise_export.cur_exercise);
+      List.iter(
+        ~f=
+          ((key, value)) => {
+            let n =
+              List.findi(exercise_specs, ~f=(_, spec) =>
+                Model.id_of_spec(spec) == key
+              )
+              |> Option.value_exn
+              |> fst;
+            let spec = List.nth_exn(exercise_specs, n);
+            save_exercise(
+              value
+              |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
+            );
+          },
+        List.filter_map(exercise_export.exercise_data, ~f=((key, value)) =>
+          Option.map(value, ~f=v => (key, v))
+        ),
+      );
+    };
   };
+
+  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) =>
+    prepare_import(data, ~exercise_specs, ~settings, ~instructor_mode);
 
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreExerciseKey.reset();
