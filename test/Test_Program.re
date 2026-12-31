@@ -226,16 +226,63 @@ let elsewhere =
     other_cell,
   );
 
+/* The outside text is fixed before applying the key. Recutting afterwards
+   can give the edited definition a different set of neighbours. A deletion
+   past the edge and edits of an indicated term (projection, completion)
+   can intentionally reach outside this selection. */
+let neighbours = (p, cell: P.cell, a: Action.t, result, aim) => {
+  let can_delete = d =>
+    !Selection.is_empty(cell.zipper.selection)
+    || Option.is_some(Move.by_char(d, cell.zipper));
+  let local =
+    switch (a) {
+    | Insert(_)
+    | Paste(_) => true
+    /* Perform treats Cut without a selection as Backspace. */
+    | Cut => can_delete(Left)
+    | Destruct(Local(d, ByChar)) => can_delete(d)
+    /* Only direct text edits with a local range have this property. */
+    | _ => false
+    };
+  if (local) {
+    let (before, rest) =
+      List.split_while(P.cells(p), ~f=c => !Id.equal(c.id, cell.id));
+    let text = Printer.of_segment(~holes="", ~concave_holes="");
+    let print = cs =>
+      text(List.concat_map(cs, ~f=(c: P.cell) => Zipper.zip(c.zipper)));
+    let prefix = print(before);
+    let suffix = print(List.tl_exn(rest));
+    if (!String.is_empty(prefix) || !String.is_empty(suffix)) {
+      QuickAndSlow.reach(aim);
+    };
+    let edited = text(Zipper.zip(result));
+    if (String.length(edited) < String.length(prefix)
+        + String.length(suffix)
+        || !String.is_prefix(edited, ~prefix)
+        || !String.is_suffix(edited, ~suffix)) {
+      QCheck.Test.fail_reportf(
+        "%s changed outside [%s] [%s] [%s] to [%s]",
+        Action.show(a),
+        prefix,
+        text(Zipper.zip(cell.zipper)),
+        suffix,
+        edited,
+      );
+    };
+  };
+};
+
 /* The two independent runs share the program before each key. Compare
    the edit site exactly and the outcome before taking the next step. */
 let edits = (~root) => {
   let compared = QuickAndSlow.aim(~minimum=100, "accepted keys");
   let refusals = QuickAndSlow.aim("refused by the whole editor");
+  let local = QuickAndSlow.aim(~minimum=5, "text edits with neighbours");
   QuickAndSlow.law(
     ~quick=2,
     ~count=100,
     ~slow_cases=EditorPrograms.edits(~root, `Slow),
-    ~aims=[compared, refusals],
+    ~aims=[compared, refusals, local],
     "dividing keeps the whole edit and selection at " ++ Sort.show(root),
     EditorPrograms.edits(~root, `Quick),
     ((source, left, actions)) => {
@@ -263,6 +310,7 @@ let edits = (~root) => {
                 text(Zipper.zip(actual)),
               );
             };
+            neighbours(p, c, a, actual, local);
             QuickAndSlow.reach(compared);
             step(actual, P.divide(~root, ~prefer=c.id, actual), rest);
           | (Error(e), Error(f)) when Poly.equal(e, f) =>
@@ -282,11 +330,96 @@ let edits = (~root) => {
   );
 };
 
+/* A missing delimiter should leave a reversible cut whether the
+   editor has just lost the shard or has read the damaged text afresh. */
+let damaged = (~root, z, n, left) => {
+  let see = Test_OutlinePaths.history(~root);
+  let targets = Test_CompletionScoreboard.targets(see(z));
+  if (List.is_empty(targets)) {
+    QCheck.Test.fail_report("no delimiter to delete");
+  };
+  let (token, after) = List.nth_exn(targets, n mod List.length(targets));
+  let at = perform(~root, Move(Point(after, None)), z);
+  let gone = perform(~root, Destruct(Local(Left, ByToken)), at);
+  let src = MakeTerm.semantic_source(see(gone));
+  let print = Printer.of_segment(~holes="", ~concave_holes="");
+  let count = s =>
+    List.count(Test_CompletionScoreboard.tokens(s), ~f=String.equal(token));
+  if (count(src) >= count(MakeTerm.semantic_source(z))) {
+    QCheck.Test.fail_reportf(
+      "deleting %s did not change %s",
+      token,
+      print(src),
+    );
+  };
+  let check = z => roundtrip(z, P.divide(~root, z));
+  check(gone);
+  check(EditorPrograms.start(src, left));
+  check(EditorPrograms.start(seg(~root, print(src)), left));
+  true;
+};
+
+/* Short inputs that the complete grammar cannot spell, or rarely
+   produces together. The full run also deletes from generated items. */
+let fragments = (~root) => [
+  "module M = {\n  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3\n}"
+  ++ (Sort.equal(root, Mod) ? ";\n" : " in\n")
+  ++ "M.N.x",
+  "case x\n| 1 => 2\n| y => ",
+  "module M = {\n  let x = 1;\n  let y = (2",
+  "hint \"a\" test 1 == 2 end; test true end; 0",
+];
+
+let partition = {
+  let cases = expression =>
+    QCheck.(quad(bool, expression, int_bound(9999), int_bound(18)));
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=120,
+    ~parts=8,
+    ~slow_cases=
+      cases(
+        QCheck.option(
+          ~ratio=0.8,
+          EditorPrograms.expressions(~size=5, ~fuel=2),
+        ),
+      ),
+    "a cut owns each piece once, even with missing delimiters",
+    cases(QCheck.always(None)),
+    ((members, e, n, left)) => {
+      let root = members ? Sort.Mod : Exp;
+      let (source, n) =
+        switch (e) {
+        | Some(e) => (EditorPrograms.surround(~root, 2, e), n)
+        | None =>
+          let texts = fragments(~root);
+          let size = List.length(texts);
+          (seg(~root, List.nth_exn(texts, n mod size)), n / size);
+        };
+      damaged(~root, Zipper.unzip(source), n, left);
+    },
+  );
+};
+
 let boundary = () => {
   let z = Test_Editing.parse_with_caret("let x = 1 in¦\nlet y = 2 in y");
+  let first = Piece.id(List.hd_exn(Zipper.zip(z)));
+  let z = Zipper.add_manual(first, Probe, z);
+  Alcotest.(check(int))(
+    "probe installed",
+    1,
+    List.length(z.refractors.manuals),
+  );
   let p = P.divide(~root=Exp, z);
   roundtrip(z, p);
   let cs = P.cells(p);
+  List.iter(cs, ~f=c =>
+    Alcotest.(check(bool))(
+      "placing a caret keeps the probe",
+      true,
+      Poly.equal(Option.value_exn(P.place(p, c)).refractors, z.refractors),
+    )
+  );
   Alcotest.(check(int))("three cells", 3, List.length(cs));
   let second = List.nth_exn(cs, 1).id;
   Alcotest.(check(bool))(
@@ -490,6 +623,26 @@ let empty_body = () => {
   Alcotest.(check(bool))("same site", true, Poly.equal(local, members));
 };
 
+/* A stray closer, a following comment and a blank line used to
+   disagree about where the next item starts. */
+let closer = () => {
+  let root = Sort.Mod;
+  let z = Zipper.unzip(~direction=Left, seg(~root, "#h#\n\n1"));
+  let see = Test_OutlinePaths.history(~root);
+  let after = perform(~root, Insert("}"), see(z));
+  Alcotest.(check(list(string)))(
+    "the brace, comment and next item",
+    ["}", "#h#", "1"],
+    Test_CompletionScoreboard.tokens_with_ids(
+      ~include_comments_and_projectors=true,
+      Zipper.zip(after),
+    )
+    |> List.map(~f=snd),
+  );
+  roundtrip(after, P.divide(~root, after));
+  ignore(see(after));
+};
+
 let tests = (
   "Program cells",
   [
@@ -505,9 +658,11 @@ let tests = (
       `Quick,
       boundary,
     ),
+    Alcotest.test_case("closer before a comment", `Quick, closer),
     Alcotest.test_case("a comment after a separator", `Quick, comment),
     Alcotest.test_case("put members in an empty module", `Quick, empty_body),
   ]
+  @ partition
   @ elsewhere
   @ selecting(~root=Exp)
   @ selecting(~root=Mod)
