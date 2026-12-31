@@ -623,6 +623,7 @@ let report_link = (selector, ~instructor_mode, ~marked, ()) => {
       switch (sent^) {
       | [JumpToTile(tile) as action] when Haz3lcore.Id.equal(tile, id) =>
         check_jump(page, HiddenTests, id, action)
+      /* A click must send exactly one jump and no other action. */
       | _ => fail("the link did not request the test tile")
       };
     } else {
