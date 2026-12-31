@@ -464,6 +464,12 @@ let one = (~by_place=false, s, judgment, a, b): option(list(question)) =>
   | (Some(_) | None, _) => None
   };
 
+/* What tells a variable of a question from others: that it is this one; or its place,
+   with the form of its signature on each side where that counts ([run]). */
+type told =
+  | Itself(needed)
+  | Its_place(option(int), option(int));
+
 /* The one form of a question: the variables are told by where they come, in both
    sides together. */
 let form = (judgment, a: key, b: key) => {
@@ -512,7 +518,10 @@ let form = (judgment, a: key, b: key) => {
 let run = (~of_branches=_ => false, s, question): answer => {
   let queue = Queue.singleton(question);
   let asked = Hash_set.Poly.create();
+  /* The new variables are from 0 up. One below was in the question from the start. */
   let next = ref(0);
+  /* Of those that are the self of two signatures, these. */
+  let selves = Hashtbl.create((module Int));
   let used = ref(false);
   let not_gone_into = ref([]);
   let same = v =>
@@ -562,7 +571,7 @@ let run = (~of_branches=_ => false, s, question): answer => {
         if (equal_key(key1, key2)) {
           same(a);
           go();
-        } else if (!is_new(judgment, key1, key2)) {
+        } else if (!is_new(~told_by=told_by(a, b), judgment, key1, key2)) {
           go();
         } else {
           /* Two arguments can contain the same question twice at each
@@ -586,7 +595,8 @@ let run = (~of_branches=_ => false, s, question): answer => {
         Question.key_of_argument(s, Module(p)),
         Question.key_of_argument(s, Module(q)),
       );
-      if (equal_key(key1, key2) || !is_new(Equal, key1, key2)) {
+      if (equal_key(key1, key2)
+          || !is_new(~told_by=x => Itself(x), Equal, key1, key2)) {
         go();
       } else {
         switch (same_path(s, ~of_branches, ~argument=true, p, q)) {
@@ -595,20 +605,37 @@ let run = (~of_branches=_ => false, s, question): answer => {
         };
       };
     }
-  and is_new = (judgment, key1, key2) => {
-    /* Projections and unique values depend on the types of free names.
-       Only the fresh variables under binders can be renamed here. */
+  /* RULE. A question is remembered under all that its answer depends on. Of a variable
+     that a binder made only its place counts. So it does of a self, or a type that comes
+     back to itself would not, but for an argument of a call: that is told by its type
+     too, which can be a tuple ([same_path]). The form of the signature says which types
+     in it are, whatever its variables are. */
+  and told_by = (a, b) => {
+    let given = v =>
+      lazy(
+        List.filter_map(needs(s, v), ~f=({ what, given, _ }) =>
+          Option.some_if(given, what)
+        )
+      );
+    let (given1, given2) = (given(a), given(b));
+    let read = (given, what, signature) =>
+      Option.some_if(
+        List.mem(Lazy.force(given), what, ~equal=equal_needed),
+        Question.key(s, signature).id,
+      );
+    fun
+    | An_unknown(New(i)) as x when i >= 0 =>
+      switch (Hashtbl.find(selves, i)) {
+      | Some((one, two)) =>
+        Its_place(read(given1, x, one), read(given2, x, two))
+      | None => Its_place(None, None)
+      }
+    /* Told by itself, whatever it is, it is taken for no other. */
+    | x => Itself(x);
+  }
+  and is_new = (~told_by, judgment, key1, key2) => {
     let (shape, vars) = form(judgment, key1, key2);
-    let form = (
-      shape,
-      List.map(
-        vars,
-        ~f=
-          fun
-          | A_name(x) => Some(x)
-          | _ => None,
-      ),
-    );
+    let form = (shape, List.map(vars, ~f=told_by));
     let is_new = !Hash_set.mem(asked, form);
     Hash_set.add(asked, form);
     is_new;
@@ -641,6 +668,11 @@ let run = (~of_branches=_ => false, s, question): answer => {
       let (head1, head2) = (head_of(s, a), head_of(s, b));
       if (is_a_hole(head1) || is_a_hole(head2)) {
         used := true;
+      };
+      switch (head1, head2) {
+      | (Sig(_), Sig(_)) => Hashtbl.set(selves, ~key=next^, ~data=(a, b))
+      /* No other head has a self. */
+      | _ => ()
       };
       switch (parts(s, ~next, ~of_branches, judgment, head1, head2)) {
       | Some(questions) => ask(questions)
@@ -774,11 +806,19 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
     | Stopped => false
     };
   let is_consistent = (a, b) => is_yes(Types(Consistent, a, b));
-  /* The selves are apart from what [parts] makes, which starts at -1 and goes up. */
+  /* These are apart from what [run] makes, which starts at 0 and goes up, and from the
+     -1 of [parts]. */
   let next = ref(-1);
-  let at_new = (known, a) => {
+  let new_ = () => {
     next := next^ - 1;
-    at_known(s, The(New(next^)), known, a);
+    New(next^);
+  };
+  let at_new = (known, a) => at_known(s, The(new_()), known, a);
+  /* The body of a type function at new types. */
+  let applied_to_new = (n, body, env) => {
+    let args = Array.init(n, ~f=_ => new_());
+    let types = Array.map(args, ~f=x => Unknown_type(x));
+    (args, head_of(s, value(s, body, [Args(types), ...env])));
   };
   let is_a_path = (p: path) =>
     switch (p.root) {
@@ -824,20 +864,18 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
       | _ => false;
     switch (head_of(s, definition)) {
     | Abs(Some(m), body, env) when n == m =>
-      let args = Array.init(n, ~f=i => Unknown_type(New(i)));
-      switch (head_of(s, value(s, body, [Args(args), ...env]))) {
-      | Applied(fn, given) =>
+      switch (applied_to_new(n, body, env)) {
+      | (args, Applied(fn, given)) =>
         is_hidden_at_p(fn)
         && List.for_alli(given, ~f=(i, v) =>
              switch (look(s, v).at) {
-             | Unknown_type(New(j)) => i == j
-             | Unknown_type(_)
+             | Unknown_type(x) => equal_unknown(args[i], x)
              | Closure(_)
              | Made(_) => false
              }
            )
-      | head => is_hole(head)
-      };
+      | (_, head) => is_hole(head)
+      }
     | head =>
       is_hole(head)
       || Poly.equal(arity(s, head), Some(n))
@@ -847,9 +885,7 @@ let fits = (~seal, ~holes, ctx, known, a: TermBase.Typ.t, b: TermBase.Typ.t) => 
   let is_erased = definition => {
     let head =
       switch (head_of(s, definition)) {
-      | Abs(Some(n), body, env) =>
-        let args = Array.init(n, ~f=i => Unknown_type(New(i)));
-        head_of(s, value(s, body, [Args(args), ...env]));
+      | Abs(Some(n), body, env) => snd(applied_to_new(n, body, env))
       | head => head
       };
     switch (head) {

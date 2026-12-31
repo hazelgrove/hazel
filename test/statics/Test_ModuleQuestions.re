@@ -117,4 +117,88 @@ let literal_law =
     },
   );
 
-let tests = ("Statics: remembered questions", literals @ literal_law);
+/* ==================== Two signatures in one question ==================== */
+
+/* [T] is `f(a).T` in the first of two signatures and `f(b).T` in the second. These are
+   one type where [a] and [b] have a type of one value, and in no other. */
+let show_things = "type S = {type T; let v : T; let show : T -> Int} in\n";
+let f_and_g =
+  show_things
+  ++ "let f : () -> S = fun u -> {type T = Int; let v = 1; let show = fun x -> x} in\n"
+  ++ "let g : Int -> S = fun i -> if i == 1 then {type T = Int; let v = 1; let show = fun x -> x} else {type T = Bool; let v = true; let show = fun x -> if x then 1 else 0} in\n";
+let of_units = x => fmt("{let a : (); let b : (); let x : f(%s).T}", x);
+let of_ints = x => fmt("{let a : Int; let b : Int; let x : g(%s).T}", x);
+let two_signatures = (first, second) =>
+  f_and_g
+  ++ fmt(
+       "type A = (%s, %s) in\ntype B = (%s, %s) in\nlet h : A -> B = fun p -> p in\n",
+       first("a"),
+       second("a"),
+       first("b"),
+       second("b"),
+     );
+let fields = "(x=a.x, y=a.y)";
+let two_tuples = (~second, written) =>
+  "type S = {type T; let v : T} in\n"
+  ++ "let f : (x=Int, y=Int) -> S = fun u -> {type T = Int; let v = 1} in\n"
+  ++ "let g : ? -> S = fun i -> {type T = Bool; let v = true} in\n"
+  ++ (
+       ((of_first, of_second)) =>
+         fmt(
+           "let h : (%s, %s) -> (%s, %s) = fun p -> p in h",
+           of_first("a"),
+           of_second("a"),
+           of_first(written),
+           of_second(written),
+         )
+     )((
+       fmt("{let a : (x=Int, y=Int); let x : f(%s).T}"),
+       fmt("{let a : %s; let x : g(%s).T}", second),
+     ));
+
+/* What was asked is remembered from the 50th head on. */
+let many = String.concat(~sep=", ", List.init(60, ~f=_ => "Int"));
+let in_a_long_one = (~second, x, y) => {
+  let part = (kind, x) =>
+    fmt("{let a : %s; let b : %s; let x : [f(%s).T]}", kind, kind, x);
+  let whole = x =>
+    fmt("(%s, %s, %s)", many, part("()", x), part(second, x));
+  "type S = {type T; let v : T} in\n"
+  ++ "let f : ? -> S = fun u -> {type T = Int; let v = 1} in\n"
+  ++ fmt("let h : %s -> %s = fun p -> p in 1", whole(x), whole(y));
+};
+
+let signatures = [
+  refused(
+    "a member is not taken for another as those of a signature before were one",
+    two_signatures(of_units, of_ints)
+    ++ "let p : A = ({let a = (); let b = (); let x = f(a).v}, {let a = 1; let b = 2; let x = g(a).v}) in\n"
+    ++ "let (_, w) = h(p) in g(w.b).show(w.x)",
+  ),
+  refused(
+    "nor with the signatures in the other order",
+    two_signatures(of_ints, of_units) ++ "h",
+  ),
+  refused(
+    "a tuple with an entry more is not its first entries",
+    two_tuples(~second="(x=Int, y=Int, z=Int)", fields),
+  ),
+  refused("nor in a long question", in_a_long_one(~second="Int", "a", "b")),
+  runs(
+    "a long question with two members of one value",
+    in_a_long_one(~second="()", "a", "b"),
+    "1",
+  ),
+  runs(
+    "two members of one value are one in each signature",
+    two_signatures(of_units, of_units)
+    ++ "let p : A = ({let a = (); let b = (); let x = f(a).v}, {let a = (); let b = (); let x = f(a).v}) in\n"
+    ++ "let (_, w) = h(p) in f(w.b).show(w.x)",
+    "1",
+  ),
+];
+
+let tests = (
+  "Statics: remembered questions",
+  literals @ signatures @ literal_law,
+);

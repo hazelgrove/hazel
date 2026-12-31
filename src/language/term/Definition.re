@@ -89,6 +89,7 @@ and step =
 and need = {
   what: needed,
   exact: bool,
+  given: bool,
   member: option(string),
 }
 and needed =
@@ -1283,8 +1284,14 @@ let add = (needs, need) =>
     List.find(needs, ~f=({ what, _ }) => equal_needed(what, need.what))
   ) {
   | None => [need, ...needs]
-  | Some({ exact, _ }) when exact || !need.exact => needs
-  | Some(old) => [need, ...List.filter(needs, ~f=n => !phys_equal(n, old))]
+  | Some(old) when (old.exact || !need.exact) && (old.given || !need.given) => needs
+  | Some(old) => [
+      {
+        ...old.exact || !need.exact ? old : need,
+        given: old.given || need.given,
+      },
+      ...List.filter(needs, ~f=n => !phys_equal(n, old)),
+    ]
   };
 /* The pass of an answer that no pass will change. */
 let for_good = 0;
@@ -1293,6 +1300,13 @@ let exactly =
     {
       ...need,
       exact: true,
+    }
+  );
+let given =
+  List.map(~f=need =>
+    {
+      ...need,
+      given: true,
     }
   );
 
@@ -1319,6 +1333,7 @@ let parts_of_path = ({ root, steps, _ }: path): (string, list(child)) => {
       Variable_of({
         what,
         exact: true,
+        given: false,
         member: None,
       }),
     ],
@@ -1391,6 +1406,7 @@ let rec parts_of = (~casts, head: head): (string, list(child)) =>
             | Unknown_var(x) => An_unknown(x)
             },
           exact: false,
+          given: false,
           member: None,
         }),
       ],
@@ -1876,6 +1892,7 @@ let needs = (s, v: value): list(need) => {
     {
       what,
       exact: false,
+      given: false,
       member: None,
     },
   ];
@@ -1899,13 +1916,16 @@ let needs = (s, v: value): list(need) => {
         switch (List.nth(env, up)) {
         | Some(Args(args)) =>
           let needs = of_value(args[i]);
-          need.exact ? exactly(needs) : needs;
+          let needs = need.exact ? exactly(needs) : needs;
+          need.given ? given(needs) : needs;
         | Some(Self(_))
         | None => [need]
         }
       | An_unknown(Self_around(up)) =>
         switch (List.nth(env, up)) {
-        | Some(Self(p)) => of_member(p, need.member)
+        | Some(Self(p)) =>
+          let needs = of_member(p, need.member);
+          need.given ? given(needs) : needs;
         | Some(Args(_))
         | None => [need]
         }
@@ -1943,7 +1963,7 @@ let needs = (s, v: value): list(need) => {
         fun
         | Value(v) => of_value(v)
         | In_a_path(v) => exactly(of_value(v))
-        | An_argument(p) => of_path(p)
+        | An_argument(p) => given(of_path(p))
         | Variable_of(need) => [need]
         | Under(part, env) => under(part, env)
         | In_a_hole(part, env) => exactly(under(part, env)),
@@ -1990,6 +2010,7 @@ let needs = (s, v: value): list(need) => {
             {
               what: Of_nobody,
               exact: true,
+              given: false,
               member: None,
             },
           ]
