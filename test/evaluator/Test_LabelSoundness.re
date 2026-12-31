@@ -1530,7 +1530,7 @@ let family_of = (name: string, ty: string): Gen.t((string, string)) => {
 
 /* A program, with some of its tuple types written so: those right after a `:`,
    or after the variable of a poly. */
-let in_families = (raw: string): Gen.t(string) => {
+let in_families = (raw: string): Gen.t(option(string)) => {
   let rec go = (raw, start, i) =>
     switch (Str.search_forward(Str.regexp(": (\\|poly B -> ("), raw, start)) {
     | exception Stdlib.Not_found => Gen.return(("", raw))
@@ -1544,8 +1544,11 @@ let in_families = (raw: string): Gen.t(string) => {
       let* (defs, raw) = go(raw, from + String.length(use), i + 1);
       Gen.return((def ++ defs, raw));
     };
-  let* (defs, raw) = go(raw, 0, 0);
-  Gen.return("type Id(a) = a in " ++ defs ++ raw);
+  let* (defs, changed) = go(raw, 0, 0);
+  Gen.return(
+    String.equal(raw, changed)
+      ? None : Some("type Id(a) = a in " ++ defs ++ changed),
+  );
 };
 
 /* A program and the same one with types written so */
@@ -1559,9 +1562,19 @@ let with_families: Gen.t((string, string)) = {
       raw_branches,
       raw_binding,
     ]);
-  let* raw' = in_families(raw);
   let* unknowns = pick([with_unknowns, without_unknowns]);
-  Gen.return((unknowns(raw), with_braces(unknowns(raw'))));
+  let raw = unknowns(raw);
+  let* changed = in_families(raw);
+  switch (changed) {
+  | Some(src) => Gen.return((raw, with_braces(src)))
+  | None =>
+    /* No tuple to name. A known annotation from raw_named_by_type
+       always contains one. */
+    let* (typed, _) = raw_named_by_type;
+    let typed = without_unknowns(typed);
+    let* changed = in_families(typed);
+    Gen.return((typed, with_braces(Option.value_exn(changed))));
+  };
 };
 
 /* Both have marks or neither, and they give the same value, or both none. */
@@ -3808,6 +3821,7 @@ let tests = (
       cast_keeps_type,
     ),
     law(
+      ~tries=6,
       "A program gives the same with its types parameterized",
       ~count=320,
       ~enough=50,
