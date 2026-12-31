@@ -38,12 +38,21 @@ let math text =
 let machine () =
   let module R = Stdlib.Random.State in
   let rng = R.make [|2320|] in
-  printf "int_size=%d min=%d max=%d after_max=%d\n"
-    Stdlib.Sys.int_size Int.min_value Int.max_value (Int.max_value + 1);
+  let default = attempt (fun () -> ignore (Ids.minter () () : Ids.t); "ok") in
+  let next =
+    try
+      let f = Ids.minter ~lo:1073741822 ~hi:1 () in
+      fun () -> String.prefix (Uuidm.to_string (f ())) 18
+    with Invalid_argument s -> fun () -> s
+  in
+  printf "int_size=%d min=%d max=%d after_max=%d default_minter=%s\n"
+    Stdlib.Sys.int_size Int.min_value Int.max_value (Int.max_value + 1) default;
   for _ = 1 to 10000 do
     let n = R.bits rng in
     let a,b,c = Lanes.of_int n in
     let key = Int.to_string n in
+    let id = Ids.derive ~salt:"pad1" (Ids.mk_str key) in
+    let prefix = next () in
     row (List.map [n;a;b;c;String.hash key;Hashtbl.hash (n,key);
-                   Hashtbl.hash_param 64 256 (2,key,[key;key])] ~f:Int.to_string)
+                   Hashtbl.hash_param 64 256 (2,key,[key;key]); Ids.hash id] ~f:Int.to_string @ [Uuidm.to_string id; prefix])
   done

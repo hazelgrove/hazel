@@ -28,6 +28,7 @@ def sources(out):
     for file in ['menhirParser/Parser.mly', 'menhirParser/Lexer.mll',
                  'language/builtins/HazelFloat.re', 'language/dynamics/evaluation/Trampoline.re', 'util/FloatUtil.re', 'util/OptUtil.re']:
         shutil.copy('src/' + file, out)
+    (out/'Ids.re').write_text(part('util/Id.re', (60,134), (136,147), (190,190)))
     (out/'Lanes.re').write_text(part('language/term/TypHash.re', (32,60)))
     base = Path('src/language/grammar/BaseAtom.re').read_text()
     drv = next(Path('src/language').rglob('DrvSort.re')).read_text().split('let to_string =')[1]
@@ -63,6 +64,9 @@ end
 
 def platform(out, native):
     if native:
+        shutil.copytree(tmp/'corvus/src', out/'corvus', dirs_exist_ok=True)
+        dune = out/'corvus/dune'
+        dune.write_text(dune.read_text().replace('(public_name corvus-regex-ecma262)', ''))
         (out/'ecma/dune').parent.mkdir(exist_ok=True)
         for file in (tmp/'ecma/lib').glob('*.ml*'):
             shutil.copy(file, out/"ecma")
@@ -80,7 +84,6 @@ let segmented = s =>
         shutil.copy(study/'hand.ml.in', out/'Hand.ml')
         shutil.copy(study/"memo.ml.in", out/"Memo.ml")
     else:
-        (out/'Hand.ml').write_text("let check _ = failwith \"native only\"\n")
         unicode = Path('src/util/Unicode.re').read_text()
         shutil.copy(study/"jsmemo.ml.in", out/"Memo.ml")
         shutil.copy("src/language/term/ObjectTable.re", out)
@@ -95,7 +98,7 @@ def make(target):
     out.mkdir(exist_ok=True)
     sources(out)
     platform(out, target == 'native')
-    extra, mode, deps = '', 'exe', 'uuseg ecma_regex'
+    extra, mode, deps = '', 'exe', 'uuseg ecma_regex corvus_regex_ecma262'
     if target == 'js':
         mode, deps = 'js', 'js_of_ocaml'
         shutil.copy('src/util/basement_stubs.js', out)
@@ -108,7 +111,7 @@ def make(target):
           (compilation_mode whole_program) (flags (:standard -w no-overriding-primitive)))'''
     (out/'dune').write_text(f'''(ocamllex Lexer)
 (menhir (modules Parser) (flags --strict))
-(executable (name main) (modes {mode}) (libraries core bignum unix re {deps})
+(executable (name main) (modes {mode}) (libraries core bignum unix re uuidm {deps})
  (flags (:standard -open Core))
  (preprocess (pps ppx_sexp_conv ppx_fuse_fun js_of_ocaml-ppx))
  {extra})

@@ -13,7 +13,7 @@ columns = {
     'big': 'a b quotient rem modulo to_float to_int compare poly_lt',
     'open': 'match replace search',
     'read': 'bigint float sint',
-    'machine': 'bits lane0 lane1 lane2 string_hash pair_hash sample_shape',
+    'machine': 'bits lane0 lane1 lane2 string_hash pair_hash sample_shape id_hash id_derived id_prefix',
     'parse': 'path calls result',
 }
 inputs = dict(tokens='all',parse='programs')
@@ -64,28 +64,15 @@ def subset(target):
                     print('small',target,example,orig,small,file=witness)
     print('common subset',sorted(keep),dict(counts))
 
-def hand():
-    counts = Counter()
-    with (data/'native.hand').open() as h:
-        for example,(orig,_),raw in zip((samples/'all').read_text().splitlines(), pairs('tokens','native'),h,strict=True):
-            part = example.split('\t')[0]
-            if part not in ['random','edge']:
-                part = 'tutorial' if '.hzt' in part else 'hz'
-            got = raw.strip().split('\t')
-            for i,x in zip([6,7,8,11,12,13,14],got,strict=True):
-                if orig[i]!=x:
-                    if counts[part,i]<3:
-                        print('hand',part,i,example,orig[i],x,file=witness)
-                    counts[part,i]+=1
-    print('hand',dict(counts))
-
 for t in ['native','wasm']:
     print('Compared to JS:',t)
     for field in columns:
         compare(field,t)
     subset(t)
 subset('js')
-hand()
+print("Compared to JS: corvus (native)")
+for name in ['tokens','open','parse']:
+    compare(name,'corvus')
 for t in ['js','native','wasm']:
     print(t,(data/(t+'.memo')).read_text().strip())
     print('roundtrip failures',sum(row[0]!=row[2] for row in
@@ -93,3 +80,28 @@ for t in ['js','native','wasm']:
     print('bad mod',Counter(row[4] for row in (l.split('\t') for l in
           (data/(t+'.big')).read_text().splitlines()) if row[1].startswith('-')).most_common(2))
     print('lex',Counter(line.split('\t')[-1] for line in (data/(t+'.lex')).read_text().splitlines()))
+
+for t in ['js','native','wasm','corvus']:
+    rows = (data/(t+'.parse')).read_text().splitlines()
+    print(t, 'accepted',sum('\t"ok ' in r for r in rows),'calls',sum(int(r.split('\t')[1]) for r in rows))
+for t in ['native','wasm','corvus']:
+    results = (data/(t+'.open')).read_text().splitlines()
+    print(t,'regex unsupported',sum('unsupported' in x for x in results),
+          'invalid',sum(x=='None\tNone\tNone' for x in results))
+for field in ['lex','parse']:
+    for t in ['native','wasm']:
+        print(t,field,'identical bytes',(data/('js.'+field)).read_bytes()==(data/(t+'.'+field)).read_bytes())
+for t in ['js','native','wasm']:
+    rows = [r.split('\t') for r in (data/(t+'.big')).read_text().splitlines()]
+    print(t,'bad decimal pairs',sum(a[:2]!=b.split('\t') for a,b in
+          zip(rows,(samples/'big').read_text().splitlines(),strict=True)))
+    print(t,'poly order mismatches',sum(x[-1]!=x[-2] for x in rows))
+if os.getenv('SWEEP'):
+    ref = (data/'js.scalars').read_bytes()
+    for t in ['native','corvus','wasm']:
+        other = (data/(t+'.scalars')).read_bytes()
+        assert len(ref)==len(other)==0x110000
+        diff = [(i,a-48,b-48) for i,(a,b) in enumerate(zip(ref,other)) if a!=b]
+        print(t,'scalar differences',len(diff),Counter((a,b) for i,a,b in diff))
+        for i,a,b in diff:
+            print(t,'U+%04X'%i,a,b,file=witness)

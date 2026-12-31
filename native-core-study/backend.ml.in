@@ -15,3 +15,23 @@ let offset re s start =
   let i = E.instance re in
   E.set_last_index i start;
   Option.map (E.exec_instance i s) ~f:(fun r -> r.start_index)
+
+module C = Corvus_regex_ecma262
+let corvus = Option.is_some (Stdlib.Sys.getenv_opt "CORVUS")
+
+let fixed i pattern =
+  if corvus then
+    let re = C.compile_exn ~flags:"u" pattern in
+    fun s -> C.is_match re s
+  else
+    let re = List.nth_exn Hand.patterns i in
+    fun s -> Re.execp re (Hand.project s)
+
+let pattern s =
+  match C.compile ~flags:"gu" s with
+  | Ok re -> Some re
+  | Error _ -> Result.ok (C.compile ~flags:"g" s)
+
+let at re s n =
+  let pos = String.length (String.concat (List.take (Unicode.to_list s) n)) in
+  Option.map (C.find ~pos re s) ~f:(fun m -> units (String.prefix s (C.Match.start m)))

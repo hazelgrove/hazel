@@ -13,3 +13,19 @@ let search = (src, s, start) =>
     | Some(i) => grapheme_of_utf16(s, i)
     }
   );
+
+module C = Corvus_regex_ecma262;
+let matches = Backend.corvus
+  ? (src, s) => Option.map(Backend.pattern(src), ~f=re => C.is_match(re, s))
+  : matches;
+let replace = Backend.corvus
+  ? (src, s, by) => Option.map(Backend.pattern(src), ~f=re =>
+      C.replace(re, s, String.concat(~sep="$$", String.split(by, ~on='$'))))
+  : replace;
+let search = Backend.corvus
+  ? (src, s, start) => Option.map(Backend.pattern(src), ~f=re =>
+      switch (Backend.at(re, s, start)) {
+      | None => -1
+      | Some(i) => grapheme_of_utf16(s, i)
+      })
+  : search;

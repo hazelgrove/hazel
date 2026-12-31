@@ -31,7 +31,6 @@ let regex p s i =
 let run action args =
   match action, args with
   | "tokens", [_;s] -> tokens (unhex s)
-  | "hand", [_;s] -> row (List.map (Hand.check (unhex s)) ~f:(fun b -> if b then "1" else "0"))
   | "open", [p;s;n] -> regex (unhex p) (unhex s) (Int.of_string n)
   | "small", [p;s;n] -> Small.run (unhex p) (unhex s) (Int.of_string n)
   | "big", [a;b] -> bigint a b
@@ -49,6 +48,7 @@ let () =
       let _ = Result.ok_or_failwith (Result.map_error (Parser_work.parse (ref 0) "1 + 2") ~f:Int.to_string) in
       printf "parse OK %b %s\n" (Token.is_var "é") (Atom.string_of_float 1.25)
   | [_;"machine"] -> machine ()
+  | [_;"scalars"] -> Scalars.sweep ()
   | [_;"memo"] -> Memo.run ()
   | [_;"depth";task;n] -> Depth.run task (Int.of_string n)
   | [_;"lex";file] -> Parser_work.lex (programs file)

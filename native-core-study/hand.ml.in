@@ -3,7 +3,8 @@
 let classify u =
   let k = Stdlib.Uchar.to_int u in
   if k < 128 then match Char.of_int_exn k with
-    | 'a'..'z' | '_' -> 'a'
+    | 'a'..'z' -> 'a'
+    | '_' -> '_'
     | 'A'..'Z' -> 'A'
     | '0'..'9' -> '0'
     | ('.' | '?' | '$' | '^' | '\'') as c -> c
@@ -27,7 +28,7 @@ let project text =
     if pos < String.length text then (
       let d = Stdlib.String.get_utf_8_uchar text pos in
       let u = Stdlib.Uchar.utf_decode_uchar d in
-      Buffer.add_char b (if Stdlib.Uchar.to_int u = 95 then '_' else classify u);
+      Buffer.add_char b (classify u);
       loop (pos + Stdlib.Uchar.utf_decode_length d))
   in
   loop 0; Buffer.contents b
@@ -40,7 +41,3 @@ let patterns =
     "^(?:" ^ unqualified ^ "|" ^ qualified ^ ")\\z";
     "^" ^ unqualified ^ "\\z"; "^A[a_A0m']*\\z" ]
   |> List.map ~f:(fun pat -> Re.Pcre.regexp pat)
-
-let check s =
-  let projected = project s in
-  List.map patterns ~f:(fun pat -> Re.execp pat projected)

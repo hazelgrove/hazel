@@ -19,6 +19,9 @@ def run(key):
     name = out/(target+'.'+job+suffix)
     env = os.environ.copy()
     args = list(args)
+    if target == 'corvus':
+        env['CORVUS'] = '1'
+        target = 'native'
     if job == 'depth' and target == 'native' and suffix.endswith('low'):
         env['OCAMLRUNPARAM'] = 'l=262144'
     with name.open('wb') as f, Path(str(name)+'.err').open('wb') as e:
@@ -63,7 +66,11 @@ def compare():
                  big='big',float='float',math='math',read='read')
     jobs = [(t,j,'',samples/f) for j,f in files.items() for t in targets]
     jobs += [(t,j,'') for t in targets for j in ('machine','memo')]
-    batch([('native','hand','',samples/'all')] + jobs)
+    jobs += [('corvus',j,'',samples/files[j])
+             for j in ('tokens','open','parse')]
+    if os.getenv("SWEEP"):
+        jobs += [(t,"scalars","") for t in [*targets,"corvus"]]
+    batch(jobs)
 
 def bench():
     def trials(tag, count):

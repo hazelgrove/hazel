@@ -5,5 +5,5 @@ let regexp = s => {
 };
 let match = (r, s) => Re.execp(r, s);
 let replace = (r, s, by) => Re.replace_string(~all=true, r, ~by, s);
-let unicode_regexp = (i, _) => List.nth_exn(Hand.patterns, i);
-let unicode_match = (r, s) => Re.execp(r, Hand.project(s));
+let unicode_regexp = Backend.fixed;
+let unicode_match = (r, s) => r(s);
