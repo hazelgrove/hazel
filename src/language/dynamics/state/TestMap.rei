@@ -21,13 +21,12 @@ type t;
 
 let empty: t;
 
-/* Adds what a test gave, which moves the test to the end. */
+/* Adds what a test gave, which moves the test to the end of `to_list`. */
 let extend: ((Util.Id.t, instance_report), t) => t;
 
 /* append(first, last): the same as extending `first` with everything in
-   `last`, in order, but in time proportional to the smaller of the two (up to
-   a logarithm). */
+   `last`, in order, but in time proportional to the smaller of the two. */
 let append: (t, t) => t;
 
+/* Goes through all of the reports. */
 let to_list: t => list(report);
-let count: t => int;

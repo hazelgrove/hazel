@@ -4,6 +4,18 @@ let settings = CoreSettings.on;
 
 /* --- Programs --- */
 
+/* Surroundings for a chain of bindings, shared by the scaling check and
+   the reader laws. The form stays open as the chain grows. */
+let open_forms = [
+  ("function", "let f = fun x ->\n"),
+  ("bracket", "let f = fun x -> ("),
+  ("case rule", "case x\n| 1 =>\n"),
+  ("module member", "module M = {\nlet y =\n"),
+  ("signature", "1 : {\n"),
+  ("definition", "let y =\n"),
+  ("if", "let y = if x then\n"),
+];
+
 /* let x0 = 0 in let x1 = x0 + 1 in ... in x{n-1} + 0. The trailing 0 is
    what the edit scenario changes. */
 let let_chain = (n: int): string => {
@@ -57,15 +69,22 @@ let zipper_of = (text: string): Zipper.t =>
 /* The same program with every id fresh. Every memo table along the
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => [Segment.IDs.replace_piece(p)], z);
+let fresh_copy =
+    (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
+    : Zipper.t =>
+  ZipperBase.map_segments(
+    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
+    z,
+  );
 
 /* --- The pipeline --- */
 
-let statics = (~settings=settings, z: Zipper.t): CachedStatics.t =>
+let statics =
+    (~settings=settings, ~is_dynamic_term=true, z: Zipper.t): CachedStatics.t =>
   CachedStatics.init(
     ~settings,
-    ~is_dynamic_term=true,
+    ~is_dynamic_term,
     ~stitch=Fun.id,
     ~root=Exp,
     z,
@@ -73,13 +92,17 @@ let statics = (~settings=settings, z: Zipper.t): CachedStatics.t =>
 
 let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
   CachedSyntax.mk(
+    ~show_implicit_quantifiers=false,
     ~info_map=st.info_map,
     ~dyn_map=Id.Map.empty,
     ~elaborated=Some(st.elaborated),
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
+/* Preload scaling/count_work.js before the bundle. Use a JS number here
+   so a long evaluation cannot wrap at the OCaml integer limit. */
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
 
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
@@ -104,6 +127,43 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
     actions,
   );
 
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+/* How many function calls RUN makes in this bundle, leaving out Node and its
+   GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even
+   for hot functions. Local Inspector commands complete synchronously. */
+let function_calls = (run: unit => unit): int => {
+  open Js_of_ocaml;
+  let count =
+    Js.Unsafe.pure_js_expr(
+      {|(function(run) {
+    const session = new (require("node:inspector").Session)();
+    session.connect();
+    function post(method, params) {
+      let response;
+      session.post("Profiler." + method, params || {}, function(error, data) {
+        response = {error, data};
+      });
+      if (!response || response.error) throw new Error("Inspector failed: " + method);
+      return response.data;
+    }
+    try {
+      post("enable");
+      post("startPreciseCoverage", {callCount:true, detailed:false});
+      run();
+      const scripts = post("takePreciseCoverage").result;
+      post("stopPreciseCoverage");
+      const file = require("node:fs").realpathSync(__filename);
+      const url = require("node:url").pathToFileURL(file).href;
+      const bundle = scripts.find(s => s.url === url);
+      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
+    } finally {
+      session.disconnect();
+    }
+  })|},
+    );
+  let calls: int =
+    Js.Unsafe.fun_call(count, [|Js.Unsafe.inject(Js.wrap_callback(run))|]);
+  if (calls <= 0) {
+    failwith("editorWork: missing function call counts");
+  };
+  calls;
+};

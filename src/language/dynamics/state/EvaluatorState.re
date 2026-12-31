@@ -35,10 +35,12 @@ type t = {
    * IS how `probes` gets populated. The retained list exists for
    * batch replay (ObsTrace.assemble ≡ probes, pinned by
    * Test_ObsTraceShadow) and future retention-mode queries. Transient:
-   * merged by append, cleared by clear_transient. In order, like every
-   * other accumulator here. */
-  obs_trace: JoinList.t(ObsTrace.event),
+   * handed on by enter and leave, cleared by clear_transient. Prepend order
+   * (newest first). */
+  obs_trace: list(ObsTrace.event),
   step_count: int,
+  /* What a finished evaluation leaves for the next one. While it runs, the
+   * evaluator keeps that apart (Evaluator's `cache`), and this is empty. */
   incr_eval,
 }
 
@@ -64,40 +66,26 @@ let empty: t = {
   tests: TestMap.empty,
   probes: Sample.Log.empty,
   obs_opens: [],
-  obs_trace: JoinList.empty,
+  obs_trace: [],
   step_count: 0,
   theorems: JoinList.empty,
   incr_eval: IncrEval.empty,
 };
 
-let empty_at = (step_count: int): t => {
-  ...empty,
-  initial_step_count: step_count,
-  step_count,
-};
-
 let get_step_count = ({ step_count, _ }: t): int => step_count;
-
-let shift_sample = (delta: int, s: Sample.t): Sample.t => {
-  ...s,
-  step_start: s.step_start + delta,
-  step_end: s.step_end + delta,
-};
 
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
  * don't line up (base.step_count vs ext.initial_step_count).
  *
  * [PERF] The evaluator appends at every level of a program, and `ext` holds
- * nearly everything. So each part is joined from its smaller side, as in
- * IncrEval.add_stream; `@` or a fold over `ext` would make the time of a
- * program grow with the square of its length. Only a shift goes through all of
- * `ext`, which what is evaluated in the run at hand does not need. */
+ * nearly everything. So each part is joined from its smaller side; `@` or a
+ * fold over `ext` would make the time of a program grow with the square of its
+ * length. Only a shift goes through all of `ext`, which what is evaluated in
+ * the run at hand does not need. */
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
-    delta == 0
-      ? ext.probes
-      : Sample.Log.map_samples(~f=shift_sample(delta), ext.probes);
+    delta == 0 ? ext.probes : Sample.Log.shift_steps(delta, ext.probes);
   {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
@@ -106,10 +94,27 @@ let append = (base: t, ext: t): t => {
     theorems: JoinList.append(base.theorems, ext.theorems),
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
-     * carry through. */
+     * carry through. So does its trace: `ext` is a state to replay, whose
+     * own is cleared, or `leave` sees to it. */
     obs_opens: base.obs_opens,
-    obs_trace: JoinList.append(base.obs_trace, ext.obs_trace),
+    obs_trace: base.obs_trace,
   };
+};
+
+/* A state of its own for an expression inside the one that `outer` is of. It
+ * goes on with the trace of `outer`: a trace apart would have to be copied into
+ * that of the expression around it, at every level of a program. */
+let enter = (outer: t): t => {
+  ...empty,
+  initial_step_count: outer.step_count,
+  step_count: outer.step_count,
+  obs_trace: outer.obs_trace,
+};
+
+/* `outer` after that expression, whose state is now `inner`. */
+let leave = (outer: t, inner: t): t => {
+  ...append(outer, inner),
+  obs_trace: inner.obs_trace,
 };
 
 /* Restart a state's timeline at step 0, shifting its probe step bounds
@@ -122,7 +127,7 @@ let rebase = (ext: t): t => append(empty, ext);
 let clear_transient = (state: t): t => {
   ...state,
   obs_opens: [],
-  obs_trace: JoinList.empty,
+  obs_trace: [],
 };
 
 /* Record an observation event AND advance the trace fold: this is the
@@ -140,7 +145,7 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
     );
   {
     ...state,
-    obs_trace: JoinList.add_last(state.obs_trace, ev),
+    obs_trace: [ev, ...state.obs_trace],
     probes: folded.probes,
     obs_opens: folded.opens,
   };
@@ -150,14 +155,11 @@ let get_tests = ({ tests, _ }) => tests;
 
 let get_probes = ({ probes, _ }) => Sample.Log.to_map(probes);
 
+let finalized_probes = ({ probes, _ }) => Sample.Log.finalize(probes);
+
 let get_theorems = ({ theorems, _ }) => JoinList.to_list_rev(theorems);
 
 let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
-
-let add_incr_entry = (state: t, id: Id.t, entry: IncrEval.entry(t)): t => {
-  ...state,
-  incr_eval: IncrEval.add_entry(id, entry, state.incr_eval),
-};
 
 let update =
     (
@@ -278,3 +280,34 @@ let update =
     side_effects,
   );
 };
+
+/* What the names stand for after a step with these effects. The definition or
+   scrutinee that a pattern is matched with has been evaluated by then, so
+   rhs_reused can say whether its entry was reused. */
+let update_reuse_map_after_effects =
+    (
+      ~rhs_reused: Id.t => bool,
+      ~reuse_map: IncrEval.reuse_map,
+      effects: list(effect),
+    )
+    : IncrEval.reuse_map =>
+  List.fold_left(
+    ~f=
+      (reuse_map, effect) =>
+        switch (effect) {
+        | RecordPatMatch({ pat, rhs, _ }) =>
+          let source_id = DHExp.rep_id(rhs);
+          IncrEval.update_maps_after_binding(
+            ~rhs_reused=rhs_reused(source_id),
+            ~source_id,
+            pat,
+            ~reuse_map,
+          );
+        | RecordTest(_)
+        | RecordStackFrame(_)
+        | RecordTheorem(_)
+        | RecordPrint(_) => reuse_map
+        },
+    ~init=reuse_map,
+    effects,
+  );

@@ -14,6 +14,7 @@ let add_last: (t('a), 'a) => t('a);
 let append: (t('a), t('a)) => t('a);
 
 let map: (t('a), ~f: 'a => 'b) => t('b);
+let fold_rev: (t('a), ~init: 'b, ~f: ('b, 'a) => 'b) => 'b;
 let of_list: list('a) => t('a);
 let to_list: t('a) => list('a);
 

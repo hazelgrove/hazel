@@ -32,60 +32,48 @@ let default_settings = {
   statics: true,
 };
 
-/* An action reads its pre-state's statics. The semantic term, and so its
- * statics, depend only on the caret-free source, so a state with the same
- * source as the last one derived (after a move or a selection) reuses its
- * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. */
-type derived = {
-  source: Segment.t,
-  statics: Lazy.t(CachedStatics.t),
-};
+/* An action reads its pre-state's statics. They are built anew each time:
+ * their ids are the state's own, and two parses of one text differ in ids. */
+let statics_of =
+    (~settings: Language.CoreSettings.t, ~root=Sort.Exp, z: Zipper.t)
+    : CachedStatics.t =>
+  CachedStatics.init_from_term(
+    ~settings,
+    ~is_dynamic_term=true,
+    MakeTerm.from_zip_for_sem(z, ~root).term,
+  );
 
-let last_derived: ref(option((Language.CoreSettings.t, Zipper.t, derived))) =
-  ref(None);
-
-let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
-  let source = lazy(MakeTerm.semantic_source(z));
-  let derived =
-    switch (last_derived^) {
-    | Some((s, last_z, last))
-        when
-          Poly.equal(s, settings)
-          && (
-            phys_equal(last_z, z)
-            || Segment.equal(last.source, Lazy.force(source))
-          ) => last
-    | _ =>
-      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      {
-        source: Lazy.force(source),
-        statics:
-          lazy(
-            CachedStatics.init_from_term(
-              ~settings,
-              ~is_dynamic_term=true,
-              term,
-            )
-          ),
-      };
-    };
-  last_derived := Some((settings, z, derived));
-  derived;
-};
-
-let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
+let perform_one =
+    (
+      ~settings=default_settings,
+      ~root=Sort.Exp,
+      ~syntax=?,
+      ~statics=?,
+      a: Action.t,
+      z: Zipper.t,
+    ) =>
   Perform.go(
     ~settings,
-    ~statics=Lazy.force(derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~statics=
+      Option.value_or_thunk(statics, ~default=() =>
+        statics_of(~settings, ~root, z)
+      ),
+    ~syntax=
+      Option.value_or_thunk(syntax, ~default=() => CachedSyntax.init(z)),
     a,
     {
       zipper: z,
       col_target: None,
     },
-    ~root=Exp,
+    ~root,
   );
+
+/* Several alternative actions can start at this exact zipper. */
+let perform_from = (~settings=default_settings, ~root=Sort.Exp, z: Zipper.t) => {
+  let statics = statics_of(~settings, ~root, z);
+  let syntax = CachedSyntax.init(z);
+  a => perform_one(~settings, ~root, ~syntax, ~statics, a, z);
+};
 
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
@@ -98,9 +86,8 @@ let perform =
           /* Term construction must be total on every reachable editor state
            * (statics/display consume it after every action). Checking here
            * (rather than only on the pre-state of the NEXT action) means the
-           * final state of every test is covered too. derive builds the term
-           * unless the source is unchanged from the last state derived. */
-          switch (derive(~settings, z)) {
+           * final state of every test is covered too. */
+          switch (MakeTerm.from_zip_for_sem(z, ~root=Exp)) {
           | _ => z
           | exception e =>
             print_endline("Zipper: " ++ Zipper.show(z));
@@ -347,15 +334,14 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, z());
+      let actual = Printer.copied(~holes=convex_char, ~shown=false, z()).text;
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
 
-/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
- * Printer call, trimmed the same way. */
+/* What Cmd+C writes to the clipboard. */
 let copied_text = (z: Zipper.t): string =>
-  Printer.selected_text(~refractors=z.refractors.manuals, z);
+  Printer.copied(~shown=false, z).text;
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -513,11 +499,11 @@ let basic_tests = [
     ~acts=mk("!¦! X") @ [Insert(" ")],
     ~goal={|! ¦! X|},
   ),
-  //wrong caret placement (and its in weird escapee mode...)
+  /* `!!` is no operator, so the two prefix ops stay apart */
   test(
-    ~name="Merge 2 prefix ops ! into infix op !!",
+    ~name="Deleting the space between prefix ops ! keeps them apart",
     ~acts=mk("! ! X¦") @ mv_l(3) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|?!¦! X|},
+    ~goal={|!¦! X|},
   ),
   // wrong caret placement (and its in weird escapee mode...)
   test(
@@ -686,6 +672,113 @@ let insertion_tests = [
     ~acts=mk({|if¦if|}) @ [Insert("+")],
     ~goal={|if?+¦if?|},
   ),
+  test_case(
+    "Putting down a missing bracket at the caret keeps selected code",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("1 + ¦)", "1 + ()"),
+        ("f ¦)", "f ()"),
+        ("(§1¦", "(1)"),
+        ("§1¦)", "1()"),
+        ("f(§1¦", "f(1)"),
+        ("[§1¦", "[1]"),
+        ("{§1¦", "{1}"),
+      ],
+      ~f=((input, expected)) => {
+        let z = perform(mk_zipper(input), [Put_down]);
+        check(string, input, expected, Printer.of_zipper(~holes="?", z));
+        let wrapped = perform(z, [Select(All), Insert("{")]);
+        check(string, "still selected", expected, copied_text(wrapped));
+      },
+    )
+  ),
+  test_case(
+    "Putting down then before a digit leaves the caret after then",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), mk("if|¦1") @ [Put_down]);
+      check(
+        option(string),
+        "delimiter",
+        Some("then"),
+        Zipper.neighbor_token(Left, z),
+      );
+      check(
+        bool,
+        "between tokens",
+        true,
+        Zipper.equal_caret(Outer, z.caret),
+      );
+      ignore(perform(z, [Destruct(Local(Left, ByChar))]));
+    },
+  ),
+  test_case(
+    "Putting down a keyword separates it across ancestors, holes, and closers",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("if true¦ else 1", "if true then else 1"),
+        ("hint a¦ end", "hint a test end"),
+        ("if¦ else 1", "if then else 1"),
+        ("if (1)¦else 1", "if (1) then else 1"),
+        (
+          "if true then let x = (1)¦else 2",
+          "if true then let x = (1) in else 2",
+        ),
+        ("let a = if (1)¦in a", "let a = if (1) then in a"),
+        ("case x | 1 => if (1)¦end", "case x | 1 => if (1) then end"),
+        ("if let x = 1 in¦", "if let x = 1 in then"),
+        ("let x = if true then 1 else¦", "let x = if true then 1 else in"),
+      ],
+      ~f=((input, expected_raw)) => {
+        let z = perform(mk_zipper(input), [Put_down]);
+        let raw = Printer.of_zipper(~holes="", z);
+        check(string, input ++ " raw", expected_raw, raw);
+        let seg = Zipper.unselect_and_zip(z);
+        let reread = Option.value_exn(Parser.to_segment(~root=Exp, raw));
+        check(
+          bool,
+          input ++ " re-reads identically",
+          true,
+          EditingPrelude.equal_segment(
+            EditingPrelude.holes_first(reread),
+            EditingPrelude.holes_first(seg),
+          ),
+        );
+      },
+    )
+  ),
+  test_case(
+    "Materialize.all separates child-ending keywords across trailing holes",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("if let x = 1 in¦", "if let x = 1 in then else"),
+        ("let x = if true then 1 else¦", "let x = if true then 1 else in"),
+        ("test let x = 1 in¦", "test let x = 1 in end"),
+      ],
+      ~f=((input, expected_raw)) => {
+        let z = perform(mk_zipper(input), [ApplyCompletion(All)]);
+        let raw = Printer.of_zipper(~holes="", z);
+        check(string, input ++ " raw", expected_raw, raw);
+        let seg = Zipper.unselect_and_zip(z);
+        let reread = Option.value_exn(Parser.to_segment(~root=Exp, raw));
+        check(
+          bool,
+          input ++ " re-reads identically",
+          true,
+          EditingPrelude.equal_segment(
+            EditingPrelude.holes_first(reread),
+            EditingPrelude.holes_first(seg),
+          ),
+        );
+      },
+    )
+  ),
   /* The next three tests cover issue #1907. They are slightly awkwardly
      written; the details don't matter so much here. The important thing
      is in this situation we are likely wanting to wrap the existing form,
@@ -696,7 +789,7 @@ let insertion_tests = [
     ~acts=
       mk({|¦if 1 then 2 else 3|})
       @ [Insert("i"), Insert("f"), Insert(" "), Put_down, Put_down],
-    ~goal={|if? then?else¦ if 1 then 2 else 3|},
+    ~goal={|if? then? else¦ if 1 then 2 else 3|},
   ),
   test(
     ~name="Inserting let before existing let doesn't steal delimiters",
@@ -710,7 +803,7 @@ let insertion_tests = [
         Put_down,
         Put_down,
       ],
-    ~goal={|let? =?in¦ let x = 2 in 3|},
+    ~goal={|let? =? in¦ let x = 2 in 3|},
   ),
   test(
     ~name="Inserting let before existing type doesn't steal delimiters",
@@ -724,7 +817,7 @@ let insertion_tests = [
         Put_down,
         Put_down,
       ],
-    ~goal={|let? =?in¦ type x = 2 in 3|},
+    ~goal={|let? =? in¦ type x = 2 in 3|},
   ),
   /* Below test is slightly precious. Can't directly write
      `if then¦else` as then will instantly expand, so need
@@ -879,12 +972,7 @@ let insertion_tests = [
   ),
   /* MERGING */
   test(
-    ~name="Prelude for: Merge across concave grout on insert",
-    ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
-  ),
-  test(
-    ~name="Merge across concave grout on insert",
+    ~name="Retyping the first letter restores else",
     ~acts=
       mk({|if 1 then 2 e¦lse 3|})
       @ [Destruct(Local(Left, ByChar)), Insert("e")],
@@ -1310,7 +1398,7 @@ let destruct_tests = [
   test(
     ~name="Within trailing delimiter: if",
     ~acts=mk({|if 1 then 2 e¦lse 3|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|if 1 then 2 ¦~lse~ 3|},
+    ~goal={|if 1 then 2~ ¦lse~ 3|},
   ),
   test(
     ~name="At end of leading delimiter: if",
@@ -1912,6 +2000,24 @@ else f|});
     },
   ),
   test(
+    ~name="Select term from a module item's definition selects the item",
+    ~acts=
+      mk({|let m = { let x = ¦1; let y = 2 } in m|})
+      @ [Action.Select(Term(Current)), Action.Select(Term(Current))],
+    ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
+  ),
+  test(
+    ~name="Select term from a selected module item selects the module",
+    ~acts=
+      mk({|let m = { let x = ¦1; let y = 2 } in m|})
+      @ [
+        Action.Select(Term(Current)),
+        Action.Select(Term(Current)),
+        Action.Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; let y = 2 }¦ in m|},
+  ),
+  test(
     ~name="Move to right from selection",
     ~acts=mk({|¦(1,2,3,4,5)|}) @ [Action.Select(Term(Current))] @ mv_r(1),
     ~goal={|(1,2,3,4,5)¦|},
@@ -2080,72 +2186,134 @@ else f|});
     ~goal={|let x = 1 in (x, ¦12345§, ?)|},
   ),
   /* --- Double-click (Smart(2)) and triple-click (Smart(3)) tests --- */
+  test_case("Double-click inside a token selects it from the edge", `Quick, () =>
+    List.iter(
+      [
+        ("a¦bc", "§abc¦"),
+        ("true &¦& false", "true §&&¦ false"),
+        ("if true th¦en a else b", "if true §then¦ a else b"),
+        ("type t = I¦nt in 1", "type t = §Int¦ in 1"),
+        ("#a¦bc#1", "§#abc#¦1"),
+      ],
+      ~f=((input, expected)) =>
+      List.iter(
+        Direction.[Left, Right],
+        ~f=side => {
+          let z = perform(mk_zipper(input), [Select(Smart(2, side))]);
+          check(string, input, expected, printer(z));
+        },
+      )
+    )
+  ),
   test(
     ~name="Double-click on multi-char infix: select &&",
-    ~acts=mk({|true ¦&& false|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|true ¦&& false|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|true §&&¦ false|},
   ),
   test(
     ~name="Double-click on single-char infix: select +",
-    ~acts=mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|1 §+¦ 2|},
   ),
   test(
     ~name="Double-click on operand: select operand",
-    ~acts=mk({|1 + ¦2|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|1 + ¦2|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|1 + §2¦|},
+  ),
+  /* Between two tokens, the one under the mouse */
+  test(
+    ~name="Double-click on + without spaces",
+    ~acts=mk({|n¦+m|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n§+¦m|},
+  ),
+  test(
+    ~name="Double-click on the end of n before +",
+    ~acts=mk({|n¦+m|}) @ [Action.Select(Smart(2, Left))],
+    ~goal={|§n¦+m|},
+  ),
+  test(
+    ~name="Double-click on the start of m after +",
+    ~acts=mk({|n+¦m|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n+§m¦|},
+  ),
+  test(
+    ~name="Double-click on the end of + before m",
+    ~acts=mk({|n+¦m|}) @ [Action.Select(Smart(2, Left))],
+    ~goal={|n§+¦m|},
+  ),
+  test(
+    ~name="Double-click on the comma",
+    ~acts=mk({|(1¦, 2)|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|(1§,¦ 2)|},
+  ),
+  test(
+    ~name="Double-click on the parenthesis of a call",
+    ~acts=mk({|f¦(1)|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|f§(¦1)|},
+  ),
+  test(
+    ~name="Double-click on the dot",
+    ~acts=mk({|p¦.a|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|p§.¦a|},
+  ),
+  test(
+    ~name="Double-click on the colon",
+    ~acts=mk({|n¦:Int|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n§:¦Int|},
   ),
   test(
     ~name="Triple-click on infix operator: select full expression",
     ~acts=
       mk({|true ¦&& false|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§true && false¦|},
   ),
   test(
     ~name="Triple-click on single-char infix: select full expression",
     ~acts=
-      mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 ¦+ 2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
   test(
     ~name="Double-click at left paren edge: select indicated child",
-    ~acts=mk({|(¦0 + 1, 1)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|(¦0 + 1, 1)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|(§0¦ + 1, 1)|},
   ),
   test(
     ~name="Double-click at right paren edge: select indicated child",
-    ~acts=mk({|(0 + 1, 1¦)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|(0 + 1, 1¦)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|(0 + 1, §1¦)|},
   ),
   test(
     ~name="Double-click at left bracket edge: select indicated child",
-    ~acts=mk({|[¦1, 2, 3]|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|[¦1, 2, 3]|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|[§1¦, 2, 3]|},
   ),
   test(
     ~name="Double-click at right bracket edge: select indicated child",
-    ~acts=mk({|[1, 2, 3¦]|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|[1, 2, 3¦]|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|[1, 2, §3¦]|},
   ),
   /* --- Nested/compound terms --- */
   test(
     ~name="Double-click outside nested parens: select outer close paren",
-    ~acts=mk({|((c))¦|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|((c))¦|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|((c)§)¦|},
   ),
   test(
     ~name="Triple-click outside nested parens: select outer term",
     ~acts=
-      mk({|((c))¦|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((c))¦|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§((c))¦|},
   ),
   test(
     ~name="Triple-click outside function application: select whole app",
     ~acts=
       mk({|f(n + 1)¦|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(n + 1)¦|},
   ),
   /* --- Function application inside tuple --- */
@@ -2153,132 +2321,136 @@ else f|});
     ~name="Triple-click on first tuple element fn app: select fn app",
     ~acts=
       mk({|(¦odd(n), 1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§odd(n)¦, 1)|},
   ),
   test(
     ~name="Triple-click on second tuple element fn app: select fn app",
     ~acts=
       mk({|(1, ¦odd(n))|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(1, §odd(n)¦)|},
   ),
   /* --- Smart(3) for non-term tokens (comma, operator inside parens) ---
    * These don't need statics because the indicated piece is not a term,
-   * so Smart(3) uses current_term (term_data only) not parent_of_indicated. */
+   * so Smart(3) uses current_term (term_data only) not parent_of. */
   test(
     ~name="Double-click on comma in parens: select comma",
-    ~acts=mk({|(0 + 1¦, 1)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|(0 + 1¦, 1)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|(0 + 1§,¦ 1)|},
   ),
   test(
     ~name="Triple-click on comma in parens: select paren expression",
     ~acts=
       mk({|(0 + 1¦, 1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§(0 + 1, 1)¦|},
   ),
   test(
     ~name="Triple-click on + inside parens: select plus expression",
     ~acts=
       mk({|(0 ¦+ 1, 1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§0 + 1¦, 1)|},
   ),
   test(
     ~name="Double-click on comma in list: select comma",
-    ~acts=mk({|[1¦, 2, 3]|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|[1¦, 2, 3]|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|[1§,¦ 2, 3]|},
   ),
   test(
     ~name="Triple-click on comma in list: select list expression",
     ~acts=
       mk({|[1¦, 2, 3]|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§[1, 2, 3]¦|},
   ),
   /* --- More Smart(2) tests: various syntactic forms --- */
   test(
     ~name="Double-click on identifier",
-    ~acts=mk({|¦foo|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦foo|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§foo¦|},
   ),
   test(
     ~name="Double-click on integer literal",
-    ~acts=mk({|¦42|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦42|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§42¦|},
   ),
   test(
     ~name="Double-click on float literal",
-    ~acts=mk({|¦3.14|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦3.14|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§3.14¦|},
   ),
   test(
     ~name="Double-click on boolean",
-    ~acts=mk({|¦true|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦true|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§true¦|},
   ),
   test(
     ~name="Double-click on string literal",
-    ~acts=mk({|¦"hello"|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦"hello"|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§"hello"¦|},
   ),
   test(
     ~name="Double-click on negation operator",
-    ~acts=mk({|¦- 5|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦- 5|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§-¦ 5|},
   ),
   test(
     ~name="Double-click on :: operator",
-    ~acts=mk({|1 ¦:: []|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|1 ¦:: []|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|1 §::¦ []|},
   ),
   test(
     ~name="Double-click on == operator",
-    ~acts=mk({|x ¦== y|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|x ¦== y|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|x §==¦ y|},
   ),
   test(
     ~name="Double-click on pipe operator",
-    ~acts=mk({|x ¦|> f|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|x ¦|> f|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|x §|>¦ f|},
   ),
   /* --- Smart(2) edge cases with spacing --- */
   test(
     ~name="Double-click on infix without spaces: select operator",
-    ~acts=mk({|1¦+2|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|1¦+2|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|1§+¦2|},
   ),
   test(
     ~name="Triple-click on infix without spaces: select expression",
     ~acts=
-      mk({|1¦+2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1¦+2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1+2¦|},
   ),
   /* --- More Smart(3) tests: escalation from term to parent --- */
   test(
     ~name="Triple-click on operand in binary op: select expression",
     ~acts=
-      mk({|1 + ¦2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|1 + ¦2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on left operand: select expression",
     ~acts=
-      mk({|¦1 + 2|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦1 + 2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on boolean in &&: select expression",
     ~acts=
       mk({|¦true && false|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§true && false¦|},
   ),
   test(
     ~name="Triple-click on identifier in binary op: select expression",
     ~acts=
-      mk({|¦x + y|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦x + y|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§x + y¦|},
   ),
   /* --- Smart(3) for let expressions --- */
@@ -2286,14 +2458,14 @@ else f|});
     ~name="Triple-click on let keyword: select let tile only",
     ~acts=
       mk({|¦let x = 1 in x|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§let x = 1 in¦ x|},
   ),
   test(
     ~name="Triple-click on let body: select whole let expression",
     ~acts=
       mk({|let x = 1 in ¦x|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§let x = 1 in x¦|},
   ),
   /* --- Smart(3) for nested structures --- */
@@ -2301,99 +2473,125 @@ else f|});
     ~name="Triple-click inside parens: select paren contents term",
     ~acts=
       mk({|(¦1 + 2)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§1 + 2¦)|},
   ),
   test(
     ~name="Triple-click on inner term in nested parens: select inner paren",
     ~acts=
-      mk({|((¦c))|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|((¦c))|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§(c)¦)|},
   ),
   /* --- Smart(2) and Smart(3) for function application --- */
   test(
     ~name="Double-click on function name in app: select function name",
-    ~acts=mk({|¦f(x)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦f(x)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§f¦(x)|},
   ),
   test(
     ~name="Triple-click on function name in app: select whole app",
     ~acts=
-      mk({|¦f(x)|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|¦f(x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
   test(
     ~name="Double-click on argument inside app parens: select argument",
-    ~acts=mk({|f(¦x)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|f(¦x)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|f(§x¦)|},
   ),
   test(
     ~name="Triple-click on argument inside app parens: select whole app",
     ~acts=
-      mk({|f(¦x)|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|f(¦x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
-  /* --- App at designated position (between fn name and app parens) --- */
+  /* --- Between a function and the parenthesis of its call --- */
   test(
     ~name="Double-click between fn and app parens: select open paren token",
-    ~acts=mk({|f¦(x)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|f¦(x)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|f§(¦x)|},
   ),
   test(
     ~name="Triple-click between fn and app parens: select whole app",
     ~acts=
-      mk({|f¦(x)|}) @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      mk({|f¦(x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
   test(
     ~name="Double-click between fn and app parens in tuple: select open paren",
-    ~acts=mk({|(myfun¦(arg), 1)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|(myfun¦(arg), 1)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|(myfun§(¦arg), 1)|},
   ),
   test(
     ~name="Triple-click between fn and app parens in tuple: select app",
     ~acts=
       mk({|(myfun¦(arg), 1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§myfun(arg)¦, 1)|},
+  ),
+  /* --- Smart(3) on the label of a projection: the projection --- */
+  test(
+    ~name="Triple-click on the label of a projection",
+    ~acts=
+      mk({|p.a¦ + 1|})
+      @ [Action.Select(Smart(2, Left)), Action.Select(Smart(3, Left))],
+    ~goal={|§p.a¦ + 1|},
+  ),
+  test(
+    ~name="Triple-click on the label of an inner projection",
+    ~acts=
+      mk({|p.¦b.d|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+    ~goal={|§p.b¦.d|},
+  ),
+  test(
+    ~name="Triple-click on the label of a projection in a rule",
+    ~acts=
+      mk({|case x | 1 => p.¦a end|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+    ~goal={|case x | 1 => §p.a¦ end|},
   ),
   /* --- Smart(2) for list and constructor --- */
   test(
     ~name="Double-click on element in list",
-    ~acts=mk({|[1, ¦2, 3]|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|[1, ¦2, 3]|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|[1, §2¦, 3]|},
   ),
   test(
     ~name="Triple-click on element in list: select whole list",
     ~acts=
       mk({|[1, ¦2, 3]|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§[1, 2, 3]¦|},
   ),
   /* --- Smart(2) for constructor --- */
   test(
     ~name="Double-click on constructor name",
-    ~acts=mk({|¦Some(1)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|¦Some(1)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|§Some¦(1)|},
   ),
   test(
     ~name="Triple-click on constructor name: select whole constructor app",
     ~acts=
       mk({|¦Some(1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§Some(1)¦|},
   ),
-  /* --- Constructor at designated position --- */
+  /* --- Between a constructor and the parenthesis of its call --- */
   test(
     ~name="Double-click between constructor and app parens: select open paren",
-    ~acts=mk({|Some¦(1)|}) @ [Action.Select(Smart(2))],
+    ~acts=mk({|Some¦(1)|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|Some§(¦1)|},
   ),
   test(
     ~name="Triple-click between constructor and app parens: select whole app",
     ~acts=
       mk({|Some¦(1)|})
-      @ [Action.Select(Smart(2)), Action.Select(Smart(3))],
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§Some(1)¦|},
   ),
   /* --- Select(Term(Current)) with existing selection --- */
@@ -2427,9 +2625,35 @@ else f|});
       ],
     ~goal={|§(1 + 2, 3)¦|},
   ),
+  /* The `typfun` and the `poly` that statics puts around these are no terms to
+     select (2955/F26). */
+  test(
+    ~name=
+      "Cmd+D on a function whose type variable is implicit: escalate to let",
+    ~acts=
+      mk({|let f = ¦fun (x : a) -> x in f|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§let f = fun (x : a) -> x in¦ f|},
+  ),
+  test(
+    ~name="Cmd+D on a function without type variables: escalate to let",
+    ~acts=
+      mk({|let f = ¦fun (x : Int) -> x in f|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§let f = fun (x : Int) -> x in¦ f|},
+  ),
+  test(
+    ~name=
+      "Cmd+D on an annotation with an implicit type variable: escalate to the pattern",
+    ~acts=
+      mk({|let x : ¦a = ? in x|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let §x : a¦ = ? in x|},
+  ),
   test(
     ~name="Cmd+D from Smart(2) token: round up to containing term",
-    ~acts=mk({|1 ¦+ 2|}) @ [Select(Smart(2)), Select(Term(Current))],
+    ~acts=
+      mk({|1 ¦+ 2|}) @ [Select(Smart(2, Right)), Select(Term(Current))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -2452,6 +2676,36 @@ else f|});
         Select(Term(Current)),
       ],
     ~goal={|§((c))¦|},
+  ),
+  test(
+    ~name="Cmd+D keeps the projection when expanding to its module binding",
+    ~acts=
+      mk({|module M = { let x = 1 } in M.x¦|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|§module M = { let x = 1 } in M.x¦|},
+  ),
+  test(
+    ~name="Cmd+D expands from a module body through the surrounding let",
+    ~acts=
+      mk({|let y = 1 in module M = { let x = y } in M.x¦|})
+      @ [
+        Select(Term(Current)),
+        Select(Term(Current)),
+        Select(Term(Current)),
+      ],
+    ~goal={|§let y = 1 in module M = { let x = y } in M.x¦|},
+  ),
+  test(
+    ~name="Triple-click on a module body selects the whole binding",
+    ~acts=
+      mk({|module M = {} in ¦0|})
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
+    ~goal={|§module M = {} in 0¦|},
+  ),
+  test(
+    ~name="Selecting the module keyword leaves the body out",
+    ~acts=mk({|¦module M = {} in 0|}) @ [Select(Term(Current))],
+    ~goal={|§module M = {} in¦ 0|},
   ),
   test(
     ~name="Cmd+D on let body: select body",
@@ -3078,6 +3332,51 @@ let paste_tests = [
 let y = 2 in
 x + y¦|},
   ),
+  /* A second item typed before its predecessor's `;` is an expression
+     `let` owed an `in`; adding the `;` puts it in the module body, where
+     its shards spell the item form, so no `in` stays in the backpack. */
+  test_complete(
+    ~name="Module: a let typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{¦}|})
+      @ string_to_ltr_actions("let x = 1 let y = 2")
+      @ mv_l(10)
+      @ [Insert(";")],
+    ~goal={|{let x = 1 ;¦let y = 2}|},
+  ),
+  test_complete(
+    ~name="Module: a type typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{¦}|})
+      @ string_to_ltr_actions("let x = 1 type T = Int")
+      @ mv_l(13)
+      @ [Insert(";")],
+    ~goal={|{let x = 1 ;¦type T = Int}|},
+  ),
+  test_complete(
+    ~name="Module: a module item typed before the missing ; becomes an item",
+    ~acts=
+      mk({|{ module Inner = { let y = 1 } ¦let x = Inner.y }|})
+      @ [Insert(";")],
+    ~goal={|{ module Inner = { let y = 1 } ;¦let x = Inner.y }|},
+  ),
+  test_complete(
+    ~name=
+      "Module: a tuple-pattern let typed before the missing ; becomes an item",
+    ~acts=mk({|{ let x = 1 ¦let (a, b) = (2, 3) }|}) @ [Insert(";")],
+    ~goal={|{ let x = 1 ;¦let (a, b) = (2, 3) }|},
+  ),
+  test_complete(
+    ~name=
+      "Signature: a type member typed before the missing ; becomes an item",
+    ~acts=
+      mk(
+        {|let m : { let x : Int ¦type T = Int } = { let x = 1; type T = Int } in m.x|},
+      )
+      @ [Insert(";")],
+    ~goal=
+      {|let m : { let x : Int ;¦type T = Int } = { let x = 1; type T = Int } in m.x|},
+  ),
 ];
 
 /* ===== MODULE EDITING TESTS =====
@@ -3096,7 +3395,7 @@ let module_tests = [
   test(
     ~name="Module: Complete empty module with Put_down",
     ~acts=mk({|¦|}) @ [Insert("{"), Put_down],
-    ~goal={|{?}¦|},
+    ~goal={|{}¦|},
   ),
   test(
     ~name="Module: Type let inside module",
@@ -3110,7 +3409,7 @@ let module_tests = [
   test(
     ~name="Module: Empty module as let definition",
     ~acts=mk({|let m = ¦|}) @ [Insert("{"), Put_down],
-    ~goal={|let m = {?}¦|},
+    ~goal={|let m = {}¦|},
   ),
   /* --- Module Cmd+D selection tests --- */
   test(
@@ -3119,6 +3418,28 @@ let module_tests = [
       mk({|let m = { let x = ¦1; let y = 2 } in m|})
       @ [Select(Term(Current)), Select(Term(Current))],
     ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
+  ),
+  test(
+    ~name="Module: Select from a broken item to the module",
+    ~acts=
+      mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
+  ),
+  test(
+    ~name="Module: Select from a stray item to the module",
+    ~acts=
+      mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
   ),
   test(
     ~name="Module Cmd+D: step 2 ModLet to module",
@@ -3164,6 +3485,81 @@ let module_tests = [
         Select(Term(Current)),
       ],
     ~goal={|let m = §{ let a = 1; let b = 2; let c = 3 }¦ in m|},
+  ),
+];
+
+/* A signature's `type` starts a declaration. A following `=` makes
+   it a definition. In a module body every `type` needs a definition. */
+let sig_abstract_tests = [
+  Alcotest.test_case(
+    "A displayed pattern or cast reads the checked signature", `Quick, () =>
+    List.iter(
+      [
+        "let m : {type T} = {type T=Int} in 1",
+        "let m : {type T = {type U}} = {type T = {type U}} in 1",
+        "({type T=Int} : {type T})",
+        "({type T = {type U}} : {type T = {type U}})",
+        "case {type T=Bool} | (m : {type T=Bool}) => 0 end",
+        "case ({type T=Bool}:{type T}) | (m : {type T}) => 0 end",
+        "(fun (m : {type T}) -> 1)({type T=Int})",
+      ],
+      ~f=src => {
+        let e = Test_Evaluator_Prelude.parse_exp(src);
+        let checked =
+          CachedStatics.init_from_term(
+            ~settings=default_settings,
+            ~is_dynamic_term=true,
+            e,
+          );
+        check(bool, src, true, List.is_empty(checked.error_ids));
+      },
+    )
+  ),
+  test_complete(
+    ~name="Sig abstract: bare type member typed left-to-right",
+    ~acts=
+      mk(
+        {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+      ),
+    ~goal=
+      {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades a bare member to a manifest one",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦ } = 1 in m|},
+  ),
+  /* The hole lands before the space, as it does when `=` is put down after
+     `type ` in a module body or an expression. */
+  test_complete(
+    ~name="Sig abstract: = after a hole type pattern",
+    ~acts=
+      mk({|let m : { type ¦ } = 1 in m|}) @ string_to_ltr_actions("= Int"),
+    ~goal={|let m : { type? = Int¦ } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract: = typed before the closing brace",
+    ~acts=mk({|let m : { type T¦|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦|},
+  ),
+  test(
+    ~name="Sig abstract: no upgrade across a semicolon",
+    ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type T;? =¦?} = 1 in m|},
+  ),
+  /* The declaration between the pattern and the signature is a term. */
+  test(
+    ~name="Sig abstract Cmd+D: type pattern, then the declaration",
+    ~acts=
+      mk({|let m : { type ¦T; let x : T } = 1 in m|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let m : { §type T¦; let x : T } = 1 in m|},
+  ),
+  test_complete(
+    ~name="Mod: type in a module body still expands to a definition",
+    ~acts=mk({|{ type T = Int; let x = 1 }¦|}),
+    ~goal={|{ type T = Int; let x = 1 }¦|},
   ),
 ];
 
@@ -3391,31 +3787,51 @@ let unfinished_forms = [
   ("{let a = 1", "}"),
 ];
 
-let check_reads_as = (text: string, z: Zipper.t) => {
-  let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  switch (Parser.to_zipper(text, ~root=Exp)) {
-  | None => fail("Cannot parse " ++ text)
-  | Some(parsed) =>
+/* Each form typed once, with the caret at its start, where every test below
+   begins. */
+let at_start_of_unfinished = {
+  let typed =
+    List.map(unfinished_forms, ~f=((form, _)) =>
+      (
+        form,
+        lazy(
+          string_to_ltr_actions(form)
+          @ [Move(Start)]
+          |> perform(Zipper.init())
+        ),
+      )
+    );
+  form => Lazy.force(List.Assoc.find_exn(typed, form, ~equal=String.equal));
+};
+
+let first_word = (form: string): string =>
+  List.hd_exn(String.split(form, ~on=' '));
+
+let check_reads_as = (text: string) => {
+  /* Keep typing from left to right as the independent reference. */
+  let expected =
+    switch (Parser.to_zipper(text, ~root=Exp)) {
+    | None => fail("Cannot parse " ++ text)
+    | Some(parsed) => MakeTerm.from_zip_for_sem(parsed, ~root=Exp).term
+    };
+  z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
         Language.Equality.syntactic.exp(e1, e2)
       ),
       text,
-      program(parsed),
-      program(z),
-    )
-  };
+      expected,
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
 };
 
 let type_before_and_finish = ((form, rest)) =>
   test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
     List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
-      string_to_ltr_actions(form)
-      @ [Move(Start)]
-      @ string_to_ltr_actions(typed)
+      string_to_ltr_actions(typed)
       @ [Move(End)]
       @ string_to_ltr_actions(rest)
-      |> perform(Zipper.init())
+      |> perform(at_start_of_unfinished(form))
       |> check_reads_as(typed ++ form ++ rest)
     )
   );
@@ -3427,22 +3843,21 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     "Break and restore the first delimiter of `" ++ form ++ "`",
     `Quick,
     () => {
-      let first = List.hd_exn(String.split(form, ~on=' '));
-      let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+      let reads_as_before = check_reads_as(form);
+      let edit = (z, actions) => reads_as_before(perform(z, actions));
       let backspace = Destruct(Local(Left, ByChar));
-      List.iteri(
-        Token.to_list(first),
-        ~f=(n, char) => {
-          edit_at(n, [Insert("x"), backspace]);
-          edit_at(n + 1, [backspace, Insert(char)]);
-        },
-      );
+      let _: Zipper.t =
+        List.fold(
+          Token.to_list(first_word(form)),
+          ~init=at_start_of_unfinished(form),
+          ~f=(before, char) => {
+            let after = perform(before, mv_r(1));
+            edit(before, [Insert("x"), backspace]);
+            edit(after, [backspace, Insert(char)]);
+            after;
+          },
+        );
+      ();
     },
   );
 
@@ -3457,7 +3872,7 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let arb =
+  let cases =
     QCheck.make(
       ~print=
         ((form, n, edits)) =>
@@ -3479,30 +3894,37 @@ let edit_unfinished_form = {
           form =>
             triple(
               return(form),
-              int_bound(String.length(form)),
+              /* Half of the places are at the first delimiter, whose letters
+                 the other pieces depend on. */
+              oneof([
+                int_bound(String.length(first_word(form))),
+                int_bound(String.length(form)),
+              ]),
               list_size(int_range(1, 4), oneof_list(edits)),
             )
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
-    ~count=40,
-    arb,
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=100,
+    "Every short edit of an unfinished form has a term",
+    cases,
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
         | Ok(z) =>
-          let _: derived = derive(~settings=default_settings, z);
+          let _ = MakeTerm.from_zip_for_sem(z, ~root=Exp);
           z;
         /* Such as a move past the end. */
         | Error(_) => z
         };
-      let start =
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        |> perform(Zipper.init());
-      let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
+      let _: Zipper.t =
+        List.fold(
+          mv_r(n) @ edits,
+          ~init=at_start_of_unfinished(form),
+          ~f=edit,
+        );
       true;
     },
   );
@@ -3538,7 +3960,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -3655,63 +4077,301 @@ let segment_cache_tests = [
 let find_tiles_by_label = (label: list(string)) =>
   EditingPrelude.find_tiles(t => Tile.has_label(t, label));
 
+/* The tiles with this label, in document order, have their molds in these
+   sorts. */
+let test_tile_sorts =
+    (~name, ~acts, ~label, ~sorts: list(Sort.t)): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = acts |> perform(Zipper.init());
+      switch (find_tiles_by_label(label, Zipper.zip(z))) {
+      | [] =>
+        Alcotest.fail("No tile labeled " ++ String.concat(~sep=" ", label))
+      | tiles =>
+        check(
+          testable(Fmt.(list(string)), List.equal(String.equal)),
+          "mold sorts",
+          List.map(~f=Sort.show, sorts),
+          List.map(~f=(t: Tile.t) => Sort.show(Tile.mold(t).out), tiles),
+        )
+      };
+    },
+  );
+
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
    * press space. The parentheses should remain molded as Typ (they
    * are in the type position of an ascription), but they get
    * incorrectly remolded as Exp. */
-  test_case(
-    "Remold: space inside type parens preserves Typ sort",
-    `Quick,
-    () => {
-      let z = mk({|1:(Int¦)|}) @ [Insert(" ")] |> perform(Zipper.init());
-      let seg = Zipper.zip(z);
-      let paren_tiles = find_tiles_by_label(["(", ")"], seg);
-      switch (paren_tiles) {
-      | [] => Alcotest.fail("No paren tiles found in segment")
-      | _ =>
-        List.iter(
-          ~f=
-            (t: Tile.t) =>
-              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
-                Alcotest.fail(
-                  Printf.sprintf(
-                    "Paren tile has mold.out=%s, expected Typ",
-                    Sort.show(Tile.mold(t).out),
-                  ),
-                );
-              },
-          paren_tiles,
-        )
-      };
-    },
+  test_tile_sorts(
+    ~name="Remold: space inside type parens preserves Typ sort",
+    ~acts=mk({|1:(Int¦)|}) @ [Insert(" ")],
+    ~label=["(", ")"],
+    ~sorts=[Typ],
   ),
   /* Baseline: the same program without the space edit should have Typ parens. */
+  test_tile_sorts(
+    ~name="Baseline: type parens in 1:(Int) have Typ sort",
+    ~acts=mk({|1:(Int¦)|}),
+    ~label=["(", ")"],
+    ~sorts=[Typ],
+  ),
+];
+
+/* The delimiters each incomplete tile still owes, in document order: one
+   list per run of missing shards. */
+let owed_delimiters = (z: Zipper.t): list(list(string)) =>
+  Zipper.unselect_and_zip(~erase_buffer=true, z)
+  |> Segment.incomplete_tiles_deep
+  |> List.concat_map(~f=Tile.missing_shards)
+  |> List.map(~f=Tile.effective_label);
+
+/* The printed state, and the delimiters owed across the program. Compared
+   as a set: which delimiters are owed is the property, not their order. */
+let test_owed =
+    (~name, ~acts, ~goal, ~owed: list(list(string))): test_case(_) =>
   test_case(
-    "Baseline: type parens in 1:(Int) have Typ sort",
+    name,
     `Quick,
     () => {
-      let z = mk({|1:(Int¦)|}) |> perform(Zipper.init());
-      let seg = Zipper.zip(z);
-      let paren_tiles = find_tiles_by_label(["(", ")"], seg);
-      switch (paren_tiles) {
-      | [] => Alcotest.fail("No paren tiles found in segment")
-      | _ =>
-        List.iter(
-          ~f=
-            (t: Tile.t) =>
-              if (!Sort.equal(Tile.mold(t).out, Sort.Typ)) {
-                Alcotest.fail(
-                  Printf.sprintf(
-                    "Paren tile has mold.out=%s, expected Typ",
-                    Sort.show(Tile.mold(t).out),
-                  ),
-                );
-              },
-          paren_tiles,
-        )
-      };
+      let z = acts |> perform(Zipper.init());
+      check(
+        testable(Fmt.string, String.equal),
+        "printer output",
+        goal,
+        printer(z),
+      );
+      let sorted = List.sort(~compare=List.compare(String.compare));
+      check(
+        testable(
+          Fmt.(list(list(string))),
+          List.equal(List.equal(String.equal)),
+        ),
+        "owed delimiters",
+        sorted(owed),
+        sorted(owed_delimiters(z)),
+      );
     },
+  );
+
+let backspace = (n: int): list(Action.t) =>
+  List.init(n, ~f=_ => Action.Destruct(Local(Left, ByChar)));
+
+/* Module and signature bodies mold their keywords in their own sorts, so
+   a `let` there owes only what its item form owes. */
+let module_obligation_tests = [
+  test_owed(
+    ~name="Module body: let owes only its =",
+    ~acts=string_to_ltr_actions("{ let"),
+    ~goal={|{ let¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_owed(
+    ~name="Module body: type after an item owes only its =",
+    ~acts=string_to_ltr_actions("{ let x = 1; type"),
+    ~goal={|{ let x = 1; type¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_owed(
+    ~name="Module body: module owes only its =",
+    ~acts=string_to_ltr_actions("{ module"),
+    ~goal={|{ module¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_tile_sorts(
+    ~name="Signature: { after : is a signature body",
+    ~acts=string_to_ltr_actions("let m : {"),
+    ~label=["{", "}"],
+    ~sorts=[Typ],
+  ),
+  test_owed(
+    ~name="Signature: let is complete alone",
+    ~acts=string_to_ltr_actions("let m : { let"),
+    ~goal={|let m : { let¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Signature: type is complete alone",
+    ~acts=string_to_ltr_actions("let m : { type"),
+    ~goal={|let m : { type¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Signature: module is complete alone",
+    ~acts=string_to_ltr_actions("let m : { module"),
+    ~goal={|let m : { module¦?|},
+    ~owed=[["}"], ["="], ["in"]],
+  ),
+  test_owed(
+    ~name="Module body after a signature: { owes } inside the let",
+    ~acts=string_to_ltr_actions("let m : { let x : Int } = {"),
+    ~goal={|let m : { let x : Int } = {¦?|},
+    ~owed=[["}"], ["in"]],
+  ),
+  test_tile_sorts(
+    ~name="Module body after a signature: signature then module body",
+    ~acts=string_to_ltr_actions("let m : { let x : Int } = {"),
+    ~label=["{", "}"],
+    ~sorts=[Typ, Exp],
+  ),
+  /* What a deleted keyword leaves is read as on its own: the lone `=` spells the
+     labeled-tuple form, and the `->` of `poly` the arrow type. The keyword
+     typed again takes it back. */
+  test_owed(
+    ~name="Module: deleting an item's let leaves the = to itself",
+    ~acts=mk({|{ let¦ x = 1 }|}) @ backspace(3),
+    ~goal={|{ ¦ x = 1 }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's let typed again takes the = back",
+    ~acts=
+      mk({|{ let¦ x = 1 }|}) @ backspace(3) @ string_to_ltr_actions("let"),
+    ~goal={|{ let¦ x = 1 }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's type leaves the = to itself",
+    ~acts=mk({|{ type¦ T = Int }|}) @ backspace(4),
+    ~goal={|{ ¦ T = Int }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's type typed again takes the = back",
+    ~acts=
+      mk({|{ type¦ T = Int }|})
+      @ backspace(4)
+      @ string_to_ltr_actions("type"),
+    ~goal={|{ type¦ T = Int }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's module leaves the = to itself",
+    ~acts=mk({|{ module¦ M = { let y = 1 } }|}) @ backspace(6),
+    ~goal={|{ ¦ M = { let y = 1 } }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: an item's module typed again takes the = back",
+    ~acts=
+      mk({|{ module¦ M = { let y = 1 } }|})
+      @ backspace(6)
+      @ string_to_ltr_actions("module"),
+    ~goal={|{ module¦ M = { let y = 1 } }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: deleting poly leaves the -> to itself",
+    ~acts=mk({|let f : poly¦ X -> Int = 1 in f|}) @ backspace(4),
+    ~goal={|let f : ¦ X -> Int = 1 in f|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: poly typed again takes the -> back",
+    ~acts=
+      mk({|let f : poly¦ X -> Int = 1 in f|})
+      @ backspace(4)
+      @ string_to_ltr_actions("poly"),
+    ~goal={|let f : poly¦ X -> Int = 1 in f|},
+    ~owed=[],
+  ),
+];
+
+/* Typing in this order reaches the term that typing `goal` left to right
+   reaches, not only its text: a piece molded before its tile was complete
+   can keep the wrong sort and still print the same. */
+let test_same_term_as_ltr = (~name, ~acts, ~goal): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = acts |> perform(Zipper.init());
+      check(
+        testable(Fmt.string, String.equal),
+        "printer output",
+        goal,
+        printer(z),
+      );
+      let term = (z: Zipper.t) =>
+        MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+      let ltr =
+        goal
+        |> Token.to_list
+        |> List.filter(~f=c => !String.equal(c, caret_char))
+        |> Token.of_list
+        |> string_to_ltr_actions
+        |> perform(Zipper.init());
+      check(
+        testable(
+          Fmt.using(Language.Exp.show, Fmt.string),
+          Language.Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+              ignore_projectors: true,
+            }).
+              exp
+          ),
+        ),
+        "term of left-to-right typing",
+        term(ltr),
+        term(z),
+      );
+    },
+  );
+
+/* A piece typed after a tile still owed shards is that tile's next child,
+   whatever the sort of what came before the tile. */
+let incomplete_child_sort_tests = [
+  test_tile_sorts(
+    ~name="Module body: a binder typed after a type item's let is a pattern",
+    ~acts=string_to_ltr_actions("{ type T = Int let x"),
+    ~label=["x"],
+    ~sorts=[Pat],
+  ),
+  test_tile_sorts(
+    ~name="Expression: a binder typed after an alias's let is a pattern",
+    ~acts=string_to_ltr_actions("type T = Int let x"),
+    ~label=["x"],
+    ~sorts=[Pat],
+  ),
+  test_same_term_as_ltr(
+    ~name="Module: an annotated let typed after a type item, ; added later",
+    ~acts=mk({|{ type T = Int ¦let x : T = 5 }|}) @ [Insert(";")],
+    ~goal={|{ type T = Int ;¦let x : T = 5 }|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Module: a tuple let typed after a type item, ; added later",
+    ~acts=mk({|{ type T = Int ¦let (a, b) = (1, 2) }|}) @ [Insert(";")],
+    ~goal={|{ type T = Int ;¦let (a, b) = (1, 2) }|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Expression: an annotated let typed after an alias, in added later",
+    ~acts=
+      mk({|type T = Int ¦let x : T = 5 in x|}) @ string_to_ltr_actions("in "),
+    ~goal={|type T = Int in ¦let x : T = 5 in x|},
+  ),
+  test_complete(
+    ~name="Module: items typed into the {} token",
+    ~acts=mk({|{¦}|}) @ string_to_ltr_actions(" let x = 1 "),
+    ~goal={|{ let x = 1 ¦}|},
+  ),
+  /* Other orders a module program is typed in reach linear typing's term. */
+  test_same_term_as_ltr(
+    ~name="Signature: members typed into the {} token",
+    ~acts=
+      mk({|let m : {¦} = { let x = 1 } in m.x|})
+      @ string_to_ltr_actions(" let x : Int "),
+    ~goal={|let m : { let x : Int ¦} = { let x = 1 } in m.x|},
+  ),
+  test_same_term_as_ltr(
+    ~name="Signature: annotation added to an existing module binding",
+    ~acts=
+      mk({|let m¦ = { let x = 1 } in m.x|})
+      @ string_to_ltr_actions(" : { let x : Int }"),
+    ~goal={|let m : { let x : Int }¦ = { let x = 1 } in m.x|},
   ),
 ];
 
@@ -3834,11 +4494,12 @@ let label_sort_tests = {
         @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),
-    /* 2782/F112: braces, whose sort in a type has no form for a name */
+    /* 2782/F112: braces, whose sort in a type has no form for a name: it is an
+       expression there, as anything without a form in its place (2888) */
     test_case("Wrapping a type's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3847,7 +4508,7 @@ let label_sort_tests = {
       "Wrapping a type projection's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : T.¦a = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3855,7 +4516,7 @@ let label_sort_tests = {
     test_case("Wrapping a type's `_` label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="_",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦_=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -3863,9 +4524,32 @@ let label_sort_tests = {
     test_case("A brace closed after a type's label remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
+      )
+    ),
+    /* The `let`, cut from its `in`, still has an expression after its `=` */
+    test_case("A label typed where a `let`'s `in` was wrapped", `Quick, () =>
+      check_sorts(
+        ~token="b",
+        ~expected=[Label],
+        mk("let t = 1 ¦in t")
+        @ [
+          Select(Resize(Local(Right, ByToken))),
+          Insert("("),
+          Insert("."),
+          Insert("b"),
+        ],
+      )
+    ),
+    test_case(
+      "Wrapping a `let`'s `=` leaves its body an expression", `Quick, () =>
+      check_sorts(
+        ~token="y",
+        ~expected=[Exp],
+        mk("let x ¦= 1 in y")
+        @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),
     /* No edit is known to bring a label into a type or module pattern that has
@@ -4078,7 +4762,7 @@ let wrap_selection_tests = [
       mk({|¦x|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("(")]
-      @ [Action.Unselect(None)]
+      @ [Action.Unselect]
       @ string_to_ltr_actions(" + z"),
     ~goal={|(x + z¦)|},
   ),
@@ -4375,7 +5059,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n# y#¦",
+    ~goal="§#x#\n# y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -4539,7 +5223,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n##\n# y#¦",
+    ~goal="§#x#\n##\n# y#?¦",
   ),
 ];
 
@@ -4658,6 +5342,103 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  test_case(
+    "Word, line and document selection start inside a token",
+    `Quick,
+    () => {
+      let z = mk_zipper("a¦bc");
+      let check_range = (m, expected) =>
+        check(
+          string,
+          expected,
+          expected,
+          printer(perform(z, [Select(Resize(m))])),
+        );
+      List.iter(Action.[Start, Line(Left), Local(Left, ByToken)], ~f=m =>
+        check_range(m, "¦a§bc")
+      );
+      List.iter(Action.[End, Line(Right), Local(Right, ByToken)], ~f=m =>
+        check_range(m, "a§bc¦")
+      );
+      check(
+        string,
+        "select all",
+        "§abc¦",
+        printer(perform(z, [Select(Resize(Start)), Select(All)])),
+      );
+    },
+  ),
+  test_case(
+    "a new point range starts afresh, even from inside another token",
+    `Quick,
+    () => {
+      let range = (a, b) =>
+        Action.Select(
+          PointToPoint((
+            Point.mk(~row=0, ~col=a),
+            Point.mk(~row=0, ~col=b),
+          )),
+        );
+      let z = mk_zipper("alpha + bravo¦");
+      List.iter([range(8, 12), range(12, 8), range(10, 11)], ~f=first =>
+        List.iter(
+          [range(1, 3), range(3, 1)],
+          ~f=second => {
+            let selected = perform(z, [first, second]);
+            check(
+              testable(Fmt.string, String.equal),
+              "copied",
+              "lp",
+              Printer.copied(~shown=false, selected).text,
+            );
+            check(
+              testable(Fmt.string, String.equal),
+              "cut",
+              "a¦ha + bravo",
+              printer(perform(selected, [Cut])),
+            );
+          },
+        )
+      );
+      ignore(
+        perform(
+          mk_zipper("if true then else ¦"),
+          [range(13, 17), range(10, 7), Insert("{")],
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Reversing a line selection keeps its anchor inside then",
+    `Quick,
+    () => {
+      let line = d => Action.Select(Resize(Line(d)));
+      let expect = (z, text) => check(string, text, text, printer(z));
+      let reverse = (start, left, right) => {
+        let z = perform(start, sel_l(1) @ [line(Left)]);
+        expect(z, "¦" ++ left ++ "§" ++ right);
+        List.iter(
+          [z, perform(z, [Format(Spacing)])],
+          ~f=z => {
+            let z = perform(z, [line(Right)]);
+            expect(z, left ++ "§" ++ right ++ "¦");
+            expect(
+              perform(z, [Destruct(Local(Left, ByChar))]),
+              left ++ "¦?",
+            );
+          },
+        );
+      };
+      let typed = mk_zipper("if true then else 1¦");
+      reverse(
+        perform(typed, [move_point(~col=10, ())]),
+        "if true th",
+        "en? else 1",
+      );
+      let tab = perform(mk_zipper("if true¦ else 1"), [Put_down]);
+      reverse(perform(tab, mv_l_char(1)), "if true the", "n? else 1");
+    },
+  ),
   /* A. Intra-token selections */
   test(
     ~name="Select 1 char right from start of identifier",
@@ -4806,16 +5587,6 @@ let char_selection_tests = [
   test(
     ~name="Move right from char selection (to focus)",
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Move(Local(Right, ByChar))],
-    ~goal={|hell¦o|},
-  ),
-  test(
-    ~name="Unselect left from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Left))],
-    ~goal={|he¦llo|},
-  ),
-  test(
-    ~name="Unselect right from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Right))],
     ~goal={|hell¦o|},
   ),
   /* H. Destruct over char selections */
@@ -5006,7 +5777,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         "t x = tr",
-        Printer.selected_text(~holes=convex_char, z),
+        Printer.copied(~holes=convex_char, ~shown=false, z).text,
       );
     },
   ),
@@ -5161,6 +5932,28 @@ let char_selection_tests = [
       check(Alcotest.int, "no incomplete tiles", 0, List.length(inc));
     },
   ),
+  test(
+    ~name="Unselect inside a word, then type",
+    ~acts=mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect, Insert("7")],
+    ~goal={|let ab7¦x = 1 in 2|},
+  ),
+  test_case(
+    "Probe with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          mk_zipper({|let a§b¦x = 1 in 2|}),
+          [Probe(ToggleManual), Insert("7")],
+        );
+      check(
+        string,
+        "typed at the selection's end",
+        "let ab7x = 1 in 2",
+        Printer.of_segment(Zipper.unselect_and_zip(z)),
+      );
+    },
+  ),
 ];
 
 /* Paste over a selection (#2707). A paste replaces exactly the selected
@@ -5173,13 +5966,16 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = Printer.copied_segment(z);
-  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
-  let str = Zipper.trim_selected_text(~printed=segment, z, full);
-  if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
-    Parser.set_segment_cache(Some(segment), str);
+  let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
+  let ids = Segment.ids(segment);
+  let has_probe =
+    List.exists(z.refractors.manuals, ~f=((id, _)) =>
+      List.mem(ids, id, ~equal=Id.equal)
+    );
+  if (is_whole && !has_probe) {
+    Parser.set_segment_cache(Some(segment), text);
   };
-  str;
+  text;
 };
 
 /* Paste [text] after [acts], with the segment cache cold, or warm with
@@ -5210,12 +6006,9 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
   paste_test(~cache=true, ~name, ~acts, ~text, ~goal),
 ];
 
-let crop_plotter_select_all_copy_paste = () => {
-  let lesson =
-    List.find_exn(Web.TutorialText.all(), ~f=(spec: Web.Tutorial.spec) =>
-      String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
-    );
-  let z0 = lesson.your_impl;
+let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
+
+let select_all_copy_paste = z0 => {
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
   let z2 = perform(z1, [Paste(StringUtil.trim_leading(clipboard))]);
@@ -5226,7 +6019,6 @@ let crop_plotter_select_all_copy_paste = () => {
     MarkerParse.to_text(z)
     |> String.split(~on='\n')
     |> List.map(~f=String.strip);
-  let set_col = "let setCol(grove: Grove, col: Col, plant: Plant): Grove =";
   let rec after = (l: string) =>
     fun
     | [x, y, ..._] when String.equal(x, l) => Some(y)
@@ -5260,9 +6052,15 @@ let boundary_merges_char_selection = () => {
 let paste_over_selection_tests =
   [
     test_case(
-      "Crop Plotter: select all, copy, paste keeps the program",
-      `Quick,
-      crop_plotter_select_all_copy_paste,
+      "Crop Plotter: select all, copy, paste keeps the stub", `Quick, () =>
+      select_all_copy_paste(AtOnce.zipper(set_col ++ "\n  ¿\nin setCol"))
+    ),
+    /* Building the entire lesson and checking it on each edit takes a second. */
+    test_case(
+      "Crop Plotter: select all, copy, paste keeps the program", `Slow, () =>
+      select_all_copy_paste(
+        OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl,
+      )
     ),
     test_case(
       "boundary_merges treats a char selection as a merge",
@@ -5964,6 +6762,105 @@ let cross_boundary_tests = [
     ~insert="X",
     ~goal={|1 #a#~X¦|},
   ),
+  test_case(
+    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    `Quick,
+    () => {
+      let ins = s => Action.Insert(s);
+      let left = Action.Move(Local(Left, ByChar));
+      let check_case = (~name, ~acts, ~from_col, ~to_col, ~expected) => {
+        let z = perform(Zipper.init(), acts);
+        let z_sel =
+          perform(
+            z,
+            [
+              Action.Select(
+                PointToPoint((
+                  Point.mk(~row=0, ~col=from_col),
+                  Point.mk(~row=0, ~col=to_col),
+                )),
+              ),
+            ],
+          );
+        let z' = perform(z_sel, [Action.Destruct(Local(Left, ByChar))]);
+        check(
+          testable(Fmt.string, String.equal),
+          name,
+          expected,
+          printer(z'),
+        );
+      };
+      check_case(
+        ~name="multi-piece string",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins("+"),
+          ins(" "),
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=7,
+        ~expected={|¦"b"|},
+      );
+      check_case(
+        ~name="multi-piece comment",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins(" "),
+          ins("#"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=6,
+        ~expected={|¦#b#?|},
+      );
+      check_case(
+        ~name="multi-piece quoted label",
+        ~acts=[
+          ins("("),
+          ins("1"),
+          ins(","),
+          ins(" "),
+          ins("`"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=1,
+        ~to_col=6,
+        ~expected={|(¦`b`|},
+      );
+      check_case(
+        ~name="single-piece string",
+        ~acts=[
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=2,
+        ~expected={|"¦b"|},
+      );
+    },
+  ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
     ~name="Delete char selection within comment (text)",
@@ -6526,8 +7423,48 @@ let inner_destruct_tests = [
     ~acts=mk({|1 + "aa"¦|}) @ mv_l(2) @ [Destruct(Local(Right, ByChar))],
     ~goal={|1 + "a¦"|},
   ),
-  /* Quote-wrapping wraps exactly the selected characters, not the whole
-   * boundary tokens, and the selection's Inner caret must not survive it. */
+  /* When the result is still a literal, the caret stays inside it,
+     just past the wrapped text. */
+  test_insert_char(
+    ~name="Wrap part of a string in hashes without splitting the string",
+    ~init={|"a§b¦c"|},
+    ~insert="#",
+    ~goal={|"a#b#¦c"|},
+  ),
+  test_insert_char(
+    ~name="Wrap a backwards selection inside a quoted label",
+    ~init={|type t = `a¦b§c` in 1|},
+    ~insert="\"",
+    ~goal={|type t = `a"b"¦c` in 1|},
+  ),
+  test(
+    ~name="Keep typing inside a pasted comment after wrapping in backticks",
+    ~acts=
+      [Paste("1 #abc#")]
+      @ mv_l(2)
+      @ sel_l(1)
+      @ [Insert("`"), Insert("!")],
+    ~goal={|1 #a`b`!¦c#|},
+  ),
+  test_case(
+    "Splitting a literal leaves each outside quote in place exactly once",
+    `Quick,
+    () => {
+      let wrap = (input, quote, expected) => {
+        let z = perform(mk_zipper(input), [Insert(quote)]);
+        check(
+          string,
+          input,
+          expected,
+          Printer.of_zipper(~holes="", ~concave_holes="", z),
+        );
+      };
+      wrap({|"a§b¦c"|}, "\"", {|"a"b"c"|});
+      wrap({|`a¦b§c`|}, "`", {|`a`b`c`|});
+    },
+  ),
+  /* A split across tokens wraps just the selected characters and leaves
+     the caret outside the new literal. */
   test(
     ~name="Wrap char-level selection in quotes",
     ~acts=
@@ -6629,7 +7566,7 @@ let inner_destruct_tests = [
       mk({|abcd¦|})
       @ mv_l(1)
       @ sel_l(1)
-      @ [Insert("("), Unselect(None)]
+      @ [Insert("("), Unselect]
       @ string_to_ltr_actions("+1"),
     ~goal={|ab(c+1¦)~d|},
   ),
@@ -6650,9 +7587,10 @@ let inner_destruct_tests = [
   /* Whole-piece selections are untouched by the split. */
   test(
     ~name="Wrap whole-token selection in parens beside an operand",
+    /* Move past the extra caret stop between ab and cd. */
     ~acts=
-      mk({|¦ab cd|})
-      @ [Select(Resize(Local(Right, ByToken)))]
+      mk({|ab cd¦|})
+      @ [Move(Start), Select(Resize(Local(Right, ByToken)))]
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),
@@ -7015,6 +7953,490 @@ let delim_prefix_class_tests = [
   ),
 ];
 
+/* A run of operator characters is one token only while it spells a prefix
+ * of a grammar operator. Checked on token lists, since the printed text
+ * can't show where `:,` breaks. */
+let tokens_of = (z: Zipper.t): list(string) =>
+  Reading.of_segment(
+    ~print=Printer.of_segment(~holes="?"),
+    Zipper.unselect_and_zip(z),
+  ).
+    tokens
+  |> List.map(~f=(t: Reading.token) => t.word);
+
+let test_tokens = (~name, ~acts, ~goal: list(string)): test_case(_) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(string),
+      name,
+      goal,
+      acts |> perform(Zipper.init()) |> tokens_of,
+    )
+  );
+
+/* Text parsing must split exactly as typing does, and print back
+ * (`printed` marks the holes of incomplete text). */
+let test_parse_tokens =
+    (~printed=?, text: string, goal: list(string)): test_case(_) =>
+  test_case("parse " ++ text, `Quick, () =>
+    switch (Parser.to_zipper(~root=Exp, text)) {
+    | None => Alcotest.fail("parse failed: " ++ text)
+    | Some(z) =>
+      check(list(string), "tokens", goal, tokens_of(z));
+      check(
+        string,
+        "round-trip",
+        Option.value(printed, ~default=text),
+        Printer.of_zipper(~holes=convex_char, z),
+      );
+    }
+  );
+
+/* [perform] without statics, and building a term only of the last state, in a
+ * full run: [perform] would take these laws several times as long */
+let edit = (start: Zipper.t, acts: list(Action.t)): Zipper.t => {
+  let z =
+    List.fold(acts, ~init=start, ~f=(z, a) =>
+      switch (
+        Perform.go(
+          ~settings=Language.CoreSettings.off,
+          ~statics=CachedStatics.empty,
+          ~syntax=CachedSyntax.init(z),
+          a,
+          {
+            zipper: z,
+            col_target: None,
+          },
+          ~root=Exp,
+        )
+      ) {
+      | Ok(z) => z
+      | Error(err) => Alcotest.fail(Action.Failure.show(err))
+      }
+    );
+  if (!QuickAndSlow.is_quick_run) {
+    ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+  };
+  z;
+};
+
+/* The grammar's one-token symbol operators whose mold passes [is], with those
+ * molds */
+let symbol_operators = (is: Mold.t => bool): list((Token.t, Mold.t)) =>
+  List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
+    switch (label) {
+    | [t] when is(mold) && Token.is_potential_operator(t) =>
+      Some((t, mold))
+    | _ => None
+    }
+  );
+
+/* The signs that can begin an operand of this sort */
+let signs = (sort: Sort.t): list(Token.t) =>
+  symbol_operators(Mold.is_prefix_op)
+  |> List.filter_map(~f=((t, { out, _ }: Mold.t)) =>
+       Sort.equal(out, sort) ? Some(t) : None
+     );
+
+/* A place where a sign can follow a symbol: the text before the symbol, the
+ * symbol, the sort of the operand after it, and the text from that operand on */
+type sign_place = (string, Token.t, Sort.t, string);
+
+/* Expressions, patterns and types: an operand, and the text before and after
+ * a term of the sort that makes a whole program of it */
+let program_sorts: list((Sort.t, string, string, string)) = [
+  (Exp, "1", "", ""),
+  (Pat, "1", "fun ", " -> 1"),
+  (Typ, "A", "type T = ", " in 1"),
+];
+
+/* `1 op p 1`, for every binary operator of the grammar */
+let after_binary_operator: list(sign_place) =
+  List.concat_map(
+    symbol_operators(Mold.is_infix_op),
+    ~f=((op, { nibs: (_, r), out, _ }: Mold.t)) =>
+    List.concat_map(program_sorts, ~f=((sort, left, before, after)) =>
+      List.filter_map(program_sorts, ~f=((r_sort, right, _, _)) =>
+        Sort.equal(sort, out) && Sort.equal(r_sort, r.sort)
+          ? Some((before ++ left ++ " ", op, r.sort, right ++ after)) : None
+      )
+    )
+  );
+
+/* The other symbols after which an operand begins */
+let after_other_symbol: list(sign_place) = [
+  ("let x ", "=", Exp, "1 in x"),
+  ("type T ", "=", Typ, "A in 1"),
+  ("", "(", Exp, "1)"),
+  ("fun ", "(", Pat, "1) -> 1"),
+  ("type T = ", "(", Typ, "A) in 1"),
+  ("", "[", Exp, "1]"),
+  ("fun ", "[", Pat, "1] -> 1"),
+  ("type T = ", "[", Typ, "A] in 1"),
+  ("(1", ",", Exp, "1)"),
+  ("fun (x", ",", Pat, "1) -> 1"),
+  ("type T = (A", ",", Typ, "A) in 1"),
+  ("1", ";", Exp, "1"),
+  ("fun x ", ":", Typ, "A -> 1"),
+  ("case 1 ", "|", Pat, "1 => 1 end"),
+  ("type T = A ", "->", Typ, "A in 1"),
+  ("fun x ", "->", Exp, "1"),
+  ("case 1 | x ", "=>", Exp, "1 end"),
+];
+
+/* Whether the two spell a delimiter of the grammar or the start of one, as
+ * `|` and `-` spell `|-` */
+let spell_a_delimiter = (symbol: Token.t, sign: Token.t): bool =>
+  List.exists(Form.delims, ~f=String.is_prefix(~prefix=symbol ++ sign));
+
+/* The pieces but for space and comments, at every depth */
+let rec without_secondary = (seg: Segment.t): Segment.t =>
+  List.filter_map(seg, ~f=(piece: Piece.t) =>
+    switch (piece) {
+    | Secondary(_) => None
+    | Tile(t) =>
+      Some(
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=without_secondary),
+        }),
+      )
+    | Grout(_)
+    | Projector(_) => Some(piece)
+    }
+  );
+
+/* A sign typed right after a symbol gives the same program as with a space
+ * between the two. */
+let glued_sign_is_spaced_sign = (~glued: Zipper.t, ~spaced: Zipper.t): bool => {
+  let pieces = z => without_secondary(Zipper.unselect_and_zip(z));
+  let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  EditingPrelude.equal_segment(pieces(glued), pieces(spaced))
+  && Language.Equality.syntactic.exp(term(glued), term(spaced));
+};
+
+/* A comparison of two broken programs would show nothing */
+let is_whole = (z: Zipper.t): bool =>
+  !
+    String.is_substring(
+      Printer.of_zipper(~holes="⟨⟩", ~concave_holes="⟨⟩", z),
+      ~substring="⟨⟩",
+    );
+
+/* Each place with each sign that its operand can begin with */
+let with_signs = (places: list(sign_place)) =>
+  List.concat_map(places, ~f=((before, symbol, sort, after)) =>
+    List.map(signs(sort), ~f=sign => (before, symbol, sign, after))
+  );
+
+let glued_sign_test = {
+  /* these surroundings are to be whole; `1 op p 1` is taken as it comes */
+  let in_places = with_signs(after_other_symbol);
+  let (excepted, cases) =
+    with_signs(after_binary_operator)
+    @ in_places
+    |> List.dedup_and_sort(~compare=Poly.compare)
+    |> List.partition_tf(~f=((_, symbol, sign, _)) =>
+         spell_a_delimiter(symbol, sign)
+       );
+  /* reading both results whole takes time: a quick run takes one surrounding
+     for each symbol and sign */
+  let one_per_pair =
+    List.dedup_and_sort(cases, ~compare=((_, s, p, _), (_, s', p', _)) =>
+      Poly.compare((s, p), (s', p'))
+    );
+  let run = QuickAndSlow.is_quick_run ? one_per_pair : cases;
+  let exceptions =
+    excepted
+    |> List.map(~f=((_, symbol, sign, _)) => symbol ++ sign)
+    |> Token.sort_uniq;
+  test_case(
+    Printf.sprintf(
+      "glued sign is spaced sign: %d of %d cases, and %d excepted as they spell a delimiter (%s)",
+      List.length(run),
+      List.length(cases),
+      List.length(excepted),
+      String.concat(~sep=" ", exceptions),
+    ),
+    `Quick,
+    () => {
+      /* many cases begin alike: type each beginning once */
+      let beginnings = Hashtbl.create((module String));
+      let typed = (beginning, rest) =>
+        Hashtbl.find_or_add(beginnings, beginning, ~default=() =>
+          edit(Zipper.init(), string_to_ltr_actions(beginning))
+        )
+        |> edit(_, string_to_ltr_actions(rest));
+      check(
+        list(string),
+        "glued sign is spaced sign fails on",
+        [],
+        List.filter_map(
+          run,
+          ~f=((before, symbol, sign, after) as case) => {
+            let glued = typed(before ++ symbol, sign ++ after);
+            let spaced = typed(before ++ symbol, " " ++ sign ++ after);
+            glued_sign_is_spaced_sign(~glued, ~spaced)
+            && (
+              !List.mem(in_places, case, ~equal=Poly.equal)
+              || is_whole(spaced)
+            )
+              ? None : Some(before ++ symbol ++ sign ++ after);
+          },
+        ),
+      );
+    },
+  );
+};
+
+let token_splitting_tests = [
+  test_case(
+    "After a closing quote or probe a pasted word joins its right neighbor",
+    `Quick,
+    () => {
+      let was = parse_with_caret("¦x");
+      List.iter(
+        [
+          ({|"a"y|}, [{|"a"|}, "yx"]),
+          ({|"a"let|}, [{|"a"|}, "letx"]),
+          ("`a`y", ["`a`", "yx"]),
+          ("^^probe(1)y", ["1", "yx"]),
+        ],
+        ~f=((text, expected)) => {
+          let z =
+            Parser.to_zipper(~root=Exp, ~zipper_init=was, text)
+            |> Option.value_exn;
+          check(list(string), text, expected, tokens_of(z));
+          check(
+            list(string),
+            "settled " ++ text,
+            expected,
+            tokens_of(Settle.go(~was, z, ~root=Exp)),
+          );
+        },
+      );
+    },
+  ),
+  glued_sign_test,
+  /* annotating `f` in `map(f, xs)` */
+  test_tokens(
+    ~name=": typed before , stays two tokens",
+    ~acts=mk("map(f¦, xs)") @ [Insert(":")],
+    ~goal=["map", "(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name=", typed after : stays two tokens",
+    ~acts=string_to_ltr_actions("(f:,xs)"),
+    ~goal=["(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name="binary then unary minus",
+    ~acts=string_to_ltr_actions("1--2"),
+    ~goal=["1", "-", "-", "2"],
+  ),
+  test_tokens(
+    ~name="plus then unary minus",
+    ~acts=string_to_ltr_actions("x+-1"),
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_tokens(
+    ~name="let = then unary minus",
+    ~acts=string_to_ltr_actions("let x =-1 in x"),
+    ~goal=["let", "x", "=", "-", "1", "in", "x"],
+  ),
+  test_tokens(
+    ~name="comma then unary minus",
+    ~acts=string_to_ltr_actions("[1,-2]"),
+    ~goal=["[", "1", ",", "-", "2", "]"],
+  ),
+  test_tokens(
+    ~name="double not",
+    ~acts=string_to_ltr_actions("!!true"),
+    ~goal=["!", "!", "true"],
+  ),
+  test_tokens(
+    ~name="an unknown operator stays one token",
+    ~acts=string_to_ltr_actions("x:=y"),
+    ~goal=["x", ":=", "y"],
+  ),
+  test_tokens(
+    ~name="unknown runs stay one token",
+    ~acts=string_to_ltr_actions("a===b<>c@@@d"),
+    ~goal=["a", "===", "b", "<>", "c", "@@@", "d"],
+  ),
+  test_tokens(
+    ~name="inserting into a run gives what typing it would",
+    ~acts=mk("x ¦== y") @ [Insert("=")],
+    ~goal=["x", "===", "y"],
+  ),
+  test_tokens(
+    ~name="a character typed inside an operator joins the right part",
+    ~acts=mk("x !¦= y") @ [Insert("!")],
+    ~goal=["x", "!", "!=", "y"],
+  ),
+  test_tokens(
+    ~name="cons still merges",
+    ~acts=string_to_ltr_actions("x::xs"),
+    ~goal=["x", "::", "xs"],
+  ),
+  test_tokens(
+    ~name="arrow grows through its - prefix",
+    ~acts=string_to_ltr_actions("fun x->x"),
+    ~goal=["fun", "x", "->", "x"],
+  ),
+  test_tokens(
+    ~name="pipeline grows through its | prefix",
+    ~acts=string_to_ltr_actions("x|>f"),
+    ~goal=["x", "|>", "f"],
+  ),
+  test_tokens(
+    ~name="three-character float operator",
+    ~acts=string_to_ltr_actions("x>=.y"),
+    ~goal=["x", ">=.", "y"],
+  ),
+  test_tokens(
+    ~name="= then the sum prefix +",
+    ~acts=string_to_ltr_actions("type T =+A+B in T"),
+    ~goal=["type", "T", "=", "+", "A", "+", "B", "in", "T"],
+  ),
+  test_tokens(
+    ~name=": then the sum prefix +",
+    ~acts=string_to_ltr_actions("x:+A"),
+    ~goal=["x", ":", "+", "A"],
+  ),
+  test_tokens(
+    ~name="-> then the sum prefix +",
+    ~acts=string_to_ltr_actions("Int->+A"),
+    ~goal=["Int", "->", "+", "A"],
+  ),
+  test_tokens(
+    ~name="a comma, then the sum prefix +",
+    ~acts=string_to_ltr_actions("(Int,+A)"),
+    ~goal=["(", "Int", ",", "+", "A", ")"],
+  ),
+  test_tokens(
+    ~name="++ and +. stay the operators they are",
+    ~acts=string_to_ltr_actions("a++b+.c"),
+    ~goal=["a", "++", "b", "+.", "c"],
+  ),
+  /* formerly a `>`-only special case */
+  test_tokens(
+    ~name="type application's > stays apart from a following @<",
+    ~acts=string_to_ltr_actions("f@<A>@<B>"),
+    ~goal=["f", "@<", "A", ">", "@<", "B", ">"],
+  ),
+  test_tokens(
+    ~name="@< typed before > doesn't swallow it",
+    ~acts=mk("id¦>5") @ [Insert("@"), Insert("<")],
+    ~goal=["id", "@<", ">", "5"],
+  ),
+  test_tokens(
+    ~name="operator stops at its longest spelling",
+    ~acts=string_to_ltr_actions("x==-1"),
+    ~goal=["x", "==", "-", "1"],
+  ),
+  test_tokens(
+    ~name="- typed inside -> splits off, keeping ->",
+    ~acts=mk("x -¦> y") @ [Insert("-")],
+    ~goal=["x", "-", "->", "y"],
+  ),
+  test_tokens(
+    ~name="= typed inside => makes ==>",
+    ~acts=mk("x =¦> y") @ [Insert("=")],
+    ~goal=["x", "==>", "y"],
+  ),
+  test_tokens(
+    ~name="deleting the space between + and - keeps them apart",
+    ~acts=mk("x + ¦-1") @ [Destruct(Local(Left, ByChar))],
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_tokens(
+    ~name="pasted : before , stays two tokens",
+    ~acts=mk("map(f¦, xs)") @ [Paste(":")],
+    ~goal=["map", "(", "f", ":", ",", "xs", ")"],
+  ),
+  test_tokens(
+    ~name="pasted text splits as typed",
+    ~acts=mk("¦") @ [Paste("x+-1")],
+    ~goal=["x", "+", "-", "1"],
+  ),
+  test_parse_tokens(
+    ~printed="(f:?,xs)",
+    "(f:,xs)",
+    ["(", "f", ":", ",", "xs", ")"],
+  ),
+  test_parse_tokens("1--2", ["1", "-", "-", "2"]),
+  test_parse_tokens("x::xs|>f", ["x", "::", "xs", "|>", "f"]),
+  test_parse_tokens("[1,-2]", ["[", "1", ",", "-", "2", "]"]),
+  test_case(
+    "every operator prefix is a token; other runs aren't",
+    `Quick,
+    () => {
+      Form.delims
+      |> List.filter(~f=Token.is_potential_operator)
+      |> List.concat_map(~f=Token.prefixes)
+      |> List.iter(~f=t => check(bool, t, true, Form.is_potential_token(t)));
+      /* any single operator character is a token by itself */
+      List.iter(["%", "~", "&", "\\", "≠"], ~f=t =>
+        check(bool, t, true, Form.is_potential_token(t))
+      );
+      /* separators, a following `-`/`!`/`+`, and type application's
+         brackets split a run */
+      List.iter(
+        [
+          ":,",
+          "+-",
+          "=-",
+          "=+",
+          ":+",
+          "+++",
+          "--",
+          "!!",
+          ">==",
+          ",,",
+          ";;",
+          ">@<",
+          "@<>",
+        ],
+        ~f=t =>
+        check(bool, t, false, Form.is_potential_token(t))
+      );
+      /* other unrecognized runs stay one (unknown) token */
+      List.iter([":=", "===", "<>", "@@@", "->>", "%%"], ~f=t =>
+        check(bool, t, true, Form.is_potential_token(t))
+      );
+    },
+  ),
+  /* The caret ends up just after the typed character (`?` and `~` mark
+     the holes the split leaves) */
+  test(
+    ~name="caret after - typed inside -> (joins the right)",
+    ~acts=mk("x -¦> y") @ [Insert("-")],
+    ~goal={|x -?-¦> y|},
+  ),
+  test(
+    ~name="caret after ! typed inside != (joins the right)",
+    ~acts=mk("x !¦= y") @ [Insert("!")],
+    ~goal={|x ~!?!¦= y|},
+  ),
+  test(
+    ~name="< typed into @> joins the left; typing goes into the type",
+    ~acts=mk("id@¦>5") @ [Insert("<"), Insert("A")],
+    ~goal={|id@<A¦>~5|},
+  ),
+  test_tokens(
+    ~name="type application's > stays apart from a following ==",
+    ~acts=string_to_ltr_actions("map@<a>==1"),
+    ~goal=["map", "@<", "a", ">", "==", "1"],
+  ),
+  /* Known leftover, pinned so a change to it is deliberate */
+  test_tokens(
+    ~name="leftover: |- before an operand reads as the turnstile",
+    ~acts=string_to_ltr_actions("case x |-1"),
+    ~goal=["case", "x", "|-", "1"],
+  ),
+];
+
 /* Probe the term ending at the caret, edit it, and check what the probe is
  * on afterwards: ProbeText brackets that code as ⟦code⟧. */
 let probe_survives = (name, ~start, ~edit, ~expected) =>
@@ -7039,7 +8461,13 @@ let shown_probes = (z: Zipper.t): string => {
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let syntax =
+    CachedSyntax.mk(
+      z,
+      ~show_implicit_quantifiers=false,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+    );
   let z =
     ProbeFocus.editor_effects(
       ~is_edited=true,
@@ -7117,6 +8545,18 @@ let entry_probe_tests = {
       ~expected="(pq=⟦[8]⟧, r=2)     ≡ [8]",
     ),
     entry_probe(
+      "Probe a projection with the caret after its label",
+      ~start="(p=[8], q=2).p¦",
+      ~edit=probe,
+      ~expected="⟦(p=[8], q=2).p⟧     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a selected sum, whose + no position indicates",
+      ~start="§3+4¦",
+      ~edit=probe,
+      ~expected="⟦3+4⟧     ≡ 7",
+    ),
+    entry_probe(
       "Toggle an entry's probe off at its =",
       ~start="(p¦=[8], q=2)",
       ~edit=probe @ probe,
@@ -7127,6 +8567,47 @@ let entry_probe_tests = {
       ~start="(^^probe(p=[8]), q=2)¦",
       ~edit=[],
       ~expected="(p=⟦[8]⟧, q=2)     ≡ [8]",
+    ),
+  ];
+};
+
+/* The type probe goes on the selected term, as the value probe does */
+let type_probe_tests = {
+  let check_probe = (start: string) => {
+    let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
+    let term_data = CachedSyntax.init(z).term_data;
+    check(
+      list(string),
+      start,
+      [
+        String.filter(start, ~f=c =>
+          Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
+        ),
+      ],
+      List.map(z.refractors.manuals, ~f=((id, _)) =>
+        Printer.of_segment(
+          ~holes="?",
+          TermData.segment(id, term_data) |> Option.value_exn,
+        )
+      ),
+    );
+  };
+  List.map(["§3+4¦", "§5 + 6¦", "7 ¦+ 8"], ~f=start =>
+    test_case("Type probe on the sum in " ++ start, `Quick, () =>
+      check_probe(start)
+    )
+  )
+  @ [
+    /* The second parse has the same text and other ids, so the first one's
+     * statics do not fit it. No spaces: Segment.equal ignores the ids of
+     * tiles, but not those of spaces. */
+    test_case(
+      "Type probes on two parses of one text",
+      `Quick,
+      () => {
+        check_probe("§3+4¦");
+        check_probe("§3+4¦");
+      },
     ),
   ];
 };
@@ -7194,7 +8675,8 @@ let retype = (opener: string): list(Action.t) => [
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
   /* Read anew, these would be other forms where they stand, or none: `type`
-     that of an expression, with an `in`, and `poly` just a word. */
+     that of an expression, with an `in`, and `poly` just a word. The `type` is,
+     as its `=` is a token by itself there, and waits for nobody. */
   test_reconnection(
     ~name="Retype a module's type past an unclosed paren",
     ~acts=
@@ -7203,7 +8685,7 @@ let retype_opener_tests = [
       @ mv_r(6)
       @ retype("type"),
     ~goal="{ let x = (1 ~type¦ T = Int }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype a module's module past an unclosed paren",
@@ -7213,7 +8695,7 @@ let retype_opener_tests = [
       @ mv_r(8)
       @ retype("module"),
     ~goal="{ let x = (1~ module¦ M = {} }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype poly in a type missing its =",
@@ -7230,13 +8712,10 @@ let retype_opener_tests = [
     ~missing=["=", "in"],
   ),
   test_reconnection(
-    ~name="Retype proof_of in a type missing its =",
+    ~name="Retype abs in a type missing its =",
     ~acts=
-      mk("type T =¦ proof_of 1 end")
-      @ [backspace]
-      @ mv_r(10)
-      @ retype("proof_of"),
-    ~goal="type T ~ proof_of¦ 1 end",
+      mk("type T =¦ abs a -> a") @ [backspace] @ mv_r(5) @ retype("abs"),
+    ~goal="type T ~ abs¦ a -> a",
     ~missing=["=", "in"],
   ),
   test_reconnection(
@@ -7418,8 +8897,159 @@ let fold_tests = [
       check(bool, "folded", true, has_fold(perform(z, [fold])));
     },
   ),
+  test_case(
+    "Only backspace right after a fold takes the fold away",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
+      let delete = Action.Destruct(Local(Right, ByChar));
+      let left = Action.Select(Resize(Local(Left, ByChar)));
+      let folds = (name, expected, acts) =>
+        check(bool, name, expected, has_fold(perform(folded, acts)));
+      let selected = [left, left, left, left];
+      folds("cut from its edge", true, selected @ [Cut]);
+      check(
+        string,
+        "only the cut text is gone",
+        "^^fold(t)",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(folded, selected @ [Cut])),
+        ),
+      );
+      folds("delete a selection from its edge", true, selected @ [delete]);
+      folds("delete at its edge", true, mv_l(4) @ [delete]);
+      folds(
+        "backspace at its edge",
+        false,
+        mv_l(4) @ [Destruct(Local(Left, ByChar))],
+      );
+    },
+  ),
+  test_case(
+    "Backspace inside the token after a fold deletes a character of it",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦&&u"), [fold, Action.Move(End)]);
+      check(
+        string,
+        "the first & is gone",
+        "^^fold(t)&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByChar))]),
+          ),
+        ),
+      );
+      /* The caret is in &&. Removing that token leaves an operator
+         hole (printed as a space) between the intact fold and u. */
+      check(
+        string,
+        "by word, both ampersands go and the fold stays closed",
+        "^^fold(t) u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Cmd+Backspace deletes what is selected, or to the start of the line",
+    `Quick,
+    () => {
+      let to_line_start = Action.Destruct(Line(Left));
+      let after = (at, acts) =>
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(parse_zipper(at), acts)),
+        );
+      /* A hole stands where the text was, and prints as a space. */
+      check(
+        string,
+        "selected",
+        "1 +   + 4",
+        after("1 + §23¦ + 4", [to_line_start]),
+      );
+      check(
+        string,
+        "nothing selected",
+        "  + 4",
+        after("1 + 23¦ + 4", [to_line_start]),
+      );
+    },
+  ),
+  test_case(
+    "Fold with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z = parse_zipper("let a§b¦x = 1 in 2");
+      check(
+        string,
+        "typed after the fold",
+        "let ^^fold(abx)+? = 1 in 2",
+        Printer.of_segment(
+          ~holes=convex_char,
+          Zipper.unselect_and_zip(perform(z, [fold, Insert("+")])),
+        ),
+      );
+    },
+  ),
 ];
+/* The parens a hole keeps for a postfix `(…)` take an id of their own,
+   derived from the paren tile's, and carry that tile's incomplete mask
+   under it: the term's ids stay distinct (statics keys its info by id),
+   and a `)` not yet typed isn't printed. */
+let hole_parens_tests = {
+  let term_of = acts =>
+    MakeTerm.from_zip_for_sem(perform(Zipper.init(), acts), ~root=Exp).term;
+  let distinct_ids = text =>
+    test_case(
+      "Distinct ids: " ++ text,
+      `Quick,
+      () => {
+        let ids = Test_Exp.ids_of_exp(term_of(mk(text ++ "¦")));
+        check(
+          int,
+          "distinct ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+      },
+    );
+  [
+    distinct_ids("1:A(Int)"),
+    distinct_ids("1:a(b)"),
+    distinct_ids("x:a b(c"),
+    test_case(
+      "A `)` not yet typed isn't printed",
+      `Quick,
+      () => {
+        let term =
+          term_of(mk("x:a b(c)¦") @ [Destruct(Local(Left, ByChar))]);
+        let printed =
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            term,
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]);
+        /* Parens printing adds come in pairs; `x:a b(c` has one open. */
+        check(
+          int,
+          "unclosed parens in " ++ printed,
+          1,
+          String.count(printed, ~f=Char.equal('('))
+          - String.count(printed, ~f=Char.equal(')')),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = [
+  ("Editing.TokenSplitting", token_splitting_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
@@ -7439,11 +9069,14 @@ let tests = [
   ("Editing.Rescan", rescan_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
+  ("Editing.SigAbstract", sig_abstract_tests),
   ("Editing.ShardTheft", shard_theft_tests),
   ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
   ("Editing.LabelSort", label_sort_tests),
+  ("Editing.ModuleObligation", module_obligation_tests),
+  ("Editing.IncompleteChildSort", incomplete_child_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),
   ("Editing.WrapCalculate", wrap_calculate_test),
   ("Editing.UnwrapQuote", unwrap_quote_tests),
@@ -7460,7 +9093,9 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.HoleParens", hole_parens_tests),
   ("Editing.EntryProbes", entry_probe_tests),
+  ("Editing.TypeProbes", type_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),
   ("Editing.RetypeOpener", retype_opener_tests),
 ];

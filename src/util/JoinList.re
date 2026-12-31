@@ -8,18 +8,18 @@ let add_last = (xs: t('a), x: 'a): t('a) => Fdeque.enqueue_back(xs, x);
 
 let append = (first: t('a), last: t('a)): t('a) =>
   Fdeque.length(first) <= Fdeque.length(last)
-    ? List.fold_right(Fdeque.to_list(first), ~init=last, ~f=(x, last) =>
-        Fdeque.enqueue_front(last, x)
-      )
+    ? Fdeque.Back_to_front.fold(first, ~init=last, ~f=Fdeque.enqueue_front)
     : Fdeque.fold(last, ~init=first, ~f=Fdeque.enqueue_back);
 
 let map = (xs: t('a), ~f: 'a => 'b): t('b) => Fdeque.map(xs, ~f);
 
+let fold_rev = (xs: t('a), ~init: 'b, ~f: ('b, 'a) => 'b): 'b =>
+  Fdeque.Back_to_front.fold(xs, ~init, ~f);
+
 let of_list: list('a) => t('a) = Fdeque.of_list;
 let to_list: t('a) => list('a) = Fdeque.to_list;
 
-let to_list_rev = (xs: t('a)): list('a) =>
-  Fdeque.fold(xs, ~init=[], ~f=(rev, x) => [x, ...rev]);
+let to_list_rev: t('a) => list('a) = Fdeque.Back_to_front.to_list;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type as_list('a) = list('a);

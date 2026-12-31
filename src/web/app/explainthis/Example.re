@@ -32,6 +32,7 @@ let operator = (sort, v) =>
   Piece.mk_tile(Form.classify_label(sort, [v]), []);
 let exp = v => operand(Sort.Exp, v);
 let pat = v => operand(Sort.Pat, v);
+let hyp = v => operand(Sort.Hyp, v);
 let typ = t => operand(Sort.Typ, t);
 let tpat = v => operand(Sort.TPat, v);
 let mk_list_exp = mk_tile(ListLit, Exp);
@@ -79,6 +80,10 @@ let ascription_exp = () => mk_monotile(TypeAsc, Exp);
 let deferral = () => exp("_");
 let typeann = () => mk_monotile(TypeAsc, Pat);
 let mk_typfun = mk_tile(TypFun, Exp);
+let mk_typabs = mk_tile(TypAbs, Typ);
+let mk_ap_typ = mk_tile(Ap, Typ);
+let mk_ap_tpat = mk_tile(Ap, TPat);
+let comma_tpat = () => mk_monotile(Comma, TPat);
 let mk_fun = mk_tile(Fun, Exp);
 let mk_ap_exp_typ = mk_tile(ApExpTyp, Exp);
 let mk_fix = mk_tile(Fix, Exp);
@@ -98,7 +103,6 @@ let mk_pause = mk_tile(FilterPause, Exp);
 let mk_debug = mk_tile(FilterDebug, Exp);
 let mk_theorem = mk_tile(Theorem, Exp);
 let mk_forall = mk_tile(Forall, Exp);
-let mk_proof_of = mk_tile(ProofOf, Typ);
 let linebreak = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
 
@@ -113,3 +117,62 @@ let mk_example = str =>
 
 /* Int param below should be ~ width of sidebar */
 let abbreviate = Token.abbreviate(20);
+
+/* [n] placeholder pieces named after [name] (`a`, or `a1`, `a2`, … for
+   more than one) separated by commas, as in a binder list `a1, a2` or an
+   argument list `T1, T2`; returns the segment and the placeholders. */
+let comma_list =
+    (~sep: unit => Piece.t, mk: string => Piece.t, name: string, n: int)
+    : (Segment.t, list(Piece.t)) => {
+  let pieces =
+    n == 1
+      ? [mk(name)]
+      : List.init(n, ~f=i => mk(Printf.sprintf("%s%d", name, i + 1)));
+  let seg =
+    pieces
+    |> List.mapi(~f=(i, p) => i == 0 ? [p] : [sep(), space(), p])
+    |> List.concat;
+  (seg, pieces);
+};
+let tpat_list = comma_list(~sep=comma_tpat, tpat);
+let typ_list = comma_list(~sep=comma_typ, typ);
+
+/* Colorings pairing placeholders with the terms they stand for, as far
+   as both lists go. */
+let rec zip_colorings =
+        (pieces: list(Piece.t), ids: list(Id.t)): list((Id.t, Id.t)) =>
+  switch (pieces, ids) {
+  | ([p, ...ps], [id, ...ids]) => [
+      (Piece.id(p), id),
+      ...zip_colorings(ps, ids),
+    ]
+  | ([], _)
+  | (_, []) => []
+  };
+
+/* Links labelled with the names they stand for, `a` and `b` */
+let named_links = (named: list((string, Id.t))): string => {
+  let link = ((name, id)) =>
+    Printf.sprintf("[*%s*](%s)", name, Id.to_string(id));
+  switch (List.rev(named)) {
+  | [] => ""
+  | [last] => link(last)
+  | [last, ...rest] =>
+    String.concat(~sep=", ", List.rev_map(~f=link, rest))
+    ++ " and "
+    ++ link(last)
+  };
+};
+
+/* `[*label*](id)` for one item, or `[*label 1*](id1) and [*label 2*](id2)` for several */
+let links = (label: string, ids: list(Id.t)): string =>
+  switch (ids) {
+  | [] => ""
+  | [id] => named_links([(label, id)])
+  | [_, _, ..._] =>
+    named_links(
+      List.mapi(ids, ~f=(i, id) =>
+        (Printf.sprintf("%s %d", label, i + 1), id)
+      ),
+    )
+  };

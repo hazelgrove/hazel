@@ -30,17 +30,18 @@ let tests = (
           k =>
             check(bool, show_step_kind(k) ++ " proper", true, is_proper(k)),
         [
-          FunAp,
+          FunAp(["x"]),
           DeferredAp,
-          TypFunAp,
+          TypFunAp(["a"]),
           BuiltinAp("string_length"),
-          LetBind("x"),
-          CaseApply,
+          LetBind(["x"]),
+          TheoremBind(["p"]),
+          CaseApply([]),
           Conditional(true),
           BinOp(Operators.Int(Operators.Plus)),
           Seq,
           VarLookup,
-          FixUnwrap,
+          FixUnwrap(["f"]),
         ],
       )
     }),
@@ -86,7 +87,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp],
         );
         /* The delegating class is exactly the ascription family: any rule
          * that starts rebuilding redexes under preserved ids outside it
@@ -98,56 +99,17 @@ let tests = (
           List.exists(
             ~f=may_delegate,
             [
-              FunAp,
+              FunAp(["x"]),
               DeferredAp,
               WrapClosure,
               FixClosure,
-              FixUnwrap,
+              FixUnwrap(["f"]),
               CompleteClosure,
               RemoveParens,
-              CaseApply,
+              CaseApply([]),
               VarLookup,
             ],
           ),
-        );
-      },
-    ),
-    /* The incremental cache keeps what these go on with, or must not. */
-    test_case(
-      "A step into a body, or to a value run again, leaves its place",
-      `Quick,
-      () => {
-        let in_place = (expected, k) =>
-          check(bool, show_step_kind(k), expected, stays_in_place(k));
-        List.iter(
-          ~f=in_place(false),
-          [
-            FunAp,
-            DeferredAp,
-            BuiltinAp("string_length"),
-            TypFunAp,
-            AscriptionAp,
-            AscriptionTypAp,
-            Dot,
-            VarLookup,
-          ],
-        );
-        List.iter(
-          ~f=in_place(true),
-          [
-            Seq,
-            LetBind("x"),
-            TheoremBind,
-            FixClosure,
-            FixUnwrap,
-            Conditional(true),
-            BinOp(Operators.Bool(Operators.And)),
-            CaseApply,
-            Ascription,
-            RemoveTypeAlias,
-            RemoveParens,
-            RemoveExplicitNonlabel,
-          ],
         );
       },
     ),

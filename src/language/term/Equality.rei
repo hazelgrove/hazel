@@ -35,11 +35,17 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  ignore_list_types: bool,
   sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
+  /* Compare a type application with deferred slots (`T(String, _)`) as
+     the type function it is (`abs d -> T(String, d)`). Only meaningful
+     with [type_alpha]. */
+  expand_deferred_type_args: bool,
   closures_by_id: bool,
   ignore_filters: bool,
+  compare_annotations: bool,
   ignore_unknown_provenance: bool,
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool),
   ignore_fixpoints: bool,
@@ -52,17 +58,17 @@ let syntactic_settings: settings;
 let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
+let ignoring_ascriptions_settings: settings;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+/* Whether two equal terms are also shown alike, by the same lexemes and the
+   same names of types. */
+let same_annotations: (Any.t, Any.t) => bool;
 let with_annotations: equality => equality;
-/* As with_annotations(equality(settings)).exp, but keeping what it finds:
-   comparing two expressions, and then parts of them with one another, compares
-   each part once. It holds on to all it has compared, so make one for each
-   batch of comparisons that overlap. Raises on settings under which an answer
-   depends on where the expressions occur, such as alpha-equivalence. */
-let exp_with_annotations_remembering: (settings, Exp.t, Exp.t) => bool;
-/* The same for types, but only for whole types compared again, not for parts
-   of them. */
-let typ_with_annotations_remembering: (settings, Typ.t, Typ.t) => bool;
 let syntactic_with_annotations: equality;
+/* The same, but each pair of expressions, types or module tails is compared
+   only once, also as parts of others. Make one for each batch of overlapping
+   comparisons, as it holds on to its answers. */
+let syntactic_with_annotations_remembering: unit => equality;
 let semantic_with_annotations: equality;
+/* Whether the type is a sum written with a plus before its first entry. */
+let has_leading_plus: Typ.t => bool;

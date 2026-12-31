@@ -79,8 +79,10 @@ module Log: {
   /* append(first, last) takes time proportional to the smaller of the two (up
      to a logarithm). */
   let append: (t, t) => t;
-  let map_samples: (~f: sample => sample, t) => t;
+  let shift_steps: (int, t) => t;
+  /* Newest first for lookup and fold, oldest first for display. */
   let to_map: t => Map.t;
+  let finalize: t => Map.t;
 };
 module Window: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

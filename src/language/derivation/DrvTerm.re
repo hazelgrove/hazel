@@ -1,5 +1,5 @@
 module TypeHole = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | AbbrNotVar
     | AbbrNotFound
@@ -28,7 +28,7 @@ module TypeHole = {
 };
 
 module Exp = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Var
@@ -193,7 +193,7 @@ module Exp = {
 };
 
 module Pat = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -247,7 +247,7 @@ module Pat = {
 };
 
 module Typ = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -311,7 +311,7 @@ module Typ = {
 };
 
 module TPat = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Hole(TypeHole.cls)
     | Quote
@@ -348,7 +348,7 @@ module TPat = {
 };
 
 module Any = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type cls =
     | Exp(Exp.cls)
     | Pat(Pat.cls)
@@ -431,106 +431,5 @@ module Any = {
     ) {
     | HoleFound => true
     };
-  };
-
-  let quoted_vars = (any: t): list(Var.t) => {
-    let found = ref([]);
-    ignore(
-      DrvTermBase.Any.map_term(
-        ~f_exp=
-          (cont, t) =>
-            switch (Exp.term_of(t)) {
-            | Quote(x) =>
-              found := [x, ...found^];
-              t;
-            | Hole(_)
-            | Var(_)
-            | Parens(_)
-            | Tuple(_)
-            | Val(_)
-            | Eval(_)
-            | Entail(_)
-            | Consistent(_)
-            | MatchedArrow(_)
-            | MatchedProd(_)
-            | MatchedSum(_)
-            | Ctx(_)
-            | Cons(_)
-            | Concat(_)
-            | Type(_)
-            | HasType(_)
-            | Syn(_)
-            | Ana(_)
-            | And(_)
-            | Or(_)
-            | Impl(_)
-            | Truth
-            | Falsity
-            | NumLit(_)
-            | Neg(_)
-            | BinOp(_)
-            | True
-            | False
-            | If(_)
-            | Let(_)
-            | Fix(_)
-            | Fun(_)
-            | Ap(_)
-            | Pair(_)
-            | Triv
-            | PrjL(_)
-            | PrjR(_)
-            | InjL(_)
-            | InjR(_)
-            | Case(_)
-            | Roll(_)
-            | Unroll(_)
-            | ExpHole => cont(t)
-            },
-        ~f_pat=
-          (cont, t) =>
-            switch (Pat.term_of(t)) {
-            | Quote(x) =>
-              found := [x, ...found^];
-              t;
-            | Hole(_)
-            | Var(_)
-            | Parens(_)
-            | Cast(_)
-            | InjL(_)
-            | InjR(_)
-            | Pair(_) => cont(t)
-            },
-        ~f_typ=
-          (cont, t) =>
-            switch (Typ.term_of(t)) {
-            | Quote(x) =>
-              found := [x, ...found^];
-              t;
-            | Hole(_)
-            | Var(_)
-            | Parens(_)
-            | Num
-            | Bool
-            | Arrow(_)
-            | Prod(_)
-            | Unit
-            | Sum(_)
-            | Rec(_)
-            | TypHole => cont(t)
-            },
-        ~f_tpat=
-          (cont, t) =>
-            switch (TPat.term_of(t)) {
-            | Quote(x) =>
-              found := [x, ...found^];
-              t;
-            | Hole(_)
-            | Var(_) => cont(t)
-            },
-        any,
-      ),
-    );
-    found^;
   };
 };
