@@ -2,10 +2,12 @@ open Alcotest;
 open Haz3lcore;
 open Web;
 
-let start = code => (
+let from_zipper = z => (
   Agent.Utils.init(),
-  CellEditor.Model.mk(Editor.Model.mk(AtOnce.zipper(code), ~root=Exp)),
+  CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp)),
 );
+
+let start = code => from_zipper(AtOnce.zipper(code));
 
 let chat = ((agent: Agent.Model.t, _)) =>
   ChatSystem.Utils.find_chat(agent.chat_system.current, agent.chat_system);
@@ -165,9 +167,291 @@ let plan_law = (name, holds) =>
     },
   );
 
+/* A malformed optional path must never turn into a boundary edit. */
+let malformed_path = () => {
+  let state = start("1");
+  List.iter(["insert_before", "insert_after"], ~f=name =>
+    List.iter(
+      [`Null, `Bool(false), `Int(1), `List([]), `Assoc([])], ~f=path =>
+      refusal(
+        state,
+        name,
+        [("code", `String("let a = 2 in")), ("path", path)],
+        "path",
+      )
+    )
+  );
+};
+
+let require_preview = diff =>
+  switch (diff) {
+  | None => fail("missing edit preview")
+  | Some(d) => d
+  };
+
+let edit = (state, name, path, replacement) => {
+  let args =
+    [("path", `String(path))]
+    @ Option.to_list(
+        Option.map(replacement, ~f=text => ("code", `String(text))),
+      );
+  let (next, result) = call(state, name, args);
+  if (!result.success) {
+    fail(name ++ ": " ++ result.content);
+  };
+  let snapshot = s => Some(PersistentZipper.to_string(zipper(s)) ++ "\n");
+  check(
+    option(string),
+    name ++ " before snapshot",
+    snapshot(state),
+    result.before_text,
+  );
+  check(
+    option(string),
+    name ++ " after snapshot",
+    snapshot(next),
+    result.after_text,
+  );
+  (next, require_preview(result.diff));
+};
+
+let code_of = state => Test_AgentTools.render_zipper(zipper(state));
+
+/* The preview shows the changed text even when the binding disappears or changes name. */
+let preview = (name, replacement, expected, removed) => {
+  let original = "let x = 1 in x";
+  let (next, diff) = edit(start(original), name, "x", replacement);
+  check(string, name ++ " editor", expected, String.strip(code_of(next)));
+  check(
+    string,
+    name ++ " old",
+    removed ? "let x = 1 in" : original,
+    diff.old_text,
+  );
+  check(
+    option(string),
+    name ++ " new",
+    removed ? None : Some(expected),
+    diff.new_text,
+  );
+};
+
+let previews =
+  List.map(
+    [
+      ("update_body", Some("2"), "let x = 1 in 2", false),
+      ("delete_body", None, "let x = 1 in ?", false),
+      ("update_pattern", Some("y"), "let y = 1 in y", false),
+      ("delete_binding_clause", None, "x", true),
+    ],
+    ~f=((name, replacement, expected, removed)) =>
+    test_case("preview " ++ name, `Quick, () =>
+      preview(name, replacement, expected, removed)
+    )
+  );
+
+let shadowed = (count, a, b) => {
+  let prefix =
+    String.concat(
+      List.init(count, ~f=i => "let z" ++ Int.to_string(i) ++ " = 0 in "),
+    );
+  "let x = "
+  ++ prefix
+  ++ "let y = "
+  ++ a
+  ++ " in y in let x = let y = "
+  ++ b
+  ++ " in y in x";
+};
+
+let numbered = {
+  QCheck.Gen.(
+    QCheck.make(
+      triple(int_range(0, 3), bool, Test_TypingOrder.agent_expression),
+      ~print=QCheck.Print.(triple(int, bool, string)),
+    )
+  );
+};
+
+let unequal =
+  QuickAndSlow.aim("different sibling indices under equal parent names");
+
+let check_clause = (first, text, diff: AgentToolResult.diff) => {
+  check(
+    string,
+    "right old clause",
+    first ? "let y = 1 in" : "let y = 2 in",
+    diff.old_text,
+  );
+  let shown = Option.value_exn(diff.new_text);
+  let preview =
+    Test_MenhirFuzz.menhir_parse(shown ++ " y") |> Option.value_exn;
+  let replacement =
+    Test_MenhirFuzz.menhir_parse("let y = " ++ text ++ " in y")
+    |> Option.value_exn;
+  check(
+    bool,
+    "preview of the requested replacement: " ++ shown,
+    true,
+    Test_MenhirFuzz.equal_terms(replacement, preview),
+  );
+};
+
+/* Numbered edits agree with reading the whole program with just that occurrence replaced. */
+let edits_in_order = ((count, first, text)) => {
+  let input = shadowed(count, "1", "2");
+  let expected =
+    first ? shadowed(count, text, "2") : shadowed(count, "1", text);
+  let path = first ? "x/y#1" : "x/y#2";
+  let (next, diff) =
+    edit(start(input), "update_definition", path, Some(text));
+  let parsed = Test_MenhirFuzz.menhir_parse(expected) |> Option.value_exn;
+  let actual = MakeTerm.from_zip_for_sem(zipper(next), ~root=Exp).term;
+  if (!Test_MenhirFuzz.equal_terms(parsed, actual)) {
+    QCheck.Test.fail_reportf(
+      "%s expected %s, got %s",
+      path,
+      expected,
+      code_of(next),
+    );
+  };
+  check_clause(first, text, diff);
+  if (count > 0) {
+    QuickAndSlow.reach(unequal);
+  };
+  true;
+};
+
+let probe = (state, tool, name) =>
+  apply(state, tool, [("paths", `List([`String(name)]))]);
+
+/* Get both binding ids from the unedited expression, independently of path lookup. */
+let pins_by_hand = (state, first, place) => {
+  let z = zipper(state);
+  let syntax = CachedSyntax.init(z);
+  let info = Test_AgentTools.mk_statics(z);
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (a, b) =
+    switch (Language.Exp.term_of(term)) {
+    | Let(_, _, body) => (
+        Language.Exp.rep_id(term),
+        Language.Exp.rep_id(body),
+      )
+    | _ => fail("expected two bindings")
+    };
+  let one = place(~syntax, first ? a : b, info, z);
+  let both = place(~syntax, first ? b : a, info, one);
+  (one, both);
+};
+
+let same_pins = (expected: Zipper.t, state) => {
+  let actual = zipper(state);
+  check(
+    bool,
+    "same manual pins as by hand",
+    true,
+    Poly.equal(expected.refractors.manuals, actual.refractors.manuals),
+  );
+  check(
+    EditingPrelude.segment,
+    "overlay preserves syntax",
+    Zipper.unselect_and_zip(expected),
+    Zipper.unselect_and_zip(actual),
+  );
+  check(
+    bool,
+    "overlay keeps the selection and ids",
+    true,
+    Poly.equal(expected.selection, actual.selection),
+  );
+};
+
+let overlay_round_trip = (initial, first, kind, place) => {
+  let (keep, other) = first ? ("a", "b") : ("b", "a");
+  let (expected, both) = pins_by_hand(initial, first, place);
+  check(
+    bool,
+    "first placement has pins",
+    false,
+    List.is_empty(expected.refractors.manuals),
+  );
+  check(
+    bool,
+    "second placement adds pins",
+    true,
+    List.length(expected.refractors.manuals)
+    < List.length(both.refractors.manuals),
+  );
+  let one = probe(initial, "place_" ++ kind, keep);
+  same_pins(expected, one);
+  let two = probe(one, "place_" ++ kind, other);
+  same_pins(both, two);
+  same_pins(expected, probe(two, "remove_" ++ kind, other));
+};
+
+/* Placing and removing pins matches hand placement and preserves the selection. */
+let probes = ((text, first)) => {
+  let code = "let a = " ++ text ++ " in\nlet b = 2 in b";
+  let initial = from_zipper(Select.all(AtOnce.zipper(code)));
+  overlay_round_trip(initial, first, "probe", ProbePerform.add_manual);
+  overlay_round_trip(
+    initial,
+    first,
+    "statics",
+    ProbePerform.place_statics_at,
+  );
+  true;
+};
+
+/* The text checked before materialization already separates a replacement from 'in'. */
+let bare_body = () => {
+  let z = Test_AgentTools.mk_zipper("let x = 1 in");
+  switch (
+    CompositionGo.Local.composition_dispatch(
+      Update(Body, "x", "x"),
+      CachedSyntax.init(z),
+      z,
+      Test_AgentTools.mk_statics,
+    )
+  ) {
+  | Error(e) => fail(Action.Failure.show(e))
+  | Ok(next) =>
+    check(
+      string,
+      "separate body",
+      "let x = 1 in x",
+      Test_AgentTools.render_zipper(next),
+    )
+  };
+};
+
+let edit_tests =
+  [test_case("splice separates a bare body", `Quick, bare_body)]
+  @ [test_case("malformed paths refuse", `Quick, malformed_path)]
+  @ previews
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=36,
+      ~aims=[unequal],
+      "nested numbered edits replace just the requested occurrence",
+      numbered,
+      edits_in_order,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=30,
+      "probe and statics tools agree with hand placement and preserve selection",
+      QCheck.make(
+        QCheck.Gen.pair(Test_TypingOrder.agent_expression, QCheck.Gen.bool),
+        ~print=QCheck.Print.(pair(string, bool)),
+      ),
+      probes,
+    );
+
 let tests = (
   "AgentContract",
-  plan_law("missing task and step names are refused", missing_names)
+  edit_tests
+  @ plan_law("missing task and step names are refused", missing_names)
   @ plan_law("duplicate creation preserves the plan", distinct_plans)
   @ plan_law(
       "rename keeps order and deletion clears both pointers",
