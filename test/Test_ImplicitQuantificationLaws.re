@@ -2057,6 +2057,8 @@ let arguments = (~implicit, ~recursive, text) => {
   ) {
   | (false, [("N", _)] as found)
   | (true, [("C", _), ("N", _)] as found) => found
+  /* The generator writes exactly N or C(N), so any other list has
+     a missing, extra or misnamed application. */
   | _ =>
     QCheck.Test.fail_report("expected a type application at each constructor")
   };
