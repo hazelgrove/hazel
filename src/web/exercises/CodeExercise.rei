@@ -135,6 +135,7 @@ let blank_spec:
     ~num_wrong_impls: int
   ) =>
   spec;
-let persist: (state, ~instructor_mode: bool) => persistent_state;
-let unpersist:
-  (persistent_state, ~spec: spec, ~instructor_mode: bool) => state;
+let persist: (state, ~spec: spec) => persistent_state;
+/* What a student's export holds: nothing only an instructor can edit. */
+let students_part: (persistent_state, ~spec: spec) => persistent_state;
+let unpersist: (persistent_state, ~spec: spec) => state;

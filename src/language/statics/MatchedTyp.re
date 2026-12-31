@@ -1,18 +1,20 @@
 /*
-   Matched type judgements (▷): extract expected shapes from types after WHNF,
-   with a recursive type unfolded until its shape shows (unfold_recursive).
+   Matched type judgements (▷): extract expected shapes from the heads of types.
    Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;
 
-/* A loop has no shape, and stays the type it is. */
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  is_own_head(ty)
-    ? ty
-    : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
-        weak_head_normalize(ctx, ty)
-      );
+  is_own_head(ty) ? ty : Typ.head(ctx, ty);
+
+let rec atom = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty)
+  | Projector(_, ty) => atom(ctx, ty)
+  | Atom(cls) => Some(cls)
+  | _ => None
+  };
 
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
@@ -20,6 +22,7 @@ let rec arrow = (ctx, ty) =>
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of an arrow type. */
   | _ => None
   };
 
@@ -34,6 +37,7 @@ let rec poly_pair = (ctx, ty) =>
   | Parens(ty) => poly_pair(ctx, ty)
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of a polymorphic type. */
   | _ => None
   };
 
@@ -67,6 +71,7 @@ let rec prod_strict
         ),
       ),
     )
+  /* No other head has the form of a tuple type. */
   | _ => (es, None)
   };
 };
@@ -90,6 +95,7 @@ let rec list_strict = (ctx, ty) =>
   | Parens(ty) => list_strict(ctx, ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
+  /* No other head has the form of a list type. */
   | _ => None
   };
 
@@ -108,6 +114,7 @@ let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
     Ok(
       List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
     )
+  /* Any type but a tuple type is one argument. */
   | _ => Error(1)
   };
 };
@@ -116,55 +123,37 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
-/* Whether the sum that the expected type [ana] (or its result, for
-   `C(arg)`) denotes declares a constructor named [name], and if so,
-   that variant's declaration id (when valid). */
-let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
-  let rec result = (ty: Typ.t): Typ.t => {
-    let ty = Typ.weak_head_normalize(ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Arrow(_, out) => result(out)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Sig(_) => ty
+/* A constructor stands for a sum or takes one payload to a sum. Look
+   through recursion for both shapes, and stop after that one arrow:
+   the result of a recursive arrow can itself be an arrow forever. */
+let constructor = (ctx, name, ana) => {
+  let exposed = head(ctx, ana);
+  let (result, sums) =
+    switch (exposed.term) {
+    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
+    /* Only an arrow can supply a separate result type. */
+    | _ => (ana, get_sum_constructors(ctx, ana))
     };
-  };
-  switch (Typ.get_sum_constructors(ctx, result(ana))) {
-  | None => NotInAna
-  | Some(ctrs) =>
-    switch (
-      List.find_map(ctrs, ~f=(v: ConstructorMap.variant(Typ.t)) =>
-        switch (v) {
-        | Variant(ctr, { ids, _ }, _) when String.equal(ctr, name) =>
-          switch (ids) {
-          | [id, ..._] when !Id.equal(id, Id.invalid) => Some(Some(id))
-          | []
-          | [_, ..._] => Some(None)
-          }
-        | Variant(_)
-        | BadEntry(_) => None
-        }
-      )
-    ) {
-    | None => NotInAna
-    | Some(id_opt) => DeclaredInAna(id_opt)
-    }
-  };
+  let variant = (v: ConstructorMap.variant(Typ.t)) =>
+    switch (v) {
+    | Variant(ctr, { ids, _ }, payload) when Constructor.equal(ctr, name) =>
+      let id =
+        switch (ids) {
+        | [id, ..._] when !Id.equal(id, Id.invalid) => Some(id)
+        | []
+        | [_, ..._] => None
+        };
+      let typ =
+        switch (payload) {
+        | Some(ty) => Arrow(ty, result) |> temp
+        | None => result
+        };
+      Some((DeclaredInAna(id), Some(typ)));
+    | Variant(_)
+    | BadEntry(_) => None
+    };
+  Option.bind(sums, ~f=List.find_map(~f=variant))
+  |> Option.value(~default=(NotInAna, None));
 };
+
+let ana_ctr_decl = (ctx, name, ana) => fst(constructor(ctx, name, ana));

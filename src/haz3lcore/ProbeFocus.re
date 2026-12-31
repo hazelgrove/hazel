@@ -379,6 +379,18 @@ let drop_dead_focus =
     )
     : Zipper.t => {
   let { calls, _ }: Sample.Focus.t = z.refractors.sample_focus;
+  /* Dynamic type annotations still display a value, but cannot be
+     the only evidence for retaining the selected call. */
+  let dynamics =
+    Option.is_some(z.refractors.sample_focus.pinned)
+      ? dynamics
+      : List.fold(
+          z.refractors.manuals,
+          ~init=dynamics,
+          ~f=(map, (id, entry: Refractors.entry)) =>
+          ProjectorCore.Kind.shows_samples_per_call(entry.kind)
+            ? map : Id.Map.remove(map, id)
+        );
   let shown = shown_of(~dynamics, z);
   if (is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z)) {
     SampleFocusPerform.lose_focus(z);

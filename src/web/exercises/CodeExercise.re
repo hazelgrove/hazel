@@ -721,12 +721,27 @@ let blank_spec =
   };
 };
 
-let persist = (state: state, ~instructor_mode: bool) => {
+/* Instructor mode decides what is shown and can be edited, not what is
+   saved. Mutants are saved in `hidden_bugs`. */
+let persist = (state: state, ~spec: spec) => {
   let zippers =
     positioned_editors(state.eds)
-    |> List.filter(~f=((pos, _)) => is_editable(pos, ~instructor_mode))
-    |> List.map(~f=((pos, editor: Editor.t)) => {
-         (pos, PersistentZipper.persist(editor.state.zipper))
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         let changed = original =>
+           PersistentZipper.persist_changed(~original, zipper);
+         (
+           switch (pos) {
+           | Prelude => changed(spec.prelude)
+           | CorrectImpl => changed(spec.correct_impl)
+           | HiddenTests => changed(spec.hidden_tests.tests)
+           | HiddenBugs(_) => None
+           | YourTestsValidation
+           | YourTestsTesting
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
        });
   let persistent_hidden_bugs =
     state.eds.hidden_bugs
@@ -749,6 +764,19 @@ let persist = (state: state, ~instructor_mode: bool) => {
   };
 };
 
+/* What a student's export holds of saved work: the cells a student can edit,
+   and all else as the exercise has it. */
+let students_part = (saved: persistent_state, ~spec: spec): persistent_state => {
+  let editor = Editor.Model.mk(~root=Exp);
+  {
+    ...persist({ eds: map(spec, editor, editor) }, ~spec),
+    editors:
+      List.filter(saved.editors, ~f=((pos, _)) =>
+        is_editable(pos, ~instructor_mode=false)
+      ),
+  };
+};
+
 let unpersist =
     (
       {
@@ -763,19 +791,14 @@ let unpersist =
         hidden_test_hints,
       }: persistent_state,
       ~spec: spec,
-      ~instructor_mode: bool,
     )
     : state => {
   let lookup = (pos, default) =>
-    if (is_editable(pos, ~instructor_mode)) {
-      switch (List.Assoc.find(editors, pos, ~equal=Poly.equal)) {
-      | Some(persisted_zipper) =>
-        let zipper = PersistentZipper.unpersist(persisted_zipper, ~root=Exp);
-        Editor.Model.mk(zipper, ~root=Exp);
-      | None => Editor.Model.mk(default, ~root=Exp)
-      };
-    } else {
-      Editor.Model.mk(default, ~root=Exp);
+    switch (List.Assoc.find(editors, pos, ~equal=Poly.equal)) {
+    | Some(persisted_zipper) =>
+      let zipper = PersistentZipper.unpersist(persisted_zipper, ~root=Exp);
+      Editor.Model.mk(zipper, ~root=Exp);
+    | None => Editor.Model.mk(default, ~root=Exp)
     };
   let prelude = lookup(Prelude, spec.prelude);
   let correct_impl = lookup(CorrectImpl, spec.correct_impl);

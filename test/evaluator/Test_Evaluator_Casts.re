@@ -477,7 +477,7 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Parens(e) => outcome_of(e)
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
-  | ListLit(es) => all(es, vs => List(vs))
+  | ListLit((es, _)) => all(es, vs => List(vs))
   | Tuple(entries) =>
     all(List.map(entries, ~f=TupleEntry.value), vs =>
       Tuple(
@@ -515,10 +515,7 @@ let rec same_value = (v1: value, v2: value): bool =>
    type [ty] says of it. */
 let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
-  switch (
-    e.term,
-    Option.map(Typ.unfold_recursive(Ctx.empty, ty), ~f=Typ.term_of),
-  ) {
+  switch (e.term, Typ.term_of(Typ.head(Ctx.empty, ty))) {
   | (Parens(e), _) => keeps_type(e, ty)
   | (Constructor(_, Some(Some(kept))), _) => precise(kept)
   | (
@@ -530,7 +527,7 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
         },
         e,
       ),
-      Some(Sum(entries)),
+      Sum(entries),
     ) =>
     precise(kept)
     && (
@@ -540,8 +537,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
-  | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
-  | (Tuple(es), Some(Prod(tys))) =>
+  | (ListLit((es, _)), List(ty)) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (Tuple(es), Prod(tys)) =>
     List.length(es) == List.length(tys)
     && List.for_all2_exn(es, tys, ~f=(e, ty) =>
          keeps_type(TupleEntry.value(e), TupleEntry.value(ty))
@@ -551,11 +548,27 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a value is written where a `poly` is expected, and so has a `typfun`
+   put around it (ImplicitQuantification): it is then a polymorphic value, of
+   which [value] has none. */
+let has_implicit_typfun = (e: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    if (Option.is_some(ImplicitQuantification.split_implicit_typfun(e))) {
+      found := true;
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, e));
+  found^;
+};
+
 let holds = (p: program): bool => {
   let src = print_program(p);
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
+  QCheck.assume(!has_implicit_typfun(elab));
   let result = Test_Evaluator_Prelude.evaluate(elab);
   let keeps = given => {
     let (ctx, ty) =
@@ -568,7 +581,7 @@ let holds = (p: program): bool => {
       );
     keeps_type(result, Typ.normalize(ctx, ty));
   };
-  let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
+  let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
     List.exists(
@@ -666,34 +679,21 @@ let program = (rs): option(program) => {
      );
 };
 
-let casts = (~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      ~max_gen=count * 10,
-      QCheck.make(
-        program,
-        ~print=
-          fun
-          | None => "no program"
-          | Some(p) => print_program(p),
-      ),
-      fun
-      | None => QCheck.assume_fail()
-      | Some(p) => holds(p),
-    ),
-  );
-
 let tests = (
   "Evaluator.Casts",
-  [
-    casts(~speed_level=`Quick, ~count=8, "a value cast from type to type"),
-    casts(
-      ~speed_level=`Slow,
-      ~count=3000,
-      "a value cast from type to type, more",
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=3000,
+    "a value cast from type to type",
+    QCheck.make(
+      program,
+      ~print=
+        fun
+        | None => "no program"
+        | Some(p) => print_program(p),
     ),
-  ],
+    fun
+    | None => QCheck.assume_fail()
+    | Some(p) => holds(p),
+  ),
 );

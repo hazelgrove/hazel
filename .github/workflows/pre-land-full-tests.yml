@@ -6,6 +6,12 @@ name: Pre-land full tests
 on:
   workflow_dispatch:
 
+# A second dispatch for the same commit waits for the first. Runs of older
+# commits are stopped by ci.yml on the next push.
+concurrency:
+  group: pre-land-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml

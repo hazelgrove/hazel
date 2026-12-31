@@ -100,7 +100,9 @@ type probe =
   /* the call of this frame, made in that call */
   | StepInto(list(Util.Id.t), Language.CallStack.frame)
   | Pin(list(Util.Id.t))
-  | RemoveAll;
+  | RemoveAll
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
   | Local(Util.Direction.t, chunkiness)
@@ -130,7 +132,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Util.Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
@@ -152,10 +154,12 @@ module Failure: {
     | Cant_project
     | CantPaste
     | CantReparse
+    | CantFormat
     | CantAccept
     | CantIntroduce
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
+  let message: t => string;
   exception Exception(t);
 };
 module Result: {

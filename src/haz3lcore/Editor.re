@@ -19,6 +19,7 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    pending_edit: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,8 +30,17 @@ module Model = {
       zipper,
       col_target: None,
     },
+    pending_edit: false,
     syntax: CachedSyntax.init(zipper),
   };
+
+  /* A copy to live beside the original: its pieces have fresh ids, and a
+     completion that was not accepted stays behind. */
+  let refresh_ids = (model: t): t =>
+    mk(
+      Zipper.refresh_ids(Buffer.buffer_clear(model.state.zipper)),
+      ~root=model.root,
+    );
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -124,6 +134,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
             old_dynamics,
@@ -150,7 +161,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -174,6 +185,20 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
+    let zipper =
+      switch (a) {
+      | Probe(_) => zipper
+      | _
+          when
+            Action.is_edit(a) && Option.is_some(zipper.refractors.stepping) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | _ => zipper
+      };
     Model.{
       root,
       state: {
@@ -187,6 +212,7 @@ module Update = {
           ),
       },
       syntax,
+      pending_edit: Action.is_edit(a),
     };
   };
 
@@ -194,21 +220,21 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
         /* the run that new_dynamics come from */
         ~run: Dynamics.run,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, pending_edit }: Model.t,
       )
       : Model.t => {
-    /* 1. Recalculate the autocomplete buffer if necessary.
-     * Uses ci_for_completion (which prefers the left-neighbor tile,
-     * falling back to ci_of) so that the automatic post-edit buffer
-     * recompute is consistent with Perform.go's explicit
-     * Buffer(Set(TyDi)) path. */
+    /* Recalculating the page on undo or redo also sets is_edited.
+       Only a fresh edit in this editor should request a suggestion or
+       move the probe cursor to the indicated term. */
+    let edited_here = pending_edit && is_edited;
     let zipper =
-      if (settings.assist && settings.statics && is_edited) {
+      if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -224,6 +250,7 @@ module Update = {
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
         statics.info_map,
         new_dynamics,
@@ -244,6 +271,46 @@ module Update = {
         zipper,
       );
 
+    /* Follow the last expression of the checked program. Moving its
+       probe to an unchecked id would force a check and a worker request
+       on each key. Turning the drawer off still removes it at once. */
+    let on = tail_probe && settings.dynamics;
+    let zipper =
+      on && Option.is_some(statics.catch_up)
+        ? zipper
+        : AutoProbePerform.update_tail(
+            ~on,
+            ~syntax,
+            ~info_map=statics.info_map,
+            zipper,
+          );
+
+    /* A stepper closes with its probe, which auto-probe and the program's
+       drawer remove here, and any other action before. */
+    let zipper =
+      switch (zipper.refractors.stepping) {
+      | Some({ probe_id, _ })
+          when !SampleFocusPerform.has_probe(probe_id, zipper) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | Some(_)
+      | None => zipper
+      };
+
+    /* Measure the probes that survived the focus and automatic probe updates. */
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
+      );
     Model.{
       root,
       state: {
@@ -251,6 +318,7 @@ module Update = {
         zipper,
       },
       syntax,
+      pending_edit: false,
     };
   };
 };

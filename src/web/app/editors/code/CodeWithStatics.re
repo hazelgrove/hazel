@@ -41,17 +41,21 @@ module Model = {
 
   let mk_from_exp =
       (
+        ~ctx,
         ~settings: Language.CoreSettings.t,
         ~inline=false,
+        ~width=?,
         ~root: Sort.t,
         term: Language.Exp.t,
       ) => {
     let seg =
       ExpToSegment.exp_to_segment(
+        ~ctx,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
-    let seg = inline ? seg : PrettySegment.prettify(seg);
+      )
+      |> ExpToSegment.with_operand_holes;
+    let seg = inline ? seg : PrettySegment.prettify(~width?, seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };
 
@@ -73,13 +77,6 @@ module Model = {
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -156,6 +153,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode: StaticsMode.t=Normal,
         ~ctx=?,
@@ -208,7 +206,7 @@ module Update = {
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
-      statics.outdated
+      Option.is_some(statics.catch_up)
       && statics_mode == StaticsMode.Normal
       && !StaticsDebounce.pending();
     let needs_refresh =
@@ -237,7 +235,6 @@ module Update = {
                       },
                     }),
                 ),
-              outdated: true,
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -251,6 +248,7 @@ module Update = {
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           ~run,
           statics,
@@ -258,7 +256,7 @@ module Update = {
           editor,
         )
       );
-    let was_outdated = statics.outdated;
+    let was_outdated = Option.is_some(statics.catch_up);
     let uncalculated = editor;
     let editor = calculate_editor(statics, uncalculated);
 
@@ -273,7 +271,7 @@ module Update = {
      * have caught up: place them anew, or the run that starts now would lack
      * the edit's lines and another would follow. */
     let (editor, statics) =
-      if (was_outdated && !statics.outdated) {
+      if (was_outdated && !Option.is_some(statics.catch_up)) {
         let editor = calculate_editor(statics, uncalculated);
         (editor, refresh_if_differ(editor, statics));
       } else {
@@ -284,7 +282,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(~settings, editor.state.zipper, statics);
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -338,7 +338,7 @@ module View = {
       Arms.Errors.of_ids(
         ~refine_sort,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -354,7 +354,7 @@ module View = {
         ~refine_sort,
         ~is_warning=true,
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
@@ -365,7 +365,7 @@ module View = {
       );
     let container_classes =
       ["code-container"]
-      @ (globals.meta_down ? ["meta-down"] : [])
+      @ (globals.live.meta_down ? ["meta-down"] : [])
       @ (globals.settings.show_row_lines ? ["show-row-lines"] : [])
       /* the cell the viewport-culling range is measured on
          (JsUtil.code_viewport_geometry) */

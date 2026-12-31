@@ -1,6 +1,7 @@
 /* 2254/F204. A recursive labeled tuple is a tuple wherever a tuple is
-   expected: at a projection and at an extension. But no single value or
-   pattern is lifted into one of one label (2782): that need not end. */
+   expected: at a projection, at an extension, and where a single value or
+   pattern is lifted into one of one label, unless it is nothing but labels:
+   that would not end. */
 
 let evaluates_to = Test_Statics_EmbeddedTypes.evaluates_to;
 
@@ -91,6 +92,19 @@ let list_patterns = {
     );
 };
 
+/* `type R1 = rec T1 -> (x = Int) in type R2 = rec T2 -> (x = R1) in …` */
+let finite_chain = (~depth) =>
+  String.concat(
+    List.init(depth, ~f=i =>
+      Printf.sprintf(
+        "type R%d = rec T%d -> (x = %s) in ",
+        i + 1,
+        i + 1,
+        i == 0 ? "Int" : Printf.sprintf("R%d", i),
+      )
+    ),
+  );
+
 let tests = (
   "Statics.RecursiveLabels",
   [
@@ -118,17 +132,29 @@ let tests = (
       nest
       ++ "let b : B(Int) = (v = [(v = [])]) in case b.v | [_] => 1 | _ => 2 end",
     ),
-    one_error(
-      "no value is lifted into it",
+    evaluates_to(
+      "a value is lifted into it",
+      "1",
       nest ++ "let b : B(Int) = [] in case b.v | [] => 1 | _ => 2 end",
     ),
-    one_error(
-      "nor into one without parameters",
+    evaluates_to(
+      "and into one without parameters",
+      "[]",
       kids ++ "let r : R = [] in r.kids",
     ),
-    with_errors(
-      2,
-      "nor a pattern",
+    evaluates_to(
+      "and at each level",
+      "[(v = []), (v = [(v = [])])]",
+      nest ++ "let b : B(Int) = [[], [[]]] in b.v",
+    ),
+    evaluates_to(
+      "and where its type is not known",
+      "(v = [(v = [])])",
+      nest ++ "let u : ? = [[]] in (u : B(Int))",
+    ),
+    evaluates_to(
+      "and a pattern",
+      "1",
       nest ++ "let b : B(Int) = (v = []) in case b | [] => 1 | _ :: _ => 2 end",
     ),
     evaluates_to(
@@ -195,18 +221,18 @@ let tests = (
     ),
     /* 2254/F222. The type of an entry, and an extension, of a recursive
        tuple. */
-    evaluates_to("an entry's type", "1", tree ++ "(1 : T.a)"),
-    with_errors(1, "not of an entry's type", tree ++ "(true : T.a)"),
+    evaluates_to("an entry's type", "1", tree ++ "(1 : T..a)"),
+    with_errors(1, "not of an entry's type", tree ++ "(true : T..a)"),
     evaluates_to(
       "an entry's type that is recursive",
       "1",
       tree
-      ++ "let x : T.b = [(a = 1, b = [])] in case x | [t] => t.a | _ => 0 end",
+      ++ "let x : T..b = [(a = 1, b = [])] in case x | [t] => t.a | _ => 0 end",
     ),
     evaluates_to(
       "an entry's type, of a recursive type function",
       "1",
-      "type F(x) = (a = x, b = [F([x])]) in (1 : F(Int).a)",
+      "type F(x) = (a = x, b = [F([x])]) in (1 : F(Int)..a)",
     ),
     evaluates_to(
       "an extension of the type",
@@ -216,14 +242,14 @@ let tests = (
     /* A projection from a type in its own definition has no end. */
     without_errors(
       "an entry's type inside itself",
-      "type T = (a = (T.a, T.a)) in type S = (a = (S.a, S.a)) in let x : T.a = ? in let y : S.a = x in 1",
+      "type T = (a = (T..a, T..a)) in type S = (a = (S..a, S..a)) in let x : T..a = ? in let y : S..a = x in 1",
     ),
     /* 2254/F215. A type function applied to itself has no normal form. Where it
        is written it is marked, and nothing normalizes it. */
     with_errors(
       5,
       "an ill-kinded type in a projection",
-      "let x : (l = " ++ omega ++ ").l = ? in x",
+      "let x : (l = " ++ omega ++ ")..l = ? in x",
     ),
     with_errors(
       5,
@@ -238,7 +264,7 @@ let tests = (
     with_errors(
       5,
       "an ill-kinded type in a recursive type",
-      "let x : Option((rec T -> (l = (" ++ omega ++ ", T))).l) = ? in x",
+      "let x : Option((rec T -> (l = (" ++ omega ++ ", T)))..l) = ? in x",
     ),
     with_errors(
       6,
@@ -248,13 +274,54 @@ let tests = (
     with_errors(
       1,
       "one wrong number of arguments, in a projection",
-      "let x : (l = Option(Int, Int), m = Int).l = Some(1) in case x | Some(n) => n | None => 0 end",
+      "let x : (l = Option(Int, Int), m = Int)..l = Some(1) in case x | Some(n) => n | None => 0 end",
+    ),
+    /* Many labels, but an end to them. */
+    without_errors(
+      "a value of a chain of recursive types",
+      finite_chain(~depth=40)
+      ++ "fun (v : R40) -> let w : (a = R40) = v in w.a",
+    ),
+    evaluates_to(
+      "a value lifted into each of a chain of recursive types",
+      "1",
+      finite_chain(~depth=20)
+      ++ "let w : R20 = 1 in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
+    evaluates_to(
+      "and where its type is not known",
+      "1",
+      finite_chain(~depth=20)
+      ++ "let u : ? = 1 in let w : R20 = u in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
+    ),
+    /* It calls itself, in an argument that K does not need. */
+    evaluates_to(
+      "a value lifted into one recursive type function twenty times over",
+      "1",
+      "type K(a, b) = a in type F(a) = (x = K(a, F(a))) in let w : "
+      ++ nested(~depth=20, "F(", "Int", ")")
+      ++ " = 1 in w"
+      ++ String.concat(List.init(20, ~f=_ => ".x")),
     ),
     /* No number of labels lifts a value into these. */
+    one_error(
+      "nothing but labels, by two types in turn",
+      "type R(a) = (x = rec S -> (y = R([a]))) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, around a value of the type",
+      "type R(a) = (x = R([a])) in fun (v : R(Int)) -> let w : (a = R(Int)) = v in w",
+    ),
     one_error("nothing but labels", "type R = (x = R) in let r : R = 1 in r"),
     one_error(
       "nothing but labels, at growing arguments",
       "type R(a) = (x = R([a])) in let r : R(Int) = 1 in r",
+    ),
+    one_error(
+      "nothing but labels, at arguments that double",
+      "type R(a) = (x = R((a, a))) in let r : R(Int) = 1 in r",
     ),
     one_error(
       "nothing but labels, for a pattern",

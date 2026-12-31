@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -392,9 +391,16 @@ module Update = {
       | None => Updated.return_quiet(model)
       }
     /* the answer for a mutant that has been deleted */
-    | Editor(HiddenBugs(i), ResultAction(_))
+    | Editor(HiddenBugs(i), ResultAction(_) | DrawerRows(_))
         when i >= List.length(model.cells.hidden_bugs) =>
       Updated.return_quiet(model)
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)
@@ -657,6 +663,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -668,7 +675,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]
@@ -740,16 +746,13 @@ module View = {
             Some(correct_impl_trailing_hole_ctx),
             Some(prelude_trailing_hole_ctx),
           ) =>
+          /* The implementation comes after the prelude. */
           let specific_ctx =
-            Language.Ctx.subtract_prefix(
+            Language.Ctx.added_bindings(
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          switch (specific_ctx) {
-          | None => Node.div([text("No context available")]) // TODO show exercise configuration error
-          | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
-          };
+          ContextInspector.ctx_view(~globals, specific_ctx);
         };
       };
       CellCommon.simple_cell_view([

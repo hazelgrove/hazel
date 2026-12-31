@@ -2,9 +2,13 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
+  [@default false]
+  bare: bool,
   auto_rich: bool,
   rich_off: bool,
 };
+let tail_model: string;
+let is_bare: string => bool;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -103,8 +107,8 @@ module DrawerHeight: {
   let max_rows: int;
   let row_count: Segment.t => int;
   let sample_rows: (ProjectorBase.utility, Language.Sample.t) => int;
-  let content_rows: ProjectorBase.info => int;
-  let compute: ProjectorBase.info => int;
+  let content_rows: (~model: probe_model=?, ProjectorBase.info) => int;
+  let compute: (~model: probe_model=?, ProjectorBase.info) => int;
 };
 let cursor_clss:
   (~settings: Settings.settings, Language.Shown.t, Language.Sample.t) =>
@@ -124,12 +128,18 @@ let call_arg_row:
 /* What P does with a sample: pin the call that it is the result of, on the line
    of a call, or else the call that produced it, or unpin it. */
 let pin: Language.Sample.t => option(ProjectorBase.external_action);
-module ValueState: {
-  let mousedown:
-    ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
-};
 /* The horizontal resize cursor over samples while Shift is held. */
 module ResizeCursor: {
+  open Js_of_ocaml;
+  let start:
+    (
+      ~drawer: bool=?,
+      Js.t(Dom_html.pointerEvent),
+      int => Ui_effect.t(unit)
+    ) =>
+    unit;
+  let release: Js.t(Dom_html.pointerEvent) => Ui_effect.t(unit);
+  let move: Js.t(Dom_html.mouseEvent) => Ui_effect.t(unit);
   /* Attaches the document listeners. Call once at startup; repeat calls are
      ignored. */
   let install: unit => unit;

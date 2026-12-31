@@ -40,20 +40,23 @@ module Model = {
   type persistent = Tutorial.persistent_tutorial_mode;
 
   /* Instructor mode decides what is shown and can be edited, not what is
-     saved. Hidden tests still as the lesson has them are left to the lesson,
-     so that its later changes to them are seen. */
-  let persist = (exercise: t) => {
-    let text = PersistentZipper.to_string;
+     saved. */
+  let persist = (exercise: t): persistent =>
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, editor: Editor.t)) =>
-         pos != Tutorial.HiddenTests
-         || text(editor.state.zipper)
-         != text(exercise.spec.hidden_tests.tests)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
-  };
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         (
+           switch (pos) {
+           | Tutorial.HiddenTests =>
+             PersistentZipper.persist_changed(
+               ~original=exercise.spec.hidden_tests.tests,
+               zipper,
+             )
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
+       });
 
   let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
     let saved = Tutorial.unpersist(positioned_zippers, spec);
@@ -179,6 +182,13 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = Tutorial.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: Tutorial.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           Tutorial.is_editable(pos, ~instructor_mode)
@@ -523,9 +533,9 @@ module View = {
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),
             caption,
           ),
-        ~lines=true,
         /* the culling range is measured on the user cell; the instructor
            hidden-tests cell must not be culled with it */
+        ~lines=true,
         ~cull=this_pos == Tutorial.YourImpl,
         cell,
       );

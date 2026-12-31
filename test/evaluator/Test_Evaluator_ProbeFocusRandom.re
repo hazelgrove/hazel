@@ -823,7 +823,7 @@ let check_step = (s: session, step: step, before: state) => {
 
   /* Statics: every edit's refresh comes, and nothing else defers them */
   let outdated = (cell: Web.CellEditor.Model.t) =>
-    cell.editor.statics.outdated;
+    Option.is_some(cell.editor.statics.catch_up);
   if (outdated(s.now.cell)) {
     promise("a refresh waits for statics left behind", Live.refresh_waits^);
     promise(
