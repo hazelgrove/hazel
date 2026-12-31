@@ -710,6 +710,8 @@ and join_members = (~joining, ~joined, ctx, typ, ks): Known.t => {
                List.exists(values, ~f=Known.is_a_hole)
                  ? hole : Typ.temp(Prod(TupleEntry.with_values(es, values)))
              );
+        /* Only a product splits into argument slots. The ordinary path
+           join handles every unsplit argument. */
         | _ => path(xs)
         };
       Option.map2(path(fs), argument(xs), ~f=(f, x) =>
