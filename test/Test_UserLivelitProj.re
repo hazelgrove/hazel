@@ -1089,6 +1089,56 @@ let foreign_tests = {
       }
     ),
     test_case(
+      "failed syntax conversion refuses the foreign write",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="store",
+            ~model="ForeignRef",
+            ~init="foreign_new(false)",
+            ~update=
+              {|fun m -> fun a -> Bind((foreign_set((m, true)), fun u -> Pure(ForeignRef(("changed", false)))))|},
+            ~view={|fun m -> Pure(Button([OnClick(1)], [Text("change")]))|},
+            ~expand="fun _ -> 0",
+            {|^^livelit(^store(ForeignRef(("refusal", false))))|},
+          );
+        let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+        let attempted = ref(false);
+        let utility = {
+          ...info.utility,
+          lift_syntax: (~inline, _, _) => {
+            ignore(inline);
+            attempted := true;
+            None;
+          },
+        };
+        let view =
+          Test_LivelitProj.projector_view(
+            ~on_syntax=_ => fail("published a refused edit"),
+            {
+              ...info,
+              utility,
+            },
+            p,
+          );
+        let before = ForeignStore.version^;
+        H.User_actions.click_on(
+          H.select_first_exn(
+            H.unsafe_convert_exn(view.inline),
+            ~selector="button",
+          ),
+        );
+        check(bool, "tried to replace the ref", true, attempted^);
+        check(
+          Alcotest.int,
+          "no foreign write",
+          before,
+          ForeignStore.version^,
+        );
+      },
+    ),
+    test_case(
       "a foreign write refreshes the query without editing the use",
       `Quick,
       () => {
