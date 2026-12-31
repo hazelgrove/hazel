@@ -1425,6 +1425,9 @@ let recheck = (~settings, z, term) =>
   CachedStatics.init_from_term(
     ~settings,
     ~is_dynamic_term=false,
+    /* Statics.mk keys its memo table on the expected type too. Give the
+       same SynSwitch expectation a fresh id so this check always misses. */
+    ~ana=Language.Typ.fresh(Unknown(SynSwitch)),
     ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
     term,
   );
@@ -1508,6 +1511,12 @@ let different_observations =
       let other = MakeTerm.from_zip_for_sem(parse(), ~root=Exp).term;
       let source = MakeTerm.semantic_source(z);
       let fresh = recheck(~settings=Language.CoreSettings.on, z, term);
+      let again = recheck(~settings=Language.CoreSettings.on, z, term);
+      Alcotest.(check(bool))(
+        "independent statics maps",
+        false,
+        phys_equal(fresh.info_map, again.info_map),
+      );
       Alcotest.(check(bool))(
         "different ids",
         false,
