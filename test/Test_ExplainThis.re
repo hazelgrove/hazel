@@ -13,14 +13,18 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
 let docs = Web.ExplainThisModel.init;
 
-let statics = term =>
-  fst(
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      term,
-    ),
+let analyze = term =>
+  Statics.mk(
+    CoreSettings.on,
+    Builtins.ctx_init(Some(Operators.default_mode)),
+    term,
   );
+let statics = term => fst(analyze(term));
+
+let analyze_example = (ex: Web.ExplainThisForm.example) => {
+  let (info_map, elab) = analyze(MakeTerm.go(Lazy.force(ex.term)).term);
+  (List.length(Statics.Map.error_ids(info_map)), elab);
+};
 
 let qcheck_explainthis_does_not_crash =
   QCheck.Test.make(
@@ -1575,13 +1579,7 @@ let parameterized_types_vdom_case =
                 |> List.map(~f=String.rstrip)
                 |> List.filter(~f=line => !fits(line)),
               );
-              let exp = MakeTerm.go(Lazy.force(ex.term)).term;
-              let info_map = statics(exp);
-              let error_count =
-                Id.Map.fold(
-                  info_map, ~init=0, ~f=(~key as _, ~data as i, acc) =>
-                  Info.is_error(i) ? acc + 1 : acc
-                );
+              let (error_count, _) = analyze_example(ex);
               Alcotest.(check(int))(
                 "example has 0 static errors: " ++ ex.message,
                 0,
@@ -2140,15 +2138,7 @@ let quoted_labels = () => {
 
 /* Evaluate an ExplainThis example and return (error_count, printed_result). */
 let eval_example = (ex: Web.ExplainThisForm.example): (int, string) => {
-  let seg = Lazy.force(ex.term);
-  let term = MakeTerm.go(seg).term;
-  let (info_map, elab) =
-    Statics.mk(
-      CoreSettings.on,
-      Builtins.ctx_init(Some(Operators.default_mode)),
-      term,
-    );
-  let errs = List.length(Statics.Map.error_ids(info_map));
+  let (errs, elab) = analyze_example(ex);
   let (res, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
   (errs, print_any(Exp(res)));
 };
