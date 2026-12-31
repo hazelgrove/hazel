@@ -654,6 +654,15 @@ let drv_ap_empty_tests = [
     }
   ),
   reprint_test("drv f() reprints as f()", "of_jdmt f() end"),
+  test_case("empty derivation calls keep comments once", `Quick, () =>
+    List.iter(
+      ["L", "R", "roll", "unroll", "f"],
+      ~f=name => {
+        let source = "of_jdmt " ++ name ++ " #note# () #after# end";
+        check(string, name, source, reprint(source));
+      },
+    )
+  ),
 ];
 
 /* Reparse both the editor segment and its exported text. */

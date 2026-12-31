@@ -3342,7 +3342,7 @@ let rec drv_exp_to_pretty =
   let ap_suffix = (arg: Drv.Exp.t): pretty =>
     switch (arg.term) {
     | Triv when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
-      p_just([mk_form(ApEmpty, id, [])])
+      p_just(wrap(arg, [mk_form(ApEmpty, id, [])]))
     | _ =>
       let+ arg = go(arg, ~sort=Exp);
       [mk_form(Ap, id, [arg])];

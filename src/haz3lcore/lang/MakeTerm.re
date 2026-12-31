@@ -1532,29 +1532,38 @@ and drv_exp_term:
     | _ => ret(hole(tm))
     }
   | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm => {
-      let ap = r => {
-        /* Combine the absorbed head's leading secondary with the Ap tile's
-           trailing secondary, mirroring constructor variants. */
-        let head_ap = (term: Drv.Exp.term) => (
-          term,
+      let ap = arg => {
+        /* When the name is absorbed, its trailing gap belongs before the
+           empty call. In an ordinary application the name prints it. */
+        let argument = before =>
+          switch (arg) {
+          | Some(r) => r
+          | None =>
+            IdTagged.mk(
+              [Id.nullary_ap_flag],
+              (before, []),
+              Triv: Drv.Exp.term,
+            )
+          };
+        let (before, gap) = l.annotation.secondary;
+        let head_ap = (make: Drv.Exp.t => Drv.Exp.term) => (
+          make(argument(gap)),
           IdTagged.ids(l),
-          Some((
-            fst(l.annotation.secondary),
-            snd(get_secondary(ids(tm))),
-          )),
+          Some((before, snd(get_secondary(ids(tm))))),
         );
         switch (l.term) {
-        | Var("L") => head_ap(InjL(r))
-        | Var("R") => head_ap(InjR(r))
-        | Var("roll") => head_ap(Roll(r))
-        | Var("unroll") => head_ap(Unroll(r))
-        | _ => ret(Ap(l, r))
+        | Var("L") => head_ap(r => InjL(r))
+        | Var("R") => head_ap(r => InjR(r))
+        | Var("roll") => head_ap(r => Roll(r))
+        | Var("unroll") => head_ap(r => Unroll(r))
+        /* All other heads remain ordinary applications, including any
+           future term that is not one of the four reserved names. */
+        | _ => ret(Ap(l, argument([])))
         };
       };
       switch (t) {
-      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(r)
-      | (F(f), []) when is_empty_tuple_form(f) =>
-        ap(IdTagged.mk_internal([Id.nullary_ap_flag], Triv: Drv.Exp.term))
+      | (F(Compound(Ap)), [Drv(Exp(r))]) => ap(Some(r))
+      | (F(f), []) when is_empty_tuple_form(f) => ap(None)
       | _ => ret(hole(tm))
       };
     }
