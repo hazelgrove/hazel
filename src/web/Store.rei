@@ -38,5 +38,5 @@ module F:
     let reset: unit => t;
     let load: unit => t;
     let export: unit => string;
-    let import: string => unit;
+    let decode: string => t;
   };

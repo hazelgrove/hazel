@@ -44,11 +44,12 @@ let import = (all: Export.all) => {
       |> TutorialsMode.Store.sexp_of_exercise_export
       |> Sexplib.Sexp.to_string,
   };
-  Export.import_all(
-    ~import_log=_ => (),
+  Export.prepare_import(
+    ~prepare_log=(_, ()) => (),
     all |> Export.to_json |> Yojson.Safe.to_string |> Export.parse_all,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
+    (),
   );
 };
 

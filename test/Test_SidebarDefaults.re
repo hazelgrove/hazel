@@ -71,7 +71,7 @@ let current_state = (page: Page.Model.t) =>
 
 let page_update = (action: Page.Update.t, model: Page.Model.t): Page.Model.t =>
   Page.Update.update(
-    ~import_log=_ => (),
+    ~prepare_log=(_, ()) => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
@@ -847,7 +847,7 @@ let import_log_from =
     |> Yojson.Safe.to_string;
   let imported =
     Logged.Update.update(
-      ~import_log=_ => (),
+      ~prepare_log=(_, ()) => (),
       ~get_log_and=_ => (),
       ~schedule_action=_ => (),
       Globals(Log(FinishImport(Some(data)))),

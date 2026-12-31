@@ -244,7 +244,7 @@ let evaluate_scratch = (m: History.Model.t): History.Model.t =>
       );
     let u =
       History.Update.update(
-        ~import_log=_ => (),
+        ~prepare_log=(_, ()) => (),
         ~get_log_and=_ => (),
         ~schedule_action=_ => (),
         action,
@@ -301,7 +301,7 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   let after =
     switch (
       History.Update.update(
-        ~import_log=_ => (),
+        ~prepare_log=(_, ()) => (),
         ~get_log_and=_ => (),
         ~schedule_action=_ => (),
         action,

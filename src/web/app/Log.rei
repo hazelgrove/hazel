@@ -15,6 +15,6 @@ module Entry: {
 };
 let get_and: (string => unit) => unit;
 let sync_count: unit => unit;
-let import: string => unit;
+let prepare_import: (string, unit) => unit;
 let update: (Page.Update.t, Updated.t('a)) => unit;
 let read: string => Entry.s;

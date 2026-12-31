@@ -189,7 +189,7 @@ module StoreExerciseKey =
   });
 
 module Store = {
-  let save_exercise = (exercise: Model.exercise) => {
+  let prepare_exercise = (exercise: Model.exercise) => {
     let key = Model.get_exercise_id(exercise);
     let value = Model.persist_exercise(exercise);
     module S =
@@ -199,8 +199,10 @@ module Store = {
         let default = () => failwith("default should not be used in save");
         let key = Store.Exercise(key);
       });
-    S.save(value);
+    () => S.save(value);
   };
+
+  let save_exercise = exercise => prepare_exercise(exercise, ());
 
   let init_exercise = (~settings, spec, ~instructor_mode) => {
     let key = Model.id_of_spec(spec);
@@ -299,27 +301,28 @@ module Store = {
     |> Sexplib.Sexp.to_string;
   };
 
-  let import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
+  let prepare_import = (data, ~exercise_specs, ~settings, ~instructor_mode) => {
     let exercise_export =
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
-    StoreExerciseKey.save(exercise_export.cur_exercise);
-    List.iter(
-      ~f=
-        ((key, value)) => {
-          let n =
-            List.findi(exercise_specs, ~f=(_, spec) =>
-              Model.id_of_spec(spec) == key
-            )
-            |> Option.value_exn
-            |> fst;
-          let spec = List.nth_exn(exercise_specs, n);
-          save_exercise(
-            value
-            |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-          );
-        },
-      exercise_export.exercise_data,
-    );
+    let save =
+      List.map(
+        ~f=
+          ((key, value)) => {
+            let spec =
+              List.find_exn(exercise_specs, ~f=spec =>
+                Model.id_of_spec(spec) == key
+              );
+            let exercise =
+              value
+              |> Model.unpersist_exercise(~settings, ~instructor_mode, spec);
+            prepare_exercise(exercise);
+          },
+        exercise_export.exercise_data,
+      );
+    () => {
+      StoreExerciseKey.save(exercise_export.cur_exercise);
+      List.iter(save, ~f=write => write());
+    };
   };
 
   let reset = (~settings, ~instructor_mode) => {

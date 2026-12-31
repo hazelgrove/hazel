@@ -56,10 +56,12 @@ module F =
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
 
+  let decode = data => data |> Sexplib.Sexp.of_string |> t_of_sexp;
+
   /* `default` can be costly (a tutorial lesson's parses it), so it runs only
      when there is nothing else to return. */
   let deserialize = (data: string, default: unit => t) =>
-    try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+    try(decode(data)) {
     /* Exceptions are an open type, and whichever one decoding raises, the
        data is unreadable and only the default is left. */
     | _ =>
@@ -88,9 +90,4 @@ module F =
     | Some(data) => data
     | None => serialize(default())
     };
-
-  let import = data => {
-    let data = deserialize(data, default);
-    save(data);
-  };
 };

@@ -50,7 +50,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -117,7 +117,7 @@ module Update = {
     | Globals(FinishImportAll(Some(_))) =>
       let current =
         Page.Update.update(
-          ~import_log,
+          ~prepare_log,
           ~get_log_and,
           ~schedule_action,
           action,
@@ -135,7 +135,7 @@ module Update = {
     | action =>
       let current =
         Page.Update.update(
-          ~import_log,
+          ~prepare_log,
           ~get_log_and,
           ~schedule_action,
           action,

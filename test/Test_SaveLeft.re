@@ -10,7 +10,7 @@ let with_clean_store = TestStore.with_clean_store;
 
 let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
   History.Update.update(
-    ~import_log=_ => (),
+    ~prepare_log=(_, ()) => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,

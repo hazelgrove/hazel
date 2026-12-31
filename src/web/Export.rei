@@ -21,11 +21,12 @@ let mk_all:
 let export_all:
   (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;
-let import_all:
+let prepare_import:
   (
-    ~import_log: string => unit,
-    all,
+    ~prepare_log: (string, unit) => unit,
     ~exercise_specs: list(ExercisesMode.Model.exercise_spec),
-    ~tutorial_lessons: list(TutorialText.lesson)
+    ~tutorial_lessons: list(TutorialText.lesson),
+    all,
+    unit
   ) =>
   unit;

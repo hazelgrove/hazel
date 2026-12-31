@@ -56,35 +56,44 @@ let parse_all = file => read(file, Fn.id);
 let export_all = (~settings, ~instructor_mode, ~log) =>
   mk_all(~core_settings=settings, ~instructor_mode, ~log) |> to_json;
 
-let import_all =
-    (
-      ~import_log: string => unit,
-      all: all,
-      ~exercise_specs,
-      ~tutorial_lessons,
-    ) => {
-  Settings.Store.import(all.settings);
-  let settings = Settings.Store.load();
-  ExplainThisModel.Store.import(all.explainThisModel);
+/* A submission stores each component as text. Decode them all before
+   any write, including the save of the page that is about to be replaced.
+   Page supplies the log reader since its actions are part of a log. */
+let prepare_import =
+    (~prepare_log, ~exercise_specs, ~tutorial_lessons, all: all) => {
+  let settings = Settings.Store.decode(all.settings);
+  let explain = ExplainThisModel.Store.decode(all.explainThisModel);
+  let scratch = ScratchMode.Persist.decode(all.scratch);
+  let documentation =
+    String.is_empty(all.documentation)
+      ? None : Some(ScratchMode.Persist.decode(all.documentation));
+  let configuration =
+    String.is_empty(all.configuration)
+      ? None : Some(ConfigurationMode.StoreConfig.decode(all.configuration));
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
-  if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
+  let exercises =
+    ExercisesMode.Store.prepare_import(
+      ~settings,
+      all.exercise,
+      ~exercise_specs,
+      ~instructor_mode,
+    );
+  let tutorials =
+    TutorialsMode.Store.prepare_import(
+      ~settings=settings.core,
+      all.tutorial,
+      ~tutorial_lessons,
+      ~instructor_mode,
+    );
+  let log = prepare_log(all.log);
+  () => {
+    Settings.Store.save(settings);
+    ExplainThisModel.Store.save(explain);
+    ScratchMode.Persist.import_all("scratch", scratch);
+    Option.iter(documentation, ~f=ScratchMode.Persist.import_all("doc"));
+    Option.iter(configuration, ~f=ConfigurationMode.StoreConfig.save);
+    exercises();
+    tutorials();
+    log();
   };
-  if (!String.equal(all.configuration, "")) {
-    ConfigurationMode.StoreConfig.import(all.configuration);
-  };
-  ExercisesMode.Store.import(
-    ~settings,
-    all.exercise,
-    ~exercise_specs,
-    ~instructor_mode,
-  );
-  TutorialsMode.Store.import(
-    ~settings=settings.core,
-    all.tutorial,
-    ~tutorial_lessons,
-    ~instructor_mode,
-  );
-  import_log(all.log);
 };

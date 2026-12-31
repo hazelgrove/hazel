@@ -32,7 +32,7 @@ module Update = {
 
   let apply =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -119,7 +119,7 @@ module Update = {
           try({
             let updated =
               History.Update.update(
-                ~import_log,
+                ~prepare_log,
                 ~get_log_and,
                 ~schedule_action,
                 next,
@@ -194,7 +194,7 @@ module Update = {
     | action =>
       let current =
         History.Update.update(
-          ~import_log,
+          ~prepare_log,
           ~get_log_and,
           ~schedule_action,
           action,
@@ -215,8 +215,8 @@ module Update = {
 
   /* Refusal unwinds before saving the page, logging the action, clearing
      undo or resetting for replay. There is no import dialog in the page. */
-  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) =>
-    try(apply(~import_log, ~get_log_and, ~schedule_action, action, model)) {
+  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) =>
+    try(apply(~prepare_log, ~get_log_and, ~schedule_action, action, model)) {
     | ExportFormat.Refused =>
       Js_of_ocaml.Dom_html.window##alert(
         Js_of_ocaml.Js.string(ExportFormat.message),

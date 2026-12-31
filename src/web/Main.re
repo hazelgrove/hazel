@@ -117,7 +117,7 @@ let apply =
   // ---------- UPDATE PHASE ----------
   let updated: Updated.t(CrashHandling.Model.t) =
     CrashHandling.Update.update(
-      ~import_log=Log.import,
+      ~prepare_log=Log.prepare_import,
       ~get_log_and=Log.get_and,
       ~schedule_action,
       action,

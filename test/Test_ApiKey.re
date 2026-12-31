@@ -136,7 +136,10 @@ let in_browser = (f: unit => 'a): 'a => {
 };
 
 let update =
-  Logged.Update.update(~import_log=Log.import, ~get_log_and=Log.get_and);
+  Logged.Update.update(
+    ~prepare_log=Log.prepare_import,
+    ~get_log_and=Log.get_and,
+  );
 
 /* Runs an action, and those it schedules */
 let rec apply = (model, action) => {
@@ -528,7 +531,7 @@ let empty_chat_round_trip = scratch => {
     "empty",
     Agent.Persistent.persist(Agent.Utils.init()),
   );
-  import_all("scratch", scratch);
+  import_all("scratch", decode(scratch));
   let saved = export_all("scratch", ~default_names=[], ~default_current=0);
   if (!String.equal(saved, scratch)) {
     QCheck.Test.fail_report("empty_chat_round_trip");
@@ -545,11 +548,12 @@ let exercise_export = () =>
 let exercise_round_trip = (exercise, file) => {
   HazelDB.kv_clear();
   let all = Export.parse_all(file);
-  Export.import_all(
-    ~import_log=Log.import,
+  Export.prepare_import(
+    ~prepare_log=Log.prepare_import,
     all,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_lessons=TutorialSettings.lessons,
+    (),
   );
   if (!String.equal(exercise, exercise_export())) {
     QCheck.Test.fail_report("exercise_round_trip");
@@ -582,6 +586,17 @@ let files_round_trip = n =>
     log_round_trip(all.log, file);
     slide_round_trip(model, slide);
     refuses_each(undone, slide, file);
+    let cut = {
+      ...all,
+      exercise: String.drop_suffix(all.exercise, 1),
+    };
+    refuses(
+      undone,
+      "incomplete exercise",
+      Globals(
+        FinishImportAll(Some(Export.to_json(cut) |> Yojson.Safe.to_string)),
+      ),
+    );
     empty_chat_round_trip(all.scratch);
     exercise_round_trip(exercise, file);
     true;

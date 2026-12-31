@@ -43,20 +43,16 @@ let get_and = (f: string => unit): unit =>
 // Sync the cached count with the database
 let sync_count = (): unit => HazelDB.log_count(LogCount.set);
 
-let import = (data: string): unit =>
-  /* Should be fine to fire saves concurrently? */
-  DB.clear_and(() => {
-    try(
-      data
-      |> Sexplib.Sexp.of_string
-      |> Entry.s_of_sexp
-      |> List.iter(~f=Entry.save)
-    ) {
-    | _ => printf("Log.Entry.import: Deserialization error")
-    };
-    // Sync count after import completes
-    sync_count();
-  });
+let decode = data => data |> Sexplib.Sexp.of_string |> Entry.s_of_sexp;
+
+let prepare_import = data => {
+  let entries = decode(data);
+  () =>
+    DB.clear_and(() => {
+      List.iter(entries, ~f=Entry.save);
+      sync_count();
+    });
+};
 
 let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
   if (result.logged) {
@@ -66,10 +62,7 @@ let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
 /* An imported submission already contains the preceding actions. Follow
    that file through the same reader, before resetting for replay. */
 let read = file => {
-  let entries = data =>
-    Export.read(data, all =>
-      all.log |> Sexplib.Sexp.of_string |> Entry.s_of_sexp
-    );
+  let entries = data => Export.read(data, all => decode(all.log));
   let rec inner = (log: Entry.s, acc: Entry.s) =>
     switch (log) {
     | [] => acc

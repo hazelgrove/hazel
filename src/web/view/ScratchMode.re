@@ -446,49 +446,52 @@ module Persist = {
     persistent |> Model.sexp_of_persistent |> Sexplib.Sexp.to_string;
   };
 
-  /* Deserialize monolithic export format and distribute to per-slide keys. */
-  let import_all = (prefix: string, data: string): unit =>
-    try({
-      let persistent: Model.persistent =
-        data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
-      let (current, scratchpads) = persistent;
-      let names =
-        List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
-      save_meta(
-        prefix,
-        {
-          current,
-          names,
-        },
-      );
-      List.iter(
-        ~f=
-          (sp: Scratchpad.persistent) =>
-            switch (sp.kind) {
-            | CodePersist({ editor, agent }) =>
-              switch (editor) {
-              | Some(_) =>
-                save_slide_kind(
-                  prefix,
-                  sp.name,
-                  CodePersist({
-                    editor,
-                    agent: None,
-                  }),
-                )
-              | None => ()
-              };
-              switch (agent) {
-              | Some(chat) => save_agent(prefix, sp.name, chat)
-              | None => HazelDB.kv_save(agent_key(prefix, sp.name), "")
-              };
-            | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
-        scratchpads,
-      );
-    }) {
-    | _ => print_endline("ScratchMode.Persist.import_all: error")
+  let decode = data => {
+    let (current, slides) =
+      data |> Sexplib.Sexp.of_string |> Model.persistent_of_sexp;
+    if (current < 0 || current >= List.length(slides)) {
+      raise(ExportFormat.Refused);
     };
+    (current, slides);
+  };
+
+  let import_all =
+      (prefix: string, (current, scratchpads): Model.persistent): unit => {
+    let names =
+      List.map(~f=(sp: Scratchpad.persistent) => sp.name, scratchpads);
+    save_meta(
+      prefix,
+      {
+        current,
+        names,
+      },
+    );
+    List.iter(
+      ~f=
+        (sp: Scratchpad.persistent) =>
+          switch (sp.kind) {
+          | CodePersist({ editor, agent }) =>
+            switch (editor) {
+            | Some(_) =>
+              save_slide_kind(
+                prefix,
+                sp.name,
+                CodePersist({
+                  editor,
+                  agent: None,
+                }),
+              )
+            | None => ()
+            };
+            switch (agent) {
+            | Some(chat) => save_agent(prefix, sp.name, chat)
+            | None => HazelDB.kv_save(agent_key(prefix, sp.name), "")
+            };
+          | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
+          },
+      scratchpads,
+    );
+  };
 };
 
 /* A link never writes over a scratchpad. Its text goes to the first of

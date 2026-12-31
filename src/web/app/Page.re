@@ -244,7 +244,7 @@ module Update = {
 
   let update_global =
       (
-        ~import_log,
+        ~prepare_log,
         ~schedule_action: t => unit,
         ~globals: Globals.Model.t,
         action: Globals.Update.t,
@@ -393,15 +393,18 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
-      let all = Export.parse_all(data);
+      let apply_import =
+        Export.read(
+          data,
+          Export.prepare_import(
+            ~prepare_log,
+            ~exercise_specs=ExerciseSettings.exercises,
+            ~tutorial_lessons=TutorialSettings.lessons,
+          ),
+        );
       /* A file need not replace everything that is open. */
       Store.save(model);
-      Export.import_all(
-        ~import_log,
-        all,
-        ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_lessons=TutorialSettings.lessons,
-      );
+      apply_import();
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
@@ -509,7 +512,7 @@ module Update = {
 
   let update_model =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -521,7 +524,7 @@ module Update = {
     };
     switch (action) {
     | Globals(action) =>
-      update_global(~globals, ~import_log, ~schedule_action, action, model)
+      update_global(~globals, ~prepare_log, ~schedule_action, action, model)
     | Editors(action) =>
       let* editors =
         Editors.Update.update(
@@ -580,10 +583,10 @@ module Update = {
     };
   };
 
-  let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
+  let update = (~prepare_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action,
         action,

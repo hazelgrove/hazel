@@ -25,7 +25,7 @@ let live_of = (m: CrashHandling.Model.t): Globals.Live.t =>
 let update =
     (action: Page.Update.t, m: CrashHandling.Model.t): CrashHandling.Model.t =>
   CrashHandling.Update.update(
-    ~import_log=_ => (),
+    ~prepare_log=(_, ()) => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
@@ -386,7 +386,10 @@ let live_state_outlives_the_page = {
       let tutorial = Lazy.force(start);
       let start = waiting ? Lazy.force(waiting_start) : tutorial;
       HazelDB.kv_clear();
-      ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
+      ScratchMode.Persist.import_all(
+        "doc",
+        ScratchMode.Persist.decode(Lazy.force(empty_slide)),
+      );
       CrashHandling.last_known_good := Some(start.model);
       let check_step = ((before, drawn), step) => {
         let after = run(step, before);

@@ -40,7 +40,7 @@ module StoreConfig: {
   let reset: unit => t;
   let load: unit => t;
   let export: unit => string;
-  let import: string => unit;
+  let decode: string => t;
 };
 let colors_source: Model.persistent => Haz3lcore.PersistentZipper.t;
 let theme_key: Model.persistent => string;

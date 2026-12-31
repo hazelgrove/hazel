@@ -72,7 +72,7 @@ module Update = {
 
   let update =
       (
-        ~import_log,
+        ~prepare_log,
         ~get_log_and,
         ~schedule_action: t => unit,
         action: t,
@@ -116,7 +116,7 @@ module Update = {
       try({
         let updated =
           Logged.Update.update(
-            ~import_log,
+            ~prepare_log,
             ~get_log_and,
             ~schedule_action,
             action,
