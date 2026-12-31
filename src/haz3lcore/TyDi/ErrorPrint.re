@@ -331,13 +331,25 @@ let spellings = (cls: Cls.t, ctx) =>
   );
 
 let correction = (~ctx, ~ana=?, cls: Cls.t, name): list(part) => {
-  let accept = candidate =>
-    switch (ana, cls) {
-    | (Some(ty), Exp(_)) =>
-      TyDiCtx.accepts_name(~pattern=false, ctx, candidate, ty)
-    | (Some(ty), Pat(_)) =>
-      TyDiCtx.accepts_name(~pattern=true, ctx, candidate, ty)
-    | _ => true
+  let fits = (~pattern, candidate) =>
+    switch (ana) {
+    | None => true
+    | Some(ty) => TyDiCtx.accepts_name(~pattern, ctx, candidate, ty)
+    };
+  let accept =
+    switch (cls) {
+    | Exp(_) => fits(~pattern=false)
+    | Pat(_) => fits(~pattern=true)
+    | Typ(_)
+    | Drv(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Hyp(_) => (_ => true)
     };
   let literals =
     switch (cls) {
