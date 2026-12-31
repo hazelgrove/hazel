@@ -202,7 +202,14 @@ let relation_tests = [
         list(string),
         "callee",
         ["related-after", "depth-below", "depth-3"],
-        classes(mk_cursor(~indicated_call=Some(id_b), outer), inner),
+        /* Moving up to the outer frame retains the whole stack. */
+        classes(
+          {
+            ...mk_cursor(~indicated_call=Some(id_b), inner),
+            index: 0,
+          },
+          inner,
+        ),
       );
     },
   ),

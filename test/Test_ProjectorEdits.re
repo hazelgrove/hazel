@@ -299,15 +299,35 @@ let multi_survives = (save, original, z) => {
   Option.is_none(save(toggle(restored)));
 };
 
+/* Rejecting a model must have exactly the effect of attaching a fresh
+   probe at that spot, including when the probe is inside a fold. */
+let rejected_probe_is_fresh = (z: Zipper.t, parsed, index) => {
+  let (_, entry) = List.nth_exn(z.refractors.manuals, index);
+  let model =
+    switch (Sexplib.Sexp.of_string(entry.model)) {
+    | List([Atom(_), payload]) =>
+      Sexplib.Sexp.to_string(List([Atom("999"), payload]))
+    | _ => fail("expected a versioned probe")
+    };
+  let set = set_model(parsed, Probe, index, z);
+  let stored = set(model);
+  let restored = stored |> Zipper.sexp_of_t |> Zipper.t_of_sexp;
+  !Zipper.equal(stored, restored)
+  && Zipper.equal(set(Refractors.mk_entry(Probe).model), restored)
+  || QCheck.Test.fail_report(
+       "a rejected probe should reload as a fresh probe",
+     );
+};
+
 /* The same printed program gets new ids on reload. The manuals list is
    ordered by when the probes were added, independently of their position. */
 let reload_law =
   QuickAndSlow.law(
     ~quick=2,
     ~count=200,
-    "a reload changes nothing, and changing any model survives a save",
-    Test_MenhirFuzz.arb_fuzzed,
-    ((text, choices)) => {
+    "reload preserves supported models and replaces rejected probes with fresh ones",
+    QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(2)),
+    (((text, choices), index)) => {
       let source =
         "let a = 1 in\nlet x = ^^probe("
         ++ QCheck_Util.fuzz_whitespace(choices, text)
@@ -327,7 +347,8 @@ let reload_law =
       && List.for_all([0, 1, 2], ~f=i =>
            survives(Probe, i) && survives(Fold, i)
          )
-      && multi_survives(save, original, reloaded);
+      && multi_survives(save, original, reloaded)
+      && rejected_probe_is_fresh(reordered, parsed, index);
     },
   );
 
@@ -335,6 +356,24 @@ let tests = (
   "Projector edits",
   reload_law
   @ [
+    test_case(
+      "an unreadable ephemeral probe is replaced before layout",
+      `Quick,
+      () => {
+        let id = Id.mk();
+        let map = entry => Id.Map.singleton(id, entry);
+        let broken = map(Refractors.mk_entry(~model="(", Probe));
+        let fresh = map(Refractors.mk_entry(Probe));
+        let check_map = (label, reloaded) =>
+          check(bool, label, true, Refractors.Map.equal(fresh, reloaded));
+        Refractors.Map.(
+          {
+            check_map("sexp", t_of_sexp(sexp_of_t(broken)));
+            check_map("json", t_of_yojson(yojson_of_t(broken)));
+          }
+        );
+      },
+    ),
     case_(
       "single card can be changed repeatedly",
       "^^card((Spades, Jack))",

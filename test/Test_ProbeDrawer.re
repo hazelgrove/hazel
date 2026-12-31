@@ -100,15 +100,20 @@ let drawer_rows = (info, model): int =>
   | Block(_) => 0
   };
 
-let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
+let with_settings = (settings, f: unit => 'a): 'a => {
   let before = ProbeProj.Settings.s^;
-  ProbeProj.Settings.s :=
-    {
-      ...before,
-      window,
-    };
+  ProbeProj.Settings.s := settings;
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
+
+let in_window = (window: Sample.Window.mode, f) =>
+  with_settings(
+    {
+      ...ProbeProj.Settings.s^,
+      window,
+    },
+    f,
+  );
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
 let view =
@@ -294,6 +299,14 @@ let tests = (
           |> H.unsafe_convert_exn
           |> count(_, ".sample .value-rich");
         let text = plain |> update(info, ToggleAutoRich);
+        with_settings(
+          {
+            ...ProbeProj.Settings.init,
+            auto_rich_default: false,
+          },
+          () =>
+          check(int, "sidebar disables automatic views", 0, cards(plain))
+        );
         check(int, "automatic", 1, cards(plain));
         check(int, "text", 0, cards(text));
         check(

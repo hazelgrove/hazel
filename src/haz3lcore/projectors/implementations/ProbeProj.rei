@@ -4,6 +4,8 @@ type probe_model = {
   drawer_mode: bool,
   rich_off: bool,
 };
+/* Keep a valid stored probe model or use the fresh model on rejection. */
+let restore_model_string: string => string;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]

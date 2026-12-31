@@ -33,22 +33,41 @@ let probe_format = "2";
 let sexp_of_probe_model = model =>
   Sexp.List([Sexp.Atom(probe_format), sexp_of_probe_model(model)]);
 
-let probe_model_of_sexp = sexp =>
+let reject_model = message => {
+  prerr_endline(message ++ ". Using the default probe view.");
+  None;
+};
+
+let read_probe_model = sexp =>
   switch (sexp) {
   | Sexp.List([Sexp.Atom(version), payload])
       when String.equal(version, probe_format) =>
     switch (probe_model_of_sexp(payload)) {
-    | model => model
+    | model => Some(model)
     | exception (RichProbeRegistry.Unknown_renderer(rid)) =>
-      prerr_endline("Unknown probe renderer " ++ rid);
-      init_probe_model;
-    | exception _ =>
-      prerr_endline("Malformed probe model. Using the default view.");
-      init_probe_model;
+      reject_model("Unknown probe renderer " ++ rid)
+    | exception (Sexplib.Conv.Of_sexp_error(_)) =>
+      reject_model("Malformed probe model")
     }
-  | _ =>
-    prerr_endline("Unsupported probe format. Using the default view.");
-    init_probe_model;
+  | _ => reject_model("Unsupported probe format")
+  };
+
+let probe_model_of_sexp = sexp =>
+  Option.value(read_probe_model(sexp), ~default=init_probe_model);
+
+let read_model_string = model =>
+  switch (Sexp.of_string(model)) {
+  | sexp => read_probe_model(sexp)
+  | exception (Sexp.Parse_error(_))
+  | exception (Failure(_)) => reject_model("Malformed probe S-expression")
+  };
+
+/* Undo compares the stored strings. Preserve supported models byte for
+   byte and replace a rejected one before it can enter a snapshot. */
+let restore_model_string = model =>
+  switch (read_model_string(model)) {
+  | Some(_) => model
+  | None => sexp_of_probe_model(init_probe_model) |> Sexp.to_string
   };
 
 /* `^^probe_<rid>` trigger-option mapping: a pin whose model selects
@@ -66,10 +85,11 @@ let model_string_for_renderer = (rid: string): option(string) =>
      );
 
 let renderer_of_model_string = (model: string): option(string) =>
-  switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
-  | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
-  | { active_renderer: None, _ } => None
-  | exception _ => None
+  switch (read_model_string(model)) {
+  | Some({ active_renderer: Some(pm), _ }) =>
+    Some(RichProbe.renderer_id_of_model(pm))
+  | Some({ active_renderer: None, _ })
+  | None => None
   };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -781,7 +801,7 @@ let value_view =
                    )
               )
               && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                   n <= inline_rows_cap
+                   !in_drawer(r, n)
                  )
             )
           ) {
@@ -2346,15 +2366,14 @@ type a = action;
 module M: Projector = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
-  let init_model: model = init_probe_model;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
 
   let init = (any: Any.t) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some(init_model)
-    | Any(_) => Some(init_model) /* Grout don't have sorts */
+    | Pat(_) => Some(init_probe_model)
+    | Any(_) => Some(init_probe_model) /* Grout don't have sorts */
     | _ => None
     };
   };
