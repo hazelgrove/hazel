@@ -62,26 +62,26 @@ let clear_live = () =>
     (),
   );
 
-let preserve = (key, data, reason) => {
-  let rec keep = n => {
-    let backup = recovery_prefix ++ Int.to_string(n) ++ ":" ++ key;
-    switch (HazelDB.kv_get(backup)) {
-    | Some(previous) =>
-      if (!String.equal(previous, data)) {
-        keep(n + 1);
-      }
-    | None =>
-      HazelDB.kv_save(backup, data);
-      report(
-        reason
-        ++ " The original text is in this browser’s IndexedDB under "
-        ++ backup
-        ++ ".",
-      );
-    };
-  };
-  keep(1);
-};
+let preserve = (key, data, reason) =>
+  HazelDB.kv_preserve(
+    ~name=n => recovery_prefix ++ Int.to_string(n) ++ ":" ++ key,
+    ~saved=
+      backup =>
+        report(
+          reason
+          ++ " The original text is in this browser’s IndexedDB under "
+          ++ backup
+          ++ ".",
+        ),
+    ~failed=
+      () =>
+        report(
+          reason
+          ++ " Could not save a recovery copy. Export your edits before leaving.",
+        ),
+    key,
+    data,
+  );
 
 let read = (~contents, ~label=?, key, of_sexp) => {
   let stored = HazelDB.kv_get(key);

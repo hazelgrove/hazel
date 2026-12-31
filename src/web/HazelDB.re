@@ -143,15 +143,81 @@ let on_settle =
     Ezjs_min.AOpt.def(Js_of_ocaml.Js.wrap_callback(_ => aborted()));
 };
 
+/* Until a recovery copy commits, any transaction replacing the damaged key
+   must make its own copy atomically. An unload journal replay could also
+   replace it, so defer that journal entry until the copy is durable. */
+type recovery = {
+  data: string,
+  name: int => string,
+  saved: string => unit,
+  mutable on_leave: option(unit => unit),
+};
+let recovering: ref(Util.Maps.StringMap.t(recovery)) =
+  ref(Util.Maps.StringMap.empty);
+
 /* An import uses the same writers as an edit, but all their requests
    must be submitted together, before the transaction can commit. */
 type write = {
+  replaces: string => bool,
   table: string,
   queue: IDBStore.store => unit,
   committed: unit => unit,
 };
 
+let finish_copy = (key, copy, destination) =>
+  if (Option.exists(
+        Util.Maps.StringMap.find(recovering^, key),
+        ~f=phys_equal(copy),
+      )) {
+    recovering := Util.Maps.StringMap.remove(recovering^, key);
+    let (name, added) = Option.value_exn(destination^);
+    cache := Util.Maps.StringMap.set(cache^, ~key=name, ~data=copy.data);
+    committed :=
+      Util.Maps.StringMap.set(committed^, ~key=name, ~data=copy.data);
+    Option.iter(copy.on_leave, ~f=f => f());
+    if (added) {
+      copy.saved(name);
+    };
+  };
+
+/* Probe and add in this read-write transaction. Concurrent tabs see one
+   another's commits, and retrying the same copy consumes no extra slot. */
+let copy_write = (key, copy) => {
+  let destination = ref(None);
+  let queue = st => {
+    let rec probe = n => {
+      let name = copy.name(n);
+      IDBStore.get(
+        st,
+        value =>
+          switch (value) {
+          | Some(old) when !String.equal(old, copy.data) => probe(n + 1)
+          | Some(_) => destination := Some((name, false))
+          | None =>
+            IDBStore.add(~key=name, st, copy.data);
+            destination := Some((name, true));
+          },
+        K(name),
+      );
+    };
+    probe(1);
+  };
+  {
+    table: kv_table,
+    replaces: _ => false,
+    queue,
+    committed: () => finish_copy(key, copy, destination),
+  };
+};
+
 let run_writes = (~failed, ~finished=() => (), ~timeout_ms=?, writes) => {
+  let copies =
+    Util.Maps.StringMap.to_alist(recovering^)
+    |> List.filter_map(~f=((key, copy)) =>
+         List.exists(writes, ~f=w => w.replaces(key))
+           ? Some(copy_write(key, copy)) : None
+       );
+  let writes = writes @ copies;
   let tables =
     List.map(writes, ~f=w => w.table)
     |> List.dedup_and_sort(~compare=String.compare)
@@ -200,8 +266,9 @@ let after_import = notify =>
   | Some(batch) => batch.notices = [notify, ...batch.notices]
   };
 
-let schedule = (~failed, ~committed, table, queue) => {
+let schedule = (~failed, ~committed, ~replaces=_ => false, table, queue) => {
   let write = {
+    replaces,
     table,
     queue,
     committed,
@@ -209,6 +276,22 @@ let schedule = (~failed, ~committed, table, queue) => {
   switch (collecting^) {
   | None => run_writes(~failed, [write])
   | Some(batch) => batch.writes = [write, ...batch.writes]
+  };
+};
+
+let kv_preserve = (~name, ~saved, ~failed, key, data) => {
+  let copy = {
+    data,
+    name,
+    saved,
+    on_leave: None,
+  };
+  switch (Util.Maps.StringMap.find(recovering^, key)) {
+  | Some(previous) when String.equal(data, previous.data) => ()
+  | Some(_)
+  | None =>
+    recovering := Util.Maps.StringMap.set(recovering^, ~key, ~data=copy);
+    run_writes(~failed, [copy_write(key, copy)]);
   };
 };
 
@@ -283,7 +366,7 @@ let journal_base = (base: option(string)): string =>
 let journal_entry = (~base: option(string), value: string): string =>
   journal_base(base) ++ "\n" ++ value;
 
-let journal_set = (key: string, value: string): unit =>
+let journal_write = (key: string, value: string): unit =>
   switch (local_storage()) {
   | Some(ls) =>
     let jk = Js_of_ocaml.Js.string(journal_prefix ++ key);
@@ -306,13 +389,23 @@ let journal_set = (key: string, value: string): unit =>
   | None => ()
   };
 
-let journal_drop = (key: string): unit =>
+let journal_set = (key, value) =>
+  switch (Util.Maps.StringMap.find(recovering^, key)) {
+  | Some(copy) => copy.on_leave = Some(() => journal_write(key, value))
+  | None => journal_write(key, value)
+  };
+
+let journal_drop = (key: string): unit => {
+  Option.iter(Util.Maps.StringMap.find(recovering^, key), ~f=copy =>
+    copy.on_leave = None
+  );
   if (Util.Maps.StringMap.mem(journaled^, key)) {
     journaled := Util.Maps.StringMap.remove(journaled^, key);
     Option.iter(local_storage(), ~f=ls =>
       ls##removeItem(Js_of_ocaml.Js.string(journal_prefix ++ key))
     );
   };
+};
 
 /* A live undo or a completed write can make an older entry obsolete. */
 let journal_update = (key, value) =>
@@ -374,6 +467,7 @@ let kv_save = (key: string, value: string): unit =>
     };
     schedule(
       ~failed,
+      ~replaces=String.equal(key),
       ~committed=() => kv_committed(~importing, key, value),
       kv_table,
       st => IDBStore.put(~key, st, value),
@@ -441,6 +535,17 @@ let kv_clear =
     )
     : unit => {
   let retained = Option.value(keep, ~default=_ => false);
+  /* A reset discards everything. Replay keeps copies but cancels any
+     deferred journal write for the page it is clearing. */
+  switch (keep) {
+  | None => recovering := Util.Maps.StringMap.empty
+  | Some(keep) =>
+    Util.Maps.StringMap.iteri(recovering^, ~f=(~key, ~data) =>
+      if (!keep(key)) {
+        data.on_leave = None;
+      }
+    )
+  };
   Option.iter(local_storage(), ~f=ls =>
     List.iter(journal_items(ls), ~f=k =>
       if (!retained(String.drop_prefix(k, String.length(journal_prefix)))) {
@@ -452,6 +557,7 @@ let kv_clear =
   cache := Util.Maps.StringMap.filter_keys(cache^, ~f=retained);
   incr(pending_clears);
   schedule(
+    ~replaces=key => !retained(key),
     ~failed=
       () => {
         decr(pending_clears);
@@ -503,9 +609,10 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
 /* === Log operations === */
 
 /* Timestamps are payload, never keys. The dense positions of a replacement
-   and subsequent appends sort in insertion order, including equal times. */
+   and subsequent appends sort in insertion order, including equal times.
+   Start above digits so appends follow any numeric keys already present. */
 let log_entry = (st, index, value) =>
-  IDBStore.add(~key=Printf.sprintf("!%010d", index), st, value);
+  IDBStore.add(~key=Printf.sprintf(":%010d", index), st, value);
 
 /* Count and append in one read-write transaction. A concurrent append
    or replacement cannot take this position in between. */

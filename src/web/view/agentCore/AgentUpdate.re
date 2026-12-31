@@ -136,7 +136,16 @@ let update =
     );
     (model, editor |> Updated.return);
   | RunSlashCommandShowKey(chat_id) =>
-    let key = Option.value(settings.agent_globals.api_key, ~default="");
+    /* Use the same hint as ApiKey.hint_of_slot in #3382. Only the hint
+       can reach either the payload or the plain text of a saved reply. */
+    let key =
+      switch (settings.agent_globals.api_key) {
+      | None
+      | Some("") => ""
+      | Some(text) =>
+        String.length(text) > 8 && String.for_all(text, ~f=Char.is_print)
+          ? "…" ++ String.suffix(text, 4) : "…"
+      };
     schedule_action(
       Action.AppendSlashCommandOutput(chat_id, KeyOutput(key)),
     );

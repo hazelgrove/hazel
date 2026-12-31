@@ -455,7 +455,8 @@ let private_settings = () => {
   let marker = "test-key-for-damaged-settings";
   let damaged = "((agent_globals((api_key(" ++ marker ++ "))";
   HazelDB.kv_save(Settings.Store.key_string, damaged);
-  let (loaded, messages) = with_alerts(Settings.Store.load);
+  let (loaded, messages) =
+    with_alerts(() => Test_HazelDB.commit(Settings.Store.load));
   check(bool, "defaults", true, Poly.equal(Settings.Model.init, loaded));
   Settings.Store.save(loaded);
   check(
@@ -467,11 +468,60 @@ let private_settings = () => {
   check(list(string), "quiet settings recovery", [], messages);
 };
 
+let ask_for_key = marker => {
+  let settings = Settings.Model.init;
+  let settings = {
+    ...settings,
+    agent_globals: {
+      ...settings.agent_globals,
+      api_key: Some(marker),
+    },
+  };
+  let { agent, editor }: ScratchMode.Scratchpad.code =
+    switch (ScratchMode.Scratchpad.blank_code("A").kind) {
+    | Code(code) => code
+    | Drv(_) => fail("expected a code slide")
+    };
+  let reply = ref(None);
+  let run = a =>
+    Agent.Update.update(a, agent, editor, settings, a => reply := Some(a))
+    |> fst;
+  ignore(run(RunSlashCommandShowKey(agent.chat_system.current)));
+  run(Option.value_exn(reply^));
+};
+
+/* A cut through the saved /key reply must not expose the setting. */
+let private_chat = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let marker = "private-marker-7Q2x";
+    let answered = ask_for_key(marker);
+    P.save_agent("scratch", "A", Agent.Persistent.persist(answered));
+    let key = P.agent_key("scratch", "A");
+    let cut =
+      HazelDB.kv_get(key) |> Option.value_exn |> String.drop_suffix(_, 1);
+    HazelDB.kv_save(key, cut);
+    ignore(P.load_agent("scratch", "A"));
+    flush();
+    let copy = get("recovery:1:" ++ key) |> Option.value_exn;
+    check(
+      bool,
+      "no full key in recovery",
+      false,
+      String.is_substring(copy, ~substring=marker),
+    );
+    check(
+      bool,
+      "recovered /key reply",
+      true,
+      String.is_substring(copy, ~substring="7Q2x"),
+    );
+  });
+
 let quiet_defaults = () => {
   let check_store = (key, load, default) => {
     HazelDB.kv_save(key, "(");
     let before = HazelDB.cache^;
-    let (value, messages) = with_alerts(load);
+    let (value, messages) = with_alerts(() => Test_HazelDB.commit(load));
     check(bool, key ++ " default", true, Poly.equal(default(), value));
     check(list(string), key ++ " quiet", [], messages);
     check(bool, key ++ " no copy", true, phys_equal(before, HazelDB.cache^));
@@ -482,27 +532,34 @@ let quiet_defaults = () => {
   ExercisesMode.StoreExerciseKey.(check_store(key_string, load, default));
 };
 
-let kept_originals = () => {
-  let key = P.slide_key("scratch", "A");
-  truncated();
-  let edit = () => {
-    let page = reported(key, () => Test_SaveLeft.open_in(Scratch));
-    let edited = Test_SaveLeft.run(page, Test_SaveLeft.paste);
-    Page.Store.save(~autosave=true, edited.current);
-    check(
-      bool,
-      "editable replacement",
-      true,
-      Test_SaveLeft.marked(read("scratch", "A")),
+let kept_originals = () =>
+  Test_HazelDB.with_transactions((~flush, ~get as _) => {
+    let key = P.slide_key("scratch", "A");
+    truncated();
+    let edit = () => {
+      let page = Test_SaveLeft.open_in(Scratch);
+      reported(key, () => flush());
+      let edited = Test_SaveLeft.run(page, Test_SaveLeft.paste);
+      Page.Store.save(~autosave=true, edited.current);
+      check(
+        bool,
+        "editable replacement",
+        true,
+        Test_SaveLeft.marked(read("scratch", "A")),
+      );
+    };
+    edit();
+    HazelDB.kv_save(key, "((cut");
+    edit();
+    List.iter(["(", "((cut"], ~f=text =>
+      check(
+        bool,
+        "original " ++ text,
+        true,
+        stored_value(String.equal(text)),
+      )
     );
-  };
-  edit();
-  HazelDB.kv_save(key, "((cut");
-  edit();
-  List.iter(["(", "((cut"], ~f=text =>
-    check(bool, "original " ++ text, true, stored_value(String.equal(text)))
-  );
-};
+  });
 
 let chat_selection = () => {
   let p = Agent.Persistent.persist(Agent.Utils.init());
@@ -921,7 +978,9 @@ let damaged_chat_name = () => {
       names: [Law.chat_only ++ ":agent"],
     },
   );
-  reported(P.meta_key("scratch"), () => Law.chat_recovered());
+  reported(P.meta_key("scratch"), () =>
+    Test_HazelDB.commit(Law.chat_recovered)
+  );
   let data = export("scratch");
   HazelDB.kv_clear();
   Test_HazelDB.commit(() => P.import_all("scratch", data));
@@ -972,6 +1031,23 @@ let conflicting_names = () => {
     },
   );
 };
+
+/* An append follows every entry that was already in the database. */
+let mixed_positions = () =>
+  Test_HazelDB.with_transactions(
+    ~initial_log=[
+      (
+        "1770000000000",
+        Log.Entry.sexp_of_t((1., Globals(Undo))) |> Sexplib.Sexp.to_string,
+      ),
+    ],
+    (~flush, ~get as _) => {
+      Log.sync_count();
+      flush();
+      Log.Entry.save((2., Globals(Redo)));
+      stored_actions(~flush, [(1., Globals(Undo)), (2., Globals(Redo))]);
+    },
+  );
 
 let log_transactions = () =>
   Test_HazelDB.with_transactions((~flush, ~get as _) => {
@@ -1291,6 +1367,87 @@ let failed_file = () =>
     stored_actions(~flush, []);
   });
 
+/* A tab with a stale cache may never overwrite another tab's original. */
+let concurrent_copy = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let key = "scratch:A";
+    let first = "recovery:1:" ++ key;
+    HazelDB.kv_save(first, "other tab");
+    flush();
+    Test_HazelDB.fresh();
+    HazelDB.kv_save(key, "(");
+    ignore(P.load_slide_kind("scratch", "A"));
+    flush();
+    let ((), repeated) =
+      with_alerts(() => {
+        ignore(P.load_slide_kind("scratch", "A"));
+        flush();
+      });
+    check(list(string), "announce a particular copy once", [], repeated);
+    check(option(string), "previous text", Some("other tab"), get(first));
+    check(
+      option(string),
+      "local text",
+      Some("("),
+      get("recovery:2:" ++ key),
+    );
+  });
+
+/* A replacement may commit only if its damaged original is durable. */
+let protected_copy = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let key = "scratch:A";
+    let backup = "recovery:1:" ++ key;
+    HazelDB.kv_save(key, "(");
+    flush();
+    let (_, notices) = with_alerts(() => P.load_slide_kind("scratch", "A"));
+    HazelDB.kv_save(key, "replacement");
+    let ((), result) = with_alerts(() => flush(~fail_at=1, ()));
+    check(
+      bool,
+      "no premature success",
+      false,
+      List.exists(notices, ~f=String.is_substring(~substring=backup)),
+    );
+    check(option(string), "durable original", Some("("), get(backup));
+    check(option(string), "replacement", Some("replacement"), get(key));
+    check(
+      bool,
+      "confirmed location",
+      true,
+      List.exists(result, ~f=String.is_substring(~substring=backup)),
+    );
+  });
+
+/* A failed retry must leave the only copy safe even across a reload. */
+let failed_copy = () =>
+  Test_HazelDB.with_transactions((~flush, ~get) => {
+    let key = "scratch:A";
+    HazelDB.kv_save(key, "(");
+    flush();
+    ignore(P.load_slide_kind("scratch", "A"));
+    reported("Could not save a recovery copy", () => flush(~fail_at=1, ()));
+    HazelDB.kv_save(key, "replacement");
+    HazelDB.kv_journal(() => HazelDB.kv_save(key, "latest"));
+    flush(~fail_at=2, ());
+    check(option(string), "kept original", Some("("), get(key));
+    check(
+      option(string),
+      "no unguarded journal replay",
+      None,
+      Test_HazelDB.get_item(HazelDB.journal_prefix ++ key),
+    );
+    HazelDB.kv_save(key, "retry");
+    flush();
+    check(
+      option(string),
+      "original preserved",
+      Some("("),
+      get("recovery:1:" ++ key),
+    );
+    check(option(string), "retry saved", Some("retry"), get(key));
+  });
+
 let replay_copies = () =>
   Test_HazelDB.with_transactions((~flush, ~get) => {
     let key = "recovery:1:scratch:A";
@@ -1300,7 +1457,7 @@ let replay_copies = () =>
     flush();
     Test_HazelDB.fresh();
     HazelDB.kv_save("scratch:A", "(");
-    ignore(reported("scratch:A", () => P.load_slide_kind("scratch", "A")));
+    ignore(P.load_slide_kind("scratch", "A"));
     HazelDB.kv_save("scratch:A", "live");
     HazelDB.kv_save("scratch:B", "more");
     flush();
@@ -1411,6 +1568,11 @@ let tests = (
       "Import All stores exactly the readable actions",
       page_import(`Commit, ["empty"]),
     ),
+    row("a cut /key reply contains only a hint", private_chat),
+    row("appends follow numeric log keys", mixed_positions),
+    row("recovery reserves a free key in the database", concurrent_copy),
+    row("replacement retries an aborted recovery", protected_copy),
+    row("a failed recovery gates the journal too", failed_copy),
     row("replay never deletes recovery data", replay_copies),
     row("scheduled replies follow the surviving page", pending_reply),
     row("a blocked import expires before a late open", blocked_open),
