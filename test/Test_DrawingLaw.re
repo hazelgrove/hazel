@@ -181,15 +181,13 @@ let refresh = (~root, previous, z) => {
   observe(~root, z, prior, fresh);
 };
 
+let step = (~root, (z, syntax), a) => {
+  let next = Order.perform_at(~root, ~syntax, z, a);
+  (next, refresh(~root, Some(syntax), next));
+};
+
 let follow = (~root, z, actions) =>
-  List.fold(
-    actions,
-    ~init=(z, refresh(~root, None, z)),
-    ~f=((z, syntax), a) => {
-      let next = Order.perform_at(~root, ~syntax, z, a);
-      (next, refresh(~root, Some(syntax), next));
-    },
-  );
+  List.fold(actions, ~init=(z, refresh(~root, None, z)), ~f=step(~root));
 
 /* A key can leave an unfinished or unchanged program. Compare every prefix. */
 let sequence = ((root, text, actions)) => {
