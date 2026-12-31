@@ -2008,14 +2008,22 @@ let place_inside = (~in_case, t: Tile.t, i: int): Form.Expansion.place => {
 };
 
 let at_item = (place: Form.Expansion.place, before) =>
-  after_item_gap(place, before) ? {...place, local: place.parent} : place;
+  after_item_gap(place, before)
+    ? {
+      ...place,
+      local: place.parent,
+    }
+    : place;
 
 /* The rest is inside an open form even before its last delimiter
    arrives. A stray operator can change the local sort without
    ending that context, as in `of_jdmt 1 / val 1 end end`. */
 let after_form = (place: Form.Expansion.place, t) =>
   Tile.has_end(Right, t)
-    ? {...place, local: next_sort(place.local, t)}
+    ? {
+      ...place,
+      local: next_sort(place.local, t),
+    }
     : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
 
 let is_open_case = (p: Piece.t): bool =>

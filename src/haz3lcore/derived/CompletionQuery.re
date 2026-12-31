@@ -27,23 +27,6 @@ let fuses_empty_left = (z: Zipper.t, left: Segment.t, text: string): bool =>
   |> Option.bind(~f=SpaceNormalize.last_token)
   |> Option.exists(~f=token => empty_pair(token, text));
 
-/* An opening bracket before its own closer (with at most an unprobed
-   placeholder gap between them) collapses to the empty literal token. */
-let fuses_empty = (~partner: option(Id.t)=?, z: Zipper.t, text: string): bool => {
-  let (l, r) = z.relatives.siblings;
-  fuses_empty_left(z, l, text)
-  || (
-    switch (List.drop_while(r, ~f=unprobed_gap(z))) {
-    | [Piece.Tile(t) as p, ..._]
-        when Option.for_all(partner, ~f=Id.equal(t.id)) =>
-      SpaceNormalize.first_token(p)
-      |> Option.exists(~f=tok => empty_pair(text, tok))
-    | [Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
-    | [] => false
-    }
-  );
-};
-
 /* The chip is at the focus of the selection. Keep the text on its own
    side of that point when finding, displaying and accepting the offer. */
 let insertion_caret = z =>
@@ -377,9 +360,10 @@ let padding =
     | None => ""
     | Some(p) =>
       switch (SpaceNormalize.last_token(p)) {
+      /* Touching brackets would turn the planned operand into a literal. */
+      | Some(t) when empty_pair(t, d.text) => d.leading_hole ? "" : " "
       | Some(t) =>
         !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
-        && !empty_pair(t, d.text)
         && (word || SpaceNormalize.needs_space(t, d.text))
           ? " " : ""
       | None => word ? " " : ""
@@ -391,11 +375,13 @@ let padding =
       Option.is_some(d.trailing_hole) && word ? " " : ""
     | Some(p) =>
       switch (SpaceNormalize.first_token(p)) {
-      | Some(t) =>
-        !empty_pair(d.text, t)
-        && SpaceNormalize.needs_space(d.text, t)
-        || word
-          ? " " : ""
+      | Some(t) when empty_pair(d.text, t) =>
+        /* In `) )` the first closer need not be the partner. */
+        switch (d.of_shard) {
+        | Some((id, 0)) when Id.equal(id, Piece.id(p)) => " "
+        | _ => ""
+        }
+      | Some(t) => SpaceNormalize.needs_space(d.text, t) || word ? " " : ""
       | None => word ? " " : ""
       }
     | None => word ? " " : ""
@@ -413,8 +399,7 @@ let next_delimiter = (~seg=?, z) =>
   | Some({ delimiters: [d, ..._], _ }) => Some(d)
   };
 
-/* Type only the rest of a witnessed delimiter. For an empty pair, the
-   placeholder disappears as its brackets join. All other insertions
+/* Type only the rest of a witnessed delimiter. Insertions
    keep any intervening holes and spaces in place. A missing opener
    carries its shown partner id so typing pairs it with that closer. */
 let next_input = z => {
@@ -432,8 +417,7 @@ let next_input = z => {
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;
-      fuses_empty(~partner?, z, d.text)
-        ? `Plain(text ++ after) : `ProtectHoles((text, after));
+      `ProtectHoles((text, after));
     };
   (z, partner, input);
 };

@@ -54,5 +54,3 @@ let type_text:
     ~root: Sort.t
   ) =>
   option(Zipper.t);
-/* Brackets with only a hole between are an empty pair, one token. */
-let close_empty_pairs: Zipper.t => Zipper.t;

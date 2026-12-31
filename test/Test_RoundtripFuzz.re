@@ -481,8 +481,6 @@ let typed_case = (name, str) =>
 let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
-    typed_case("Only the written bracket survives an empty pair", "let x = ("),
-    typed_case("An empty list with only its closer", "]"),
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
     typed_case("a hole that owes a space", "1 x"),
     typed_case("A missing operator in a module definition", "{let x=1 2}"),

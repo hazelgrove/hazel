@@ -288,15 +288,6 @@ let around_selection =
   };
 };
 
-/* A bracket and a hole can stand between two others that now belong together
-   (the `(` typed into `f(g)`, until its `)` comes). Two with nothing else
-   between are an empty pair, which is one token however it was typed. */
-let close_empty_pairs = (z: Zipper.t): Zipper.t =>
-  Zipper.MapPiece.go(
-    p => [TokenRuns.close_empty_pair(~protected=Zipper.has_manual(z), p)],
-    z,
-  );
-
 let settle =
     (
       ~is_step: bool,

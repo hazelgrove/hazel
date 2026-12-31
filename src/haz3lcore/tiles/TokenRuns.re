@@ -212,26 +212,3 @@ let keeps_tokens = seg => {
   let apart = taken_apart(seg);
   phys_equal(apart, join_run(~is_probed=_ => false, apart));
 };
-
-/* A gapless pair is a literal unless its hole carries a probe. */
-let close_empty_pair = (~protected, p: Piece.t) => switch (p) {
-    | Tile({ children: [[Grout(hole) as p]], sort, _ } as t)
-        when
-          Tile.is_complete(t)
-          && Piece.is_gap(p)
-          && Token.is_opening_bracket(Tile.token(t, 0))
-          && !protected(hole.id) => {
-        let (form, sort) =
-          Form.classify_label(sort, [String.concat(Tile.label(t))]);
-        let token: Piece.t =
-          Tile({
-            ...t,
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        token;
-      }
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p
-    };

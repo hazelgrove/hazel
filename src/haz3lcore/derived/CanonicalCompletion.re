@@ -23,7 +23,9 @@
  * 1. PARTITION by layout. A blank line always splits; a line indented
  *    at-or-left-of the partition's first incomplete tile starts a new
  *    partition:  `let x = 1 ⏎ f(3)` — `in` completes on line one and
- *    f(3) is the let's BODY, not its definition. Continuation
+ *    f(3) is the let's BODY, not its definition. While a closer
+ *    lacks an opener, a completed pair can also mark that indent.
+ *    Continuation
  *    exceptions (none can occur in healthy code): a naked rule line
  *    (`| p => 2` under a broken case), a line starting concave-left
  *    (`+ 2` needs a left operand), a bare token prefixing a delimiter
@@ -433,9 +435,6 @@ let keeps_forms =
       )
     | [Tile(t) as piece, ...rest] =>
       let place = Segment.at_item(place, before);
-      /* With an outer delimiter still missing, a newly opened form
-         gets its own offer before an operator. Otherwise one Tab can
-         already finish the text, taking the operator for its end. */
       /* module_items will read an unfinished definition at its
          item sort after a semicolon, before adding its last shard. */
       (
@@ -444,6 +443,9 @@ let keeps_forms =
         && !Tile.has_end(Right, t)
         && (Sort.equal(place.local, Mod) || Sort.equal(place.local, Sig))
       )
+      /* With an outer delimiter still missing, a newly opened form
+         gets its own offer before an operator. Otherwise one Tab can
+         already finish the text, taking the operator for its end. */
       && !(
            Tile.is_multidelimiter(t)
            && Segment.is_cut_at(~following=finishes ? rest : [], place, t)
@@ -1365,18 +1367,21 @@ let line_has_content = (rest: Segment.t): bool => {
 let partition_segment =
     (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
     : list((Segment.t, list(Tile.t))) => {
-  /* A completed pair on a previous line can be the result of
-     accepting an opener. Keep that line boundary for later stranded
-     closers, or the next opener in `?) x
-a) ?` moves to the start. */
-  let stranded = lazy(List.exists(seg,~f=fun
-    | Piece.Tile(t) => !Tile.has_end(Left,t) && Token.is_opening_bracket(Tile.token(t,0))
-    | _ => false));
-  let pair = (t: Tile.t) => {
-    let tok = Tile.token(t,0);
-    Token.is_opening_bracket(tok) || Token.is_empty_tuple(tok)
-    || Token.is_empty_list(tok) || Token.is_empty_module(tok);
-  };
+  /* After accepting an opener on the preceding line, preserve
+     the line boundary for later stranded closers. Otherwise the
+     second opener in `?) x ⏎ a) ?` moves to the start. */
+  let stranded =
+    lazy(
+      List.exists(
+        seg,
+        ~f=
+          fun
+          | Piece.Tile(t) =>
+            !Tile.has_end(Left, t)
+            && Token.is_opening_bracket(Tile.token(t, 0))
+          | _ => false,
+      )
+    );
   /* [parts], the partitions before, last one first, keeps the recursion a tail
      call: each line of a paste can be a partition. */
   let rec go =
@@ -1484,8 +1489,20 @@ a) ?` moves to the start. */
         new_incomplete_indent,
       );
 
-    | [Tile(t) as p, ...rest] when Option.is_none(incomplete_indent) && pair(t) && Lazy.force(stranded) =>
-      go(parts,rest,[p,...acc],incomplete_acc,line_indent,true,Some(line_indent))
+    | [Tile(t) as p, ...rest]
+        when
+          Option.is_none(incomplete_indent)
+          && Token.is_opening_bracket(Tile.token(t, 0))
+          && Lazy.force(stranded) =>
+      go(
+        parts,
+        rest,
+        [p, ...acc],
+        incomplete_acc,
+        line_indent,
+        true,
+        Some(line_indent),
+      )
     | [p, ...rest] =>
       go(
         parts,
@@ -3302,21 +3319,7 @@ let plan =
               visible.completed_seg,
             ),
         });
-      /* Keep the two shards for chip placement, but run a newly
-         closed empty pair as the literal that typing produces. */
-      let semantic =
-        if (List.is_empty(result.shard_records)) {
-          visible;
-        } else {
-          let added = Id.Set.of_list(List.map(result.shard_records,~f=r=>r.tile_id));
-          let close = (p: Piece.t) =>
-            Id.Set.mem(added, Piece.id(p)) ? TokenRuns.close_empty_pair(~protected=_=>false,p) : p;
-          {
-            ...visible,
-            completed_seg: Segment.map_deep(List.map(~f=close),visible.completed_seg),
-          };
-        };
-      (result.completed_seg, semantic, editor);
+      (result.completed_seg, visible, editor);
     },
   );
 

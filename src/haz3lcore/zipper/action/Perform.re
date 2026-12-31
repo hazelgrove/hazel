@@ -17,7 +17,7 @@ let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
   };
 
 /* When trailing padding separates an inserted delimiter from an
-   adjacent word or operator on the right (including across empty gaps,
+   word, operator or closing bracket on the right (including across gaps,
    which Settle.recut joins symbols across), place that space ahead of
    typing so letters or symbols never merge into the neighbor. */
 let has_merging_right_token = (z: Zipper.t): bool => {
@@ -26,7 +26,9 @@ let has_merging_right_token = (z: Zipper.t): bool => {
     | Some((p, rest)) when Piece.is_gap(p) => go(rest)
     | Some((Piece.Tile(t), _)) =>
       let tok = Tile.token(t, Tile.l_shard(t));
-      Token.is_wordish(tok) || Token.is_potential_operator(tok);
+      Token.is_wordish(tok)
+      || Token.is_potential_operator(tok)
+      || Token.is_closing_bracket(tok);
     | Some((Piece.Secondary(_) | Piece.Grout(_) | Piece.Projector(_), _))
     | None => false
     };

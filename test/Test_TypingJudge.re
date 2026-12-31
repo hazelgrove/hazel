@@ -1773,8 +1773,7 @@ let separate_lines =
       };
       /* A quick run pastes the setup for one example of each edit. */
       let in_turn = (entry, i, _) =>
-        !QuickAndSlow.is_quick_run
-        || Poly.(entry == Order.Pasted) && i == 0;
+        !QuickAndSlow.is_quick_run || Poly.(entry == Order.Pasted) && i == 0;
       List.iter(
         [Order.Typed, Pasted],
         ~f=entry => {

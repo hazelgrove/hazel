@@ -108,8 +108,7 @@ let show_action = (a: Action.t) =>
      engine's plan is reachable by accepting THIS chip first.
 
    The sequence law checks the running term in addition to the text.
-   In particular, an empty pair is a literal even when one of its
-   brackets is still an offer. */
+   The space inside an offered pair keeps its operand hole. */
 let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   switch (CompletionQuery.tab_action(z)) {
   | None => None
@@ -395,10 +394,16 @@ let curated = [
       );
     },
   ),
-  test_case("Completing one line keeps the next opener on its line", `Quick, () =>
-    check(list(string), "stable preview", [],
-      type_string(Zipper.init(), "?) x\na) ?") |> positions
-      |> List.filter_map(~f=z => unfaithful(~strict=true,z)))
+  test_case(
+    "Completing one line keeps the next opener on its line", `Quick, () =>
+    check(
+      list(string),
+      "stable preview",
+      [],
+      type_string(Zipper.init(), "?) x\na) ?")
+      |> positions
+      |> List.filter_map(~f=z => unfaithful(~strict=true, z)),
+    )
   ),
   test_case(
     "closing the list keeps the flush sibling outside the paren",
@@ -564,9 +569,9 @@ let padding_tests =
     padding_case("let x = 1¦", " in ?", "let x = 1 in ¦?"),
     padding_case("let x = 1  ¦", "in ?", "let x = 1  in ¦?"),
     padding_case("let x = 1¦  ", " in ?", "let x = 1 in ¦?  "),
-    padding_case("(¦", ")", "(¦)"),
-    padding_case("[¦", "]", "[¦]"),
-    padding_case("{¦", "}", "{¦}"),
+    padding_case("(¦", " )", "(¦? )"),
+    padding_case("[¦", " ]", "[¦? ]"),
+    padding_case("{¦", " }", "{¦? }"),
     padding_case("if true then 1¦", " else ?", "if true then 1 else ¦?"),
     padding_case("fun x¦", " -> ?", "fun x -> ¦?"),
     padding_case("if ¿ then a¦", " else ?", "if ? then a else ¦?"),

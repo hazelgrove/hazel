@@ -451,11 +451,6 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_quoted_label(t);
   };
 
-/* Typing the first character of the next token can already join it to
-   the previous one, as the dot in `1 . x` joins the number. */
-let joins = (prev, next) =>
-  is_potential_token(Token.append(prev, fst(Token.split_nth(next, 1))));
-
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */

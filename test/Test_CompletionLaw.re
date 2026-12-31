@@ -595,18 +595,20 @@ let projector =
         );
       close([Edit(Paste("^^fold(1 + 2"))]);
       if (!QuickAndSlow.is_quick_run) {
-      close(type_keys("^^fold(1 + 2"));
-      close(type_keys("^^fold(+"));
-      close([Edit(Paste("^^fold(1 +"))]);
-      close(type_keys("^^fold(¿+"));
-      close(call_before(~paste=true, "case ", "^^fold(1", "| _ => 3 end"));
-      /* An existing space stays on its own side of the close. As when
-         typing, a fold declines an argument with trailing whitespace. */
-      close(call_before(~paste=false, "if ", "^^fold(1", " then 2 else 3"));
-      close(
-        ~folded=false,
-        call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
-      );
+        close(type_keys("^^fold(1 + 2"));
+        close(type_keys("^^fold(+"));
+        close([Edit(Paste("^^fold(1 +"))]);
+        close(type_keys("^^fold(¿+"));
+        close(call_before(~paste=true, "case ", "^^fold(1", "| _ => 3 end"));
+        /* An existing space stays on its own side of the close. As when
+           typing, a fold declines an argument with trailing whitespace. */
+        close(
+          call_before(~paste=false, "if ", "^^fold(1", " then 2 else 3"),
+        );
+        close(
+          ~folded=false,
+          call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
+        );
       };
     },
   );
@@ -649,24 +651,29 @@ let probe =
         );
       close([Edit(Paste("^^probe(1 + 2"))]);
       if (!QuickAndSlow.is_quick_run) {
-      close(type_keys("^^probe(1 + 2"));
-      close(call_before(~paste=false, "case x | ", "^^probe(1", "=> 1 end"));
-      close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
-      close(call_before(~paste=true, "if ", "^^probe(1 ", "then 2 else 3"));
-      close([Edit(Paste("^^probe_table(dx"))]);
-      /* Cutting a probed fragment puts its invocation on the clipboard. */
-      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
-      close([
-        Edit(Paste("^^fold")),
-        Edit(Insert("x")),
-        select(5, 4),
-        Edit(Paste("=>")),
-        Edit(Probe(ToggleManual)),
-        select(7, 3),
-        Edit(Cut),
-        Edit(Move(Vertical(Down, ByChar))),
-        PasteClipboard,
-      ]);
+        close(type_keys("^^probe(1 + 2"));
+        close(
+          call_before(~paste=false, "case x | ", "^^probe(1", "=> 1 end"),
+        );
+        close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
+        close(
+          call_before(~paste=true, "if ", "^^probe(1 ", "then 2 else 3"),
+        );
+        close([Edit(Paste("^^probe_table(dx"))]);
+        /* Cutting a probed fragment puts its invocation on the clipboard. */
+        let select = (a, b) =>
+          Edit(Select(PointToPoint((at(a), at(b)))));
+        close([
+          Edit(Paste("^^fold")),
+          Edit(Insert("x")),
+          select(5, 4),
+          Edit(Paste("=>")),
+          Edit(Probe(ToggleManual)),
+          select(7, 3),
+          Edit(Cut),
+          Edit(Move(Vertical(Down, ByChar))),
+          PasteClipboard,
+        ]);
       };
     },
   );
@@ -832,7 +839,7 @@ let opener_at_caret =
       run_and_check(
         "x : # a #) with ) selected leftwards",
         type_keys("x : # a #)") @ [shift(Local(Left, ByToken)), Tab],
-        "x : # a #()",
+        "x : # a #( )",
       );
       /* With `let` missing from `2 x = 1`, Tab inserts only `let `,
          not `in`. */
@@ -848,25 +855,12 @@ let opener_at_caret =
         ],
         "2 let x = 1",
       );
-      /* In an unfinished program, `(` before `)` still collapses to `()`,
-         never `(?)`. */
-      let check_unit = keys =>
-        run(
-          ~attempt=_ => (),
-          ~observe=
-            (before, key, clipboard, after) => {
-              start((), before, key, clipboard, after);
-              if (key == Tab) {
-                Alcotest.(check(string))(
-                  "empty unit without hole",
-                  "() + (?",
-                  Printer.of_zipper(~holes="?", zipper(after)),
-                );
-              };
-            },
-          keys,
-        );
-      check_unit(type_keys(") + (") @ [click(at(0)), Tab]);
+      /* Keep the empty operand even with another unclosed pair. */
+      run_and_check(
+        "empty operand",
+        type_keys(") + (") @ [click(at(0)), Tab],
+        "( ) + (",
+      );
       /* Two stranded closers on one line: Tab pairs `(` with the outer
          closer shown by the offer. */
       run(
@@ -1094,100 +1088,168 @@ module Judge = Test_TypingJudge;
 let planned = z => CanonicalCompletion.for_editor(segment(z));
 
 let offer_count = z =>
-  List.sum((module Int),planned(z).insertions,~f=(ins:CanonicalCompletion.insertion) => List.length(ins.delimiters));
+  List.sum(
+    (module Int),
+    planned(z).insertions,
+    ~f=(ins: CanonicalCompletion.insertion) =>
+    List.length(ins.delimiters)
+  );
 
 /* Accepting one delimiter leaves the running term and the rest of the preview intact. */
 let same_preview = (before, after) => {
-  Alcotest.(check(int))("one fewer offer",offer_count(before)-1,offer_count(after));
-  Alcotest.(check(list(string)))("planned tokens", words(planned(before).completed_seg), words(planned(after).completed_seg));
-  Alcotest.(check(bool))("running term", true, Test_MenhirCorpus.equal_terms(Judge.running(before), Judge.running(after)));
+  Alcotest.(check(int))(
+    "one fewer offer",
+    offer_count(before) - 1,
+    offer_count(after),
+  );
+  Alcotest.(check(list(string)))(
+    "planned tokens",
+    words(planned(before).completed_seg),
+    words(planned(after).completed_seg),
+  );
+  Alcotest.(check(bool))(
+    "running term",
+    true,
+    Test_MenhirCorpus.equal_terms(
+      Judge.running(before),
+      Judge.running(after),
+    ),
+  );
 };
 
 /* These inputs have no spaces inside their tokens. */
 let insert_word = (before, word) => {
   let field = read(before);
-  let width = text => String.length(text) - String.count(text,~f=Char.is_whitespace);
-  let rec insert = (n, tokens) => switch (tokens) {
-  | _ when n == 0 => [word,...tokens]
-  | [t,...ts] => [t,...insert(n-width(t),ts)]
-  | [] => Alcotest.fail("caret outside the token stream")
-  };
-  insert(width(String.prefix(field.text,field.focus)),words(segment(before)));
+  let width = text =>
+    String.length(text) - String.count(text, ~f=Char.is_whitespace);
+  let rec insert = (n, tokens) =>
+    switch (tokens) {
+    | _ when n == 0 => [word, ...tokens]
+    | [t, ...ts] => [t, ...insert(n - width(t), ts)]
+    | [] => Alcotest.fail("caret outside the token stream")
+    };
+  insert(
+    width(String.prefix(field.text, field.focus)),
+    words(segment(before)),
+  );
 };
 
 /* Tab adds exactly the displayed delimiter at the focus. */
-let inserts_offer = (before,after) => {
+let inserts_offer = (before, after) => {
   let chip = Option.value_exn(CompletionQuery.chip_at_caret(before));
   let d = List.hd_exn(chip.delimiters);
-  Alcotest.(check(list(string)))("offer at " ++ Test_Editing.printer(before),insert_word(before,d.text),words(segment(after)));
+  Alcotest.(check(list(string)))(
+    "offer at " ++ Test_Editing.printer(before),
+    insert_word(before, d.text),
+    words(segment(after)),
+  );
 };
 
 /* A letter at the landing site is a new token and preserves all the others. */
 let separate_letter = (after, letter) => {
   let filled = Order.perform(after, Insert(letter));
-  Alcotest.(check(list(string)))("letter at " ++ Test_Editing.printer(after),insert_word(after,letter), words(segment(filled)));
+  Alcotest.(check(list(string)))(
+    "letter at " ++ Test_Editing.printer(after),
+    insert_word(after, letter),
+    words(segment(filled)),
+  );
 };
 
 let first_offer = z => {
   let offered = z => Option.is_some(CompletionQuery.tab_action(z));
-  if (offered(z)) {z} else {
-    switch (List.find(Test_TabDispatch.positions(z),~f=offered)) {
+  if (offered(z)) {
+    z;
+  } else {
+    switch (List.find(Test_TabDispatch.positions(z), ~f=offered)) {
     | Some(z) => z
-    | None => Alcotest.fail("unreachable offer in " ++ Test_Editing.printer(z))
-    }
-  }
+    | None =>
+      Alcotest.fail("unreachable offer in " ++ Test_Editing.printer(z))
+    };
+  };
 };
 
 /* For a known gap or filled pair the next letter belongs at this token boundary. */
-let forward_operand = (after,letter,index) => {
-  let (l,r) = List.split_n(words(segment(after)),index);
-  Alcotest.(check(list(string)))("first forward operand",l @ [letter,...r], insert_word(after,letter));
+let forward_operand = (after, letter, index) => {
+  let (l, r) = List.split_n(words(segment(after)), index);
+  Alcotest.(check(list(string)))(
+    "first forward operand",
+    l @ [letter, ...r],
+    insert_word(after, letter),
+  );
 };
 
 /* Discharge the preview one Tab at a time, trying a letter on a copy after each. */
-let all_offers = ((left,right,expected,letter)) => {
-  let rec accept = (expected,z) => {
+let all_offers = ((left, right, expected, letter)) => {
+  let rec accept = (expected, z) =>
     if (offer_count(z) > 0) {
       let before = first_offer(z);
-      let after = Order.perform(before,ApplyCompletion(Next));
-      inserts_offer(before,after);
-      same_preview(before,after);
-      separate_letter(after,letter);
-      Option.iter(expected,~f=forward_operand(after,letter));
-      accept(None,after);
+      let after = Order.perform(before, ApplyCompletion(Next));
+      inserts_offer(before, after);
+      same_preview(before, after);
+      separate_letter(after, letter);
+      Option.iter(expected, ~f=forward_operand(after, letter));
+      accept(None, after);
     };
-  };
-  let initial = Order.move_to(String.length(left), Order.enter(Typed,Zipper.init(),left++right));
-  Alcotest.(check(bool))("initial offer",true,offer_count(initial)>0);
-  Option.iter(expected,~f=_=>Alcotest.(check(bool))("offer at requested focus",true,Option.is_some(CompletionQuery.tab_action(initial))));
-  accept(expected,initial);
+  let initial =
+    Order.move_to(
+      String.length(left),
+      Order.enter(Typed, Zipper.init(), left ++ right),
+    );
+  Alcotest.(check(bool))("initial offer", true, offer_count(initial) > 0);
+  Option.iter(expected, ~f=_ =>
+    Alcotest.(check(bool))(
+      "offer at requested focus",
+      true,
+      Option.is_some(CompletionQuery.tab_action(initial)),
+    )
+  );
+  Alcotest.(check(bool))(
+    "Accept All preserves the running term",
+    true,
+    Test_MenhirCorpus.equal_terms(
+      Judge.running(initial),
+      Judge.running(Judge.accept_all(initial)),
+    ),
+  );
+  accept(expected, initial);
   true;
 };
 
 let unfinished = {
   open QCheck.Gen;
-  let* name = oneof_list(["t","x","y"]);
-  let* gap = int_range(1,3);
+  let* name = oneof_list(["t", "x", "y"]);
+  let* gap = int_range(1, 3);
   let* word = operand;
-  let* (left,right,expected) = oneof_list([
-    ("let " ++ name ++ String.make(gap,' '),"in",Some(3)),
-    ("if(","then",Some(2)),
-    ("type","{type",None),
-    ("type " ++ name,"{type==a=}in",None),
-    ("type " ++ name,"{type " ++ name ++ "==a=1}in",None),
-    ("module:a","{let " ++ name ++ " == b = 1}",None),
-    ("",name ++ ")",Some(3)),
-    ("if " ++ word ++ " ","",None),
-    ("let x = case(" ++ name ++ ")","in x",Some(8)),
-    ("",") )",None),
-    ("","?) x\na) ?",None),
-    ("let x = (","",Some(4)),
-    ("type","{let",None),
-  ]);
-  let+ letter = oneof_list(["q","z"]);
-  (left,right,expected,letter);
+  let* (left, right, expected) =
+    oneof_list([
+      ("let " ++ name ++ String.make(gap, ' '), "in", Some(3)),
+      ("if(", "then", Some(2)),
+      ("type", "{type", None),
+      ("type " ++ name, "{type==a=}in", None),
+      ("type " ++ name, "{type " ++ name ++ "==a=1}in", None),
+      ("module:a", "{let " ++ name ++ " == b = 1}", None),
+      ("", name ++ ")", Some(3)),
+      ("if " ++ word ++ " ", "", None),
+      ("let x = case(" ++ name ++ ")", "in x", Some(8)),
+      ("", ") )", None),
+      ("", "?) x\na) ?", None),
+      ("let x = (", "", Some(4)),
+      ("type", "{let", None),
+    ]);
+  let+ letter = oneof_list(["q", "z"]);
+  (left, right, expected, letter);
 };
-let sequence_law = QuickAndSlow.law(~quick=3,~count=48,"Each Tab preserves the preview and leaves room for a letter", QCheck.make(~print=((l,r,_,c))=>l++"¦"++r++" Tab "++c,unfinished),all_offers);
+let sequence_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=48,
+    "Each Tab preserves the preview and leaves room for a letter",
+    QCheck.make(
+      ~print=((l, r, _, c)) => l ++ "¦" ++ r ++ " Tab " ++ c,
+      unfinished,
+    ),
+    all_offers,
+  );
 let tests = (
   "Completion Law",
   [
@@ -1200,7 +1262,8 @@ let tests = (
     opener_at_caret,
     opener_with_holes,
     caret_examples,
-    ...sequence_law @ letter_law
+    ...sequence_law
+       @ letter_law
        @ caret_law
        @ law(
            ~cases,

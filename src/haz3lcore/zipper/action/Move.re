@@ -316,7 +316,7 @@ let after_completion = (~was, z: t) => {
     switch (Relatives.pop(Left, z.relatives)) {
     | Some((Secondary(_) | Grout(_), _)) =>
       let* prev = move(Left, z);
-      delimiter(prev)
+      delimiter(prev);
     | Some((Tile(t), before)) => Some((t, before, z))
     | _ => None
     };
