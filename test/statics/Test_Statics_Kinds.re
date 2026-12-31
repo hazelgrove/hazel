@@ -1402,7 +1402,9 @@ let has_hole =
 
 /* Reusing the recorded kinds must give exactly the same recovery. */
 let check_recorded = (m, info: Info.typ) => {
-  let ty = TypeDecl.close(info.ctx, info.user_term);
+  /* The kind belongs to the closed type in the map. In particular,
+     a definition that only returns to itself has become ? there. */
+  let ty = info.ty;
   let own = Kinding.kind_of_typ(info.ctx, ty);
   if (!TypKind.equal(own, info.typ_kind)) {
     says(
@@ -3156,6 +3158,27 @@ let tests = (
             "Expecting type Int but got inconsistent type (A..x, x=Int, c=Bool)",
           ],
         );
+      },
+    ),
+    Alcotest.test_case(
+      "A rejected type function leaves no arrow kind on the enclosing rec",
+      `Quick,
+      () => {
+        let m =
+          statics(
+            parse_exp(
+              "let x : (rec R -> (rec S -> abs a -> S), Int) = ? in 0",
+            ),
+          );
+        Alcotest.(check(list(string)))(
+          "only the inner definition is rejected",
+          [
+            "Parenthesized type: TypOnlyItself",
+            "Recursive type: TypOnlyItself",
+          ],
+          Test_Statics_AlphaRenaming.errors_in(m),
+        );
+        List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
       },
     ),
     fully_consistent_typecheck(
