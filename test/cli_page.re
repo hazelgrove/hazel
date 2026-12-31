@@ -15,13 +15,13 @@ let program = () => {
    on this finished program is itself a failure. */
 let page_format = text => {
   let typed = Option.value_exn(MarkerParse.of_text(~root=Exp, text));
-  Test_FormatReading.command(Pretty, typed)
-  |> Option.value_exn
-  |> MarkerParse.to_text;
+  let formatted =
+    Test_FormatReading.command(Pretty, typed) |> Option.value_exn;
+  PersistentZipper.persist(formatted).backup_text;
 };
 
 let () = {
   let text = program();
   Out_channel.write_all("program", ~data=text);
-  Out_channel.write_all("page", ~data=page_format(text) ++ "\n");
+  Out_channel.write_all("page", ~data=page_format(text));
 };
