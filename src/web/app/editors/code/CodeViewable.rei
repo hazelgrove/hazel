@@ -63,8 +63,7 @@ let view_any:
   Util.WebUtil.Node.t;
 
 let code_view_settings: Haz3lcore.ExpToSegment.Settings.t;
-/* Inspector types link to the binding in the active editor. [~before_jump]
-   activates the enclosing editor when the link is inside a projector cell. */
+/* Inspector types link to the binding in the active editor. */
 let view_linked_typ:
   (
     ~globals: Globals.t,
@@ -73,7 +72,6 @@ let view_linked_typ:
     ~ctx: Language.Ctx.t,
     ~together: list(Language.Typ.t)=?,
     ~of_constructor: bool=?,
-    ~before_jump: Ui_effect.t(unit)=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;
