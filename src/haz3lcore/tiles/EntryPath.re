@@ -122,7 +122,10 @@ let at_caret = (~jumped=?, t, z: Zipper.t) => {
             Id.equal(Piece.id(p), id)
           ) =>
       Some(id)
-    | _ => Option.bind(Indicated.at_caret(z), ~f=i => content(i.piece))
+    | (None, Outer)
+    | (_, Inner(_))
+    | (Some(_), Outer) =>
+      Option.bind(Indicated.at_caret(z), ~f=i => content(i.piece))
     };
   switch (Option.bind(indicated, ~f=path)) {
   | Some(entries) => entries
