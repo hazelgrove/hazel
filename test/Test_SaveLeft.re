@@ -1796,6 +1796,35 @@ let old_theorem =
         );
       },
     );
+    /* A valid answer for a different kind must not reset existing work. */
+    let warnings = ref([]);
+    ExercisesMode.Store.import(
+      ~report=message => warnings := [message, ...warnings^],
+      ExercisesMode.Store.write_export({
+        cur_exercise: id,
+        exercise_data: [
+          (
+            id,
+            ExercisesMode.Model.exercise_of_spec(
+              ~settings=Language.CoreSettings.on,
+              ~instructor_mode=false,
+              spec_of(`Code),
+            )
+            |> ExercisesMode.Model.persist_exercise,
+          ),
+        ],
+      }),
+      ~exercise_specs=ExerciseSettings.exercises,
+      ~settings=Language.CoreSettings.on,
+      ~instructor_mode=true,
+    );
+    check(
+      list(string),
+      "wrong kind",
+      ["Could not import exercise " ++ Haz3lcore.Id.to_string(id) ++ "."],
+      warnings^,
+    );
+    check(string, "preserve the theorem", before, stored_exercise(`Theorem));
     let title = () =>
       switch (
         ExercisesMode.Store.load_exercise(

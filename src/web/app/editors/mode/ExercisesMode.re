@@ -58,35 +58,53 @@ module Model = {
     | Theorem(s) => s.id
     };
 
-  let unpersist_exercise =
+  let exercise_of_spec =
+      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
+    switch (spec) {
+    | Code(s) =>
+      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
+    | Derivation(s) =>
+      Derivation(
+        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
+      )
+    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
+    };
+
+  let restore_exercise =
       (
         ~settings,
         ~instructor_mode,
         spec: exercise_spec,
         persistent: persistent_exercise,
       )
-      : exercise =>
+      : option(exercise) =>
     switch (spec, persistent) {
-    | (Code(s), PCode(p)) => Code(CodeExerciseMode.Model.unpersist(s, p))
-    | (Code(s), _) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
+    | (Code(s), PCode(p)) =>
+      Some(Code(CodeExerciseMode.Model.unpersist(s, p)))
     | (Derivation(s), PDerivation(p)) =>
-      Derivation(
-        DerivationExerciseMode.Model.unpersist_exercise(
-          ~settings,
-          ~instructor_mode,
-          p,
-          s,
+      Some(
+        Derivation(
+          DerivationExerciseMode.Model.unpersist_exercise(
+            ~settings,
+            ~instructor_mode,
+            p,
+            s,
+          ),
         ),
       )
-    | (Derivation(s), _) =>
-      Derivation(
-        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
-      )
     | (Theorem(s), PTheorem(p)) =>
-      Theorem(TheoremExerciseMode.Model.unpersist(s, p))
-    | (Theorem(s), _) => Theorem(TheoremExerciseMode.Model.of_spec(s))
+      Some(Theorem(TheoremExerciseMode.Model.unpersist(s, p)))
+    | (Code(_), PTheorem(_) | PDerivation(_))
+    | (Derivation(_), PCode(_) | PTheorem(_))
+    | (Theorem(_), PCode(_) | PDerivation(_)) => None
     };
+
+  /* Only a local load needs a starter when the kind has changed. */
+  let unpersist_exercise = (~settings, ~instructor_mode, spec, persistent) =>
+    restore_exercise(~settings, ~instructor_mode, spec, persistent)
+    |> Option.value_or_thunk(~default=() =>
+         exercise_of_spec(~settings, ~instructor_mode, spec)
+       );
 
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
     let exercises =
@@ -105,18 +123,6 @@ module Model = {
       exercises,
     };
   };
-
-  let exercise_of_spec =
-      (~settings, ~instructor_mode, spec: exercise_spec): exercise =>
-    switch (spec) {
-    | Code(s) =>
-      Code(CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode, s))
-    | Derivation(s) =>
-      Derivation(
-        DerivationExerciseMode.Model.of_spec(~settings, ~instructor_mode, s),
-      )
-    | Theorem(s) => Theorem(TheoremExerciseMode.Model.of_spec(s))
-    };
 
   let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
 
@@ -330,15 +336,17 @@ module Store = {
             List.find(exercise_specs, ~f=spec =>
               Id.equal(Exercise.id_of(spec), key)
             );
-          switch (spec, decode_exercise(value)) {
-          | (None, None | Some(_))
-          | (Some(_), None) =>
+          let restored =
+            Option.bind(spec, ~f=spec =>
+              Option.bind(
+                decode_exercise(value),
+                ~f=Model.restore_exercise(~settings, ~instructor_mode, spec),
+              )
+            );
+          switch (restored) {
+          | None =>
             report("Could not import exercise " ++ Id.to_string(key) ++ ".")
-          | (Some(spec), Some(value)) =>
-            save_exercise(
-              value
-              |> Model.unpersist_exercise(~settings, ~instructor_mode, spec),
-            )
+          | Some(exercise) => save_exercise(exercise)
           };
         },
       );
