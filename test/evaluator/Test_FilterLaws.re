@@ -670,6 +670,7 @@ let rejects_incomplete_list = ((before, after)) => {
   | ListLit((xs, _)) when List.length(xs) == before + after + 1 =>
     switch (List.nth_exn(xs, before).term) {
     | EmptyHole => !matches(value(), list) && !matches(value(), closed(src))
+    /* Only an empty hole at the chosen index exercises the stated law. */
     | _ => fail("no hole at the chosen position", list)
     }
   | _ => fail("expected a list with a hole", list)
