@@ -350,7 +350,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
 
-let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
+let collect = (f): t => {
   let init = {
     bits: [],
     envs: [],
@@ -358,13 +358,25 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     seen: Id.Map.empty,
     seen_typs: lazy(ObjectTable.create()),
   };
-  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
-    exp(ctx(typ(init, ana), c), e);
+  let { bits, envs, walked: _, seen: _, seen_typs: _ } = f(init);
   {
     bits,
     envs,
   };
 };
+
+let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t =>
+  collect(init => exp(ctx(typ(init, ana), c), e));
+
+let same = (walk, a, b) =>
+  phys_equal(a, b)
+  || Poly.equal(a, b)
+  && Poly.equal(collect(walk(_, a)), collect(walk(_, b)));
+
+let same_entry = same(ctx_entry);
+let same_type = same(typ);
+let same_pat = same(pat);
+let same_exp = same(exp);
 
 let has_signed_zero = ({ bits, envs: _ }: t): bool =>
   List.exists(bits, ~f=b =>

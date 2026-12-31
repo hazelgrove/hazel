@@ -25,3 +25,9 @@ let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
    a literal is collected, so even zero-free keys may have different
    `bits` lists. */
 let has_signed_zero: t => bool;
+
+/* Exact annotated keys, including the sign of zero in subterms and paths. */
+let same_type: (Typ.t, Typ.t) => bool;
+let same_entry: (Ctx.entry, Ctx.entry) => bool;
+let same_pat: (Pat.t, Pat.t) => bool;
+let same_exp: (Exp.t, Exp.t) => bool;

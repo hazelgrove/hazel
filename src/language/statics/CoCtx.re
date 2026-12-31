@@ -40,6 +40,20 @@ type t = VarMap.t_(list(entry));
 
 let empty: t = VarMap.empty;
 
+/* The finish sees every use in order, including synthetic uses for exports. */
+let equal = (a: t, b: t) => {
+  let use = (a, b) =>
+    Id.equal(a.id, b.id)
+    && FloatLitBits.same_type(a.expected_ty, b.expected_ty);
+  phys_equal(a, b)
+  || List.equal(
+       ((x, xs), (y, ys)) =>
+         String.equal(x, y) && List.equal(use, xs, ys),
+       a,
+       b,
+     );
+};
+
 let mk = (ctx_before: Ctx.t, ctx_after, co_ctx: t): t =>
   switch (co_ctx) {
   | [] => []

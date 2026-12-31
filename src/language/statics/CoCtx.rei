@@ -6,6 +6,7 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.VarMap.t_(list(entry));
 let empty: t;
+let equal: (t, t) => bool;
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;
 let program_names: (t, t) => t;

@@ -58,3 +58,15 @@ let mk:
 let whole:
   (~ana: Typ.t=?, ~probe_ids: Util.Id.Map.t(unit)=?, Ctx.t, Exp.t) =>
   (Map.t, Exp.t);
+
+/* The immediately preceding completed walk is the sole candidate for reuse. */
+type cache;
+let incremental:
+  (
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~previous: option(cache),
+    Ctx.t,
+    Exp.t
+  ) =>
+  (Map.t, Exp.t, cache);

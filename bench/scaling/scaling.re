@@ -1057,8 +1057,77 @@ let export_work = (~signed, n) => {
   work;
 };
 
+/* Check after a real key. Each engine gets the same starting process,
+   same zipper and edits, and its own type memos. Parsing, movement and
+   assertions are outside the counters. */
+let check_text = (shape, n, i) => {
+  let name = Printf.sprintf("x%d", i);
+  switch (shape) {
+  | "let" => (
+      EditorWork.let_chain(n),
+      i == 0 ? "x0 = 0" : Printf.sprintf("%s = x%d + 1", name, i - 1),
+    )
+  | "module" =>
+    let members =
+      List.init(n, k => Printf.sprintf("let x%d = 1", k))
+      |> String.concat(";\n");
+    (
+      Printf.sprintf("module M = {\n%s\n} in M.x%d", members, n - 1),
+      name ++ " = 1",
+    );
+  | "function" => (Families.function_chain(n), Families.lit(i))
+  | _ => invalid_arg(shape)
+  };
+};
+
+let check_key = (engine, shape, n, side) => {
+  let (text, sub) = check_text(shape, n, side == "first" ? 0 : n - 1);
+  let z = EditorWork.zipper_of(text);
+  let z =
+    with_caret_at(
+      point_after(~sub, text),
+      CachedSyntax.init(z).measured,
+      z,
+    );
+  let ctx = Builtins.ctx_init(Some(Int));
+  let check = (previous, z) => {
+    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    skip_uncounted();
+    let ((m, _, cache), work) =
+      count(() =>
+        switch (engine) {
+        | "reuse" =>
+          let (m, elab, cache) = Statics.incremental(~previous, ctx, term);
+          (m, elab, Some(cache));
+        | "whole" =>
+          let (m, elab) = Statics.whole(ctx, term);
+          (m, elab, None);
+        | _ => invalid_arg(engine)
+        }
+      );
+    if (!Id.Map.is_empty(m) && Statics.Map.error_ids(m) == []) {
+      Printf.printf("%.0f\n%!", work);
+    } else {
+      failwith("expected a well typed program");
+    };
+    cache;
+  };
+  let cache = check(None, z);
+  let after = EditorWork.perform(z, [Insert("2")]);
+  let edited =
+    Printer.of_segment(
+      ~holes="?",
+      ~refractors=[],
+      MakeTerm.semantic_source(after),
+    );
+  ignore(point_after(~sub=sub ++ "2", edited));
+  ignore(check(cache, after));
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--key", engine, shape, n, side] =>
+    check_key(engine, shape, int_of_string(n), side)
   | [("--typing" | "--actions") as mode, shape, n] =>
     let (target, program) =
       EditorWork.drawing_program(
