@@ -788,6 +788,22 @@ let added_bindings = (ctx_after: t, ctx_before: t): t =>
     List.take(ctx_after.entries, ctx_after.size - ctx_before.size),
   );
 
+let same_entries = (a: t, b: t): bool => {
+  let rec same = (es: list(entry), es': list(entry)) =>
+    phys_equal(es, es')
+    || (
+      switch (es, es') {
+      /* A livelit contains functions. Reuse only the very same one. */
+      | ([LivelitEntry(l), ...es], [LivelitEntry(r), ...es']) =>
+        phys_equal(l, r) && same(es, es')
+      | ([e, ...es], [e', ...es']) => Poly.equal(e, e') && same(es, es')
+      | ([], _)
+      | (_, []) => false
+      }
+    );
+  a.size == b.size && same(a.entries, b.entries);
+};
+
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it; one no
    term can write is none a program can use. */

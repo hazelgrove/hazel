@@ -557,14 +557,14 @@ let random_ctxs =
 
 /* --- Ctx.added_bindings: what was put in front of a ctx --- */
 
-let var = (name): Ctx.entry =>
-  VarEntry({
-    name: TyVar.of_written(name),
-    id: Id.mk(),
-    typ: Typ.fresh_atom(Int),
-    custom_statics: None,
-    known: Known.nothing,
-  });
+let var_entry = (name): Ctx.var_entry => {
+  name: TyVar.of_written(name),
+  id: Id.mk(),
+  typ: Typ.fresh_atom(Int),
+  custom_statics: None,
+  known: Known.nothing,
+};
+let var = name => Ctx.VarEntry(var_entry(name));
 
 let check_added = (what, expected, ~after, ~before) =>
   check(
@@ -644,9 +644,52 @@ let sample = ctxs => {
   List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
+let livelit_pair = () => {
+  let livelit = List.hd_exn(Livelit.livelits);
+  let copy = {
+    ...livelit,
+    expand: e => livelit.expand(e),
+  };
+  (livelit, copy);
+};
+
+/* Adding a livelit below any common bindings changes the context. */
+let extra_livelit_differs = entries => {
+  let (livelit, copy) = livelit_pair();
+  let base = Ctx.extend(Ctx.empty, LivelitEntry(livelit));
+  let more = Ctx.extend(base, LivelitEntry(copy));
+  !Ctx.same_entries(extend_all(base, entries), extend_all(more, entries));
+};
+
+/* Changing a livelit still matters after extending both contexts alike. */
+let different_livelits = entries => {
+  let (livelit, copy) = livelit_pair();
+  let extend = l =>
+    extend_all(Ctx.extend(Ctx.empty, LivelitEntry(l)), entries);
+  !Ctx.same_entries(extend(livelit), extend(copy));
+};
+
+let common_bindings =
+  QCheck.make(
+    ~print=es => String.concat(~sep=", ", List.map(es, ~f=entry_name)),
+    QCheck.Gen.(list_size(0 -- 8, gen_entry)),
+  );
+
+let binding_law = QuickAndSlow.law(~quick=10, ~count=100);
+
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ binding_law(
+      "an extra livelit below common bindings changes the context",
+      common_bindings,
+      extra_livelit_differs,
+    )
+  @ binding_law(
+      "different livelits below common bindings change the context",
+      common_bindings,
+      different_livelits,
+    )
   @ union_keeps_uses
   @ program_names_law
   @ [
@@ -658,6 +701,66 @@ let tests = (
         let merged = CoCtx.union([single, CoCtx.hole]);
         check(bool, "same uses", true, phys_equal(single.uses, merged.uses));
         check(bool, "contains a hole", true, merged.has_hole);
+      },
+    ),
+    test_case(
+      "same_entries: equal extensions of a ctx, and no others",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let x = var_entry("x");
+        let y = var("$y");
+        let same = (es, es') =>
+          Ctx.same_entries(extend_all(ctx, es), extend_all(ctx, es'));
+        let copy = {
+          ...x,
+          typ: Typ.with_term(x.typ, Typ.written_term(x.typ)),
+        };
+        check(bool, "nothing bound", true, same([], []));
+        let (l, other) = livelit_pair();
+        let with_livelit = l => [Ctx.LivelitEntry(l)];
+        check(
+          bool,
+          "below a matching livelit",
+          false,
+          same([VarEntry(x), LivelitEntry(l)], [y, LivelitEntry(l)]),
+        );
+        check(
+          bool,
+          "same livelit",
+          true,
+          same(with_livelit(l), with_livelit(l)),
+        );
+        check(
+          bool,
+          "separate livelits",
+          false,
+          same(with_livelit(l), with_livelit(other)),
+        );
+        check(
+          bool,
+          "a copy of an entry",
+          true,
+          same([VarEntry(x), y], [VarEntry(copy), y]),
+        );
+        check(
+          bool,
+          "another order",
+          false,
+          same([VarEntry(x), y], [y, VarEntry(x)]),
+        );
+        check(
+          bool,
+          "one more",
+          false,
+          same([VarEntry(x)], [VarEntry(x), y]),
+        );
+        check(
+          bool,
+          "another binding of the name",
+          false,
+          same([VarEntry(x)], [var("x")]),
+        );
       },
     ),
     test_case(
