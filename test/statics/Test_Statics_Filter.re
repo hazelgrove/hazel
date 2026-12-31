@@ -246,6 +246,7 @@ let tests = (
             | _ => false
             },
           )
+        /* Only integer addition is the operator written by this fixture. */
         | _ => Alcotest.fail("expected the pattern $e + 1")
         }
       | _ => Alcotest.fail("expected one resolved filter")
