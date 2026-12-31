@@ -470,6 +470,18 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* A dirty binding may be read only through selections. Each must have
+   run in place and still select the very same value. The binding has
+   already run, including whatever its members read. Normal selection
+   sees the last export and can fail on an unfinished member. A closure
+   includes its environment. Passing the binding itself (e.g. to a
+   functor), capturing it in a probe or deferring the read into a function
+   body needs the whole binding.
+
+   Under these conditions lookup and selection give the same input to
+   the rest of the computation and have no observations of their own,
+   so the result and samples can be replayed. The receiver may differ.
+   Its entry must not be copied for the next edit. */
 let reuse_check =
     (
       ~same: Equality.equality,

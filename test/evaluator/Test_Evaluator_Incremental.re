@@ -3702,6 +3702,33 @@ let test_same_value = () => {
   expect("closures within closures", true, nested(60), nested(60));
 };
 
+let test_member_call = () => {
+  let exp = parse_exp(
+    "let f = fun n -> n in module M = { let x = 2; let y = 3 } in f(M.x)",
+  );
+  let run = (~prev=IncrEval.empty, e) => {
+    let (elab, eval_info) = StandaloneProgram.prepare(e);
+    let call = switch (elab.term) {
+    | Let(_, _, {term: Let(_, _, call), _}) => Exp.rep_id(call)
+    | _ => fail("expected f and M")
+    };
+    let ((result, state), work) =
+      Evaluator.evaluate_counting_work(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    (result, state.incr_eval, work, call);
+  };
+  let (_, prev, _, _) = run(exp);
+  let edit = from => run(~prev, replace_int_lit(~from, ~to_=7, exp));
+  let (same, reused, less, call) = edit(3);
+  let (changed, dirty, more, _) = edit(2);
+  Printf.printf("work on y %d, on x %d
+%!", less, more);
+  check(dhexp_typ, "after editing y", parse_exp("2"), same);
+  check(dhexp_typ, "after editing x", parse_exp("7"), changed);
+  check(bool, "x changes the call", false, directly_reused(call, dirty));
+  check(bool, "y leaves f(M.x) reusable", true, directly_reused(call, reused));
+  check(bool, "editing y takes fewer steps", true, less < more);
+};
+
 /* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
@@ -4440,62 +4467,68 @@ let test_list_annotation_edit = () => {
 
 /* --- What an edit leaves waiting --- */
 
-/* Definitions one after another, a number or a module, whose parts read earlier
-   ones. The first is the number that is edited. */
+/* Each part reads earlier definitions. Mark the parts that depend on the
+   edited literal as we draw them, independently of the evaluator. */
 module Waiting = {
+  type changes =
+    | Number(bool)
+    | Fields(bool, bool);
   type def = {
-    is_module: bool,
     source: string,
-    /* What it reads, by place. */
-    reads: list(int),
+    changes,
   };
   let name = Printf.sprintf("d%d");
 
-  let program: QCheck.Gen.t(list(def)) = {
+  let part = (defs: list(def)) => {
     open QCheck.Gen;
-    /* A number, or an earlier definition's. No literal is the edited one. */
-    let part = (defs: list(def)) => {
-      let* i = int_bound(List.length(defs) + 1);
-      switch (List.nth(defs, i)) {
-      | None => return((string_of_int(100 + i), []))
-      | Some({ is_module, _ }) =>
-        let+ member = oneof_list(["a", "b"]);
-        (is_module ? name(i) ++ "." ++ member : name(i), [i]);
-      };
+    let* i = int_bound(List.length(defs) + 1);
+    switch (List.nth(defs, i)) {
+    | None => return((string_of_int(100 + i), false))
+    | Some({changes: Number(read), _}) => return((name(i), read))
+    | Some({changes: Fields(a, b), _}) =>
+      oneof_list([(name(i) ++ ".a", a), (name(i) ++ ".b", b)])
     };
-    let def = defs => {
-      let* (a, read) = part(defs);
-      let* (b, read') = part(defs);
-      let+ (is_module, source) =
-        oneof_list([
-          (false, a ++ " + " ++ b),
-          (true, Printf.sprintf("{ let a = %s; let b = a }", a)),
-          (
-            true,
-            Printf.sprintf(
-              "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
-              a,
-              b,
-            ),
-          ),
-        ]);
-      let mentions = read =>
-        List.for_all(read, ~f=i =>
-          String.is_substring(source, ~substring=name(i))
-        );
+  };
+
+  let def = defs => {
+    open QCheck.Gen;
+    let* (a, x) = part(defs);
+    let* (b, y) = part(defs);
+    oneof_list([
+      {source: a ++ " + " ++ b, changes: Number(x || y)},
+      {source: Printf.sprintf("{ let a = %s; let b = a }", a), changes: Fields(x, x)},
+      {source: Printf.sprintf("{ let a = %s; let b = %s }", a, b), changes: Fields(x, y)},
       {
-        is_module,
-        source,
-        reads: List.concat(List.filter([read, read'], ~f=mentions)),
-      };
-    };
-    let edited = {
-      is_module: false,
-      source: "2",
-      reads: [],
-    };
+        source: Printf.sprintf(
+          "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
+          a, b,
+        ),
+        changes: Fields(x, x || y),
+      },
+    ]);
+  };
+
+  /* Edit just one member. Both are read, including one read that can be reused. */
+  let members = {
+    open QCheck.Gen;
+    let* first = bool;
+    let (a,b) = first ? ("2","3") : ("3","2");
+    let+ source = oneof_list([
+      Printf.sprintf("{ let a = %s; let b = %s }", a,b),
+      Printf.sprintf("{ let a = 5; let b = %s; let a = %s }", b,a),
+      Printf.sprintf("(a=%s, b=%s)", a,b),
+    ]);
+    [
+      {source, changes: Fields(first, !first)},
+      {source: "d0.a", changes: Number(first)},
+      {source: "d0.b", changes: Number(!first)},
+    ];
+  };
+
+  let program = initial => {
+    open QCheck.Gen;
     let* n = int_range(1, 6);
-    List.fold(List.init(n, ~f=Fn.id), ~init=return([edited]), ~f=(defs, _) =>
+    List.fold(List.init(n, ~f=Fn.id), ~init=initial, ~f=(defs, _) =>
       defs >>= (defs => def(defs) >|= (d => defs @ [d]))
     );
   };
@@ -4506,49 +4539,47 @@ module Waiting = {
         Printf.sprintf("let %s = %s in ", name(i), source)
       ),
     )
-    ++ name(0);
+    ++ "(" ++ String.concat(~sep=", ", List.init(List.length(defs), ~f=name)) ++ ")";
 
-  /* The places of the definitions that have to run again. */
-  let run_again = (defs: list(def)): list(int) =>
-    List.foldi(defs, ~init=[], ~f=(i, again, { reads, _ }) =>
-      i == 0 || List.exists(reads, ~f=List.mem(again, ~equal=Int.equal))
-        ? [i, ...again] : again
-    )
-    |> List.rev;
+  let edit = before => replace_int_lit(~from=2, ~to_=7, before);
 
-  let law =
+  /* Exactly the definitions that read the edit, directly or indirectly, run again. */
+  let only_readers_run = (defs, after, incr) => {
+    let frozen = IncrEval.frozen_ids(incr);
+    List.iteri(defs, ~f=(i, {changes, _}) => {
+      let rhs = Exp.rep_id(nth_top_level_rhs(i, after));
+      let depends = switch (changes) {
+      | Number(x) => x
+      | Fields(x,y) => x || y
+      };
+      if (Bool.equal(depends, List.mem(frozen, rhs, ~equal=Id.equal))) {
+        QCheck.Test.fail_reportf("only readers run: %s should %s", name(i), depends ? "run" : "be reused");
+      };
+    });
+    true;
+  };
+
+  let law = {
+    let numbers = QCheck.Gen.return([{source:"2", changes:Number(true)}]);
     QuickAndSlow.law(
       ~quick=7,
       ~count=500,
-      "what runs again after an edit is what reads it, a module like a number",
-      QCheck.make(~print=source_of, program),
+      "only readers of the edited number or member run again",
+      QCheck.make(~print=source_of, program(QCheck.Gen.oneof([members, numbers]))),
       defs => {
         let before = parse_exp(source_of(defs));
         let (_, _, prev) = eval_incr(before);
-        let after = replace_int_lit(~from=2, ~to_=7, before);
-        let (_, _, incr) = eval_incr(~prev, after);
-        let not_run_again = IncrEval.frozen_ids(incr);
-        let found =
-          List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
-            !
-              List.mem(
-                not_run_again,
-                Exp.rep_id(nth_top_level_rhs(i, after)),
-                ~equal=Id.equal,
-              )
-          );
-        List.equal(Int.equal, found, run_again(defs))
-        || QCheck.Test.fail_reportf(
-             "run again: %s",
-             String.concat(~sep=" ", List.map(found, ~f=name)),
-           );
+        let after = edit(before);
+        only_readers_run(defs, after, rerun(~prev, after));
       },
     );
+  };
 };
 
 let tests = (
   "Evaluator.Incremental",
-  module_annotation_edits
+  [test_case("call on one member", `Quick, test_member_call)]
+  @ module_annotation_edits
   @ [
     test_case(
       "only the same environment shares its clean bindings",

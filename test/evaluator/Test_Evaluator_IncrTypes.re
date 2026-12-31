@@ -535,9 +535,44 @@ let test_labeled_test = () => {
   );
 };
 
+/* After one member edit, reuse gives the fresh result and all the same samples. */
+let same_after_member_edit = (defs, probing) => {
+  open Test_Evaluator_Incremental.Waiting;
+  let exp = AtOnce.exp(source_of(defs));
+  let probes = ProgramEdits.probes_of(exp, probing);
+  /* Even a draw with no other targets samples the changed definition. */
+  let id = Exp.rep_id(Test_Evaluator_Incremental.nth_top_level_rhs(0, exp));
+  let probes = {...probes, own: [id, ...probes.own]};
+  let sampled = (_, _, _, state) =>
+    Alcotest.check(Alcotest.bool, "edited definition sampled", true,
+      Id.Map.mem(EvaluatorState.get_probes(state), id));
+  check_runs(
+    ~on_compared=sampled,
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edit(exp))],
+  );
+  true;
+};
+
+let member_edits = {
+  open Test_Evaluator_Incremental.Waiting;
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=300,
+    "a member edit gives the same result and samples with reuse as from scratch",
+    QCheck.pair(
+      QCheck.make(~print=source_of, program(members)),
+      QCheck.make(~print=ProgramEdits.show_probing, ProgramEdits.gen_probing),
+    ),
+    ((defs, probing)) => same_after_member_edit(defs, probing),
+  );
+};
+
 let tests = (
   "Evaluator.IncrTypes",
-  edit_programs(~module_types=false, ~shadows=false, "programs that run")
+  member_edits
+  @ edit_programs(~module_types=false, ~shadows=false, "programs that run")
   @ edit_programs(
       ~module_types=false,
       ~shadows=true,
