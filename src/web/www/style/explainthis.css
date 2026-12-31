@@ -107,6 +107,8 @@
 
 #explain-this .section .explanation-contents .code {
   font-family: var(--code-font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 #explain-this .section .section-title {
