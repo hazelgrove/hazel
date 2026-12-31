@@ -700,6 +700,42 @@ let replay_regressions = (
       ":(| :+,l",
       [4, 5, 7, 6, 0, 2, 1, 3],
     ),
+    /* #3404, in the alphabet before braces were added. */
+    typed_case("equals after a stray in", "in="),
+    in_order_case(
+      "star between the two parens of a type",
+      ":(*)",
+      [0, 1, 3, 2],
+    ),
+    in_order_case(
+      "space within a type after a bar",
+      ":(|ll l",
+      [0, 1, 2, 3, 4, 6, 5],
+    ),
+    in_order_case(
+      "infixes before the name of a type",
+      ":(l+ll|l",
+      [0, 1, 7, 2, 3, 4, 5, 6],
+    ),
+    typed_case("star after a stray bracket and a hole", ":]? (*"),
+    typed_case("a list opened after a bar in a type", ":(|ll["),
+    in_order_case(
+      "a type before a stray paren",
+      ":ll(l>)",
+      [6, 0, 1, 2, 3, 4, 5],
+    ),
+    in_order_case(
+      "an opener typed after its closer",
+      ":(lll*)",
+      [0, 6, 1, 2, 3, 4, 5],
+    ),
+    in_order_case(
+      "a bar within a list type",
+      ":[+ll|l",
+      [0, 1, 2, 3, 6, 4, 5],
+    ),
+    typed_case("a hole after a bar in a list type", ":[|ll ?"),
+    typed_case("a type after a stray bracket and a hole", ":]?(ll*"),
     replay_case("glom () over stray grout", [230, 107, 220, 0]),
     replay_case("nested orphan closers", [230, 107, 270, 230]),
     replay_case("parens-vs-ap mold drift", [230, 276, 196, 230, 0]),
