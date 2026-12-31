@@ -293,7 +293,8 @@ let closest = (~accept, name, candidates) => {
       | Some(d) when d <= distance && !accept(candidate) => best
       | Some(d) when d < distance => (d, Some(candidate))
       | Some(d) when d == distance => (d, None)
-      | _ => best
+      | None
+      | Some(_) => best
       }
     );
   Option.filter(best, ~f=candidate => !String.equal(name, candidate));
