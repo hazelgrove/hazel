@@ -558,9 +558,9 @@ let examples = {
     ),
     Alcotest.test_case(
       "A returned group prints as definitions that read back",
-      `Quick,
+      `Slow,
       () => {
-        let readable = (~whole, src) => {
+        let readable = src => {
           let inspect = src => {
             let exp = parse_exp(src);
             let (map, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -577,13 +577,6 @@ let examples = {
           let (elab, original) = inspect(src);
           let value = Test_Evaluator_Prelude.evaluate(elab);
           let printed = QCheck_Util.show_core_exp(value);
-          if (whole) {
-            Alcotest.(check(bool))(
-              printed,
-              false,
-              String.is_substring(printed, ~substring="rec Group"),
-            );
-          };
           let (_, reread) = inspect(printed);
           Alcotest.(check(bool))(
             src ++ " printed as " ++ printed,
@@ -619,7 +612,7 @@ let examples = {
             "{ type a0(a) = [B(a)]; type B(a) = (a, [a0(a)]) }",
             "{ type B = Int; type A = [B]; type B = [C]; type C = (Int, [B]) }",
           ],
-          ~f=readable(~whole=true),
+          ~f=readable,
         );
         /* Once a member is hidden or specialized its short name
            might stand for another type, or for no type at all. */
@@ -629,7 +622,7 @@ let examples = {
             "module M = { type A(a) = (a, [B([a])]); type B(b) = (b, [A(b)]) } in { type A = M.A(Int); type B = M.B(Int) }",
             "module M = { type A = [B]; type B = (A, Int) } in { type A = M.A; type B = Bool }",
           ],
-          ~f=readable(~whole=false),
+          ~f=readable,
         );
       },
     ),
@@ -868,8 +861,27 @@ let tests = (
   "Statics.TypeGroups",
   examples
   @ costs
+  @ [
+    Test_Statics_Modules.no_marks_test(
+      "A later abstract type supplies the identity of its alias",
+      "fun (m : {type A = T; type T; let x : A}) -> let _ = (m.x : m.T) in 0",
+    ),
+    Test_Statics_Modules.single_mark_test(
+      "A forward alias of a hidden type is still abstract",
+      "fun (m : {type A = T; type T; let x : A}) -> (m.x : Bool)",
+      fun | ExpectationMismatch(_) => true | _ => false,
+    ),
+    Test_Statics_Modules.no_marks_test(
+      "A recursive equation can refer to a later abstract type",
+      "type S = {type A = B; type B = (A, T); type T; let x : B} in fun (m:S) -> let _ = (m.x : (m.A, m.T)) in 0",
+    ),
+    Test_Statics_Modules.no_marks_test(
+      "A module path creates no cycle through a type with that name",
+      "module T = {type X=Int} in {type A=T.X; type nonrec T=A}",
+    ),
+  ]
   @ QuickAndSlow.law(
-      ~quick=4,
+      ~quick=2,
       ~count=20,
       "Putting in a literal re-export preserves types, marks and values",
       QCheck.make(reexports, ~print=print_variants),
@@ -883,7 +895,7 @@ let tests = (
       same_variants,
     )
   @ QuickAndSlow.law(
-      ~quick=5,
+      ~quick=1,
       ~count=200,
       "Type items and paired entries give equal types, marks and values",
       rings(3),

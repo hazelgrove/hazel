@@ -5666,7 +5666,14 @@ and uexp_to_info_map_core =
                   item,
                   ModType(
                     TPat.to_written(decl.binder),
-                    embedded_typ(decl.at, decl.typ),
+                    {
+                      let typ = embedded_typ(decl.at, decl.typ);
+                      /* Recursive module selections can still be folded.
+                         Their owner will be out of scope in the returned value. */
+                      TypWalk.has_module_path(typ)
+                        ? Typ.leave_scope(~inner=decl.at,~outer=Ctx.empty,()).typ(typ)
+                        : typ;
+                    },
                   ),
                 );
               (
@@ -9482,7 +9489,7 @@ and type_decl_to_info_map =
         decl.def,
         Lazy.force(decl.needs_entries_of_itself),
       );
-    let m = decl.circle ? append_mark_typ(m,decl.def,[TypEntryDependsOnItself(Typ.temp(Var(decl.written)))]) |> Option.value(~default=m) : m;
+    let m = decl.circle ? append_mark_typ(m,decl.def,[TypEntryDependsOnItself(Typ.temp(Var(decl.previous ? decl.written : decl.name)))]) |> Option.value(~default=m) : m;
 
     (
       {

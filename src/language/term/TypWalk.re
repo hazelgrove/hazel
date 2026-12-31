@@ -355,6 +355,7 @@ let free_vars_by =
       ~in_names=false,
       ~in_arguments=false,
       ~types_only=false,
+      ~dependencies=false,
       (),
     )
     : (t => list('x), Known.t => list('x)) => {
@@ -367,7 +368,12 @@ let free_vars_by =
   let union = (xs, ys) =>
     List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
   let rec of_parts = (ty: t): list('x) =>
-    of_types(types_only ? types_in(ty) : parts(ty))
+    switch(ty.term) {
+    /* The root in M.T denotes a value. The arguments of a family
+       and the declarations of a nested signature can depend on types. */
+    | Path(Select(m,_,_)) when dependencies => of_types(path_types(m))
+    | _ => of_types(types_only ? types_in(ty) : parts(ty))
+    }
   and of_types = (tys: list(t)): list('x) =>
     switch (
       List.map(tys, ~f=free) |> List.filter(~f=xs => !List.is_empty(xs))
@@ -479,6 +485,7 @@ let free_vars_by =
       ~f=((item, declares), after) => {
         let names =
           switch (declares) {
+          | Some(_) when dependencies && !Sig.declares_type(item) => []
           | Some((written, bound)) => [TyVar.of_written(written), bound]
           | None => []
           };
@@ -515,6 +522,7 @@ let (first_uses, _) =
   );
 let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
 let (free_vars_in_all, _) = names_by();
+let (type_dependencies, _) = names_by(~dependencies=true, ());
 let (free_vars_in_types, _) = names_by(~types_only=true, ());
 let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)

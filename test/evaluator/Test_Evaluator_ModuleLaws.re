@@ -1520,7 +1520,7 @@ let declarations_reported = {
    module M. Only a second type M hides the last name. */
 let same_definition =
   test_case(
-    "A shadowed alias of the same type is written out",
+    "A shadowed alias can be named in the preceding scope",
     `Quick,
     () => {
       let with_member = (extra, around) =>
@@ -1540,8 +1540,8 @@ let same_definition =
       );
       check(
         string,
-        "When B and M are both hidden, the type is written out",
-        "{ type B = { type T = Float }; module M:{ type T = [Bool] }; type M = Bool; let r:Float }",
+        "Only the nonrec equation can use the outer M",
+        "{ type nonrec B = M; module M:{ type T = [Bool] }; type M = Bool; let r:Float }",
         Option.value_exn(shown_type(with_member("type M=Bool; "))),
       );
       check(

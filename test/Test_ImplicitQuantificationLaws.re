@@ -1746,7 +1746,7 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
       |> Option.value_map(~default=[], ~f=fst)
     );
   let tys = List.map(tys, ~f=ImplicitQuantification.shown_type(ctx));
-  let show = Typ.show_vars_in(~ctx, tys);
+  let show = Naming.show(~ctx, tys);
   List.map2_exn(tys, left_out, ~f=(ty, left_out) => (ty, left_out))
   |> List.concat_mapi(~f=(nth, (ty, left_out)) => {
        let (ty, shown) = show(ty);
@@ -1784,8 +1784,8 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
            }
          | None =>
            QCheck.Test.fail_reportf(
-             "nothing says how %s shows",
-             TyVar.show(x),
+             "nothing says how %s shows in %s",
+             TyVar.show(x),Typ.pretty_print(ty),
            )
          }
        );
