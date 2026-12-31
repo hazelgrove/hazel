@@ -1244,11 +1244,11 @@ x",
             Forward,
             var("group_by_label"),
             tuple([
-              label_lit("l"),
               list_lit(~ty=Language.Typ.unsettled, []),
+              label_lit("l"),
             ]),
           ),
-          {|group_by_label(`l`,  [])|},
+          {|group_by_label([], l)|},
         )
       }),
       test_case("Livelit name parsing", `Quick, () =>

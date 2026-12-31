@@ -1613,7 +1613,7 @@ let tpat_view =
 };
 
 let label_info_view =
-    (~globals, { user_term, cls, ctx, marks, dot_labels, _ }: Info.label) => {
+    (~globals, { user_term, cls, ctx, marks, dot_labels, _ } as info: Info.label) => {
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
   let listed = (~as_part, sort, name, of_) =>
     parts_view(
@@ -1701,9 +1701,11 @@ let label_info_view =
   /* `_` where a projection names a field. The terms a malformed label holds
      have this mark on their own infos, which own its tiles. */
   | Some(BadLabel(_)) => div_err([text("Invalid label")])
+  | Some(BuiltinError(_)) =>
+    div_err([text(Haz3lcore.ErrorPrint.string_of_marks(InfoLabel(info), marks))])
   /* Not marks statics puts on a label. */
   | Some(
-      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
       BadTrivAp(_) |
       DotOperatorRequiresTuple |

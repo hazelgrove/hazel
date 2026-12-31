@@ -541,8 +541,8 @@ module GroupByLabel = {
                   ]),
                 ],
               ),
-              label_lit(~ann=Some(Marks([UnexpectedLabelSort("a")])), "a"),
-              label_lit(~ann=Some(Marks([UnexpectedLabelSort("b")])), "b"),
+              label_lit("a"),
+              label_lit("b"),
             ]),
           )
         ),
@@ -550,7 +550,7 @@ module GroupByLabel = {
     ),
     test_case("group_by_label with labeled arguments", `Quick, () =>
       annotated_tree_test(
-        {|group_by_label(table=[(kind="x", n=1)], key=`kind`)|},
+        {|group_by_label(table=[(kind="x", n=1)], key=kind)|},
         unknown(Internal),
         FIError.Exp.(
           ap(
@@ -1129,10 +1129,10 @@ module PositionalArguments = {
         test_case(name ++ " reports a named argument's label", `Quick, () =>
           List.iter(
             [
-              ("tup=(a=1, b=2), `a`", "tup"),
-              ("(a=1, b=2), lab=`a`", "lab"),
-              ("tup=_, `a`", "tup"),
-              ("_, lab=`a`", "lab"),
+              ("tup=(a=1, b=2), a", "tup"),
+              ("(a=1, b=2), lab=a", "lab"),
+              ("tup=_, a", "tup"),
+              ("_, lab=a", "lab"),
             ],
             ~f=((args, label)) =>
             reports(name ++ "(" ++ args ++ ")", [unexpected(label)])
@@ -1140,7 +1140,7 @@ module PositionalArguments = {
         ),
         test_case(name ++ " accepts explicit positional arguments", `Quick, () =>
           List.iter(
-            ["(a=1, b=2), `a`", "_=(a=1, b=2), _=`a`", "_, `a`"], ~f=args =>
+            ["(a=1, b=2), a", "_=(a=1, b=2), _=a", "_, a"], ~f=args =>
             reports(name ++ "(" ++ args ++ ")", [])
           )
         ),
@@ -1208,8 +1208,8 @@ module PositionalArguments = {
         () =>
         List.iter(
           [
-            "project_labels(_=(a=1, b=2), _=`a`)",
-            "group_by_label(_=[(a=\"x\", b=1)], _=`a`)",
+            "project_labels(_=(a=1, b=2), _=a)",
+            "group_by_label(_=[(a=\"x\", b=1)], _=a)",
           ],
           ~f=program => {
             let map = statics(parse_exp(program));
@@ -1245,7 +1245,7 @@ module PositionalArguments = {
       ),
       test_case("group_by_label reports a named argument's label", `Quick, () =>
         reports(
-          "group_by_label([(a=\"x\", b=1)], pivot=`a`)",
+          "group_by_label([(a=\"x\", b=1)], pivot=a)",
           [unexpected("pivot")],
         )
       ),
@@ -1254,7 +1254,7 @@ module PositionalArguments = {
         `Quick,
         () =>
         reports(
-          "group_by_label(table=_, pivot=`a`)",
+          "group_by_label(table=_, pivot=a)",
           [unexpected("pivot"), unexpected("table")],
         )
       ),
@@ -1265,7 +1265,7 @@ module PositionalArguments = {
           Alcotest.list(Alcotest.int),
           "marks on each marked node",
           [1, 1],
-          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          marked(statics(parse_exp("group_by_label(table=_, pivot=a)")))
           |> List.map(~f=info => List.length(Language.Info.marks_of(info))),
         )
       ),
@@ -1280,7 +1280,7 @@ module PositionalArguments = {
           ),
           "marks",
           [InvalidLabel("pivot", []), InvalidLabel("table", [])],
-          marked(statics(parse_exp("group_by_label(table=_, pivot=`a`)")))
+          marked(statics(parse_exp("group_by_label(table=_, pivot=a)")))
           |> List.concat_map(~f=Language.Info.marks_of)
           |> List.sort(~compare=(a, b) =>
                String.compare(Language.Mark.show(a), Language.Mark.show(b))
@@ -1300,7 +1300,7 @@ module PositionalArguments = {
           ~f=name =>
           List.iter(["?", "_"], ~f=data =>
             reports(
-              Printf.sprintf("%s(tup=%s, tup=`a`)", name, data),
+              Printf.sprintf("%s(tup=%s, tup=a)", name, data),
               [unexpected("tup"), unexpected("tup")],
             )
           )

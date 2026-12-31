@@ -3282,9 +3282,15 @@ module Projection = {
 
   /* Selecting columns acts on each row, preserving the order of both. */
   let table = ((row, names)) => {
-    let bind = "let r=" ++ written(row) ++ " in ";
-    agree(bind ++ "[r].(" ++ String.concat(~sep=",", names) ++ ")",
-          bind ++ "[" ++ individual("r", names) ++ "]")
+    let other = List.map(row, ~f=((label, v)) =>
+      (label, String.equal(v, "true") ? "false" : "7"));
+    /* Write a missing name once on both sides for the same diagnostics.
+       On successful requests distinguish two rows, including their order. */
+    let rows = List.mem(names, "missing", ~equal=String.equal) ? ["r"] : ["r","s"];
+    let bind = "let r=" ++ written(row) ++ " in let s=" ++ written(other) ++ " in ";
+    let list = rows => "[" ++ String.concat(~sep=",", rows) ++ "]";
+    agree(bind ++ select(list(rows), names),
+          bind ++ list(List.map(rows, ~f=r => individual(r, names))))
   };
 
   /* Omitting a field keeps exactly the remaining entries in source order. */
@@ -3295,6 +3301,58 @@ module Projection = {
           bind ++ select("t", List.tl_exn(names)))
   };
 
+  /* A hole in one position cannot change the type or value of its neighbor. */
+  let filling = ((row, _)) => {
+    let names = List.map(row, ~f=((l,_)) => String.chop_suffix_exn(l, ~suffix="="));
+    let keep = List.hd_exn(names);
+    let bind = "let t=" ++ written(row) ++ " in ";
+    let use = label => bind ++ select("t", [label, keep]) ++ "." ++ keep;
+    agree(use("?"), use(List.nth_exn(names, 1)))
+  };
+
+  /* Filling the receiver at a partial call gives the same result as a full call. */
+  let deferral = ((row, names)) => {
+    let run = (fn, data, name) => {
+      let call = receiver => fn ++ "(" ++ receiver ++ "," ++ name ++ ")";
+      let bind = "let t=" ++ data ++ " in ";
+      let (_, errors, full) = observe(bind ++ call("t"));
+      let (_, deferred_errors, applied) = observe(bind ++ call("_") ++ "(t)");
+      let returned = switch (Exp.strip_wrappers(full).term) {
+      | Tuple(_) | Atom(_) => true
+      | _ => false
+      };
+      returned && List.is_empty(errors) && List.is_empty(deferred_errors) && Exp.fast_equal(full, applied) ||
+        QCheck.Test.fail_reportf("%s gives %s, deferred gives %s", call(data), show(full), show(applied))
+    };
+    let fields = String.concat(~sep=",", List.take(List.map(row, ~f=((l,_)) =>
+      String.chop_suffix_exn(l, ~suffix="=")), List.length(names)));
+    run("project_labels", written(row), fields)
+    && run("omit_labels", written(row), fields)
+    && run("group_by_label", "[(key=\"p\",row=" ++ written(row) ++ ")]", "key")
+  };
+
+  let sources = ((_, names)) => [
+    select("t", names),
+    "omit_labels(_," ++ String.concat(~sep=",", names) ++ ")",
+    "project_labels(t," ++ String.concat(~sep=",", names) ++ ")",
+    "group_by_label(t," ++ List.hd_exn(names) ++ ")",
+  ];
+
+  /* Each parser reads the printer's output as the original program. */
+  let round_trip = draw =>
+    List.for_all(sources(draw), ~f=text => {
+      let original = parse_exp(text);
+      let printed = QCheck_Util.show_core_exp(original);
+      let reads = parse => Option.exists(parse(printed), ~f=Test_MenhirFuzz.equal_terms(original));
+      reads(Test_MenhirFuzz.make_term_parse) && reads(Test_MenhirFuzz.menhir_parse)
+      || QCheck.Test.fail_reportf("round trip of %s through %s", text, printed)
+    });
+
+  /* Inserting each character gives the term read from the whole file. */
+  let typing = draw =>
+    List.for_all(sources(draw), ~f=text =>
+      Test_TypingOrder.(reads_as_in_a_file(enter(Typed, Haz3lcore.Zipper.init()), text)));
+
   let law = (name, property) =>
     QuickAndSlow.law(~quick=5, ~count=100, name,
       QCheck.make(~print=((row,names)) => select(written(row), names), inputs), property);
@@ -3302,7 +3360,11 @@ module Projection = {
   let tests =
     law("A projection agrees with its individual fields", tuple)
     @ law("Column selection agrees with selecting fields in each row", table)
-    @ law("Omission selects the remaining fields in order", omit);
+    @ law("Omission selects the remaining fields in order", omit)
+    @ law("Filling a missing label leaves other projections unchanged", filling)
+    @ law("Deferring the receiver gives the same value", deferral)
+    @ law("Both parsers read the printed labels", round_trip)
+    @ law("Typing labels key by key agrees with reading the whole file", typing);
 };
 
 let tests = (
@@ -4276,7 +4338,7 @@ let tests = (
           "let x : (a=Int, b=?) = (a=1, b=2) in (omit_all_labels(x) : (Int, c=Int))",
           "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, d=z) = omit_all_labels(x) in y",
           "let x : (a=?, c=?) = (a=1, c=2) in let (b=y, z) = project_labels(x, a, c) in y",
-          "let t : ? = (a=1, c=2) in let (b=x, c=y) = t.(a, c) in x",
+          "let t : (a=?, c=?) = (a=1, c=2) in let (b=x, c=y) = t.(a, c) in x",
         ],
         ~f=src =>
         if (Option.is_some(result(src))) {

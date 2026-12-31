@@ -360,7 +360,7 @@ module rec Exp: {
       let many = (ls): Language.Grammar.label_t(bool) => {term: Many(List.map(ls, ~f=label_of_menhir_ast)), annotation: false};
       let label = switch (e2) {
       | TupleExp([]) => many([])
-      | ParenExp(TupleExp(ls)) => many(ls)
+      | ParenExp(TupleExp([_, ..._] as ls)) => many(ls)
       | ParenExp(l) => many([l])
       | _ => label_of_menhir_ast(e2)
       };

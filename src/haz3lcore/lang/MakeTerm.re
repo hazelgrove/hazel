@@ -1901,8 +1901,16 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           ),
         )
       | (F(Compound(Ap)), [Exp(arg)]) =>
-        let arg = LabelArguments.label_arguments(~record=label =>
-          map := TermMap.set_all(Label.ids(label), Label(label), map^), l, arg);
+        let record = (label: Label.t) => {
+          map := TermMap.set_all(Label.ids(label), Label(label), map^);
+          term_data := Id.Map.change(term_data^, Label.rep_id(label), ~f=Option.map(~f=(data: TermData.data) =>
+            {...data, sort: Label}));
+        };
+        let parsed = LabelArguments.label_arguments(~record, l, arg);
+        if (!phys_equal(parsed, arg)) {
+          map := TermMap.set_all(IdTagged.ids(parsed), Exp(parsed), map^);
+        };
+        let arg = parsed;
         let use_deferral = (arg: Exp.t): Exp.t => {
           let deferral_ids = IdTagged.ids(arg);
           {
@@ -2718,7 +2726,7 @@ and label = (root: Sort.t, unsorted) =>
       Grammar.MultiHole([any]): TermBase.Label.term,
     )
   | None =>
-    let term = label_term(unsorted);
+    let term = label_term(root, unsorted);
     let lexeme = take_lexeme();
     let ids = switch (unsorted) {
     | Op(([(_, (F(Compound(Parens)), [Label({term: Many(_), annotation})]))], [])) =>
@@ -2751,13 +2759,13 @@ and non_label = (root: Sort.t, unsorted): option(Any.t) =>
     | Any => None
     }
   }
-and label_term: unsorted => TermBase.Label.term = {
+and label_term = (root: Sort.t, unsorted): TermBase.Label.term => {
   let ret = (term: TermBase.Label.term) => term;
   let hole = unsorted => Label.hole(hole_kids(unsorted));
-  fun
+  switch (unsorted) {
   | Op(tiles) as tm =>
     switch (tiles) {
-    | ([(_, (F(f), []))], []) when is_empty_tuple_form(f) => Many([])
+    | ([(_, (F(f), []))], []) when Sort.equal(root, Label) && is_empty_tuple_form(f) => Many([])
     | ([(_, (F(Compound(Parens)), [Label(body)]))], []) =>
       switch (body.term) {
       | Many(ls) => Many(ls)
@@ -2781,7 +2789,8 @@ and label_term: unsorted => TermBase.Label.term = {
     | Some(middle) => Many([left, ...middle @ [right]])
     | None => hole(tm)
     }
-  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm))
+  };
 }
 
 and rul = (unsorted): Rul.t => {

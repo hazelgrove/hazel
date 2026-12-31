@@ -823,7 +823,7 @@ let tests = (
     check_unused(
       "multi-projection: hole in label position",
       {|let y = 1 in (x=2).(?)|},
-      [],
+      ["y"],
     ),
   ]
   @ [Mentions.shadowed]

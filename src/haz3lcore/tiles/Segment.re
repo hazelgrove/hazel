@@ -424,7 +424,8 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
       switch (pieces) {
       | [] => acc
       | [Tile(t), ...tl] =>
-        let t = Option.value(remold_tile(Label, shape, t), ~default=t);
+        let sort = Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t) ? Sort.Exp : Label;
+        let t = Option.value(remold_tile(sort, shape, t), ~default=t);
         names([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
       | [p, ...tl] => names([p, ...acc], shape, tl)
       };
@@ -449,7 +450,7 @@ and remold_operand =
     | [] => false;
   let as_label =
     label_fits_after(shape) && precedes_tuple_label_eq(rest)
-    && !Tile.has_label_of(t, Parens) && !Tile.has_label_of(t, Comma)
+    && !Tile.is_paren_shaped(t) && !Tile.is_empty_tuple_shaped(t) && !Tile.is_comma(t)
       ? remold_tile(Label, shape, t) : None;
   switch (as_label) {
   | Some(_) => as_label
@@ -467,10 +468,14 @@ and remold_label_after = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) =>
    After any further prefixes, take just one operand; remold_tighter takes
    what else belongs to it. A hole before it can be left over from the edit,
    as in typing a label after a dot. */
-and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
+and remold_one = (~several=false, sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
   switch (seg) {
   | [(Secondary(_) | Grout(_)) as hd, ...tl] =>
-    remold_one(sort, [hd, ...acc], shape, tl)
+    remold_one(~several, sort, [hd, ...acc], shape, tl)
+  /* Type and pattern paths take one name. Only an expression dot
+     admits the parentheses of a selection. */
+  | [Tile(t), ..._] when !several && Sort.equal(sort, Label)
+      && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t)) => (acc, shape, seg)
   | [Tile(t), ...tl] =>
     switch (remold_tile(sort, shape, t)) {
     | None => (acc, shape, seg)
@@ -1055,7 +1060,7 @@ and remold_exp_uni =
           remold_exp_uni(acc, shape, rest, []);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_one(Label, [Tile(t), ...acc], shape, tl);
+            remold_one(~several=true, Label, [Tile(t), ...acc], shape, tl);
           remold_exp_uni(acc, shape, rest, parent_sorts);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>
@@ -1140,7 +1145,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
           remold_exp(acc, shape, rest);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_one(Label, [Tile(t), ...acc], shape, tl);
+            remold_one(~several=true, Label, [Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>

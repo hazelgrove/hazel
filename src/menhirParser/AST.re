@@ -1110,12 +1110,9 @@ let rec gen_exp_sized =
             /* Label positions in a call or after a dot. */
             let* name = oneof_list(label_builtins);
             let* e = self(n - 1);
-            let+ ls = list_size(int_range(1, 2), gen_label);
-            let names = List.map(ls, ~f=l => Label(l));
-            switch (name) {
-            | "group_by_label" when List.length(names) > 1 => Dot(e, ParenExp(TupleExp(names)))
-            | _ => ApExp(Var(name), TupleExp([e, ...names]))
-            };
+            let size = String.equal(name, "group_by_label") ? pure(1) : int_range(1, 2);
+            let+ ls = list_size(size, gen_label);
+            ApExp(Var(name), TupleExp([e, ...List.map(ls, ~f=l => Label(l))]));
           },
           {
             let+ l = gen_label;
@@ -1186,8 +1183,9 @@ let rec gen_exp_sized =
             /* The operand of `e.x` is a name, which is a constructor's in
                `M.C`. */
             let* e1 = self(n - 1);
-            let+ l = oneof([gen_label, gen_constructor_ident]);
-            Dot(e1, Label(l));
+            let label = map(l => Label(l), oneof([gen_label, gen_constructor_ident]));
+            let+ labels = oneof([label, map(ls => ParenExp(TupleExp(ls)), list_size(int_range(1, 3), label))]);
+            Dot(e1, labels);
           },
           {
             let* e1 = self((n - 1) / 2);

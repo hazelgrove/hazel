@@ -181,7 +181,6 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.neg, Drv(Exp), []),
     ]
   | Comma => [
-      mk_infix(Label, P.comma),
       mk_infix(Exp, P.comma),
       mk_infix(Pat, P.comma),
       mk_infix(Typ, P.comma),
@@ -189,6 +188,7 @@ let rows_of: family => list(row) =
       mk_infix(TPat, P.comma),
       mk_infix(Drv(Exp), P.comma),
       mk_infix(Drv(Pat), P.comma),
+      mk_infix(Label, P.comma),
     ]
   | ListLit => [
       mk_op_c(LT, Exp, [Exp]),
@@ -197,7 +197,6 @@ let rows_of: family => list(row) =
       mk_op_c(LT, Drv(Exp), [Drv(Exp)]),
     ]
   | Parens => [
-      mk_parens(Label),
       mk_parens(Exp),
       mk_parens(Pat),
       mk_parens(Typ),
@@ -206,6 +205,7 @@ let rows_of: family => list(row) =
       mk_parens(Drv(Exp)),
       mk_parens(Drv(Pat)),
       mk_parens(Drv(Typ)),
+      mk_parens(Label),
     ]
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
@@ -681,7 +681,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyList => (Token.is_empty_list, [op(Exp), op(Pat), op(Drv(Exp))])
   | EmptyTuple => (
       Token.is_empty_tuple,
-      [op(Label), op(Exp), op(Pat), op(Typ), op(Drv(Exp))],
+      [op(Exp), op(Pat), op(Typ), op(Drv(Exp)), op(Label)],
     )
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])

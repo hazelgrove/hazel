@@ -1798,11 +1798,11 @@ let omission = () => {
     };
   };
   check("(a=1,b=true), ?", "?");
-  check("(a=1,b=true), `b`", "(a=Int)");
-  check("(a=1,b=true), `b`, ?", "?");
+  check("(a=1,b=true), b", "(a=Int)");
+  check("(a=1,b=true), b, ?", "?");
   check("(a=1,b=true), 1", "(a=Int, b=Bool)");
-  check("(a=1,?=true), `b`", "?");
-  check("(a=1,?=true), `a`", "(?=Bool)");
+  check("(a=1,?=true), b", "?");
+  check("(a=1,?=true), a", "(?=Bool)");
 };
 
 /* Check the actual glyph the editor marks, including a value that

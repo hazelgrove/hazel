@@ -1392,6 +1392,22 @@ and uexp_to_info_map_core =
           uexp,
           m,
         );
+  let custom_rules = (): (module ExpressionStatics) => (module
+             {
+               let argument_label = (~ancestors, ~labels, l, m) => {
+                 let (_, _, m) = label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, ~projection=true, ~dot_labels=Lazy.from_val(labels), l, m);
+                 m
+               };
+               let uexp_to_info_map =
+                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
+                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
+               let add =
+                 add(
+                   ~disputed=?None,
+                   ~known=?None,
+                   ~fits_without_marked=?None,
+                 );
+             });
   let map_m_go = (~guide=None, m, anas, es) => {
     let (pairs, m) =
       map_m2(
@@ -3387,7 +3403,7 @@ and uexp_to_info_map_core =
       };
       switch (Typ.head_sig(ctx, info_e1.elab_syn_ty)) {
       | Some(_) when Label.is_many(l) =>
-        dot(~cls=Dot, ~label_marks=[ProjectionError("A module cannot be projected onto several labels.")], ~labels=[], unknown)
+        dot(~cls=Dot, ~label_marks=[], ~marks=[ProjectionError("Select one module member at a time.")], ~labels=[], unknown)
       | Some(s) =>
         /* `m.x`: the module's value member x. A missing member, or a type
            member named as a value, is marked on the label; the dot carries
@@ -3546,7 +3562,7 @@ and uexp_to_info_map_core =
         );
       | None =>
         /* `t.x`: the entry x of a tuple, or the column x of a list of
-           tuples, at the type [projected] from the entry's. */
+           tuples. Look up each name once for its type and position. */
         let project = (~table=false, ts, ~known) => {
           let labels = List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
           let field = (label: Label.t) =>
@@ -3571,9 +3587,11 @@ and uexp_to_info_map_core =
               let (ty, k, marks) = field(l);
               (ty, k, marks, None)
             };
+          /* A missing single column has no known result shape. */
+          let column = table && (Label.is_many(l) || (Option.is_some(Label.name(l)) && List.is_empty(label_marks)));
           dot(~cls=TupleProjection, ~label_marks, ~labels, ~field?,
-            ~known=table ? Known.elements(known) : known,
-            table ? List(ty) |> Typ.fresh : ty);
+            ~known=column ? Known.elements(known) : known,
+            column ? List(ty) |> Typ.fresh : ty);
         };
         let not_a_tuple = () =>
           dot(
@@ -3838,22 +3856,7 @@ and uexp_to_info_map_core =
             ~ctx,
             ~fn_info=fn,
             kind,
-            (module
-             {
-               let argument_label = (~ancestors, ~labels, l, m) => {
-                 let (_, _, m) = label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, ~projection=true, ~dot_labels=Lazy.from_val(labels), l, m);
-                 m
-               };
-               let uexp_to_info_map =
-                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add =
-                 add(
-                   ~disputed=?None,
-                   ~known=?None,
-                   ~fits_without_marked=?None,
-                 );
-             }),
+            custom_rules(),
             m,
             arg,
           )
@@ -4045,22 +4048,7 @@ and uexp_to_info_map_core =
               co_ctx: fn_co_ctx,
             },
             kind,
-            (module
-             {
-               let argument_label = (~ancestors, ~labels, l, m) => {
-                 let (_, _, m) = label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, ~projection=true, ~dot_labels=Lazy.from_val(labels), l, m);
-                 m
-               };
-               let uexp_to_info_map =
-                   (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
-                 go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add =
-                 add(
-                   ~disputed=?None,
-                   ~known=?None,
-                   ~fits_without_marked=?None,
-                 );
-             }),
+            custom_rules(),
             m,
             ~as_written,
             args,

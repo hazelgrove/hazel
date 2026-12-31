@@ -4083,15 +4083,19 @@ and print_expression = (~labels, ~settings: Settings.t, exp: Exp.t): pretty => {
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   let entry_to_pretty = tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go);
-  let label_arg = entry =>
-    switch (entry) {
-    | Grammar.Unlabeled(arg) =>
+  let label_arg = entry => {
+    let go = arg =>
       switch (LabelArguments.argument_label(arg)) {
-      | Some(l) => p_just(label_to_seg(~settings, l))
-      | None => entry_to_pretty(entry)
-      }
-    | Labeled(_) => entry_to_pretty(entry)
-    };
+      | Some(l) =>
+        /* The tile is in the argument tuple. MakeTerm gives its term the
+           label sort when it sees the call head, as on the way in. */
+        p_just(List.map(label_to_seg(~settings, l), ~f=fun
+          | Piece.Tile(t) => Piece.Tile({...t, sort: Exp})
+          | piece => piece))
+      | None => go(arg)
+      };
+    tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go, entry)
+  };
   switch (exp |> Exp.term_of) {
   /* Runtime-only wrappers; parenthesize should already have removed these.
      Strip rather than fail so printing can't abort. */
