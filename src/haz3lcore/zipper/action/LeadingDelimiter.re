@@ -61,7 +61,13 @@ let first_tokens = (~opening=(_, _) => (), seg: Segment.t): Id.Map.t(key) => {
       if (Tile.is_multidelimiter(t) || Tile.is_comma(t)) {
         opening(t.id, indent^);
       }
-    | Secondary(_)
+    | Secondary({ content: Comment(text), _ }) =>
+      /* An opener after the closing # is on the comment's last row. */
+      Option.iter(String.rsplit2(text, ~on='\n'), ~f=((_, row)) =>
+        indent := Token.leading_spaces(row)
+      );
+      see(None);
+    | Secondary({ content: Whitespace(_), _ })
     | Projector(_) => see(None)
     };
   Indentation.iter_layout(

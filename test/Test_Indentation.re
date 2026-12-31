@@ -1279,6 +1279,12 @@ let first_expression = (~typed, ~expected, ~completed) =>
   );
 
 let pending_delimiter_tests = [
+  typed(
+    ~name="An opener after a multiline comment uses its last row",
+    ~init="  # hi\n      # (\n        1\n        ¦",
+    ~typed=")",
+    ~expected="  # hi\n      # (\n        1\n      )¦",
+  ),
   test_case(
     "The caret line can start inside an earlier child",
     `Quick,
