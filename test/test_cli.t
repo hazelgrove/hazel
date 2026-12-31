@@ -91,3 +91,12 @@ KNOWN FAILURE (probe column). The unbound x is at column 9 of the source.
   1 | ^^probe(x)
     | ^
   hazel: Static errors found
+
+KNOWN FAILURE (projection spacing, related to #3820). The CLI skips the
+page's spacing pass under a projection. Both should print the page's text.
+
+  $ node --stack-size=8192 -r ./idb_stub.js cli_page.bc.js '(!!x).a' >setup
+  $ cat page
+  (! !x).a
+  $ hazel format <program
+  (!!x).a
