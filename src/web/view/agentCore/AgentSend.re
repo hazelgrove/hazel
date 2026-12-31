@@ -300,7 +300,7 @@ let dispatch_send =
 /* A cancelled timer can fire after another send starts in the same chat. */
 let defer_send = (model: Model.t, chat_id, schedule_action: Action.t => unit) => {
   let dispatch_id = Id.mk();
-  defer_dispatch_send^(() =>
+  AgentFlight.defer(Dispatch(dispatch_id), defer_dispatch_send^, () =>
     schedule_action(Action.DispatchSend(dispatch_id, 0))
   );
   {
@@ -389,7 +389,8 @@ let handle_dispatch_send =
         )
         && attempt < max_eval_wait_attempts^ =>
     /* keep the pending flag; look again once evaluation has had a beat */
-    defer_eval_wait^(eval_wait_interval_ms, () =>
+    AgentFlight.defer(
+      Dispatch(dispatch_id), defer_eval_wait^(eval_wait_interval_ms), () =>
       schedule_action(Action.DispatchSend(dispatch_id, attempt + 1))
     );
     (model, editor |> Updated.return_quiet);
@@ -616,7 +617,7 @@ let retry_api_error =
       ~deliver_as_user_on_api=false,
     );
   let delay_ms = backoff_ms(attempt);
-  JsUtil.delay(delay_ms, () =>
+  AgentFlight.defer(Retry(model.main_llm_seq), JsUtil.delay(delay_ms), () =>
     schedule_action(
       Action.DoRetryApiSend(chat_id, attempt, model.main_llm_seq),
     )

@@ -1442,12 +1442,81 @@ let pending_undo =
     );
   });
 
+let busy_undo =
+  with_clean_store(() => {
+    let initial = open_in(Scratch);
+    let config = Test_ConfigurationMode.config_model();
+    let seq = AgentFlight.fresh();
+    let config = {
+      ...config,
+      configs:
+        List.map(config.configs, ~f=((ct, s: ConfigurationMode.Model.slide)) =>
+          switch (ct) {
+          | ColorScheme => (
+              ct,
+              {
+                ...s,
+                agent: Test_AgentControlFlow.with_busy_main(~seq, s.agent),
+              },
+            )
+          | Shortcuts => (ct, s)
+          }
+        ),
+    };
+    let start = {
+      ...initial,
+      current: {
+        ...initial.current,
+        editors: Config(config),
+      },
+    };
+    let owner = panel(start);
+    let id = owner.agent.chat_system.current;
+    AgentFlight.register(seq, { abort: () => () });
+    let away = run(start, switch_mode(Scratch));
+    Exn.protect(
+      ~finally=() => AgentFlight.finish(seq),
+      ~f=
+        () => {
+          let live = run(away, undo);
+          check(
+            bool,
+            "still awaiting a live stream",
+            true,
+            Option.is_some(panel(live).agent.awaiting_response),
+          );
+        },
+    );
+    let reply = Test_AgentControlFlow.mk_reply(~content="finished", []);
+    let late =
+      Editors.Update.Configuration(
+        AgentAction(ColorScheme, HandleLLMResponse(reply, id, seq, 1)),
+      );
+    let restored = run_all(away, [Editors(late), undo]);
+    let next =
+      run(
+        restored,
+        Editors(
+          panel(restored).action(
+            SendMessage(Message.Utils.mk_user_message("next"), id),
+          ),
+        ),
+      );
+    check(
+      bool,
+      "dispatch after undo",
+      true,
+      Option.is_some(panel(next).agent.pending_dispatch_send),
+    );
+  });
+
 let quick = (name, f) => test_case(name, `Quick, f);
 
 let tests = (
   "SaveLeft",
   [
     quick("pending undo", pending_undo),
+    quick("busy undo", busy_undo),
     quick("undo chat before first opening a setting", undo_config_chat),
     quick("leaving a code exercise", leaving_an_exercise(`Code)),
     quick("leaving a derivation exercise", leaving_an_exercise(`Derivation)),

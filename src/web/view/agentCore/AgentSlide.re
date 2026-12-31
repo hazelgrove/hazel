@@ -76,6 +76,14 @@ let update =
 /* A later edit may have superseded this snapshot's request. Recalculate
    only work that actually started, leaving unopened editors alone. */
 let restore = (~settings: Settings.t, ~calculate, slide: t) => {
+  let agent = AgentFlight.restore(slide.agent);
+  let slide =
+    phys_equal(agent, slide.agent)
+      ? slide
+      : {
+        ...slide,
+        agent,
+      };
   let { editor, _ } = slide;
   let result = editor.result;
   switch (result.cached_settings) {
