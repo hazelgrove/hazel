@@ -1189,6 +1189,8 @@ let sample_call_display =
             @ arg_rows,
           ),
         ];
+      /* Only a tuple with multiple entries needs separate rows. Every
+         other argument is one value for the ordinary expression printer. */
       | _ => [
           div(
             ~attrs=[Attr.classes(["call-display"])],
