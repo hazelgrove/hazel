@@ -32,27 +32,42 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   clamped_comments: [],
 };
 
-/* Caret sits in a line's leading whitespace: only spaces between it
-   and an actual linebreak (segment start doesn't count). Returns the
-   space count and the linebreak's id. */
-let leading_whitespace_context = (z: t): option((int, Id.t)) =>
+/* Only the top-level segment starts a line without a linebreak.
+   Indent and motion include that line, while Backspace and paste need
+   a linebreak to act on. */
+let leading_whitespace = (z: t): option((int, option(Id.t))) =>
   if (!List.is_empty(z.selection.content) || z.caret != Outer) {
     None;
   } else {
     let (left_sibs, _) = z.relatives.siblings;
     let rec count_spaces = (sibs, n) =>
       switch (sibs) {
-      | [] => None /* Start of segment is not a line start */
+      | [] => List.is_empty(z.relatives.ancestors) ? Some((n, None)) : None
       | [Piece.Secondary(w), ...rest] when Secondary.is_space(w) =>
         count_spaces(rest, n + 1)
       | [Piece.Secondary(w), ..._] when Secondary.is_linebreak(w) =>
-        Some((n, w.id))
+        Some((n, Some(w.id)))
       | [Piece.Secondary({ content: Whitespace(_) | Comment(_), _ }), ..._]
       | [Piece.Tile(_), ..._]
       | [Piece.Grout(_), ..._]
       | [Piece.Projector(_), ..._] => None
       };
     count_spaces(List.rev(left_sibs), 0);
+  };
+
+let right_sibling_is_space = (z: t) =>
+  Option.exists(
+    Siblings.neighbor(Right, z.relatives.siblings),
+    ~f=Piece.is_space,
+  );
+
+let in_leading_whitespace = z => Option.is_some(leading_whitespace(z));
+
+let leading_whitespace_context = z =>
+  switch (leading_whitespace(z)) {
+  | Some((n, Some(id))) => Some((n, id))
+  | Some((_, None))
+  | None => None
   };
 
 /* caret-to-start via a single structural rebuild: preserves refractors and
