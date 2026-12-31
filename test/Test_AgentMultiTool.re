@@ -73,7 +73,8 @@ let run_handle_llm_response =
   let previous_force = CodeWithStatics.StaticsDebounce.force_on_next^;
   let (agent', _cell_ed) =
     Fun.protect(
-      ~finally=() => CodeWithStatics.StaticsDebounce.force_on_next := previous_force,
+      ~finally=
+        () => CodeWithStatics.StaticsDebounce.force_on_next := previous_force,
       () =>
         Agent.Update.update(
           Agent.Update.Action.HandleLLMResponse(
@@ -272,12 +273,58 @@ let test_single_tool_call_regression = () => {
   check(string, "name", "unset_active_task", List.hd_exn(names));
 };
 
+/* A task with one subtask, active, so tool results can land in it */
+let one_subtask_task =
+  tool_call(
+    "task",
+    "create_new_task",
+    yo_assoc([
+      (
+        "task",
+        yo_assoc([
+          ("title", `String("boundary")),
+          ("description", `String("desc")),
+          (
+            "subtasks",
+            `List([
+              yo_assoc([
+                ("title", `String("s1")),
+                ("description", `String("d1")),
+              ]),
+            ]),
+          ),
+        ]),
+      ),
+    ]),
+  );
+
+let active_subtask_tool_names =
+    (model: Agent.Model.t, chat_id: Id.t): list(string) => {
+  let wb =
+    ChatSystem.Utils.find_chat(chat_id, model.chat_system).agent_workbench;
+  switch (AgentWorkbench.Utils.MainUtils.active_task(wb)) {
+  | None => fail("no active task")
+  | Some(task) =>
+    switch (AgentWorkbench.Utils.TaskUtils.active_subtask(task)) {
+    | None => fail("no active subtask")
+    | Some(subtask) =>
+      List.map(
+        ~f=(tr: AgentToolResult.tool_result) => tr.tool_call.name,
+        subtask.tools_used,
+      )
+    }
+  };
+};
+
 let cell_editor_of = (code: string) =>
   CellEditor.Model.mk(
     Editor.Model.mk(Test_AgentTools.mk_zipper(code), ~root=Exp),
   );
 
-let test_boundary_insert_diff = () => {
+/* A pathless insert_before (InsertAtProgramBoundary) changes the program like
+   any other insert: the chat shows its diff and the workbench lists it under
+   the active subtask. Both used to be dropped by catch-alls. */
+let test_boundary_insert_diff_and_subtask = () => {
   let settings = Settings.Model.init;
   let agent = Agent.Utils.init();
   let chat_id = agent.chat_system.current;
@@ -285,6 +332,7 @@ let test_boundary_insert_diff = () => {
     mk_reply(
       ~content="batch",
       [
+        one_subtask_task,
         tool_call(
           "ins",
           "insert_before",
@@ -300,9 +348,15 @@ let test_boundary_insert_diff = () => {
       ~settings,
     );
   let trs = tool_results_in_order(agent', chat_id);
-  check(int, "one ToolResult row", 1, List.length(trs));
-  let ins = List.hd_exn(trs);
+  check(int, "two ToolResult rows", 2, List.length(trs));
+  let ins = List.nth_exn(trs, 1);
   check(bool, "insert succeeded: " ++ ins.content, true, ins.success);
+  check(
+    list(string),
+    "the insert is listed under the active subtask, the workbench tool is not",
+    ["insert_before"],
+    active_subtask_tool_names(agent', chat_id),
+  );
   switch (ins.diff) {
   | Some({ old_text, new_text: Some(new_text) }) =>
     check(string, "original program", "x", old_text);
@@ -327,6 +381,49 @@ let test_boundary_insert_diff = () => {
   | Some({ new_text: None, _ })
   | None => fail("pathless insert has no diff")
   };
+};
+
+/* Probe, statics and syntax-projector calls change the program's
+   decorations, so they are listed under the active subtask like any other
+   program tool (only the workbench's own tools are left out). They used to
+   fall into a catch-all that left them out. */
+let test_overlay_tools_listed_in_subtask = () => {
+  let settings = Settings.Model.init;
+  let agent = Agent.Utils.init();
+  let chat_id = agent.chat_system.current;
+  let paths = `List([`String("x")]);
+  let reply =
+    mk_reply(
+      ~content="batch",
+      [
+        one_subtask_task,
+        tool_call("p", "place_probe", yo_assoc([("paths", paths)])),
+        tool_call("s", "place_statics", yo_assoc([("paths", paths)])),
+        tool_call(
+          "f",
+          "place_syntax_projector",
+          yo_assoc([("kind", `String("fold")), ("paths", paths)]),
+        ),
+      ],
+    );
+  let (agent', _) =
+    run_handle_llm_response(
+      reply,
+      ~agent,
+      ~cell_editor=cell_editor_of("let x = 1 in x"),
+      ~settings,
+    );
+  let trs = tool_results_in_order(agent', chat_id);
+  check(int, "four ToolResult rows", 4, List.length(trs));
+  List.iter(trs, ~f=(tr: AgentToolResult.tool_result) =>
+    check(bool, "tool succeeded", true, tr.success)
+  );
+  check(
+    list(string),
+    "the overlay tools are listed under the active subtask",
+    ["place_probe", "place_statics", "place_syntax_projector"],
+    active_subtask_tool_names(agent', chat_id),
+  );
 };
 
 /* A failed pathless insert still records the program it was tried on: the
@@ -366,9 +463,14 @@ let tests = [
     "AgentMultiTool",
     [
       test_case(
-        "pathless insert: diff shown",
+        "pathless insert: diff shown and listed in the active subtask",
         `Quick,
-        test_boundary_insert_diff,
+        test_boundary_insert_diff_and_subtask,
+      ),
+      test_case(
+        "probe, statics and syntax-projector calls listed in the active subtask",
+        `Quick,
+        test_overlay_tools_listed_in_subtask,
       ),
       test_case(
         "pathless insert failure: before_text recorded",

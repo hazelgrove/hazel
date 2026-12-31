@@ -42,7 +42,8 @@ module ActionKind = {
 
   type t = {
     program: program_change,
-    /* Listed under the active subtask's "Tools Used". */
+    /* listed under the active subtask's "Tools Used"; only the workbench's
+       own tools are left out, as the workbench already shows their effect */
     in_subtask: bool,
   };
 
@@ -57,13 +58,13 @@ module ActionKind = {
     | StaticsAction(_)
     | SyntaxProjectorAction(_) => {
         program: WholeProgram,
-        in_subtask: false,
+        in_subtask: true,
       }
-    | AgentContextAction(_) => {
+    | AgentContextAction(_)
+    | LanguageServerAction(_) => {
         program: Untouched,
         in_subtask: true,
       }
-    | LanguageServerAction(_)
     | WorkbenchAction(_) => {
         program: Untouched,
         in_subtask: false,
